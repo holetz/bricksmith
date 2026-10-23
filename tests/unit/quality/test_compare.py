@@ -336,3 +336,15 @@ def test_deviation_digits_ignore_trailing_zeros() -> None:
     assert deviation_digits(D("1.50")) == 2 and deviation_digits(D(10**37)) == 38 and deviation_digits(D(10**38)) == 39
     assert deviation_digits(D("0.001")) == 3 and deviation_digits(D(0)) == 1
     assert deviation_digits(D("9" * 36 + ".99")) == 38
+
+
+def test_spark_plan_time_type_arithmetic_no_longer_refuses_wide_decimals() -> None:
+    from bricksmith.quality.spark import _narrow_target, _precision_scale  # noqa: PLC0415
+
+    def column_of(left: str, right: str) -> object:
+        return plan_comparison({"k": "int", "v": left}, {"k": "int", "v": right}, ["k"]).columns[0]
+
+    assert _narrow_target(column_of("decimal(30,4)", "decimal(30,4)")) == "decimal(30,4)"  # type: ignore[arg-type]
+    assert _narrow_target(column_of("decimal(38,2)", "decimal(38,2)")) is None  # type: ignore[arg-type]
+    assert _narrow_target(column_of("decimal(38,2)", "bigint")) is None  # type: ignore[arg-type]
+    assert _precision_scale("decimal(38, 2)") == (38, 2) and _precision_scale("array<int>") is None
