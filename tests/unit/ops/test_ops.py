@@ -531,6 +531,13 @@ def test_cli_report_diagnose_readiness_and_explain(
         ("https://user:pa/ss@host/x", "https://user:<redacted>@host/x"),
         ("https://user:p@ss@host/x u", "https://user:<redacted>@host/x u"),
         ("http://host:8080/path", "http://host:8080/path"),
+        ("GET http://host:8080/api?email=bob@example.com 200", "GET http://host:8080/api?email=bob@example.com 200"),
+        ("https://host:443/users/@alice", "https://host:443/users/@alice"),
+        ("https://u:pw@host:8080/api?e=a@b.com", "https://u:<redacted>@host:8080/api?e=a@b.com"),
+        ("https://u:pw@host/users/@alice", "https://u:<redacted>@host/users/@alice"),
+        ("https://user:p@ss/w@host/x", "https://user:<redacted>@host/x"),
+        ("https://user:1234@host/x", "https://user:<redacted>@host/x"),
+        ("https://user:p?x@host/y", "https://user:<redacted>@host/y"),
         ("jdbc:x://h;user=a;password=abc def;db=1", "jdbc:x://h;user=a;password=<redacted>;db=1"),
         ("password: |\n  multi line secret\n  more\nnext: 1", "password: <redacted>\nnext: 1"),
         ("compass: 'north east'", "compass: 'north east'"),
@@ -596,3 +603,62 @@ def test_escaped_backslash_runs_are_linear_and_masked() -> None:
     out = redact_text('{\\"password\\": \\"' + "\\\\" * 20_000 + "x", limit=100_000)
     assert time.perf_counter() - start < 5.0
     assert "xx" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("passwords=s3cretval tail", "passwords=<redacted> tail"),
+        ('secrets: "s3 cret" tail', 'secrets: "<redacted>" tail'),
+        ("smtppass=s3cretval tail", "smtppass=<redacted> tail"),
+        ("ldappass: s3cretval", "ldappass: <redacted>"),
+        ("mypass=s3cretval", "mypass=<redacted>"),
+        ("dbpass=s3cretval", "dbpass=<redacted>"),
+        ("passphrases=s3cretval", "passphrases=<redacted>"),
+    ],
+)
+def test_plural_and_suffix_secret_keys_are_masked(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["compass=north", "bypass=on", "overpass=1", "tokens=12", "passing=1", "secretsmanager=1"],
+)
+def test_lookalike_keys_are_not_masked(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_repeated_plural_and_suffix_keys_stay_bounded_in_time() -> None:
+    start = time.perf_counter()
+    out = redact_text("passwords=a smtppass=b secrets=c " * 20_000)
+    assert time.perf_counter() - start < 5.0
+    assert len(out) <= 500
+
+
+@pytest.mark.parametrize("indicator", ["|", ">-", "|2", "|+"])
+def test_block_scalar_with_a_trailing_comment_is_masked(indicator: str) -> None:
+    out = redact_text(f"password: {indicator} # note\n  s3cretvalue\nuser: bob")
+    assert out == "password: <redacted>\nuser: bob"
+
+
+def test_hash_glued_to_the_indicator_is_treated_as_a_comment_and_leaks_nothing() -> None:
+    out = redact_text("password: |#x\n  s3cretvalue\nuser: bob")
+    assert "s3cretvalue" not in out
+    assert "<redacted>" in out
+
+
+def test_long_blank_run_after_a_block_indicator_stays_bounded_in_time() -> None:
+    start = time.perf_counter()
+    out = redact_text("password: |" + " " * 20_000 + "\n  s3cretvalue", limit=100_000)
+    out += redact_text("password: |" + " \t" * 10_000 + "# c\n  s3cretvalue\n", limit=100_000)
+    assert time.perf_counter() - start < 5.0
+    assert "s3cretvalue" not in out
+
+
+def test_url_credential_masking_stays_bounded_in_time() -> None:
+    started = time.perf_counter()
+    redact_text("https://user:" + "a@/" * 40_000, limit=200_000)
+    redact_text("https://user:" + "@/" * 40_000 + "?x", limit=200_000)
+    redact_text("https://user:12/" + "@" * 40_000, limit=200_000)
+    assert time.perf_counter() - started < 5
