@@ -17,7 +17,7 @@ from bricksmith.quality import (
     plan_comparison,
     values_equal,
 )
-from bricksmith.quality.rows import absolute_deviation
+from bricksmith.quality.rows import absolute_deviation, deviation_digits
 
 SCHEMA = {"id": "int", "name": "string", "score": "double"}
 
@@ -306,3 +306,33 @@ def test_severity_report_round_trips_and_old_reports_load() -> None:
     assert json.loads(report.to_json())["numeric_severity"] is True
     plain = compare_rows([row(1, 1, x=1.0)], [row(1, 1, x=4.0)], num_plan(), sample_limit=1)
     assert ComparisonReport.from_dict(json.loads(plain.to_json())) == plain
+
+
+def test_wide_decimal_pairs_compute_and_only_unrepresentable_rows_raise() -> None:
+    wide = {"a": "int", "b": "int", "amt": "decimal(38,2)"}
+    plan = plan_comparison(wide, wide, ["a", "b"])
+    ok = compare_rows(
+        [row(1, 1, amt=D("1.00"))], [row(1, 1, amt=D("2.50"))], plan, sample_limit=2, numeric_severity=True
+    )
+    assert column(ok, "amt").max_abs_deviation == "1.5"
+    assert ok.samples["mismatch:amt"][0]["abs_deviation"] == "1.5"  # type: ignore[index]
+    zero_scale = {"a": "int", "b": "int", "amt": "decimal(38,0)"}
+    one = compare_rows(
+        [row(1, 1, amt=D(1))],
+        [row(1, 1, amt=D(2))],
+        plan_comparison(zero_scale, zero_scale, ["a", "b"]),
+        numeric_severity=True,
+    )
+    assert column(one, "amt").max_abs_deviation == "1"
+    huge = D("9" * 36 + ".99")
+    left = [row(1, 1, amt=D("1.00")), row(2, 1, amt=huge)]
+    right = [row(1, 1, amt=D("2.00")), row(2, 1, amt=-huge)]
+    with pytest.raises(QualityError, match="'amt'"):
+        compare_rows(left, right, plan, numeric_severity=True)
+    assert column(compare_rows(left, right, plan), "amt").mismatches == 2  # no severity, no raise
+
+
+def test_deviation_digits_ignore_trailing_zeros() -> None:
+    assert deviation_digits(D("1.50")) == 2 and deviation_digits(D(10**37)) == 38 and deviation_digits(D(10**38)) == 39
+    assert deviation_digits(D("0.001")) == 3 and deviation_digits(D(0)) == 1
+    assert deviation_digits(D("9" * 36 + ".99")) == 38
