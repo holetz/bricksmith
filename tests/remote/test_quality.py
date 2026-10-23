@@ -17,6 +17,7 @@ from bricksmith.plan import build_plan
 from bricksmith.quality import (
     Check,
     GatePolicy,
+    QualityError,
     Tolerance,
     build_regression_report,
     compare,
@@ -257,6 +258,40 @@ def test_spark_numeric_severity_matches_row_engine(env: Env) -> None:
     full = compare(lf, rf, plan, sample_limit=10, numeric_severity=True)
     assert {c.name: c.max_abs_deviation for c in full.columns}["amt"] == "123456789012345678901234.5677"
     assert "numeric_severity" not in compare(lf, rf, plan, sample_limit=2).to_dict()
+
+
+def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(env: Env) -> None:
+    ddl = "a INT, amt DECIMAL(38,2), whole DECIMAL(38,0)"
+    huge = decimal.Decimal("9" * 36 + ".99")
+    below, negative = decimal.Decimal("9" * 36 + ".98"), decimal.Decimal("-" + "9" * 36 + ".99")
+    left = [(1, decimal.Decimal("1.00"), decimal.Decimal(1)), (2, huge, decimal.Decimal("9" * 38)), (3, None, None)]
+    right = [
+        (1, decimal.Decimal("2.50"), decimal.Decimal(2)),
+        (2, below, decimal.Decimal("9" * 37)),
+        (3, None, None),
+    ]
+    lf, rf = env.table("wd_l", left, ddl), env.table("wd_r", right, ddl)
+    plan = plan_for_frames(lf, rf, ["a"])
+    names = ["a", "amt", "whole"]
+    rows_l = [dict(zip(names, r, strict=True)) for r in left]
+    rows_r = [dict(zip(names, r, strict=True)) for r in right]
+    for limit in (None, 5):
+        spark = compare(lf, rf, plan, sample_limit=limit, numeric_severity=True)
+        local = compare_rows(rows_l, rows_r, plan, sample_limit=limit, numeric_severity=True)
+        assert spark.to_dict() == local.to_dict(), limit
+    assert {c.name: c.max_abs_deviation for c in spark.columns}["amt"] == "1.5"
+    over_l = env.table("wd_ol", [(1, huge, decimal.Decimal(0))], ddl)
+    over_r = env.table("wd_or", [(1, negative, decimal.Decimal(1))], ddl)
+    over_plan = plan_for_frames(over_l, over_r, ["a"])
+    with pytest.raises(QualityError, match="'amt'"):
+        compare(over_l, over_r, over_plan, numeric_severity=True)
+    with pytest.raises(QualityError, match="'amt'"):
+        compare_rows(
+            [{"a": 1, "amt": huge, "whole": 0}],
+            [{"a": 1, "amt": negative, "whole": 1}],
+            over_plan,
+            numeric_severity=True,
+        )
 
 
 def _project(root: Path, files: dict[str, str]) -> None:

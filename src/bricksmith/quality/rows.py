@@ -62,7 +62,7 @@ def values_equal(left: object, right: object, tolerance: Tolerance | None = None
 
 
 MAX_DECIMAL_DIGITS = 38
-_EXACT = decimal.Context(prec=2000, traps=[decimal.Inexact, decimal.InvalidOperation, decimal.Overflow])
+EXACT_CONTEXT = decimal.Context(prec=2000, traps=[decimal.Inexact, decimal.InvalidOperation, decimal.Overflow])
 
 
 def absolute_deviation(left: object, right: object) -> decimal.Decimal | None:
@@ -81,7 +81,7 @@ def absolute_deviation(left: object, right: object) -> decimal.Decimal | None:
             return None
         return decimal.Decimal(repr(diff)) if math.isfinite(diff) else None
     try:
-        return _EXACT.abs(_EXACT.subtract(decimal.Decimal(left), decimal.Decimal(right)))  # type: ignore[arg-type]
+        return EXACT_CONTEXT.abs(EXACT_CONTEXT.subtract(decimal.Decimal(left), decimal.Decimal(right)))  # type: ignore[arg-type]
     except decimal.DecimalException as exc:
         msg = f"deviation of {left!r} and {right!r} is outside the exact supported range"
         raise QualityError(msg) from exc
@@ -89,7 +89,7 @@ def absolute_deviation(left: object, right: object) -> decimal.Decimal | None:
 
 def deviation_digits(deviation: decimal.Decimal) -> int:
     """Return the integer digits plus the fractional digits (trailing zeros dropped) of a finite deviation."""
-    parts = deviation.normalize(_EXACT).as_tuple()
+    parts = deviation.normalize(EXACT_CONTEXT).as_tuple()
     exponent, digits = parts.exponent, len(parts.digits)
     if not isinstance(exponent, int) or deviation == 0:
         return 1
