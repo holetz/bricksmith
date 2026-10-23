@@ -294,6 +294,49 @@ def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(env:
         )
 
 
+@pytest.mark.parametrize("scale", [35, 36, 37, 38])
+def test_spark_deep_scale_decimal_severity_matches_row_engine(env: Env, scale: int) -> None:
+    ddl = f"a INT, v DECIMAL(38,{scale})"
+    exact = decimal.Context(prec=80)
+    unit = exact.scaleb(decimal.Decimal(1), -scale)
+    top = decimal.Decimal("9" * (38 - scale) + "." + "9" * scale)
+
+    def dec(text: str, plus: int = 0) -> decimal.Decimal:
+        return exact.add(decimal.Decimal(text), exact.multiply(unit, plus))
+
+    left = [
+        (1, dec("0.5")),
+        (2, dec("0.5", 1)),
+        (3, exact.minus(top)),
+        (4, top),
+        (5, dec("-0.25")),
+        (6, dec("0.75", 1)),
+    ]
+    right = [
+        (1, dec("-0.5", 1)),
+        (2, dec("0.5", -1)),
+        (3, exact.subtract(unit, top)),
+        (4, exact.subtract(top, unit)),
+        (5, dec("0.25")),
+        (6, dec("0.25")),
+    ]
+    lf, rf = env.table(f"ds{scale}_l", left, ddl), env.table(f"ds{scale}_r", right, ddl)
+    plan = plan_for_frames(lf, rf, ["a"])
+    rows_l = [{"a": a, "v": v} for a, v in left]
+    rows_r = [{"a": a, "v": v} for a, v in right]
+    for limit in (None, 10):
+        spark = compare(lf, rf, plan, sample_limit=limit, numeric_severity=True)
+        local = compare_rows(rows_l, rows_r, plan, sample_limit=limit, numeric_severity=True)
+        assert spark.to_dict() == local.to_dict(), limit
+    overflow_l = env.table(f"ds{scale}_ol", [(1, top)], ddl)
+    overflow_r = env.table(f"ds{scale}_or", [(1, exact.minus(top))], ddl)
+    overflow_plan = plan_for_frames(overflow_l, overflow_r, ["a"])
+    with pytest.raises(QualityError, match="'v'"):
+        compare(overflow_l, overflow_r, overflow_plan, numeric_severity=True)
+    with pytest.raises(QualityError, match="'v'"):
+        compare_rows([{"a": 1, "v": top}], [{"a": 1, "v": exact.minus(top)}], overflow_plan, numeric_severity=True)
+
+
 def _project(root: Path, files: dict[str, str]) -> None:
     for rel, body in files.items():
         path = root / rel

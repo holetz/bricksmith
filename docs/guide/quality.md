@@ -32,8 +32,8 @@ their mismatch count but are excluded from the maximum and ranked last. Floating
 difference; integer and `DECIMAL` columns are exact, including `DECIMAL(38,s)` and any pair whose common type
 would need more than 38 digits, so nothing is refused from the declared types. Only a mismatching row whose actual
 exact deviation needs more than 38 digits (integer digits plus fractional digits, trailing zeros dropped) raises
-`QualityError` naming the column, in both engines, instead of rounding or falling back to double; a `DECIMAL` scale
-above 34 cannot be subtracted exactly on Spark and raises the same error. Values are plain decimal strings with trailing zeros removed. Matching pairs, including
+`QualityError` naming the column, in both engines, instead of rounding or falling back to double; this holds for
+every `DECIMAL(38,s)` scale, `s` up to 38. Values are plain decimal strings with trailing zeros removed. Matching pairs, including
 those inside a tolerance, are never sampled. Reports without the option serialize exactly as before and old
 reports still load.
 

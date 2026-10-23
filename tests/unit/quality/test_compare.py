@@ -348,3 +348,15 @@ def test_spark_plan_time_type_arithmetic_no_longer_refuses_wide_decimals() -> No
     assert _narrow_target(column_of("decimal(38,2)", "decimal(38,2)")) is None  # type: ignore[arg-type]
     assert _narrow_target(column_of("decimal(38,2)", "bigint")) is None  # type: ignore[arg-type]
     assert _precision_scale("decimal(38, 2)") == (38, 2) and _precision_scale("array<int>") is None
+
+
+def test_deviation_report_keeps_all_38_digits_and_orders_by_them() -> None:
+    schema = {"k": "int", "v": "decimal(38,37)"}
+    plan = plan_comparison(schema, schema, ["k"])
+    left = [{"k": 1, "v": D("0.25")}, {"k": 2, "v": D("0.25" + "0" * 34 + "1")}]
+    right = [{"k": 1, "v": D(0)}, {"k": 2, "v": D(0)}]
+    report = compare_rows(left, right, plan, sample_limit=5, numeric_severity=True)
+    assert column(report, "v").max_abs_deviation == "0.25" + "0" * 34 + "1"
+    samples = report.samples["mismatch:v"]
+    assert [s["key"] for s in samples] == [{"k": 2}, {"k": 1}]  # type: ignore[index]
+    assert samples[0]["abs_deviation"] == "0.25" + "0" * 34 + "1"  # type: ignore[index]
