@@ -40,6 +40,8 @@ class WriteSpec:
     on_empty: str = "fail"
     keys: tuple[str, ...] = ()
     partition_by: tuple[str, ...] = ()
+    cluster_by: tuple[str, ...] = ()
+    cluster_auto: bool = False
     partitions: tuple[tuple[tuple[str, object], ...], ...] = ()
     window: Window | None = None
     late_input: str = "fail"
@@ -62,6 +64,7 @@ class WriteSpec:
         """Return the serializable form (stable, sorted by key when dumped)."""
         return {
             "allow_duplicates": self.allow_duplicates,
+            "cluster_by": "auto" if self.cluster_auto else list(self.cluster_by),
             "current": self.current,
             "effective": self.effective,
             "force": self.force,
@@ -142,24 +145,35 @@ def _window(options: Mapping[str, object]) -> Window | None:
     return Window(_identifier(raw["column"], "window column"), start, end)
 
 
+def _cluster_by(options: Mapping[str, object]) -> tuple[tuple[str, ...], bool]:
+    """Return the liquid clustering columns and whether clustering is ``auto``."""
+    if options.get("cluster_by") == "auto":
+        return (), True
+    return _columns(options, "cluster_by"), False
+
+
 def _partitions(
     options: Mapping[str, object], partition_by: tuple[str, ...]
 ) -> tuple[tuple[tuple[str, object], ...], ...]:
+    """Return the listed slice values: the ``partition_by`` columns, or one shared column set on any layout."""
     raw = options.get("partitions")
     if raw is None:
         return ()
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(raw, list) or not raw or not all(isinstance(item, dict) and item for item in raw):
         msg = "partitions must be a non-empty list of {column: value} mappings"
         raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    columns = partition_by or tuple(sorted(_identifier(c, "partitions column") for c in entries[0]))
     parts: list[tuple[tuple[str, object], ...]] = []
-    for item in raw:
-        if not isinstance(item, dict) or set(item) != set(partition_by):
-            msg = "each partitions entry must give exactly the partition_by columns"
+    for item in entries:
+        if set(item) != set(columns):
+            what = "the partition_by columns" if partition_by else "the same columns"
+            msg = f"each partitions entry must give exactly {what}"
             raise _fail(msg)
         if not all(isinstance(v, str | int | bool) for v in item.values()):
             msg = "partition values must be strings, integers or booleans"
             raise _fail(msg)
-        parts.append(tuple((c, item[c]) for c in partition_by))
+        parts.append(tuple((c, item[c]) for c in columns))
     return tuple(sorted(set(parts), key=repr))
 
 
@@ -182,6 +196,10 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
     strategy = resolve_strategy(options, operation)
     keys = _columns(options, "keys")
     partition_by = _columns(options, "partition_by")
+    cluster_by, cluster_auto = _cluster_by(options)
+    if partition_by and (cluster_by or cluster_auto):
+        msg = "a table is laid out by partition_by or cluster_by, not both"
+        raise _fail(msg)
     window = _window(options)
     partitions = _partitions(options, partition_by)
     tracked = _columns(options, "tracked")
@@ -191,6 +209,8 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         on_empty=_choice(options, "on_empty", EMPTY_POLICIES, "fail"),
         keys=keys,
         partition_by=partition_by,
+        cluster_by=cluster_by,
+        cluster_auto=cluster_auto,
         partitions=partitions,
         window=window,
         late_input=late,
@@ -209,14 +229,11 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         returns=str(options.get("returns", "")),
     )
     if strategy == "replace_partitions":
-        if not partition_by and window is None:
-            msg = "replace_partitions needs partition_by, a window, or both"
+        if not partition_by and window is None and not partitions:
+            msg = "replace_partitions needs partition_by, a window or listed partitions"
             raise _fail(msg)
         if partitions and window is not None:
             msg = "replace_partitions takes either partitions or a window, not both"
-            raise _fail(msg)
-        if partitions and not partition_by:
-            msg = "partitions needs partition_by"
             raise _fail(msg)
         if late == "accept":
             msg = "late_input=accept would write outside the replaced window; use fail or drop"
