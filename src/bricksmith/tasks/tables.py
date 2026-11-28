@@ -292,18 +292,78 @@ class StaticTable(Table, builtin=True):
     force: ClassVar[bool] = False
 
 
+#: The ``SliceTable`` attributes of a processing period; they travel as ``options["period"]``.
+_PERIOD_FIELDS = ("period", "lag", "period_column")
+
+
+def _period_option(values: Mapping[str, object], subject: str) -> dict[str, object]:
+    """Validate a slice's processing period and return ``{"type", "lag", "column"}``."""
+    from bricksmith.params import require_period_type  # noqa: PLC0415 - keep the tasks import light
+
+    try:
+        period_type = require_period_type(values["period"])
+    except ValidationError as error:
+        raise _fail(subject, error.message) from error
+    lag = values.get("lag", 1)
+    if isinstance(lag, bool) or not isinstance(lag, int) or lag < 0:
+        msg = f"lag must be a non-negative integer, got {lag!r}"
+        raise _fail(subject, msg)
+    if values.get("partitions") is not None or values.get("window") is not None:
+        msg = "period computes the slice each run; do not also declare partitions or a window"
+        raise _fail(subject, msg)
+    partition_by = values.get("partition_by")
+    layout = [partition_by] if isinstance(partition_by, str) else []
+    if isinstance(partition_by, list | tuple):
+        layout = [str(column) for column in partition_by]
+    column = values.get("period_column") or (layout[0] if len(layout) == 1 else None)
+    if not isinstance(column, str):
+        msg = "period_column is required unless partition_by is a single column"
+        raise _fail(subject, msg)
+    if layout and layout != [column]:
+        msg = f"a period table partitioned by {layout} must be partitioned by period_column {column!r} alone"
+        raise _fail(subject, msg)
+    return {"column": column, "lag": lag, "type": period_type}
+
+
 class SliceTable(Table, builtin=True):
     """Replace one slice with ``REPLACE WHERE``, on any layout.
 
     The slice is a ``window`` (``{"column", "start", "end"}``), the listed ``partitions`` values,
     or the ``partition_by`` values present in the built frame. ``late_input`` is ``fail`` or ``drop``.
+    With ``period`` (``day``, ``week_end``, ``month_end``, ``quarter_end`` or ``year_end``) the run
+    computes the slice: the rows whose ``period_column`` (default: the single ``partition_by``
+    column) equals the end of the task's period, ``lag`` periods (default 1) before the reference
+    date's period when no period is given.
     """
 
-    declaration_fields = (*Table.declaration_fields, "partitions", "window", "late_input")
+    declaration_fields = (*Table.declaration_fields, "partitions", "window", "late_input", *_PERIOD_FIELDS)
     write_strategy = "replace_partitions"
     partitions: ClassVar[Sequence[Mapping[str, object]] | None] = None
     window: ClassVar[Mapping[str, str] | None] = None
     late_input: ClassVar[str] = "fail"
+    period: ClassVar[str | None] = None
+    lag: ClassVar[int] = 1
+    period_column: ClassVar[str | None] = None
+
+    @classmethod
+    def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
+        """Validate the slice; a period slice is declared with a sample slice and carries ``options["period"]``."""
+        if values.get("period") is None:
+            if values.get("period_column") is not None:
+                msg = "period_column needs period"
+                raise _fail(str(values.get("name") or default_name), msg)
+            declaration = super().declare(default_name, values)
+            options = {k: v for k, v in declaration.options.items() if k not in _PERIOD_FIELDS}
+            return replace(declaration, options=options)
+        period = _period_option(values, str(values.get("name") or default_name))
+        column = str(period["column"])
+        declaration = super().declare(default_name, {**values, "partitions": [{column: "1970-01-01"}]})
+        schema = values.get("schema")
+        if isinstance(schema, dict) and column not in schema:
+            msg = f"period_column {column!r} is not in schema"
+            raise _fail(declaration.name, msg)
+        options = {k: v for k, v in declaration.options.items() if k not in (*_PERIOD_FIELDS, "partitions")}
+        return replace(declaration, options={**options, "period": period})
 
 
 class MergeTable(Table, builtin=True):

@@ -5,9 +5,11 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
-from typing import TYPE_CHECKING
+from datetime import date
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import AuthorizationError, PlanError, StalePlanError
+from bricksmith.params import Period, period_of, shift_period
 from bricksmith.plan.model import (
     ERROR,
     RUN,
@@ -101,8 +103,34 @@ def _model_monitoring_targets(
         return ()
 
 
+def task_period(node: TaskNode, reference: date, *, lagged: bool) -> Period | None:
+    """Return a period task's period for ``reference`` (shifted back its ``lag`` when ``lagged``), else ``None``."""
+    declared = node.metadata.get("period")
+    if not isinstance(declared, dict):
+        return None
+    period = period_of(reference, str(declared["type"]))  # pyright: ignore[reportUnknownArgumentType]
+    lag = declared["lag"]  # pyright: ignore[reportUnknownVariableType]
+    return shift_period(period, lag) if lagged and isinstance(lag, int) else period
+
+
+def _slice_options(node: TaskNode, period: Period | None) -> dict[str, object]:
+    """Return the write options: a period task replaces the rows whose period column holds its period end."""
+    options = dict(node.metadata)
+    declared = options.pop("period", None)
+    if period is not None and isinstance(declared, dict):
+        options["partitions"] = [{str(declared["column"]): period.key}]  # pyright: ignore[reportUnknownArgumentType]
+    return options
+
+
 def _entry(  # noqa: PLR0913 - the entry and where its issues go
-    graph: TaskGraph, node: TaskNode, action: str, reason: str, by: str, *, issues: list[Issue]
+    graph: TaskGraph,
+    node: TaskNode,
+    action: str,
+    reason: str,
+    by: str,
+    *,
+    issues: list[Issue],
+    period: Period | None,
 ) -> PlanEntry:
     physical = {o.name: o.physical for o in graph.outputs}
     reads = {
@@ -111,7 +139,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         if e.consumer == node.id and e.target is not None
     }
     operations = declared_operations(node)
-    options = dict(node.metadata)
+    options = _slice_options(node, period)
     return PlanEntry(
         task_id=node.id,
         action=action,
@@ -130,6 +158,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         ),
         sinks=tuple(sorted(node.external_sinks)),
         ops=node.ops,
+        period=period,
     )
 
 
@@ -144,8 +173,16 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     include_static: bool = False,
     partial: bool = False,
     done: Sequence[str] = (),
+    period: date | None = None,
+    period_exact: bool = False,
+    today: date | None = None,
 ) -> Plan:
     """Select ``roots`` (all tasks when empty), close them over data edges and decide each task's action.
+
+    A period task (a ``SliceTable`` with ``period``) gets the period of ``period`` (normalised, its
+    ``lag`` not applied), or without it the period ``lag`` periods before ``today``'s (default: the
+    current date). With ``period_exact`` (one step of a range), a period task whose period does not
+    end on ``period`` is skipped.
 
     Tasks are identified by id or ``fnmatch`` pattern; a pattern without ``[...]`` also matches every
     variant. ``include``/``exclude`` filter the closure (roots too). Disabled tasks, static tasks that
@@ -163,6 +200,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         include_static,
         partial,
         tuple(sorted(done)),
+        **_reference(graph, period, today, exact=period_exact),
     )
     fingerprint = graph_fingerprint(graph)
     if not graph.ok:
@@ -200,13 +238,32 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
             continue
         node = graph.task(task_id)
         by = "root" if task_id in root_ids else ("upstream" if task_id in upstream_of_roots else "downstream")
-        action, reason = _action(node, is_root=task_id in root_ids, selection=selection)
-        entries.append(_entry(graph, node, action, reason, by, issues=issues))
+        resolved = _resolved_period(node, selection)
+        action, reason = _action(node, is_root=task_id in root_ids, selection=selection, period=resolved)
+        entries.append(_entry(graph, node, action, reason, by, issues=issues, period=resolved))
     issues.extend(_closure_issues(entries, WARNING if partial else ERROR))
     return Plan(selection, fingerprint, tuple(entries), tuple(issues))
 
 
-def _action(node: TaskNode, *, is_root: bool, selection: Selection) -> tuple[str, str]:
+def _reference(graph: TaskGraph, period: date | None, today: date | None, *, exact: bool) -> dict[str, Any]:
+    """Return the selection's period fields; they stay empty when no task declares a period."""
+    if not any(isinstance(node.metadata.get("period"), dict) for node in graph.tasks):
+        return {}
+    if period is not None:
+        return {"period": period.isoformat(), "period_exact": exact}
+    return {"today": (today or date.today()).isoformat()}  # noqa: DTZ011 - the run's local calendar day
+
+
+def _resolved_period(node: TaskNode, selection: Selection) -> Period | None:
+    """Return a period task's period: the given reference normalised, or ``lag`` periods before today's."""
+    if selection.period:
+        return task_period(node, date.fromisoformat(selection.period), lagged=False)
+    if selection.today:
+        return task_period(node, date.fromisoformat(selection.today), lagged=True)
+    return None
+
+
+def _action(node: TaskNode, *, is_root: bool, selection: Selection, period: Period | None) -> tuple[str, str]:
     if not node.enabled:
         return SKIP, "disabled"
     if node.id in selection.done:
@@ -215,6 +272,8 @@ def _action(node: TaskNode, *, is_root: bool, selection: Selection) -> tuple[str
         return SKIP, "static output; not recomputed"
     if node.kind in JOB_FIELDS:
         return SKIP, f"{node.kind} workflow task; runs only in a deployed job"
+    if period and selection.period_exact and period.key != selection.period:
+        return SKIP, f"no {period.type} period ends on {selection.period}"
     return RUN, "selected"
 
 
@@ -250,6 +309,9 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         include_static=s.include_static,
         partial=s.partial,
         done=s.done,
+        period=date.fromisoformat(s.period) if s.period else None,
+        period_exact=s.period_exact,
+        today=date.fromisoformat(s.today) if s.today else None,
     )
 
 

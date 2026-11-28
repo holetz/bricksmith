@@ -5,9 +5,11 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass, field, replace
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import AuthorizationError, PlanError
+from bricksmith.params import Period
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -21,7 +23,12 @@ WARNING = "warning"
 
 @dataclass(frozen=True)
 class Selection:
-    """The inputs that make a plan reproducible; re-planning with them must give the same plan."""
+    """The inputs that make a plan reproducible; re-planning with them must give the same plan.
+
+    ``period`` is the reference date given for the run (ISO, normalised per task, lag not applied);
+    ``today`` is the date a plan without one resolved its period tasks from (lag applied);
+    ``period_exact`` (one step of a range) skips a period task whose period does not end on ``period``.
+    """
 
     roots: tuple[str, ...] = ()
     include: tuple[str, ...] = ()
@@ -31,10 +38,17 @@ class Selection:
     include_static: bool = False
     partial: bool = False
     done: tuple[str, ...] = ()
+    period: str = ""
+    today: str = ""
+    period_exact: bool = False
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form."""
+        """Return the serializable form; the period fields appear only when set."""
+        dates = {k: v for k, v in (("period", self.period), ("today", self.today)) if v}
+        exact = {"period_exact": True} if self.period_exact else {}
         return {
+            **dates,
+            **exact,
             "done": list(self.done),
             "downstream": self.downstream,
             "exclude": list(self.exclude),
@@ -57,6 +71,9 @@ class Selection:
             include_static=bool(data["include_static"]),
             partial=bool(data["partial"]),
             done=tuple(data["done"]),
+            period=str(data.get("period", "")),
+            today=str(data.get("today", "")),
+            period_exact=bool(data.get("period_exact", False)),
         )
 
 
@@ -129,12 +146,15 @@ class PlanEntry:
     targets: tuple[Target, ...] = ()
     sinks: tuple[str, ...] = ()
     ops: Mapping[str, object] = field(default_factory=dict)
+    period: Period | None = None
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``sinks`` and ``ops`` (declared sizes) appear only when present."""
+        """Return the serializable form; ``sinks``, ``ops`` (declared sizes) and ``period`` appear only when present."""
         extra: dict[str, object] = {"sinks": list(self.sinks)} if self.sinks else {}
         if self.ops:
             extra["ops"] = dict(self.ops)
+        if self.period is not None:
+            extra["period"] = self.period.to_dict()
         return {
             **extra,
             "action": self.action,
@@ -167,7 +187,14 @@ class PlanEntry:
             targets=tuple(Target.from_dict(item) for item in data["targets"]),
             sinks=tuple(data.get("sinks", ())),
             ops=dict(data.get("ops") or {}),
+            period=_period(data.get("period")),
         )
+
+
+def _period(data: Mapping[str, str] | None) -> Period | None:
+    if data is None:
+        return None
+    return Period(data["type"], date.fromisoformat(data["start"]), date.fromisoformat(data["end"]))
 
 
 @dataclass(frozen=True)

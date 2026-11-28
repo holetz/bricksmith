@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.params import Period
     from bricksmith.plan import PlanEntry, Target
     from bricksmith.runner.io import ExternalProvider, TableIO
 
@@ -48,6 +49,11 @@ class TaskContext:
     def task_id(self) -> str:
         """Return the task identity."""
         return self.entry.task_id
+
+    @property
+    def period(self) -> Period | None:
+        """Return this run's processing period of a period task (``start``, ``end``, ``key``), else ``None``."""
+        return self.entry.period
 
     @property
     def variant(self) -> Mapping[str, object]:
