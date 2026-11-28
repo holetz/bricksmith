@@ -75,9 +75,10 @@ class Orders(MergeTable):
 - `primary_key` and `checks` become table constraints and `properties` table properties. Only what you declare is
   managed: undeclared checks and properties on a live table are left alone.
 
-A missing table is created from the whole declaration in one statement: the columns with their types,
-nullability and comments, the table comment, the primary key, the checks, the properties and the
-`PARTITIONED BY` or `CLUSTER BY` clause. Later changes, clustering and comment included, go through
+A missing table is created from the whole declaration in one write plan: a `CREATE TABLE` with the columns,
+their types, nullability and comments, the table comment, the primary key (its columns are made `NOT NULL`), the
+properties and the `PARTITIONED BY` or `CLUSTER BY` clause, followed by one `ALTER TABLE ... ADD CONSTRAINT` per
+check. Later changes, clustering and comment included, go through
 [schema evolution](schema-evolution.md): with `evolution` declared (`{}` admits compatible changes), each run
 migrates the live table to the declaration before it writes, so a first run and a later run converge on the same
 table. Ownership, tags and grants are [governance](governance.md) attributes.

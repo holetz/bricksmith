@@ -44,6 +44,8 @@ bricksmith run apply --task demo.ml.plan_spend_monthly --period 2026-01-01..2026
 ```
 
 - Without `--period` (or with an empty value) the reference is today and each task goes back its own `lag`.
+  `--today DATE` replaces today for that run; a deployed job passes `--today {{job.start_time.iso_date}}`, so
+  every task of one run resolves the same periods.
 - A date is normalised to each task's period end; `lag` is not applied.
 - A range `first..last` (both included) runs once per period end of the project's period types in the range,
   oldest first: one plan and one apply per period, stopping at the first run that does not succeed. In each run a

@@ -98,7 +98,7 @@ class Events(AppendTable):
     def build(self, ctx): ...
 ```
 
-The task's declaration is the target: a missing table is created from it in one statement (see
+The task's declaration is the target: a missing table is created from it in one write plan (see
 [writes](writes.md#layout-description-and-constraints)), and on later runs added columns, widened types, comments,
 checks, properties and a changed `cluster_by` are migrated before the write, while narrowing and drops are refused
 with nothing written. For a write without a declared schema the input's columns are the declaration. Without

@@ -98,10 +98,14 @@ Discovery resolves a base without importing it when the base is:
 - a class imported from a project module under the project root (`from lib.bases import SilverTable`);
 - a bricksmith base imported from `bricksmith.tasks` (`from bricksmith.tasks import MergeTable`).
 
-Any other base, such as a class from a third-party package or a computed expression, is the
-`unfollowed_base` error naming the base; derive from a bricksmith base or a project class instead.
-A plain class that neither derives from a task base nor looks like one (declaration attributes,
-`run` or `build`) is ignored, so helper and model classes can live in task files.
+Attributes are merged along the class's method resolution order, as Python does, so a diamond of
+project bases reads the same statically and when imported.
+
+A base discovery cannot follow, such as a class from a third-party package or a computed expression,
+is the `unfollowed_base` error only when it hides the way to a task base: the chain reaches a bricksmith
+base through it, it is a non-built-in name imported from bricksmith, or the class looks like a task
+(declaration attributes, `run` or `build`) and so does a project base it follows. Any other class is
+ignored, so helper classes over third-party bases (a pydantic model, a thread) can live in task files.
 
 ## References
 
