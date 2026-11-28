@@ -123,12 +123,19 @@ def test_abstract_is_not_inherited_and_must_be_literal(tmp_path: Path) -> None:
 def test_a_base_that_cannot_be_followed_is_reported(tmp_path: Path) -> None:
     files = {
         "catalogs/main/s/a.py": """
+            import threading
+
             from bricksmith.tasks import Task
+            from bricksmith.tasks.experimental import Hidden
             from thirdparty.tasks import VendorTask
             from pydantic import BaseModel
 
             class Settings(BaseModel):
-                region: str = "north"
+                name: str = "x"
+
+            class Worker(threading.Thread):
+                def run(self):
+                    pass
 
             class Mixed(Task, VendorTask):
                 pass
@@ -136,18 +143,51 @@ def test_a_base_that_cannot_be_followed_is_reported(tmp_path: Path) -> None:
             class Vendor(VendorTask):
                 outputs = "vendor_rows"
 
+            class Leaf(Vendor):
+                reads = "vendor_rows"
+
             class Child(Mixed):
+                pass
+
+            class Odd(Hidden):
                 pass
         """,
     }
     discovery = found(tmp_path, files)
     assert discovery.definitions == ()
     assert [(d.code, d.severity, d.subject, d.line) for d in discovery.diagnostics] == [
-        ("unfollowed_base", "error", "catalogs/main/s/a.py:Child", 9),
-        ("unfollowed_base", "error", "catalogs/main/s/a.py:Mixed", 9),
-        ("unfollowed_base", "error", "catalogs/main/s/a.py:Vendor", 12),
+        ("unfollowed_base", "error", "catalogs/main/s/a.py:Child", 16),
+        ("unfollowed_base", "error", "catalogs/main/s/a.py:Leaf", 19),
+        ("unfollowed_base", "error", "catalogs/main/s/a.py:Mixed", 16),
+        ("unfollowed_base", "error", "catalogs/main/s/a.py:Odd", 28),
     ]
     assert "VendorTask cannot be followed" in discovery.diagnostics[0].message
+
+
+def test_helper_classes_over_third_party_bases_are_not_tasks(tmp_path: Path) -> None:
+    files = {
+        "catalogs/main/s/a.py": """
+            import threading
+
+            from pydantic import BaseModel
+            from thirdparty.tasks import VendorTask
+
+            class Settings(BaseModel):
+                name: str = "x"
+
+            class Worker(threading.Thread):
+                def run(self):
+                    pass
+
+            class Vendor(VendorTask):
+                outputs = "vendor_rows"
+
+            class Plain(Settings):
+                region: str = "north"
+        """,
+    }
+    discovery = found(tmp_path, files)
+    assert (discovery.definitions, discovery.diagnostics) == ((), ())
 
 
 def test_reads_are_inferred_from_run_build_and_self_methods(tmp_path: Path) -> None:

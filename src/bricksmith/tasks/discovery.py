@@ -77,6 +77,7 @@ class _Module:
     classes: dict[str, ast.ClassDef] = field(default_factory=dict)
     builtins: dict[str, str] = field(default_factory=dict)
     bricksmith_modules: set[str] = field(default_factory=set)
+    bricksmith_names: set[str] = field(default_factory=set)
     imported_names: dict[str, tuple[Path, str]] = field(default_factory=dict)
     imported_modules: dict[str, Path] = field(default_factory=dict)
 
@@ -207,6 +208,7 @@ class _Scanner:
             if _within(alias.name, _BRICKSMITH):
                 if _within(alias.name, _DECLARATION_MODULE):
                     module.bricksmith_modules.add(alias.asname or alias.name)
+                module.bricksmith_names.add(alias.asname or alias.name.split(".", 1)[0])
                 continue
             found = self._module_file(self.root.joinpath(*alias.name.split(".")))
             if found is not None:
@@ -221,6 +223,8 @@ class _Scanner:
                     module.bricksmith_modules.add(local)
                 elif _within(name, _DECLARATION_MODULE) and _builtin(alias.name) is not None:
                     module.builtins[local] = alias.name
+                else:
+                    module.bricksmith_names.add(local)
             return
         base = self.root if node.level == 0 else module.path.parent
         for _ in range(node.level - 1):
@@ -455,6 +459,20 @@ class _Scanner:
                 return True
         return False
 
+    def _needs_bases(self, module: _Module, node: ast.ClassDef, chain: _Chain) -> bool:
+        """Whether an unfollowed base hides part of a task, not a plain helper over a third-party class.
+
+        That is when the chain reaches a bricksmith base (directly or through a name imported from
+        bricksmith), or when the class looks like a task and so does a project base it follows.
+        """
+        if chain.base is not None or any(
+            (_dotted(expression) or "").split(".", 1)[0] in owner.bricksmith_names
+            for owner, expression in chain.unfollowed
+        ):
+            return True
+        parents = [item[1] for item in self.linearize(module, node).order[1:] if not isinstance(item, type)]
+        return self._task_like(node) and any(self._task_like(parent) for parent in parents)
+
     def definitions(self, module: _Module) -> Iterator[TaskDefinition]:
         for node in module.classes.values():
             subject = f"{module.relative}:{node.name}"
@@ -463,7 +481,7 @@ class _Scanner:
                 message = "the bases have no consistent method resolution order, so Python cannot create the class"
                 self.report("invalid_declaration", ERROR, subject, message, (module.relative, node.lineno))
                 continue
-            if chain.unfollowed and (chain.base is not None or self._task_like(node)):
+            if chain.unfollowed and self._needs_bases(module, node, chain):
                 for owner, expression in chain.unfollowed:
                     base = _dotted(expression) or ast.unparse(expression)
                     message = (
