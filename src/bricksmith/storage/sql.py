@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from bricksmith.storage.spec import MetricViewSpec
+    from bricksmith.storage.spec import Column, MetricViewSpec, TableDefinition, WriteSpec
 
 METRIC_VIEW_VERSION = "1.1"
 
@@ -80,3 +80,44 @@ def metric_view_body(spec: MetricViewSpec) -> str:
                 if item.comment:
                     lines.append(f"    comment: {_scalar(item.comment)}")
     return "\n".join(lines) + "\n"
+
+
+def cluster_clause(columns: Sequence[str], *, auto: bool = False) -> str:
+    """Return ``CLUSTER BY AUTO``, ``CLUSTER BY (...)`` or ``CLUSTER BY NONE`` for no columns."""
+    if auto:
+        return "CLUSTER BY AUTO"
+    return f"CLUSTER BY ({column_list(columns)})" if columns else "CLUSTER BY NONE"
+
+
+def layout_clause(spec: WriteSpec) -> str:
+    """Return the physical layout of a new table: `` PARTITIONED BY (...)``, a cluster clause or nothing."""
+    if spec.partition_by:
+        return f" PARTITIONED BY ({column_list(spec.partition_by)})"
+    if spec.cluster_by or spec.cluster_auto:
+        return " " + cluster_clause(spec.cluster_by, auto=spec.cluster_auto)
+    return ""
+
+
+def _column_ddl(column: Column) -> str:
+    ddl = f"{quote(column.name)} {column.type}{'' if column.nullable else ' NOT NULL'}"
+    return ddl + (f" COMMENT {literal(column.comment)}" if column.comment else "")
+
+
+def create_table_sql(target: str, definition: TableDefinition, spec: WriteSpec) -> str:
+    """Return the one ``CREATE TABLE`` that makes ``target`` from its full declaration.
+
+    Columns with comments, the primary key and checks as constraints, then the layout, the table
+    comment and the properties.
+    """
+    parts = [_column_ddl(column) for column in definition.columns]
+    if definition.primary_key:
+        name = f"pk_{target.rpartition('.')[2]}"
+        parts.append(f"CONSTRAINT {quote(name)} PRIMARY KEY ({column_list(definition.primary_key)})")
+    parts += [f"CONSTRAINT {quote(name)} CHECK ({expression})" for name, expression in definition.checks]
+    sql = f"CREATE TABLE {quote(target)} ({', '.join(parts)}){layout_clause(spec)}"
+    if definition.comment:
+        sql += f" COMMENT {literal(definition.comment)}"
+    if definition.properties:
+        pairs = ", ".join(f"{literal(key)} = {literal(value)}" for key, value in definition.properties)
+        sql += f" TBLPROPERTIES ({pairs})"
+    return sql

@@ -202,14 +202,14 @@ class Table(Task, builtin=True):
 def write_options(base: type[Task], values: Mapping[str, object]) -> dict[str, object]:
     """Return the write options ``base`` translates from merged attribute ``values``.
 
-    Unset attributes (``None``, empty sequences and mappings) are left to the storage defaults.
+    Unset attributes (``None`` and empty sequences) are left to the storage defaults.
     ``schema``, ``dimensions`` and ``measures`` become ordered lists of ``{"name", ...}`` entries,
     since option mappings are stored sorted.
     """
     options: dict[str, object] = {"write": getattr(base, "write_strategy", "")}
     for item in base.declaration_fields:
         value = values.get(item)
-        if item not in FIELDS and value is not None and value not in ((), [], {}):
+        if item not in FIELDS and value is not None and value not in ((), []):
             options[item] = value
     for item, key in _ORDERED.items():
         value = options.get(item)

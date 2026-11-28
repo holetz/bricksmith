@@ -33,6 +33,41 @@ class Window:
 
 
 @dataclass(frozen=True)
+class Column:
+    """One declared column of a table definition; ``type`` is the declared SQL type text."""
+
+    name: str
+    type: str
+    nullable: bool = True
+    comment: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {"comment": self.comment, "name": self.name, "nullable": self.nullable, "type": self.type}
+
+
+@dataclass(frozen=True)
+class TableDefinition:
+    """What a table is created with: columns, description, primary key, checks and properties."""
+
+    columns: tuple[Column, ...]
+    comment: str = ""
+    primary_key: tuple[str, ...] = ()
+    checks: tuple[tuple[str, str], ...] = ()
+    properties: tuple[tuple[str, str], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "checks": dict(self.checks),
+            "columns": [c.to_dict() for c in self.columns],
+            "comment": self.comment,
+            "primary_key": list(self.primary_key),
+            "properties": dict(self.properties),
+        }
+
+
+@dataclass(frozen=True)
 class MetricField:
     """One metric view dimension or measure: a name, its SQL expression and an optional comment."""
 
@@ -106,6 +141,7 @@ class WriteSpec:
     params: str = ""
     returns: str = ""
     metric_view: MetricViewSpec | None = None
+    definition: TableDefinition | None = None
     extra: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
@@ -114,6 +150,7 @@ class WriteSpec:
             "allow_duplicates": self.allow_duplicates,
             "cluster_by": "auto" if self.cluster_auto else list(self.cluster_by),
             "current": self.current,
+            "definition": self.definition.to_dict() if self.definition else None,
             "effective": self.effective,
             "force": self.force,
             "input_checks": list(self.input_checks),
@@ -289,6 +326,42 @@ def _metric_view(options: Mapping[str, object]) -> MetricViewSpec:
     return spec
 
 
+def _pairs(options: Mapping[str, object], name: str) -> tuple[tuple[str, str], ...]:
+    raw = options.get(name) or {}
+    if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
+        msg = f"{name} must be a mapping of text to text"
+        raise _fail(msg)
+    entries: dict[str, str] = raw
+    return tuple(sorted(entries.items()))
+
+
+def _definition(options: Mapping[str, object]) -> TableDefinition | None:
+    """Return the declared table definition, or ``None`` when the options carry no ``schema``."""
+    raw = options.get("schema")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw or not all(isinstance(c, dict) for c in raw):
+        msg = "schema must be a non-empty list of {name, type, nullable, comment} columns"
+        raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    columns = tuple(
+        Column(
+            _identifier(c.get("name"), "schema column"),
+            _text(c.get("type"), "schema column type"),
+            c.get("nullable", True) is not False,
+            str(c.get("comment", "")),
+        )
+        for c in entries
+    )
+    comment = options.get("comment", "")
+    if not isinstance(comment, str):
+        msg = "comment must be text"
+        raise _fail(msg)
+    return TableDefinition(
+        columns, comment, _columns(options, "primary_key"), _pairs(options, "checks"), _pairs(options, "properties")
+    )
+
+
 def resolve_strategy(options: Mapping[str, object], operation: str | None) -> str:
     """Return the strategy: the operation when it names one, else ``metadata.write`` for the generic ``write``."""
     declared = options.get("write")
@@ -340,6 +413,7 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         params=str(options.get("params", "")),
         returns=str(options.get("returns", "")),
         metric_view=_metric_view(options) if strategy == "metric_view" else None,
+        definition=_definition(options) if strategy in TABLE_STRATEGIES else None,
     )
     if strategy == "replace_partitions":
         if not partition_by and window is None and not partitions:

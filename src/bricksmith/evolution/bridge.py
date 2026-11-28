@@ -21,7 +21,7 @@ def plan_for_write(spark: Any, physical: str, data: Any, options: Mapping[str, o
 
     A ``Table`` task's options carry its declared schema, which is the declaration; otherwise the declaration
     is the input's columns and the table's checks, keys, properties and comments are kept as they are.
-    Blocked operations raise before anything is written.
+    A declared ``cluster_by`` is managed too. Blocked operations raise before anything is written.
     """
     raw = options.get(EVOLUTION_KEY)
     if raw is None:
@@ -36,7 +36,10 @@ def plan_for_write(spark: Any, physical: str, data: Any, options: Mapping[str, o
         if "schema" in options
         else schema_from_columns(data.schema.jsonValue(), base=live)
     )
-    plan = plan_migration(physical, declared, live, policy)
+    cluster_by = options.get("cluster_by")
+    plan = plan_migration(
+        physical, declared, live, policy, cluster_by=cluster_by if isinstance(cluster_by, list | str) else None
+    )
     if plan.blocked:
         listing = "; ".join(f"{o.description}: {o.blocked}" for o in plan.blocked)
         msg = f"{physical}: the input schema needs changes the evolution policy does not allow ({listing})"
