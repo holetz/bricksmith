@@ -1,4 +1,4 @@
-"""Closing-based feature store on the selected workspace: Spark equals the row engine; loads replace by closing."""
+"""Closing-based feature store on the selected workspace: Spark equals the row engine; loads merge by closing."""
 # ruff: noqa: PT018 - dense assertions on run outcomes
 
 from __future__ import annotations
@@ -126,26 +126,27 @@ TASK = """
 import datetime
 
 from bricksmith.mlops.featurestore import parse_feature_table
-from bricksmith.mlops.featurestore.spark import check_frame, stamp_availability
-from bricksmith.tasks import task
+from bricksmith.mlops.featurestore.spark import stamp_availability
+from bricksmith.tasks import FeatureTable
 
 DECLARATION = DECLARATION_VALUE
 
 
-@task(kind="features", outputs="balances", metadata={"feature_table": DECLARATION_VALUE})
-def balances(ctx):
-    rows = ROWS_VALUE
-    duplicate = ctx.execution.parameters.get("duplicate") == "yes"
-    if duplicate:
-        rows = rows + rows[:1]
-    ddl = "account_id BIGINT, described DATE, balance DOUBLE, segment STRING, history ARRAY<DOUBLE>"
-    frame = ctx.io.spark.createDataFrame(rows, ddl)
-    stamped = stamp_availability(frame, parse_feature_table(DECLARATION), described="described")
-    ctx.write("balances", stamped)
+class Balances(FeatureTable):
+    schema = {"account_id": "bigint", "closing_date": "date"}
+ATTRIBUTES
+    def build(self, ctx):
+        rows = ROWS_VALUE
+        duplicate = ctx.execution.parameters.get("duplicate") == "yes"
+        if duplicate:
+            rows = rows + rows[:1]
+        ddl = "account_id BIGINT, described DATE, balance DOUBLE, segment STRING, history ARRAY<DOUBLE>"
+        frame = ctx.io.spark.createDataFrame(rows, ddl)
+        return stamp_availability(frame, parse_feature_table(DECLARATION), described="described")
 """
 
 
-def test_feature_table_task_replaces_by_closing_and_refuses_duplicate_keys(
+def test_feature_table_task_merges_by_closing_and_refuses_duplicate_keys(
     remote_context: ExecutionContext, remote_clients: Clients, test_schema: str, tmp_path: Path
 ) -> None:
     spark = remote_clients.spark()
@@ -156,7 +157,9 @@ def test_feature_table_task_replaces_by_closing_and_refuses_duplicate_keys(
         project = tmp_path / f"p{len(list(tmp_path.iterdir()))}"
         path = project / "catalogs/demo/fs/balances.py"
         path.parent.mkdir(parents=True)
-        text = textwrap.dedent(TASK).replace("DECLARATION_VALUE", repr(DECLARATION)).replace("ROWS_VALUE", repr(rows))
+        attributes = "".join(f"    {key} = {value!r}\n" for key, value in DECLARATION.items())
+        text = textwrap.dedent(TASK).replace("ATTRIBUTES\n", attributes)
+        text = text.replace("DECLARATION_VALUE", repr(DECLARATION)).replace("ROWS_VALUE", repr(rows))
         path.write_text(text, encoding="utf-8")
         context = dataclasses.replace(
             remote_context,
@@ -168,7 +171,7 @@ def test_feature_table_task_replaces_by_closing_and_refuses_duplicate_keys(
         plan = build_plan(graph)
         assert not plan.errors, plan.errors
         options = plan.entries[0].targets[0].options
-        assert options["write"] == "replace_partitions" and options["keys"] == ["account_id", "closing_date"]
+        assert options["write"] == "merge" and options["keys"] == ["account_id", "closing_date"]
         return apply_plan(plan, graph, project_root=project, execution=context, table_io=SparkTableIO(spark))
 
     def stored() -> dict[tuple[int, date], float | None]:
@@ -179,8 +182,9 @@ def test_feature_table_task_replaces_by_closing_and_refuses_duplicate_keys(
     assert stored() == {(a, shift(d, 1, "monthly")): float(a) for a in (1, 2) for d in CLOSINGS[:2]}
 
     rerun = [(1, CLOSINGS[1], 99.0, "a", [1.0])]  # re-run the January closing (stored at February)
-    assert run(rerun).ok
-    assert stored() == {(1, date(2024, 1, 31)): 1.0, (2, date(2024, 1, 31)): 2.0, (1, date(2024, 2, 29)): 99.0}
+    assert run(rerun).ok  # the merge updates the re-run key and keeps the closing's other rows
+    january, february = date(2024, 1, 31), date(2024, 2, 29)
+    assert stored() == {(1, january): 1.0, (2, january): 2.0, (1, february): 99.0, (2, february): 2.0}
 
     failed = run(rerun, duplicate="yes")
     assert not failed.ok and "unique" in str(failed.results[0].error), failed.to_json()

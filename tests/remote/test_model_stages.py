@@ -158,26 +158,28 @@ TASK = """
 from bricksmith.mlops.featurestore import parse_feature_table
 from bricksmith.mlops.stages import parse_development
 from bricksmith.mlops.stages.spark import build_abt, prediction_frame
-from bricksmith.tasks import task
+from bricksmith.tasks import ModelMonitor, Task
 
 POPULATION_DDL = POPULATION_DDL_VALUE
 FEATURE_DDL = FEATURE_DDL_VALUE
 
 
-@task(kind="table", outputs="churn_predictions", metadata={"write": "overwrite", "model_monitoring": MONITORING_VALUE})
-def churn_predictions(ctx):
-    spark = ctx.io.spark
-    development = parse_development(DEVELOPMENT_VALUE)
-    definitions = {"balances": parse_feature_table(FEATURES_VALUE)}
-    population = spark.createDataFrame(POPULATION_VALUE, POPULATION_DDL)
-    frames = {"balances": spark.createDataFrame(FEATURE_ROWS_VALUE, FEATURE_DDL)}
-    out = None
-    for sample in ("dev", "oot", "ttd"):
-        abt = build_abt(population, development, sample, purpose="scoring", definitions=definitions, frames=frames)
-        scored = abt.data.withColumn("score", (abt.data["account_id"] * 37 % 40) / 40)
-        part = prediction_frame(scored, development, model_version=2)
-        out = part if out is None else out.unionByName(part)
-    ctx.write("churn_predictions", out)
+class ChurnPredictions(ModelMonitor, Task):
+    operations = ("overwrite",)
+MONITORING_ATTRIBUTES
+    def run(self, ctx):
+        spark = ctx.io.spark
+        development = parse_development(DEVELOPMENT_VALUE)
+        definitions = {"balances": parse_feature_table(FEATURES_VALUE)}
+        population = spark.createDataFrame(POPULATION_VALUE, POPULATION_DDL)
+        frames = {"balances": spark.createDataFrame(FEATURE_ROWS_VALUE, FEATURE_DDL)}
+        out = None
+        for sample in ("dev", "oot", "ttd"):
+            abt = build_abt(population, development, sample, purpose="scoring", definitions=definitions, frames=frames)
+            scored = abt.data.withColumn("score", (abt.data["account_id"] * 37 % 40) / 40)
+            part = prediction_frame(scored, development, model_version=2)
+            out = part if out is None else out.unionByName(part)
+        ctx.write("churn_predictions", out)
 """
 
 
@@ -192,13 +194,13 @@ def test_a_task_writes_predictions_that_model_monitoring_reads(
     values = {
         "POPULATION_DDL_VALUE": POPULATION_DDL,
         "FEATURE_DDL_VALUE": FEATURE_DDL,
-        "MONITORING_VALUE": MONITORING,
         "DEVELOPMENT_VALUE": DEVELOPMENT,
         "FEATURES_VALUE": FEATURES,
         "POPULATION_VALUE": [tuple(r.values()) for r in population()],
         "FEATURE_ROWS_VALUE": [tuple(r.values()) for r in features()],
     }
-    text = textwrap.dedent(TASK)
+    monitoring = "".join(f"    monitoring_{key} = {value!r}\n" for key, value in MONITORING.items())
+    text = textwrap.dedent(TASK).replace("MONITORING_ATTRIBUTES\n", monitoring)
     for name, value in values.items():
         text = text.replace(name, repr(value))
     path.write_text("import datetime\n" + text, encoding="utf-8")

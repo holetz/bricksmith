@@ -1,5 +1,5 @@
 """Storage strategies on the selected workspace with tiny synthetic tables in a test-owned schema."""
-# ruff: noqa: ARG005, E501, PT017, PT018, S608 - compact fakes and dense assertions in synthetic tests
+# ruff: noqa: ARG005, PT017, PT018, S608 - compact fakes and dense assertions in synthetic tests
 
 from __future__ import annotations
 
@@ -283,20 +283,27 @@ def test_registry_metadata_is_applied_on_write_and_keeps_unrelated_metadata(stor
 FILES = {
     "bricksmith.toml": "",
     "catalogs/lg/stage/seed.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import OverwriteTable
 
-        @task(kind="table", outputs="orders", metadata={"write": "overwrite"})
-        def seed(ctx):
-            frame = ctx.io.spark.createDataFrame([(1, "x", 5), (2, "x", 7), (3, "y", 1)], "id INT, customer STRING, amount INT")
-            ctx.write("orders", frame)
+        class Seed(OverwriteTable):
+            outputs = "orders"
+            schema = {"id": "int", "customer": "string", "amount": "int"}
+
+            def build(self, ctx):
+                rows = [(1, "x", 5), (2, "x", 7), (3, "y", 1)]
+                return ctx.io.spark.createDataFrame(rows, "id INT, customer STRING, amount INT")
     """,
     "catalogs/lg/stage/totals.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import MergeTable
 
-        @task(kind="table", outputs="totals", metadata={"write": "merge", "keys": ["customer"], "protected": True})
-        def totals(ctx):
-            orders = ctx.read("orders")
-            ctx.write("totals", orders.groupBy("customer").sum("amount").withColumnRenamed("sum(amount)", "total"))
+        class Totals(MergeTable):
+            schema = {"customer": "string", "total": "bigint"}
+            keys = ["customer"]
+            protected = True
+
+            def build(self, ctx):
+                orders = ctx.read("orders")
+                return orders.groupBy("customer").sum("amount").withColumnRenamed("sum(amount)", "total")
     """,
 }
 

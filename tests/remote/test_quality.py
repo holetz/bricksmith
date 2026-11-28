@@ -1,5 +1,5 @@
 """Quality on the selected workspace: Spark comparison, checks, and check tasks / write conditions in the runner."""
-# ruff: noqa: E501, PT018 - dense assertions and synthetic SQL in remote tests
+# ruff: noqa: PT018 - dense assertions and synthetic SQL in remote tests
 
 from __future__ import annotations
 
@@ -279,20 +279,25 @@ def test_check_task_and_write_conditions_run_through_the_runner(
     files = {
         "bricksmith.toml": "",
         "catalogs/lg/stage/seed.py": f"""
-            from bricksmith.tasks import task
+            from bricksmith.tasks import OverwriteTable
 
-            @task(kind="table", outputs="orders", metadata={{"write": "overwrite", "input_checks": {json.dumps(input_checks)}, "target_checks": {json.dumps(target_checks)}}})
-            def seed(ctx):
-                ctx.write("orders", ctx.io.spark.createDataFrame([(1, "a"), (2, "b")], "id INT, kind STRING"))
+            class Seed(OverwriteTable):
+                outputs = "orders"
+                schema = {{"id": "int", "kind": "string"}}
+                input_checks = {json.dumps(input_checks)}
+                target_checks = {json.dumps(target_checks)}
+
+                def build(self, ctx):
+                    return ctx.io.spark.createDataFrame([(1, "a"), (2, "b")], "id INT, kind STRING")
         """,
         "catalogs/lg/stage/check_orders.py": """
             from bricksmith.quality import Check, require_check
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="check")
-            def check_orders(ctx):
-                require_check(Check.grain("id"), ctx.read("orders"))
-                require_check(Check.accepted_values("kind", ["a", "b"]), ctx.read("orders"))
+            class CheckOrders(Task):
+                def run(self, ctx):
+                    require_check(Check.grain("id"), ctx.read("orders"))
+                    require_check(Check.accepted_values("kind", ["a", "b"]), ctx.read("orders"))
         """,
     }
     _project(tmp_path, files)

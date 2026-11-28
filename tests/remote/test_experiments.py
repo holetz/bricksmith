@@ -39,15 +39,17 @@ keys = ["id"]
 """
 TASKS = {
     "events.py": """
-        @task(kind="table")
-        def events(ctx):
-            ctx.write("events", None)
+        class Events(Task):
+            def run(self, ctx):
+                ctx.write("events", None)
     """,
     "report.py": """
-        @task(kind="table", metadata={"write": "overwrite"})
-        def report(ctx):
-            factor = ctx.execution.parameters.get("factor", 1)
-            ctx.write("report", ctx.read("events").selectExpr("id", f"value * {factor} AS value"))
+        class Report(Task):
+            operations = ("overwrite",)
+
+            def run(self, ctx):
+                factor = ctx.execution.parameters.get("factor", 1)
+                ctx.write("report", ctx.read("events").selectExpr("id", f"value * {factor} AS value"))
     """,
 }
 
@@ -59,7 +61,7 @@ def test_pinned_isolated_revision_leaves_baseline_untouched_and_cleans_up(
     folder = tmp_path / "catalogs/main/sales"
     folder.mkdir(parents=True)
     for name, body in TASKS.items():
-        (folder / name).write_text("from bricksmith.tasks import task\n" + textwrap.dedent(body), encoding="utf-8")
+        (folder / name).write_text("from bricksmith.tasks import Task\n" + textwrap.dedent(body), encoding="utf-8")
     context = dataclasses.replace(
         remote_context, catalogs={"main": catalog}, schemas={"sales": test_schema}, parameters={"factor": 1}
     )
