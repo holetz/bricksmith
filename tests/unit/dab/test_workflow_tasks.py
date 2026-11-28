@@ -194,6 +194,30 @@ def test_the_emitted_job_tasks_are_native_bundle_tasks(tmp_path: Path) -> None:
     assert native["main_sales_gate"].environment_key is None
 
 
+def test_only_none_leaves_a_workflow_attribute_unset() -> None:
+    from bricksmith.tasks import Pipeline, PythonScript  # noqa: PLC0415
+
+    class Lake(Pipeline):
+        pipeline_id = "p1"
+        full_refresh = False
+
+    class Plain(Pipeline):
+        pipeline_id = "p1"
+
+    class Gate(Condition):
+        left = ""
+        right = "0"
+
+    class Script(PythonScript):
+        path = "src/run.py"
+        parameters = ()
+
+    assert Lake.declaration.options["task"] == {"pipeline_id": "p1", "full_refresh": False}
+    assert Plain.declaration.options["task"] == {"pipeline_id": "p1"}
+    assert Gate.declaration.options["task"] == {"op": "EQUAL_TO", "left": "", "right": "0"}
+    assert Script.declaration.options["task"] == {"python_file": "src/run.py", "parameters": []}
+
+
 def test_job_selection_picks_workflow_tasks_by_id_pattern(tmp_path: Path) -> None:
     root = project(tmp_path, EVERY_KIND, '[jobs.a]\nselect = ["main.sales.load", "main.sales.gate", "main.sales.n*"]\n')
     assembly = build_resources(root)

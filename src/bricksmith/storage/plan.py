@@ -230,7 +230,7 @@ def scd2_invariant_steps(target: str, spec: WriteSpec) -> list[Step]:
 
 
 def _scd2_steps(
-    spec: WriteSpec, base: Sequence[str], target: str, *, create: Step | None
+    spec: WriteSpec, base: Sequence[str], target: str, *, create: Sequence[Step] | None
 ) -> tuple[list[Step], list[Step]]:
     t = quote(target)
     eff, vf, vt, cur = (quote(c) for c in (spec.effective, spec.valid_from, spec.valid_to, spec.current))
@@ -256,7 +256,7 @@ def _scd2_steps(
                 )
             )
     else:
-        pre.append(create)
+        pre += create
     cols = column_list(base, "s.")
     changed = (
         f"SELECT {cols}, (c.{k0} IS NOT NULL) AS {SCD2_HAS_CURRENT} FROM {INPUT} AS s "
@@ -343,8 +343,8 @@ def _declared_columns(definition: TableDefinition, cols: Sequence[str]) -> list[
     return declared
 
 
-def _create_step(target: str, spec: WriteSpec, base: Sequence[str]) -> Step:
-    """Create the empty table: from its full declaration in one statement, else shaped like the input."""
+def _create_steps(target: str, spec: WriteSpec, base: Sequence[str]) -> list[Step]:
+    """Create the empty table: from its full declaration (then its checks), else shaped like the input."""
     t = quote(target)
     if spec.strategy == "scd2":
         if spec.definition is not None:
@@ -355,14 +355,24 @@ def _create_step(target: str, spec: WriteSpec, base: Sequence[str]) -> Step:
                 Column(spec.current, "boolean"),
             )
             definition = replace(spec.definition, columns=(*spec.definition.columns, *generated))
-            return Step(CREATE, "create the empty history table", create_table_sql(target, definition, spec))
+            return _declared_steps(target, definition, spec, "create the empty history table")
         eff, vf, vt, cur = (quote(c) for c in (spec.effective, spec.valid_from, spec.valid_to, spec.current))
         select = f"SELECT {column_list(base)}, {eff} AS {vf}, {eff} AS {vt}, true AS {cur} FROM {INPUT} WHERE 1 = 0"
-        return Step(CREATE, "create the empty history table", f"CREATE TABLE {t}{layout_clause(spec)} AS {select}")
+        return [Step(CREATE, "create the empty history table", f"CREATE TABLE {t}{layout_clause(spec)} AS {select}")]
     if spec.definition is not None:
-        return Step(CREATE, "create the table from its declaration", create_table_sql(target, spec.definition, spec))
+        return _declared_steps(target, spec.definition, spec, "create the table from its declaration")
     sql = f"CREATE TABLE {t}{layout_clause(spec)} AS SELECT {column_list(base)} FROM {INPUT} WHERE 1 = 0"
-    return Step(CREATE, "create the empty table", sql)
+    return [Step(CREATE, "create the empty table", sql)]
+
+
+def _declared_steps(target: str, definition: TableDefinition, spec: WriteSpec, description: str) -> list[Step]:
+    """Return the create step of a declared table and one step adding each of its check constraints."""
+    create, *checks = create_table_sql(target, definition, spec)
+    added = [
+        Step(CREATE, f"add the check constraint {name}", sql)
+        for (name, _), sql in zip(definition.checks, checks, strict=True)
+    ]
+    return [Step(CREATE, description, create), *added]
 
 
 def _table_steps(  # noqa: C901, PLR0912, PLR0915 - one branch per strategy
@@ -415,7 +425,7 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0915 - one branch per strategy
     pre: list[Step] = []
     window_checks, input_filter = _window_steps(spec)
     mutate: list[Step]
-    create = None if exists else _create_step(target, spec, base)
+    create = None if exists else _create_steps(target, spec, base)
     if spec.strategy in ("overwrite", "static_refresh"):
         if spec.strategy == "static_refresh" and not spec.force:
             pre.append(Step(GUARD, "skip when the target already has rows (static output); force: true overrides"))
@@ -423,7 +433,7 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0915 - one branch per strategy
         if create is None:
             mutate = [Step(MUTATE, "replace the whole table", f"INSERT OVERWRITE {quote(target)} {select}")]
         elif spec.definition is not None:
-            pre.append(create)
+            pre += create
             mutate = [Step(MUTATE, "insert the input into the new table", f"INSERT INTO {quote(target)} {select}")]
         else:
             sql = f"CREATE TABLE {quote(target)}{layout_clause(spec)} AS {select}"
@@ -435,13 +445,13 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0915 - one branch per strategy
         extra, mutate = _replace_steps(spec, base, target, values)
         pre += extra
         if create is not None:
-            pre.append(create)
+            pre += create
     elif spec.strategy in ("append", "merge"):
         pre += window_checks
         if spec.keys:
             pre += _key_steps(spec.keys)
         if create is not None:
-            pre.append(create)
+            pre += create
         if spec.keys:
             mutate = _merge_steps(spec, base, target)
         else:

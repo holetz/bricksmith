@@ -1,4 +1,4 @@
-"""A table is created from its full declaration in one statement, with its physical layout."""
+"""A table is created from its full declaration with its physical layout; its checks are added right after."""
 
 from __future__ import annotations
 
@@ -29,17 +29,21 @@ def test_a_merge_table_is_created_from_its_full_declaration() -> None:
         schema = SCHEMA
         keys = "id"
         comment = "orders by day"
-        primary_key = ("id",)
-        checks: ClassVar = {"positive": "amount > 0"}
+        primary_key = ("id", "day")
+        checks: ClassVar = {"positive": "amount > 0", "recent": "day > '2020-01-01'"}
         properties: ClassVar = {"quality": "silver"}
         cluster_by = ("day",)
 
     create = (
-        f"CREATE TABLE `main`.`s`.`orders` ({COLUMNS}, CONSTRAINT `pk_orders` PRIMARY KEY (`id`), "
-        "CONSTRAINT `positive` CHECK (amount > 0)) CLUSTER BY (`day`) COMMENT 'orders by day' "
-        "TBLPROPERTIES ('quality' = 'silver')"
+        "CREATE TABLE `main`.`s`.`orders` (`id` bigint NOT NULL COMMENT 'order id', `day` date NOT NULL, "
+        "`amount` decimal(10,2), CONSTRAINT `pk_orders` PRIMARY KEY (`id`, `day`)) CLUSTER BY (`day`) "
+        "COMMENT 'orders by day' TBLPROPERTIES ('quality' = 'silver')"
     )
-    assert steps(Orders, CREATE) == [create]
+    assert steps(Orders, CREATE) == [
+        create,
+        "ALTER TABLE `main`.`s`.`orders` ADD CONSTRAINT `positive` CHECK (amount > 0)",
+        "ALTER TABLE `main`.`s`.`orders` ADD CONSTRAINT `recent` CHECK (day > '2020-01-01')",
+    ]
     assert steps(Orders, MUTATE)[0].startswith(
         "MERGE INTO `main`.`s`.`orders` AS t USING {input} AS s ON t.`id` = s.`id` "
         "WHEN MATCHED THEN UPDATE SET t.`day` = s.`day`, t.`amount` = s.`amount` "

@@ -55,10 +55,6 @@ def _checked(value: object, tag: str, what: str, subject: str) -> object:
     return value
 
 
-def _unset(value: object) -> bool:
-    return value is None or value is False or value in ("", (), [], {}) or (type(value) is int and value == 0)
-
-
 class _Workflow(Task):
     """A job task of the bundles field ``job_field``, built from the typed ``attributes``.
 
@@ -80,7 +76,7 @@ class _Workflow(Task):
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
         """Validate the task fields and translate the attributes into the job task payload."""
         subject = str(values.get("name") or default_name)
-        missing = [item for item in cls.required if _unset(values.get(item))]
+        missing = [item for item in cls.required if values.get(item) is None]
         if missing:
             raise _fail(subject, f"a {kind_of(cls)} task declares {', '.join(missing)}")
         options: dict[str, object] = {"task": cls.payload(values, subject), **cls.settings(values, subject)}
@@ -106,7 +102,7 @@ class _Workflow(Task):
         payload: dict[str, object] = {}
         for item, key, tag in cls.attributes:
             value = values.get(item)
-            if not _unset(value):
+            if value is not None:
                 payload[key] = _checked(value, tag, item, subject)
         return payload
 
@@ -135,7 +131,7 @@ class PythonScript(_Workflow, builtin=True):
     attributes = (("path", "python_file", TEXT), ("parameters", "parameters", TEXTS))
     required = ("path",)
     path: ClassVar[str | None] = None
-    parameters: ClassVar[Sequence[str]] = ()
+    parameters: ClassVar[Sequence[str] | None] = None
 
 
 class PythonWheel(_Workflow, builtin=True):
@@ -151,7 +147,7 @@ class PythonWheel(_Workflow, builtin=True):
     required = ("package_name", "entry_point")
     package_name: ClassVar[str | None] = None
     entry_point: ClassVar[str | None] = None
-    parameters: ClassVar[Sequence[str]] = ()
+    parameters: ClassVar[Sequence[str] | None] = None
 
 
 class SparkJar(_Workflow, builtin=True):
@@ -162,7 +158,7 @@ class SparkJar(_Workflow, builtin=True):
     attributes = (("main_class_name", "main_class_name", TEXT), ("parameters", "parameters", TEXTS))
     required = ("main_class_name",)
     main_class_name: ClassVar[str | None] = None
-    parameters: ClassVar[Sequence[str]] = ()
+    parameters: ClassVar[Sequence[str] | None] = None
 
 
 class SparkSubmit(_Workflow, builtin=True):
@@ -172,7 +168,7 @@ class SparkSubmit(_Workflow, builtin=True):
     job_field = "spark_submit_task"
     attributes = (("parameters", "parameters", TEXTS),)
     required = ("parameters",)
-    parameters: ClassVar[Sequence[str]] = ()
+    parameters: ClassVar[Sequence[str] | None] = None
 
 
 class Sql(_Workflow, builtin=True):
@@ -192,7 +188,7 @@ class Sql(_Workflow, builtin=True):
     def payload(cls, values: Mapping[str, object], subject: str) -> dict[str, object]:
         """Add exactly one of the query, file or alert."""
         sources = {"query_id": ("query", "query_id"), "file": ("file", "path"), "alert_id": ("alert", "alert_id")}
-        chosen = [item for item in sources if not _unset(values.get(item))]
+        chosen = [item for item in sources if values.get(item) is not None]
         if len(chosen) != 1:
             raise _fail(subject, f"a sql task declares exactly one of query_id, file or alert_id, got {chosen}")
         key, inner = sources[chosen[0]]
@@ -221,7 +217,7 @@ class Dbt(_Workflow, builtin=True):
         ("warehouse_id", "warehouse_id", TEXT),
     )
     required = ("commands",)
-    commands: ClassVar[Sequence[str]] = ()
+    commands: ClassVar[Sequence[str] | None] = None
     project_directory: ClassVar[str | None] = None
     profiles_directory: ClassVar[str | None] = None
     catalog: ClassVar[str | None] = None
@@ -237,7 +233,7 @@ class Pipeline(_Workflow, builtin=True):
     attributes = (("pipeline_id", "pipeline_id", TEXT), ("full_refresh", "full_refresh", FLAG))
     required = ("pipeline_id",)
     pipeline_id: ClassVar[str | None] = None
-    full_refresh: ClassVar[bool] = False
+    full_refresh: ClassVar[bool | None] = None
 
 
 class Condition(_Workflow, builtin=True):
@@ -272,7 +268,7 @@ class ForEach(_Workflow, builtin=True):
     required = ("iterate", "inputs")
     iterate: ClassVar[str | None] = None
     inputs: ClassVar[str | Sequence[object] | None] = None
-    concurrency: ClassVar[int] = 0
+    concurrency: ClassVar[int | None] = None
 
     @classmethod
     def settings(cls, values: Mapping[str, object], subject: str) -> dict[str, object]:
@@ -338,9 +334,9 @@ class PowerBi(_Workflow, builtin=True):
     required = ("connection_resource_name", "power_bi_model", "tables")
     connection_resource_name: ClassVar[str | None] = None
     power_bi_model: ClassVar[Mapping[str, object] | None] = None
-    tables: ClassVar[Sequence[Mapping[str, object]]] = ()
+    tables: ClassVar[Sequence[Mapping[str, object]] | None] = None
     warehouse_id: ClassVar[str | None] = None
-    refresh_after_update: ClassVar[bool] = False
+    refresh_after_update: ClassVar[bool | None] = None
 
 
 class CleanRoomNotebook(_Workflow, builtin=True):
