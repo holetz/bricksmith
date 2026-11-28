@@ -3,7 +3,7 @@ type: how-to
 title: "Data stability"
 description: "How to declare data-stability checks on tasks and read their dashboard-ready results."
 resource: "src/bricksmith/monitor/**"
-timestamp: "2026-11-24T16:20:00-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -24,24 +24,24 @@ The [end-to-end model flow](model-flow.md) declares data stability on the featur
 ## Declare it on a task
 
 ```python
-@task(
-    kind="table",
-    metadata={
-        "write": "overwrite",
-        "stability": {
-            "period": "month",  # required: the column that splits the table into periods
-            "exclude": ["sale_id"],  # never monitored (period, segments and weight never are)
-            "segments": ["channel", ["channel", "region"]],
-            "baseline": {"kind": "fixed", "start": "2026-01", "end": "2026-03"},
-            "gate": {"fail_on": ["red"]},  # default: warn only
-        },
-    },
-)
-def sales_monthly(ctx): ...
+from bricksmith.tasks import OverwriteTable, StabilityMonitor
+
+
+class SalesMonthly(StabilityMonitor, OverwriteTable):
+    schema = {"sale_id": "int", "month": "string", "channel": "string", "region": "string", "amount": "double"}
+    stability_period = "month"  # required: the column that splits the table into periods
+    stability_exclude = ("sale_id",)  # never monitored (period, segments and weight never are)
+    stability_segments = ("channel", ("channel", "region"))
+    stability_baseline = {"kind": "fixed", "start": "2026-01", "end": "2026-03"}
+    stability_gate = {"fail_on": ["red"]}  # default: warn only
+
+    def build(self, ctx): ...
 ```
 
-A declaration must be a literal, because tasks are discovered statically. A task with several outputs gives one
-declaration per output in a list, each with `output` naming it. The full list of keys:
+`StabilityMonitor` is a mixin: combine it with the base that writes the table (`OverwriteTable` here, or `Task`
+for a task that writes its outputs itself); it never sets the kind. Every key below is an attribute prefixed
+`stability_` (`limits` is `stability_limits`), and its value must be a literal, because tasks are discovered
+statically. On a task with several outputs, `stability_output` names the one to watch. The full list of keys:
 
 | Key | Default | Meaning |
 |---|---|---|
@@ -80,8 +80,8 @@ now fail plan with `invalid_stability`:
 
 - a rule whose `metric` is not a stability metric, inline or in a rules file (for example `"PSI"` or
   `"mean_shfit"`). Such a rule never matched, so its limits never applied. The error lists the known metrics;
-- an `exclude` given as a string (`"exclude": "sale_id"`). It was read letter by letter, so the column was still
-  monitored. Write `"exclude": ["sale_id"]`;
+- an `exclude` given as a string (`stability_exclude = "sale_id"`). It was read letter by letter, so the column was
+  still monitored. Write `stability_exclude = ("sale_id",)`;
 - an `epsilon` of `0`, a negative value or a non-finite one. With `0`, every PSI or CSI with an empty bin failed
   at run time. Remove the key to use the default `1e-4`.
 
@@ -223,7 +223,10 @@ invisible. Declare `cadence` (`day`, `week` or `month`) and the check reads the 
   `settle_days` the periods ending within N days of `as_of`.
 
 ```python
-"stability": {"period": "month", "cadence": "month", "expected_by": 5, "settle_periods": 1}
+stability_period = "month"
+stability_cadence = "month"
+stability_expected_by = 5
+stability_settle_periods = 1
 ```
 
 The quality freshness check stays the tool for row-level timestamps.
@@ -346,7 +349,9 @@ overwrites what was reported before. To answer "what did the monitor say about 2
 declare `history: true`. Two append-only tables are added, written the same way as `stability_revisions`:
 
 ```python
-metadata = {"stability": {"period": "month", "history": True, "history_periods": 12}}
+stability_period = "month"
+stability_history = True
+stability_history_periods = 12
 ```
 
 - `stability_results_history` holds, for every run, the results that run emitted, plus `judged_at` (the run's
@@ -431,7 +436,9 @@ Re-published history (late loads, corrections) silently changes numbers that wer
 time it saw the period:
 
 ```python
-metadata = {"stability": {"period": "month", "revision": True, "refresh_periods": 3}}
+stability_period = "month"
+stability_revision = True
+stability_refresh_periods = 3
 ```
 
 The first publication goes to one extra table, `stability_revisions`, written once per period and never rewritten.
@@ -588,7 +595,9 @@ informational_segments = ["channel=pilot"]   # or controlled_segments = [...]: e
 ```
 
 ```python
-"stability": {"period": "month", "segments": ["channel"], "rules": "monitoring/rules.toml"}
+stability_period = "month"
+stability_segments = ("channel",)
+stability_rules = "monitoring/rules.toml"
 ```
 
 - **Path base.** A relative rules file path resolves against the project root (the `--project` of the plan and run

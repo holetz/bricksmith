@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-10-13T23:22:14-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -31,7 +31,7 @@ version. Resources not covered by Python (for example Beta kinds) stay hand-writ
 
 ## Declare resources and jobs
 
-Everything lives in `bricksmith.toml`:
+Resources and jobs live in `bricksmith.toml`; job tasks other than bricksmith runs are [workflow tasks](#workflow-tasks):
 
 ```toml
 [bundle]
@@ -56,24 +56,68 @@ max_concurrent_runs = 1
 timeout_seconds = 3600
 notify_failure = ["ops@example.com"]
 run_as_service_principal = "<application-id>"
-
-[[jobs.nightly.steps]]
-key = "gate"
-kind = "condition"                   # script, notebook, condition or run_job
-left = "1"
-right = "1"
-after = ["main.sales.agg"]
-
-[[jobs.nightly.steps]]
-key = "export"
-kind = "script"
-path = "src/export.py"
-after = ["gate:true"]
 ```
 
-Script and notebook paths are relative to the bundle root; notebook paths keep their extension
-(`src/report.py`, `src/report.ipynb`). Each selected task runs through `bricksmith-run` with the project path of the deployed bundle files. Order
-inside the job mirrors the dependency graph; steps add their own edges with `after` and `before`.
+Each selected bricksmith task runs through `bricksmith-run` with the project path of the deployed bundle files.
+Order inside the job mirrors the dependency graph.
+
+## Workflow tasks
+
+Databricks job tasks that are not bricksmith runs are task classes too, in the same tree and graph, selected like
+any other task. A workflow task writes nothing; it waits for other tasks through `after`, which names task ids or
+task names in the same schema. A local `bricksmith run` plans it as skipped: it runs only in a deployed job.
+
+```python
+# catalogs/main/sales/workflow.py
+from bricksmith.tasks import Condition, Notebook, PythonScript, RunJob
+
+
+class Gate(Condition):
+    left = "{{job.parameters.rows}}"
+    op = "GREATER_THAN"
+    right = "0"
+    after = "agg"  # main.sales.agg
+
+
+class Export(PythonScript):
+    path = "src/export.py"
+    parameters = ["--format", "csv"]
+    after = "gate:true"  # only on the condition's true branch
+
+
+class Report(Notebook):
+    path = "src/report.py"
+    base_parameters = {"label": "nightly"}
+    after = "export"
+    max_retries = 1
+
+
+class Publish(RunJob):
+    job = "publish"  # another job's key in [jobs]
+    after = "gate:true"
+```
+
+| Base | Attributes |
+|---|---|
+| `Notebook` | `path`, `base_parameters` |
+| `PythonScript` | `path`, `parameters` |
+| `PythonWheel` | `package_name`, `entry_point`, `parameters` |
+| `SparkJar` | `main_class_name`, `parameters` |
+| `SparkSubmit` | `parameters` |
+| `Sql` | `warehouse_id` and exactly one of `query_id`, `file` or `alert_id`; `parameters` |
+| `Dbt` | `commands`, `project_directory`, `profiles_directory`, `catalog`, `schema`, `warehouse_id` |
+| `Pipeline` | `pipeline_id`, `full_refresh` |
+| `Condition` | `left`, `op` (default `EQUAL_TO`), `right`; dependents wait for `"<id>:true"` or `"<id>:false"` |
+| `ForEach` | `iterate` (a workflow class of the same module), `inputs` (a literal list or a task value reference), `concurrency` |
+| `RunJob` | `job` |
+| `Dashboard` | `dashboard_id`, `warehouse_id` |
+| `PowerBi` | `connection_resource_name`, `power_bi_model`, `tables`, `warehouse_id`, `refresh_after_update` |
+| `CleanRoomNotebook` | `clean_room_name`, `notebook_name`, `notebook_base_parameters` |
+
+Every workflow task also takes `timeout_seconds` and `max_retries`. Script and notebook paths are relative to the
+bundle root; notebook paths keep their extension (`src/report.py`, `src/report.ipynb`). The job task key derives
+from the task id (`main_sales_gate`). A `ForEach`'s inner class runs inside it and is not a job task of its own.
+`[[jobs.<key>.steps]]` tables are no longer read: `bricksmith.toml` fails with a pointer to these classes.
 
 ## Splitting work across jobs
 

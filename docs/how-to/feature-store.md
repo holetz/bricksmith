@@ -3,7 +3,7 @@ type: how-to
 title: "Feature store"
 description: "How to declare closing-based feature tables on tasks and build training and scoring sets by exact closing."
 resource: "src/bricksmith/mlops/featurestore/**"
-timestamp: "2026-11-23T09:27:03-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -24,51 +24,39 @@ The [end-to-end model flow](model-flow.md) declares two feature tables at two en
 ## Declare a feature table on a task
 
 ```python
-from bricksmith.mlops.featurestore import parse_feature_table
+from bricksmith.mlops.featurestore import feature_table_of
 from bricksmith.mlops.featurestore.spark import stamp_availability
-from bricksmith.tasks import task
+from bricksmith.tasks import FeatureTable
 
 
-@task(
-    kind="features",
-    outputs="account_balances",
-    metadata={
-        "feature_table": {
-            "entity_keys": ["account_id"],
-            "closing": "closing_date",  # DATE, part of the primary key (default name)
-            "frequency": "monthly",  # default; quarterly, semiannual, annual, weekly, daily
-            "availability_lag": 1,  # periods between the closing described and the closing available
-            "features": {
-                "balance_avg_3": {
-                    "description": "Mean balance over three closings",
-                    "type": "double",
-                    "owner": "team-a",
-                },
-                "segment": {
-                    "description": "Account segment",
-                    "type": "string",
-                    "owner": "team-a",
-                    "default": "unknown",
-                },
-                "balance_hist": {
-                    "description": "Balances of the last three closings",
-                    "type": "array<double>",
-                    "owner": "team-a",
-                    "order": "index 0 is the most recent closing",
-                },
-            },
-        }
-    },
-)
-def account_balances(ctx):
-    computed = ...  # one row per account, with the closing the row describes in "described"
-    definition = parse_feature_table(...)  # the same literal as above
-    ctx.write("account_balances", stamp_availability(computed, definition, described="described"))
+class AccountBalances(FeatureTable):
+    entity_keys = ("account_id",)
+    closing = "closing_date"  # DATE, part of the primary key (default name)
+    frequency = "monthly"  # default; quarterly, semiannual, annual, weekly, daily
+    availability_lag = 1  # periods between the closing described and the closing available
+    schema = {"account_id": "bigint", "closing_date": "date"}  # the entity keys and the closing
+    features = {
+        "balance_avg_3": {"description": "Mean balance over three closings", "type": "double", "owner": "team-a"},
+        "segment": {"description": "Account segment", "type": "string", "owner": "team-a", "default": "unknown"},
+        "balance_hist": {
+            "description": "Balances of the last three closings",
+            "type": "array<double>",
+            "owner": "team-a",
+            "order": "index 0 is the most recent closing",
+        },
+    }
+
+    def build(self, ctx):
+        computed = ...  # one row per account, with the closing the row describes in "described"
+        definition = feature_table_of(self.declaration.options)
+        return stamp_availability(computed, definition, described="described")
 ```
 
-The declaration must be a literal, because tasks are discovered statically. The keys are:
+`FeatureTable` is a [`MergeTable`](writes.md). Its attributes must be literals, because tasks are discovered
+statically. Each feature adds its own column to `schema` (typed, with its description as the column comment), so
+`schema` declares only the entity keys, the closing and, when used, `closing_key`.
 
-| Key | Default | Meaning |
+| Attribute | Default | Meaning |
 |---|---|---|
 | `entity_keys` | required | Columns identifying the entity. With the closing they form the primary key. |
 | `closing` | `closing_date` | DATE column with the closing the row is available at. |
@@ -76,7 +64,6 @@ The declaration must be a literal, because tasks are discovered statically. The 
 | `availability_lag` | `0` | Whole periods between the closing a row describes and the closing it is stored at. |
 | `features` | required | Name → `description`, `type`, `owner`, optional `default` (double and string only), and `order` for arrays and maps. |
 | `closing_key` | none | Name of a STRING copy of the closing. Only the Feature Engineering adapter's `exact` mode uses it. |
-| `output` | the only output | Which task output is the feature table, when the task has several. |
 
 Types are `double` for numeric features, `string` for categorical ones, and `array<double>`, `array<string>`,
 `map<string,double>` and `map<string,string>`. Arrays and maps must document their `order`. The table is wide: one
@@ -85,21 +72,21 @@ the table.
 
 ## What the plan and the load enforce
 
-- The plan derives the write metadata: `write: replace_partitions`, `partition_by: [closing]` and
-  `keys: entity_keys + [closing]`. Re-running a closing replaces only that closing. Declared values must agree;
-  a conflict is the plan error `invalid_feature_table`.
-- With declared `keys`, `replace_partitions` checks that no key is null and that keys are unique in the input.
-  A duplicated primary key fails the load and nothing is written. This applies to every `replace_partitions`
-  write that declares `keys`.
+- The base implies `keys = entity_keys + [closing]` and `partition_by = [closing]` (unless the table declares
+  `cluster_by`), and merges on that key: re-running a closing updates its rows and inserts new ones. A declared
+  `keys` or `partition_by` must agree; a conflict is the declaration error `invalid_declaration`.
+- The merge checks that no key is null and that keys are unique in the input. A duplicated primary key fails the
+  load and nothing is written.
 - `check_rows` (rows) and `check_frame` (Spark) refuse missing or mistyped feature columns, null keys,
   unaligned closings and duplicate primary keys. The builders run them on every table they read.
 
 ## Build a training or scoring set
 
 ```python
-from bricksmith.mlops.featurestore import Lookup
+from bricksmith.mlops.featurestore import Lookup, feature_table_of
 from bricksmith.mlops.featurestore.spark import build_training_set
 
+definition = feature_table_of(AccountBalances.declaration.options)  # the declared feature table
 definitions = {"main.features.account_balances": definition}
 lookups = [
     Lookup("main.features.account_balances"),

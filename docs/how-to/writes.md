@@ -3,50 +3,99 @@ type: how-to
 title: "Writing tables from tasks"
 description: "How to declare how a task output is written to Spark and Delta tables."
 resource: "src/bricksmith/storage/**"
-timestamp: "2026-10-13T23:22:14-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
 
 # Writing tables from tasks
 
-Declare how an output is written in the task's `metadata`; the runner hands it to the Spark/Delta backend
-(`default_table_io`, Databricks Connect). Every write is planned and reported before it mutates.
+A table task derives from one write strategy base. `build(self, ctx)` returns the frame; the base's
+`run` checks it against `schema` (a missing column, a wrong type or an extra column fails) and hands it
+to the Spark/Delta backend (`default_table_io`, Databricks Connect). Every write is planned and
+reported before it mutates.
 
 ```python
-@task(kind="table", outputs="totals", metadata={"write": "merge", "keys": ["customer"], "on_empty": "skip"})
-def totals(ctx):
-    orders = ctx.read("orders")  # a DataFrame; reading never writes
-    ctx.write("totals", orders.groupBy("customer").sum("amount"))
+from bricksmith.tasks import MergeTable
+
+
+class Totals(MergeTable):
+    keys = ("customer",)
+    on_empty = "skip"
+    schema = {"customer": "string", "amount": {"type": "bigint", "comment": "Sum of order amounts"}}
+
+    def build(self, ctx):
+        orders = ctx.read("orders")  # a DataFrame; reading never writes
+        return orders.groupBy("customer").agg({"amount": "sum"}).withColumnRenamed("sum(amount)", "amount")
 ```
 
-| `write` | Result of a repeat run | Metadata |
-|---|---|---|
-| `overwrite` | same table | `on_empty` |
-| `static_refresh` | skipped once populated | `force` |
-| `replace_partitions` | only the named partitions change | `partition_by`, `partitions` or `window` |
-| `merge` | upsert on keys | `keys`, `update_columns`, `window`, `late_input` |
-| `append` | inserts absent keys only | `keys` (or `allow_duplicates: true`, not idempotent) |
-| `scd2` | unchanged input is a no-op | `keys`, `tracked`, `effective`, `late_input` |
-| `view`, `materialized_view`, `function` | recreated | write the SQL text; functions add `params`, `returns` |
+`schema` maps each column to a type string or to `{"type", "nullable", "comment", "tags"}`, in the
+order of the table's columns. A table writes exactly one output. Overriding `run` is allowed when a
+task needs more than build, check and write.
 
-Policies: `on_empty` is `fail` (default), `skip` or `allow_empty`; `late_input` is `fail` (default), `drop`
-or `accept`; `window` is `{column, start, end}` (start inclusive, end exclusive). `input_checks` and
-`target_checks` are SQL boolean expressions checked before and after the write. Protected outputs need their
-grant; the check happens before anything is read or written.
+| Base | Result of a repeat run | Attributes |
+|---|---|---|
+| `OverwriteTable` | same table | `on_empty` |
+| `StaticTable` | skipped once populated | `force` |
+| `SliceTable` | only its slice changes (`REPLACE WHERE`) | `partitions` or `window`, else the `partition_by` values in the frame; `late_input` |
+| `MergeTable` | upsert on keys | `keys`, `update_columns`, `window`, `late_input` |
+| `AppendTable` | inserts absent keys only | `keys` (or `allow_duplicates = True`, not idempotent) |
+| `Scd2Table` | unchanged input is a no-op | `keys`, `tracked`, `effective`, `late_input` |
+
+Policies shared by every table: `on_empty` is `fail` (default), `skip` or `allow_empty`; `late_input` is
+`fail` (default), `drop` or `accept`; `window` is `{"column", "start", "end"}` (start inclusive, end
+exclusive). `input_checks` and `target_checks` are SQL boolean expressions checked before and after the
+write ([quality](quality.md)); `evolution` and `maintenance` are the [schema evolution](schema-evolution.md)
+policies. Protected outputs (`protected = True`) need their grant; the check happens before anything is
+read or written.
+
+## Views, functions and metric views
+
+`View`, `MaterializedView` and `SqlFunction` are recreated on every run from the SQL text `build`
+returns; a function adds `params` (the SQL parameter list) and `returns`. `MetricView` has no `build`:
+its body is rendered from `source`, `dimensions`, `measures`, `filter` and `joins`. Declare the source's
+producer in `reads`, since discovery cannot see a dependency inside SQL text.
+
+```python
+from bricksmith.tasks import MetricView, SqlFunction, View
+
+
+class OpenOrders(View):
+    reads = "orders"
+
+    def build(self, ctx):
+        return "SELECT * FROM main.sales.orders WHERE status = 'open'"
+
+
+class Net(SqlFunction):
+    params = "amount DECIMAL(10,2)"
+    returns = "DECIMAL(10,2)"
+
+    def build(self, ctx):
+        return "amount * 0.9"
+
+
+class Revenue(MetricView):
+    reads = "orders"
+    source = "main.sales.orders"
+    filter = "status <> 'void'"
+    dimensions = {"day": "order_date", "region": {"expr": "region", "comment": "Billing region"}}
+    measures = {"revenue": "SUM(amount)", "orders": "COUNT(1)"}
+```
 
 ## SCD2
 
-History columns `valid_from`, `valid_to` (empty for the current row) and `is_current` are added. Changed
-tracked values close the current row and add a version at the effective time. Backdated input and
-conflicting redeliveries fail (`late_input: drop` ignores backdated rows). Corrections of history and
-removals are not supported.
+History columns `valid_from`, `valid_to` (empty for the current row) and `is_current` are added; rename
+them with the `valid_from`, `valid_to` and `current` attributes, and list only the built columns in
+`schema`. Changed tracked values close the current row and add a version at the effective time.
+Backdated input and conflicting redeliveries fail (`late_input = "drop"` ignores backdated rows).
+Corrections of history and removals are not supported.
 
 ## Inspect, recover, maintain
 
 ```python
 io = SparkTableIO(spark)
-plan = io.explain("c.s.t", frame, operation="merge", options=metadata)  # no effect
+plan = io.explain("c.s.t", frame, operation="merge", options=Totals.declaration.options)  # no effect
 print(plan.to_json())
 ```
 
@@ -56,5 +105,5 @@ repeat-safe). `plan_retention`, `table_history` and `current_version` cover rete
 views need compute that allows them; otherwise the write raises `UnsupportedError`.
 
 Pass `registry=` and `registry_tables={physical_or_logical: registry_table}` to `SparkTableIO` to apply registry
-comments and properties after each write while keeping unrelated metadata. Inside a task the session is
+comments and properties after each write while keeping unrelated table metadata. Inside a task the session is
 `ctx.io.spark`.

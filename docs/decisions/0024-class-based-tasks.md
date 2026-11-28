@@ -16,7 +16,7 @@ authority: current
 
 ## Context
 
-A task was a function decorated with `@task(...)`. Only the identity fields were typed; write
+A task was a function with an `@task` decorator. Only the identity fields were typed; write
 strategy, keys, layout, model, feature and monitor settings travelled in an open `metadata`
 mapping validated far from the declaration. Functions cannot be extended, so a project could not
 define a base with shared defaults and required attributes, which is how data pipelines are

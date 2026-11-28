@@ -3,7 +3,7 @@ type: how-to
 title: "Model evaluation and technical documentation"
 description: "How to evaluate a model on every sample and closing and render its technical document from a run's persisted artifacts."
 resource: "src/bricksmith/mlops/evaluation/**, src/bricksmith/mlops/documentation/**"
-timestamp: "2026-11-24T12:00:00-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -97,16 +97,28 @@ Three tables, keyed for a merge, so a rerun with the same evaluation name and ru
 | `distribution` | `evaluation, run_id, sample, closing, metric, subject, bin` | `config_fingerprint, reference_share, current_share, contribution, computed_at` |
 | `grades` | `evaluation, run_id, sample, closing, grade` | `config_fingerprint, grade_order, rows, events, observed_rate, expected_rate, observed_expected, brier, inversion, computed_at` |
 
+Each table is a `MergeTable` task whose attributes are those `write_options(kind)` returns, spelled out as
+literals because declarations are read statically:
+
 ```python
-from bricksmith.mlops.evaluation import evaluate, table_rows, to_frame, write_options
+from bricksmith.mlops.evaluation import evaluate, table_rows, to_frame
+from bricksmith.tasks import MergeTable
 
 
-@task(kind="table", outputs="churn_evaluation_results", metadata=write_options("results"))
-def churn_evaluation_results(ctx):
-    frame = ctx.read("churn_scored_development")
-    result = evaluate(frame, EVALUATION, development)
-    rows = table_rows(result, "results", run_id="2026-03-31", now=datetime.now(UTC).isoformat())
-    ctx.write("churn_evaluation_results", to_frame(frame.sparkSession, "results", rows))
+class ChurnEvaluationResults(MergeTable):
+    keys = ("evaluation", "run_id", "sample", "closing", "metric", "subject")
+    on_empty = "allow_empty"
+    schema = {
+        "evaluation": "STRING",
+        "run_id": "STRING",
+        # ... every column of write_options("results")["schema"], in its order
+    }
+
+    def build(self, ctx):
+        frame = ctx.read("churn_scored_development")
+        result = evaluate(frame, EVALUATION, development)
+        rows = table_rows(result, "results", run_id="2026-03-31", now=datetime.now(UTC).isoformat())
+        return to_frame(frame.sparkSession, "results", rows)
 ```
 
 `log_evaluation` logs the declaration as `evaluation.*` params, plus its fingerprint, and the whole-sample values as

@@ -3,7 +3,7 @@ type: how-to
 title: "Planning, running and replaying tasks"
 description: "How to plan, run and replay tasks from a readable execution plan."
 resource: "src/bricksmith/plan/**, src/bricksmith/runner/**"
-timestamp: "2026-10-13T23:22:14-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -28,8 +28,8 @@ tasks and `--partial` accepts an incomplete closure as warnings.
 
 Each task is `run` or `skip` with a reason (`disabled`, static output, done in a previous run), in
 deterministic order, with its read bindings and its targets: physical object, declared operations and
-whether it is protected. Declare operations with `metadata={"operations": [...]}` (or `write`), and
-protect an output with `metadata={"protected": True}`. A plan with errors (unknown root, missing or
+whether it is protected. A [table base](writes.md) implies its operation; a plain `Task` declares
+`operations = (...)`, and `protected = True` protects its outputs. A plan with errors (unknown root, missing or
 disabled upstream, invalid graph) is shown but never starts.
 
 ## Authorization and stale plans

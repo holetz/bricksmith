@@ -3,7 +3,7 @@ type: how-to
 title: "Feature selection"
 description: "How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger."
 resource: "src/bricksmith/mlops/selection/**"
-timestamp: "2026-11-23T12:00:00-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -107,17 +107,29 @@ Two tables, keyed for a merge, so a rerun with the same selection name and run i
 | `ledger` | `selection, run_id, variable, step, metric` | `config_fingerprint, step_order, value, threshold, rule, decision, reason, computed_at` |
 | `variables` | `selection, run_id, variable` | `config_fingerprint, kind, selected, left_at, reason, computed_at` |
 
+A ledger task is a `MergeTable` whose attributes are those `write_options("ledger")` returns, spelled out as
+literals because declarations are read statically:
+
 ```python
-from bricksmith.mlops.selection import log_selection, select_features, table_rows, to_frame, write_options
+from bricksmith.mlops.selection import log_selection, select_features, table_rows, to_frame
+from bricksmith.tasks import MergeTable
 
 
-@task(kind="table", outputs="churn_selection_ledger", metadata=write_options("ledger"))
-def churn_selection_ledger(ctx):
-    frame = ctx.read("churn_training")
-    result = select_features(frame, SELECTION)
-    log_selection(result)  # params, metrics and JSON artifacts when an MLflow run is active
-    rows = table_rows(result, "ledger", run_id="2026-03-31", now=datetime.now(UTC).isoformat())
-    ctx.write("churn_selection_ledger", to_frame(frame.sparkSession, "ledger", rows))
+class ChurnSelectionLedger(MergeTable):
+    keys = ("selection", "run_id", "variable", "step", "metric")
+    on_empty = "allow_empty"
+    schema = {
+        "selection": "STRING",
+        "run_id": "STRING",
+        # ... every column of write_options("ledger")["schema"], in its order
+    }
+
+    def build(self, ctx):
+        frame = ctx.read("churn_training")
+        result = select_features(frame, SELECTION)
+        log_selection(result)  # params, metrics and JSON artifacts when an MLflow run is active
+        rows = table_rows(result, "ledger", run_id="2026-03-31", now=datetime.now(UTC).isoformat())
+        return to_frame(frame.sparkSession, "ledger", rows)
 ```
 
 `log_selection` logs the configuration as `selection.*` params, plus its fingerprint. It logs the candidate,

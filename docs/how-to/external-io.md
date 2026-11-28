@@ -3,7 +3,7 @@ type: how-to
 title: "External inputs, connectors and volume artifacts"
 description: "How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts."
 resource: "src/bricksmith/io/**"
-timestamp: "2026-10-14T13:52:10-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -17,13 +17,19 @@ standard library; drivers are chosen by the caller (`pip install 'bricksmith[pos
 ## Declare external I/O
 
 ```python
-@task(kind="ingest", external="orders_src", metadata={"external_sinks": ["orders_dst"]})
-def pull(ctx):
-    table = ctx.read_external("orders_src")  # bricksmith.io.Table, bounded
-    ctx.write_external("orders_dst", table)  # only declared sinks are accepted
+from bricksmith.tasks import Task
+
+
+class Pull(Task):
+    external = "orders_src"
+    external_sinks = ("orders_dst",)
+
+    def run(self, ctx):
+        table = ctx.read_external("orders_src")  # bricksmith.io.Table, bounded
+        ctx.write_external("orders_dst", table)  # only declared sinks are accepted
 ```
 
-Inputs are graph edges of kind `external`; sinks are metadata. `io_lineage(graph)` returns the
+Inputs are graph edges of kind `external`; sinks are the task's `external_sinks` attribute. `io_lineage(graph)` returns the
 `in`/`out` links, and `PlanEntry.sinks` carries the sinks in the plan.
 
 ```python

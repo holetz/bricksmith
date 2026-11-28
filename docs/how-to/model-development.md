@@ -3,7 +3,7 @@ type: how-to
 title: "Model development stages"
 description: "How to declare named samples, labels and an exclusion cascade, and build training and scoring ABTs and predictions from one spine."
 resource: "src/bricksmith/mlops/stages/**"
-timestamp: "2026-11-23T09:27:03-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -133,18 +133,15 @@ Declare [model monitoring](model-monitoring.md) on the task that writes it, with
 sample column for the references:
 
 ```python
-metadata = {
-    "write": "overwrite",
-    "model_monitoring": {
-        "model": "churn",
-        "period": "closing_date",
-        "score": "score",
-        "grade": "grade",
-        "sample": "sample",
-        "references": {"development": {"sample": "dev"}, "out_of_time": {"sample": "oot"}},
-        "model_version_column": "model_version",
-    },
-}
+class ChurnPredictions(ModelMonitor, Task):
+    operations = ("overwrite",)
+    monitoring_model = "churn"
+    monitoring_period = "closing_date"
+    monitoring_score = "score"
+    monitoring_grade = "grade"
+    monitoring_sample = "sample"
+    monitoring_references = {"development": {"sample": "dev"}, "out_of_time": {"sample": "oot"}}
+    monitoring_model_version_column = "model_version"
 ```
 
 ## Engines
