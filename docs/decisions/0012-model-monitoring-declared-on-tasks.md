@@ -25,8 +25,7 @@ look complete on a dashboard.
 
 ## Decision
 
-- A task that writes predictions declares a `model_monitoring` declaration (since
-  [0024](0024-class-based-tasks.md), its `ModelMonitor` attributes). The plan lists the model
+- A task that writes predictions declares `metadata={"model_monitoring": {...}}`. The plan lists the model
   monitoring tables as declared `merge` targets of that task; after a successful write, the shared runner runs data
   stability (when declared) and then model monitoring, and the declared gate may fail the task.
 - bricksmith computes and stores its own monitoring tables. Databricks data profiling is not a dependency.

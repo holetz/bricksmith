@@ -12,7 +12,9 @@ authority: current
 
 - Status: accepted
 - Date: 2026-11-28
-- Amends: [0009](0009-one-library-shared-task-scopes.md) (the task model it names is now class-based)
+- Amends: [0009](0009-one-library-shared-task-scopes.md) (the task model it names is now class-based) and
+  [0012](0012-model-monitoring-declared-on-tasks.md) (model monitoring is declared with `ModelMonitor`
+  attributes, no longer with a `metadata` mapping)
 
 ## Context
 
