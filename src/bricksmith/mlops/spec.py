@@ -401,13 +401,13 @@ def dataset_spec(function: Callable[..., object]) -> ModelSpec:
     """Return the spec of a declared dataset task, for use inside the task body."""
     import inspect  # noqa: PLC0415
 
-    from bricksmith.tasks import declaration_of  # noqa: PLC0415
+    from bricksmith.tasks import TaskDeclaration  # noqa: PLC0415
 
-    declared = declaration_of(function)
-    if declared is None:
-        msg = f"{getattr(function, '__name__', function)!r} is not a @task function"
+    declared = getattr(function, "declaration", None)
+    if not isinstance(declared, TaskDeclaration):
+        msg = f"{getattr(function, '__name__', function)!r} is not a task class"
         raise DatasetError(msg)
-    declaration = parse_declaration(declared.metadata)
+    declaration = parse_declaration(declared.options)
     if declaration is None:
         msg = f"task {declared.name!r} has no {METADATA_KEY} metadata"
         raise DatasetError(msg)

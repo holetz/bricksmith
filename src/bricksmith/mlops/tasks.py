@@ -99,10 +99,10 @@ def parse_model_task(metadata: Mapping[str, object]) -> ModelTask | None:
 
 def model_task(function: Callable[..., object]) -> tuple[ModelTask, ModelSpec]:
     """Return the declaration and resolved spec of the ``@task`` function being run."""
-    from bricksmith.tasks import declaration_of  # noqa: PLC0415
+    from bricksmith.tasks import TaskDeclaration  # noqa: PLC0415
 
-    declared = declaration_of(function)
-    parsed = parse_model_task(declared.metadata) if declared else None
+    declared = getattr(function, "declaration", None)
+    parsed = parse_model_task(declared.options) if isinstance(declared, TaskDeclaration) else None
     if parsed is None:
         msg = f"{getattr(function, '__name__', function)!r} has no {MODEL_TASK_KEY} metadata"
         raise ModelError(msg)

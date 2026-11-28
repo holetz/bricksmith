@@ -71,7 +71,7 @@ class _Builder:
             variant=dict(variant),
             enabled=declaration.enabled,
             static=declaration.static,
-            metadata=declaration.metadata,
+            metadata=declaration.options,
         )
         if task_id in self.nodes:
             first = self.nodes[task_id]

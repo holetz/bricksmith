@@ -258,7 +258,7 @@ class _Scanner:
         if not usable:
             return None
         try:
-            return make_declaration(function.name, values)
+            return make_declaration(str(values.pop("kind", "")), function.name, values)
         except ValidationError as error:
             self.report("invalid_declaration", ERROR, subject, error.message, where)
             return None

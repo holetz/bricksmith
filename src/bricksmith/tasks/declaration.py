@@ -1,7 +1,7 @@
-"""The task declaration: one decorator, one validated record, one documented read API.
+"""The task declaration: one validated record and one documented read API.
 
-Standard library only. The same validation serves the runtime decorator and static discovery, so
-a declaration means the same thing whether the module is imported or only parsed.
+Standard library only. The same validation serves a task class at import time and static
+discovery, so a declaration means the same thing whether the module is imported or only parsed.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 from bricksmith.errors import ValidationError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Mapping
 
 type VariantValue = str | int | float | bool
 
@@ -22,13 +22,28 @@ EXTERNAL = "external"
 TEMPORAL = "temporal"
 #: Context read methods understood by static inference, and the dependency kind each one yields.
 READ_METHODS: dict[str, str] = {"read": DATA, "read_external": EXTERNAL, "read_state": TEMPORAL}
-FIELDS = ("kind", "name", "outputs", "reads", "external", "state", "variants", "enabled", "static", "metadata")
-TASK_ATTRIBUTE = "__bricksmith_task__"
+#: The declaration attributes every task class accepts, merged along its inheritance chain.
+FIELDS = (
+    "name",
+    "outputs",
+    "reads",
+    "external",
+    "state",
+    "variants",
+    "enabled",
+    "static",
+    "after",
+    "ops",
+    "external_sinks",
+    "protected",
+    "operations",
+)
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _VARIANT_TEXT = re.compile(r"[A-Za-z0-9_.\-]+")
 _MAX_REFERENCE_PARTS = 3
+_WORD_BOUNDARY = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
 
 
 class TaskReads(Protocol):
@@ -60,7 +75,12 @@ class TaskDeclaration:
     variants: tuple[Mapping[str, VariantValue], ...] = ()
     enabled: bool = True
     static: bool = False
-    metadata: Mapping[str, object] = field(default_factory=dict)
+    after: tuple[str, ...] = ()
+    ops: Mapping[str, object] = field(default_factory=dict)
+    external_sinks: tuple[str, ...] = ()
+    protected: bool = False
+    operations: tuple[str, ...] = ()
+    options: Mapping[str, object] = field(default_factory=dict)
 
 
 def _fail(message: str) -> ValidationError:
@@ -150,30 +170,39 @@ def variant_key(variant: Mapping[str, VariantValue]) -> str:
     return ",".join(f"{key}={variant[key]}" for key in sorted(variant))
 
 
-def make_declaration(function: str, values: Mapping[str, object]) -> TaskDeclaration:
-    """Validate raw declaration values (from the decorator or from parsed source) into a record.
+def snake_case(name: str) -> str:
+    """Return ``name`` in snake case: ``BuildFeatures`` -> ``build_features``, ``HTTPLoad`` -> ``http_load``."""
+    return _WORD_BOUNDARY.sub("_", name).lower()
 
-    ``name`` defaults to the function name and ``outputs`` to the task name. ``metadata`` is an
-    open JSON mapping whose keys are validated by the slices that consume them.
+
+def _mapping(value: object, what: str) -> Mapping[str, object]:
+    checked = _json_value(value, what)
+    if not isinstance(checked, dict):
+        msg = f"{what} must be a mapping, got {value!r}"
+        raise _fail(msg)
+    return checked
+
+
+def make_declaration(
+    kind: str, default_name: str, values: Mapping[str, object], options: Mapping[str, object] | None = None
+) -> TaskDeclaration:
+    """Validate raw declaration values (live class attributes or parsed literals) into a record.
+
+    ``kind`` is derived from the nearest built-in base and ``options`` are what that base
+    translated from its own typed attributes. ``name`` defaults to ``default_name`` and
+    ``outputs`` to the task name; a base that declares no outputs sets ``outputs = ()``.
     """
     unknown = sorted(set(values) - set(FIELDS))
     if unknown:
         msg = f"unknown task declaration fields: {', '.join(unknown)}"
         raise _fail(msg)
-    if "kind" not in values:
-        msg = "a task declaration needs kind="
-        raise _fail(msg)
-    name = _identifier(values.get("name") or function, "task name")
+    name = _identifier(values.get("name") or default_name, "task name")
     raw_outputs = values.get("outputs")
     outputs = (name,) if raw_outputs is None else _strings(raw_outputs, "outputs")
     for output in outputs:
         _identifier(output, "output name", placeholders=True)
-    metadata = _json_value(values.get("metadata") or {}, "metadata")
-    if not isinstance(metadata, dict):
-        msg = "metadata must be a mapping"
-        raise _fail(msg)
     return TaskDeclaration(
-        kind=_identifier(values["kind"], "task kind"),
+        kind=_identifier(kind, "task kind"),
         name=name,
         outputs=outputs,
         reads=_references(values.get("reads", ()), "reads"),
@@ -182,53 +211,10 @@ def make_declaration(function: str, values: Mapping[str, object]) -> TaskDeclara
         variants=_variants(values.get("variants", ())),
         enabled=_flag(values.get("enabled", True), "enabled"),
         static=_flag(values.get("static", False), "static"),
-        metadata=metadata,
+        after=_strings(values.get("after", ()), "after"),
+        ops=_mapping(values.get("ops") or {}, "ops"),
+        external_sinks=_strings(values.get("external_sinks", ()), "external_sinks"),
+        protected=_flag(values.get("protected", False), "protected"),
+        operations=_strings(values.get("operations", ()), "operations"),
+        options=_mapping(options or {}, "options"),
     )
-
-
-def task[F: Callable[..., object]](  # noqa: PLR0913 - one keyword per documented declaration field
-    *,
-    kind: str,
-    name: str | None = None,
-    outputs: str | Sequence[str] | None = None,
-    reads: str | Sequence[str] = (),
-    external: str | Sequence[str] = (),
-    state: str | Sequence[str] = (),
-    variants: Sequence[Mapping[str, VariantValue]] = (),
-    enabled: bool = True,
-    static: bool = False,
-    metadata: Mapping[str, object] | None = None,
-) -> Callable[[F], F]:
-    """Declare the decorated function as a task; arguments must be literals to be discoverable.
-
-    ``kind`` labels behaviour (``table``, ``train``, ``monitor``...) and never decides location:
-    the logical scope is the ``<catalog>/<schema>`` folder holding the file. ``outputs`` are short
-    names owned in that scope. ``reads`` are other tasks' outputs, ``external`` are resources the
-    project does not produce and ``state`` are earlier windows or versions of an output.
-    ``variants`` expands the task once per parameter mapping; ``{param}`` placeholders in names
-    are replaced per variant. ``static`` marks an output that does not change from run to run.
-    """
-    values: dict[str, object] = {
-        "kind": kind,
-        "name": name,
-        "outputs": outputs,
-        "reads": reads,
-        "external": external,
-        "state": state,
-        "variants": variants,
-        "enabled": enabled,
-        "static": static,
-        "metadata": dict(metadata or {}),
-    }
-
-    def decorate(function: F) -> F:
-        setattr(function, TASK_ATTRIBUTE, make_declaration(function.__name__, values))
-        return function
-
-    return decorate
-
-
-def declaration_of(function: Callable[..., object]) -> TaskDeclaration | None:
-    """Return the declaration attached by :func:`task`, or ``None`` for an ordinary callable."""
-    found = getattr(function, TASK_ATTRIBUTE, None)
-    return found if isinstance(found, TaskDeclaration) else None
