@@ -9,7 +9,7 @@ from typing import Any
 
 from bricksmith.evolution.errors import SchemaSpecError
 from bricksmith.storage.plan import MUTATE, Step
-from bricksmith.storage.sql import quote
+from bricksmith.storage.sql import cluster_clause, quote
 
 OPERATIONS = ("cluster", "optimize", "vacuum")
 MIN_RETENTION_HOURS = 168
@@ -20,11 +20,11 @@ _KEYS = frozenset({"cluster_by", "optimize", "vacuum", "schedule"})
 class MaintenanceSpec:
     """Declared maintenance. Absent sections are never planned; ``schedule`` is carried for the job that runs it.
 
-    ``cluster_by`` is a column list (``[]`` removes clustering); ``optimize`` takes ``where`` and ``zorder_by``;
-    ``vacuum`` takes ``retain_hours`` (at least one week unless ``allow_short_retention``).
+    ``cluster_by`` is a column list (``[]`` removes clustering) or ``"auto"``; ``optimize`` takes ``where`` and
+    ``zorder_by``; ``vacuum`` takes ``retain_hours`` (at least one week unless ``allow_short_retention``).
     """
 
-    cluster_by: tuple[str, ...] | None = None
+    cluster_by: tuple[str, ...] | str | None = None
     optimize: Mapping[str, object] | None = None
     vacuum: Mapping[str, object] | None = None
     schedule: str | None = None
@@ -32,7 +32,9 @@ class MaintenanceSpec:
     def to_dict(self) -> dict[str, object]:
         """Return the stable serializable form."""
         return {
-            "cluster_by": None if self.cluster_by is None else list(self.cluster_by),
+            "cluster_by": self.cluster_by
+            if self.cluster_by is None or isinstance(self.cluster_by, str)
+            else list(self.cluster_by),
             "optimize": None if self.optimize is None else dict(self.optimize),
             "schedule": self.schedule,
             "vacuum": None if self.vacuum is None else dict(self.vacuum),
@@ -48,8 +50,10 @@ def parse_maintenance(data: Mapping[str, Any] | None) -> MaintenanceSpec:  # noq
         msg = f"unknown maintenance keys: {sorted(extra)}"
         raise SchemaSpecError(msg)
     cluster = data.get("cluster_by")
-    if cluster is not None and (not isinstance(cluster, list | tuple) or not all(isinstance(c, str) for c in cluster)):
-        msg = "cluster_by is a list of column names"
+    if cluster not in (None, "auto") and (
+        not isinstance(cluster, list | tuple) or not all(isinstance(c, str) for c in cluster)
+    ):
+        msg = "cluster_by is a list of column names or auto"
         raise SchemaSpecError(msg)
     optimize, vacuum = data.get("optimize"), data.get("vacuum")
     if optimize is not None:
@@ -75,7 +79,7 @@ def parse_maintenance(data: Mapping[str, Any] | None) -> MaintenanceSpec:  # noq
         msg = "schedule is a cron expression text"
         raise SchemaSpecError(msg)
     return MaintenanceSpec(
-        None if cluster is None else tuple(cluster),
+        cluster if cluster is None or isinstance(cluster, str) else tuple(cluster),
         None if optimize is None else dict(optimize),
         None if vacuum is None else dict(vacuum),
         schedule,
@@ -131,9 +135,11 @@ def plan_maintenance(target: str, spec: MaintenanceSpec, only: tuple[str, ...] |
     wanted = tuple(o for o in OPERATIONS if only is None or o in only)
     t, steps, names = quote(target), [], []
     if "cluster" in wanted and spec.cluster_by is not None:
-        cols = ", ".join(quote(c) for c in spec.cluster_by)
-        sql = f"ALTER TABLE {t} CLUSTER BY ({cols})" if spec.cluster_by else f"ALTER TABLE {t} CLUSTER BY NONE"
-        steps.append(Step(MUTATE, f"set clustering to ({', '.join(spec.cluster_by) or 'none'})", sql))
+        auto = spec.cluster_by == "auto"
+        columns = () if auto else tuple(spec.cluster_by)
+        sql = f"ALTER TABLE {t} {cluster_clause(columns, auto=auto)}"
+        shown = "auto" if auto else f"({', '.join(columns) or 'none'})"
+        steps.append(Step(MUTATE, f"set clustering to {shown}", sql))
         names.append("cluster")
     if "optimize" in wanted and spec.optimize is not None:
         sql = f"OPTIMIZE {t}"

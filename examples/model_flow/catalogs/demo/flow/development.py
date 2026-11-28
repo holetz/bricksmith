@@ -12,11 +12,11 @@ from pathlib import Path
 
 from bricksmith.mlops.featurestore import feature_table_of
 from bricksmith.mlops.stages import load_development_file
-from bricksmith.tasks import declaration_of, task
+from bricksmith.tasks import MergeTable, Task
 
-from .features import account_features, customer_features
+from .features import AccountFeatures, CustomerFeatures
 
-FEATURE_TASKS = (account_features, customer_features)
+FEATURE_TASKS = (AccountFeatures, CustomerFeatures)
 CANDIDATES = (
     "balance_mean_3p", "balance_mean_6p", "balance_slope_3p", "balance_slope_6p", "payments_mean_3p",
     "payments_mean_6p", "days_past_due_max_3p", "days_past_due_max_6p", "payment_ratio_3p", "status_count_late_6p",
@@ -45,72 +45,77 @@ def feature_inputs(ctx):
     """Return the development bound to this run's physical feature tables, and their declarations."""
     physical = {binding.reference: binding.physical for binding in ctx.entry.reads}
     definitions = {}
-    for function in FEATURE_TASKS:
-        declared = declaration_of(function)
-        definitions[physical[declared.name]] = feature_table_of(declared.metadata)
+    for task in FEATURE_TASKS:
+        declared = task.declaration
+        definitions[physical[declared.name]] = feature_table_of(declared.options)
     declared = development()
     lookups = tuple(dataclasses.replace(lookup, table=physical[lookup.table]) for lookup in declared.lookups)
     return dataclasses.replace(declared, lookups=lookups), definitions
 
 
-@task(kind="population", outputs="attrition_population", metadata={"write": "overwrite"})
-def attrition_population(ctx):
+class AttritionPopulation(Task):
     """The spine: every account and closing, flagged by the exclusion cascade."""
-    from bricksmith.mlops.stages.spark import apply_cascade  # noqa: PLC0415 - Spark loads only when the task runs
 
-    history = ctx.read("accounts_monthly").select(*POPULATION_COLUMNS)
-    ctx.write("attrition_population", apply_cascade(history, development()))
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        from bricksmith.mlops.stages.spark import apply_cascade  # noqa: PLC0415 - Spark loads only when the task runs
+
+        history = ctx.read("accounts_monthly").select(*POPULATION_COLUMNS)
+        ctx.write("attrition_population", apply_cascade(history, development()))
 
 
-@task(kind="labels", outputs="attrition_labels", metadata={"write": "overwrite"})
-def attrition_labels(ctx):
+class AttritionLabels(Task):
     """One label per account and closing whose three-closing horizon is observed: does the account close in it?"""
-    from pyspark.sql import functions as f  # noqa: PLC0415 - Spark loads only when the task runs
 
-    history = ctx.read("accounts_monthly")
-    first_closed = history.where("closed").groupBy("account_id").agg(f.min("closing_date").alias("closed_at"))
-    horizon_end = f.last_day(f.add_months("closing_date", development().label.horizon))
-    labels = (
-        history.select("account_id", "closing_date")
-        .join(first_closed, "account_id", "left")
-        .where(horizon_end <= f.lit(development().as_of))
-        .select(
-            "account_id",
-            "closing_date",
-            # when/otherwise, never a boolean chain over a null closed_at: the label must be 0 or 1, never null
-            f.when((f.col("closed_at") > f.col("closing_date")) & (f.col("closed_at") <= horizon_end), 1)
-            .otherwise(0)
-            .alias("attrited"),
-        )
-    )  # fmt: skip
-    ctx.write("attrition_labels", labels)
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        from pyspark.sql import functions as f  # noqa: PLC0415 - Spark loads only when the task runs
+
+        history = ctx.read("accounts_monthly")
+        first_closed = history.where("closed").groupBy("account_id").agg(f.min("closing_date").alias("closed_at"))
+        horizon_end = f.last_day(f.add_months("closing_date", development().label.horizon))
+        labels = (
+            history.select("account_id", "closing_date")
+            .join(first_closed, "account_id", "left")
+            .where(horizon_end <= f.lit(development().as_of))
+            .select(
+                "account_id",
+                "closing_date",
+                # when/otherwise, never a boolean chain over a null closed_at: the label must be 0 or 1, never null
+                f.when((f.col("closed_at") > f.col("closing_date")) & (f.col("closed_at") <= horizon_end), 1)
+                .otherwise(0)
+                .alias("attrited"),
+            )
+        )  # fmt: skip
+        ctx.write("attrition_labels", labels)
 
 
-@task(
-    kind="training_dataset",
-    outputs="attrition_training",
-    reads=["account_features", "customer_features"],
-    metadata={"write": "overwrite"},
-)
-def attrition_training(ctx):
+class AttritionTraining(Task):
     """The training ABT of the labelled samples, with the Delta version of every feature table it read."""
-    from pyspark.sql import functions as f  # noqa: PLC0415 - Spark loads only when the task runs
 
-    from bricksmith.mlops.stages.spark import build_abt  # noqa: PLC0415
+    reads = ("account_features", "customer_features")
+    operations = ("overwrite",)
 
-    bound, definitions = feature_inputs(ctx)
-    population, labels = ctx.read("attrition_population"), ctx.read("attrition_labels")
-    spark = ctx.io.spark
-    parts = [
-        build_abt(population, bound, s, definitions=definitions, spark=spark, labels=labels) for s in ("dev", "oot")
-    ]
-    reads = json.dumps({table: version for part in parts for table, version in part.reads.items()}, sort_keys=True)
-    abt = parts[0].data.unionByName(parts[1].data)
-    ctx.write("attrition_training", abt.withColumn("feature_reads", f.lit(reads)))
+    def run(self, ctx):
+        from pyspark.sql import functions as f  # noqa: PLC0415 - Spark loads only when the task runs
+
+        from bricksmith.mlops.stages.spark import build_abt  # noqa: PLC0415
+
+        bound, definitions = feature_inputs(ctx)
+        population, labels = ctx.read("attrition_population"), ctx.read("attrition_labels")
+        spark = ctx.io.spark
+        parts = [
+            build_abt(population, bound, s, definitions=definitions, spark=spark, labels=labels) for s in ("dev", "oot")
+        ]
+        reads = json.dumps({table: version for part in parts for table, version in part.reads.items()}, sort_keys=True)
+        abt = parts[0].data.unionByName(parts[1].data)
+        ctx.write("attrition_training", abt.withColumn("feature_reads", f.lit(reads)))
 
 
-def selection_table(ctx, kind, output):
-    """Run the selection funnel on the training ABT and write table ``kind`` of its result to ``output``.
+def selection_table(ctx, kind):
+    """Run the selection funnel on the training ABT and return table ``kind`` of its result.
 
     Declarations are literal, so each task spells out ``write_options(kind)`` of ``bricksmith.mlops.selection``
     (a unit test keeps them equal). The funnel is deterministic, so the ledger and the variables tasks agree on the same training ABT.
@@ -119,28 +124,50 @@ def selection_table(ctx, kind, output):
 
     result = select_features(ctx.read("attrition_training"), SELECTION)
     rows = table_rows(result, kind, run_id=str(development().as_of), now=datetime.now(UTC).isoformat())
-    ctx.write(output, to_frame(ctx.io.spark, kind, rows))
+    return to_frame(ctx.io.spark, kind, rows)
 
 
-@task(
-    kind="table",
-    outputs="attrition_selection_ledger",
-    metadata={
-        "write": "merge",
-        "keys": ["selection", "run_id", "variable", "step", "metric"],
-        "on_empty": "allow_empty",
-    },
-)
-def attrition_selection_ledger(ctx):
+class AttritionSelectionLedger(MergeTable):
     """Store why every candidate was kept or dropped, step by step."""
-    selection_table(ctx, "ledger", "attrition_selection_ledger")
+
+    keys = ("selection", "run_id", "variable", "step", "metric")
+    on_empty = "allow_empty"
+    schema = {
+        "selection": "STRING",
+        "run_id": "STRING",
+        "config_fingerprint": "STRING",
+        "variable": "STRING",
+        "step": "STRING",
+        "step_order": "INT",
+        "metric": "STRING",
+        "value": "DOUBLE",
+        "threshold": "DOUBLE",
+        "rule": "STRING",
+        "decision": "STRING",
+        "reason": "STRING",
+        "computed_at": "STRING",
+    }
+
+    def build(self, ctx):
+        return selection_table(ctx, "ledger")
 
 
-@task(
-    kind="table",
-    outputs="attrition_selection_variables",
-    metadata={"write": "merge", "keys": ["selection", "run_id", "variable"], "on_empty": "allow_empty"},
-)
-def attrition_selection_variables(ctx):
+class AttritionSelectionVariables(MergeTable):
     """Store one outcome per candidate; training reads the selected ones from here."""
-    selection_table(ctx, "variables", "attrition_selection_variables")
+
+    keys = ("selection", "run_id", "variable")
+    on_empty = "allow_empty"
+    schema = {
+        "selection": "STRING",
+        "run_id": "STRING",
+        "config_fingerprint": "STRING",
+        "variable": "STRING",
+        "kind": "STRING",
+        "selected": "BOOLEAN",
+        "left_at": "STRING",
+        "reason": "STRING",
+        "computed_at": "STRING",
+    }
+
+    def build(self, ctx):
+        return selection_table(ctx, "variables")

@@ -165,19 +165,24 @@ def _project(root: Path) -> Path:
     path.write_text(
         textwrap.dedent(
             """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import StabilityMonitor
 
-            @task(kind="table", outputs="orders", metadata={"stability": {
-                "period": "month", "min_rows": 10, "psi_limits": "fixed", "min_rows_per_bin": 0, "baseline": "previous",
-                "gate": {"fail_on": ["red"], "periods": "profiled"}}})
-            def orders(ctx):
-                shifted = ctx.execution.parameters.get("shifted")
-                rows = []
-                for m in range(1, 6):
-                    month = f"2026-{m:02d}"
-                    shift = 40.0 if month == shifted else 0.0
-                    rows += [{"month": month, "amount": float(i % 20) + i * 0.013 + shift} for i in range(80)]
-                ctx.write("orders", rows)
+            class Orders(StabilityMonitor):
+                stability_period = "month"
+                stability_min_rows = 10
+                stability_psi_limits = "fixed"
+                stability_min_rows_per_bin = 0
+                stability_baseline = "previous"
+                stability_gate = {"fail_on": ["red"], "periods": "profiled"}
+
+                def run(self, ctx):
+                    shifted = ctx.execution.parameters.get("shifted")
+                    rows = []
+                    for m in range(1, 6):
+                        month = f"2026-{m:02d}"
+                        shift = 40.0 if month == shifted else 0.0
+                        rows += [{"month": month, "amount": float(i % 20) + i * 0.013 + shift} for i in range(80)]
+                    ctx.write("orders", rows)
             """
         ),
         encoding="utf-8",

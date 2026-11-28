@@ -21,20 +21,24 @@ from bricksmith.runner import InMemoryTableIO, apply_plan, run_plan
 
 FILES = {
     "catalogs/main/ingest/pull.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="ingest", external="orders_src", outputs="orders_copy", metadata={"external_sinks": ["orders_dst"]})
-        def pull(ctx):
-            table = ctx.read_external("orders_src")
-            ctx.write_external("orders_dst", table)
-            ctx.write("orders_copy", len(table))
+        class Pull(Task):
+            external = 'orders_src'
+            outputs = 'orders_copy'
+            external_sinks = ('orders_dst',)
+
+            def run(self, ctx):
+                table = ctx.read_external("orders_src")
+                ctx.write_external("orders_dst", table)
+                ctx.write("orders_copy", len(table))
     """,
     "catalogs/main/ingest/undeclared.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="ingest")
-        def undeclared(ctx):
-            ctx.write_external("orders_dst", [{"id": 1, "label": "x"}])
+        class Undeclared(Task):
+            def run(self, ctx):
+                ctx.write_external("orders_dst", [{"id": 1, "label": "x"}])
     """,
 }
 

@@ -3,7 +3,7 @@ type: how-to
 title: "End-to-end model flow"
 description: "How the model flow example takes synthetic monthly data through feature tables, development stages, selection, training, pinned scoring, model monitoring and the technical document on one runner."
 resource: "examples/model_flow/**"
-timestamp: "2026-11-24T23:30:00-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -95,8 +95,8 @@ physical tables of the run through `ctx.entry.reads`, so the same declaration wo
 
 `attrition_selection_ledger` and `attrition_selection_variables` run the selection funnel on the training ABT
 ([feature selection](feature-selection.md)). They store, for every candidate, why it was kept or dropped. Each
-task's write metadata equals `write_options("ledger")` or `write_options("variables")`, a merge on the table key.
-It is spelled out as a literal, because task declarations must be literal for static discovery.
+task is a `MergeTable` whose attributes equal `write_options("ledger")` or `write_options("variables")`, a merge on
+the table key. They are spelled out as literals, because task declarations must be literal for static discovery.
 
 ## 5. Training
 

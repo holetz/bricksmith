@@ -63,8 +63,8 @@ def test_table_rows_are_flat_typed_and_keyed() -> None:
     assert ddl.startswith("`selection` STRING, `run_id` STRING")
     assert "`selected` BOOLEAN" in ddl
     assert all(len(r) == len(SCHEMAS[VARIABLES]) for r in rows)
-    assert write_options(LEDGER) == {"write": "merge", "keys": ["selection", "run_id", "variable", "step", "metric"],
-                                     "on_empty": "allow_empty"}  # fmt: skip
+    assert write_options(LEDGER) == {"keys": ["selection", "run_id", "variable", "step", "metric"],
+                                     "on_empty": "allow_empty", "schema": SCHEMAS[LEDGER]}  # fmt: skip
     with pytest.raises(SelectionError, match="table kind must be one of"):
         write_options("alerts")
 

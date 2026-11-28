@@ -57,6 +57,7 @@ def _queries(resource: ResolvedResource) -> dict[str, str]:
         return {
             "exists": f"SELECT comment FROM {catalog}.tables " + where.format(c="table"),
             "tags": f"SELECT tag_name, tag_value FROM {catalog}.table_tags {tag_where}",
+            "column_tags": f"SELECT column_name, tag_name, tag_value FROM {catalog}.column_tags {tag_where}",
             "masks": f"SELECT column_name AS name FROM {catalog}.column_masks {masks_where}",
             "row_filters": f"SELECT table_name AS name FROM {catalog}.row_filters {masks_where}",
         }
@@ -97,6 +98,7 @@ def read_resource(run: Callable[[str], Sequence[Mapping[str, Any]]], resource: R
         return LiveResource(exists=False)
     unreadable: dict[str, str] = {}
     tags: dict[str, str] = {}
+    column_tags: dict[str, str] = {}
     properties: dict[str, str] = {}
     masks: tuple[str, ...] = ()
     row_filters: tuple[str, ...] = ()
@@ -122,6 +124,14 @@ def read_resource(run: Callable[[str], Sequence[Mapping[str, Any]]], resource: R
             lambda: {str(_field(r, "key")): str(_field(r, "value")) for r in run(f"SHOW TBLPROPERTIES {name}")},
         )
         properties = got or properties
+        got = attempt(
+            "column_tags",
+            lambda: {
+                f"{_field(r, 'column_name')}:{_field(r, 'tag_name')}": str(_field(r, "tag_value"))
+                for r in run(queries["column_tags"])
+            },
+        )
+        column_tags = got or column_tags
         got = attempt("masks", lambda: tuple(sorted(str(_field(r, "name")) for r in run(queries["masks"]))))
         masks = got or masks
         got = attempt("row_filters", lambda: tuple(sorted(str(_field(r, "name")) for r in run(queries["row_filters"]))))
@@ -132,6 +142,7 @@ def read_resource(run: Callable[[str], Sequence[Mapping[str, Any]]], resource: R
         tags=tags,
         grants=grants,
         comment=None if comment is None else str(comment),
+        column_tags=column_tags,
         properties=properties,
         masks=masks,
         row_filters=row_filters,

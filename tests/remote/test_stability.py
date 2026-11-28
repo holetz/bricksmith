@@ -285,7 +285,7 @@ def test_declared_stability_gates_the_run_and_feeds_the_views(
 
 RULE_COLUMNS = ("rule_id", "rule_version")
 RULED_TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import OverwriteTable, StabilityMonitor
 
 DDL = "month STRING, region STRING, amount DOUBLE"
 
@@ -299,9 +299,11 @@ def rows():
     return out
 
 
-@task(kind="table", outputs="scores", metadata={{"write": "overwrite", "stability": {declaration!r}}})
-def scores(ctx):
-    ctx.write("scores", ctx.io.spark.createDataFrame(rows(), DDL))
+class Scores(StabilityMonitor, OverwriteTable):
+    schema = {{"month": "string", "region": "string", "amount": "double"}}
+{stability}
+    def build(self, ctx):
+        return ctx.io.spark.createDataFrame(rows(), DDL)
 """
 
 
@@ -321,7 +323,9 @@ def test_informational_segments_never_gate_and_old_tables_gain_the_rule_columns(
         project = tmp_path / prefix
         source = project / "catalogs/demo/ml/scores.py"
         source.parent.mkdir(parents=True)
-        text = RULED_TASKS.format(declaration={**declaration, "prefix": prefix})
+        declared = {**declaration, "prefix": prefix}
+        stability = "".join(f"    stability_{key} = {value!r}\n" for key, value in declared.items())
+        text = RULED_TASKS.format(stability=stability)
         source.write_text(textwrap.dedent(text), encoding="utf-8")
         context = dataclasses.replace(remote_context, catalogs={"demo": catalog}, schemas={"ml": test_schema})
         graph = load_graph(project, context=context)

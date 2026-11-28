@@ -1,4 +1,4 @@
-"""Deploy a bricksmith job (schema, two dependent tasks, a condition and a script), run it, verify order, destroy."""
+"""Deploy a bricksmith job (schema, two dependent tasks, workflow task classes), run it, verify order, destroy."""
 
 from __future__ import annotations
 
@@ -137,13 +137,14 @@ def test_ordered_job_deploys_runs_in_order_and_is_destroyed(
     latest = next(iter(workspace.jobs.list_runs(job_id=job_id, limit=1)))
     run = workspace.jobs.get_run(latest.run_id or 0)
     tasks = {t.task_key: t for t in run.tasks or []}
-    assert set(tasks) == {"main_fixture_first", "main_fixture_second", "gate", "finish", "note", "launch_child"}
+    workflow = ("gate", "finish", "note", "launch_child")
+    assert set(tasks) == {"main_fixture_first", "main_fixture_second", *(f"main_fixture_{key}" for key in workflow)}
     for key, task in tasks.items():
         assert task.state is not None
         assert str(task.state.result_state).endswith("SUCCESS"), f"{key}: {task.state.result_state}"
-    chain = ["main_fixture_first", "main_fixture_second", "gate", "finish", "note"]
+    chain = [f"main_fixture_{key}" for key in ("first", "second", "gate", "finish", "note")]
     for before, after in itertools.pairwise(chain):
         ended = tasks[before].end_time or 0
         started = tasks[after].start_time or 0
         assert ended <= started, f"{after} started before {before} finished"
-    assert (tasks["gate"].end_time or 0) <= (tasks["launch_child"].start_time or 0)
+    assert (tasks["main_fixture_gate"].end_time or 0) <= (tasks["main_fixture_launch_child"].start_time or 0)

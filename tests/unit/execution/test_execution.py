@@ -36,6 +36,7 @@ from bricksmith.runner import (
     run_entrypoint,
     run_plan,
 )
+from bricksmith.tasks import Task
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -43,7 +44,7 @@ if TYPE_CHECKING:
 
     from bricksmith.graph import TaskGraph
 
-HEADER = "from bricksmith.tasks import task\n"
+HEADER = "from bricksmith.tasks import Task\n"
 CTX = ExecutionContext(environment="test", parameters={})
 
 FILES = {
@@ -52,41 +53,56 @@ FILES = {
             return [r * 2 for r in rows]
     """,
     "catalogs/main/sales/calendar.py": """
-        @task(kind="table", static=True)
-        def calendar(ctx):
-            ctx.write("calendar", ["mon"])
+        class Calendar(Task):
+            static = True
+
+            def run(self, ctx):
+                ctx.write("calendar", ["mon"])
     """,
     "catalogs/main/sales/raw.py": """
-        @task(kind="table", outputs="raw_orders")
-        def raw(ctx):
-            if ctx.execution.parameters.get("fail") == "raw":
-                raise RuntimeError("boom")
-            ctx.write("raw_orders", [1, 2, 3])
+        class Raw(Task):
+            outputs = 'raw_orders'
+
+            def run(self, ctx):
+                if ctx.execution.parameters.get("fail") == "raw":
+                    raise RuntimeError("boom")
+                ctx.write("raw_orders", [1, 2, 3])
     """,
     "catalogs/main/sales/clean.py": """
         from .helpers import double
 
-        @task(kind="table", outputs="clean_orders", metadata={"protected": True})
-        def clean(ctx):
-            if ctx.execution.parameters.get("fail") == "clean":
-                raise RuntimeError("boom")
-            ctx.read("calendar")
-            ctx.write("clean_orders", double(ctx.read("raw_orders")))
+        class Clean(Task):
+            outputs = 'clean_orders'
+            protected = True
+
+            def run(self, ctx):
+                if ctx.execution.parameters.get("fail") == "clean":
+                    raise RuntimeError("boom")
+                ctx.read("calendar")
+                ctx.write("clean_orders", double(ctx.read("raw_orders")))
     """,
     "catalogs/main/sales/agg.py": """
-        @task(kind="table", outputs="order_totals", metadata={"protected": True, "write": "merge"})
-        def agg(ctx):
-            ctx.write("order_totals", sum(ctx.read("clean_orders")))
+        class Agg(Task):
+            outputs = 'order_totals'
+            protected = True
+            operations = ('merge',)
+
+            def run(self, ctx):
+                ctx.write("order_totals", sum(ctx.read("clean_orders")))
     """,
     "catalogs/main/sales/side.py": """
-        @task(kind="table", outputs="side_table")
-        def side(ctx):
-            ctx.write("side_table", "ok")
+        class Side(Task):
+            outputs = 'side_table'
+
+            def run(self, ctx):
+                ctx.write("side_table", "ok")
     """,
     "catalogs/main/sales/dormant.py": """
-        @task(kind="table", enabled=False)
-        def dormant(ctx):
-            ctx.write("dormant", 0)
+        class Dormant(Task):
+            enabled = False
+
+            def run(self, ctx):
+                ctx.write("dormant", 0)
     """,
 }
 
@@ -96,7 +112,7 @@ def write(root: Path, files: dict[str, str]) -> Path:
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
         body = textwrap.dedent(text)
-        path.write_text(body if "import task" in body else HEADER + body, encoding="utf-8")
+        path.write_text(body if "import Task" in body else HEADER + body, encoding="utf-8")
     return root
 
 
@@ -182,8 +198,8 @@ def test_disabled_upstream_and_invalid_graph(tmp_path: Path) -> None:
     root = write(
         tmp_path,
         {
-            "catalogs/main/s/a.py": '@task(kind="table", enabled=False)\ndef a(ctx):\n    pass\n',
-            "catalogs/main/s/b.py": '@task(kind="table")\ndef b(ctx):\n    ctx.read("a")\n',
+            "catalogs/main/s/a.py": "class A(Task):\n    enabled = False\n",
+            "catalogs/main/s/b.py": 'class B(Task):\n    def run(self, ctx):\n        ctx.read("a")\n',
         },
     )
     plan = build_plan(graph_of(root))
@@ -191,8 +207,8 @@ def test_disabled_upstream_and_invalid_graph(tmp_path: Path) -> None:
     cyclic = write(
         tmp_path / "c",
         {
-            "catalogs/main/s/a.py": '@task(kind="table", reads="b")\ndef a(ctx):\n    pass\n',
-            "catalogs/main/s/b.py": '@task(kind="table", reads="a")\ndef b(ctx):\n    pass\n',
+            "catalogs/main/s/a.py": 'class A(Task):\n    reads = "b"\n',
+            "catalogs/main/s/b.py": 'class B(Task):\n    reads = "a"\n',
         },
     )
     bad = build_plan(graph_of(cyclic))
@@ -200,9 +216,9 @@ def test_disabled_upstream_and_invalid_graph(tmp_path: Path) -> None:
     assert bad.entries == ()
     started: list[str] = []
 
-    def loader(*args: object) -> Callable[..., object]:
+    def loader(*args: object) -> type[Task]:
         started.append(str(args))
-        return lambda _: None
+        return Task
 
     with pytest.raises(PlanError):
         run_plan(bad, project_root=cyclic, execution=CTX, table_io=InMemoryTableIO(), loader=loader)
@@ -231,9 +247,9 @@ def test_dry_run_performs_no_writes_and_imports_nothing(execution_project: Path)
     io = io_with_calendar(graph)
     called: list[str] = []
 
-    def loader(*args: object) -> Callable[..., object]:
+    def loader(*args: object) -> type[Task]:
         called.append(str(args))
-        return lambda _: None
+        return Task
 
     report = run(execution_project, plan, graph, io=io, dry_run=True, loader=loader)
     assert called == []
@@ -281,6 +297,19 @@ def test_failure_blocks_dependents_and_keeps_independent_branch(execution_projec
     assert RunReport.from_dict(loaded) == report
 
 
+def test_a_class_whose_declaration_changed_after_planning_fails(execution_project: Path) -> None:
+    graph = graph_of(execution_project)
+    plan = build_plan(graph, roots=[tid("side")])
+    side = execution_project / "catalogs/main/sales/side.py"
+    side.write_text(side.read_text(encoding="utf-8").replace("'side_table'\n", "'side_table'\n    protected = True\n"))
+    report = run_plan(plan, project_root=execution_project, execution=CTX, table_io=InMemoryTableIO())
+    (result,) = report.results
+    assert (result.state, result.reason, result.writes) == ("failed", "declaration changed", ())
+    assert result.error is not None
+    assert result.error["code"] == ValidationError.code
+    assert "declares other protected than the plan" in result.error["message"]
+
+
 def test_fail_fast_leaves_remaining_not_run(execution_project: Path) -> None:
     graph = graph_of(execution_project)
     context = ExecutionContext(environment="test", parameters={"fail": "raw"})
@@ -322,7 +351,7 @@ def test_stale_plan_is_rejected(execution_project: Path, tmp_path: Path) -> None
     with pytest.raises(StalePlanError, match="graph changed"):
         validate_plan(plan, graph_of(execution_project, mapped))
     (execution_project / "catalogs/main/sales/side.py").write_text(
-        HEADER + '@task(kind="table", outputs="side_v2")\ndef side(ctx):\n    pass\n', encoding="utf-8"
+        HEADER + 'class Side(Task):\n    outputs = "side_v2"\n', encoding="utf-8"
     )
     with pytest.raises(StalePlanError, match="graph changed"):
         run(execution_project, plan, graph_of(execution_project), dry_run=True)
@@ -385,7 +414,10 @@ def test_write_guard_in_task_context(execution_project: Path) -> None:
 def sides(root: Path, count: int) -> tuple[TaskGraph, Plan]:
     write(
         root,
-        {f"catalogs/main/s/t{i}.py": f'@task(kind="table")\ndef t{i}(ctx):\n    pass\n' for i in range(count)},
+        {
+            f"catalogs/main/s/t{i}.py": f"class T{i}(Task):\n    def run(self, ctx):\n        pass\n"
+            for i in range(count)
+        },
     )
     graph = graph_of(root)
     return graph, build_plan(graph)
@@ -397,17 +429,18 @@ def test_concurrency_bound_and_deterministic_submission_order(tmp_path: Path) ->
     state = {"now": 0, "max": 0}
     order: list[str] = []
 
-    def loader(_root: object, path: str, _name: str) -> Callable[..., object]:
-        def body(_ctx: object) -> None:
-            with lock:
-                state["now"] += 1
-                state["max"] = max(state["max"], state["now"])
-                order.append(path)
-            time.sleep(0.05)
-            with lock:
-                state["now"] -= 1
+    def loader(_root: object, path: str, _name: str) -> type[Task]:
+        class Body(Task):
+            def run(self, ctx: object) -> None:  # noqa: ARG002 - the task API
+                with lock:
+                    state["now"] += 1
+                    state["max"] = max(state["max"], state["now"])
+                    order.append(path)
+                time.sleep(0.05)
+                with lock:
+                    state["now"] -= 1
 
-        return body
+        return Body
 
     report = run(tmp_path, plan, graph, concurrency=2, loader=loader)
     assert report.ok
@@ -425,14 +458,15 @@ def test_retry_policy(tmp_path: Path) -> None:
     calls: list[int] = []
     waits: list[float] = []
 
-    def flaky(limit: int, error: Exception) -> Callable[..., Callable[..., object]]:
-        def loader(*_: object) -> Callable[..., object]:
-            def body(_ctx: object) -> None:
-                calls.append(1)
-                if len(calls) <= limit:
-                    raise error
+    def flaky(limit: int, error: Exception) -> Callable[..., type[Task]]:
+        def loader(*_: object) -> type[Task]:
+            class Body(Task):
+                def run(self, ctx: object) -> None:  # noqa: ARG002 - the task API
+                    calls.append(1)
+                    if len(calls) <= limit:
+                        raise error
 
-            return body
+            return Body
 
         return loader
 

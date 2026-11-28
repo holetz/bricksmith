@@ -59,7 +59,7 @@ ADDED = {
     RUNS: ("open_alerts", "critical_alerts"),
 }  # fmt: skip
 TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import ModelMonitor, OverwriteTable
 
 DDL = {ddl!r}
 MONTHS = {months!r}
@@ -79,16 +79,28 @@ def scored(drift):
     return rows
 
 
-@task(kind="table", outputs="scores", metadata={{"write": "overwrite", "model_monitoring": {declaration!r}}})
-def scores(ctx):
-    drift = ctx.execution.parameters.get("model_drift") == "yes"
-    ctx.write("scores", ctx.io.spark.createDataFrame(scored(drift), DDL))
+class Scores(ModelMonitor, OverwriteTable):
+    schema = {schema!r}
+{monitoring}
+    def build(self, ctx):
+        drift = ctx.execution.parameters.get("model_drift") == "yes"
+        return ctx.io.spark.createDataFrame(scored(drift), DDL)
 
 
-@task(kind="table", outputs="score_report", metadata={{"write": "overwrite"}})
-def report(ctx):
-    ctx.write("score_report", ctx.read("scores").groupBy("month").count())
+class Report(OverwriteTable):
+    outputs = "score_report"
+    schema = {{"month": "string", "count": "bigint"}}
+
+    def build(self, ctx):
+        return ctx.read("scores").groupBy("month").count()
 """
+
+
+def tasks_source() -> str:
+    """Return the monitored task module: the declaration as ``monitoring_`` attributes."""
+    schema = {column.split()[0]: column.split()[1].lower() for column in DDL.split(", ")}
+    monitoring = "".join(f"    monitoring_{key} = {value!r}\n" for key, value in DECLARATION.items())
+    return textwrap.dedent(TASKS.format(ddl=DDL, months=MONTHS, schema=schema, monitoring=monitoring))
 
 
 def synthetic() -> list[tuple[Any, ...]]:
@@ -204,8 +216,7 @@ def test_declared_task_writes_the_tables_and_the_views_read_them(
     project = tmp_path / "project"
     source = project / "catalogs/demo/ml/scores.py"
     source.parent.mkdir(parents=True)
-    text = TASKS.format(ddl=DDL, months=MONTHS, declaration=DECLARATION)
-    source.write_text(textwrap.dedent(text), encoding="utf-8")
+    source.write_text(tasks_source(), encoding="utf-8")
 
     def t(name: str) -> str:
         return f"{catalog}.{test_schema}.{name}"
@@ -264,7 +275,7 @@ def test_an_inserted_acceptance_suppresses_the_gate_and_the_governance_views_ans
     project = tmp_path / "project"
     source = project / "catalogs/demo/ml/scores.py"
     source.parent.mkdir(parents=True)
-    source.write_text(textwrap.dedent(TASKS.format(ddl=DDL, months=MONTHS, declaration=DECLARATION)), encoding="utf-8")
+    source.write_text(tasks_source(), encoding="utf-8")
 
     def t(name: str) -> str:
         return f"{catalog}.{test_schema}.{name}"

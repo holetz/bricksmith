@@ -3,7 +3,7 @@ type: how-to
 title: "Schema evolution and maintenance"
 description: "How to declare a target table, plan its Delta migration and run maintenance."
 resource: "src/bricksmith/evolution/**"
-timestamp: "2026-10-14T13:52:10-03:00"
+timestamp: "2026-11-28T19:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -15,7 +15,9 @@ only what your policy allows. Specification: [BS-05](https://github.com/holetz/b
 
 ## Declare
 
-A TOML or JSON file (or `TableSchema.from_dict`):
+A table task's attributes are its declaration: `schema` (columns with type, nullability and comment), `comment`,
+`primary_key`, `checks`, `properties`, `cluster_by`, `evolution` and `maintenance` (see [writes](writes.md)). For a
+table no task owns, use a TOML or JSON file (or `TableSchema.from_dict`):
 
 ```toml
 comment = "orders"
@@ -53,6 +55,9 @@ Only what you declare is managed: undeclared checks, properties and (unset) comm
 
 ## Command line
 
+Pass a table task id and omit `--declared` to use the task's attributes (`--project` sets the project root,
+default `.`): `bricksmith schema plan main.sales.orders --project .`. With a file:
+
 ```bash
 bricksmith schema diff  main.sales.orders --declared orders.toml        # --check exits 4 on differences
 bricksmith schema plan  main.sales.orders --declared orders.toml --json # no effects; exit 4 when blocked
@@ -83,14 +88,25 @@ declared expression or the live one with renames applied. Re-running a migration
 ## In a write
 
 ```python
-metadata = {"write": "append", "keys": ["id"], "evolution": {}}  # compatible changes only
+class Events(AppendTable):
+    keys = ("id",)
+    schema = {"id": "bigint", "value": "decimal(12,2)", "source": "string"}
+    comment = "Raw events"
+    cluster_by = "auto"
+    evolution = {}  # compatible changes only
+
+    def build(self, ctx): ...
 ```
 
-The input's columns become the declaration; added columns and widened types are migrated before the write,
-while narrowing and drops are refused with nothing written. Without `evolution` a differing schema is rejected.
+The task's declaration is the target: a missing table is created from it in one write plan (see
+[writes](writes.md#layout-description-and-constraints)), and on later runs added columns, widened types, comments,
+checks, properties and a changed `cluster_by` are migrated before the write, while narrowing and drops are refused
+with nothing written. For a write without a declared schema the input's columns are the declaration. Without
+`evolution` a differing schema is rejected. Clustering is managed only while the table declares `cluster_by`:
+removing it leaves the live clustering as it is.
 
 ## Maintenance
 
-Writes never optimize, vacuum or cluster. `maintenance` metadata is read only by `plan_maintenance` /
-`schema maintain`, so cost and schedule are decided apart from task writes; run it from its own job on the
-declared `schedule`.
+Writes never optimize, vacuum or recluster existing data. The `maintenance` attribute (or section) is read only
+by `plan_maintenance` / `schema maintain`, so cost and schedule are decided apart from task writes; run it from its
+own job on the declared `schedule`.

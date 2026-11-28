@@ -3,7 +3,7 @@ type: how-to
 title: "Comparing data and checking quality"
 description: "How to compare data and check quality with offline plans and bounded samples."
 resource: "src/bricksmith/quality/**"
-timestamp: "2026-10-17T09:54:58-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -50,20 +50,21 @@ Duplicate or null keys make the report `invalid` (no value comparison, never a o
 
 ```python
 from bricksmith.quality import Check, require_check
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 
-@task(kind="check")
-def check_orders(ctx):
-    orders = ctx.read("orders")
-    require_check(Check.grain("id"), orders)
-    require_check(Check.accepted_values("status", ["open", "closed"]), orders)
+class CheckOrders(Task):
+    def run(self, ctx):
+        orders = ctx.read("orders")
+        require_check(Check.grain("id"), orders)
+        require_check(Check.accepted_values("status", ["open", "closed"]), orders)
 ```
 
 Kinds (constructors): `Check.grain`, `Check.cardinality`, `Check.not_null` (kind `nullability`), `Check.accepted_values`, `Check.completeness`, `Check.freshness` (its `max_age_seconds` must be a finite, non-negative number; NaN, infinity and negatives raise `QualityError`). `run_check`
 returns `passed`, `failed` or `unavailable` (with a reason) instead of raising; `require_check` raises
-unless passed. As write conditions use `condition_sql(Check.not_null("id"))` in the `input_checks` or
-`target_checks` metadata (`relation=` names the target for dataset-level checks).
+unless passed. As write conditions, put the text of `condition_sql(Check.not_null("id"))` in a table's
+`input_checks` or `target_checks` attribute (`relation=` names the target for dataset-level checks); the
+attributes are literals, so write the rendered SQL, not the call.
 
 With `Check.cardinality(..., require_match=True)`, a data row with a null in any key column counts as unmatched and fails the check, since a null key can never match.
 

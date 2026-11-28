@@ -9,7 +9,7 @@ import calendar
 import random
 from datetime import date
 
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 ACCOUNTS = 240
 SEGMENTS = ("standard", "plus", "premium")
@@ -56,7 +56,10 @@ def source_rows():
     return rows
 
 
-@task(kind="table", outputs="accounts_monthly", metadata={"write": "overwrite"})
-def accounts_monthly(ctx):
+class AccountsMonthly(Task):
     """Write the synthetic monthly history."""
-    ctx.write("accounts_monthly", ctx.io.spark.createDataFrame(source_rows(), DDL))
+
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        ctx.write("accounts_monthly", ctx.io.spark.createDataFrame(source_rows(), DDL))

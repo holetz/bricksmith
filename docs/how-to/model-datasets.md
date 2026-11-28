@@ -3,46 +3,50 @@ type: how-to
 title: "Model datasets"
 description: "How to build population, feature, label and training or prediction datasets as ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-11-23T09:27:03-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
 
 # Model datasets
 
-Population, features, labels and training/prediction datasets are built by ordinary `@task`
-functions, so they share the project's discovery, graph and runner with data, quality and
-monitoring tasks. A model can live in the same schema as its feature tasks or in a dedicated one;
-nothing here depends on a catalog, schema or folder name.
+Population, features, labels and training/prediction datasets are tasks of the `ModelDataset` base,
+so they share the project's discovery, graph and runner with data, quality and monitoring tasks. A
+model can live in the same schema as its feature tasks or in a dedicated one; nothing here depends on
+a catalog, schema or folder name.
 
 For closing-based models built on the [feature store](feature-store.md), with named samples, an exclusion cascade
 and one spine for training and scoring, see [model development stages](model-development.md).
 
-## Explicit metadata
+## Explicit declaration
 
 A model is described once in a spec file (TOML or JSON, `models/churn_v1.toml` in the examples) and
-each dataset task points to it in its `metadata`:
+each dataset task points to it with its `model`, `role` and `spec` attributes:
 
 ```python
-@task(
-    kind="population",
-    outputs=["churn_population", "churn_exclusions"],
-    metadata={
-        "write": "overwrite",
-        "model_dataset": {"model": "churn_v1", "role": "population", "spec": "models/churn_v1.toml"},
-    },
-)
-def churn_population(ctx):
-    spec = dataset_spec(churn_population)
-    population, exclusions = build_population(ctx.read("customer_features"), spec)
-    ctx.write("churn_population", population)
-    ctx.write("churn_exclusions", exclusions)
+from bricksmith.mlops import dataset_spec
+from bricksmith.mlops.spark import build_population
+from bricksmith.tasks import ModelDataset
+
+
+class ChurnPopulation(ModelDataset):
+    outputs = ("churn_population", "churn_exclusions")
+    model = "churn_v1"
+    role = "population"
+    spec = "models/churn_v1.toml"
+
+    def run(self, ctx):
+        spec = dataset_spec(self)  # the resolved spec of this task
+        population, exclusions = build_population(ctx.read("customer_features"), spec)
+        ctx.write("churn_population", population)
+        ctx.write("churn_exclusions", exclusions)
 ```
 
-- `model_dataset.model` is the identity: an explicit identifier. The spec must declare the same
-  `model`, otherwise the task fails with `dataset_declaration`; a moved or swapped file never selects
+- `model` is the identity: an explicit identifier. The spec must declare the same `model`,
+  otherwise the task fails with `dataset_declaration`; a moved or swapped file never selects
   another model silently. `role` is `population`, `features`, `labels`, `training` or `prediction`;
-  `spec` is a path relative to the project root, or an inline mapping.
+  `spec` is a path relative to the project root, or an inline mapping. Dataset tasks replace their
+  outputs (`operations = ("overwrite",)`) unless they declare other operations.
 - Spec keys: `model`, `reference_date`, `columns` (`key`, `snapshot`, `feature_time`), `sample`
   (`fraction`, explicit integer `seed`), `segments` and `exclusions` (ordered `{name, where}`),
   ordered `features` (`name`, `type`), `label` (`name`, `type`, `maturity_days`), `split`

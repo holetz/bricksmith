@@ -19,7 +19,7 @@ if TYPE_CHECKING:
     import pytest
 
 TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import StabilityMonitor, Task
 
 MONTHS = ["2026-01", "2026-02", "2026-03", "2026-04"]
 
@@ -34,14 +34,17 @@ def orders_rows(drift):
     return rows
 
 
-@task(kind="table", outputs="orders", metadata={"stability": STABILITY})
-def orders(ctx):
-    ctx.write("orders", orders_rows(ctx.execution.parameters.get("drift") == "yes"))
+class Orders(StabilityMonitor):
+STABILITY
+    def run(self, ctx):
+        ctx.write("orders", orders_rows(ctx.execution.parameters.get("drift") == "yes"))
 
 
-@task(kind="table", outputs="order_summary")
-def summary(ctx):
-    ctx.write("order_summary", len(ctx.read("orders")))
+class Summary(Task):
+    outputs = "order_summary"
+
+    def run(self, ctx):
+        ctx.write("order_summary", len(ctx.read("orders")))
 """
 STABILITY = {
     "period": "month",
@@ -55,10 +58,17 @@ STABILITY = {
 }
 
 
+def attributes(prefix: str, declared: object) -> str:
+    """Render a declaration mapping as a monitor mixin's class attributes (``period`` -> ``stability_period``)."""
+    return "".join(f"    {prefix}{key} = {value!r}\n" for key, value in dict(declared).items())  # type: ignore[call-overload]
+
+
 def project(root: Path, stability: object = STABILITY) -> Path:
     path = root / "catalogs/main/sales/orders.py"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(textwrap.dedent(TASKS).replace("STABILITY", repr(stability)), encoding="utf-8")
+    path.write_text(
+        textwrap.dedent(TASKS).replace("STABILITY\n", attributes("stability_", stability)), encoding="utf-8"
+    )
     return root
 
 
@@ -185,3 +195,40 @@ def test_example_declares_stability_offline() -> None:
     assert not plan.errors
     entry = plan.entry("demo.ml.sales_monthly")
     assert {t.name for t in entry.targets} >= {"demo.ml.sales_monthly", "demo.ml.stability_results"}
+
+
+MIXED = """
+from bricksmith.tasks import OverwriteTable, StabilityMonitor
+
+
+class Monitored(StabilityMonitor):
+    abstract = True
+    stability_period = "month"
+
+
+class Sales(Monitored, OverwriteTable):
+    schema = {"id": "bigint", "month": "string"}
+    stability_exclude = ("id",)
+
+    def build(self, ctx):
+        return ctx.read_external("raw.sales")
+"""
+
+
+def test_a_monitor_mixin_keeps_the_kind_base_and_declares_the_same_options_at_import_and_discovery(
+    tmp_path: Path,
+) -> None:
+    from bricksmith.tasks import OverwriteTable, StabilityMonitor  # noqa: PLC0415
+
+    attributes = {"schema": {"id": "bigint", "month": "string"}, "stability_period": "month"}
+    sales = type("Sales", (StabilityMonitor, OverwriteTable), {**attributes, "stability_exclude": ("id",)})
+    assert sales.declaration.kind == "overwrite_table" and sales.declaration.options["write"] == "overwrite"
+    assert sales.declaration.options["stability"] == {"exclude": ["id"], "period": "month"}
+    assert type("Orders", (StabilityMonitor,), {"stability_period": "month"}).declaration.kind == "task"
+    path = tmp_path / "catalogs/main/sales/sales.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(MIXED, encoding="utf-8")
+    node = load_graph(tmp_path).task("main.sales.sales")
+    assert node.kind == "overwrite_table" and dict(node.metadata) == dict(sales.declaration.options)
+    entry = build_plan(load_graph(tmp_path)).entry("main.sales.sales")
+    assert "main.sales.stability_results" in {t.physical for t in entry.targets}

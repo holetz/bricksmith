@@ -1,4 +1,4 @@
-"""Typed validation of dates, windows, dataset selectors, segments and write options."""
+"""Typed validation of dates, windows, processing periods, dataset selectors, segments and write options."""
 
 from __future__ import annotations
 
@@ -213,3 +213,85 @@ def validate_parameters(parameters: Mapping[str, Scalar]) -> dict[str, Scalar]:
             raise ValidationError(msg)
         checked[key] = value
     return checked
+
+
+#: Processing period types; each period ends on its last day (a week runs Monday to Sunday).
+PERIOD_TYPES = ("day", "week_end", "month_end", "quarter_end", "year_end")
+_PERIOD_MONTHS = {"month_end": 1, "quarter_end": 3, "year_end": 12}
+_RANGE_SEPARATOR = ".."
+
+
+def require_period_type(value: object) -> str:
+    """Return ``value`` when it is one of :data:`PERIOD_TYPES`, else raise."""
+    if not isinstance(value, str) or value not in PERIOD_TYPES:
+        msg = f"period must be one of {', '.join(PERIOD_TYPES)}, got {value!r}"
+        raise ValidationError(msg)
+    return value
+
+
+@dataclass(frozen=True)
+class Period:
+    """One processing period: its type and the first and last day it covers."""
+
+    type: str
+    start: date
+    end: date
+
+    @property
+    def key(self) -> str:
+        """The ISO date of the period's last day."""
+        return self.end.isoformat()
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the serializable form."""
+        return {"end": self.key, "start": self.start.isoformat(), "type": self.type}
+
+
+def _month_start(index: int) -> date:
+    return date(index // 12, index % 12 + 1, 1)
+
+
+def period_of(day: date, period_type: str) -> Period:
+    """Return the period of ``period_type`` that contains ``day`` (``day`` normalised to its period end)."""
+    require_period_type(period_type)
+    if period_type == "day":
+        return Period(period_type, day, day)
+    if period_type == "week_end":
+        start = day - timedelta(days=day.weekday())
+        return Period(period_type, start, start + timedelta(days=6))
+    months = _PERIOD_MONTHS[period_type]
+    first = day.year * 12 + (day.month - 1) // months * months
+    return Period(period_type, _month_start(first), _month_start(first + months) - timedelta(days=1))
+
+
+def shift_period(period: Period, lag: int) -> Period:
+    """Return the period ``lag`` periods before ``period`` (``0`` returns it unchanged)."""
+    if isinstance(lag, bool) or not isinstance(lag, int) or lag < 0:
+        msg = f"lag must be a non-negative integer, got {lag!r}"
+        raise ValidationError(msg)
+    if period.type == "day":
+        return period_of(period.end - timedelta(days=lag), period.type)
+    if period.type == "week_end":
+        return period_of(period.end - timedelta(weeks=lag), period.type)
+    index = period.start.year * 12 + period.start.month - 1
+    return period_of(_month_start(index - lag * _PERIOD_MONTHS[period.type]), period.type)
+
+
+def expand_periods(first: date, last: date, period_type: str) -> tuple[Period, ...]:
+    """Return every period of ``period_type`` whose end lies in ``first..last`` (inclusive), oldest first."""
+    window = DateWindow(first, last)
+    periods: list[Period] = []
+    current = period_of(window.start, period_type)
+    while current.end <= window.end:
+        periods.append(current)
+        current = period_of(current.end + timedelta(days=1), period_type)
+    return tuple(periods)
+
+
+def parse_period_argument(value: str) -> DateWindow:
+    """Parse ``YYYY-MM-DD`` (one reference date) or ``first..last`` (an inclusive range)."""
+    first, sep, last = value.partition(_RANGE_SEPARATOR)
+    if not sep:
+        day = parse_date(value.strip(), "period")
+        return DateWindow(day, day)
+    return DateWindow(parse_date(first.strip(), "period start"), parse_date(last.strip(), "period end"))

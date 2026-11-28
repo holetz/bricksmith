@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.params import Period
     from bricksmith.plan import PlanEntry, Target
     from bricksmith.runner.io import ExternalProvider, TableIO
 
@@ -50,6 +51,11 @@ class TaskContext:
         return self.entry.task_id
 
     @property
+    def period(self) -> Period | None:
+        """Return this run's processing period of a period task (``start``, ``end``, ``key``), else ``None``."""
+        return self.entry.period
+
+    @property
     def variant(self) -> Mapping[str, object]:
         """Return the variant parameters of this task."""
         return self.entry.variant
@@ -76,7 +82,7 @@ class TaskContext:
         raise ValidationError(msg)
 
     def write_external(self, name: str, data: object) -> None:
-        """Write ``data`` to an external sink declared in the task's ``external_sinks`` metadata."""
+        """Write ``data`` to an external sink the task declares in its ``external_sinks`` attribute."""
         if name not in self.entry.sinks:
             msg = f"{self.task_id} wrote external sink {name!r}, which the task did not declare in external_sinks"
             raise ValidationError(msg)

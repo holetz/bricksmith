@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.errors import ValidationError
 from bricksmith.graph import load_graph
 from bricksmith.mlops.featurestore import (
     FeatureStoreError,
@@ -69,11 +70,7 @@ def test_declaration_parses_with_defaults_and_normalized_types() -> None:
     assert table.feature("balance_avg_3").type == "double"
     assert table.feature("segment").default == "unknown"
     assert table.feature("balance_hist").order.startswith("index 0")
-    assert table.write_options() == {
-        "write": "replace_partitions",
-        "partition_by": ["closing_date"],
-        "keys": ["account_id", "closing_date"],
-    }
+    assert table.write_options() == {"partition_by": ["closing_date"], "keys": ["account_id", "closing_date"]}
     assert feature_table_of({"feature_table": declaration()}) == table
     assert feature_table_of({"write": "overwrite"}) is None
     assert table.to_dict()["features"][0]["name"] == "balance_avg_3"
@@ -320,65 +317,100 @@ def test_training_set_guards() -> None:
         build_training_set([], lookups, {}, data)
 
 
-# --- plan integration ------------------------------------------------------------------------------------
+# --- the FeatureTable base and plan integration -------------------------------------------------------
 
 FEATURE_TASK = """
-from bricksmith.tasks import task
+from bricksmith.tasks import FeatureTable
 
 
-@task(kind="features", outputs=OUTPUTS, metadata=METADATA)
-def balances(ctx):
-    ctx.write("balances", [])
+class Balances(FeatureTable):
+    schema = {"account_id": "bigint", "closing_date": "date"}
+ATTRIBUTES
+    def build(self, ctx):
+        return ctx.read_external("raw.balances")
 """
 
 
-def feature_project(root: Path, metadata: dict[str, Any], outputs: object = "balances") -> Path:
+def feature_project(root: Path, attributes: dict[str, Any]) -> Path:
     path = root / "catalogs/main/features/balances.py"
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = FEATURE_TASK.replace("METADATA", repr(metadata)).replace("OUTPUTS", repr(outputs))
-    path.write_text(text, encoding="utf-8")
+    body = "".join(f"    {key} = {value!r}\n" for key, value in attributes.items())
+    path.write_text(FEATURE_TASK.replace("ATTRIBUTES\n", body), encoding="utf-8")
     return root
 
 
-def test_plan_derives_replace_by_closing_for_a_feature_table(tmp_path: Path) -> None:
-    plan = build_plan(load_graph(feature_project(tmp_path, {"feature_table": declaration()})))
+def test_plan_derives_merge_by_primary_key_for_a_feature_table(tmp_path: Path) -> None:
+    graph = load_graph(feature_project(tmp_path, declaration()))
+    assert graph.task("main.features.balances").kind == "feature_table"
+    plan = build_plan(graph)
     assert not plan.errors
     options = plan.entry("main.features.balances").targets[0].options
-    assert options["write"] == "replace_partitions"
+    assert options["write"] == "merge"
     assert options["partition_by"] == ["closing_date"] and options["keys"] == ["account_id", "closing_date"]
     spec = parse_write_spec(options)
-    assert spec.strategy == "replace_partitions" and spec.keys == ("account_id", "closing_date")
-    agreeing = {"feature_table": declaration(), "write": "replace_partitions", "partition_by": ["closing_date"]}
+    assert spec.strategy == "merge" and spec.keys == ("account_id", "closing_date")
+    assert [column["name"] for column in options["schema"]] == [  # type: ignore[union-attr]
+        "account_id", "closing_date", "balance_avg_3", "segment", "balance_hist"
+    ]  # fmt: skip
+    assert feature_table_of(options) == parse_feature_table(declaration())
+    agreeing = {**declaration(), "keys": ["account_id", "closing_date"], "partition_by": ["closing_date"]}
     assert not build_plan(load_graph(feature_project(tmp_path / "same", agreeing))).errors
+    clustered = build_plan(load_graph(feature_project(tmp_path / "clustered", {**declaration(), "cluster_by": "auto"})))
+    assert "partition_by" not in clustered.entry("main.features.balances").targets[0].options
 
 
-def test_plan_applies_the_options_to_the_declared_output_only(tmp_path: Path) -> None:
-    metadata = {"feature_table": declaration(output="balances"), "write": "overwrite"}
-    with_output = feature_project(tmp_path, metadata, ["balances", "balances_audit"])
-    plan = build_plan(load_graph(with_output))
-    assert [i.code for i in plan.errors] == ["invalid_feature_table"]
-    assert "write='overwrite' conflicts" in plan.errors[0].message
-    metadata = {"feature_table": declaration(output="balances")}
-    targets = (
-        build_plan(load_graph(feature_project(tmp_path / "b", metadata, ["balances", "audit"])))
-        .entry("main.features.balances")
-        .targets
-    )
-    assert targets[0].options["write"] == "replace_partitions" and "write" not in targets[1].options
+def test_feature_table_class_declares_the_same_options_when_imported() -> None:
+    from bricksmith.tasks import FeatureTable  # noqa: PLC0415
+
+    attributes = {"schema": {"account_id": "bigint", "closing_date": "date"}, **declaration()}
+    balances = type("Balances", (FeatureTable,), attributes)
+    assert balances.declaration.kind == "feature_table"
+    assert feature_table_of(balances.declaration.options) == parse_feature_table(declaration())
+    with pytest.raises(ValidationError, match=r"balances: feature_table: keys=.* conflicts with the feature table"):
+        type("Balances", (FeatureTable,), {**attributes, "keys": ("account_id",)})
 
 
 @pytest.mark.parametrize(
-    ("metadata", "outputs", "message"),
+    ("attributes", "message"),
     [
-        ({"feature_table": declaration(), "partition_by": ["other"]}, "balances", "partition_by"),
-        ({"feature_table": declaration(), "keys": ["account_id"]}, "balances", "keys"),
-        ({"feature_table": declaration()}, ["balances", "audit"], "declare output"),
-        ({"feature_table": declaration(output="nothing")}, "balances", "exactly one task output"),
-        ({"feature_table": declaration(frequency="hourly")}, "balances", "frequency"),
+        ({**declaration(), "partition_by": ["other"]}, "partition_by"),
+        ({**declaration(), "keys": ["account_id"]}, "keys"),
+        (
+            {**declaration(), "schema": {"account_id": "bigint", "closing_date": "date", "segment": "string"}},
+            "own column",
+        ),
+        ({**declaration(), "outputs": ["balances", "audit"]}, "exactly one output"),
+        ({**declaration(), "entity_keys": ["customer_id"]}, "not in schema"),
+        (declaration(frequency="hourly"), "frequency"),
     ],
 )
-def test_invalid_feature_tables_are_plan_errors(
-    tmp_path: Path, metadata: dict[str, Any], outputs: object, message: str
+def test_invalid_feature_tables_are_declaration_errors(
+    tmp_path: Path, attributes: dict[str, Any], message: str
 ) -> None:
-    plan = build_plan(load_graph(feature_project(tmp_path, metadata, outputs)))
-    assert [i.code for i in plan.errors] == ["invalid_feature_table"] and message in plan.errors[0].message
+    graph = load_graph(feature_project(tmp_path, attributes))
+    assert [d.code for d in graph.errors] == ["invalid_declaration"] and message in graph.errors[0].message
+
+
+def test_feature_table_run_accepts_its_feature_columns() -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from bricksmith.tasks import FeatureTable  # noqa: PLC0415
+
+    attributes = {"schema": {"account_id": "bigint", "closing_date": "date"}, **declaration()}
+    built = SimpleNamespace(
+        dtypes=[
+            ("account_id", "bigint"),
+            ("closing_date", "date"),
+            ("balance_avg_3", "double"),
+            ("segment", "string"),
+            ("balance_hist", "array<double>"),
+        ]
+    )
+    balances = type("Balances", (FeatureTable,), {**attributes, "build": lambda *_: built})
+    writes: list[tuple[str, object]] = []
+    ctx = SimpleNamespace(
+        entry=SimpleNamespace(targets=[SimpleNamespace(name="main.features.balances")]),
+        write=lambda name, frame: writes.append((name, frame)),
+    )
+    assert balances().run(ctx) is built  # type: ignore[arg-type]
+    assert writes == [("main.features.balances", built)]

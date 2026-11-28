@@ -24,26 +24,32 @@ if TYPE_CHECKING:
 FILES = {
     "bricksmith.toml": "",
     "catalogs/lg/ops/seed.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import OverwriteTable
 
-        @task(kind="table", outputs="seed", metadata={"write": "overwrite"})
-        def seed(ctx):
-            ctx.write("seed", ctx.io.spark.createDataFrame([(1, "a"), (2, None)], "id INT, tag STRING"))
+        class Seed(OverwriteTable):
+            schema = {"id": "int", "tag": "string"}
+
+            def build(self, ctx):
+                return ctx.io.spark.createDataFrame([(1, "a"), (2, None)], "id INT, tag STRING")
     """,
     "catalogs/lg/ops/broken.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import OverwriteTable
 
-        @task(kind="table", outputs="broken", metadata={"write": "overwrite"})
-        def broken(ctx):
-            ctx.read("seed")
-            raise RuntimeError("injected failure password=hunter2")
+        class Broken(OverwriteTable):
+            schema = {"id": "int", "tag": "string"}
+
+            def build(self, ctx):
+                ctx.read("seed")
+                raise RuntimeError("injected failure password=hunter2")
     """,
     "catalogs/lg/ops/after.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import OverwriteTable
 
-        @task(kind="table", outputs="after", metadata={"write": "overwrite"})
-        def after(ctx):
-            ctx.read("broken")
+        class After(OverwriteTable):
+            schema = {"id": "int", "tag": "string"}
+
+            def build(self, ctx):
+                return ctx.read("broken")
     """,
 }
 

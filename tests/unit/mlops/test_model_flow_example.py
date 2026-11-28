@@ -16,23 +16,22 @@ import pytest
 from bricksmith.graph import load_graph
 from bricksmith.mlops.featurestore import feature_table_of
 from bricksmith.plan import build_plan
-from bricksmith.runner.loader import load_task_function
-from bricksmith.tasks import declaration_of
+from bricksmith.runner.loader import load_task_class
 
 ROOT = Path(__file__).resolve().parents[3] / "examples" / "model_flow"
 FLOW = "catalogs/demo/flow"
 
 
 TASK_OF = {
-    "source.py": "accounts_monthly",
-    "features.py": "account_features",
-    "development.py": "attrition_population",
-    "model.py": "attrition_train",
+    "source.py": "AccountsMonthly",
+    "features.py": "AccountFeatures",
+    "development.py": "AttritionPopulation",
+    "model.py": "AttritionTrain",
 }
 
 
 def module_function(file: str, name: str) -> Any:  # noqa: ANN401 - a task, a helper or a constant of the module
-    task = load_task_function(ROOT, f"{FLOW}/{file}", TASK_OF[file])
+    task = load_task_class(ROOT, f"{FLOW}/{file}", TASK_OF[file])
     return getattr(sys.modules[task.__module__], name)
 
 
@@ -43,13 +42,13 @@ def test_the_example_plans_without_errors() -> None:
     assert {"demo.flow.accounts_monthly", "demo.flow.account_features", "demo.flow.customer_features"} <= tasks
 
 
-def test_feature_tasks_plan_replace_by_closing_and_stability_tables() -> None:
+def test_feature_tasks_plan_merge_by_closing_and_stability_tables() -> None:
     plan = build_plan(load_graph(ROOT))
     by_task = {entry.task_id: entry for entry in plan.entries}
     for task, key in (("account_features", "account_id"), ("customer_features", "customer_id")):
         targets = by_task[f"demo.flow.{task}"].targets
         main = next(t for t in targets if t.name.endswith(f".{task}"))
-        assert main.options["write"] == "replace_partitions"
+        assert main.options["write"] == "merge" and main.options["partition_by"] == ["closing_date"]
         assert main.options["keys"] == [key, "closing_date"]
         assert any("stability_" in t.name for t in targets)
 
@@ -67,9 +66,7 @@ def test_the_source_is_deterministic_and_monthly() -> None:
 
 
 def declared_features(task: str) -> set[str]:
-    declared = declaration_of(module_function("features.py", task))
-    assert declared is not None
-    definition = feature_table_of(declared.metadata)
+    definition = feature_table_of(module_function("features.py", task).declaration.options)
     assert definition is not None
     return {feature.name for feature in definition.features}
 
@@ -83,10 +80,10 @@ def test_declared_feature_columns_match_what_the_specs_compute() -> None:
     account = module_function("features.py", "ACCOUNT_SPEC")
     computed = compute_rows([{k: v for k, v in r.items() if k != "customer_id"} for r in records], account)
     columns = set(module_function("features.py", "ACCOUNT_COLUMNS"))
-    assert columns <= set(computed[0]) and declared_features("account_features") == columns | {"segment"}
+    assert columns <= set(computed[0]) and declared_features("AccountFeatures") == columns | {"segment"}
     customer = set(module_function("features.py", "CUSTOMER_COLUMNS"))
     spec_outputs = {o.name for o in module_function("features.py", "CUSTOMER_SPEC").outputs}
-    assert declared_features("customer_features") == customer and spec_outputs <= customer
+    assert declared_features("CustomerFeatures") == customer and spec_outputs <= customer
 
 
 DEVELOPMENT_TASKS = (
@@ -108,8 +105,9 @@ def test_the_development_tasks_plan_and_training_binds_both_feature_tables() -> 
     from bricksmith.mlops.selection import write_options  # noqa: PLC0415
 
     for kind in ("ledger", "variables"):
-        declared = declaration_of(module_function("development.py", f"attrition_selection_{kind}"))
-        assert declared is not None and dict(declared.metadata) == write_options(kind)
+        table = module_function("development.py", f"AttritionSelection{kind.capitalize()}")
+        declared = {"keys": list(table.keys), "on_empty": table.on_empty, "schema": table.schema}
+        assert table.declaration.kind == "merge_table" and declared == write_options(kind)
 
 
 def test_the_development_declaration_parses() -> None:
@@ -180,10 +178,8 @@ def test_the_development_chain_runs_on_the_row_engines() -> None:
     customer = [{**r, "open_accounts": opened[r["customer_id"], r["closing_date"]]} for r in customer]
 
     definitions = {}
-    for task in ("account_features", "customer_features"):
-        declared_task = declaration_of(module_function("features.py", task))
-        assert declared_task is not None
-        definitions[task] = feature_table_of(declared_task.metadata)
+    for task, cls in (("account_features", "AccountFeatures"), ("customer_features", "CustomerFeatures")):
+        definitions[task] = feature_table_of(module_function("features.py", cls).declaration.options)
     data = {"account_features": account, "customer_features": customer}
     parts = [
         build_abt(population, declared, sample, definitions=definitions, data=data, labels=labels)
@@ -215,9 +211,8 @@ def test_the_model_tasks_plan_and_their_declarations_parse() -> None:
     assert {"account_features", "customer_features", "attrition_population", "attrition_labels"} <= reads
     assert "attrition_population" in {b.reference for b in by_task["demo.flow.attrition_train"].reads}
 
-    declared = declaration_of(module_function("model.py", "attrition_scores"))
-    assert declared is not None
-    monitoring = parse_monitoring(declared.metadata["model_monitoring"])
+    declared = module_function("model.py", "AttritionScores").declaration
+    monitoring = parse_monitoring(declared.options["model_monitoring"])
     assert monitoring.model == module_function("model.py", "MODEL") and monitoring.label == "attrited"
     assert set(monitoring.features) == set(module_function("model.py", "MONITORED"))
     development = module_function("development.py", "development")()
@@ -332,9 +327,8 @@ def test_the_declared_monitoring_measures_stability_performance_and_calibration_
     from bricksmith.monitor.model.config import parse_config as parse_monitoring  # noqa: PLC0415
     from bricksmith.monitor.model.engine import MemoryStore, check  # noqa: PLC0415
 
-    declared = declaration_of(module_function("model.py", "attrition_scores"))
-    assert declared is not None
-    config = parse_monitoring(declared.metadata["model_monitoring"])
+    declared = module_function("model.py", "AttritionScores").declaration
+    config = parse_monitoring(declared.options["model_monitoring"])
     assert config.credit is not None and config.credit.grades == ("A", "B", "C", "D")
     results = check(synthetic_scores(), config, MemoryStore(), run_id="r1", now="t0").tables["results"]
 

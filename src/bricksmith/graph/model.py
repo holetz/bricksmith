@@ -16,14 +16,18 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 GRAPH_VERSION = 1
+#: The edge kind of an ``after`` entry: it orders the consumer after ``producer`` and carries no data.
+AFTER = "after"
 
 
 @dataclass(frozen=True)
 class TaskNode:
-    """One runnable task: a declaration expanded for one parameter variant.
+    """One runnable task: a task class expanded for one parameter variant.
 
     ``id`` is ``catalog.schema.name`` plus ``[param=value,...]`` for a variant. ``outputs`` are
-    qualified logical names; physical names live on :class:`Output`.
+    qualified logical names; physical names live on :class:`Output`. ``kind`` is derived from the
+    nearest built-in base and ``cls`` is the class name in ``path``. ``metadata`` holds the options
+    the base translated from its own typed attributes.
     """
 
     id: str
@@ -31,13 +35,18 @@ class TaskNode:
     schema: str
     name: str
     kind: str
-    function: str
+    cls: str
     path: str
     line: int
     outputs: tuple[str, ...] = ()
     variant: Mapping[str, VariantValue] = field(default_factory=dict)
     enabled: bool = True
     static: bool = False
+    after: tuple[str, ...] = ()
+    ops: Mapping[str, object] = field(default_factory=dict)
+    external_sinks: tuple[str, ...] = ()
+    protected: bool = False
+    operations: tuple[str, ...] = ()
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     @property
@@ -48,16 +57,21 @@ class TaskNode:
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form."""
         return {
+            "after": list(self.after),
             "catalog": self.catalog,
+            "cls": self.cls,
             "enabled": self.enabled,
-            "function": self.function,
+            "external_sinks": list(self.external_sinks),
             "id": self.id,
             "kind": self.kind,
             "line": self.line,
             "metadata": dict(self.metadata),
             "name": self.name,
+            "operations": list(self.operations),
+            "ops": dict(self.ops),
             "outputs": list(self.outputs),
             "path": self.path,
+            "protected": self.protected,
             "schema": self.schema,
             "static": self.static,
             "variant": dict(self.variant),
@@ -72,13 +86,18 @@ class TaskNode:
             schema=data["schema"],
             name=data["name"],
             kind=data["kind"],
-            function=data["function"],
+            cls=data["cls"],
             path=data["path"],
             line=int(data["line"]),
             outputs=tuple(data["outputs"]),
             variant=dict(data["variant"]),
             enabled=bool(data["enabled"]),
             static=bool(data["static"]),
+            after=tuple(data["after"]),
+            ops=dict(data["ops"]),
+            external_sinks=tuple(data["external_sinks"]),
+            protected=bool(data["protected"]),
+            operations=tuple(data["operations"]),
             metadata=dict(data["metadata"]),
         )
 
@@ -105,9 +124,11 @@ class Output:
 class Edge:
     """One read of ``consumer``.
 
-    ``kind`` is ``data``, ``external`` or ``temporal``; ``provenance`` is ``declared`` or
+    ``kind`` is ``data``, ``external``, ``temporal`` or ``after``; ``provenance`` is ``declared`` or
     ``inferred``. ``target`` is the resolved logical name (or the external resource) and
-    ``producer`` the task that owns it; both are ``None`` when the reference did not resolve.
+    ``producer`` the task that owns it; both are ``None`` when the reference did not resolve. An
+    ``after`` edge orders only: its ``reference`` is the ``after`` entry, ``target`` is ``None`` and
+    ``producer`` the task it follows.
     """
 
     consumer: str
@@ -184,12 +205,16 @@ class TaskGraph:
         found = {e.producer for e in self.edges if e.consumer == task_id and e.kind == kind and e.producer}
         return tuple(sorted(found))
 
+    def predecessors(self, task_id: str) -> tuple[str, ...]:
+        """Return the tasks ``task_id`` runs after: the producers it reads and its ``after`` tasks, sorted."""
+        return tuple(sorted({*self.dependencies(task_id), *self.dependencies(task_id, kind=AFTER)}))
+
     def order(self) -> tuple[str, ...]:
-        """Return task identities in a deterministic topological order over ``data`` edges.
+        """Return task identities in a deterministic topological order over ``data`` and ``after`` edges.
 
         Temporal edges read an earlier window or version, so they never constrain the order.
         """
-        waiting = {node.id: set(self.dependencies(node.id)) for node in self.tasks}
+        waiting = {node.id: set(self.predecessors(node.id)) for node in self.tasks}
         ready = [task_id for task_id, needs in waiting.items() if not needs]
         heapq.heapify(ready)
         ordered: list[str] = []

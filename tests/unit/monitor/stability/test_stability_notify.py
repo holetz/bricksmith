@@ -132,17 +132,18 @@ def _ids() -> dict[str, str]:
 
 
 TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import StabilityMonitor
 
-@task(kind="table", outputs="orders", metadata={"stability": STABILITY})
-def orders(ctx):
-    drift = ctx.execution.parameters.get("drift") == "yes"
-    rows = []
-    for m in range(4):
-        for i in range(60):
-            late = drift and m == 3
-            rows.append({"month": f"2026-0{m + 1}", "amount": float(i % 20 + (40 if late else 0)), "id": i})
-    ctx.write("orders", rows)
+class Orders(StabilityMonitor):
+STABILITY
+    def run(self, ctx):
+        drift = ctx.execution.parameters.get("drift") == "yes"
+        rows = []
+        for m in range(4):
+            for i in range(60):
+                late = drift and m == 3
+                rows.append({"month": f"2026-0{m + 1}", "amount": float(i % 20 + (40 if late else 0)), "id": i})
+        ctx.write("orders", rows)
 """
 
 
@@ -160,6 +161,11 @@ class Recorder:
             raise RuntimeError(msg)
 
 
+def attributes(prefix: str, declared: object) -> str:
+    """Render a declaration mapping as a monitor mixin's class attributes (``period`` -> ``stability_period``)."""
+    return "".join(f"    {prefix}{key} = {value!r}\n" for key, value in dict(declared).items())  # type: ignore[call-overload]
+
+
 def _project(root: Path, **declared: object) -> Path:
     stability = {
         "period": "month",
@@ -171,7 +177,9 @@ def _project(root: Path, **declared: object) -> Path:
     }
     path = root / "catalogs/main/sales/orders.py"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(textwrap.dedent(TASKS).replace("STABILITY", repr(stability)), encoding="utf-8")
+    path.write_text(
+        textwrap.dedent(TASKS).replace("STABILITY\n", attributes("stability_", stability)), encoding="utf-8"
+    )
     return root
 
 

@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_declaration_of_ownership_and_suppression() -> None:
+def test_declaration_carries_ownership_and_suppression() -> None:
     config = parse_config({"period": "month", "owner": " sales ", "domain": "orders", "criticality": "high"})
     assert (config.owner, config.domain, config.criticality, config.suppress_downstream) == (
         "sales", "orders", "high", True,
@@ -166,7 +166,7 @@ def test_run_rows_carry_ownership_and_the_severity_score_and_the_view_exposes_it
 
 
 PLAN_TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import StabilityMonitor
 
 MONTHS = ["2026-01", "2026-02", "2026-03", "2026-04"]
 
@@ -179,22 +179,30 @@ def rows(broken):
     ]
 
 
-@task(kind="table", outputs="raw", metadata={"stability": DECLARED_ingest})
-def raw(ctx):
-    ctx.write("raw", rows(ctx.execution.parameters.get("broken") == "yes"))
+class Raw(StabilityMonitor):
+DECLARED_ingest
+    def run(self, ctx):
+        ctx.write("raw", rows(ctx.execution.parameters.get("broken") == "yes"))
 
 
-@task(kind="table", outputs="orders", metadata={"stability": DECLARED_sales})
-def orders(ctx):
-    ctx.read("raw")
-    ctx.write("orders", rows(ctx.execution.parameters.get("broken") == "yes"))
+class Orders(StabilityMonitor):
+DECLARED_sales
+    def run(self, ctx):
+        ctx.read("raw")
+        ctx.write("orders", rows(ctx.execution.parameters.get("broken") == "yes"))
 
 
-@task(kind="table", outputs="report", metadata={"stability": DECLARED_finance})
-def report(ctx):
-    ctx.read("orders")
-    ctx.write("report", rows(ctx.execution.parameters.get("broken") == "yes"))
+class Report(StabilityMonitor):
+DECLARED_finance
+    def run(self, ctx):
+        ctx.read("orders")
+        ctx.write("report", rows(ctx.execution.parameters.get("broken") == "yes"))
 """
+
+
+def attributes(prefix: str, declared: object) -> str:
+    """Render a declaration mapping as a monitor mixin's class attributes (``period`` -> ``stability_period``)."""
+    return "".join(f"    {prefix}{key} = {value!r}\n" for key, value in dict(declared).items())  # type: ignore[call-overload]
 
 
 def _tasks() -> str:
@@ -204,7 +212,7 @@ def _tasks() -> str:
             "period": "month", "exclude": ["id"], "baseline": "previous", "persistence": {"immediate_red": True},
             "owner": owner, "criticality": "high", "notify": True, **LEGACY,
         }  # fmt: skip
-        text = text.replace(f"DECLARED_{owner}", repr(declared))
+        text = text.replace(f"DECLARED_{owner}\n", attributes("stability_", declared))
     return text
 
 

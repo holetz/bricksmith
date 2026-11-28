@@ -3,41 +3,109 @@ type: how-to
 title: "Tasks and the dependency graph"
 description: "How to declare tasks and how bricksmith builds their dependency graph."
 resource: "src/bricksmith/tasks/**, src/bricksmith/graph/**"
-timestamp: "2026-10-14T13:52:10-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
 
 # Tasks and the dependency graph
 
-A task is a Python function with a `@task` declaration, in a file under
+A task is a Python class deriving from a bricksmith base, in a file under
 `catalogs/<catalog>/<schema>/`. The two folders give the task its logical scope; anything below
-them is free-form organization. Feature, training, prediction and monitoring tasks use the same
-declaration and may share one schema.
+them is free-form organization. Feature, training, prediction, monitoring and workflow tasks are
+classes of the same tree and may share one schema.
 
 ## Declare a task
 
 ```python
 # catalogs/main/sales/models/churn/predict.py
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 
-@task(
-    kind="predict",  # behaviour label; never decides location
-    name="predict_churn",  # defaults to the function name
-    outputs="churn_scores",  # defaults to the task name
-    reads="churn_runs",  # another task's output, same scope
-    external="vendor.public.rates",  # produced outside the project
-    state="churn_scores",  # an earlier window of an output
-    metadata={"write": "merge", "keys": ["customer_id"]},
-)
-def run(ctx):
-    features = ctx.read("customer_features")  # inferred: no need to declare it
-    previous = ctx.read_state("churn_scores")
-    ...
+class PredictChurn(Task):
+    name = "predict_churn"  # defaults to the class name in snake case
+    outputs = "churn_scores"  # defaults to the task name
+    reads = "churn_runs"  # another task's output, same scope
+    external = "vendor.public.rates"  # produced outside the project
+    state = "churn_scores"  # an earlier window of an output
+    operations = ("merge",)  # the write operations run performs
+
+    def run(self, ctx):
+        features = ctx.read("customer_features")  # inferred: no need to declare it
+        previous = ctx.read_state("churn_scores")
+        ...
 ```
 
-Declaration values must be literals, because discovery parses the file and never imports it.
+`Task` is the root base: `run(self, ctx)` does the work and the class attributes are the
+declaration. Besides the ones above, `variants` expands the task once per parameter mapping,
+`enabled = False` keeps it in the graph without running it, `static = True` marks an output that is
+computed once, `after` orders it after other tasks (ids, or names in the same schema) without a data
+edge, `ops` declares its sizes for [budgets](operations.md), `external_sinks` the external resources it writes
+([external I/O](external-io.md)) and `protected = True` requires an explicit grant to write its outputs.
+
+Attribute values must be literals, because discovery parses the file and never imports it. The
+same validation runs on the parsed literals and again when the class is imported, so a missing or
+invalid attribute fails with the same message in both places.
+
+There is no `kind` attribute. The kind is the nearest built-in base in snake case (`task`,
+`merge_table`, `notebook`, `train`); `bricksmith tasks list` and the graph JSON show it. Writing
+tables is easier with the [table bases](writes.md), which own `build`, the schema check and the write.
+
+## Bases and extension
+
+The built-in bases are the data objects ([writes](writes.md)): `OverwriteTable`, `StaticTable`,
+`SliceTable`, `MergeTable`, `AppendTable`, `Scd2Table`, `View`, `MaterializedView`, `MetricView` and
+`SqlFunction`; the [feature store](feature-store.md)'s `FeatureTable`; the
+[model dataset](model-datasets.md) and [model](models.md) bases `ModelDataset`, `Train`, `Evaluate` and
+`Predict`; the monitor mixins `StabilityMonitor` ([stability](stability.md)) and `ModelMonitor`
+([model monitoring](model-monitoring.md)); and the Databricks [workflow bases](bundles-and-jobs.md).
+Built-in bases are abstract: only a concrete subclass is a task.
+
+A project defines its own bases with shared defaults. Subclasses inherit every attribute and the
+nearest class wins; `abstract = True` keeps a project base out of the graph and is not inherited:
+
+```python
+# catalogs/main/sales/silver.py
+from bricksmith.tasks import MergeTable
+
+
+class SilverTable(MergeTable):
+    abstract = True
+    on_empty = "skip"
+    evolution = {}  # compatible schema changes are applied
+
+
+class Customers(SilverTable):
+    keys = ("customer_id",)
+    schema = {"customer_id": "bigint", "name": "string"}
+
+    def build(self, ctx):
+        return ctx.read_external("raw.crm.customers").select("customer_id", "name")
+
+
+class Orders(SilverTable):
+    keys = ("order_id",)
+    schema = {"order_id": "bigint", "customer_id": "bigint", "amount": "double"}
+
+    def build(self, ctx):
+        return ctx.read_external("raw.erp.orders").select("order_id", "customer_id", "amount")
+```
+
+Discovery resolves a base without importing it when the base is:
+
+- a class of the same module;
+- a class imported relatively (`from .bases import SilverTable`);
+- a class imported from a project module under the project root (`from lib.bases import SilverTable`);
+- a bricksmith base imported from `bricksmith.tasks` (`from bricksmith.tasks import MergeTable`).
+
+Attributes are merged along the class's method resolution order, as Python does, so a diamond of
+project bases reads the same statically and when imported.
+
+A base discovery cannot follow, such as a class from a third-party package or a computed expression,
+is the `unfollowed_base` error only when it hides the way to a task base: the chain reaches a bricksmith
+base through it, it is a non-built-in name imported from bricksmith, or the class looks like a task
+(declaration attributes, `run` or `build`) and so does a project base it follows. Any other class is
+ignored, so helper classes over third-party bases (a pydantic model, a thread) can live in task files.
 
 ## References
 
@@ -52,10 +120,11 @@ qualify it instead.
 
 ## What discovery infers
 
-Literal calls to `ctx.read`, `ctx.read_external` and `ctx.read_state` on the task's first
-parameter are picked up, including inside helpers that receive the context when they are defined
-in the same module or imported relatively (`from .helpers import load`). Everything else must be
-declared:
+Discovery walks `run`, `build` and every `self.<method>(...)` they call, along the class chain, and
+picks up literal calls to `ctx.read`, `ctx.read_external` and `ctx.read_state` on the method's
+context parameter (the one after `self`). Helpers that receive the context are followed when they
+are defined in the same module or imported relatively (`from .helpers import load`). Everything else
+must be declared:
 
 - A computed name (`ctx.read(f"totals_{region}")`) is reported as `dynamic_read`. It is an error
   until the task declares its reads.
@@ -64,8 +133,13 @@ declared:
 ## Variants
 
 ```python
-@task(kind="table", outputs="totals_{region}", variants=[{"region": "north"}, {"region": "south"}])
-def totals(ctx): ...
+class Totals(Task):
+    outputs = "totals_{region}"
+    variants = [{"region": "north"}, {"region": "south"}]
+
+    def run(self, ctx):
+        region = ctx.variant["region"]
+        ...
 ```
 
 This yields `main.sales.totals[region=north]` and `main.sales.totals[region=south]`, each owning

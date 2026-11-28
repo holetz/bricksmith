@@ -279,25 +279,33 @@ def test_engine_the_fixed_baseline_ignores_an_emptied_period() -> None:
 
 
 _TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import StabilityMonitor
 
 
-@task(kind="table", outputs="orders", metadata={"stability": DECLARED})
-def orders(ctx):
-    late = ctx.execution.parameters.get("late") == "yes"
-    rows = []
-    for m in range(3):
-        last = late and m == 2
-        for i in range(80 + (40 if last else 0)):
-            rows.append({"month": f"2026-{m + 1:02d}", "amount": float(i % 20) + i * 0.013 + (15.0 if last else 0.0)})
-    ctx.write("orders", rows)
+class Orders(StabilityMonitor):
+DECLARED
+    def run(self, ctx):
+        late = ctx.execution.parameters.get("late") == "yes"
+        rows = []
+        for m in range(3):
+            last = late and m == 2
+            for i in range(80 + (40 if last else 0)):
+                rows.append(
+                    {"month": f"2026-{m + 1:02d}", "amount": float(i % 20) + i * 0.013 + (15.0 if last else 0.0)}
+                )
+        ctx.write("orders", rows)
 """
+
+
+def attributes(prefix: str, declared: object) -> str:
+    """Render a declaration mapping as a monitor mixin's class attributes (``period`` -> ``stability_period``)."""
+    return "".join(f"    {prefix}{key} = {value!r}\n" for key, value in dict(declared).items())  # type: ignore[call-overload]
 
 
 def _project(root: Path, declared: dict[str, object]) -> Path:
     path = root / "catalogs/main/sales/orders.py"
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(textwrap.dedent(_TASKS).replace("DECLARED", repr(declared)), encoding="utf-8")
+    path.write_text(textwrap.dedent(_TASKS).replace("DECLARED\n", attributes("stability_", declared)), encoding="utf-8")
     return root
 
 

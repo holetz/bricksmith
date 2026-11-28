@@ -33,13 +33,14 @@ class TaskResult:
     stability: tuple[Mapping[str, Any], ...] = ()
     model_monitoring: tuple[Mapping[str, Any], ...] = ()
     feature_engines: tuple[Mapping[str, Any], ...] = ()
+    period: str = ""
 
     def __post_init__(self) -> None:
         """Round the duration so reports compare equal after a JSON round trip."""
         object.__setattr__(self, "seconds", round(self.seconds, 3))
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``stability``, ``model_monitoring`` and ``feature_engines`` when present."""
+        """Return the serializable form; the monitoring, ``feature_engines`` and ``period`` fields when present."""
         data: dict[str, object] = {
             "attempts": self.attempts,
             "blocked_by": list(self.blocked_by),
@@ -56,6 +57,8 @@ class TaskResult:
             data["model_monitoring"] = [dict(m) for m in self.model_monitoring]
         if self.feature_engines:
             data["feature_engines"] = [dict(e) for e in self.feature_engines]
+        if self.period:
+            data["period"] = self.period
         return data
 
     @classmethod
@@ -73,6 +76,7 @@ class TaskResult:
             stability=tuple(dict(s) for s in data.get("stability", ())),
             model_monitoring=tuple(dict(m) for m in data.get("model_monitoring", ())),
             feature_engines=tuple(dict(e) for e in data.get("feature_engines", ())),
+            period=str(data.get("period", "")),
         )
 
 

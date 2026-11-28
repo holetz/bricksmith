@@ -3,14 +3,14 @@ type: how-to
 title: "Models: training, registry and lifecycle"
 description: "How to train, evaluate, register and promote models with ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-10-14T13:21:49-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
 
 # Models: training, registry and lifecycle
 
-Train, evaluate and predict tasks are ordinary `@task` functions next to the dataset tasks of
+Train, evaluate and predict tasks are the `Train`, `Evaluate` and `Predict` bases, next to the dataset tasks of
 [model datasets](model-datasets.md); they share discovery, the graph and the runner. Models are logged with
 MLflow and registered on the Unity Catalog registry as `<catalog>.<schema>.<model>`. Install the `mlops` extra
 (MLflow and scikit-learn).
@@ -18,39 +18,38 @@ MLflow and registered on the Unity Catalog registry as `<catalog>.<schema>.<mode
 ## Declare the tasks
 
 ```python
-@task(
-    kind="train",
-    outputs="churn_training_run",
-    metadata={
-        "write": "overwrite",
-        "model_task": {
-            "model": "churn_v1",
-            "role": "train",
-            "spec": "models/churn_v1.toml",
-            "params": {"C": 1.0},
-            "card": {"summary": "...", "owner": "..."},
-        },
-    },
-)
-def churn_train(ctx):
-    train_task(ctx, churn_train, ctx.read("churn_training"), ctx.read("churn_provenance"), output="churn_training_run")
+from bricksmith.mlops.tasks import predict_task, train_task
+from bricksmith.tasks import Predict, Train
 
 
-@task(
-    kind="predict",
-    outputs="churn_scores",
-    metadata={
-        "write": "overwrite",
-        "model_task": {"model": "churn_v1", "role": "predict", "spec": "models/churn_v1.toml", "alias": "champion"},
-    },
-)
-def churn_predict(ctx):
-    predict_task(ctx, churn_predict, ctx.read("churn_prediction"), output="churn_scores")
+class ChurnTrain(Train):
+    outputs = "churn_training_run"
+    model = "churn_v1"
+    spec = "models/churn_v1.toml"
+    params = {"C": 1.0}
+    card = {"summary": "...", "owner": "..."}
+
+    def run(self, ctx):
+        train_task(ctx, self, ctx.read("churn_training"), ctx.read("churn_provenance"), output="churn_training_run")
+
+
+class ChurnPredict(Predict):
+    outputs = "churn_scores"
+    model = "churn_v1"
+    spec = "models/churn_v1.toml"
+    alias = "champion"
+
+    def run(self, ctx):
+        predict_task(ctx, self, ctx.read("churn_prediction"), output="churn_scores")
 ```
 
-- `model` is the explicit identity (it must match the spec). `scope` (optional, `catalog.schema`) fixes the
-  registry location through the context mapping; otherwise the schema of the task's first output is used.
-- `evaluate` and `predict` must name exactly one `alias` or `version`. Missing, both, or `latest`-style names are
+The role is the base, not an attribute. The helpers take the running task (`self`) and read its declaration;
+every model base replaces its outputs (`operations = ("overwrite",)`) unless the task declares others.
+
+- `model` is the explicit identity (it must match the spec); `adapter` picks the model adapter (default
+  `sklearn`). `scope` (optional, `catalog.schema`) fixes the registry location through the context mapping;
+  otherwise the schema of the task's first output is used.
+- `Evaluate` and `Predict` tasks must name exactly one `alias` or `version`. Missing, both, or `latest`-style names are
   rejected when the project is read. Nothing resolves "latest" and nothing retrains as a fallback.
 - The experiment path comes from the context parameter `mlflow_experiment` (or `--experiment` in the CLI).
 - `predict_task` writes `<key>, <snapshot>, score, prediction, model, model_version`; `evaluate_task` writes
@@ -88,7 +87,7 @@ event is its own version tag, with a long reason or reviewer shortened and marke
 are kept; each alias keeps one registered-model tag with its newest `[from, to]` changes. The full who and why of a
 change lives in the target version's events, which the model card lists. Values written by earlier releases are
 still read.
-`retire` exits 4 and refuses while an `evaluate`/`predict` task still resolves to a retiring version, by pin or by
+`retire` exits 4 and refuses while an `Evaluate`/`Predict` task still resolves to a retiring version, by pin or by
 the current alias target; it removes aliases and marks versions retired but keeps training runs and artifacts.
 
 ## Artifacts and migration

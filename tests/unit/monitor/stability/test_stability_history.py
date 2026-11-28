@@ -245,16 +245,21 @@ def test_hook_writes_both_history_tables_when_declared(tmp_path: Path) -> None:
     path.write_text(
         textwrap.dedent(
             """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import StabilityMonitor
 
-            @task(kind="table", outputs="orders", metadata={"stability": {
-                "period": "month", "min_rows": 10, "psi_limits": "fixed", "min_rows_per_bin": 0,
-                "baseline": "previous", "history": True}})
-            def orders(ctx):
-                ctx.write("orders", [
-                    {"month": f"2026-{m:02d}", "amount": float(i % 20) + i * 0.013}
-                    for m in range(1, 5) for i in range(80)
-                ])
+            class Orders(StabilityMonitor):
+                stability_period = "month"
+                stability_min_rows = 10
+                stability_psi_limits = "fixed"
+                stability_min_rows_per_bin = 0
+                stability_baseline = "previous"
+                stability_history = True
+
+                def run(self, ctx):
+                    ctx.write("orders", [
+                        {"month": f"2026-{m:02d}", "amount": float(i % 20) + i * 0.013}
+                        for m in range(1, 5) for i in range(80)
+                    ])
             """
         ),
         encoding="utf-8",

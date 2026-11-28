@@ -9,7 +9,7 @@ to ``champion`` (``bricksmith model register|promote``). Scoring always pins its
 parameter ``model_alias`` (default ``champion``), or the run named by ``model_run`` for a run that is not registered
 yet. Nothing resolves "latest" and nothing trains on a missing model.
 
-The scoring task writes the prediction contract and declares ``model_monitoring``; the evaluation task measures the
+The scoring task writes the prediction contract and is a ``ModelMonitor``; the evaluation task measures the
 labelled samples, logs the evaluation to the training run and publishes the technical document beside it.
 """
 
@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from functools import reduce
 from pathlib import Path
 
-from bricksmith.tasks import task
+from bricksmith.tasks import ModelMonitor, Task
 
 from .development import SELECTION, development, feature_inputs
 
@@ -172,131 +172,131 @@ def documentation_files(ctx, selection, model, features):
     })  # fmt: skip
 
 
-@task(kind="table", outputs="attrition_training_run", reads=["attrition_population"], metadata={"write": "overwrite"})
-def attrition_train(ctx):
+class AttritionTrain(Task):
     """Fit on the development sample, log the document artifacts and the model artifact, record the run id."""
-    from sklearn.linear_model import LogisticRegression  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
-    from bricksmith.mlops.adapter import SklearnAdapter, feature_frame  # noqa: PLC0415
-    from bricksmith.mlops.meta import ModelMetadata, code_revision  # noqa: PLC0415
-    from bricksmith.mlops.selection import select_features  # noqa: PLC0415
-    from bricksmith.mlops.store import TAG_MODEL  # noqa: PLC0415
-    from bricksmith.mlops.training import write_artifact  # noqa: PLC0415
+    reads = ("attrition_population",)
+    operations = ("overwrite",)
 
-    rows = [row.asDict() for row in ctx.read("attrition_training").collect()]
-    selection = select_features(rows, SELECTION)  # the row engine equals the Spark engine of the selection tasks
-    features = model_features(selection.selected)
-    contract = tuple((name, "double") for name in features)
-    train = model_rows([r for r in rows if r["sample"] == "dev"], features)
-    labels = [int(r[LABEL]) for r in train]
-    model = LogisticRegression(max_iter=500, random_state=0).fit(feature_frame(contract, train), labels)
-    files = documentation_files(ctx, selection, model, features)
-    store, path, now = store_of(ctx), experiment(ctx), datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
-    client = store.client
-    # The run is created directly: ModelStore.log_run verifies the upload by listing artifacts, which the free tier
-    # does not return (spec 88).
-    run = client.create_run(store.experiment_id(path), run_name=f"train-{MODEL}", tags={TAG_MODEL: MODEL})
-    run_id = str(run.info.run_id)
-    try:
-        for name, data in files.items():
-            client.log_dict(run_id, data, name)
-        adapter = SklearnAdapter()
-        meta = ModelMetadata(
-            model=MODEL, adapter=adapter.name, features=contract, label=LABEL, key=KEYS[:1], snapshot=KEYS[1],
-            spec_config=selection.config.fingerprint(),
-            datasets={"training": {"inputs": json.loads(rows[0]["feature_reads"])}},
-            parameters={"max_iter": 500, "random_state": 0}, dependencies=adapter.dependencies(),
-            code_revision=code_revision(), run_id=run_id, trained_at=now,
-        )  # fmt: skip
-        with tempfile.TemporaryDirectory(prefix="bricksmith-model-") as tmp:
-            client.log_artifacts(run_id, str(write_artifact(adapter, model, meta, train, Path(tmp))), "model")
-    except BaseException:
-        client.set_terminated(run_id, "FAILED")
-        raise
-    client.set_terminated(run_id, "FINISHED")
-    record = (run_id, MODEL, path, json.dumps(features), selection.config.fingerprint(), now)
-    ctx.write("attrition_training_run", ctx.io.spark.createDataFrame([record], RUN_DDL))
+    def run(self, ctx):
+        from sklearn.linear_model import LogisticRegression  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+        from bricksmith.mlops.adapter import SklearnAdapter, feature_frame  # noqa: PLC0415
+        from bricksmith.mlops.meta import ModelMetadata, code_revision  # noqa: PLC0415
+        from bricksmith.mlops.selection import select_features  # noqa: PLC0415
+        from bricksmith.mlops.store import TAG_MODEL  # noqa: PLC0415
+        from bricksmith.mlops.training import write_artifact  # noqa: PLC0415
+
+        rows = [row.asDict() for row in ctx.read("attrition_training").collect()]
+        selection = select_features(rows, SELECTION)  # the row engine equals the Spark engine of the selection tasks
+        features = model_features(selection.selected)
+        contract = tuple((name, "double") for name in features)
+        train = model_rows([r for r in rows if r["sample"] == "dev"], features)
+        labels = [int(r[LABEL]) for r in train]
+        model = LogisticRegression(max_iter=500, random_state=0).fit(feature_frame(contract, train), labels)
+        files = documentation_files(ctx, selection, model, features)
+        store, path, now = store_of(ctx), experiment(ctx), datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+        client = store.client
+        # The run is created directly: ModelStore.log_run verifies the upload by listing artifacts, which the free tier
+        # does not return (spec 88).
+        run = client.create_run(store.experiment_id(path), run_name=f"train-{MODEL}", tags={TAG_MODEL: MODEL})
+        run_id = str(run.info.run_id)
+        try:
+            for name, data in files.items():
+                client.log_dict(run_id, data, name)
+            adapter = SklearnAdapter()
+            meta = ModelMetadata(
+                model=MODEL, adapter=adapter.name, features=contract, label=LABEL, key=KEYS[:1], snapshot=KEYS[1],
+                spec_config=selection.config.fingerprint(),
+                datasets={"training": {"inputs": json.loads(rows[0]["feature_reads"])}},
+                parameters={"max_iter": 500, "random_state": 0}, dependencies=adapter.dependencies(),
+                code_revision=code_revision(), run_id=run_id, trained_at=now,
+            )  # fmt: skip
+            with tempfile.TemporaryDirectory(prefix="bricksmith-model-") as tmp:
+                client.log_artifacts(run_id, str(write_artifact(adapter, model, meta, train, Path(tmp))), "model")
+        except BaseException:
+            client.set_terminated(run_id, "FAILED")
+            raise
+        client.set_terminated(run_id, "FINISHED")
+        record = (run_id, MODEL, path, json.dumps(features), selection.config.fingerprint(), now)
+        ctx.write("attrition_training_run", ctx.io.spark.createDataFrame([record], RUN_DDL))
 
 
-@task(
-    kind="table",
-    outputs="attrition_scores",
-    reads=["attrition_population", "attrition_labels", "account_features", "customer_features"],
-    metadata={
-        "write": "overwrite",
-        "model_monitoring": {
-            "model": "attrition",
-            "period": "closing_date",
-            "score": "score",
-            "label": "attrited",
-            "grade": "grade",
-            "sample": "sample",
-            "references": {"development": {"sample": "dev"}, "out_of_time": {"sample": "oot"}},
-            "features": ["balance_mean_3p", "days_past_due_max_3p", "payment_ratio_3p"],
-            "critical_fields": ["balance_mean_3p"],
-            "model_version_column": "model_version",
-            "label_lag": 3,
-            "credit": {"horizon": 3, "grades": ["A", "B", "C", "D"]},
-        },
-    },
-)
-def attrition_scores(ctx):
+class AttritionScores(ModelMonitor, Task):
     """Score every row of the development, out-of-time and prediction samples with the pinned model."""
-    from pyspark.sql import DataFrame  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
-    from bricksmith.mlops.adapter import SklearnAdapter  # noqa: PLC0415
-    from bricksmith.mlops.stages.spark import build_abt, prediction_frame  # noqa: PLC0415
+    reads = ("attrition_population", "attrition_labels", "account_features", "customer_features")
+    operations = ("overwrite",)
+    monitoring_model = "attrition"
+    monitoring_period = "closing_date"
+    monitoring_score = "score"
+    monitoring_label = "attrited"
+    monitoring_grade = "grade"
+    monitoring_sample = "sample"
+    monitoring_references = {"development": {"sample": "dev"}, "out_of_time": {"sample": "oot"}}
+    monitoring_features = ("balance_mean_3p", "days_past_due_max_3p", "payment_ratio_3p")
+    monitoring_critical_fields = ("balance_mean_3p",)
+    monitoring_model_version_column = "model_version"
+    monitoring_label_lag = 3
+    monitoring_credit = {"horizon": 3, "grades": ["A", "B", "C", "D"]}
 
-    bound, definitions = feature_inputs(ctx)
-    population, spark = ctx.read("attrition_population"), ctx.io.spark
-    parts = [
-        build_abt(population, bound, s, purpose="scoring", definitions=definitions, spark=spark).data for s in SAMPLES
-    ]
-    abt = reduce(DataFrame.unionByName, parts)
-    store = store_of(ctx)
-    pin = pin_of(ctx, store)
-    with tempfile.TemporaryDirectory(prefix="bricksmith-load-") as tmp:
-        model, meta = load_pinned(store, pin, Path(tmp))
-        features = [name for name, _ in meta.features]
-        rows = model_rows([row.asDict() for row in abt.select(*KEYS, *features).collect()], features)
-        scores = SklearnAdapter().predict(model, meta.features, rows)
-    scored = spark.createDataFrame(
-        [(r["account_id"], r["closing_date"], s["score"]) for r, s in zip(rows, scores, strict=True)],
-        "account_id BIGINT, closing_date DATE, score DOUBLE",
-    )
-    out = prediction_frame(abt.join(scored, list(KEYS)), bound, model_version=pin.version, model_alias=pin.alias)
-    labels = ctx.read("attrition_labels").select(*KEYS, LABEL)
-    out = out.join(labels, list(KEYS), "left").join(abt.select(*KEYS, *MONITORED), list(KEYS))
-    ctx.write("attrition_scores", out)
+    def run(self, ctx):
+        from pyspark.sql import DataFrame  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+        from bricksmith.mlops.adapter import SklearnAdapter  # noqa: PLC0415
+        from bricksmith.mlops.stages.spark import build_abt, prediction_frame  # noqa: PLC0415
+
+        bound, definitions = feature_inputs(ctx)
+        population, spark = ctx.read("attrition_population"), ctx.io.spark
+        parts = [
+            build_abt(population, bound, s, purpose="scoring", definitions=definitions, spark=spark).data
+            for s in SAMPLES
+        ]
+        abt = reduce(DataFrame.unionByName, parts)
+        store = store_of(ctx)
+        pin = pin_of(ctx, store)
+        with tempfile.TemporaryDirectory(prefix="bricksmith-load-") as tmp:
+            model, meta = load_pinned(store, pin, Path(tmp))
+            features = [name for name, _ in meta.features]
+            rows = model_rows([row.asDict() for row in abt.select(*KEYS, *features).collect()], features)
+            scores = SklearnAdapter().predict(model, meta.features, rows)
+        scored = spark.createDataFrame(
+            [(r["account_id"], r["closing_date"], s["score"]) for r, s in zip(rows, scores, strict=True)],
+            "account_id BIGINT, closing_date DATE, score DOUBLE",
+        )
+        out = prediction_frame(abt.join(scored, list(KEYS)), bound, model_version=pin.version, model_alias=pin.alias)
+        labels = ctx.read("attrition_labels").select(*KEYS, LABEL)
+        out = out.join(labels, list(KEYS), "left").join(abt.select(*KEYS, *MONITORED), list(KEYS))
+        ctx.write("attrition_scores", out)
 
 
-@task(
-    kind="table",
-    outputs=["attrition_evaluation_results", "attrition_evaluation_distribution", "attrition_evaluation_grades"],
-    reads=["attrition_scores"],
-    metadata={"write": "overwrite"},
-)
-def attrition_evaluation(ctx):
+class AttritionEvaluation(Task):
     """Evaluate the labelled scored rows, log the evaluation to the training run and publish the document."""
-    from bricksmith.mlops.documentation import collect_run, publish_document  # noqa: PLC0415
-    from bricksmith.mlops.documentation.artifacts import EVALUATION as EVALUATION_FILES  # noqa: PLC0415
-    from bricksmith.mlops.documentation.artifacts import plain  # noqa: PLC0415
-    from bricksmith.mlops.evaluation import evaluate, table_rows, to_frame  # noqa: PLC0415
 
-    labelled = ctx.read("attrition_scores").where(f"{LABEL} IS NOT NULL AND NOT excluded")
-    result = evaluate(labelled, EVALUATION, development())
-    store = store_of(ctx)
-    pin = pin_of(ctx, store)
-    found = result.to_dict()
-    files = {EVALUATION_FILES[k]: found[k] for k in ("results", "distribution", "grades")}
-    summary = ("config", "fingerprint", "name", "reference", "samples")
-    files[EVALUATION_FILES["evaluation"]] = {k: found[k] for k in summary}
-    for name, data in plain(files).items():
-        store.client.log_dict(pin.run_id, data, name)
-    version = int(pin.version) if pin.registered else None  # the version tag needs a registered version
-    publish_document(store.client, collect_run(store.client, pin.run_id), store=store,
-                     model=pin.name if pin.registered else None, version=version)  # fmt: skip
-    now = datetime.now(UTC).isoformat()
-    for kind in ("results", "distribution", "grades"):
-        rows = table_rows(result, kind, run_id=pin.run_id, now=now)
-        ctx.write(f"attrition_evaluation_{kind}", to_frame(ctx.io.spark, kind, rows))
+    outputs = ("attrition_evaluation_results", "attrition_evaluation_distribution", "attrition_evaluation_grades")
+    reads = ("attrition_scores",)
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        from bricksmith.mlops.documentation import collect_run, publish_document  # noqa: PLC0415
+        from bricksmith.mlops.documentation.artifacts import EVALUATION as EVALUATION_FILES  # noqa: PLC0415
+        from bricksmith.mlops.documentation.artifacts import plain  # noqa: PLC0415
+        from bricksmith.mlops.evaluation import evaluate, table_rows, to_frame  # noqa: PLC0415
+
+        labelled = ctx.read("attrition_scores").where(f"{LABEL} IS NOT NULL AND NOT excluded")
+        result = evaluate(labelled, EVALUATION, development())
+        store = store_of(ctx)
+        pin = pin_of(ctx, store)
+        found = result.to_dict()
+        files = {EVALUATION_FILES[k]: found[k] for k in ("results", "distribution", "grades")}
+        summary = ("config", "fingerprint", "name", "reference", "samples")
+        files[EVALUATION_FILES["evaluation"]] = {k: found[k] for k in summary}
+        for name, data in plain(files).items():
+            store.client.log_dict(pin.run_id, data, name)
+        version = int(pin.version) if pin.registered else None  # the version tag needs a registered version
+        publish_document(store.client, collect_run(store.client, pin.run_id), store=store,
+                         model=pin.name if pin.registered else None, version=version)  # fmt: skip
+        now = datetime.now(UTC).isoformat()
+        for kind in ("results", "distribution", "grades"):
+            rows = table_rows(result, kind, run_id=pin.run_id, now=now)
+            ctx.write(f"attrition_evaluation_{kind}", to_frame(ctx.io.spark, kind, rows))

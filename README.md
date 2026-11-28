@@ -23,8 +23,8 @@ organize related code; capabilities share abstractions and integrate where usefu
 | MLOps | Samples, slices, exclusions, the model chain and MLflow on Unity Catalog. |
 | Monitoring | Binning, PSI/CSI, discrimination, calibration and alert rules. DataFrame in, DataFrame out. |
 
-Data, MLOps and monitoring tasks use the same discovery, dependency graph and runner. A task's
-type describes its behavior; its location defines its catalog and schema. A model training task
+Data, MLOps and monitoring tasks use the same discovery, dependency graph and runner. A task is
+a class: its bricksmith base describes its behavior; its location defines its catalog and schema. A model training task
 can live beside feature preparation and monitoring tasks in the same scope. A project may choose
 dedicated scopes for these tasks, but the framework does not require them or derive a scope from
 the task type.
@@ -38,6 +38,25 @@ catalogs/analytics/customer/
   predictions.py
   monitor_predictions.py
 ```
+
+A task in `features.py` might read:
+
+```python
+from bricksmith.tasks import MergeTable
+
+
+class CustomerFeatures(MergeTable):
+    keys = ("customer_id",)
+    schema = {"customer_id": "bigint", "orders": "bigint"}
+
+    def build(self, ctx):
+        orders = ctx.read("orders")  # a dependency, inferred without importing the file
+        return orders.groupBy("customer_id").count().withColumnRenamed("count", "orders")
+```
+
+Attributes are literals, so discovery reads them statically; projects add their own bases (a shared
+`SilverTable(MergeTable)` with defaults) and Databricks job tasks such as notebooks and conditions
+are classes in the same graph. See [tasks and the dependency graph](docs/how-to/tasks-and-graph.md).
 
 This is the planned layout contract; task discovery is planned in slice BS-02. The template will
 show both shared and dedicated scopes. Heavy external integrations may have optional dependency

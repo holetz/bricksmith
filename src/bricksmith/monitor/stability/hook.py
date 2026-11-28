@@ -68,7 +68,7 @@ class Declaration:
 
 
 def resolve(value: object, outputs: Mapping[str, str], root: Path | None = None) -> tuple[Declaration, ...]:
-    """Bind the ``stability`` metadata of a task to its outputs (``name -> physical``)."""
+    """Bind the ``stability`` options of a ``StabilityMonitor`` task to its outputs (``name -> physical``)."""
     found: list[Declaration] = []
     for config in parse_declarations(value, root):
         if config.output:
@@ -91,13 +91,13 @@ def resolve(value: object, outputs: Mapping[str, str], root: Path | None = None)
 
 
 def stability_targets(
-    metadata: Mapping[str, object], outputs: Mapping[str, str], target_type: type[Target], root: Path | None = None
+    options: Mapping[str, object], outputs: Mapping[str, str], target_type: type[Target], root: Path | None = None
 ) -> tuple[Target, ...]:
     """Return the declared ``merge`` targets of the stability tables (none without a ``stability`` key)."""
-    if KEY not in metadata:
+    if KEY not in options:
         return ()
     seen: dict[str, Target] = {}
-    for declaration in resolve(metadata[KEY], outputs, root):
+    for declaration in resolve(options[KEY], outputs, root):
         for kind, physical in declaration.tables.items():
             if physical in outputs.values():
                 msg = f"stability: {physical!r} is also a task output; choose another prefix or scope"

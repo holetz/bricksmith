@@ -15,9 +15,9 @@ from typing import Any
 import pytest
 
 from bricksmith.cli.main import main
-from bricksmith.errors import EXIT_OK, StalePlanError
+from bricksmith.errors import EXIT_OK, StalePlanError, ValidationError
 from bricksmith.graph import load_graph
-from bricksmith.mlops import load_spec_file
+from bricksmith.mlops import dataset_spec, load_spec_file
 from bricksmith.mlops.adapter import Contract, _auc, contract_of, get_adapter
 from bricksmith.mlops.errors import (
     FeatureContractError,
@@ -39,7 +39,7 @@ from bricksmith.mlops.lifecycle import (
 )
 from bricksmith.mlops.meta import FILE, ModelMetadata, check_runtime, render_card
 from bricksmith.mlops.store import _ALIAS, TAG_HISTORY, ModelStore, check_selector, registered_name
-from bricksmith.mlops.tasks import parse_model_task
+from bricksmith.mlops.tasks import model_task, parse_model_task
 from bricksmith.mlops.training import (
     evaluate_rows,
     predict_rows,
@@ -649,7 +649,7 @@ def test_pinned_version_consumers_block_retirement(tmp_path: Path) -> None:
     root = tmp_path / "project"
     shutil.copytree(SHARED, root, ignore=shutil.ignore_patterns("__pycache__"))
     path = root / "catalogs/demo/ml/churn_model.py"
-    path.write_text(path.read_text().replace('"alias": "champion"', '"version": 1'), encoding="utf-8")
+    path.write_text(path.read_text().replace('alias = "champion"', "version = 1"), encoding="utf-8")
     graph = load_graph(root)
     assert {(u.task_id.split(".")[-1], u.version) for u in model_uses(graph)} == {
         ("churn_evaluate", 1),
@@ -769,6 +769,45 @@ def test_model_task_declarations_require_an_explicit_selector() -> None:
     ):
         with pytest.raises(ModelError):
             parse_model_task({"model_task": bad})
+
+
+DATASET_TASK = """
+from bricksmith.tasks import ModelDataset
+
+
+class ChurnLabels(ModelDataset):
+    model = "churn_v1"
+    role = "labels"
+    spec = "models/churn_v1.toml"
+"""
+
+
+def test_the_running_task_instance_resolves_its_declaration_and_spec(tmp_path: Path) -> None:
+    from bricksmith.runner.loader import load_task_class  # noqa: PLC0415
+
+    root = tmp_path / "project"
+    shutil.copytree(SHARED, root, ignore=shutil.ignore_patterns("__pycache__"))
+    (root / "catalogs/demo/ml/labels.py").write_text(DATASET_TASK, encoding="utf-8")
+    evaluate = load_task_class(root, "catalogs/demo/ml/churn_model.py", "ChurnEvaluate")
+    assert evaluate.declaration.kind == "evaluate" and evaluate.declaration.operations == ("overwrite",)
+    declared, spec = model_task(evaluate())
+    assert (declared.role, declared.alias, declared.version, spec.model) == ("evaluate", "champion", None, "churn_v1")
+    labels = load_task_class(root, "catalogs/demo/ml/labels.py", "ChurnLabels")
+    assert dataset_spec(labels()) == spec
+    with pytest.raises(ModelError, match="is not a Train, Evaluate or Predict task"):
+        model_task(labels())
+
+
+def test_model_bases_refuse_invalid_declarations_when_the_class_is_created() -> None:
+    from bricksmith.tasks import ModelDataset, Predict, Train  # noqa: PLC0415
+
+    spec = "models/churn_v1.toml"
+    with pytest.raises(ValidationError, match="train task creates versions"):
+        type("Fit", (Train,), {"model": "churn_v1", "spec": spec, "alias": "champion"})
+    with pytest.raises(ValidationError, match="score: "):
+        type("Score", (Predict,), {"model": "churn_v1", "spec": spec})
+    with pytest.raises(ValidationError, match="role must be one of"):
+        type("Rows", (ModelDataset,), {"model": "churn_v1", "role": "serving", "spec": spec})
 
 
 def test_example_declares_train_evaluate_predict_tasks() -> None:

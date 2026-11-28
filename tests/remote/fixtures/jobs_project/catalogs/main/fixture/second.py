@@ -1,10 +1,14 @@
 """Second task: depends on the first task's output through the graph."""
 
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 
-@task(kind="probe", outputs="second_out", reads="first_out")
-def second(ctx: object) -> None:
+class Second(Task):
     """Print a marker line."""
-    del ctx
-    print("BRICKSMITH_FIXTURE second")  # noqa: T201
+
+    outputs = "second_out"
+    reads = "first_out"
+
+    def run(self, ctx: object) -> None:
+        del ctx
+        print("BRICKSMITH_FIXTURE second")  # noqa: T201

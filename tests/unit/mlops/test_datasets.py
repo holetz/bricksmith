@@ -242,7 +242,7 @@ def test_scan_reports_missing_graph_dependencies_and_duplicates(tmp_path: Path) 
     scan = scan_project(root)
     assert any(f.code == "missing_dependency" and "labels" in f.message for f in scan.findings)
     twin = root / "catalogs/demo/ml/churn_twin.py"
-    twin.write_text(re.sub(r"\bchurn_(?!v1)", "twin_", text), encoding="utf-8")
+    twin.write_text(re.sub(r"\bchurn_(?!v1)", "twin_", text).replace("class Churn", "class Twin"), encoding="utf-8")
     assert "duplicate_role" in {f.code for f in scan_project(root).findings}
 
 
@@ -260,7 +260,7 @@ def test_examples_discover_and_validate_offline(name: str, capsys: pytest.Captur
     assert deps["churn_prediction"] == {"churn_population", "churn_features"}
     schemas = {t.schema for t in graph.tasks}
     assert (schemas == {"ml"}) is (name == "shared_schema")
-    assert {t.kind for t in graph.tasks} >= {"table", "feature", "check", "population", "training_dataset"}
+    assert {t.kind for t in graph.tasks} >= {"task", "model_dataset"}
     assert main(["dataset", "validate", "--project", str(root), "--json"]) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["ok"] is True
     assert main(["dataset", "describe", "--project", str(root)]) == EXIT_OK

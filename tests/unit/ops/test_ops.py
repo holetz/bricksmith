@@ -59,35 +59,43 @@ CTX = ExecutionContext(environment="test", parameters={})
 FILES = {
     "bricksmith.toml": "",
     "catalogs/main/sales/raw.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="raw_orders")
-        def raw(ctx):
-            ctx.write("raw_orders", [1])
-            raise RuntimeError("boom password=hunter2 Row(id=7, name='ann')")
+        class Raw(Task):
+            outputs = 'raw_orders'
+
+            def run(self, ctx):
+                ctx.write("raw_orders", [1])
+                raise RuntimeError("boom password=hunter2 Row(id=7, name='ann')")
     """,
     "catalogs/main/sales/clean.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="clean_orders")
-        def clean(ctx):
-            ctx.read("raw_orders")
-            ctx.write("clean_orders", [1])
+        class Clean(Task):
+            outputs = 'clean_orders'
+
+            def run(self, ctx):
+                ctx.read("raw_orders")
+                ctx.write("clean_orders", [1])
     """,
     "catalogs/main/sales/mart.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="mart")
-        def mart(ctx):
-            ctx.read("clean_orders")
-            ctx.write("mart", [1])
+        class Mart(Task):
+            outputs = 'mart'
+
+            def run(self, ctx):
+                ctx.read("clean_orders")
+                ctx.write("mart", [1])
     """,
     "catalogs/main/sales/side.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="side")
-        def side(ctx):
-            ctx.write("side", [1])
+        class Side(Task):
+            outputs = 'side'
+
+            def run(self, ctx):
+                ctx.write("side", [1])
     """,
 }
 
@@ -436,25 +444,34 @@ def test_budget_violation_and_expensive_operations_are_shown_in_the_dry_run(tmp_
             scan_bytes = 5000
         """,
         "catalogs/main/sales/big.py": """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="table", outputs="big", metadata={"write": "overwrite"})
-            def big(ctx):
-                ctx.write("big", [1], operation="overwrite")
+            class Big(Task):
+                outputs = 'big'
+                operations = ('overwrite',)
+
+                def run(self, ctx):
+                    ctx.write("big", [1], operation="overwrite")
         """,
         "catalogs/main/sales/merged.py": """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="table", outputs="merged", metadata={"write": "merge"})
-            def merged(ctx):
-                ctx.write("merged", [1], operation="merge")
+            class Merged(Task):
+                outputs = 'merged'
+                operations = ('merge',)
+
+                def run(self, ctx):
+                    ctx.write("merged", [1], operation="merge")
         """,
         "catalogs/main/sales/tidy.py": """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="table", outputs="tidy", metadata={"operations": ["optimize", "vacuum"]})
-            def tidy(ctx):
-                ctx.write("tidy", [1], operation="optimize")
+            class Tidy(Task):
+                outputs = 'tidy'
+                operations = ('optimize', 'vacuum')
+
+                def run(self, ctx):
+                    ctx.write("tidy", [1], operation="optimize")
         """,
     }
     project(tmp_path, files)
@@ -470,6 +487,26 @@ def test_budget_violation_and_expensive_operations_are_shown_in_the_dry_run(tmp_
     with pytest.raises(BudgetExceededError):
         explanation.enforce()
     assert explain_plan(plan, config, concurrency=2).totals["scan_bytes"] == 5000
+
+
+def test_a_task_ops_attribute_declares_its_sizes(tmp_path: Path) -> None:
+    files = {
+        "bricksmith.toml": "[ops.budgets]\nmax_scan_bytes = 100\n",
+        "catalogs/main/sales/sized.py": """
+            from bricksmith.tasks import Task
+
+            class Sized(Task):
+                ops = {"scan_bytes": 300, "transfer_bytes": 7}
+
+                def run(self, ctx):
+                    ctx.write("sized", [1])
+        """,
+    }
+    project(tmp_path, files)
+    explanation = explain_plan(build_plan(load_graph(tmp_path, context=CTX)), load_ops_config(tmp_path), concurrency=1)
+    assert explanation.unchecked == ()
+    assert (explanation.totals["scan_bytes"], explanation.totals["transfer_bytes"]) == (300, 7)
+    assert [v.budget for v in explanation.violations] == ["max_scan_bytes"]
 
 
 def test_ops_config_rejects_bad_budgets(tmp_path: Path) -> None:

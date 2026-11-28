@@ -1,8 +1,8 @@
 """The selection tables: the ledger and the per-variable outcomes, flat and typed, keyed for a Delta merge.
 
-An ordinary task returns ``to_frame(spark, kind, table_rows(result, kind, run_id=..., now=...))`` with
-``metadata=write_options(kind)``; reruns of the same selection and run id replace their own rows. Every column
-a report filters on is a plain scalar.
+A ``MergeTable`` task declares the attributes ``write_options(kind)`` returns and builds
+``to_frame(spark, kind, table_rows(result, kind, run_id=..., now=...))``; reruns of the same selection and run id
+replace their own rows. Every column a report filters on is a plain scalar.
 """
 
 from __future__ import annotations
@@ -79,8 +79,8 @@ def to_frame(spark: SparkSession, kind: str, rows: Sequence[Mapping[str, Any]]) 
 
 
 def write_options(kind: str) -> dict[str, object]:
-    """Return the task write metadata of table ``kind``: a merge on its key; an empty write creates the table."""
-    return {"write": "merge", "keys": list(KEYS[_kind(kind)]), "on_empty": "allow_empty"}
+    """Return the ``MergeTable`` attributes of table ``kind``: its schema and merge key; empty writes create it."""
+    return {"keys": list(KEYS[_kind(kind)]), "on_empty": "allow_empty", "schema": dict(SCHEMAS[kind])}
 
 
 __all__ = ["KEYS", "KINDS", "LEDGER", "SCHEMAS", "VARIABLES", "table_rows", "to_frame", "typed_row", "write_options"]

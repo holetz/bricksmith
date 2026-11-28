@@ -3,7 +3,7 @@ type: how-to
 title: "Model monitoring on tasks"
 description: "How to declare model monitoring on the task that writes predictions and read its dashboard-ready results."
 resource: "src/bricksmith/monitor/model/**"
-timestamp: "2026-11-24T22:30:00-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -29,37 +29,50 @@ The prediction table carries the development and out-of-time scored rows beside 
 a sample column (or by a period range).
 
 ```python
-@task(
-    kind="table",
-    outputs="churn_scores",
-    metadata={
-        "model_monitoring": {
-            "model": "churn",  # required: the model name on every row
-            "period": "month",  # required: the column that splits rows into periods
-            "score": "score",  # required: the predicted probability or score
-            "label": "label",  # enables discrimination and calibration
-            "grade": "grade",  # optional rating column, judged like a feature (grade_psi)
-            "segment": "region",  # optional: one column; every metric is also measured per segment
-            "sample": "sample",  # the column telling reference rows from production rows
-            "references": {
-                "development": {"sample": "dev"},  # required
-                "out_of_time": {"sample": "oot"},  # optional; or {"start": "2025-04", "end": "2025-05"}
-            },
-            "features": ["age", "plan"],  # columns watched with CSI
-            "critical_fields": ["income"],  # columns whose null rate is watched
-            "model_version_column": "version",  # or "model_version": "3"
-            "label_lag": 1,  # labels mature one period later
-            "gate": {"fail_on": ["red"]},  # default: warn only
-        }
-    },
-)
-def churn_scores(ctx):
-    ctx.write("churn_scores", score_customers(ctx))
+from bricksmith.tasks import ModelMonitor, OverwriteTable
+
+
+class ChurnScores(ModelMonitor, OverwriteTable):
+    schema = {
+        "month": "string",
+        "sample": "string",
+        "region": "string",
+        "version": "string",
+        "score": "double",
+        "label": "int",
+        "grade": "string",
+        "age": "double",
+        "plan": "string",
+        "income": "double",
+    }
+    monitoring_model = "churn"  # required: the model name on every row
+    monitoring_period = "month"  # required: the column that splits rows into periods
+    monitoring_score = "score"  # required: the predicted probability or score
+    monitoring_label = "label"  # enables discrimination and calibration
+    monitoring_grade = "grade"  # optional rating column, judged like a feature (grade_psi)
+    monitoring_segment = "region"  # optional: one column; every metric is also measured per segment
+    monitoring_sample = "sample"  # the column telling reference rows from production rows
+    monitoring_references = {
+        "development": {"sample": "dev"},  # required
+        "out_of_time": {"sample": "oot"},  # optional; or {"start": "2025-04", "end": "2025-05"}
+    }
+    monitoring_features = ("age", "plan")  # columns watched with CSI
+    monitoring_critical_fields = ("income",)  # columns whose null rate is watched
+    monitoring_model_version_column = "version"  # or monitoring_model_version = "3"
+    monitoring_label_lag = 1  # labels mature one period later
+    monitoring_gate = {"fail_on": ["red"]}  # default: warn only
+
+    def build(self, ctx):
+        return score_customers(ctx)
 ```
+
+`ModelMonitor` is a mixin: combine it with the base that writes the table (`OverwriteTable` here, or `Task` for a
+task that writes its outputs itself); it never sets the kind. Every key below is an attribute prefixed
+`monitoring_` (`limits` is `monitoring_limits`), and its value must be a literal.
 
 | Key | Meaning |
 | --- | --- |
-| `output` | The task output to watch; required only when the task has several outputs. A list of declarations needs distinct outputs. |
+| `output` | The task output to watch; required only when the task has several outputs. |
 | `model`, `period`, `score` | Required: model name, period column and score column. |
 | `label`, `grade`, `segment`, `sample` | Optional column roles (see the example). |
 | `references` | `development` (required) and `out_of_time`; each `{"sample": <value>}` or an inclusive `{"start", "end"}` period range. |

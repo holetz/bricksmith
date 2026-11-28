@@ -1,4 +1,4 @@
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 ROWS = [  # customer_id, age, active, tenure_months, spend, plan, churned, upsold
     (1, 34, True, 12, 50.0, "basic", 0, 0),
@@ -17,8 +17,11 @@ DDL = (
 )
 
 
-@task(kind="table", metadata={"write": "overwrite"})
-def customer_snapshots(ctx):
+class CustomerSnapshots(Task):
     """Synthetic raw snapshots: two dates for each of eight customers."""
-    rows = [(r[0], day, *r[1:]) for day in SNAPSHOTS for r in ROWS]
-    ctx.write("customer_snapshots", ctx.io.spark.createDataFrame(rows, DDL))
+
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        rows = [(r[0], day, *r[1:]) for day in SNAPSHOTS for r in ROWS]
+        ctx.write("customer_snapshots", ctx.io.spark.createDataFrame(rows, DDL))

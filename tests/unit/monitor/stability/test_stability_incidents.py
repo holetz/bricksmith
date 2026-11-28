@@ -20,7 +20,7 @@ from bricksmith.monitor.stability.incident import (
 from bricksmith.monitor.stability.tables import merge_rows
 
 
-def test_declaration_of_digest_and_reminders() -> None:
+def test_declaration_carries_digest_and_reminders() -> None:
     policy = parse_notify({"digest": True, "top": 3, "remind_after": 4, "material_change": 0.5})
     assert policy == NotifyPolicy(digest=True, top=3, remind_after=4, material_change=0.5)
     assert policy is not None and policy.wants("reminded", "warning") and policy.wants("changed", "critical")
@@ -37,7 +37,7 @@ def test_declaration_rejects_bad_notify_options(bad: dict[str, object]) -> None:
         parse_notify(bad)
 
 
-def test_declaration_of_the_noise_budget_stays_outside_old_fingerprints() -> None:
+def test_declaration_keeps_the_noise_budget_outside_old_fingerprints() -> None:
     plain = parse_config({"period": "month"})
     noisy = parse_config({"period": "month", "noise": {"max_alerts_per_run": 5, "fdr": 0.1}})
     assert plain.noise is None and "noise" not in plain.to_dict()

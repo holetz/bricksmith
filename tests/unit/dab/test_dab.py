@@ -19,36 +19,49 @@ from bricksmith.errors import ConfigError
 if TYPE_CHECKING:
     from pathlib import Path
 
-HEADER = "from bricksmith.tasks import task\n"
+HEADER = "from bricksmith.tasks import Condition, Notebook, PythonScript, RunJob, Task\n"
 
 TASKS = {
     "catalogs/main/sales/raw.py": """
-        @task(kind="table", outputs="raw_orders")
-        def raw(ctx): ...
+        class Raw(Task):
+            outputs = "raw_orders"
+            def run(self, ctx): ...
     """,
     "catalogs/main/sales/clean.py": """
-        @task(kind="table", outputs="clean_orders", reads="raw_orders")
-        def clean(ctx): ...
+        class Clean(Task):
+            outputs = "clean_orders"
+            reads = "raw_orders"
+            def run(self, ctx): ...
     """,
     "catalogs/main/sales/agg.py": """
-        @task(kind="table", outputs="order_totals", reads="clean_orders")
-        def agg(ctx): ...
+        class Agg(Task):
+            outputs = "order_totals"
+            reads = "clean_orders"
+            def run(self, ctx): ...
     """,
     "catalogs/main/ref/codes.py": """
-        @task(kind="table", outputs="codes", static=True)
-        def codes(ctx): ...
+        class Codes(Task):
+            outputs = "codes"
+            static = True
+            def run(self, ctx): ...
     """,
     "catalogs/main/sales/uses_codes.py": """
-        @task(kind="table", outputs="coded", reads=["ref.codes", "raw_orders"])
-        def coded(ctx): ...
+        class Coded(Task):
+            outputs = "coded"
+            reads = ["ref.codes", "raw_orders"]
+            def run(self, ctx): ...
     """,
     "catalogs/main/sales/dormant.py": """
-        @task(kind="table", outputs="old", enabled=False)
-        def dormant(ctx): ...
+        class Dormant(Task):
+            outputs = "old"
+            enabled = False
+            def run(self, ctx): ...
     """,
     "catalogs/main/sales/needs_old.py": """
-        @task(kind="table", outputs="late", reads="old")
-        def late(ctx): ...
+        class Late(Task):
+            outputs = "late"
+            reads = "old"
+            def run(self, ctx): ...
     """,
 }
 
@@ -56,6 +69,11 @@ BASE = """
 [bundle]
 wheel = "dist/bricksmith-0.0.0-py3-none-any.whl"
 """
+
+
+def flow(text: str) -> dict[str, str]:
+    """Return the base tasks plus workflow task classes in ``catalogs/main/sales/flow.py``."""
+    return {**TASKS, "catalogs/main/sales/flow.py": text}
 
 
 def project(root: Path, toml: str, tasks: dict[str, str] | None = None) -> Path:
@@ -92,36 +110,48 @@ def test_mixed_task_kinds_are_ordered_with_graph_edges_mirrored(tmp_path: Path) 
         tmp_path,
         """
         [jobs.nightly]
-        select = ["main.sales.raw", "main.sales.clean", "main.sales.agg"]
+        select = ["main.sales.raw", "main.sales.clean", "main.sales.agg", "main.sales.gate", "main.sales.ex*",
+                  "main.sales.report"]
         max_concurrent_runs = 2
         timeout_seconds = 3600
-        [[jobs.nightly.steps]]
-        key = "gate"
-        kind = "condition"
-        left = "1"
-        right = "1"
-        after = ["main.sales.agg"]
-        [[jobs.nightly.steps]]
-        key = "export"
-        kind = "script"
-        path = "src/export.py"
-        after = ["gate:true"]
-        [[jobs.nightly.steps]]
-        key = "report"
-        kind = "notebook"
-        path = "src/report.py"
-        parameters = ["day=monday"]
-        after = ["export"]
         """,
+        flow(
+            """
+            class Gate(Condition):
+                left = "1"
+                right = "1"
+                after = "main.sales.agg"
+
+            class Export(PythonScript):
+                path = "src/export.py"
+                after = "gate:true"
+
+            class Report(Notebook):
+                path = "src/report.py"
+                base_parameters = {"day": "monday"}
+                after = "export"
+            """
+        ),
     )
     assembly = build_resources(root)
     assert assembly.ok, assembly.diagnostics
     job = assembly.resources.job("nightly")
     keys = [t.key for t in job.tasks]
-    assert keys == ["main_sales_raw", "main_sales_clean", "main_sales_agg", "gate", "export", "report"]
+    assert keys == [
+        "main_sales_raw",
+        "main_sales_clean",
+        "main_sales_agg",
+        "main_sales_gate",
+        "main_sales_export",
+        "main_sales_report",
+    ]
     by_key = {t.key: t for t in job.tasks}
     assert [d.key for d in by_key["main_sales_clean"].depends_on] == ["main_sales_raw"]
-    assert [(d.key, d.outcome) for d in by_key["export"].depends_on] == [("gate", "true")]
+    assert [(d.key, d.outcome) for d in by_key["main_sales_export"].depends_on] == [("main_sales_gate", "true")]
+    assert by_key["main_sales_report"].payload == {
+        "notebook_path": "src/report.py",
+        "base_parameters": {"day": "monday"},
+    }
     assert by_key["main_sales_agg"].kind == "bricksmith"
     assert by_key["main_sales_agg"].parameters[-3:] == ("main.sales.agg", "--no-upstream", "--partial")
     assert (job.max_concurrent_runs, job.timeout_seconds) == (2, 3600)
@@ -163,9 +193,9 @@ def test_cross_job_edge_needs_an_orchestration_contract(tmp_path: Path) -> None:
     assert "contract_invalid" in codes(project(tmp_path, wrong))
     external = split + '[jobs.publish.contracts]\n"main.sales.raw" = "external"\n'
     assert codes(project(tmp_path, external)) == {"cross_job_edge"}
-    loop = '[[jobs.ingest.steps]]\nkey = "again"\nkind = "run_job"\njob = "publish"\n'
-    cycle = run_job + loop
-    assert "job_cycle" in codes(project(tmp_path, cycle))
+    cycle = run_job.replace('select = ["main.sales.raw"]', 'select = ["main.sales.raw", "main.sales.again"]')
+    again = flow('class Again(RunJob):\n    job = "publish"\n')
+    assert "job_cycle" in codes(project(tmp_path, cycle, again))
 
 
 def test_trigger_contract_needs_a_matching_table_trigger(tmp_path: Path) -> None:
@@ -201,8 +231,9 @@ def test_collisions_are_rejected(tmp_path: Path) -> None:
 
 
 def test_unsupported_kinds_and_compute_options_fail_before_deployment(tmp_path: Path) -> None:
-    sql = '[jobs.a]\nselect = ["main.sales.raw"]\n[[jobs.a.steps]]\nkey = "q"\nkind = "spark_jar"\n'
-    assert "unsupported_task_kind" in codes(project(tmp_path, sql))
+    steps = {"select": ["main.sales.raw"], "steps": [{"key": "q", "kind": "spark_jar"}]}
+    with pytest.raises(ConfigError, match="workflow task classes"):
+        parse_settings({"jobs": {"a": steps}})
     root = project(tmp_path, '[jobs.a]\nselect = ["main.sales.raw"]\n')
     text = (root / "bricksmith.toml").read_text(encoding="utf-8")
     (root / "bricksmith.toml").write_text(
@@ -218,11 +249,12 @@ def test_unsupported_kinds_and_compute_options_fail_before_deployment(tmp_path: 
     no_wheel = project(tmp_path, '[jobs.a]\nselect = ["main.sales.raw"]\n')
     (no_wheel / "bricksmith.toml").write_text('[jobs.a]\nselect = ["main.sales.raw"]\n', encoding="utf-8")
     assert "missing_wheel" in codes(no_wheel)
-    loop = (
-        '[jobs.a]\nselect = ["main.sales.raw"]\n[[jobs.a.steps]]\nkey = "x"\nkind = "script"\npath = "p.py"\n'
-        'after = ["y"]\n[[jobs.a.steps]]\nkey = "y"\nkind = "script"\npath = "p.py"\nafter = ["x"]\n'
+    loop = flow(
+        'class X(PythonScript):\n    path = "p.py"\n    after = "y"\n\n'
+        'class Y(PythonScript):\n    path = "p.py"\n    after = "x"\n'
     )
-    assert "step_cycle" in codes(project(tmp_path, loop))
+    both_steps = '[jobs.a]\nselect = ["main.sales.raw", "main.sales.x", "main.sales.y"]\n'
+    assert "step_cycle" in codes(project(tmp_path, both_steps, loop))
     with pytest.raises(ConfigError, match="unknown key"):
         parse_settings({"jobs": {"a": {"select": ["x"], "cron": "x"}}})
 
@@ -306,16 +338,18 @@ def test_adapter_builds_native_objects_and_refuses_invalid_projects(tmp_path: Pa
     from bricksmith.errors import ValidationError  # noqa: PLC0415
 
     toml = (
-        '[jobs.a]\nselect = ["main.sales.raw", "main.sales.clean"]\nschedule = "0 0 2 * * ?"\n'
-        'notify_failure = ["ops@example.com"]\nparameters = { window = 7 }\n'
-        '[[jobs.a.steps]]\nkey = "gate"\nkind = "condition"\nleft = "1"\nright = "1"\nafter = ["main.sales.clean"]\n'
-        '[[jobs.a.steps]]\nkey = "go"\nkind = "script"\npath = "src/go.py"\nafter = ["gate:true"]\n'
+        '[jobs.a]\nselect = ["main.sales.raw", "main.sales.clean", "main.sales.gate", "main.sales.go"]\n'
+        'schedule = "0 0 2 * * ?"\nnotify_failure = ["ops@example.com"]\nparameters = { window = 7 }\n'
     )
-    root = project(tmp_path / "ok", toml)
+    steps = flow(
+        'class Gate(Condition):\n    left = "1"\n    right = "1"\n    after = "main.sales.clean"\n\n'
+        'class Go(PythonScript):\n    path = "src/go.py"\n    after = "gate:true"\n'
+    )
+    root = project(tmp_path / "ok", toml, steps)
     bundle = Bundle(target="dev")
     resources = load_resources(bundle, root)
     job: Any = resources.jobs["a"]
-    assert [t.task_key for t in job.tasks] == ["main_sales_raw", "main_sales_clean", "gate", "go"]
+    assert [t.task_key for t in job.tasks] == ["main_sales_raw", "main_sales_clean", "main_sales_gate", "main_sales_go"]
     wheel_task = job.tasks[0].python_wheel_task
     assert wheel_task.entry_point == "bricksmith-run"
     assert job.schedule.quartz_cron_expression == "0 0 2 * * ?"

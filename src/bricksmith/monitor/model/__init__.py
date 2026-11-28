@@ -1,6 +1,6 @@
 """Model monitoring declared on tasks: score and feature drift, discrimination, calibration, volume and completeness.
 
-A task that writes predictions declares ``metadata={"model_monitoring": {"model": ..., "period": ..., ...}}``;
+A task that writes predictions derives from ``ModelMonitor`` (``monitoring_model``, ``monitoring_period``, ...);
 the plan lists the model monitoring tables as declared targets and the shared runner measures the written output
 period by period against its development (and out-of-time) reference, colors each result, writes the results,
 details, alerts and a run record (last), and applies the declared gate. ``bricksmith.monitor.model.engine.check``

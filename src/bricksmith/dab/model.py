@@ -16,16 +16,17 @@ from dataclasses import dataclass, field
 from typing import Any, Self
 
 from bricksmith.errors import ValidationError
+from bricksmith.tasks.workflow import JOB_FIELDS
 
 SNAPSHOT_VERSION = 1
 
-#: Task kinds a job can contain. ``bricksmith`` runs one graph task through the common entrypoint.
+#: Task kinds a job can contain. ``bricksmith`` runs one graph task through the common entrypoint;
+#: the others are the workflow task kinds, each emitting its bundles job task field.
 KIND_BRICKSMITH = "bricksmith"
-KIND_SCRIPT = "script"
-KIND_NOTEBOOK = "notebook"
 KIND_CONDITION = "condition"
+KIND_FOR_EACH = "for_each"
 KIND_RUN_JOB = "run_job"
-JOB_TASK_KINDS = (KIND_BRICKSMITH, KIND_SCRIPT, KIND_NOTEBOOK, KIND_CONDITION, KIND_RUN_JOB)
+JOB_TASK_KINDS = (KIND_BRICKSMITH, *JOB_FIELDS)
 
 
 def _plain(value: object) -> object:
@@ -131,21 +132,19 @@ class Dependency(_Record):
 class JobTask(_Record):
     """One task of a job.
 
-    ``task_id`` names the graph task for ``bricksmith`` tasks. ``path`` is the script or notebook,
-    ``parameters`` the command-line arguments (or notebook base parameters as ``name=value``),
-    ``op``/``left``/``right`` a condition and ``job`` the bricksmith job key a run-job task starts.
+    ``task_id`` names the graph task. A ``bricksmith`` task runs it through the common entrypoint
+    with ``parameters``; a workflow task carries ``payload``, the body of its bundles job task field.
+    ``job`` is the bricksmith job key a run-job task starts and ``inner`` the task a for-each runs.
     """
 
     key: str
     kind: str
     task_id: str = ""
     depends_on: tuple[Dependency, ...] = ()
-    path: str = ""
     parameters: tuple[str, ...] = ()
-    op: str = ""
-    left: str = ""
-    right: str = ""
+    payload: dict[str, object] = field(default_factory=dict)
     job: str = ""
+    inner: JobTask | None = None
     timeout_seconds: int = 0
     max_retries: int = 0
 
@@ -197,7 +196,7 @@ class Environment(_Record):
 
 @dataclass(frozen=True)
 class JobResource(_Record):
-    """A job assembled from graph tasks and extra steps."""
+    """A job assembled from graph tasks."""
 
     key: str
     name: str

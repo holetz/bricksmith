@@ -3,7 +3,7 @@ type: how-to
 title: "Offline catalog"
 description: "How to render an offline catalog of tables, models and lineage with bricksmith catalog render."
 resource: "src/bricksmith/catalogdocs/**"
-timestamp: "2026-10-16T11:10:59-03:00"
+timestamp: "2026-11-28T18:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -22,7 +22,7 @@ Options: `--project` (default `.`), `--registry` (optional), `--format markdown|
 ## What it reports
 
 - **Tables**: each logical output with its physical name, scope, producing tasks and, when the registry knows it, description, declared grain and resolved columns (type, description, sensitivity).
-- **Models**: grouped by the explicit `metadata.model_task.model` of a task, with each task's id, role and alias. A model is never inferred from an output name, and no other metadata is dumped.
+- **Models**: grouped by the explicit `model` attribute of a `Train`, `Evaluate` or `Predict` task, with each task's id, role and alias. A model is never inferred from an output name, and no other metadata is dumped.
 - **Lineage**: every read with its kind (`data`, `external`, `temporal`), provenance and producer.
 - **Sensitivity coverage**: columns that are classified, unclassified or unknown (used but undefined).
 - **Diagnostics** of the graph, and registry tables that no task produces.

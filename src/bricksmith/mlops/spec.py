@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.mlops.errors import DatasetError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
 
 METADATA_KEY = "model_dataset"
 ROLES = ("population", "features", "labels", "training", "prediction")
@@ -353,7 +353,7 @@ def load_spec_file(path: Path | str) -> ModelSpec:
 
 @dataclass(frozen=True)
 class DatasetDeclaration:
-    """The ``model_dataset`` task metadata: explicit model id, role and the spec (file reference or inline)."""
+    """A ``ModelDataset`` task's declaration: explicit model id, role and the spec (file reference or inline)."""
 
     model: str
     role: str
@@ -368,11 +368,11 @@ class DatasetDeclaration:
         return spec
 
 
-def parse_declaration(metadata: Mapping[str, object]) -> DatasetDeclaration | None:
-    """Return the dataset declaration in task metadata, or None when the task has none."""
-    if METADATA_KEY not in metadata:
+def parse_declaration(options: Mapping[str, object]) -> DatasetDeclaration | None:
+    """Return the dataset declaration in a task's declaration options, or None when it is no ``ModelDataset``."""
+    if METADATA_KEY not in options:
         return None
-    data = _mapping(metadata[METADATA_KEY], METADATA_KEY)
+    data = _mapping(options[METADATA_KEY], METADATA_KEY)
     _unknown(data, ("model", "role", "spec"), METADATA_KEY)
     model, role, spec = data.get("model"), data.get("role"), data.get("spec")
     if not isinstance(model, str) or not _IDENT.match(model):
@@ -397,19 +397,17 @@ def find_project_root(start: Path | str) -> Path:
     raise DatasetError(msg)
 
 
-def dataset_spec(function: Callable[..., object]) -> ModelSpec:
-    """Return the spec of a declared dataset task, for use inside the task body."""
+def dataset_spec(task: object) -> ModelSpec:
+    """Return the resolved spec of the running ``ModelDataset`` task, for its ``run``: ``dataset_spec(self)``."""
     import inspect  # noqa: PLC0415
 
-    from bricksmith.tasks import declaration_of  # noqa: PLC0415
+    from bricksmith.tasks import TaskDeclaration  # noqa: PLC0415
 
-    declared = declaration_of(function)
-    if declared is None:
-        msg = f"{getattr(function, '__name__', function)!r} is not a @task function"
-        raise DatasetError(msg)
-    declaration = parse_declaration(declared.metadata)
+    cls = task if isinstance(task, type) else type(task)
+    declared = getattr(cls, "declaration", None)
+    declaration = parse_declaration(declared.options) if isinstance(declared, TaskDeclaration) else None
     if declaration is None:
-        msg = f"task {declared.name!r} has no {METADATA_KEY} metadata"
+        msg = f"{cls.__name__!r} is not a ModelDataset task"
         raise DatasetError(msg)
-    source = inspect.getsourcefile(function)
+    source = inspect.getsourcefile(cls)
     return declaration.resolve(find_project_root(source) if source else Path.cwd())

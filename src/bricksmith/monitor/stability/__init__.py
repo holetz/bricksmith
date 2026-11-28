@@ -1,6 +1,6 @@
 """Data stability: watch a table period by period against a baseline, declared on the task that writes it.
 
-A task declares ``metadata={"stability": {"period": "...", ...}}``; the plan lists the stability tables as
+A task derives from ``StabilityMonitor`` (``stability_period``, ...); the plan lists the stability tables as
 declared targets, and the runner profiles the written output, judges it with traffic lights, a trend check
 and persistence alerts, writes the results and applies the declared gate (warn by default, or fail the task).
 The engine also runs on any rows or DataFrame through :func:`check`. Spark loads only where it is used.

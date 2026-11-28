@@ -1,6 +1,6 @@
 """Closing-based feature store: entity-by-closing feature tables, availability lag and exact-closing training sets.
 
-A feature table is an ordinary task output declared with the ``feature_table`` metadata key. Its rows are
+A feature table is a ``FeatureTable`` task (``bricksmith.tasks``) keyed by entity and closing. Its rows are
 stamped at the closing at which their source became available, and a training set joins them to a spine
 (entity keys plus an observation closing) by exact closing equality. The same builder serves training and
 scoring; only the spine differs. Importing this package loads only the standard library: the row engine is

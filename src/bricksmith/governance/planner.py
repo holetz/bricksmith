@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.governance.model import (
     APPLIED,
+    COLUMN_TAG,
     COMMENT,
     DESIRED,
     GRANT,
@@ -27,9 +28,9 @@ from bricksmith.governance.statements import render
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-_SECTION = {TAG: "tags", GRANT: "grants", COMMENT: "comment", PROPERTY: "properties", MASK: "masks",
-            ROW_FILTER: "row_filters"}  # fmt: skip
-_ORDER = {TAG: 0, GRANT: 1, COMMENT: 2, PROPERTY: 3}
+_SECTION = {TAG: "tags", COLUMN_TAG: "column_tags", GRANT: "grants", COMMENT: "comment", PROPERTY: "properties",
+            MASK: "masks", ROW_FILTER: "row_filters"}  # fmt: skip
+_ORDER = {TAG: 0, COLUMN_TAG: 1, GRANT: 2, COMMENT: 3, PROPERTY: 4}
 _SYSTEM_TAG_PREFIX = "system."
 
 
@@ -48,7 +49,7 @@ class External:
     """A live control nobody declared: reported, never changed or deleted."""
 
     resource: str
-    kind: str  # tag | grant | mask | row_filter
+    kind: str  # tag | column_tag | grant | mask | row_filter
     key: str
     value: str = ""
 
@@ -65,6 +66,8 @@ class External:
 def _live_value(control: Control, live: LiveResource) -> str | None:
     if control.kind == TAG:
         return live.tags.get(control.key)
+    if control.kind == COLUMN_TAG:
+        return live.column_tags.get(control.key)
     if control.kind == COMMENT:
         return live.comment
     if control.kind == PROPERTY:
@@ -102,6 +105,11 @@ def _externals(desired: DesiredState, live: Mapping[str, LiveResource]) -> tuple
             External(resource.name, TAG, k, v)
             for k, v in state.tags.items()
             if f"{TAG}:{resource.name}:{k}" not in wanted and not k.startswith(_SYSTEM_TAG_PREFIX)
+        ]
+        found += [
+            External(resource.name, COLUMN_TAG, k, v)
+            for k, v in state.column_tags.items()
+            if f"{COLUMN_TAG}:{resource.name}:{k}" not in wanted and ":" + _SYSTEM_TAG_PREFIX not in k
         ]
         found += [
             External(resource.name, GRANT, f"{p}:{a}")
