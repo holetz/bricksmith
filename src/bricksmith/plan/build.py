@@ -31,9 +31,6 @@ if TYPE_CHECKING:
 DEFAULT_OPERATION = "write"
 
 
-_PLAN_KEYS = frozenset({"operations", "protected", "external_sinks"})
-
-
 def graph_fingerprint(graph: TaskGraph) -> str:
     """Hash what execution depends on (identities, flags, outputs, edges); line numbers are ignored."""
     content = {
@@ -42,19 +39,15 @@ def graph_fingerprint(graph: TaskGraph) -> str:
         ),
         "errors": sorted(d.code for d in graph.errors),
         "outputs": [[o.name, o.physical, list(o.producers)] for o in graph.outputs],
-        "tasks": [
-            [t.id, t.kind, t.function, t.path, list(t.outputs), t.enabled, t.static, dict(t.variant), dict(t.metadata)]
-            for t in graph.tasks
-        ],
+        "tasks": [{key: value for key, value in t.to_dict().items() if key != "line"} for t in graph.tasks],
     }
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
 def declared_operations(node: TaskNode) -> tuple[str, ...]:
-    """Return the operations a task declares: ``metadata.operations``, else its ``write`` strategy, else ``write``."""
-    listed = node.metadata.get("operations")
-    if isinstance(listed, list) and listed and all(isinstance(item, str) for item in listed):
-        return tuple(sorted(set(listed)))
+    """Return the operations a task declares: ``operations``, else its ``write`` strategy, else ``write``."""
+    if node.operations:
+        return tuple(sorted(node.operations))
     strategy = node.metadata.get("write")
     return (strategy,) if isinstance(strategy, str) and strategy else (DEFAULT_OPERATION,)
 
@@ -73,14 +66,6 @@ def _closure(seeds: set[str], links: dict[str, set[str]]) -> set[str]:
                 seen.add(nxt)
                 stack.append(nxt)
     return seen
-
-
-def _sinks(node: TaskNode) -> tuple[str, ...]:
-    """Return the external sinks a task declares in ``metadata.external_sinks`` (a list of resource names)."""
-    listed = node.metadata.get("external_sinks")
-    if isinstance(listed, list):
-        return tuple(sorted({item for item in listed if isinstance(item, str)}))
-    return ()
 
 
 def _stability_targets(
@@ -146,8 +131,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         if e.consumer == node.id and e.target is not None
     }
     operations = declared_operations(node)
-    protected = node.metadata.get("protected") is True
-    options = {k: v for k, v in node.metadata.items() if k not in _PLAN_KEYS}
+    options = dict(node.metadata)
     feature = _feature_options(node, options, issues)
     return PlanEntry(
         task_id=node.id,
@@ -156,7 +140,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         selected_by=by,
         kind=node.kind,
         path=node.path,
-        function=node.function,
+        cls=node.cls,
         variant=dict(node.variant),
         depends_on=graph.dependencies(node.id, kind=DATA),
         reads=tuple(sorted(reads, key=lambda r: (r.kind, r.reference, r.physical))),
@@ -166,7 +150,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
                     name,
                     physical[name],
                     operations,
-                    protected,
+                    node.protected,
                     feature[1] if feature and feature[0] == name else options,
                 )
                 for name in node.outputs
@@ -174,7 +158,8 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
             *_stability_targets(node, physical, issues, graph.root),
             *_model_monitoring_targets(node, physical, issues, graph.root),
         ),
-        sinks=_sinks(node),
+        sinks=tuple(sorted(node.external_sinks)),
+        ops=node.ops,
     )
 
 

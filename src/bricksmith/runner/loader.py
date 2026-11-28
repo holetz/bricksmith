@@ -8,12 +8,9 @@ import sys
 import threading
 import types
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from bricksmith.errors import ValidationError
-
-if TYPE_CHECKING:
-    from collections.abc import Callable
+from bricksmith.tasks.base import Task
 
 _LOCK = threading.RLock()
 
@@ -25,8 +22,8 @@ def _package(name: str, directory: Path) -> None:
         sys.modules[name] = module
 
 
-def load_task_function(root: Path, path: str, function: str) -> Callable[..., object]:
-    """Import ``root/path`` under a project-private package name and return ``function``.
+def load_task_class(root: Path, path: str, cls: str) -> type[Task]:
+    """Import ``root/path`` under a project-private package name and return the task class ``cls``.
 
     Parent folders become namespace packages so ``from .helpers import x`` works as discovery assumes.
     """
@@ -54,8 +51,8 @@ def load_task_function(root: Path, path: str, function: str) -> Callable[..., ob
             except BaseException:
                 del sys.modules[full]
                 raise
-        found = getattr(sys.modules[full], function, None)
-    if not callable(found):
-        msg = f"{path!r} has no callable {function!r}"
+        found = getattr(sys.modules[full], cls, None)
+    if not isinstance(found, type) or not issubclass(found, Task) or "declaration" not in vars(found):
+        msg = f"{path!r} has no concrete task class {cls!r}"
         raise ValidationError(msg)
     return found

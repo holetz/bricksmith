@@ -142,8 +142,7 @@ def test_mixed_schema_shares_one_scope_and_graph(tmp_path: Path) -> None:
         "main.sales.predict_churn",
         "main.sales.churn_drift",
     )
-    (features,) = [item for item in discover(load_project(tmp_path)).definitions if item.cls == "BuildFeatures"]
-    assert features.declaration.external_sinks == ("crm.customer_sync",)
+    assert graph.task("main.sales.build_features").external_sinks == ("crm.customer_sync",)
     assert producers(graph, "main.sales.predict_churn") == {
         ("main.sales.train_churn", "declared"),
         ("main.sales.build_features", "inferred"),
@@ -171,7 +170,7 @@ def test_nested_folders_keep_the_schema_scope(tmp_path: Path) -> None:
     graph = graph_of(tmp_path, MIXED)
     node = graph.task("main.sales.train_churn")
     assert (node.catalog, node.schema, node.path) == ("main", "sales", "catalogs/main/sales/models/churn/train.py")
-    assert node.function == "Run"
+    assert (node.cls, node.kind) == ("Run", "task")
 
 
 def test_renamed_output_is_referenced_by_output_name_only(tmp_path: Path) -> None:
@@ -512,3 +511,15 @@ def test_cli_lists_graphs_and_validates(tmp_path: Path, capsys: pytest.CaptureFi
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
     assert [item["code"] for item in payload["diagnostics"]] == ["missing_producer"]
+
+
+def test_typed_fields_change_the_plan_hash_and_the_declaration_fingerprint(tmp_path: Path) -> None:
+    from bricksmith.experiments.fingerprint import declaration_digest  # noqa: PLC0415
+    from bricksmith.plan.build import graph_fingerprint  # noqa: PLC0415
+
+    plain = graph_of(tmp_path, {"catalogs/main/sales/a.py": one_task("a")})
+    guarded = graph_of(tmp_path, {"catalogs/main/sales/a.py": one_task("a", protected=True, after=("main.sales.b",))})
+    node = guarded.task("main.sales.a")
+    assert (node.protected, node.after, node.cls) == (True, ("main.sales.b",), "A")
+    assert graph_fingerprint(plain) != graph_fingerprint(guarded)
+    assert declaration_digest(plain, plain.task("main.sales.a")) != declaration_digest(guarded, node)

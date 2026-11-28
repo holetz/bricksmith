@@ -43,26 +43,34 @@ ISO = "main.sales_x_rev_a"
 
 FILES = {
     "events.py": """
-        @task(kind="table")
-        def events(ctx):
-            ctx.write("events", [])
+        class Events(Task):
+            def run(self, ctx):
+                ctx.write("events", [])
     """,
     "report.py": """
-        @task(kind="table", metadata={"write": "overwrite"})
-        def report(ctx):
-            factor = ctx.execution.parameters.get("factor", 1)
-            ctx.write("report", [{"id": r["id"], "value": r["value"] * factor} for r in ctx.read("events")])
+        class Report(Task):
+            operations = ("overwrite",)
+
+            def run(self, ctx):
+                factor = ctx.execution.parameters.get("factor", 1)
+                ctx.write("report", [{"id": r["id"], "value": r["value"] * factor} for r in ctx.read("events")])
     """,
     "totals.py": """
-        @task(kind="table", reads=("report",), metadata={"write": "overwrite"})
-        def totals(ctx):
-            ctx.write("totals", [{"id": 0, "value": sum(r["value"] for r in ctx.read("report"))}])
+        class Totals(Task):
+            reads = ("report",)
+            operations = ("overwrite",)
+
+            def run(self, ctx):
+                ctx.write("totals", [{"id": 0, "value": sum(r["value"] for r in ctx.read("report"))}])
     """,
     "history.py": """
-        @task(kind="table", state=("history",), metadata={"write": "append"})
-        def history(ctx):
-            seen = len(ctx.read_state("history"))
-            ctx.write("history", [{"id": seen, "value": len(ctx.read("events"))}])
+        class History(Task):
+            state = ("history",)
+            operations = ("append",)
+
+            def run(self, ctx):
+                seen = len(ctx.read_state("history"))
+                ctx.write("history", [{"id": seen, "value": len(ctx.read("events"))}])
     """,
 }
 REVISION = """
@@ -83,7 +91,7 @@ def make_project(root: Path, extra: dict[str, str] | None = None) -> Path:
     for name, body in {**FILES, **(extra or {})}.items():
         path = root / "catalogs/main/sales" / name
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text("from bricksmith.tasks import task\n" + textwrap.dedent(body), encoding="utf-8")
+        path.write_text("from bricksmith.tasks import Task\n" + textwrap.dedent(body), encoding="utf-8")
     return root
 
 
@@ -192,7 +200,8 @@ def test_collisions_detected_before_anything_is_created(experiments_project: Pat
     clash = experiments_project / "catalogs/main/sales_x_rev_a/other.py"
     clash.parent.mkdir(parents=True)
     clash.write_text(
-        'from bricksmith.tasks import task\n@task(kind="table")\ndef other(ctx):\n    ctx.write("other", [])\n'
+        "from bricksmith.tasks import Task\nclass Other(Task):\n"
+        '    def run(self, ctx):\n        ctx.write("other", [])\n'
     )
     codes = {i.code for i in plan_isolation(experiments_project, load_revision(REVISION), context=CTX).errors}
     assert "schema_collision" in codes

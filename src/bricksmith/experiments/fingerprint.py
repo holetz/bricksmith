@@ -32,16 +32,14 @@ def source_digest(root: Path | str, node: TaskNode) -> str:
 
 
 def declaration_digest(graph: TaskGraph, node: TaskNode) -> str:
-    """Hash the resolved declaration of ``node``: identity, flags, outputs, metadata and its edges (no line numbers)."""
+    """Hash the resolved declaration of ``node``: identity, typed fields, outputs and its edges (no line numbers)."""
     edges = sorted(
         [e.kind, e.reference, e.target or "", e.producer or ""] for e in graph.edges if e.consumer == node.id
     )
     physical = {o.name: o.physical for o in graph.outputs}
     outputs = [[name, physical.get(name, "")] for name in node.outputs]
-    return digest(
-        [node.id, node.kind, node.function, node.path, outputs, node.enabled, node.static, dict(node.variant),
-         dict(node.metadata), edges]
-    )  # fmt: skip
+    declared = {key: value for key, value in node.to_dict().items() if key != "line"}
+    return digest({**declared, "edges": edges, "outputs": outputs})
 
 
 def task_fingerprints(graph: TaskGraph, root: Path | str, task_ids: Iterable[str]) -> dict[str, dict[str, str]]:

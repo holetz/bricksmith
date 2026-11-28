@@ -122,21 +122,24 @@ class PlanEntry:
     selected_by: str
     kind: str
     path: str
-    function: str
+    cls: str
     variant: Mapping[str, object] = field(default_factory=dict)
     depends_on: tuple[str, ...] = ()
     reads: tuple[ReadBinding, ...] = ()
     targets: tuple[Target, ...] = ()
     sinks: tuple[str, ...] = ()
+    ops: Mapping[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``sinks`` (declared external sinks) appear only when present."""
+        """Return the serializable form; ``sinks`` and ``ops`` (declared sizes) appear only when present."""
         extra: dict[str, object] = {"sinks": list(self.sinks)} if self.sinks else {}
+        if self.ops:
+            extra["ops"] = dict(self.ops)
         return {
             **extra,
             "action": self.action,
+            "cls": self.cls,
             "depends_on": list(self.depends_on),
-            "function": self.function,
             "kind": self.kind,
             "path": self.path,
             "reads": [item.to_dict() for item in self.reads],
@@ -157,12 +160,13 @@ class PlanEntry:
             selected_by=data["selected_by"],
             kind=data["kind"],
             path=data["path"],
-            function=data["function"],
+            cls=data["cls"],
             variant=dict(data["variant"]),
             depends_on=tuple(data["depends_on"]),
             reads=tuple(ReadBinding.from_dict(item) for item in data["reads"]),
             targets=tuple(Target.from_dict(item) for item in data["targets"]),
             sinks=tuple(data.get("sinks", ())),
+            ops=dict(data.get("ops") or {}),
         )
 
 

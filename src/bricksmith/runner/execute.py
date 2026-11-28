@@ -22,7 +22,7 @@ from bricksmith.ops.events import (
 from bricksmith.plan import PlanEntry, check_authorization, validate_plan
 from bricksmith.plan.model import RUN
 from bricksmith.runner.context import TaskContext
-from bricksmith.runner.loader import load_task_function
+from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
 
 if TYPE_CHECKING:
@@ -37,8 +37,9 @@ if TYPE_CHECKING:
     from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan import Plan
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.tasks.base import Task
 
-    type Loader = Callable[[Path, str, str], Callable[..., object]]
+    type Loader = Callable[[Path, str, str], type[Task]]
 
 
 @dataclass(frozen=True)
@@ -89,7 +90,7 @@ class _Worker:
         started = time.monotonic()
         events = self.events
         try:
-            function = self.loader(self.root, entry.path, entry.function)
+            cls = self.loader(self.root, entry.path, entry.cls)
         except Exception as error:  # noqa: BLE001 - any import failure is a task failure
             return TaskResult(
                 entry.task_id, FAILED, "import failed", 0, _error(error), seconds=time.monotonic() - started
@@ -106,7 +107,7 @@ class _Worker:
             choices: list[EngineChoice] = []
             try:
                 with collecting() as choices:
-                    function(ctx)
+                    cls().run(ctx)
             except Exception as error:  # noqa: BLE001 - task code may raise anything
                 if attempts >= self.retry.max_attempts or isinstance(error, BricksmithError):
                     return TaskResult(
@@ -212,7 +213,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     retry: RetryPolicy | None = None,
     dry_run: bool = False,
     fail_fast: bool = False,
-    loader: Loader = load_task_function,
+    loader: Loader = load_task_class,
     sleep: Callable[[float], None] = time.sleep,
     externals: ExternalProvider | None = None,
     events: EventSink | None = None,
