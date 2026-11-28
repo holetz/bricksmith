@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 
-def test_declaration_of_ownership_and_suppression() -> None:
+def test_declaration_carries_ownership_and_suppression() -> None:
     config = parse_config({"period": "month", "owner": " sales ", "domain": "orders", "criticality": "high"})
     assert (config.owner, config.domain, config.criticality, config.suppress_downstream) == (
         "sales", "orders", "high", True,

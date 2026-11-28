@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 from typing import TYPE_CHECKING, ClassVar
 
 import pytest
@@ -132,7 +133,8 @@ def test_run_must_be_overridden() -> None:
 
 def test_the_decorator_is_gone() -> None:
     assert not hasattr(bricksmith.tasks, "task")
-    assert not hasattr(bricksmith.tasks, "declaration_of")
+    functions = {name for name in dir(bricksmith.tasks) if inspect.isfunction(getattr(bricksmith.tasks, name))}
+    assert functions == {"make_declaration", "variant_key"}
     assert BUILTIN_BASES["Task"] is Task
 
 
