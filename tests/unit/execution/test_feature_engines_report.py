@@ -16,24 +16,30 @@ if TYPE_CHECKING:
 
 TASKS = """
 from bricksmith.features.record import EngineChoice, record
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 
-@task(kind="table", outputs="features")
-def features(ctx):
-    record(EngineChoice("auto", "spark", reason="session: RuntimeError: refused", outputs=3))
-    ctx.write("features", [1])
+class Features(Task):
+    outputs = 'features'
+
+    def run(self, ctx):
+        record(EngineChoice("auto", "spark", reason="session: RuntimeError: refused", outputs=3))
+        ctx.write("features", [1])
 
 
-@task(kind="table", outputs="broken")
-def broken(ctx):
-    record(EngineChoice("jvm", "jvm", path="session", outputs=1))
-    raise RuntimeError("boom")
+class Broken(Task):
+    outputs = 'broken'
+
+    def run(self, ctx):
+        record(EngineChoice("jvm", "jvm", path="session", outputs=1))
+        raise RuntimeError("boom")
 
 
-@task(kind="table", outputs="plain")
-def plain(ctx):
-    ctx.write("plain", [1])
+class Plain(Task):
+    outputs = 'plain'
+
+    def run(self, ctx):
+        ctx.write("plain", [1])
 """
 
 

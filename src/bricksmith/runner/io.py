@@ -25,7 +25,7 @@ class TableIO(Protocol):
     ) -> None:
         """Apply ``operation`` (for example ``overwrite`` or ``merge``) with ``data``.
 
-        ``options`` are the task's write metadata plus ``target``, ``protected`` and ``granted``.
+        ``options`` are the task's write options plus ``target``, ``protected`` and ``granted``.
         """
         ...
 

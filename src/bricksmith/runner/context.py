@@ -76,7 +76,7 @@ class TaskContext:
         raise ValidationError(msg)
 
     def write_external(self, name: str, data: object) -> None:
-        """Write ``data`` to an external sink declared in the task's ``external_sinks`` metadata."""
+        """Write ``data`` to an external sink the task declares in its ``external_sinks`` attribute."""
         if name not in self.entry.sinks:
             msg = f"{self.task_id} wrote external sink {name!r}, which the task did not declare in external_sinks"
             raise ValidationError(msg)
