@@ -3,7 +3,7 @@ type: how-to
 title: "Writing tables from tasks"
 description: "How to declare how a task output is written to Spark and Delta tables."
 resource: "src/bricksmith/storage/**"
-timestamp: "2026-11-28T19:00:00-03:00"
+timestamp: "2026-11-28T21:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -37,7 +37,7 @@ task needs more than build, check and write.
 |---|---|---|
 | `OverwriteTable` | same table | `on_empty` |
 | `StaticTable` | skipped once populated | `force` |
-| `SliceTable` | only its slice changes (`REPLACE WHERE`) | `partitions` or `window`, else the `partition_by` values in the frame; `late_input` |
+| `SliceTable` | only its slice changes (`REPLACE WHERE`) | `period` ([processing periods](#processing-periods)), `partitions` or `window`, else the `partition_by` values in the frame; `late_input` |
 | `MergeTable` | upsert on keys | `keys`, `update_columns`, `window`, `late_input` |
 | `AppendTable` | inserts absent keys only | `keys` (or `allow_duplicates = True`, not idempotent) |
 | `Scd2Table` | unchanged input is a no-op | `keys`, `tracked`, `effective`, `late_input` |
@@ -81,6 +81,44 @@ nullability and comments, the table comment, the primary key, the checks, the pr
 [schema evolution](schema-evolution.md): with `evolution` declared (`{}` admits compatible changes), each run
 migrates the live table to the declaration before it writes, so a first run and a later run converge on the same
 table. Ownership, tags and grants are [governance](governance.md) attributes.
+
+## Processing periods
+
+A `SliceTable` with `period` computes its slice on every run: it replaces only the rows whose period column
+holds the end of the task's period.
+
+```python
+from bricksmith.tasks import SliceTable
+
+
+class PlanSpendMonthly(SliceTable):
+    schema = {"plan": "string", "spend": "double", "closing_date": "date"}
+    partition_by = "closing_date"
+    period = "month_end"  # lag = 1 by default
+
+    def build(self, ctx):
+        from pyspark.sql import functions as f
+
+        rows = ctx.read("customer_snapshots").where(f.col("snapshot_date") == ctx.period.key)
+        totals = rows.groupBy("plan").agg(f.sum("spend").alias("spend"))
+        return totals.withColumn("closing_date", f.lit(ctx.period.end))
+```
+
+- `period` is `day`, `week_end` (weeks run Monday to Sunday), `month_end`, `quarter_end` or `year_end`. A date
+  belongs to the period that contains it, and the period is identified by its last day.
+- `period_column` is the column that holds the period end. It defaults to the `partition_by` column when there is
+  exactly one; a clustered or plain table names it. A partitioned period table is partitioned by that column alone.
+- `lag` (default 1) is how many periods back a run without `--period` goes from today: on 2026-11-28 a
+  `month_end` task with `lag = 1` writes 2026-10-31 (the last completed month), and `lag = 0` writes the current
+  month, 2026-11-30.
+- A run with `--period` uses that date for every period task, normalised to each task's period end, and does not
+  apply `lag`. A range runs once per period; see [running](running.md#processing-periods).
+- `ctx.period` gives `start`, `end` (dates) and `key` (the ISO end date); it is `None` for tasks without `period`.
+
+The write is `INSERT INTO ... REPLACE WHERE <period_column> = '<end>'`, created from the declaration when the
+table is missing. Every built row must fall in that slice, and `on_empty` keeps its default `fail`, so an empty
+upstream never wipes a period. A period table declares neither `partitions` nor `window`. The plan, dry-run and
+run report show the resolved period of each task.
 
 ## Views, functions and metric views
 

@@ -3,7 +3,7 @@ type: how-to
 title: "Planning, running and replaying tasks"
 description: "How to plan, run and replay tasks from a readable execution plan."
 resource: "src/bricksmith/plan/**, src/bricksmith/runner/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-11-28T21:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -32,6 +32,28 @@ whether it is protected. A [table base](writes.md) implies its operation; a plai
 `operations = (...)`, and `protected = True` protects its outputs. A plan with errors (unknown root, missing or
 disabled upstream, invalid graph) is shown but never starts.
 
+## Processing periods
+
+`--period` sets the reference date of [period tasks](writes.md#processing-periods) on `run plan`, `run apply`
+and the deployed entrypoint; tasks without `period` ignore it.
+
+```bash
+bricksmith run apply --task demo.ml.plan_spend_monthly                            # last completed period per task
+bricksmith run apply --task demo.ml.plan_spend_monthly --period 2026-03-15        # month end 2026-03-31
+bricksmith run apply --task demo.ml.plan_spend_monthly --period 2026-01-01..2026-03-31
+```
+
+- Without `--period` (or with an empty value) the reference is today and each task goes back its own `lag`.
+- A date is normalised to each task's period end; `lag` is not applied.
+- A range `first..last` (both included) runs once per period end of the project's period types in the range,
+  oldest first: one plan and one apply per period, stopping at the first run that does not succeed. In each run a
+  period task whose period does not end on that date is skipped, and tasks without `period` run every time.
+
+The plan records the reference (`period`, or the `today` it was resolved from), so applying a reviewed plan the
+next day still writes the period that was reviewed. Every plan entry, dry-run line and report result shows its
+resolved period. A range prints one plan per period (`--json` gives a list); `--out` and `--report` keep one
+period at a time, and a reviewed `--plan` already carries its period, so it takes no `--period`.
+
 ## Authorization and stale plans
 
 Protected targets need an explicit `OBJECT:OPERATION` grant per object; authorizing an output does not
@@ -47,7 +69,9 @@ failing tasks (not `BricksmithError`s). `--concurrency` bounds parallel tasks. T
 
 ## In a task and in a job
 
-A task receives a context with `read`, `read_external`, `read_state` and `write(name, data,
-operation=None)`; writes go only to the task's own targets. A job task runs
+A task receives a context with `read`, `read_external`, `read_state`, `write(name, data,
+operation=None)` and, for a period task, `period`; writes go only to the task's own targets. A job task runs
 `python -m bricksmith.runner.entrypoint --task <id> --no-upstream --env <name>`, with the same options
-and the same explicit context as the CLI. The Spark/Delta table backend and the write strategies are described in [writes](writes.md).
+and the same explicit context as the CLI. A bundle job that holds a period task gets a `period` job parameter
+(default empty: derive from today, each task's `lag`) and passes `--period {{job.parameters.period}}` to each of
+its bricksmith tasks; run the job with `period=2026-03-31` or a `first..last` range to reprocess. The Spark/Delta table backend and the write strategies are described in [writes](writes.md).
