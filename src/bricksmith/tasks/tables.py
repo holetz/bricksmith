@@ -8,7 +8,7 @@ rules and a declaration fails the same way at discovery and at import.
 from __future__ import annotations
 
 from dataclasses import replace
-from typing import TYPE_CHECKING, ClassVar
+from typing import TYPE_CHECKING, ClassVar, cast
 
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.base import Task, kind_of
@@ -82,9 +82,10 @@ def _column_type(column: str, spec: object, subject: str) -> str:
     return raw
 
 
-def column_types(schema: Mapping[str, ColumnSpec]) -> dict[str, str]:
-    """Return ``schema`` as column name to declared type text."""
-    return {name: spec if isinstance(spec, str) else str(spec["type"]) for name, spec in schema.items()}
+def column_types(options: Mapping[str, object]) -> dict[str, str]:
+    """Return the declared ``options["schema"]`` (ordered ``{"name", "type", ...}`` entries) as name to type."""
+    columns = cast("list[Mapping[str, object]]", options.get("schema") or [])
+    return {str(column["name"]): str(column["type"]) for column in columns}
 
 
 def _check_schema(values: Mapping[str, object], subject: str) -> list[str]:
@@ -208,9 +209,13 @@ class Table(Task, builtin=True):
         raise NotImplementedError(type(self).__name__)
 
     def run(self, ctx: TaskContext) -> object:
-        """Build the frame, check it against ``schema`` and write it with the strategy."""
+        """Build the frame, check it against the declared schema and write it with the strategy.
+
+        The declared schema is the validated ``options["schema"]``, which includes columns a base
+        adds (a ``FeatureTable``'s features), not the raw ``schema`` attribute.
+        """
         frame = self.build(ctx)
-        check_frame(self.declaration.name, column_types(self.schema or {}), frame)
+        check_frame(self.declaration.name, column_types(self.declaration.options), frame)
         ctx.write(ctx.entry.targets[0].name, frame)
         return frame
 

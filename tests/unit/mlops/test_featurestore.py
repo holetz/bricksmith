@@ -389,3 +389,28 @@ def test_invalid_feature_tables_are_declaration_errors(
 ) -> None:
     graph = load_graph(feature_project(tmp_path, attributes))
     assert [d.code for d in graph.errors] == ["invalid_declaration"] and message in graph.errors[0].message
+
+
+def test_feature_table_run_accepts_its_feature_columns() -> None:
+    from types import SimpleNamespace  # noqa: PLC0415
+
+    from bricksmith.tasks import FeatureTable  # noqa: PLC0415
+
+    attributes = {"schema": {"account_id": "bigint", "closing_date": "date"}, **declaration()}
+    built = SimpleNamespace(
+        dtypes=[
+            ("account_id", "bigint"),
+            ("closing_date", "date"),
+            ("balance_avg_3", "double"),
+            ("segment", "string"),
+            ("balance_hist", "array<double>"),
+        ]
+    )
+    balances = type("Balances", (FeatureTable,), {**attributes, "build": lambda *_: built})
+    writes: list[tuple[str, object]] = []
+    ctx = SimpleNamespace(
+        entry=SimpleNamespace(targets=[SimpleNamespace(name="main.features.balances")]),
+        write=lambda name, frame: writes.append((name, frame)),
+    )
+    assert balances().run(ctx) is built  # type: ignore[arg-type]
+    assert writes == [("main.features.balances", built)]
