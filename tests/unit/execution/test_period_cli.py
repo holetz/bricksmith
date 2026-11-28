@@ -1,4 +1,4 @@
-"""--period on run plan, run apply and the deployed entrypoint: one reference date or a range run oldest first."""
+"""--period and --today on run plan, run apply and the entrypoint: one reference date or a range run oldest first."""
 
 from __future__ import annotations
 
@@ -88,6 +88,13 @@ def test_entrypoint_without_a_period_takes_the_last_completed_period(root: Path)
     assert io.slices == [[{"closing": expected}]]
 
 
+def test_entrypoint_today_is_the_reference_without_a_period(root: Path) -> None:
+    io = RecordingIO()
+    assert entrypoint(root, "--today", "2026-11-15", "--period", "", io=io) == EXIT_OK
+    assert entrypoint(root, "--today", "2026-11-15", "--period", "2026-03-02", io=io) == EXIT_OK
+    assert io.slices == [[{"closing": "2026-10-31"}], [{"closing": "2026-03-31"}]]
+
+
 def test_a_range_runs_every_period_oldest_first(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     io = RecordingIO()
     assert entrypoint(root, "--period", "2026-08-15..2026-10-31", io=io) == EXIT_OK
@@ -129,6 +136,14 @@ def test_run_plan_json_carries_the_period_of_a_date(root: Path, capsys: pytest.C
         (("--period", "2026-01-01..2026-01-30"), "no period"),
         (("--period", "2026-01-01..2026-03-31", "--report", "r.json"), "--report keeps one run"),
         (("--period", "2026-01-01", "--plan", "p.json"), "already carries its period"),
+        (("--today", "2026-01-01", "--plan", "p.json"), "already carries its period"),
+        (
+            (
+                "--today",
+                "2026-13-01",
+            ),
+            "--today '2026-13-01' is not an ISO date",
+        ),
     ],
 )
 def test_invalid_period_options(

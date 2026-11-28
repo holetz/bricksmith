@@ -1,4 +1,4 @@
-"""Bundles pass a ``period`` job parameter (empty: derive from today) to the bricksmith tasks of a period job."""
+"""A period job passes its ``period`` parameter and its start date to every bricksmith task of the job."""
 
 from __future__ import annotations
 
@@ -48,13 +48,16 @@ def test_a_period_job_emits_the_parameter_and_passes_it_to_each_bricksmith_task(
     monthly = _job(tmp_path, '[jobs.monthly]\nselect = ["main.sales.*"]')
     assert monthly["parameters"] == [{"name": "period", "default": ""}]
     for task in monthly["tasks"]:
-        assert task["python_wheel_task"]["parameters"][-2:] == ["--period", "{{job.parameters.period}}"]
+        assert task["python_wheel_task"]["parameters"][-4:] == [
+            "--today", "{{job.start_time.iso_date}}", "--period", "{{job.parameters.period}}"
+        ]  # fmt: skip
 
 
 def test_a_job_without_period_tasks_has_no_period_parameter(tmp_path: Path) -> None:
     lookup = _job(tmp_path, '[jobs.lookup]\nselect = ["main.sales.lookup"]')
     assert "parameters" not in lookup
     assert "--period" not in lookup["tasks"][0]["python_wheel_task"]["parameters"]
+    assert "--today" not in lookup["tasks"][0]["python_wheel_task"]["parameters"]
 
 
 def test_a_declared_period_parameter_keeps_its_default(tmp_path: Path) -> None:

@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
-from bricksmith.params import expand_periods, parse_period_argument
+from bricksmith.params import expand_periods, parse_date, parse_period_argument
 from bricksmith.plan import Authorization, Plan, build_plan
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
@@ -39,6 +39,13 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
         metavar="DATE|FIRST..LAST",
         help="reference date for period tasks (YYYY-MM-DD, normalised per task, lag not applied) or a range run "
         "once per period end, oldest first; default or empty: today, each task shifted back its lag",
+    )
+    parser.add_argument(
+        "--today",
+        default="",
+        metavar="DATE",
+        help="the date a plan without --period resolves periods from (YYYY-MM-DD, each task shifted back its lag); "
+        "default or empty: the current date. A deployed job passes its start date so every task agrees",
     )
 
 
@@ -81,6 +88,8 @@ def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGra
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
     graph = load_graph(args.project, context=context_from_args(args))
+    today_text = getattr(args, "today", "").strip()
+    today = parse_date(today_text, "--today") if today_text else None
     plans: tuple[Plan, ...] = tuple(
         build_plan(
             graph,
@@ -93,6 +102,7 @@ def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGra
             partial=args.partial,
             period=reference,
             period_exact=exact,
+            today=today,
         )
         for reference, exact in period_steps(graph, getattr(args, "period", ""))
     )
@@ -112,8 +122,8 @@ def selected_plans(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGrap
     """Return the reviewed ``--plan`` file, or the plans of the selection options."""
     if not args.plan:
         return plans_from_args(args)
-    if args.period:
-        msg = "--period selects a new plan; a reviewed --plan already carries its period"
+    if args.period or args.today:
+        msg = "--period and --today select a new plan; a reviewed --plan already carries its period"
         raise UsageError(msg)
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 

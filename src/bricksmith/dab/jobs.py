@@ -41,6 +41,8 @@ TARGET_REF = "${bundle.target}"
 #: The job parameter that carries a run's ``--period`` to its bricksmith tasks; empty derives from today.
 PERIOD_PARAMETER = "period"
 PERIOD_REF = "{{job.parameters.period}}"
+#: The run's start date (a Databricks dynamic value reference): every task of one run resolves periods from it.
+TODAY_REF = "{{job.start_time.iso_date}}"
 TRIGGER_CONDITIONS = ("ANY_UPDATED", "ALL_UPDATED")
 OUTCOMES = ("true", "false")
 _TASK_KEY = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -329,7 +331,7 @@ class _JobBuilder:
             arguments += ["--env", self.spec.environment]
         arguments += ["--task", literal_pattern(node.id), "--no-upstream", "--partial"]
         if self.periodic:
-            arguments += ["--period", PERIOD_REF]
+            arguments += ["--today", TODAY_REF, "--period", PERIOD_REF]
         return JobTask(
             key=self.keys[node.id],
             kind=KIND_BRICKSMITH,

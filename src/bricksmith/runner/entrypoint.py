@@ -2,7 +2,9 @@
 
 It resolves the same explicit context as the local CLI (``--env``, ``--profile``, ``--target``
 and the process environment) and applies either a reviewed plan or a selection; ``--period``
-(a date or ``first..last``, empty to derive from today) sets the reference date of period tasks.
+(a date or ``first..last``, empty to derive from today) sets the reference date of period tasks,
+and ``--today`` the date a selection without ``--period`` derives it from (a deployed job passes
+its start date, so every task of one run resolves the same periods).
 """
 
 from __future__ import annotations
