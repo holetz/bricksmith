@@ -17,7 +17,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TASKS = """
-from bricksmith.tasks import task
+from bricksmith.tasks import ModelMonitor, StabilityMonitor, Task
 
 MONTHS = [("dev", "2025-01"), ("dev", "2025-02"), ("oot", "2025-03"), ("prod", "2025-04"), ("prod", "2025-05")]
 
@@ -34,14 +34,18 @@ def scored(drift):
     return rows
 
 
-@task(kind="table", outputs="scores", metadata={"model_monitoring": MONITORING, "stability": STABILITY})
-def scores(ctx):
-    ctx.write("scores", scored(ctx.execution.parameters.get("drift") == "yes"))
+class Scores(BASES):
+MONITORING
+STABILITY
+    def run(self, ctx):
+        ctx.write("scores", scored(ctx.execution.parameters.get("drift") == "yes"))
 
 
-@task(kind="table", outputs="score_report")
-def report(ctx):
-    ctx.write("score_report", len(ctx.read("scores")))
+class Report(Task):
+    outputs = "score_report"
+
+    def run(self, ctx):
+        ctx.write("score_report", len(ctx.read("scores")))
 """
 MONITORING: dict[str, Any] = {
     "model": "churn",
@@ -56,12 +60,21 @@ MONITORING: dict[str, Any] = {
 }
 
 
+def attributes(prefix: str, declared: object) -> str:
+    """Render a declaration mapping as a monitor mixin's class attributes (``period`` -> ``stability_period``)."""
+    return "".join(f"    {prefix}{key} = {value!r}\n" for key, value in dict(declared).items())  # type: ignore[call-overload]
+
+
 def project(root: Path, monitoring: object = MONITORING, stability: object = None) -> Path:
     path = root / "catalogs/main/risk/scores.py"
     path.parent.mkdir(parents=True, exist_ok=True)
-    text = textwrap.dedent(TASKS).replace("MONITORING", repr(monitoring)).replace("STABILITY", repr(stability))
-    if stability is None:
-        text = text.replace(', "stability": None', "")
+    bases = "ModelMonitor" if stability is None else "ModelMonitor, StabilityMonitor"
+    text = (
+        textwrap.dedent(TASKS)
+        .replace("BASES", bases)
+        .replace("MONITORING\n", attributes("monitoring_", monitoring))
+        .replace("STABILITY\n", attributes("stability_", stability or {}))
+    )
     path.write_text(text, encoding="utf-8")
     return root
 

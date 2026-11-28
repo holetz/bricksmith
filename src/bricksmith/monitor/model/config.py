@@ -724,7 +724,7 @@ def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorCo
 
 
 def parse_declarations(value: object, root: Path | str | None = None) -> tuple[ModelMonitorConfig, ...]:
-    """Validate the ``model_monitoring`` metadata of a task: one mapping, or a list with distinct outputs."""
+    """Validate a ``model_monitoring`` declaration (a ``ModelMonitor``'s attributes): one mapping or a list."""
     items = value if isinstance(value, list) else [value]
     configs = tuple(parse_config(item, root) for item in items)
     outputs = [c.output for c in configs]

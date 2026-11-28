@@ -922,7 +922,7 @@ def parse_config(data: object, root: Path | str | None = None) -> StabilityConfi
 
 
 def parse_declarations(value: object, root: Path | str | None = None) -> tuple[StabilityConfig, ...]:
-    """Validate the ``stability`` metadata of a task: one mapping, or a list with distinct ``output`` names."""
+    """Validate a ``stability`` declaration (a ``StabilityMonitor``'s attributes): one mapping or a list."""
     items = value if isinstance(value, list) else [value]
     configs = tuple(parse_config(item, root) for item in items)
     outputs = [c.output for c in configs]

@@ -7,10 +7,18 @@ same validation static discovery applies to the literals it parses.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar
 
 from bricksmith.errors import ValidationError
-from bricksmith.tasks.declaration import FIELDS, TaskDeclaration, VariantValue, make_declaration, snake_case
+from bricksmith.tasks.declaration import (
+    FIELDS,
+    TaskDeclaration,
+    VariantValue,
+    make_declaration,
+    plain_mapping,
+    snake_case,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -18,7 +26,8 @@ if TYPE_CHECKING:
     from bricksmith.runner.context import TaskContext
 
 #: Built-in bases by class name. Discovery resolves ``from bricksmith.tasks import <name>`` here;
-#: a base joins it by being defined as ``class Name(Parent, builtin=True)``.
+#: a base joins it by being defined as ``class Name(Parent, builtin=True)``, a mixin base by
+#: ``class Name(Task, builtin=True, mixin=True)``.
 BUILTIN_BASES: dict[str, type[Task]] = {}
 
 
@@ -36,6 +45,10 @@ class Task:
 
     declaration_fields: ClassVar[tuple[str, ...]] = FIELDS
     declaration: ClassVar[TaskDeclaration]
+    #: A mixin base's attributes (each ``mixin_prefix`` plus a key), set ones go to ``options[mixin_key]``.
+    mixin_fields: ClassVar[tuple[str, ...]] = ()
+    mixin_prefix: ClassVar[str] = ""
+    mixin_key: ClassVar[str] = ""
 
     name: ClassVar[str | None] = None
     outputs: ClassVar[str | Sequence[str] | None] = None
@@ -52,19 +65,23 @@ class Task:
     operations: ClassVar[str | Sequence[str]] = ()
     abstract: ClassVar[bool] = False
 
-    def __init_subclass__(cls, *, builtin: bool = False) -> None:
+    def __init_subclass__(cls, *, builtin: bool = False, mixin: bool = False) -> None:
         """Register a built-in base, or validate a concrete task's merged declaration."""
         super().__init_subclass__()
         if builtin:
             BUILTIN_BASES[cls.__name__] = cls
+            if mixin:
+                MIXINS.add(cls)
             return
         abstract = cls.__dict__.get("abstract", False)
         if not isinstance(abstract, bool):
             msg = f"{cls.__name__}: abstract must be True or False, got {abstract!r}"
             raise ValidationError(msg)
         if not abstract:
-            values = {item: getattr(cls, item) for item in cls.declaration_fields}
-            cls.declaration = builtin_base(cls).declare(snake_case(cls.__name__), values)
+            base, mixins = builtin_base(cls), mixins_of(cls)
+            fields = (*base.declaration_fields, *(item for m in mixins for item in m.mixin_fields))
+            values = {item: getattr(cls, item) for item in fields}
+            cls.declaration = declare(base, mixins, snake_case(cls.__name__), values)
 
     @classmethod
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
@@ -75,17 +92,47 @@ class Task:
         """
         return make_declaration(kind_of(cls), default_name, {k: v for k, v in values.items() if k in FIELDS})
 
+    @classmethod
+    def mixin_options(cls, values: Mapping[str, object]) -> dict[str, object]:
+        """Return the set mixin attributes of ``values`` by key (``stability_period`` -> ``period``)."""
+        return {
+            item.removeprefix(cls.mixin_prefix): values[item]
+            for item in cls.mixin_fields
+            if values.get(item) is not None
+        }
+
     def run(self, ctx: TaskContext) -> object:
         """Do the task's work; every concrete task overrides this."""
         raise NotImplementedError(type(self).__name__)
 
 
 BUILTIN_BASES[Task.__name__] = Task
+#: The built-in mixin bases: they add attributes beside a kind base and never set the kind.
+MIXINS: set[type[Task]] = set()
 
 
 def builtin_base(cls: type[Task]) -> type[Task]:
-    """Return the nearest built-in base of ``cls`` (``cls`` itself when it is one)."""
-    return next(item for item in cls.__mro__ if BUILTIN_BASES.get(item.__name__) is item)
+    """Return the nearest built-in base of ``cls`` that is not a mixin (``cls`` itself when it is one)."""
+    return next(item for item in cls.__mro__ if BUILTIN_BASES.get(item.__name__) is item and item not in MIXINS)
+
+
+def mixins_of(cls: type[Task]) -> tuple[type[Task], ...]:
+    """Return the mixin bases of ``cls`` in method resolution order."""
+    return tuple(item for item in cls.__mro__ if item in MIXINS)
+
+
+def declare(
+    base: type[Task], mixins: Sequence[type[Task]], default_name: str, values: Mapping[str, object]
+) -> TaskDeclaration:
+    """Declare a task of kind base ``base`` with ``mixins``; each mixin adds ``options[mixin_key]``.
+
+    Live class attributes and the literals discovery parses both go through here.
+    """
+    declaration = base.declare(default_name, {k: v for k, v in values.items() if k in base.declaration_fields})
+    if not mixins:
+        return declaration
+    extra = {mixin.mixin_key: mixin.mixin_options(values) for mixin in mixins}
+    return replace(declaration, options={**declaration.options, **plain_mapping(extra, "mixin attributes")})
 
 
 def kind_of(cls: type[Task]) -> str:

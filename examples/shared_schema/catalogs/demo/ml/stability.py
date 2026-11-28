@@ -1,12 +1,12 @@
 """Data stability declared on the task that writes a table (same graph, same runner, no separate monitor task).
 
-``sales_monthly`` is a synthetic monthly table. Its ``stability`` declaration makes the runner profile each
+``sales_monthly`` is a synthetic monthly table. Its ``StabilityMonitor`` attributes make the runner profile each
 month after the write, compare it with the fixed January-March baseline, store the results in the
 ``stability_*`` tables of this schema and fail the task (blocking ``sales_report``) when a result is red.
 Run with the parameter ``stability_drift=yes`` to shift the last month and see the gate fail.
 """
 
-from bricksmith.tasks import task
+from bricksmith.tasks import StabilityMonitor, Task
 
 MONTHS = ("2026-01", "2026-02", "2026-03", "2026-04", "2026-05", "2026-06")
 CHANNELS = ("web", "web", "shop", "app")
@@ -24,30 +24,29 @@ def sales_rows(drift):
     return rows
 
 
-@task(
-    kind="table",
-    metadata={
-        "write": "overwrite",
-        "stability": {
-            "period": "month",
-            "exclude": ["sale_id"],
-            "segments": ["channel"],
-            "baseline": {"kind": "fixed", "start": "2026-01", "end": "2026-03"},
-            "limits": {"volume_change": {"green": 0.1, "red": 0.3, "direction": "both"}},
-            "persistence": {"yellow": 2, "red": 1},
-            "gate": {"fail_on": ["red"]},
-        },
-    },
-)
-def sales_monthly(ctx):
+class SalesMonthly(StabilityMonitor, Task):
     """Synthetic monthly sales: amount (with exact zeros), channel and a promotion flag."""
-    drift = ctx.execution.parameters.get("stability_drift") == "yes"
-    ddl = "sale_id INT, month STRING, channel STRING, amount DOUBLE, promoted BOOLEAN"
-    ctx.write("sales_monthly", ctx.io.spark.createDataFrame(sales_rows(drift), ddl))
+
+    operations = ("overwrite",)
+    stability_period = "month"
+    stability_exclude = ("sale_id",)
+    stability_segments = ("channel",)
+    stability_baseline = {"kind": "fixed", "start": "2026-01", "end": "2026-03"}
+    stability_limits = {"volume_change": {"green": 0.1, "red": 0.3, "direction": "both"}}
+    stability_persistence = {"yellow": 2, "red": 1}
+    stability_gate = {"fail_on": ["red"]}
+
+    def run(self, ctx):
+        drift = ctx.execution.parameters.get("stability_drift") == "yes"
+        ddl = "sale_id INT, month STRING, channel STRING, amount DOUBLE, promoted BOOLEAN"
+        ctx.write("sales_monthly", ctx.io.spark.createDataFrame(sales_rows(drift), ddl))
 
 
-@task(kind="table", metadata={"write": "overwrite"})
-def sales_report(ctx):
+class SalesReport(Task):
     """A downstream table: it never runs on data whose stability gate failed."""
-    sales = ctx.read("sales_monthly")
-    ctx.write("sales_report", sales.groupBy("month").count())
+
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        sales = ctx.read("sales_monthly")
+        ctx.write("sales_report", sales.groupBy("month").count())

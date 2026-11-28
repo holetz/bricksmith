@@ -24,6 +24,7 @@ from bricksmith.plan.model import RUN
 from bricksmith.runner.context import TaskContext
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
+from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -121,21 +122,23 @@ class _Worker:
                 self.sleep(wait_for)
                 wait_for *= self.retry.backoff
             else:
-                return self._observe(entry, ctx, attempts, started, _engines(choices))
+                return self._observe(cls, entry, ctx, attempts, started, engines=_engines(choices))
 
-    def _observe(
+    def _observe(  # noqa: PLR0913 - the task class and what its run produced
         self,
+        cls: type[Task],
         entry: PlanEntry,
         ctx: TaskContext,
         attempts: int,
         started: float,
+        *,
         engines: tuple[dict[str, object], ...] = (),
     ) -> TaskResult:
-        """Run the declared stability and model monitoring checks after a successful task; a gate may fail it."""
+        """Run the checks of a ``StabilityMonitor`` or ``ModelMonitor`` task after it succeeded; a gate may fail it."""
         stability: tuple[dict[str, object], ...] = ()
         models: tuple[dict[str, object], ...] = ()
         reason, failure = "", None
-        if any("stability" in t.options for t in entry.targets):
+        if issubclass(cls, StabilityMonitor):
             from bricksmith.monitor.stability.hook import incidents_of, run_stability  # noqa: PLC0415 - declaring
 
             seen = tuple(u for d in entry.depends_on for u in self.incidents.get(d, ()))
@@ -145,7 +148,7 @@ class _Worker:
             )  # read by the dependents, which start after this returns
             stability = tuple(o.to_dict() for o in found)
             reason = "stability check failed" if failure else ""
-        if any("model_monitoring" in t.options for t in entry.targets):
+        if issubclass(cls, ModelMonitor):
             from bricksmith.monitor.model.hook import run_model_monitoring  # noqa: PLC0415 - only for declaring tasks
 
             measured, model_failure = run_model_monitoring(ctx, self.run_id, self.root)

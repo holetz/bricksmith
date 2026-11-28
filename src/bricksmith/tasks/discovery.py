@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import ValidationError
-from bricksmith.tasks.base import BUILTIN_BASES, Task
+from bricksmith.tasks.base import BUILTIN_BASES, MIXINS, Task, declare
 from bricksmith.tasks.declaration import DATA, EXTERNAL, READ_METHODS, TEMPORAL, TaskDeclaration, snake_case
 from bricksmith.tasks.diagnostics import ERROR, INFO, WARNING, Diagnostic
 
@@ -90,9 +90,10 @@ class _Found:
 
 @dataclass
 class _Chain:
-    """A class resolved along its bases: the nearest built-in base and what the chain assigns."""
+    """A class resolved along its bases: the nearest built-in base, its mixins and what the chain assigns."""
 
     base: type[Task] | None = None
+    mixins: list[type[Task]] = field(default_factory=list)
     assigned: dict[str, tuple[_Module, ast.expr]] = field(default_factory=dict)
     methods: dict[str, tuple[_Module, _Function]] = field(default_factory=dict)
     unfollowed: list[tuple[_Module, ast.expr]] = field(default_factory=list)
@@ -254,6 +255,10 @@ class _Scanner:
         result = _Chain()
         for expression in reversed(node.bases):
             builtin = self._bricksmith_base(module, expression)
+            if builtin in MIXINS:
+                result.mixins.insert(0, builtin)
+                result.base = result.base or Task
+                continue
             if builtin is not None:
                 result.base = builtin
                 continue
@@ -262,7 +267,9 @@ class _Scanner:
                 result.unfollowed.append((module, expression))
                 continue
             parent = self.chain(found[0], found[0].classes[found[1]], resolving | {key})
-            result.base = parent.base or result.base
+            if parent.base is not None and (result.base is None or parent.base is not Task):
+                result.base = parent.base
+            result.mixins[:0] = [m for m in parent.mixins if m not in result.mixins]
             result.assigned.update(parent.assigned)
             result.methods.update(parent.methods)
             result.unfollowed.extend(parent.unfollowed)
@@ -349,9 +356,10 @@ class _Scanner:
         self, module: _Module, node: ast.ClassDef, chain: _Chain, base: type[Task]
     ) -> TaskDeclaration | None:
         subject = f"{module.relative}:{node.name}"
-        values: dict[str, object] = {item: getattr(base, item) for item in base.declaration_fields}
+        fields = (*base.declaration_fields, *(item for mixin in chain.mixins for item in mixin.mixin_fields))
+        values: dict[str, object] = {item: getattr(base, item, None) for item in fields}
         usable = True
-        for item in base.declaration_fields:
+        for item in fields:
             if item not in chain.assigned:
                 continue
             owner, expression = chain.assigned[item]
@@ -364,7 +372,7 @@ class _Scanner:
         if not usable:
             return None
         try:
-            return base.declare(snake_case(node.name), values)
+            return declare(base, chain.mixins, snake_case(node.name), values)
         except ValidationError as error:
             self.report("invalid_declaration", ERROR, subject, error.message, (module.relative, node.lineno))
             return None

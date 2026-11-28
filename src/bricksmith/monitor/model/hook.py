@@ -51,7 +51,7 @@ class Declaration:
 
 
 def resolve(value: object, outputs: Mapping[str, str], root: Path | None = None) -> tuple[Declaration, ...]:
-    """Bind the ``model_monitoring`` metadata of a task to its outputs (``name -> physical``)."""
+    """Bind the ``model_monitoring`` options of a ``ModelMonitor`` task to its outputs (``name -> physical``)."""
     found: list[Declaration] = []
     for config in parse_declarations(value, root):
         if config.output:
@@ -77,13 +77,13 @@ def resolve(value: object, outputs: Mapping[str, str], root: Path | None = None)
 
 
 def model_monitoring_targets(
-    metadata: Mapping[str, object], outputs: Mapping[str, str], target_type: type[Target], root: Path | None = None
+    options: Mapping[str, object], outputs: Mapping[str, str], target_type: type[Target], root: Path | None = None
 ) -> tuple[Target, ...]:
-    """Return the declared ``merge`` targets of the model monitoring tables (none without the metadata key)."""
-    if KEY not in metadata:
+    """Return the declared ``merge`` targets of the model monitoring tables (none without the options key)."""
+    if KEY not in options:
         return ()
     seen: dict[str, Target] = {}
-    for declaration in resolve(metadata[KEY], outputs, root):
+    for declaration in resolve(options[KEY], outputs, root):
         for kind, physical in declaration.tables.items():
             if physical in outputs.values():
                 msg = f"model_monitoring: {physical!r} is also a task output; choose another prefix or scope"

@@ -175,7 +175,8 @@ def snake_case(name: str) -> str:
     return _WORD_BOUNDARY.sub("_", name).lower()
 
 
-def _mapping(value: object, what: str) -> Mapping[str, object]:
+def plain_mapping(value: object, what: str) -> Mapping[str, object]:
+    """Return ``value`` as plain JSON data with sorted keys; anything else is refused."""
     checked = _json_value(value, what)
     if not isinstance(checked, dict):
         msg = f"{what} must be a mapping, got {value!r}"
@@ -212,9 +213,9 @@ def make_declaration(
         enabled=_flag(values.get("enabled", True), "enabled"),
         static=_flag(values.get("static", False), "static"),
         after=_strings(values.get("after", ()), "after"),
-        ops=_mapping(values.get("ops") or {}, "ops"),
+        ops=plain_mapping(values.get("ops") or {}, "ops"),
         external_sinks=_strings(values.get("external_sinks", ()), "external_sinks"),
         protected=_flag(values.get("protected", False), "protected"),
         operations=_strings(values.get("operations", ()), "operations"),
-        options=_mapping(options or {}, "options"),
+        options=plain_mapping(options or {}, "options"),
     )

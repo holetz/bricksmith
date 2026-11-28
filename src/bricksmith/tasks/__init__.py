@@ -9,6 +9,7 @@ from bricksmith.tasks.declaration import (
     variant_key,
 )
 from bricksmith.tasks.models import Evaluate, ModelDataset, Predict, Train
+from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 from bricksmith.tasks.tables import (
     AppendTable,
     FeatureTable,
@@ -55,6 +56,7 @@ __all__ = [
     "MergeTable",
     "MetricView",
     "ModelDataset",
+    "ModelMonitor",
     "Notebook",
     "OverwriteTable",
     "Pipeline",
@@ -69,6 +71,7 @@ __all__ = [
     "SparkSubmit",
     "Sql",
     "SqlFunction",
+    "StabilityMonitor",
     "StaticTable",
     "Table",
     "Task",
