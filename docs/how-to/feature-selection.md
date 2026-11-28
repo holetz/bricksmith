@@ -121,7 +121,17 @@ class ChurnSelectionLedger(MergeTable):
     schema = {
         "selection": "STRING",
         "run_id": "STRING",
-        # ... every column of write_options("ledger")["schema"], in its order
+        "config_fingerprint": "STRING",
+        "variable": "STRING",
+        "step": "STRING",
+        "step_order": "INT",
+        "metric": "STRING",
+        "value": "DOUBLE",
+        "threshold": "DOUBLE",
+        "rule": "STRING",
+        "decision": "STRING",
+        "reason": "STRING",
+        "computed_at": "STRING",
     }
 
     def build(self, ctx):

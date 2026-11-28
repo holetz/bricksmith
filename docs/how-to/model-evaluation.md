@@ -111,7 +111,16 @@ class ChurnEvaluationResults(MergeTable):
     schema = {
         "evaluation": "STRING",
         "run_id": "STRING",
-        # ... every column of write_options("results")["schema"], in its order
+        "config_fingerprint": "STRING",
+        "sample": "STRING",
+        "closing": "STRING",
+        "metric": "STRING",
+        "subject": "STRING",
+        "value": "DOUBLE",
+        "count": "BIGINT",
+        "status": "STRING",
+        "reason": "STRING",
+        "computed_at": "STRING",
     }
 
     def build(self, ctx):
