@@ -42,7 +42,7 @@ class TableDoc:
 
 @dataclass(frozen=True)
 class ModelDoc:
-    """A model named by explicit ``metadata.model_task.model`` and its tasks as (id, role, alias)."""
+    """A model named by a ``Train``, ``Evaluate`` or ``Predict`` task's ``model`` and its tasks as (id, role, alias)."""
 
     name: str
     tasks: tuple[tuple[str, str, str], ...]

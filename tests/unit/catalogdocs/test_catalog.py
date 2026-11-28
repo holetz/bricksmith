@@ -24,39 +24,43 @@ if TYPE_CHECKING:
 FILES = {
     "catalogs/main/sales/orders.py": """
         import pyspark  # heavy: must never be imported
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
         raise RuntimeError("task modules must not be executed")
 
-        @task(kind="table", outputs="orders")
-        def orders(ctx):
-            return None
+        class Orders(Task):
+            def run(self, ctx):
+                return None
     """,
     "catalogs/main/sales/features.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="features")
-        def features(ctx):
-            return ctx.read("orders")
+        class Features(Task):
+            def run(self, ctx):
+                return ctx.read("orders")
     """,
     "catalogs/main/sales/churn.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Predict, Train
 
-        @task(
-            kind="train",
-            outputs="churn_runs",
-            metadata={"model_task": {"model": "churn_v1", "role": "train", "secret": "do-not-dump"}},
-        )
-        def train(ctx):
-            return ctx.read("features")
+        class ChurnTrain(Train):
+            name = "train"
+            outputs = "churn_runs"
+            model = "churn_v1"
+            spec = "models/churn_v1.toml"
+            secret = "do-not-dump"
 
-        @task(
-            kind="predict",
-            outputs="churn_scores",
-            metadata={"model_task": {"model": "churn_v1", "role": "predict", "alias": "champion"}},
-        )
-        def predict(ctx):
-            return ctx.read("features")
+            def run(self, ctx):
+                return ctx.read("features")
+
+        class ChurnPredict(Predict):
+            name = "predict"
+            outputs = "churn_scores"
+            model = "churn_v1"
+            spec = "models/churn_v1.toml"
+            alias = "champion"
+
+            def run(self, ctx):
+                return ctx.read("features")
     """,
 }
 

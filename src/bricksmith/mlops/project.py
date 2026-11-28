@@ -22,7 +22,7 @@ REQUIRED_UPSTREAM = {
 
 @dataclass(frozen=True)
 class DatasetTask:
-    """A task declaring ``model_dataset`` metadata. The model id comes from the declaration only."""
+    """A ``ModelDataset`` task. The model id comes from its ``model`` attribute only."""
 
     task_id: str
     model: str

@@ -58,7 +58,7 @@ def test_table_rows_are_flat_typed_and_keyed(kind: str) -> None:
     typed, ddl = spark.calls[0]
     assert ddl.startswith("`evaluation` STRING, `run_id` STRING")
     assert all(len(r) == len(SCHEMAS[kind]) for r in typed)
-    assert write_options(kind) == {"write": "merge", "keys": list(KEYS[kind]), "on_empty": "allow_empty"}
+    assert write_options(kind) == {"keys": list(KEYS[kind]), "on_empty": "allow_empty", "schema": SCHEMAS[kind]}
 
 
 def test_grade_rows_are_cast_for_spark() -> None:
