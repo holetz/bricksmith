@@ -7,10 +7,10 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from bricksmith.graph.model import Edge, Output, TaskGraph, TaskNode
+from bricksmith.graph.model import AFTER, Edge, Output, TaskGraph, TaskNode
 from bricksmith.tasks.declaration import DATA, EXTERNAL, PLACEHOLDER, VariantValue, variant_key
 from bricksmith.tasks.diagnostics import ERROR, EXEMPT, WARNING, Diagnostic
-from bricksmith.tasks.discovery import Discovery, ReadSite, TaskDefinition, discover
+from bricksmith.tasks.discovery import DECLARED, Discovery, ReadSite, TaskDefinition, discover
 from bricksmith.tasks.project import Exemption, Project, load_project
 
 if TYPE_CHECKING:
@@ -125,6 +125,18 @@ class _Builder:
             node = self.nodes[task_id]
             for site in self.reads[task_id]:
                 self._connect(node, site)
+            for item in node.after:
+                self._order(node, item)
+
+    def _order(self, node: TaskNode, item: str) -> None:
+        """Resolve one ``after`` entry (a task id, or a task name in the node's schema; ``:outcome`` aside)."""
+        name = item.partition(":")[0]
+        target = name if name in self.nodes else f"{node.scope}.{name}"
+        if target not in self.nodes:
+            message = f"after names {name!r}, which is neither a task id nor a task of {node.scope}"
+            self.report("unknown_after", f"{node.id} -> {item}", message, node)
+            target = None
+        self.edges.add(Edge(node.id, item, AFTER, DECLARED, None, target, node.path, node.line))
 
     def _connect(self, node: TaskNode, site: ReadSite) -> None:
         subject = f"{node.id} -> {site.reference}"
@@ -156,18 +168,26 @@ class _Builder:
                 Edge(node.id, site.reference, site.kind, site.provenance, target, producer, site.path, site.line)
             )
 
-    def cycles(self) -> None:
+    def _cyclic(self, kinds: tuple[str, ...]) -> list[list[str]]:
         graph: dict[str, set[str]] = {task_id: set() for task_id in self.nodes}
         for edge in self.edges:
-            if edge.kind == DATA and edge.producer is not None:
+            if edge.kind in kinds and edge.producer is not None:
                 graph[edge.consumer].add(edge.producer)
-        for members in _components(graph):
-            if len(members) > 1 or members[0] in graph[members[0]]:
-                message = (
-                    f"ordinary reads form a cycle among: {', '.join(members)}; "
-                    "an earlier window or version must be read as state"
-                )
-                self.report("cycle", members[0], message, self.nodes[members[0]])
+        return [members for members in _components(graph) if len(members) > 1 or members[0] in graph[members[0]]]
+
+    def cycles(self) -> None:
+        reported: set[str] = set()
+        for members in self._cyclic((DATA,)):
+            message = (
+                f"ordinary reads form a cycle among: {', '.join(members)}; "
+                "an earlier window or version must be read as state"
+            )
+            self.report("cycle", members[0], message, self.nodes[members[0]])
+            reported.update(members)
+        for members in self._cyclic((DATA, AFTER)):
+            if not set(members) <= reported:
+                message = f"after entries and reads form a cycle among: {', '.join(members)}; remove an after entry"
+                self.report("after_cycle", members[0], message, self.nodes[members[0]])
 
 
 def _components(graph: Mapping[str, set[str]]) -> list[list[str]]:  # noqa: C901 - one self-contained algorithm

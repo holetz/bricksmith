@@ -215,6 +215,21 @@ def test_invalid_ordering_and_references_fail_before_deployment(tmp_path: Path, 
     assert code in codes(project(tmp_path, flow, '[jobs.a]\nselect = ["main.sales.*"]\n'))
 
 
+def test_a_for_each_inner_task_cannot_declare_after(tmp_path: Path) -> None:
+    flow = """
+class Each(ForEach):
+    iterate = "One"
+    inputs = "[]"
+
+class One(Notebook):
+    path = "p"
+    after = "load"
+"""
+    errors = build_resources(project(tmp_path, flow, '[jobs.a]\nselect = ["main.sales.*"]\n')).errors
+    assert [(item.code, item.subject) for item in errors] == [("invalid_step", "a:main.sales.each")]
+    assert "main.sales.one runs inside the loop, so it cannot declare after (load)" in errors[0].message
+
+
 def test_a_local_run_skips_workflow_tasks(tmp_path: Path) -> None:
     plan = build_plan(load_graph(project(tmp_path, EVERY_KIND, ALL)))
     entries = {e.task_id: e for e in plan.entries}

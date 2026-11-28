@@ -16,6 +16,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 GRAPH_VERSION = 1
+#: The edge kind of an ``after`` entry: it orders the consumer after ``producer`` and carries no data.
+AFTER = "after"
 
 
 @dataclass(frozen=True)
@@ -122,9 +124,11 @@ class Output:
 class Edge:
     """One read of ``consumer``.
 
-    ``kind`` is ``data``, ``external`` or ``temporal``; ``provenance`` is ``declared`` or
+    ``kind`` is ``data``, ``external``, ``temporal`` or ``after``; ``provenance`` is ``declared`` or
     ``inferred``. ``target`` is the resolved logical name (or the external resource) and
-    ``producer`` the task that owns it; both are ``None`` when the reference did not resolve.
+    ``producer`` the task that owns it; both are ``None`` when the reference did not resolve. An
+    ``after`` edge orders only: its ``reference`` is the ``after`` entry, ``target`` is ``None`` and
+    ``producer`` the task it follows.
     """
 
     consumer: str
@@ -201,12 +205,16 @@ class TaskGraph:
         found = {e.producer for e in self.edges if e.consumer == task_id and e.kind == kind and e.producer}
         return tuple(sorted(found))
 
+    def predecessors(self, task_id: str) -> tuple[str, ...]:
+        """Return the tasks ``task_id`` runs after: the producers it reads and its ``after`` tasks, sorted."""
+        return tuple(sorted({*self.dependencies(task_id), *self.dependencies(task_id, kind=AFTER)}))
+
     def order(self) -> tuple[str, ...]:
-        """Return task identities in a deterministic topological order over ``data`` edges.
+        """Return task identities in a deterministic topological order over ``data`` and ``after`` edges.
 
         Temporal edges read an earlier window or version, so they never constrain the order.
         """
-        waiting = {node.id: set(self.dependencies(node.id)) for node in self.tasks}
+        waiting = {node.id: set(self.predecessors(node.id)) for node in self.tasks}
         ready = [task_id for task_id, needs in waiting.items() if not needs]
         heapq.heapify(ready)
         ordered: list[str] = []

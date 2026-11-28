@@ -183,6 +183,12 @@ class _JobBuilder:
             if len(found) != 1 or found[0].kind not in JOB_FIELDS or found[0].kind == KIND_FOR_EACH:
                 message = f"iterate names {name!r}, which is not one workflow task class (not a ForEach) of {node.path}"
                 self.findings.error("invalid_step", subject, message)
+            elif found[0].after:
+                message = (
+                    f"the iterated task {found[0].id} runs inside the loop, so it cannot declare after "
+                    f"({', '.join(found[0].after)}); declare after on the ForEach task"
+                )
+                self.findings.error("invalid_step", subject, message)
             else:
                 inner[node.id] = found[0]
         return inner

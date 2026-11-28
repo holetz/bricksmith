@@ -22,7 +22,6 @@ from bricksmith.plan.model import (
     Selection,
     Target,
 )
-from bricksmith.tasks.declaration import DATA
 from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
@@ -149,7 +148,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         path=node.path,
         cls=node.cls,
         variant=dict(node.variant),
-        depends_on=graph.dependencies(node.id, kind=DATA),
+        depends_on=graph.predecessors(node.id),
         reads=tuple(sorted(reads, key=lambda r: (r.kind, r.reference, r.physical))),
         targets=(
             *(Target(name, physical[name], operations, node.protected, options) for name in node.outputs),
@@ -177,7 +176,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     period_exact: bool = False,
     today: date | None = None,
 ) -> Plan:
-    """Select ``roots`` (all tasks when empty), close them over data edges and decide each task's action.
+    """Select ``roots`` (all tasks when empty), close them over data and ``after`` edges and decide each action.
 
     A period task (a ``SliceTable`` with ``period``) gets the period of ``period`` (normalised, its
     ``lag`` not applied), or without it the period ``lag`` periods before ``today``'s (default: the
@@ -215,7 +214,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         for pattern in roots
         if not any(_matches(i, [pattern]) for i in ids)
     ]
-    up: dict[str, set[str]] = {i: set(graph.dependencies(i)) for i in ids}
+    up: dict[str, set[str]] = {i: set(graph.predecessors(i)) for i in ids}
     down: dict[str, set[str]] = {i: set() for i in ids}
     for consumer, producers in up.items():
         for producer in producers:
