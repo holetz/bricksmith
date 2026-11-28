@@ -22,7 +22,7 @@ from bricksmith.dab.model import (
     TableTrigger,
     VolumeResource,
 )
-from bricksmith.dab.spec import BundleSettings, JobSpec, ScopeOptions, StepSpec, VolumeSpec, load_settings
+from bricksmith.dab.spec import BundleSettings, JobSpec, ScopeOptions, VolumeSpec, load_settings
 
 __all__ = [
     "Assembly",
@@ -39,7 +39,6 @@ __all__ = [
     "Schedule",
     "SchemaResource",
     "ScopeOptions",
-    "StepSpec",
     "TableTrigger",
     "VolumeResource",
     "VolumeSpec",

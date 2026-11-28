@@ -1,4 +1,4 @@
-"""Job assembly and validation: graph tasks plus extra steps become ordered, checked job tasks."""
+"""Job assembly and validation: graph tasks, workflow tasks included, become ordered, checked job tasks."""
 
 from __future__ import annotations
 
@@ -6,15 +6,13 @@ import fnmatch
 import hashlib
 import heapq
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.dab.model import (
-    JOB_TASK_KINDS,
     KIND_BRICKSMITH,
     KIND_CONDITION,
-    KIND_NOTEBOOK,
+    KIND_FOR_EACH,
     KIND_RUN_JOB,
-    KIND_SCRIPT,
     Dependency,
     Environment,
     JobResource,
@@ -24,9 +22,10 @@ from bricksmith.dab.model import (
     Schedule,
     TableTrigger,
 )
-from bricksmith.dab.spec import COMPUTE_SERVERLESS, JobSpec, StepSpec, checked_parameters
+from bricksmith.dab.spec import COMPUTE_SERVERLESS, JobSpec, checked_parameters
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.diagnostics import ERROR, WARNING, Diagnostic
+from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -39,11 +38,9 @@ ENTRY_POINT = "bricksmith-run"
 PACKAGE = "bricksmith"
 PROJECT_ROOT_REF = "${workspace.file_path}"
 TARGET_REF = "${bundle.target}"
-CONDITION_OPS = ("EQUAL_TO", "GREATER_THAN", "GREATER_THAN_OR_EQUAL", "LESS_THAN", "LESS_THAN_OR_EQUAL", "NOT_EQUAL")
 TRIGGER_CONDITIONS = ("ANY_UPDATED", "ALL_UPDATED")
-STEP_KINDS = (KIND_SCRIPT, KIND_NOTEBOOK, KIND_CONDITION, KIND_RUN_JOB)
+OUTCOMES = ("true", "false")
 _TASK_KEY = re.compile(r"[A-Za-z0-9_-]{1,100}")
-_STEP_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_-]{0,99}")
 _TABLE = re.compile(r"[^.\s]+\.[^.\s]+\.[^.\s]+")
 _QUARTZ_FIELDS = (6, 7)
 _TASK_KEY_LIMIT = 100
@@ -144,32 +141,6 @@ def _check_options(spec: JobSpec, settings: BundleSettings, findings: Findings) 
         findings.error("invalid_parameter", key, error.message)
 
 
-def _check_step(spec: JobSpec, step: StepSpec, jobs: Mapping[str, JobSpec], findings: Findings) -> None:
-    subject = f"{spec.key}.{step.key}"
-    if step.kind not in STEP_KINDS:
-        known = ", ".join(JOB_TASK_KINDS)
-        findings.error(
-            "unsupported_task_kind", subject, f"task kind {step.kind!r} is not supported; use one of {known}"
-        )
-        return
-    if not _STEP_KEY.fullmatch(step.key):
-        findings.error("invalid_step", subject, f"step key {step.key!r} must match {_STEP_KEY.pattern}")
-    if step.kind in {KIND_SCRIPT, KIND_NOTEBOOK} and not step.path:
-        findings.error("invalid_step", subject, f"{step.kind} step needs a path")
-    if step.kind == KIND_CONDITION:
-        if step.op not in CONDITION_OPS:
-            findings.error(
-                "invalid_step", subject, f"condition op {step.op!r} must be one of {', '.join(CONDITION_OPS)}"
-            )
-        if not step.left or not step.right:
-            findings.error("invalid_step", subject, "condition step needs left and right")
-    if step.kind == KIND_RUN_JOB:
-        if step.job not in jobs:
-            findings.error("invalid_step", subject, f"run_job step references unknown job {step.job!r}")
-        elif step.job == spec.key:
-            findings.error("job_cycle", subject, "a job cannot run itself")
-
-
 class _JobBuilder:
     """Assembles and checks one job."""
 
@@ -188,16 +159,34 @@ class _JobBuilder:
         self.specs = specs
         self.settings = settings
         self.findings = findings
-        self.members = selection.members[spec.key]
+        self.inner = self.iterated(selection.members[spec.key])
+        nested = {node.id for node in self.inner.values()}
+        self.members = [node for node in selection.members[spec.key] if node.id not in nested]
         self.ids = {node.id for node in self.members}
         self.keys: dict[str, str] = {}
         self.deps: dict[str, list[Dependency]] = {}
         self.extra: dict[str, JobTask] = {}
 
+    def iterated(self, members: list[TaskNode]) -> dict[str, TaskNode]:
+        """Return, per selected for-each task, the workflow task its ``iterate`` class names."""
+        inner: dict[str, TaskNode] = {}
+        for node in members:
+            if node.kind != KIND_FOR_EACH:
+                continue
+            name = node.metadata.get("iterate")
+            found = [n for n in self.graph.tasks if n.path == node.path and n.cls == name]
+            subject = f"{self.spec.key}:{node.id}"
+            if len(found) != 1 or found[0].kind not in JOB_FIELDS or found[0].kind == KIND_FOR_EACH:
+                message = f"iterate names {name!r}, which is not one workflow task class (not a ForEach) of {node.path}"
+                self.findings.error("invalid_step", subject, message)
+            else:
+                inner[node.id] = found[0]
+        return inner
+
     # -- keys ---------------------------------------------------------------------------------
     def assign_keys(self) -> None:
         taken: dict[str, str] = {}
-        for node in self.members:
+        for node in (*self.members, *self.inner.values()):
             key = task_key(node.id)
             if not _TASK_KEY.fullmatch(key):
                 self.findings.error("invalid_step", node.id, f"cannot derive a job task key from {node.id!r}")
@@ -205,19 +194,20 @@ class _JobBuilder:
                 self.findings.error("key_collision", node.id, f"tasks {taken[key]} and {node.id} map to key {key!r}")
             taken[key] = node.id
             self.keys[node.id] = key
-        for step in self.spec.steps:
-            if step.key in taken:
-                self.findings.error("key_collision", f"{self.spec.key}.{step.key}", f"step key {step.key!r} is taken")
-            taken[step.key] = step.key
 
-    def reference(self, item: str, subject: str) -> Dependency | None:
+    def reference(self, node: TaskNode, item: str) -> Dependency | None:
+        """Resolve one ``after`` entry: a task id, or a task name in the node's own schema."""
+        subject = f"{self.spec.key}:{node.id}"
         name, _, outcome = item.partition(":")
-        if name in self.keys:
-            return Dependency(self.keys[name], outcome)
-        if any(step.key == name for step in self.spec.steps):
-            return Dependency(name, outcome)
-        self.findings.error("unknown_reference", subject, f"{item!r} is neither a task of this job nor a step")
-        return None
+        target = name if name in self.ids else f"{node.scope}.{name}"
+        if target not in self.ids:
+            self.findings.error("unknown_reference", subject, f"after names {name!r}, which is not a task of this job")
+            return None
+        if outcome and (outcome not in OUTCOMES or self.graph.task(target).kind != KIND_CONDITION):
+            message = f"after {item!r}: only a Condition task has the outcomes {' and '.join(OUTCOMES)}"
+            self.findings.error("invalid_step", subject, message)
+            return None
+        return Dependency(self.keys[target], outcome)
 
     def add_dep(self, key: str, dependency: Dependency | None) -> None:
         if dependency and dependency not in self.deps.setdefault(key, []):
@@ -284,7 +274,9 @@ class _JobBuilder:
             self.findings.error(
                 "target_mismatch", subject, f"job {job} is not deployed to every target of {self.spec.key}"
             )
-        existing = next((s.key for s in self.spec.steps if s.kind == KIND_RUN_JOB and s.job == job), "")
+        existing = next(
+            (self.keys[n.id] for n in self.members if n.kind == KIND_RUN_JOB and n.metadata.get("job") == job), ""
+        )
         step_key = existing or f"run_{job}"
         if not existing and step_key not in self.extra:
             self.extra[step_key] = JobTask(step_key, KIND_RUN_JOB, job=job)
@@ -307,31 +299,17 @@ class _JobBuilder:
                 message = f"contract names unknown task {producer_id!r} ({contract})"
                 self.findings.error("contract_invalid", self.spec.key, message)
 
-    def step_edges(self) -> dict[str, list[Dependency]]:
-        step_deps: dict[str, list[Dependency]] = {}
-        for step in self.spec.steps:
-            subject = f"{self.spec.key}.{step.key}"
-            for item in step.after:
-                dependency = self.reference(item, subject)
-                if dependency:
-                    step_deps.setdefault(step.key, []).append(dependency)
-            for target_id in step.before:
-                if target_id in self.keys:
-                    self.add_dep(target_id, Dependency(step.key))
-                else:
-                    message = f"before names {target_id!r}, which is not in this job"
-                    self.findings.error("unknown_reference", subject, message)
-        return step_deps
-
     def tasks(self) -> tuple[JobTask, ...]:
         for node in self.members:
             for producer_id in self.graph.dependencies(node.id):
                 self.link(node, producer_id)
+            for item in node.after:
+                self.add_dep(node.id, self.reference(node, item))
         self.check_contracts()
-        step_deps = self.step_edges()
-        built = {self.keys[node.id]: self.bricksmith_task(node) for node in self.members}
-        for step in self.spec.steps:
-            built[step.key] = self.step_task(step, step_deps.get(step.key, []))
+        built = {
+            self.keys[node.id]: self.workflow_task(node) if node.kind in JOB_FIELDS else self.bricksmith_task(node)
+            for node in self.members
+        }
         built.update(self.extra)
         return self.order(built)
 
@@ -349,19 +327,27 @@ class _JobBuilder:
             max_retries=self.spec.max_retries,
         )
 
-    def step_task(self, step: StepSpec, dependencies: list[Dependency]) -> JobTask:
+    def workflow_task(self, node: TaskNode) -> JobTask:
+        """Return the job task of a workflow task: the payload its base translated, plus its ordering."""
+        options = node.metadata
+        job = str(options.get("job", ""))
+        if node.kind == KIND_RUN_JOB:
+            subject = f"{self.spec.key}:{node.id}"
+            if job not in self.specs:
+                self.findings.error("invalid_step", subject, f"run_job task references unknown job {job!r}")
+            elif job == self.spec.key:
+                self.findings.error("job_cycle", subject, "a job cannot run itself")
+        inner = self.inner.get(node.id)
         return JobTask(
-            key=step.key,
-            kind=step.kind,
-            depends_on=tuple(dependencies),
-            path=step.path,
-            parameters=step.parameters,
-            op=step.op if step.kind == KIND_CONDITION else "",
-            left=step.left,
-            right=step.right,
-            job=step.job,
-            timeout_seconds=step.timeout_seconds,
-            max_retries=step.max_retries,
+            key=self.keys[node.id],
+            kind=node.kind,
+            task_id=node.id,
+            depends_on=tuple(self.deps.get(node.id, ())),
+            payload=dict(cast("dict[str, Any]", options.get("task", {}))),
+            job=job,
+            inner=self.workflow_task(inner) if inner else None,
+            timeout_seconds=cast("int", options.get("timeout_seconds", 0)),
+            max_retries=cast("int", options.get("max_retries", 0)),
         )
 
     def order(self, built: dict[str, JobTask]) -> tuple[JobTask, ...]:
@@ -454,13 +440,11 @@ def assemble_jobs(
     jobs: list[JobResource] = []
     for spec in specs:
         _check_options(spec, settings, findings)
-        for step in spec.steps:
-            _check_step(spec, step, by_key, findings)
         builder = _JobBuilder(spec, graph, selection, by_key, settings, findings)
         builder.assign_keys()
         tasks = builder.tasks()
         if not tasks:
-            findings.error("empty_job", spec.key, "the job selects no task and declares no step")
+            findings.error("empty_job", spec.key, "the job selects no task")
         if any(t.kind == KIND_BRICKSMITH for t in tasks) and not settings.wheel:
             findings.error(
                 "missing_wheel", spec.key, "bricksmith tasks need [bundle] wheel (the wheel is the dependency)"

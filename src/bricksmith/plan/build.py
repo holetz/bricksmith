@@ -21,6 +21,7 @@ from bricksmith.plan.model import (
     Target,
 )
 from bricksmith.tasks.declaration import DATA
+from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -179,7 +180,8 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
 
     Tasks are identified by id or ``fnmatch`` pattern; a pattern without ``[...]`` also matches every
     variant. ``include``/``exclude`` filter the closure (roots too). Disabled tasks, static tasks that
-    are not roots (unless ``include_static``) and ``done`` tasks are listed as ``skip`` with a reason.
+    are not roots (unless ``include_static``), ``done`` tasks and workflow tasks (which run only in a
+    deployed job) are listed as ``skip`` with a reason.
     An incomplete closure is an error issue unless ``partial`` downgrades it to a warning. The plan is
     always returned, never raised for project findings; ``plan.errors`` tells whether it can be applied.
     """
@@ -242,6 +244,8 @@ def _action(node: TaskNode, *, is_root: bool, selection: Selection) -> tuple[str
         return SKIP, "done in a previous run"
     if node.static and not is_root and not selection.include_static:
         return SKIP, "static output; not recomputed"
+    if node.kind in JOB_FIELDS:
+        return SKIP, f"{node.kind} workflow task; runs only in a deployed job"
     return RUN, "selected"
 
 
