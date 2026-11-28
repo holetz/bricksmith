@@ -34,6 +34,11 @@ TABLE_FIELDS = (
     "maintenance",
     "partition_by",
     "cluster_by",
+    "owner",
+    "tags",
+    "grants",
+    "masks",
+    "row_filter",
 )
 #: Name-keyed attributes kept in declaration order, with the key a plain text value stands for.
 _ORDERED = {"schema": "type", "dimensions": "expr", "measures": "expr"}
@@ -136,7 +141,9 @@ class Table(Task, builtin=True):
     ``{"type", "nullable", "comment", "tags"}``. ``comment``, ``primary_key``, ``checks`` and
     ``properties`` describe the table; ``on_empty``, ``input_checks``, ``target_checks``,
     ``evolution`` and ``maintenance`` are the write policies. The layout is ``partition_by`` or
-    ``cluster_by`` (a column list or ``"auto"``), never both.
+    ``cluster_by`` (a column list or ``"auto"``), never both. ``owner`` (a logical principal),
+    ``tags``, ``grants`` (principal to privileges) and the columns' ``tags`` are governance controls;
+    declared ``masks`` (column to function) and ``row_filter`` are reported as not applied.
     """
 
     declaration_fields: ClassVar[tuple[str, ...]] = (*FIELDS, *TABLE_FIELDS)
@@ -157,6 +164,11 @@ class Table(Task, builtin=True):
     maintenance: ClassVar[Mapping[str, object] | None] = None
     partition_by: ClassVar[str | Sequence[str]] = ()
     cluster_by: ClassVar[str | Sequence[str]] = ()
+    owner: ClassVar[str | None] = None
+    tags: ClassVar[Mapping[str, str] | None] = None
+    grants: ClassVar[Mapping[str, str | Sequence[str]] | None] = None
+    masks: ClassVar[Mapping[str, str] | None] = None
+    row_filter: ClassVar[str | None] = None
 
     @classmethod
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
@@ -185,6 +197,9 @@ class Table(Task, builtin=True):
             msg = f"a table writes exactly one output, got {list(declaration.outputs)}"
             raise _fail(declaration.name, msg)
         _validate_policies(declaration.options)
+        from bricksmith.governance.config import task_resource  # noqa: PLC0415 - keep the tasks import light
+
+        task_resource(declaration.name, declaration.options)
         return declaration
 
     def build(self, ctx: TaskContext) -> object:

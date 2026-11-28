@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import re
 import tomllib
@@ -13,6 +14,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.governance.errors import GovernanceConfigError, PrincipalMappingError
 from bricksmith.governance.model import (
+    COLUMN_TAG,
     COMMENT,
     GRANT,
     MASK,
@@ -27,6 +29,8 @@ from bricksmith.governance.model import (
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
+
+    from bricksmith.graph.model import TaskGraph
 
 FORMAT_VERSION = 1
 UNCLASSIFIED = "unclassified"
@@ -76,6 +80,7 @@ class ResourceDecl:
     grants: tuple[GrantDecl, ...] = ()
     masks: Mapping[str, str] = field(default_factory=dict)
     row_filter: str = ""
+    column_tags: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -347,6 +352,11 @@ def _resource_controls(
     if decl.comment is not None:
         out.append(Control(name, COMMENT, "comment", decl.comment, "declared"))
     out += [Control(name, PROPERTY, k, v, "declared") for k, v in decl.properties.items()]
+    out += [
+        Control(name, COLUMN_TAG, f"{column}:{k}", v, "declared")
+        for column, tags in decl.column_tags.items()
+        for k, v in tags.items()
+    ]
     out += _grant_controls(name, decl.grants, "declared", resolve)
     out += [Control(name, MASK, column, mask, "declared") for column, mask in decl.masks.items()]
     if decl.row_filter:
@@ -363,3 +373,72 @@ def _resource_controls(
         out += [Control(name, TAG, k, v, source) for k, v in output.tags.items()]
         out += _grant_controls(name, output.grants, source, resolve)
     return out
+
+
+def task_resource(name: str, options: Mapping[str, object]) -> ResourceDecl:
+    """Return the managed resource a ``Table`` task's options declare under the physical ``name``.
+
+    ``owner`` is a logical principal, ``tags`` a mapping, ``grants`` maps a logical principal to its
+    privileges, and the ``schema`` columns may carry ``tags``. Masks and a row filter are declared
+    controls that are reported, not applied.
+    """
+    where = name
+    owner, row_filter = options.get("owner", ""), options.get("row_filter", "")
+    if not isinstance(owner, str) or not isinstance(row_filter, str):
+        _fail(f"{where}: owner and row_filter must be text")
+    raw_grants = options.get("grants", {})
+    if not isinstance(raw_grants, dict):
+        _fail(f"{where}: grants maps a principal to a privilege or a list of privileges")
+    grants = _grants(
+        [
+            {"principal": principal, "privileges": [privileges] if isinstance(privileges, str) else privileges}
+            for principal, privileges in raw_grants.items()
+        ],
+        f"{where}.grants",
+    )
+    columns = options.get("schema", [])
+    column_tags = {
+        str(column["name"]): _tags(column["tags"], f"{where}.schema.{column['name']}.tags")
+        for column in (columns if isinstance(columns, list) else [])
+        if isinstance(column, dict) and "tags" in column
+    }
+    masks = _str_map(options.get("masks", {}), f"{where}.masks")
+    known = (
+        {str(column["name"]) for column in columns if isinstance(column, dict)} if isinstance(columns, list) else set()
+    )
+    unknown = sorted(set(masks) - known)
+    if unknown:
+        _fail(f"{where}: masks name columns that are not in schema: {unknown}")
+    return ResourceDecl(
+        object=name,
+        managed=True,
+        owner=owner,
+        tags=_tags(options.get("tags", {}), f"{where}.tags"),
+        grants=grants,
+        masks=masks,
+        row_filter=row_filter,
+        column_tags=column_tags,
+    )
+
+
+def task_resources(graph: TaskGraph) -> tuple[ResourceDecl, ...]:
+    """Return the managed resources the project's ``Table`` tasks declare governance controls for."""
+    physical = {output.name: output.physical for output in graph.outputs}
+    resources: list[ResourceDecl] = []
+    for node in graph.tasks:
+        if "schema" not in node.metadata:
+            continue
+        resource = task_resource(physical[node.outputs[0]], node.metadata)
+        if any((resource.owner, resource.tags, resource.grants, resource.masks, resource.row_filter,
+                resource.column_tags)):  # fmt: skip
+            resources.append(resource)
+    return tuple(resources)
+
+
+def with_task_resources(config: GovernanceConfig, resources: Iterable[ResourceDecl]) -> GovernanceConfig:
+    """Return ``config`` with the resources tasks declare; a resource declared twice is an error."""
+    added = tuple(resources)
+    twice = sorted({r.object for r in added} & {r.object for r in config.resources})
+    if twice:
+        _fail(f"declared both in the governance configuration and by a task: {twice}")
+    return dataclasses.replace(config, resources=(*config.resources, *added))

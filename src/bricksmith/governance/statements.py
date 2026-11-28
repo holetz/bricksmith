@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from bricksmith.governance.errors import GovernanceConfigError
-from bricksmith.governance.model import COMMENT, GRANT, PROPERTY, TAG, Control
+from bricksmith.governance.model import COLUMN_TAG, COMMENT, GRANT, PROPERTY, TAG, Control
 from bricksmith.storage.sql import literal, quote
 
 _KEYWORD = {"table": "TABLE", "view": "VIEW", "schema": "SCHEMA", "catalog": "CATALOG"}
@@ -21,6 +21,11 @@ def render(control: Control, kind: str) -> str:
     name, keyword = quote(control.resource), _KEYWORD[kind]
     if control.kind == TAG:
         return f"ALTER {keyword} {name} SET TAGS ({literal(control.key)} = {literal(control.value)})"
+    if control.kind == COLUMN_TAG and kind in ("table", "view"):
+        column, _, key = control.key.partition(":")
+        return (
+            f"ALTER {keyword} {name} ALTER COLUMN {quote(column)} SET TAGS ({literal(key)} = {literal(control.value)})"
+        )
     if control.kind == GRANT:
         principal, _, privilege = control.key.rpartition(":")
         return f"GRANT {privilege} ON {keyword} {name} TO {ident(principal)}"
