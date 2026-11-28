@@ -103,11 +103,20 @@ def evaluated(ctx, kind):
     return to_frame(ctx.io.spark, kind, found[kind])
 
 
-class MonitorEvaluations(MergeTable):
-    """Persist every rule state of every reference."""
+class RuleTable(MergeTable):
+    """Project base: one row per rule of a reference window, merged on that key; empty runs are allowed.
 
+    ``abstract = True`` keeps the base out of the graph; each subclass inherits the attributes and adds its own.
+    """
+
+    abstract = True
     keys = ("reference", "version", "window_start", "window_end", "rule", "metric", "subject", "segment")
     on_empty = "allow_empty"
+
+
+class MonitorEvaluations(RuleTable):
+    """Persist every rule state of every reference."""
+
     schema = {
         "reference": "string", "version": "int", "window_start": "string", "window_end": "string",
         "rule": "string", "metric": "string", "subject": "string", "segment": "string", "state": "string",
@@ -119,11 +128,9 @@ class MonitorEvaluations(MergeTable):
         return evaluated(ctx, "evaluations")
 
 
-class MonitorAlerts(MergeTable):
+class MonitorAlerts(RuleTable):
     """Persist the alerts the rules fired."""
 
-    keys = ("reference", "version", "window_start", "window_end", "rule", "metric", "subject", "segment")
-    on_empty = "allow_empty"
     schema = {
         "reference": "string", "version": "int", "window_start": "string", "window_end": "string",
         "rule": "string", "metric": "string", "subject": "string", "segment": "string", "severity": "string",
