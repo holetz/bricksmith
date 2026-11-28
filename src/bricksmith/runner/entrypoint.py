@@ -1,7 +1,8 @@
 """The common deployed entrypoint: ``python -m bricksmith.runner.entrypoint`` from a job task.
 
 It resolves the same explicit context as the local CLI (``--env``, ``--profile``, ``--target``
-and the process environment) and applies either a reviewed plan or a selection.
+and the process environment) and applies either a reviewed plan or a selection; ``--period``
+(a date or ``first..last``, empty to derive from today) sets the reference date of period tasks.
 """
 
 from __future__ import annotations
@@ -9,15 +10,9 @@ from __future__ import annotations
 import sys
 from typing import TYPE_CHECKING
 
-from bricksmith.cli.common import BricksmithParser, add_global_options, context_from_args, emit_error
+from bricksmith.cli.common import BricksmithParser, add_global_options, emit_error
 from bricksmith.errors import EXIT_UNEXPECTED, BricksmithError
-from bricksmith.runner.service import (
-    add_run_options,
-    add_selection_options,
-    apply_from_args,
-    plan_from_args,
-    read_plan,
-)
+from bricksmith.runner.service import add_run_options, add_selection_options, apply_plans, selected_plans
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -43,14 +38,8 @@ def run_entrypoint(
     parser.add_argument("--plan", help="reviewed plan file; without it the selection options build one")
     try:
         args = parser.parse_args(args_list)
-        if args.plan:
-            from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps import light
-
-            graph = load_graph(args.project, context=context_from_args(args))
-            plan = read_plan(args.plan)
-        else:
-            plan, graph = plan_from_args(args)
-        return apply_from_args(args, plan, graph, table_io, externals)
+        plans, graph = selected_plans(args)
+        return apply_plans(args, plans, graph, table_io, externals)
     except BricksmithError as error:
         emit_error(error, as_json="--json" in args_list)
         return error.exit_code

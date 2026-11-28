@@ -38,6 +38,9 @@ ENTRY_POINT = "bricksmith-run"
 PACKAGE = "bricksmith"
 PROJECT_ROOT_REF = "${workspace.file_path}"
 TARGET_REF = "${bundle.target}"
+#: The job parameter that carries a run's ``--period`` to its bricksmith tasks; empty derives from today.
+PERIOD_PARAMETER = "period"
+PERIOD_REF = "{{job.parameters.period}}"
 TRIGGER_CONDITIONS = ("ANY_UPDATED", "ALL_UPDATED")
 OUTCOMES = ("true", "false")
 _TASK_KEY = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -163,6 +166,7 @@ class _JobBuilder:
         nested = {node.id for node in self.inner.values()}
         self.members = [node for node in selection.members[spec.key] if node.id not in nested]
         self.ids = {node.id for node in self.members}
+        self.periodic = any(isinstance(node.metadata.get("period"), dict) for node in self.members)
         self.keys: dict[str, str] = {}
         self.deps: dict[str, list[Dependency]] = {}
         self.extra: dict[str, JobTask] = {}
@@ -318,6 +322,8 @@ class _JobBuilder:
         if self.spec.environment:
             arguments += ["--env", self.spec.environment]
         arguments += ["--task", literal_pattern(node.id), "--no-upstream", "--partial"]
+        if self.periodic:
+            arguments += ["--period", PERIOD_REF]
         return JobTask(
             key=self.keys[node.id],
             kind=KIND_BRICKSMITH,
@@ -380,6 +386,8 @@ class _JobBuilder:
             parameters = checked_parameters(spec)
         except ValidationError:
             parameters = {}
+        if self.periodic:
+            parameters = {PERIOD_PARAMETER: "", **parameters}
         wheel = (self.settings.wheel,) if self.settings.wheel else ()
         return JobResource(
             key=spec.key,

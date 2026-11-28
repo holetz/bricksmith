@@ -5,7 +5,7 @@ from __future__ import annotations
 import time
 import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -298,7 +298,9 @@ def _finish(
 
 
 def _report(plan: Plan, results: dict[str, TaskResult], *, dry_run: bool, limit: int) -> RunReport:
-    ordered = tuple(results[e.task_id] for e in plan.entries)
+    ordered = tuple(
+        replace(results[e.task_id], period=e.period.key) if e.period else results[e.task_id] for e in plan.entries
+    )
     return RunReport(plan.fingerprint, dry_run, limit, ordered)
 
 
