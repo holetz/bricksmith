@@ -64,7 +64,7 @@ class _Builder:
             schema=definition.schema,
             name=declaration.name,
             kind=declaration.kind,
-            function=definition.function,
+            function=definition.cls,
             path=definition.path,
             line=definition.line,
             outputs=tuple(f"{scope}.{self._render(name, variant, missing)}" for name in declaration.outputs),

@@ -13,7 +13,7 @@ from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError, ValidationError
 from bricksmith.graph import TaskGraph, load_graph
-from bricksmith.tasks import declaration_of, task
+from bricksmith.tasks import Task
 from bricksmith.tasks.discovery import discover
 from bricksmith.tasks.project import load_project
 
@@ -21,53 +21,69 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TODAY = date(2026, 6, 1)
-HEADER = "from bricksmith.tasks import task\n"
+HEADER = "from bricksmith.tasks import Task\n"
 
 MIXED = {
     "catalogs/main/sales/orders.py": """
         import pyspark  # heavy: discovery must never import this module
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
         raise RuntimeError("task modules must not be executed during discovery")
 
-        @task(kind="table", external="landing.raw.orders_feed", static=False)
-        def orders(ctx):
-            return ctx.read_external("landing.raw.orders_feed")
+        class Orders(Task):
+            external = "landing.raw.orders_feed"
+            static = False
+
+            def run(self, ctx):
+                return ctx.read_external("landing.raw.orders_feed")
     """,
     "catalogs/main/sales/helpers.py": """
         def load_orders(context, columns=()):
             return context.read("orders")
     """,
     "catalogs/main/sales/features.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
         from .helpers import load_orders
 
-        @task(kind="table", outputs="customer_features", metadata={"write": "merge", "keys": ["customer_id"]})
-        def build_features(ctx):
-            return load_orders(ctx, columns=("customer_id",))
+        class BuildFeatures(Task):
+            outputs = "customer_features"
+            external_sinks = ("crm.customer_sync",)
+
+            def run(self, ctx):
+                return load_orders(ctx, columns=("customer_id",))
     """,
     "catalogs/main/sales/models/churn/train.py": """
         import bricksmith.tasks as bt
 
-        @bt.task(kind="train", name="train_churn", outputs="churn_runs")
-        def run(ctx):
-            return ctx.read("customer_features")
+        class Run(bt.Task):
+            name = "train_churn"
+            outputs = "churn_runs"
+
+            def run(self, ctx):
+                return ctx.read("customer_features")
     """,
     "catalogs/main/sales/models/churn/predict.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="predict", name="predict_churn", outputs="churn_scores", reads="churn_runs")
-        def run(ctx):
-            return ctx.read("customer_features")
+        class Run(Task):
+            name = "predict_churn"
+            outputs = "churn_scores"
+            reads = "churn_runs"
+
+            def run(self, ctx):
+                return ctx.read("customer_features")
     """,
     "catalogs/main/sales/monitoring/drift.py": """
         from bricksmith import tasks
 
-        @tasks.task(kind="monitor", name="churn_drift", outputs="churn_drift_metrics")
-        def run(ctx):
-            current = ctx.read("churn_scores")
-            earlier = ctx.read_state("churn_drift_metrics")
-            return current, earlier
+        class Run(tasks.Task):
+            name = "churn_drift"
+            outputs = "churn_drift_metrics"
+
+            def run(self, ctx):
+                current = ctx.read("churn_scores")
+                earlier = ctx.read_state("churn_drift_metrics")
+                return current, earlier
     """,
 }
 
@@ -94,9 +110,11 @@ def producers(graph: TaskGraph, consumer: str, kind: str = "data") -> set[tuple[
     return {(edge.producer, edge.provenance) for edge in graph.edges if edge.consumer == consumer and edge.kind == kind}
 
 
-def one_task(function: str, body: str = "return None", /, **fields: object) -> str:
-    arguments = "".join(f", {key}={value!r}" for key, value in fields.items())
-    return f"{HEADER}\n@task(kind='table'{arguments})\ndef {function}(ctx):\n    {body}\n"
+def one_task(name: str, body: str = "return None", /, **fields: object) -> str:
+    attributes = "".join(f"    {key} = {value!r}\n" for key, value in fields.items())
+    method = body.replace("\n    ", "\n        ")
+    cls = "".join(part.capitalize() for part in name.split("_"))
+    return f"{HEADER}\nclass {cls}(Task):\n{attributes}\n    def run(self, ctx):\n        {method}\n"
 
 
 def test_mixed_schema_is_discovered_offline(tmp_path: Path) -> None:
@@ -109,7 +127,7 @@ def test_mixed_schema_is_discovered_offline(tmp_path: Path) -> None:
         "print(json.dumps({'ok': graph.ok, 'kinds': sorted({t.kind for t in graph.tasks}), 'heavy': heavy}))\n"
     )
     done = subprocess.run([sys.executable, "-c", script, str(tmp_path)], capture_output=True, text=True, check=True)
-    assert json.loads(done.stdout) == {"ok": True, "kinds": ["monitor", "predict", "table", "train"], "heavy": []}
+    assert json.loads(done.stdout) == {"ok": True, "kinds": ["task"], "heavy": []}
 
 
 def test_mixed_schema_shares_one_scope_and_graph(tmp_path: Path) -> None:
@@ -124,7 +142,8 @@ def test_mixed_schema_shares_one_scope_and_graph(tmp_path: Path) -> None:
         "main.sales.predict_churn",
         "main.sales.churn_drift",
     )
-    assert graph.task("main.sales.build_features").metadata == {"keys": ["customer_id"], "write": "merge"}
+    (features,) = [item for item in discover(load_project(tmp_path)).definitions if item.cls == "BuildFeatures"]
+    assert features.declaration.external_sinks == ("crm.customer_sync",)
     assert producers(graph, "main.sales.predict_churn") == {
         ("main.sales.train_churn", "declared"),
         ("main.sales.build_features", "inferred"),
@@ -152,7 +171,7 @@ def test_nested_folders_keep_the_schema_scope(tmp_path: Path) -> None:
     graph = graph_of(tmp_path, MIXED)
     node = graph.task("main.sales.train_churn")
     assert (node.catalog, node.schema, node.path) == ("main", "sales", "catalogs/main/sales/models/churn/train.py")
-    assert node.function == "run"
+    assert node.function == "Run"
 
 
 def test_renamed_output_is_referenced_by_output_name_only(tmp_path: Path) -> None:
@@ -411,21 +430,21 @@ def test_parameter_variants_have_their_own_identity_and_outputs(tmp_path: Path) 
 
 def test_non_literal_and_invalid_declarations_are_diagnosed(tmp_path: Path) -> None:
     files = {
-        "catalogs/main/sales/a.py": f"{HEADER}NAME = 'x'\n@task(kind='table', name=NAME)\ndef a(ctx): ...\n",
-        "catalogs/main/sales/b.py": f"{HEADER}R = ['a']\n@task(kind='table', reads=R)\ndef b(ctx): ...\n",
-        "catalogs/main/sales/c.py": f"{HEADER}@task\ndef c(ctx): ...\n",
-        "catalogs/main/sales/d.py": f"{HEADER}@task(kind='table', colour='red')\ndef d(ctx): ...\n",
-        "catalogs/main/sales/e.py": f"{HEADER}@task(kind='table'\n",
-        "catalogs/main/loose.py": f"{HEADER}@task(kind='table')\ndef loose(ctx): ...\n",
+        "catalogs/main/sales/a.py": f"{HEADER}NAME = 'x'\nclass A(Task):\n    name = NAME\n",
+        "catalogs/main/sales/b.py": f"{HEADER}R = ['a']\nclass B(Task):\n    reads = R\n",
+        "catalogs/main/sales/c.py": f"{HEADER}class C(Task):\n    name = 'not valid'\n",
+        "catalogs/main/sales/d.py": f"{HEADER}class D(Task):\n    enabled = 'red'\n",
+        "catalogs/main/sales/e.py": f"{HEADER}class E(Task\n",
+        "catalogs/main/loose.py": f"{HEADER}class Loose(Task):\n    pass\n",
     }
     graph = graph_of(tmp_path, files)
     assert [node.id for node in graph.tasks] == ["main.sales.b"]
     assert sorted((item.code, item.subject) for item in graph.errors) == [
-        ("invalid_declaration", "catalogs/main/sales/c.py:c"),
-        ("invalid_declaration", "catalogs/main/sales/d.py:d"),
-        ("invalid_scope", "catalogs/main/loose.py:loose"),
-        ("non_literal_declaration", "catalogs/main/sales/a.py:a"),
-        ("non_literal_declaration", "catalogs/main/sales/b.py:b"),
+        ("invalid_declaration", "catalogs/main/sales/c.py:C"),
+        ("invalid_declaration", "catalogs/main/sales/d.py:D"),
+        ("invalid_scope", "catalogs/main/loose.py:Loose"),
+        ("non_literal_declaration", "catalogs/main/sales/a.py:A"),
+        ("non_literal_declaration", "catalogs/main/sales/b.py:B"),
         ("unreadable_module", "catalogs/main/sales/e.py"),
     ]
 
@@ -456,32 +475,30 @@ def test_serialization_is_stable_and_round_trips(tmp_path: Path) -> None:
         TaskGraph.from_dict({"version": 0})
 
 
-def test_decorator_attaches_the_same_validated_declaration() -> None:
-    @task(kind="table", outputs="totals", reads=["a", "main.sales.b"], variants=[{"window": 7}])
-    def build(ctx: object) -> object:
-        return ctx
+def test_the_class_and_its_parsed_source_get_the_same_declaration(tmp_path: Path) -> None:
+    class Build(Task):
+        outputs = "totals"
+        reads = ("a", "main.sales.b")
+        variants = ({"window": 7},)
 
-    declaration = declaration_of(build)
-    assert declaration is not None
-    assert (declaration.name, declaration.outputs, declaration.reads) == ("build", ("totals",), ("a", "main.sales.b"))
-    assert build(1) == 1
-    assert declaration_of(len) is None
-    for bad in ({"reads": "a.b.c.d"}, {"outputs": "other.name"}, {"metadata": {"x": {1, 2}}}, {"enabled": 1}):
+        def run(self, ctx: object) -> object:
+            return ctx
+
+    source = one_task("build", outputs="totals", reads=("a", "main.sales.b"), variants=({"window": 7},))
+    (parsed,) = discover(load_project(write(tmp_path, {"catalogs/main/sales/build.py": source}))).definitions
+    assert parsed.declaration == Build.declaration
+    assert (Build.declaration.name, Build.declaration.outputs) == ("build", ("totals",))
+    assert Build().run(1) == 1  # type: ignore[arg-type]
+    for bad in ({"reads": "a.b.c.d"}, {"outputs": "other.name"}, {"ops": {"x": {1, 2}}}, {"enabled": 1}):
         with pytest.raises(ValidationError):
-            task(kind="table", **bad)(build)  # type: ignore[arg-type]
+            type("Bad", (Task,), dict(bad))
 
 
 def test_cli_lists_graphs_and_validates(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     write(tmp_path, MIXED)
     root = str(tmp_path)
     assert main(["tasks", "list", "--project", root, "--json"]) == EXIT_OK
-    assert [item["kind"] for item in json.loads(capsys.readouterr().out)["tasks"]] == [
-        "table",
-        "monitor",
-        "table",
-        "predict",
-        "train",
-    ]
+    assert [item["kind"] for item in json.loads(capsys.readouterr().out)["tasks"]] == ["task"] * 5
     assert main(["tasks", "graph", "--project", root, "--json"]) == EXIT_OK
     assert TaskGraph.from_json(capsys.readouterr().out).ok
     assert main(["tasks", "graph", "--project", root]) == EXIT_OK

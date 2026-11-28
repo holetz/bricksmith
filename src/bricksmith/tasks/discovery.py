@@ -1,4 +1,4 @@
-"""Static discovery: read task declarations and literal reads from source, never importing it."""
+"""Static discovery: read task classes and literal reads from source, never importing it."""
 
 from __future__ import annotations
 
@@ -9,19 +9,22 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import ValidationError
-from bricksmith.tasks.declaration import DATA, EXTERNAL, READ_METHODS, TEMPORAL, TaskDeclaration, make_declaration
+from bricksmith.tasks.base import BUILTIN_BASES, Task
+from bricksmith.tasks.declaration import DATA, EXTERNAL, READ_METHODS, TEMPORAL, TaskDeclaration, snake_case
 from bricksmith.tasks.diagnostics import ERROR, INFO, WARNING, Diagnostic
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
     from pathlib import Path
 
     from bricksmith.tasks.project import Project
 
 DECLARED = "declared"
 INFERRED = "inferred"
+_BRICKSMITH = "bricksmith"
 _DECLARATION_MODULE = "bricksmith.tasks"
-_IDENTITY_FIELDS = frozenset({"kind", "name", "outputs", "variants"})
+_IDENTITY_FIELDS = frozenset({"name", "outputs", "variants"})
+_ENTRY_METHODS = ("run", "build")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _SCOPE_DEPTH = 3
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
@@ -45,7 +48,7 @@ class TaskDefinition:
     catalog: str
     schema: str
     declaration: TaskDeclaration
-    function: str
+    cls: str
     path: str
     line: int
     reads: tuple[ReadSite, ...] = ()
@@ -71,8 +74,10 @@ class _Module:
     relative: str
     tree: ast.Module
     functions: dict[str, _Function] = field(default_factory=dict)
-    decorators: set[str] = field(default_factory=set)
-    imported_functions: dict[str, tuple[Path, str]] = field(default_factory=dict)
+    classes: dict[str, ast.ClassDef] = field(default_factory=dict)
+    builtins: dict[str, str] = field(default_factory=dict)
+    bricksmith_modules: set[str] = field(default_factory=set)
+    imported_names: dict[str, tuple[Path, str]] = field(default_factory=dict)
     imported_modules: dict[str, Path] = field(default_factory=dict)
 
 
@@ -81,6 +86,16 @@ class _Found:
     sites: set[ReadSite] = field(default_factory=set)
     dynamic: set[tuple[str, int]] = field(default_factory=set)
     unfollowed: set[tuple[str, int, str]] = field(default_factory=set)
+
+
+@dataclass
+class _Chain:
+    """A class resolved along its bases: the nearest built-in base and what the chain assigns."""
+
+    base: type[Task] | None = None
+    assigned: dict[str, tuple[_Module, ast.expr]] = field(default_factory=dict)
+    methods: dict[str, tuple[_Module, _Function]] = field(default_factory=dict)
+    unfollowed: list[tuple[_Module, ast.expr]] = field(default_factory=list)
 
 
 def _dotted(node: ast.expr) -> str | None:
@@ -92,12 +107,33 @@ def _dotted(node: ast.expr) -> str | None:
     return None
 
 
+def _assigned(node: ast.stmt) -> tuple[str, ast.expr] | None:
+    if isinstance(node, ast.Assign) and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name):
+        return node.targets[0].id, node.value
+    if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.value is not None:
+        return node.target.id, node.value
+    return None
+
+
+def _builtin(name: str) -> type[Task] | None:
+    return BUILTIN_BASES.get(name)
+
+
+def _within(module: str, package: str) -> bool:
+    return module == package or module.startswith(package + ".")
+
+
+def _positional(function: _Function) -> list[str]:
+    return [arg.arg for arg in (*function.args.posonlyargs, *function.args.args)]
+
+
 class _Scanner:
     def __init__(self, project: Project) -> None:
         self.project = project
         self.root = project.root.resolve()
         self.diagnostics: list[Diagnostic] = []
         self._modules: dict[Path, _Module | None] = {}
+        self._chains: dict[tuple[Path, str], _Chain] = {}
 
     def relative(self, path: Path) -> str:
         return path.resolve().relative_to(self.root).as_posix()
@@ -124,30 +160,38 @@ class _Scanner:
         for node in tree.body:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 module.functions[node.name] = node
+            elif isinstance(node, ast.ClassDef):
+                module.classes[node.name] = node
             elif isinstance(node, ast.Import):
                 self._plain_import(module, node)
             elif isinstance(node, ast.ImportFrom):
                 self._from_import(module, node)
         return module
 
-    @staticmethod
-    def _plain_import(module: _Module, node: ast.Import) -> None:
+    def _plain_import(self, module: _Module, node: ast.Import) -> None:
         for alias in node.names:
-            if alias.name == _DECLARATION_MODULE:
-                module.decorators.add(f"{alias.asname or alias.name}.task")
+            if _within(alias.name, _BRICKSMITH):
+                if _within(alias.name, _DECLARATION_MODULE):
+                    module.bricksmith_modules.add(alias.asname or alias.name)
+                continue
+            found = self._module_file(self.root.joinpath(*alias.name.split(".")))
+            if found is not None:
+                module.imported_modules[alias.asname or alias.name] = found
 
     def _from_import(self, module: _Module, node: ast.ImportFrom) -> None:
-        if node.level == 0:
+        name = node.module or ""
+        if node.level == 0 and _within(name, _BRICKSMITH):
             for alias in node.names:
-                if node.module == _DECLARATION_MODULE and alias.name == "task":
-                    module.decorators.add(alias.asname or alias.name)
-                elif node.module == "bricksmith" and alias.name == "tasks":
-                    module.decorators.add(f"{alias.asname or alias.name}.task")
+                local = alias.asname or alias.name
+                if name == _BRICKSMITH and alias.name == "tasks":
+                    module.bricksmith_modules.add(local)
+                elif _within(name, _DECLARATION_MODULE) and _builtin(alias.name) is not None:
+                    module.builtins[local] = alias.name
             return
-        base = module.path.parent
+        base = self.root if node.level == 0 else module.path.parent
         for _ in range(node.level - 1):
             base = base.parent
-        for part in (node.module or "").split("."):
+        for part in name.split("."):
             base = base / part if part else base
         for alias in node.names:
             local = alias.asname or alias.name
@@ -156,7 +200,7 @@ class _Scanner:
             if submodule is not None:
                 module.imported_modules[local] = submodule
             elif owner is not None:
-                module.imported_functions[local] = (owner, alias.name)
+                module.imported_names[local] = (owner, alias.name)
 
     @staticmethod
     def _module_file(base: Path) -> Path | None:
@@ -165,32 +209,95 @@ class _Scanner:
                 return candidate
         return None
 
-    def _callee(self, module: _Module, func: ast.expr) -> tuple[_Module, _Function] | None:
+    def _lookup(self, module: _Module, func: ast.expr) -> tuple[_Module, str] | None:
+        """Return the module defining the name ``func`` refers to, and the name there."""
         if isinstance(func, ast.Name):
-            if func.id in module.functions:
-                return module, module.functions[func.id]
-            if func.id in module.imported_functions:
-                path, name = module.imported_functions[func.id]
+            if func.id in module.functions or func.id in module.classes:
+                return module, func.id
+            if func.id in module.imported_names:
+                path, name = module.imported_names[func.id]
                 other = self.load(path)
-                if other is not None and name in other.functions:
-                    return other, other.functions[name]
-        elif isinstance(func, ast.Attribute) and isinstance(func.value, ast.Name):
-            path = module.imported_modules.get(func.value.id)
-            other = self.load(path) if path is not None else None
-            if other is not None and func.attr in other.functions:
-                return other, other.functions[func.attr]
-        return None
+                return (other, name) if other is not None else None
+            return None
+        dotted = _dotted(func)
+        if dotted is None or "." not in dotted:
+            return None
+        owner, name = dotted.rsplit(".", 1)
+        path = module.imported_modules.get(owner)
+        other = self.load(path) if path is not None else None
+        return (other, name) if other is not None else None
+
+    def _callee(self, module: _Module, func: ast.expr) -> tuple[_Module, _Function] | None:
+        found = self._lookup(module, func)
+        if found is None or found[1] not in found[0].functions:
+            return None
+        return found[0], found[0].functions[found[1]]
+
+    # -- class resolution ----------------------------------------------------------------------
+
+    def _bricksmith_base(self, module: _Module, expression: ast.expr) -> type[Task] | None:
+        dotted = _dotted(expression)
+        if dotted is None:
+            return None
+        if dotted in module.builtins:
+            return _builtin(module.builtins[dotted])
+        owner, _, name = dotted.rpartition(".")
+        return _builtin(name) if owner in module.bricksmith_modules else None
+
+    def chain(
+        self, module: _Module, node: ast.ClassDef, resolving: frozenset[tuple[Path, str]] = frozenset()
+    ) -> _Chain:
+        """Resolve ``node`` along its bases; bases that cannot be followed are listed, never imported."""
+        key = (module.path, node.name)
+        if key in self._chains:
+            return self._chains[key]
+        result = _Chain()
+        for expression in reversed(node.bases):
+            builtin = self._bricksmith_base(module, expression)
+            if builtin is not None:
+                result.base = builtin
+                continue
+            found = self._lookup(module, expression)
+            if found is None or found[1] not in found[0].classes or (found[0].path, found[1]) in resolving:
+                result.unfollowed.append((module, expression))
+                continue
+            parent = self.chain(found[0], found[0].classes[found[1]], resolving | {key})
+            result.base = parent.base or result.base
+            result.assigned.update(parent.assigned)
+            result.methods.update(parent.methods)
+            result.unfollowed.extend(parent.unfollowed)
+        for statement in node.body:
+            assigned = _assigned(statement)
+            if assigned is not None:
+                result.assigned[assigned[0]] = (module, assigned[1])
+            elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                result.methods[statement.name] = (module, statement)
+        self._chains[key] = result
+        return result
 
     # -- read inference ------------------------------------------------------------------------
 
-    def infer(
-        self, module: _Module, function: _Function, context: frozenset[str], found: _Found, seen: set[object]
+    def infer(  # noqa: PLR0913 - the function, what is bound in it and where findings go
+        self,
+        module: _Module,
+        function: _Function,
+        context: frozenset[str],
+        found: _Found,
+        seen: set[object],
+        *,
+        methods: Mapping[str, tuple[_Module, _Function]] | None = None,
     ) -> None:
-        """Collect literal context reads in ``function`` and in resolvable helpers given the context."""
-        key = (module.path, function.name, context)
+        """Collect literal context reads in ``function`` and in resolvable helpers given the context.
+
+        With ``methods``, ``function`` is a method: its first parameter is the instance and
+        ``self.<method>(...)`` calls are followed into the class chain.
+        """
+        key = (module.path, function.lineno, function.name, context)
         if key in seen or not context:
             return
         seen.add(key)
+        positional = _positional(function)
+        instance = positional[0] if methods is not None and positional else None
         names = set(context)
         for node in ast.walk(function):
             if isinstance(node, ast.Assign) and isinstance(node.value, ast.Name) and node.value.id in names:
@@ -206,15 +313,23 @@ class _Scanner:
             keywords = [k.arg for k in node.keywords if k.arg and isinstance(k.value, ast.Name) and k.value.id in names]
             if not positions and not keywords:
                 continue
-            callee = self._callee(module, func)
+            method = (
+                methods.get(func.attr)
+                if methods is not None
+                and isinstance(func, ast.Attribute)
+                and isinstance(func.value, ast.Name)
+                and func.value.id == instance
+                else None
+            )
+            callee = method or self._callee(module, func)
             if callee is None:
                 found.unfollowed.add((module.relative, node.lineno, _dotted(func) or "<expression>"))
                 continue
             arguments = callee[1].args
-            positional = [arg.arg for arg in (*arguments.posonlyargs, *arguments.args)]
-            accepted = {*positional, *(arg.arg for arg in arguments.kwonlyargs)}
-            bound = {positional[i] for i in positions if i < len(positional)} | {k for k in keywords if k in accepted}
-            self.infer(callee[0], callee[1], frozenset(bound), found, seen)
+            parameters = _positional(callee[1])[1 if method else 0 :]
+            accepted = {*parameters, *(arg.arg for arg in arguments.kwonlyargs)}
+            bound = {parameters[i] for i in positions if i < len(parameters)} | {k for k in keywords if k in accepted}
+            self.infer(callee[0], callee[1], frozenset(bound), found, seen, methods=methods if method else None)
 
     @staticmethod
     def _read_call(module: _Module, node: ast.Call, method: str, found: _Found) -> None:
@@ -230,37 +345,28 @@ class _Scanner:
 
     # -- declarations --------------------------------------------------------------------------
 
-    def _decorator(self, module: _Module, function: _Function) -> ast.expr | None:
-        for decorator in function.decorator_list:
-            target = decorator.func if isinstance(decorator, ast.Call) else decorator
-            if _dotted(target) in module.decorators:
-                return decorator
-        return None
-
-    def _declaration(self, module: _Module, function: _Function, decorator: ast.expr) -> TaskDeclaration | None:
-        subject = f"{module.relative}:{function.name}"
-        where = (module.relative, decorator.lineno)
-        if not isinstance(decorator, ast.Call) or decorator.args:
-            self.report("invalid_declaration", ERROR, subject, "use @task(kind=..., ...) with keywords only", where)
-            return None
-        values: dict[str, object] = {}
+    def _declaration(
+        self, module: _Module, node: ast.ClassDef, chain: _Chain, base: type[Task]
+    ) -> TaskDeclaration | None:
+        subject = f"{module.relative}:{node.name}"
+        values: dict[str, object] = {item: getattr(base, item) for item in base.declaration_fields}
         usable = True
-        for keyword in decorator.keywords:
+        for item in base.declaration_fields:
+            if item not in chain.assigned:
+                continue
+            owner, expression = chain.assigned[item]
             try:
-                if keyword.arg is None:
-                    raise ValueError  # noqa: TRY301 - '**mapping' is handled like any non-literal value
-                values[keyword.arg] = ast.literal_eval(keyword.value)
+                values[item] = ast.literal_eval(expression)
             except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
-                name = keyword.arg or "**"
-                usable = usable and name not in _IDENTITY_FIELDS and name != "**"
-                message = f"{name}= is not a literal, so it cannot be read without running the module"
-                self.report("non_literal_declaration", ERROR, subject, message, where)
+                usable = usable and item not in _IDENTITY_FIELDS
+                message = f"{item} is not a literal, so it cannot be read without running the module"
+                self.report("non_literal_declaration", ERROR, subject, message, (owner.relative, expression.lineno))
         if not usable:
             return None
         try:
-            return make_declaration(str(values.pop("kind", "")), function.name, values)
+            return base.declare(snake_case(node.name), values)
         except ValidationError as error:
-            self.report("invalid_declaration", ERROR, subject, error.message, where)
+            self.report("invalid_declaration", ERROR, subject, error.message, (module.relative, node.lineno))
             return None
 
     def _scope(self, module: _Module) -> tuple[str, str] | None:
@@ -269,38 +375,83 @@ class _Scanner:
             return None
         return parts[0], parts[1]
 
+    @staticmethod
+    def _task_like(node: ast.ClassDef) -> bool:
+        fields = {*Task.declaration_fields, "abstract"}
+        for statement in node.body:
+            assigned = _assigned(statement)
+            if (assigned is not None and assigned[0] in fields) or (
+                isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)) and statement.name in _ENTRY_METHODS
+            ):
+                return True
+        return False
+
     def definitions(self, module: _Module) -> Iterator[TaskDefinition]:
-        for function in module.functions.values():
-            decorator = self._decorator(module, function)
-            if decorator is None:
+        for node in module.classes.values():
+            subject = f"{module.relative}:{node.name}"
+            chain = self.chain(module, node)
+            if chain.unfollowed and (chain.base is not None or self._task_like(node)):
+                for owner, expression in chain.unfollowed:
+                    base = _dotted(expression) or ast.unparse(expression)
+                    message = (
+                        f"the base {base} cannot be followed without importing it; derive from a bricksmith base "
+                        "or a class defined in the project (same module, relative or project import)"
+                    )
+                    self.report("unfollowed_base", ERROR, subject, message, (owner.relative, expression.lineno))
                 continue
-            declaration = self._declaration(module, function, decorator)
+            if chain.base is None or self._abstract(module, node, subject):
+                continue
+            declaration = self._declaration(module, node, chain, chain.base)
             scope = self._scope(module)
             if scope is None:
                 message = "a task file must live under <catalog>/<schema>/ with identifier folder names"
-                self.report("invalid_scope", ERROR, f"{module.relative}:{function.name}", message, (module.relative, 0))
+                self.report("invalid_scope", ERROR, subject, message, (module.relative, 0))
             if declaration is None or scope is None:
                 continue
-            yield self._definition(module, function, declaration, scope)
+            yield self._definition(module, node, chain, declaration, scope)
+
+    def _abstract(self, module: _Module, node: ast.ClassDef, subject: str) -> bool:
+        for statement in node.body:
+            assigned = _assigned(statement)
+            if assigned is None or assigned[0] != "abstract":
+                continue
+            try:
+                value = ast.literal_eval(assigned[1])
+            except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+                value = None
+            if not isinstance(value, bool):
+                message = "abstract must be the literal True or False"
+                self.report("invalid_declaration", ERROR, subject, message, (module.relative, statement.lineno))
+                return True
+            return value
+        return False
 
     def _definition(
-        self, module: _Module, function: _Function, declaration: TaskDeclaration, scope: tuple[str, str]
+        self,
+        module: _Module,
+        node: ast.ClassDef,
+        chain: _Chain,
+        declaration: TaskDeclaration,
+        scope: tuple[str, str],
     ) -> TaskDefinition:
-        where = (module.relative, function.lineno)
+        where = (module.relative, node.lineno)
         sites = {ReadSite(name, DATA, DECLARED, *where) for name in declaration.reads}
         sites |= {ReadSite(name, EXTERNAL, DECLARED, *where) for name in declaration.external}
         sites |= {ReadSite(name, TEMPORAL, DECLARED, *where) for name in declaration.state}
         covered = bool(sites)
         found = _Found()
-        parameters = [arg.arg for arg in (*function.args.posonlyargs, *function.args.args)]
-        self.infer(module, function, frozenset(parameters[:1]), found, set())
+        seen: set[object] = set()
+        for entry in _ENTRY_METHODS:
+            if entry in chain.methods:
+                owner, method = chain.methods[entry]
+                self.infer(owner, method, frozenset(_positional(method)[1:2]), found, seen, methods=chain.methods)
         subject = f"{scope[0]}.{scope[1]}.{declaration.name}"
         for path, line in sorted(found.dynamic):
             message = (
                 "a read name is computed at run time; it is assumed to be covered by the declared reads"
                 if covered
                 else "a read name is computed at run time and the task declares no reads; "
-                "declare it with reads=, external= or state="
+                "declare it with reads, external or state"
             )
             self.report("dynamic_read", INFO if covered else ERROR, subject, message, (path, line))
         for path, line, name in sorted(found.unfollowed):
@@ -310,9 +461,9 @@ class _Scanner:
             catalog=scope[0],
             schema=scope[1],
             declaration=declaration,
-            function=function.name,
+            cls=node.name,
             path=module.relative,
-            line=function.lineno,
+            line=node.lineno,
             reads=tuple(sorted(sites | found.sites)),
         )
 
@@ -328,9 +479,9 @@ def _candidates(project: Project) -> Iterator[Path]:
 
 
 def discover(project: Project) -> Discovery:
-    """Find every task under the project's catalogs root by parsing source files.
+    """Find every task class under the project's catalogs root by parsing source files.
 
-    Only files mentioning ``bricksmith`` are parsed. Exclusions are glob patterns matched against
+    Only files defining a class are parsed. Exclusions are glob patterns matched against
     the path relative to the project root (``*`` also crosses ``/``).
     """
     scanner = _Scanner(project)
@@ -343,8 +494,8 @@ def discover(project: Project) -> Discovery:
         try:
             text = path.read_text(encoding="utf-8")
         except (OSError, ValueError):
-            text = "bricksmith"
-        if "bricksmith" not in text:
+            text = "class"
+        if "class" not in text:
             continue
         files.append(relative)
         module = scanner.load(path)
