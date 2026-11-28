@@ -233,3 +233,62 @@ def test_a_built_in_base_is_resolved_by_name(tmp_path: Path, monkeypatch: pytest
     files = {"catalogs/main/s/a.py": "from bricksmith.tasks import ProbeStep\nclass Notify(ProbeStep):\n    pass\n"}
     (notify,) = found(tmp_path, files).definitions
     assert (notify.declaration.kind, notify.declaration.outputs) == ("probe_step", ())
+
+
+def test_attributes_follow_the_c3_linearization_like_the_imported_class(tmp_path: Path) -> None:
+    source = """
+        from bricksmith.tasks import MergeTable, Task
+
+        class Base(Task):
+            abstract = True
+            static = False
+            reads = "raw"
+
+        class A(Base):
+            abstract = True
+
+        class B(Base):
+            abstract = True
+            static = True
+
+        class C(A, B):
+            pass
+
+        class Keyed(Task):
+            abstract = True
+            enabled = False
+
+        class D(MergeTable, Keyed):
+            schema = {"id": "bigint"}
+            keys = "id"
+    """
+    discovery = found(tmp_path, {"catalogs/main/s/a.py": source})
+    tasks = by_name(discovery)
+    namespace: dict[str, object] = {}
+    exec(textwrap.dedent(source), namespace)  # noqa: S102 - the same synthetic source, imported
+    imported = {name: namespace[name].declaration for name in ("C", "D")}  # type: ignore[attr-defined]
+    assert tasks["c"].declaration == imported["C"]
+    assert tasks["c"].declaration.static
+    assert tasks["d"].declaration == imported["D"]
+    assert not tasks["d"].declaration.enabled
+    assert discovery.diagnostics == ()
+
+
+def test_bases_without_a_consistent_order_are_reported(tmp_path: Path) -> None:
+    files = {
+        "catalogs/main/s/a.py": """
+            from bricksmith.tasks import Task
+
+            class X(Task):
+                abstract = True
+
+            class Y(X):
+                abstract = True
+
+            class Z(X, Y):
+                pass
+        """,
+    }
+    discovery = found(tmp_path, files)
+    assert discovery.definitions == ()
+    assert [(d.code, d.subject) for d in discovery.diagnostics] == [("invalid_declaration", "catalogs/main/s/a.py:Z")]

@@ -97,6 +97,38 @@ class _Chain:
     assigned: dict[str, tuple[_Module, ast.expr]] = field(default_factory=dict)
     methods: dict[str, tuple[_Module, _Function]] = field(default_factory=dict)
     unfollowed: list[tuple[_Module, ast.expr]] = field(default_factory=list)
+    consistent: bool = True
+
+
+type _Node = tuple[_Module, ast.ClassDef] | type[Task]
+
+
+@dataclass(frozen=True)
+class _Linear:
+    """A class's linearization (itself first), the bases left out and whether C3 could order them."""
+
+    order: tuple[_Node, ...]
+    unfollowed: list[tuple[_Module, ast.expr]]
+    consistent: bool = True
+
+
+def _identity(node: _Node) -> object:
+    return node if isinstance(node, type) else (node[0].path, node[1].name)
+
+
+def _c3(sequences: list[list[_Node]]) -> list[_Node] | None:
+    """Merge linearizations as Python's C3 does; ``None`` when no consistent order exists."""
+    pending = [sequence for sequence in sequences if sequence]
+    result: list[_Node] = []
+    while pending:
+        tails = {_identity(item) for sequence in pending for item in sequence[1:]}
+        head = next((sequence[0] for sequence in pending if _identity(sequence[0]) not in tails), None)
+        if head is None:
+            return None
+        result.append(head)
+        pending = [s[1:] if _identity(s[0]) == _identity(head) else s for s in pending]
+        pending = [sequence for sequence in pending if sequence]
+    return result
 
 
 def _dotted(node: ast.expr) -> str | None:
@@ -135,6 +167,7 @@ class _Scanner:
         self.diagnostics: list[Diagnostic] = []
         self._modules: dict[Path, _Module | None] = {}
         self._chains: dict[tuple[Path, str], _Chain] = {}
+        self._linear: dict[tuple[Path, str], _Linear] = {}
 
     def relative(self, path: Path) -> str:
         return path.resolve().relative_to(self.root).as_posix()
@@ -245,40 +278,68 @@ class _Scanner:
         owner, _, name = dotted.rpartition(".")
         return _builtin(name) if owner in module.bricksmith_modules else None
 
-    def chain(
+    def linearize(
         self, module: _Module, node: ast.ClassDef, resolving: frozenset[tuple[Path, str]] = frozenset()
-    ) -> _Chain:
-        """Resolve ``node`` along its bases; bases that cannot be followed are listed, never imported."""
+    ) -> _Linear:
+        """Return the C3 linearization of ``node`` over the parsed classes and the built-in bases.
+
+        Bases that cannot be followed are left out and listed; built-in bases contribute their real MRO.
+        """
         key = (module.path, node.name)
-        if key in self._chains:
-            return self._chains[key]
-        result = _Chain()
-        for expression in reversed(node.bases):
+        if key in self._linear:
+            return self._linear[key]
+        unfollowed: list[tuple[_Module, ast.expr]] = []
+        sequences: list[list[_Node]] = []
+        direct: list[_Node] = []
+        consistent = True
+        for expression in node.bases:
             builtin = self._bricksmith_base(module, expression)
-            if builtin in MIXINS:
-                result.mixins.insert(0, builtin)
-                result.base = result.base or Task
-                continue
             if builtin is not None:
-                result.base = builtin
+                sequences.append([item for item in builtin.__mro__ if item is not object])
+                direct.append(builtin)
                 continue
             found = self._lookup(module, expression)
             if found is None or found[1] not in found[0].classes or (found[0].path, found[1]) in resolving:
-                result.unfollowed.append((module, expression))
+                unfollowed.append((module, expression))
                 continue
-            parent = self.chain(found[0], found[0].classes[found[1]], resolving | {key})
-            if parent.base is not None and (result.base is None or parent.base is not Task):
-                result.base = parent.base
-            result.mixins[:0] = [m for m in parent.mixins if m not in result.mixins]
-            result.assigned.update(parent.assigned)
-            result.methods.update(parent.methods)
-            result.unfollowed.extend(parent.unfollowed)
-        for statement in node.body:
-            assigned = _assigned(statement)
-            if assigned is not None:
-                result.assigned[assigned[0]] = (module, assigned[1])
-            elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                result.methods[statement.name] = (module, statement)
+            parent = self.linearize(found[0], found[0].classes[found[1]], resolving | {key})
+            sequences.append(list(parent.order))
+            direct.append(parent.order[0])
+            unfollowed.extend(parent.unfollowed)
+            consistent = consistent and parent.consistent
+        merged = _c3([*sequences, direct])
+        result = _Linear(((module, node), *(merged or ())), unfollowed, consistent=consistent and merged is not None)
+        self._linear[key] = result
+        return result
+
+    def chain(self, module: _Module, node: ast.ClassDef) -> _Chain:
+        """Resolve ``node`` along its C3 linearization: each class's own body, nearest class first."""
+        key = (module.path, node.name)
+        if key in self._chains:
+            return self._chains[key]
+        linear = self.linearize(module, node)
+        builtins = [item for item in linear.order if isinstance(item, type)]
+        result = _Chain(
+            base=next((item for item in builtins if item not in MIXINS), None),
+            mixins=[item for item in builtins if item in MIXINS],
+            unfollowed=linear.unfollowed,
+            consistent=linear.consistent,
+        )
+        for item in reversed(linear.order):
+            if isinstance(item, type):
+                for name in vars(item):
+                    result.assigned.pop(name, None)
+                    result.methods.pop(name, None)
+                continue
+            owner, cls = item
+            for statement in cls.body:
+                assigned = _assigned(statement)
+                if assigned is not None:
+                    result.assigned[assigned[0]] = (owner, assigned[1])
+                    result.methods.pop(assigned[0], None)
+                elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    result.methods[statement.name] = (owner, statement)
+                    result.assigned.pop(statement.name, None)
         self._chains[key] = result
         return result
 
@@ -398,6 +459,10 @@ class _Scanner:
         for node in module.classes.values():
             subject = f"{module.relative}:{node.name}"
             chain = self.chain(module, node)
+            if not chain.consistent:
+                message = "the bases have no consistent method resolution order, so Python cannot create the class"
+                self.report("invalid_declaration", ERROR, subject, message, (module.relative, node.lineno))
+                continue
             if chain.unfollowed and (chain.base is not None or self._task_like(node)):
                 for owner, expression in chain.unfollowed:
                     base = _dotted(expression) or ast.unparse(expression)

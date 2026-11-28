@@ -297,6 +297,19 @@ def test_failure_blocks_dependents_and_keeps_independent_branch(execution_projec
     assert RunReport.from_dict(loaded) == report
 
 
+def test_a_class_whose_declaration_changed_after_planning_fails(execution_project: Path) -> None:
+    graph = graph_of(execution_project)
+    plan = build_plan(graph, roots=[tid("side")])
+    side = execution_project / "catalogs/main/sales/side.py"
+    side.write_text(side.read_text(encoding="utf-8").replace("'side_table'\n", "'side_table'\n    protected = True\n"))
+    report = run_plan(plan, project_root=execution_project, execution=CTX, table_io=InMemoryTableIO())
+    (result,) = report.results
+    assert (result.state, result.reason, result.writes) == ("failed", "declaration changed", ())
+    assert result.error is not None
+    assert result.error["code"] == ValidationError.code
+    assert "declares other protected than the plan" in result.error["message"]
+
+
 def test_fail_fast_leaves_remaining_not_run(execution_project: Path) -> None:
     graph = graph_of(execution_project)
     context = ExecutionContext(environment="test", parameters={"fail": "raw"})

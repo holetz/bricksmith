@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import time
 import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -20,6 +21,7 @@ from bricksmith.ops.events import (
     RunEvents,
 )
 from bricksmith.plan import PlanEntry, check_authorization, validate_plan
+from bricksmith.plan.build import DEFAULT_OPERATION
 from bricksmith.plan.model import RUN
 from bricksmith.runner.context import TaskContext
 from bricksmith.runner.loader import load_task_class
@@ -96,6 +98,12 @@ class _Worker:
             return TaskResult(
                 entry.task_id, FAILED, "import failed", 0, _error(error), seconds=time.monotonic() - started
             )
+        try:
+            _check_declaration(cls, entry)
+        except ValidationError as error:
+            return TaskResult(
+                entry.task_id, FAILED, "declaration changed", 0, _error(error), seconds=time.monotonic() - started
+            )
         attempts = 0
         wait_for = self.retry.delay
         while True:
@@ -160,6 +168,42 @@ class _Worker:
             entry.task_id, state, reason, attempts, error, (), tuple(ctx.writes), time.monotonic() - started,
             stability, models, engines,
         )  # fmt: skip
+
+
+def _plain(value: object) -> object:
+    """Return ``value`` as JSON would carry it, so a plan read from a file compares equal."""
+    return json.loads(json.dumps(value, sort_keys=True, default=str))
+
+
+def _check_declaration(cls: type[Task], entry: PlanEntry) -> None:
+    """Fail when the imported class declares other effects than the planned node (kind, options, sinks, sizes).
+
+    Identity, outputs and reads are left out: the loader finds the class by name and the write guard
+    refuses outputs outside the plan's targets. A period table's slice options are resolved by the plan.
+    """
+    declared = cls.declaration
+    options = dict(declared.options)
+    planned = [dict(t.options) for t in entry.targets[: len(declared.outputs)]]
+    if isinstance(options.pop("period", None), dict):
+        options.pop("partitions", None)
+        for item in planned:
+            item.pop("partitions", None)
+    operations = tuple(sorted(declared.operations)) or (str(options.get("write") or DEFAULT_OPERATION),)
+    found = {
+        "kind": (declared.kind, entry.kind),
+        "options": ([options] * len(planned), planned),
+        "operations": ([operations] * len(planned), [t.operations for t in entry.targets[: len(planned)]]),
+        "protected": ([declared.protected] * len(planned), [t.protected for t in entry.targets[: len(planned)]]),
+        "external_sinks": (sorted(declared.external_sinks), entry.sinks),
+        "ops": (declared.ops, entry.ops),
+    }
+    drift = [name for name, (now, then) in found.items() if _plain(now) != _plain(then)]
+    if drift:
+        msg = (
+            f"{entry.task_id}: the imported class {entry.cls} declares other {', '.join(drift)} than the plan; "
+            "plan again from the current source"
+        )
+        raise ValidationError(msg)
 
 
 def _engines(choices: list[EngineChoice]) -> tuple[dict[str, object], ...]:
