@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.errors import AuthorizationError
 from bricksmith.storage.errors import WriteSpecError
 from bricksmith.storage.spec import OBJECT_STRATEGIES, WriteSpec
-from bricksmith.storage.sql import INPUT, column_list, key_match, literal, partition_predicate, quote
+from bricksmith.storage.sql import INPUT, column_list, key_match, literal, metric_view_body, partition_predicate, quote
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -270,6 +270,10 @@ def _scd2_steps(spec: WriteSpec, base: Sequence[str], target: str, *, exists: bo
 
 
 def _object_steps(spec: WriteSpec, target: str, statement: object) -> list[Step]:
+    if spec.metric_view is not None:
+        body = metric_view_body(spec.metric_view)
+        sql = f"CREATE OR REPLACE VIEW {quote(target)} WITH METRICS LANGUAGE YAML AS $$\n{body}$$"
+        return [Step(MUTATE, "create or replace the metric view (where available)", sql)]
     if not isinstance(statement, str) or not statement.strip():
         msg = f"{spec.strategy} needs the defining SQL text as the written data"
         raise WriteSpecError(msg)

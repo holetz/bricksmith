@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 TABLE_STRATEGIES = ("overwrite", "static_refresh", "replace_partitions", "append", "merge", "scd2")
-OBJECT_STRATEGIES = ("view", "materialized_view", "function")
+OBJECT_STRATEGIES = ("view", "materialized_view", "function", "metric_view")
 STRATEGIES = (*TABLE_STRATEGIES, *OBJECT_STRATEGIES)
 EMPTY_POLICIES = ("fail", "skip", "allow_empty")
 LATE_POLICIES = ("fail", "drop", "accept")
@@ -30,6 +30,53 @@ class Window:
     def to_dict(self) -> dict[str, str]:
         """Return the serializable form."""
         return {"column": self.column, "end": self.end, "start": self.start}
+
+
+@dataclass(frozen=True)
+class MetricField:
+    """One metric view dimension or measure: a name, its SQL expression and an optional comment."""
+
+    name: str
+    expr: str
+    comment: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the serializable form."""
+        return {"comment": self.comment, "expr": self.expr, "name": self.name}
+
+
+@dataclass(frozen=True)
+class MetricJoin:
+    """One metric view join: the name it is referenced by, its source and the join condition."""
+
+    name: str
+    source: str
+    on: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the serializable form."""
+        return {"name": self.name, "on": self.on, "source": self.source}
+
+
+@dataclass(frozen=True)
+class MetricViewSpec:
+    """The typed body of a metric view."""
+
+    source: str
+    measures: tuple[MetricField, ...]
+    dimensions: tuple[MetricField, ...] = ()
+    filter: str = ""
+    joins: tuple[MetricJoin, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "dimensions": [d.to_dict() for d in self.dimensions],
+            "filter": self.filter,
+            "joins": [j.to_dict() for j in self.joins],
+            "measures": [m.to_dict() for m in self.measures],
+            "source": self.source,
+        }
 
 
 @dataclass(frozen=True)
@@ -58,6 +105,7 @@ class WriteSpec:
     target_checks: tuple[str, ...] = ()
     params: str = ""
     returns: str = ""
+    metric_view: MetricViewSpec | None = None
     extra: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
@@ -71,6 +119,7 @@ class WriteSpec:
             "input_checks": list(self.input_checks),
             "keys": list(self.keys),
             "late_input": self.late_input,
+            "metric_view": self.metric_view.to_dict() if self.metric_view else None,
             "on_empty": self.on_empty,
             "partition_by": list(self.partition_by),
             "partitions": [dict(p) for p in self.partitions],
@@ -177,6 +226,69 @@ def _partitions(
     return tuple(sorted(set(parts), key=repr))
 
 
+def _text(value: object, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{what} must be non-empty text, got {value!r}"
+        raise _fail(msg)
+    return value.strip()
+
+
+def _metric_fields(raw: object, what: str) -> tuple[MetricField, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+        msg = f"{what} must be a list of {{name, expr, comment}} mappings"
+        raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    fields: list[MetricField] = []
+    for item in entries:
+        if not set(item) <= {"name", "expr", "comment"}:
+            msg = f"{what} entry {item!r} takes only name, expr and comment"
+            raise _fail(msg)
+        comment = item.get("comment", "")
+        if not isinstance(comment, str):
+            msg = f"{what} comment must be text, got {comment!r}"
+            raise _fail(msg)
+        fields.append(
+            MetricField(_identifier(item.get("name"), f"{what} name"), _text(item.get("expr"), f"{what} expr"), comment)
+        )
+    return tuple(fields)
+
+
+def _metric_joins(raw: object) -> tuple[MetricJoin, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(
+        isinstance(item, dict) and set(item) == {"name", "source", "on"} for item in raw
+    ):
+        msg = "joins must be a list of {name, source, on} mappings"
+        raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    return tuple(
+        MetricJoin(_identifier(j["name"], "join name"), _text(j["source"], "join source"), _text(j["on"], "join on"))
+        for j in entries
+    )
+
+
+def _metric_view(options: Mapping[str, object]) -> MetricViewSpec:
+    """Validate the typed metric view body: a source, at least one measure, unique field names."""
+    spec = MetricViewSpec(
+        source=_text(options.get("source"), "metric view source"),
+        measures=_metric_fields(options.get("measures"), "measures"),
+        dimensions=_metric_fields(options.get("dimensions"), "dimensions"),
+        filter=_text(options["filter"], "metric view filter") if "filter" in options else "",
+        joins=_metric_joins(options.get("joins")),
+    )
+    if not spec.measures:
+        msg = "a metric view needs at least one measure"
+        raise _fail(msg)
+    names = [f.name for f in (*spec.dimensions, *spec.measures)] + [j.name for j in spec.joins]
+    if len(set(names)) != len(names):
+        msg = f"metric view dimension, measure and join names must be unique: {names}"
+        raise _fail(msg)
+    return spec
+
+
 def resolve_strategy(options: Mapping[str, object], operation: str | None) -> str:
     """Return the strategy: the operation when it names one, else ``metadata.write`` for the generic ``write``."""
     declared = options.get("write")
@@ -227,6 +339,7 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         target_checks=_texts(options, "target_checks"),
         params=str(options.get("params", "")),
         returns=str(options.get("returns", "")),
+        metric_view=_metric_view(options) if strategy == "metric_view" else None,
     )
     if strategy == "replace_partitions":
         if not partition_by and window is None and not partitions:

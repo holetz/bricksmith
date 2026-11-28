@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from bricksmith.registry.model import Registry
 
 LOG = logging.getLogger("bricksmith.storage")
+_OPTIONAL_OBJECTS = {"materialized_view": "materialized views", "metric_view": "metric views"}
 _UNSUPPORTED_MARKERS = ("not supported", "unsupported", "not available", "is not enabled", "pipelines")
 
 
@@ -260,9 +261,9 @@ class SparkTableIO:
             self.spark.sql(sql)
         except Exception as error:
             text = str(error).lower()
-            if strategy == "materialized_view" and any(m in text for m in _UNSUPPORTED_MARKERS):
+            if strategy in _OPTIONAL_OBJECTS and any(m in text for m in _UNSUPPORTED_MARKERS):
                 first = str(error).strip().splitlines()[0][:200] if str(error).strip() else "refused"
-                msg = f"materialized views are not supported here: {first}"
+                msg = f"{_OPTIONAL_OBJECTS[strategy]} are not supported here: {first}"
                 raise UnsupportedError(msg) from error
             raise
 

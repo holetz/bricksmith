@@ -35,6 +35,8 @@ TABLE_FIELDS = (
     "partition_by",
     "cluster_by",
 )
+#: Name-keyed attributes kept in declaration order, with the key a plain text value stands for.
+_ORDERED = {"schema": "type", "dimensions": "expr", "measures": "expr"}
 _COLUMN_KEYS = frozenset({"type", "nullable", "comment", "tags"})
 
 
@@ -201,19 +203,20 @@ def write_options(base: type[Task], values: Mapping[str, object]) -> dict[str, o
     """Return the write options ``base`` translates from merged attribute ``values``.
 
     Unset attributes (``None``, empty sequences and mappings) are left to the storage defaults.
-    ``schema`` becomes an ordered list of ``{"name", "type", ...}`` columns, since option mappings
-    are stored sorted.
+    ``schema``, ``dimensions`` and ``measures`` become ordered lists of ``{"name", ...}`` entries,
+    since option mappings are stored sorted.
     """
     options: dict[str, object] = {"write": getattr(base, "write_strategy", "")}
     for item in base.declaration_fields:
         value = values.get(item)
         if item not in FIELDS and value is not None and value not in ((), [], {}):
             options[item] = value
-    schema = options.get("schema")
-    if isinstance(schema, dict):
-        options["schema"] = [
-            {"name": name, **({"type": spec} if isinstance(spec, str) else spec)} for name, spec in schema.items()
-        ]
+    for item, key in _ORDERED.items():
+        value = options.get(item)
+        if isinstance(value, dict):
+            options[item] = [
+                {"name": name, **({key: spec} if isinstance(spec, str) else spec)} for name, spec in value.items()
+            ]
     return options
 
 
@@ -383,3 +386,25 @@ class SqlFunction(_SqlObject, builtin=True):
     write_strategy = "function"
     params: ClassVar[str] = ""
     returns: ClassVar[str | None] = None
+
+
+class MetricView(_SqlObject, builtin=True):
+    """A metric view whose body is rendered from typed attributes; it has no ``build``.
+
+    ``source`` is a table, view or query; ``dimensions`` and ``measures`` map a name to a SQL
+    expression or to ``{"expr", "comment"}``; ``filter`` is a SQL boolean expression and ``joins``
+    a list of ``{"name", "source", "on"}``. Declare the source's producer in ``reads``.
+    """
+
+    declaration_fields = (*FIELDS, "source", "dimensions", "measures", "filter", "joins")
+    write_strategy = "metric_view"
+    source: ClassVar[str | None] = None
+    dimensions: ClassVar[Mapping[str, str | Mapping[str, str]] | None] = None
+    measures: ClassVar[Mapping[str, str | Mapping[str, str]] | None] = None
+    filter: ClassVar[str | None] = None
+    joins: ClassVar[Sequence[Mapping[str, str]]] = ()
+
+    def run(self, ctx: TaskContext) -> object:
+        """Write the metric view; storage renders its body from the declared attributes."""
+        ctx.write(ctx.entry.targets[0].name, None)
+        return None

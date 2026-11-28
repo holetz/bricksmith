@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from bricksmith.storage.spec import MetricViewSpec
+
+METRIC_VIEW_VERSION = "1.1"
 
 INPUT = "{input}"
 
@@ -47,3 +52,31 @@ def column_list(columns: Sequence[str], prefix: str = "") -> str:
 def key_match(keys: Sequence[str], left: str, right: str) -> str:
     """Return the equality of every key between two aliases."""
     return " AND ".join(f"{left}.{quote(k)} = {right}.{quote(k)}" for k in keys)
+
+
+def _scalar(value: str) -> str:
+    """Render text as a double-quoted YAML scalar (JSON strings are valid YAML)."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def metric_view_body(spec: MetricViewSpec) -> str:
+    """Render the YAML body of a metric view from its typed fields, in declaration order."""
+    lines = [f"version: {METRIC_VIEW_VERSION}", f"source: {_scalar(spec.source)}"]
+    if spec.filter:
+        lines.append(f"filter: {_scalar(spec.filter)}")
+    if spec.joins:
+        lines.append("joins:")
+        for join in spec.joins:
+            lines += [
+                f"  - name: {_scalar(join.name)}",
+                f"    source: {_scalar(join.source)}",
+                f"    on: {_scalar(join.on)}",
+            ]
+    for section, fields in (("dimensions", spec.dimensions), ("measures", spec.measures)):
+        if fields:
+            lines.append(f"{section}:")
+            for item in fields:
+                lines += [f"  - name: {_scalar(item.name)}", f"    expr: {_scalar(item.expr)}"]
+                if item.comment:
+                    lines.append(f"    comment: {_scalar(item.comment)}")
+    return "\n".join(lines) + "\n"
