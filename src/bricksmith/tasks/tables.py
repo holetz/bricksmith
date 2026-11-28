@@ -7,6 +7,7 @@ rules and a declaration fails the same way at discovery and at import.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import TYPE_CHECKING, ClassVar
 
 from bricksmith.errors import ValidationError
@@ -314,6 +315,44 @@ class MergeTable(Table, builtin=True):
     update_columns: ClassVar[str | Sequence[str]] = ()
     window: ClassVar[Mapping[str, str] | None] = None
     late_input: ClassVar[str] = "fail"
+
+
+class FeatureTable(MergeTable, builtin=True):
+    """A closing-based feature table: one row per ``entity_keys`` and ``closing``, merged on that key.
+
+    ``features`` maps each name to ``{"description", "type", "owner", "default", "order"}`` and adds
+    its column to ``schema``, which declares the entity keys and the closing (and ``closing_key``).
+    ``frequency`` sets the closing calendar and ``availability_lag`` the periods after which a source
+    closing becomes known. ``keys`` and ``partition_by`` (unless ``cluster_by`` is set) are implied.
+    """
+
+    declaration_fields = (
+        *MergeTable.declaration_fields,
+        "entity_keys",
+        "closing",
+        "frequency",
+        "availability_lag",
+        "features",
+        "closing_key",
+    )
+    entity_keys: ClassVar[str | Sequence[str]] = ()
+    closing: ClassVar[str] = "closing_date"
+    frequency: ClassVar[str] = "monthly"
+    availability_lag: ClassVar[int] = 0
+    features: ClassVar[Mapping[str, Mapping[str, object]] | None] = None
+    closing_key: ClassVar[str | None] = None
+
+    @classmethod
+    def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
+        """Validate the feature definition, derive the table attributes it implies and declare the table."""
+        from bricksmith.mlops.featurestore.config import METADATA_KEY, table_values  # noqa: PLC0415 - keep the tasks import light
+
+        try:
+            definition, merged = table_values(values)
+        except ValidationError as error:
+            raise _fail(str(values.get("name") or default_name), error.message) from error
+        declaration = super().declare(default_name, merged)
+        return replace(declaration, options={**declaration.options, METADATA_KEY: definition.to_dict()})
 
 
 class AppendTable(Table, builtin=True):

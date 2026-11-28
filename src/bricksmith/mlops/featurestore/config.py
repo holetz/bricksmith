@@ -1,4 +1,4 @@
-"""The ``feature_table`` declaration of a task, the closing calendar and feature lookups (standard library only).
+"""The feature table definition of a ``FeatureTable`` task, the closing calendar and feature lookups (stdlib only).
 
 A feature table holds one row per entity and closing. Its primary key is the entity keys plus a DATE
 closing column; rows are stamped at the closing at which their source became available
@@ -12,13 +12,14 @@ import calendar
 import re
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.mlops.errors import FeatureStoreError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+#: The option key a ``FeatureTable`` task's validated definition travels under in its declaration options.
 METADATA_KEY = "feature_table"
 DAILY = "daily"
 WEEKLY = "weekly"
@@ -35,8 +36,9 @@ DOUBLE = "double"
 STRING = "string"
 #: Accepted feature column types: numeric as DOUBLE, categorical as STRING, plus documented arrays and maps.
 FEATURE_TYPES = (DOUBLE, STRING, "array<double>", "array<string>", "map<string,double>", "map<string,string>")
-WRITE_STRATEGY = "replace_partitions"
-KEYS = frozenset({"entity_keys", "closing", "frequency", "availability_lag", "features", "closing_key", "output"})
+#: The ``FeatureTable`` attributes that make up its definition.
+FIELDS = ("entity_keys", "closing", "frequency", "availability_lag", "features", "closing_key")
+KEYS = frozenset(FIELDS)
 FEATURE_KEYS = frozenset({"description", "type", "owner", "default", "order"})
 _IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -161,7 +163,6 @@ class FeatureTable:
     frequency: str = MONTHLY
     availability_lag: int = 0
     closing_key: str = ""
-    output: str = ""
 
     @property
     def primary_key(self) -> tuple[str, ...]:
@@ -182,8 +183,8 @@ class FeatureTable:
         raise FeatureStoreError(msg)
 
     def write_options(self) -> dict[str, object]:
-        """Return the write metadata this declaration implies: replace by closing, keyed by the primary key."""
-        return {"write": WRITE_STRATEGY, "partition_by": [self.closing], "keys": list(self.primary_key)}
+        """Return the table attributes this definition implies: partitioned by closing, keyed by the primary key."""
+        return {"partition_by": [self.closing], "keys": list(self.primary_key)}
 
     def to_dict(self) -> dict[str, Any]:
         """Return the serializable form."""
@@ -194,7 +195,6 @@ class FeatureTable:
             "entity_keys": list(self.entity_keys),
             "features": [f.to_dict() for f in self.features],
             "frequency": self.frequency,
-            "output": self.output,
         }
 
 
@@ -258,7 +258,11 @@ def _entity_keys(value: object) -> tuple[str, ...]:
 
 
 def parse_feature_table(value: object) -> FeatureTable:
-    """Validate the ``feature_table`` metadata value into a :class:`FeatureTable`."""
+    """Validate a feature table definition mapping into a :class:`FeatureTable`.
+
+    ``features`` maps each name to ``{description, type, owner, default, order}``, or is the list of
+    ``{name, ...}`` entries :meth:`FeatureTable.to_dict` returns.
+    """
     if not isinstance(value, dict):
         msg = "the declaration must be a mapping"
         raise _fail(msg)
@@ -278,56 +282,68 @@ def parse_feature_table(value: object) -> FeatureTable:
         msg = f"availability_lag must be a whole number of periods >= 0, got {lag!r}"
         raise _fail(msg)
     raw_features = value.get("features")
+    if isinstance(raw_features, list) and all(isinstance(item, dict) and "name" in item for item in raw_features):
+        raw_features = {item["name"]: {k: v for k, v in item.items() if k != "name"} for item in raw_features}
     if not isinstance(raw_features, dict) or not raw_features:
         msg = "features must be a non-empty mapping of name to {description, type, owner}"
         raise _fail(msg)
     features = tuple(_feature(name, raw) for name, raw in raw_features.items())
     closing_key = _ident(value["closing_key"], "closing_key") if value.get("closing_key") else ""
-    output = _text(value["output"], "output") if value.get("output") else ""
     taken = [*entity_keys, closing, *(f.name for f in features), *([closing_key] if closing_key else [])]
     if len(set(taken)) != len(taken):
         repeated = sorted({name for name in taken if taken.count(name) > 1})
         msg = f"a column is declared twice across keys, closing and features: {', '.join(repeated)}"
         raise _fail(msg)
-    return FeatureTable(entity_keys, features, closing, frequency, lag, closing_key, output)
+    return FeatureTable(entity_keys, features, closing, frequency, lag, closing_key)
 
 
-def feature_table_of(metadata: Mapping[str, object]) -> FeatureTable | None:
-    """Return the declaration in a task's ``metadata``, or ``None`` when it declares none."""
-    if METADATA_KEY not in metadata:
+def feature_table_of(options: Mapping[str, object]) -> FeatureTable | None:
+    """Return the definition in a task's declaration ``options``, or ``None`` when it is no ``FeatureTable``."""
+    if METADATA_KEY not in options:
         return None
-    return parse_feature_table(metadata[METADATA_KEY])
+    return parse_feature_table(options[METADATA_KEY])
 
 
-def declared_output(definition: FeatureTable, outputs: Sequence[str]) -> str:
-    """Return the task output the declaration describes: ``output`` when declared, else the only output."""
-    if definition.output:
-        found = [o for o in outputs if definition.output in (o, o.rsplit(".", 1)[-1])]
-        if len(found) != 1:
-            msg = f"output {definition.output!r} must name exactly one task output ({', '.join(outputs) or 'none'})"
-            raise _fail(msg)
-        return found[0]
-    if len(outputs) != 1:
-        msg = f"the task has several outputs ({', '.join(outputs)}); declare output"
-        raise _fail(msg)
-    return outputs[0]
+def _column_list(value: object) -> list[object]:
+    if isinstance(value, str):
+        return [value]
+    return list(cast("Sequence[object]", value)) if isinstance(value, (list, tuple)) else []
 
 
-def write_options(metadata: Mapping[str, object]) -> dict[str, object]:
-    """Return ``metadata`` with the write options a feature table implies; a conflicting declaration is refused.
+def table_values(values: Mapping[str, object]) -> tuple[FeatureTable, dict[str, object]]:
+    """Return the definition a ``FeatureTable``'s attributes declare and the table attributes they imply.
 
-    Absent ``write``, ``partition_by`` and ``keys`` are derived (replace by closing, keyed by the primary
-    key); a declared value must equal the derived one.
+    ``keys`` (the primary key) and ``partition_by`` (the closing, unless the table declares
+    ``cluster_by``) are derived and a declared value must equal the derived one. Each feature adds
+    its column to ``schema``, typed and described by the feature; ``schema`` declares the entity
+    keys and the closing.
     """
-    definition = parse_feature_table(metadata[METADATA_KEY])
-    merged = dict(metadata)
-    for key, expected in definition.write_options().items():
-        if key not in merged:
-            merged[key] = expected
-        elif merged[key] != expected:
-            msg = f"metadata {key}={merged[key]!r} conflicts with the feature table ({key}={expected!r})"
+    raw = {
+        key: list(value) if isinstance(value, tuple) else value
+        for key in FIELDS
+        if (value := values.get(key)) is not None and value != ()
+    }
+    definition = parse_feature_table(raw)
+    implied = definition.write_options()
+    if values.get("cluster_by"):
+        del implied["partition_by"]
+    merged = {key: value for key, value in values.items() if key not in KEYS}
+    for key, expected in implied.items():
+        declared = _column_list(merged.get(key))
+        if declared and declared != expected:
+            msg = f"{key}={declared!r} conflicts with the feature table ({key}={expected!r})"
             raise _fail(msg)
-    return merged
+        merged[key] = expected
+    schema = merged.get("schema")
+    columns = dict(cast("Mapping[str, object]", schema)) if isinstance(schema, dict) else {}
+    repeated = sorted(set(columns) & set(definition.feature_names))
+    if repeated:
+        msg = f"schema lists the features {repeated}; a feature declares its own column"
+        raise _fail(msg)
+    for feature in definition.features:
+        columns[feature.name] = {"type": feature.type, "comment": feature.description}
+    merged["schema"] = columns
+    return definition, merged
 
 
 # --- lookups ---------------------------------------------------------------------------------------------

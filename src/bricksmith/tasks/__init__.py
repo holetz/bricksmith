@@ -10,6 +10,7 @@ from bricksmith.tasks.declaration import (
 )
 from bricksmith.tasks.tables import (
     AppendTable,
+    FeatureTable,
     MaterializedView,
     MergeTable,
     MetricView,
@@ -46,6 +47,7 @@ __all__ = [
     "Condition",
     "Dashboard",
     "Dbt",
+    "FeatureTable",
     "ForEach",
     "MaterializedView",
     "MergeTable",
