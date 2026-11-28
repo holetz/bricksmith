@@ -3,7 +3,7 @@ type: how-to
 title: "Writing tables from tasks"
 description: "How to declare how a task output is written to Spark and Delta tables."
 resource: "src/bricksmith/storage/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-11-28T19:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -48,6 +48,39 @@ exclusive). `input_checks` and `target_checks` are SQL boolean expressions check
 write ([quality](quality.md)); `evolution` and `maintenance` are the [schema evolution](schema-evolution.md)
 policies. Protected outputs (`protected = True`) need their grant; the check happens before anything is
 read or written.
+
+## Layout, description and constraints
+
+Every table base takes the same layout and description attributes, independent of its strategy:
+
+```python
+class Orders(MergeTable):
+    keys = ("order_id",)
+    comment = "One row per order, merged daily"  # the table description
+    schema = {
+        "order_id": {"type": "bigint", "nullable": False, "comment": "Order identifier"},
+        "order_date": "date",
+        "amount": {"type": "decimal(12,2)", "comment": "Order total"},
+    }
+    primary_key = ("order_id",)
+    checks = {"positive_amount": "amount >= 0"}  # name -> SQL boolean expression
+    properties = {"quality.tier": "silver"}
+    cluster_by = ("order_date",)  # or "auto"; or partition_by = ("order_date",)
+```
+
+- `partition_by` is the physical layout (`PARTITIONED BY`); `cluster_by` is liquid clustering, a column list or
+  `"auto"` (`CLUSTER BY AUTO`). A table declares at most one of them; both is a declaration error. Columns they
+  name must be in `schema`.
+- `comment` is the table description; each column's `comment` in `schema` describes the column.
+- `primary_key` and `checks` become table constraints and `properties` table properties. Only what you declare is
+  managed: undeclared checks and properties on a live table are left alone.
+
+A missing table is created from the whole declaration in one statement: the columns with their types,
+nullability and comments, the table comment, the primary key, the checks, the properties and the
+`PARTITIONED BY` or `CLUSTER BY` clause. Later changes, clustering and comment included, go through
+[schema evolution](schema-evolution.md): with `evolution` declared (`{}` admits compatible changes), each run
+migrates the live table to the declaration before it writes, so a first run and a later run converge on the same
+table. Ownership, tags and grants are [governance](governance.md) attributes.
 
 ## Views, functions and metric views
 

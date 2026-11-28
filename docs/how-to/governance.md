@@ -3,7 +3,7 @@ type: how-to
 title: "Governance"
 description: "How to declare, plan and apply tags, grants and metadata for managed resources."
 resource: "src/bricksmith/governance/**"
-timestamp: "2026-10-14T00:16:29-03:00"
+timestamp: "2026-11-28T19:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -24,12 +24,40 @@ See `examples/governance/governance.toml` for a complete neutral example. Key id
   `--var` (the context catalog is the default `catalog`).
 - `[[policy]]` rules and `--hook module:callable` hooks map a classification to tags and grants.
 
+## Declare on a table task
+
+A [table task](writes.md) declares its own controls; `--project` adds the project's table tasks to the managed
+resources of `plan`, `apply` and `audit`, under their physical names:
+
+```python
+class Customers(MergeTable):
+    keys = ("customer_id",)
+    schema = {
+        "customer_id": "bigint",
+        "email": {"type": "string", "tags": {"sensitivity": "restricted"}},  # a column tag
+    }
+    owner = "data_owners"  # a logical principal, mapped per environment
+    tags = {"domain": "sales"}
+    grants = {"analysts": "SELECT", "stewards": ["SELECT", "MODIFY"]}
+    masks = {"email": "main.security.mask_email"}  # declared, reported as not applied
+    row_filter = "main.security.region_filter"  # declared, reported as not applied
+```
+
+- `owner` is stored as the owner tag (like `owner` in `governance.toml`) and must be mapped like any principal.
+- `tags` are table tags and the `tags` of a `schema` column are column tags (`column:tag` controls, read from
+  `information_schema.column_tags`). `grants` maps a logical principal to one privilege or a list.
+- `masks` (column to function) and `row_filter` are recorded as desired controls and always planned as
+  `unavailable`: there is no mutation adapter for them yet, so nothing is applied.
+- A table declared both in `governance.toml` and by a task is an error. The table `comment` and `properties` belong
+  to creation and [schema evolution](schema-evolution.md), not to governance.
+
 ## Run
 
 ```bash
 bricksmith governance plan  --config governance.toml --var schema=sales
 bricksmith governance apply --config governance.toml --var schema=sales --confirm
 bricksmith governance audit --config governance.toml --var schema=sales [--json]
+bricksmith governance plan  --config governance.toml --project .       # plus the table tasks' controls
 ```
 
 `plan` and `audit` also accept `--live state.json` to work offline.
