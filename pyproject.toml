@@ -19,7 +19,7 @@ dependencies = []
 [project.optional-dependencies]
 spark = ["databricks-connect"]
 sdk = ["databricks-sdk"]
-bundle = ["databricks-bundles"]
+bundle = ["databricks-bundles>=1.28"]
 mlops = ["mlflow", "scikit-learn"]
 features = ["databricks-feature-engineering"]
 feature-engines = ["numpy", "pyarrow"]
@@ -59,7 +59,7 @@ dev = [
 ]
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [
-  "databricks-bundles",
+  "databricks-bundles>=1.28",
   "databricks-connect>=17.3,<20",
   "databricks-sdk",
   "mlflow",

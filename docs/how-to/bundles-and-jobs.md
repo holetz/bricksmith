@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-11-29T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -131,6 +131,31 @@ the consuming job:
 "main.ref.codes" = "trigger"          # publish's trigger_tables includes codes' output table
 "main.sales.fx"  = "external"         # produced outside bricksmith; acknowledged
 ```
+
+## Declare the monitoring app
+
+The monitoring workspace app (`bricksmith app`) is a Databricks App declared from Python too. Add
+`bricksmith.app.bundle:load_resources` under `python: resources:` and set the variables `warehouse_id`,
+`monitoring_scope` (`catalog.schema` of the monitoring tables) and `app_allow_host` (the host the platform proxy
+forwards) per target. For more control call `monitoring_app(...)` from a resource function of your own:
+
+```python
+from bricksmith.app.bundle import monitoring_app
+
+
+def load(bundle):
+    return monitoring_app(
+        warehouse_id="${var.warehouse_id}",
+        scope="main.monitoring",
+        allow_hosts=["my-app.example.com"],
+        job_key="stability_run",  # the reprocess job: a job of this bundle, or job_id="123"
+        role_groups=["operator=ops"],  # workspace group to role, see the app's authorization
+    )
+```
+
+The app runs `bricksmith app --on-behalf-of`, binds the SQL warehouse with `CAN_USE` and the job with
+`CAN_MANAGE_RUN`, and declares the `sql` user API scope so the platform forwards each caller's token (add
+`postgres` through `scopes=` for a Lakebase accelerator). Needs `databricks-bundles` 1.28 or later.
 
 ## Inspect before deploying
 
