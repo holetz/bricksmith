@@ -8,6 +8,10 @@ from typing import Any
 import pytest
 
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.model.actions import action_row
+from bricksmith.monitor.model.alerts import replay_alerts
+from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.model.tables import ALERTS, RESULTS, SCHEMAS
 from bricksmith.monitor.operations import Operations as OperationsProtocol
 from bricksmith.monitor.stability.ops import Operations as StabilityOperations
 
@@ -35,11 +39,6 @@ def test_stability_decide_writes_the_act_row() -> None:
     row = ops.decide("orders", alert_id="a1", action="analysis", reason="looking", author="ana")
     assert row["alert_id"] == "a1" and row["author"] == "ana"
     assert sql.calls and sql.calls[0][1]["alert_id"] == "a1"
-
-
-from bricksmith.monitor.model.actions import action_row  # noqa: E402
-from bricksmith.monitor.model.ops import ModelOperations  # noqa: E402
-from bricksmith.monitor.model.tables import ALERTS, RESULTS, SCHEMAS  # noqa: E402
 
 
 def _ops(sql: FakeSql) -> ModelOperations:
@@ -115,3 +114,50 @@ def test_decide_is_act_with_the_entity_first() -> None:
     sql = FakeSql()
     row = _ops(sql).decide("m", alert_id="a1", action="analysis", reason="r", author="ana")
     assert row["model"] == "m" and row["author"] == "ana" and len(sql.calls) == 1
+
+
+class TableSql(FakeSql):
+    """Answers each read with the rows of the table named in the statement, as the warehouse returns text."""
+
+    def __init__(self, tables: dict[str, list[dict[str, Any]]]) -> None:
+        super().__init__()
+        self.tables = tables
+
+    def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+        super().run(statement, params)
+        for name, rows in self.tables.items():
+            if f"FROM main.mon.model_monitoring_{name} " in statement + " ":
+                return rows
+        return []
+
+
+def _stored() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    results = [
+        {"model": "m", "model_version": "1", "run_id": "r1", "monitoring_period": "2026-01", "data_period": "2026-01",
+         "segment": "", "column": "score", "metric": "psi", "family": "score_psi", "value": "0.3", "light": "red",
+         "rows": "500", "reason": ""},
+    ]  # fmt: skip
+    runs = [{"run_id": "r1", "model": "m", "status": "success", "finished_at": "2026-03-01"}]
+    return results, runs
+
+
+def test_replay_matches_the_core_replay_over_the_stored_rows() -> None:
+    results, runs = _stored()
+    sql = TableSql({"results": results, "runs": runs, "actions": []})
+    alerts = _ops(sql).replay("m", as_of="2026-02-01")
+    typed = [{**results[0], "value": 0.3, "rows": 500}]
+    _, expected = replay_alerts(typed, runs, created_at=NOW, actions=[], as_of="2026-02-01")
+    assert alerts == expected and alerts and alerts[0]["severity"] == "critical"
+    assert all(s.startswith("SELECT") for s, _ in sql.calls)  # a replay writes nothing
+    assert all(p == {"model": "m"} for _, p in sql.calls)
+
+
+def test_replay_folds_a_stored_action_into_the_alert_state() -> None:
+    results, runs = _stored()
+    first = _ops(TableSql({"results": results, "runs": runs, "actions": []})).replay("m", as_of="2026-02-01")[0]
+    act = action_row(model="m", alert_id=first["alert_id"], action="closed", reason="fixed", author="ana",
+                     created_at=NOW)  # fmt: skip
+    closed = _ops(TableSql({"results": results, "runs": runs, "actions": [act]})).replay("m", as_of="2026-02-01")
+    assert closed[0]["state"] == "closed"
+    with pytest.raises(MonitorError, match="model is required"):
+        _ops(FakeSql()).replay(" ")

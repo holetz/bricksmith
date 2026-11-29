@@ -432,6 +432,29 @@ bricksmith model-monitoring views --scope main.monitoring --declared churn,fraud
 
 Time to resolve is in `alert_response` and `response_summary`.
 
+## Workspace operations
+
+`bricksmith.monitor.model.ops.ModelOperations` reads and decides on the model monitoring tables through a SQL
+warehouse, with the same shape as the stability operations: both satisfy the `bricksmith.monitor.operations.Operations`
+protocol, so a surface written against it serves either monitor. It needs the dashboard views
+(`model-monitoring views`) and a runner that sends every value as a named parameter
+(`bricksmith.monitor.stability.sql.SqlRunner`).
+
+```python
+from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.stability.sql import SqlRunner
+
+ops = ModelOperations(SqlRunner(workspace, warehouse_id), "main.monitoring")
+ops.status()  # worst light per model, version and period
+ops.alerts("churn")  # the open-alert queue with each latest action
+ops.series("churn", metric="psi")  # stored results of the latest finished runs
+ops.act(model="churn", alert_id="…", action="closed", reason="fixed upstream", author="ana")
+ops.replay("churn", as_of="2026-02-01")  # alerts rebuilt from stored rows; writes nothing
+```
+
+`act` appends the row `model-monitoring act` builds, so a decision written through the operations and one written by
+hand are the same row and the next run honors either. `replay` is read-only.
+
 ## The monitoring report
 
 One self-contained report per model shows what a reviewer needs on one page:
