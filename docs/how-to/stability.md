@@ -795,6 +795,34 @@ mapped group, gets `403` naming the role. Without `--role-group` the role gate i
 floor. Every write and every refusal logs one line on the `bricksmith.app.audit` logger (user, role, route, outcome).
 Declaring the app as a bundle resource is not covered yet.
 
+#### Deciding from the app
+
+The decision form writes the same action rows as the `act` verbs; it adds no kind of row:
+
+- **ignore** is a `risk_accepted` with an end date. The date is pre-filled with the project default (7 days) and may
+  be moved up to the project maximum (90 days); a missing date, a date before today or one past the maximum is
+  refused. Set the window per project with `--ignore-days` and `--ignore-max-days` (at most 90); a plain
+  `risk_accepted` sent to the API obeys the same window.
+- **snooze** is a short `risk_accepted`, ending at most 3 days from today, whose reason starts with `snooze: `.
+- **close** takes the typed resolution (`fixed`, `expected`, `new_normal`, `false_positive`) on stability alerts; model
+  closures take none, as `model-monitoring act`.
+- **analysis** records that someone is looking, with no date.
+
+Tick several alerts in the queue to apply one decision to all of them (`POST /api/<monitor>/actions`, at most 200
+targets): every target is validated and version-checked before the first row is appended, so one bad target writes
+nothing. Every row is still signed by the forwarded identity.
+
+Writes are idempotent and refuse stale versions. Each alert in the queue carries `seen`, the id of its latest
+decision, and the page sends it back: a decision equal to the latest one is not appended again (a retried click is
+one row), and a decision over one the user did not see is refused `409` with the newer row, which the page then shows.
+Marks work the same way per selector (period, segment, column, metric).
+
+Until the next run folds a decision, the queue shows it at once: decisions written after the latest finished run are
+folded with the shared action rule on today's date and flagged `pending`. For model monitoring, the detail page offers
+a replay preview (`GET /api/model/replay?name=<model>&as_of=<date>`: the alerts a run would rebuild from the stored
+results, runs and decisions, writing nothing) and a rerun button that starts the `--job` run (`POST /api/model/rerun`),
+which re-judges the models and folds the decisions; stability keeps its reprocess button.
+
 ## Backtest a change
 
 Changing limits, trend, baseline, rules or persistence re-judges the whole window on the next run and can fail the

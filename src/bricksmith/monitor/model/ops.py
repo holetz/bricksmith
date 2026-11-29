@@ -1,10 +1,11 @@
 """Workspace operations on model monitoring: the one layer a workspace surface reads and decides through.
 
 :class:`ModelOperations` holds an injected SQL runner (``run(statement, params) -> rows``, see
-:mod:`bricksmith.monitor.stability.sql`). Reads select explicit columns of the dashboard views or of a table; ``act``
-appends the row :func:`bricksmith.monitor.model.actions.action_row` builds for the offline ``act`` verb;
-``replay`` folds the stored results, runs and actions of one model into the alerts a replay rebuilds. All values
-travel as named parameters, and only validated table names are part of a statement.
+:mod:`bricksmith.monitor.stability.sql`) and an optional jobs client. Reads select explicit columns of the dashboard
+views or of a table; ``act`` appends the row :func:`bricksmith.monitor.model.actions.action_row` builds for the offline
+``act`` verb; ``replay`` folds the stored results, runs and actions of one model into the alerts a replay rebuilds;
+``rerun`` starts the project's job, whose run re-judges the models and folds the decisions. All values travel as named
+parameters, and only validated table names are part of a statement.
 """
 
 from __future__ import annotations
@@ -67,11 +68,12 @@ class ModelOperations:
         scope: str,
         *,
         prefix: str = "model_monitoring_",
+        jobs: Any = None,  # noqa: ANN401 - a JobsAPI or a fake
         now: Callable[[], str] = _now,
     ) -> None:
-        """Bind the SQL runner, the tables' scope and prefix and a clock."""
+        """Bind the SQL runner, the tables' scope and prefix, an optional jobs client and a clock."""
         table_name(scope, prefix, ACTIONS)  # validates scope and prefix once
-        self.sql, self.scope, self.prefix, self._now = sql, scope, prefix, now
+        self.sql, self.scope, self.prefix, self.jobs, self._now = sql, scope, prefix, jobs, now
 
     def _t(self, name: str) -> str:
         return table_name(self.scope, self.prefix, name)
@@ -154,6 +156,19 @@ class ModelOperations:
             created_at=self._now(), actions=stored, as_of=as_of,
         )  # fmt: skip
         return alerts
+
+    def rerun(self, job_id: str | int) -> dict[str, Any]:
+        """Start a run of the project's job, which re-judges the models and folds the decisions; return its run id."""
+        if self.jobs is None:
+            msg = "model monitoring rerun needs a jobs client"
+            raise MonitorError(msg)
+        try:
+            job = int(job_id)
+        except (TypeError, ValueError):
+            msg = f"model monitoring rerun: job id must be a number, got {job_id!r}"
+            raise MonitorError(msg) from None
+        started = self.jobs.run_now(job_id=job)
+        return {"job_id": job, "run_id": getattr(started, "run_id", None)}
 
 
 def _need(value: str, what: str) -> str:

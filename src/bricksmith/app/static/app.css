@@ -14,3 +14,6 @@ input, select, button { font: inherit; margin: 0.15rem; }
 svg { border: 1px solid #ccc; background: #fafafa; }
 .filters { margin: 0.5rem 0; }
 .model .stability-only { display: none; }
+.stability .model-only { display: none; }
+.pending { background: #fff3c4; border-radius: 3px; padding: 0 0.3rem; }
+.hint { color: #666; margin: 0.25rem 0; }

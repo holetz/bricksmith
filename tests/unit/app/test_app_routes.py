@@ -60,7 +60,7 @@ def _client(
         }
         return {k: v for k, v in built.items() if k in monitors}
 
-    app = create_app(ops_for, allowed_hosts=(HOST,), **kwargs)
+    app = create_app(ops_for, allowed_hosts=(HOST,), clock=lambda: NOW, **kwargs)
     return TestClient(app, base_url=f"http://{HOST}"), sql, jobs, tokens
 
 

@@ -57,6 +57,22 @@ def test_the_page_covers_the_overview_the_detail_and_the_writes() -> None:
     assert "trend_lower" in script and "trend_upper" in script and "p.mark" in script  # band and marks
 
 
+def test_the_page_offers_every_decision_with_its_window_bulk_versions_and_the_pending_badge() -> None:
+    page = STATIC.joinpath("index.html").read_text()
+    script = STATIC.joinpath("app.js").read_text()
+    for element in ("action", "resolution", "until", "replay", "replayform", "rerunform"):
+        assert f'id="{element}"' in page and f'"{element}"' in script
+    for kind in ("ignore", "snooze", "closed", "analysis"):
+        assert f'<option value="{kind}">' in page
+    assert 'type="date"' in page and 'class="model-only"' in page and "pending" in page
+    for route in ("/api/policy", '/actions"', "/api/model/replay", "/api/model/rerun"):
+        assert route in script
+    for field in ("ignore_until", "ignore_max_days", "snooze_max_days", "resolutions", "seen", "targets", "decision"):
+        assert field in script
+    assert "row.pending" in script and "error.status === 409" in script
+    assert ".stability .model-only" in STATIC.joinpath("app.css").read_text()
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_script_parses() -> None:
     done = subprocess.run(

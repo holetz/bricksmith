@@ -161,3 +161,20 @@ def test_replay_folds_a_stored_action_into_the_alert_state() -> None:
     assert closed[0]["state"] == "closed"
     with pytest.raises(MonitorError, match="model is required"):
         _ops(FakeSql()).replay(" ")
+
+
+def test_rerun_starts_the_project_job_and_needs_a_jobs_client_and_a_numeric_id() -> None:
+    started: list[dict[str, Any]] = []
+
+    class Jobs:
+        def run_now(self, **kwargs: Any) -> Any:  # noqa: ANN401
+            started.append(kwargs)
+            return type("Run", (), {"run_id": 3})()
+
+    ops = ModelOperations(FakeSql(), "main.mon", jobs=Jobs(), now=lambda: NOW)
+    assert ops.rerun("42") == {"job_id": 42, "run_id": 3} and started == [{"job_id": 42}]
+    with pytest.raises(MonitorError, match="job id must be a number"):
+        ops.rerun("x")
+    with pytest.raises(MonitorError, match="needs a jobs client"):
+        _ops(FakeSql()).rerun(42)
+    assert started == [{"job_id": 42}]

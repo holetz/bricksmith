@@ -26,14 +26,19 @@
   <svg id="chart" width="720" height="240" role="img" aria-label="series with trend band and marks"></svg>
 
   <h3>Alert queue</h3>
+  <p class="hint">Tick alerts to decide on all of them at once; a decision no run has folded yet is marked
+    <span class="pending">pending</span>.</p>
   <table id="alerts"></table>
   <form id="actform">
-    <input name="alert_id" placeholder="alert id" required>
-    <select name="action"><option>analysis</option><option>closed</option><option>risk_accepted</option></select>
-    <input name="resolution" placeholder="resolution (closed)" class="stability-only">
-    <input name="valid_until" placeholder="until YYYY-MM-DD">
+    <input name="alert_id" placeholder="alert id (or tick alerts)">
+    <select name="action" id="action">
+      <option value="ignore">ignore</option><option value="snooze">snooze</option>
+      <option value="closed">close</option><option value="analysis">analysis</option>
+    </select>
+    <select name="resolution" id="resolution" class="stability-only"></select>
+    <input name="valid_until" id="until" type="date">
     <input name="reason" placeholder="reason" required>
-    <button>Save action</button>
+    <button>Save decision</button>
   </form>
 
   <h3>Run history</h3>
@@ -55,6 +60,19 @@
     <form id="redoform">
       <input name="periods" placeholder="2026-01,2026-02..2026-03" required>
       <button>Run job</button>
+    </form>
+  </div>
+
+  <div class="model-only">
+    <h3>Replay</h3>
+    <form id="replayform">
+      <input name="as_of" type="date">
+      <button>Preview the alerts a run rebuilds</button>
+    </form>
+    <table id="replay"></table>
+    <h3>Rerun</h3>
+    <form id="rerunform">
+      <button>Run the job (re-judges and folds the decisions)</button>
     </form>
   </div>
 </section>

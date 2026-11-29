@@ -2,7 +2,7 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { kind: "", name: "", points: [] };
+const state = { kind: "", name: "", points: [], alerts: [], marks: [], selected: new Set(), policy: null };
 
 function showError(message) {
   $("err").textContent = message || "";
@@ -14,8 +14,116 @@ async function api(path, body) {
     : {};
   const reply = await fetch(path, init);
   const data = await reply.json();
-  if (!reply.ok) throw new Error(data.error || String(reply.status));
+  if (!reply.ok) {
+    const error = new Error(data.error || String(reply.status));
+    error.status = reply.status;
+    throw error;
+  }
   return data;
+}
+
+// Today plus some days, as YYYY-MM-DD (the policy's today, so the bounds match the server's).
+function addDays(day, days) {
+  const date = new Date(day + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}
+
+// The alert queue: a checkbox per alert for bulk decisions, a pending badge until a run folds the decision.
+function fillAlerts(rows) {
+  const table = $("alerts");
+  const columns = ["alert_id", "severity", "effective_state", "state", "action", "valid_until", "message"];
+  state.alerts = rows;
+  state.selected = new Set([...state.selected].filter((id) => rows.some((r) => r.alert_id === id)));
+  table.replaceChildren();
+  const head = table.insertRow();
+  ["", ...columns, ""].forEach((column) => {
+    const th = document.createElement("th");
+    th.textContent = column;
+    head.appendChild(th);
+  });
+  rows.forEach((row) => {
+    const tr = table.insertRow();
+    tr.className = "pick";
+    const box = document.createElement("input");
+    box.type = "checkbox";
+    box.checked = state.selected.has(row.alert_id);
+    box.onclick = (event) => event.stopPropagation();
+    box.onchange = () => (box.checked ? state.selected.add(row.alert_id) : state.selected.delete(row.alert_id));
+    tr.insertCell().appendChild(box);
+    columns.forEach((column) => {
+      const value = row[column];
+      tr.insertCell().textContent = value === null || value === undefined ? "" : String(value);
+    });
+    const badge = tr.insertCell();
+    if (row.pending) {
+      badge.textContent = "pending";
+      badge.className = "pending";
+    }
+    tr.onclick = () => { $("actform").elements.alert_id.value = row.alert_id; };
+  });
+}
+
+const seenOf = (id) => state.alerts.find((r) => r.alert_id === id)?.seen;
+
+// Bound the end date to the decision: ignore up to the project maximum (pre-filled with its default), snooze up to
+// its own maximum, and no date for a closure or an analysis; the resolution only for a closure.
+function syncDecision() {
+  const policy = state.policy;
+  const action = $("action").value;
+  const until = $("until");
+  $("resolution").hidden = action !== "closed";
+  until.disabled = !policy || (action !== "ignore" && action !== "snooze");
+  if (until.disabled) {
+    until.value = "";
+    return;
+  }
+  const max = action === "snooze" ? policy.snooze_max_days : policy.ignore_max_days;
+  until.min = policy.today;
+  until.max = addDays(policy.today, max);
+  until.value = action === "snooze" ? addDays(policy.today, 1) : policy.ignore_until;
+}
+
+async function loadPolicy() {
+  try {
+    state.policy = (await api("/api/policy")).policy;
+    syncDecision();
+  } catch (error) {
+    showError(error.message);
+  }
+}
+
+function resolutions() {
+  const values = (state.policy?.resolutions || {})[state.kind] || [];
+  const select = $("resolution");
+  select.replaceChildren();
+  values.forEach((value) => {
+    const option = document.createElement("option");
+    option.value = value;
+    option.textContent = value;
+    select.appendChild(option);
+  });
+}
+
+function decide(body) {
+  if (body.action !== "ignore" && body.action !== "snooze") delete body.valid_until;
+  if (body.action !== "closed") delete body.resolution;
+  if (state.selected.size) {
+    delete body.alert_id;
+    const targets = [...state.selected].map((id) => ({ name: state.name, alert_id: id, seen: seenOf(id) ?? "" }));
+    return api("/api/" + state.kind + "/actions", { decision: body, targets }).then((reply) => {
+      state.selected.clear();
+      return reply;
+    });
+  }
+  if (!body.alert_id) throw new Error("pick an alert: type its id or tick it in the queue");
+  const seen = seenOf(body.alert_id);
+  return api("/api/" + state.kind + "/action", { ...body, name: state.name, ...(seen === undefined ? {} : { seen }) });
+}
+
+function markSeen(body) {
+  const held = state.marks.find((m) => m.period === body.period && !m.segment && !m.column && !m.metric);
+  return held ? held.mark_id : "";
 }
 
 function fill(table, columns, rows, pick) {
@@ -94,6 +202,10 @@ async function openDetail(kind, name) {
   document.body.className = kind;
   $("detail").hidden = false;
   $("title").textContent = kind + ": " + name;
+  state.selected.clear();
+  $("replay").replaceChildren();
+  resolutions();
+  syncDecision();
   await refresh();
 }
 
@@ -108,13 +220,12 @@ async function refresh() {
     options($("segment"), distinct("segment"));
     state.points = points;
     draw();
-    fill($("alerts"), ["alert_id", "severity", "effective_state", "state", "action", "valid_until", "message"],
-      (await api(base + "alerts" + query())).alerts);
+    fillAlerts((await api(base + "alerts" + query())).alerts);
     fill($("runs"), ["started_at", "status", "gate", "latest_period", "red", "yellow", "message"],
       (await api(base + "runs" + query())).runs);
     if (state.kind === "stability") {
-      fill($("marks"), ["period", "mark", "reason", "author", "valid_until"],
-        (await api(base + "marks" + query())).marks);
+      state.marks = (await api(base + "marks" + query())).marks;
+      fill($("marks"), ["period", "mark", "reason", "author", "valid_until"], state.marks);
     }
   } catch (error) {
     showError(error.message);
@@ -169,8 +280,10 @@ function form(id, send) {
       showError();
       await send(body);
       event.target.reset();
+      syncDecision();
       await refresh();
     } catch (error) {
+      if (error.status === 409) await refresh(); // someone decided first: show their decision, then the refusal
       showError(error.message);
     }
   };
@@ -178,12 +291,31 @@ function form(id, send) {
 
 document.addEventListener("DOMContentLoaded", () => {
   ["column", "metric", "segment"].forEach((id) => { $(id).onchange = draw; });
-  form("actform", (body) => api("/api/" + state.kind + "/action", { ...body, name: state.name }));
+  $("action").onchange = syncDecision;
+  form("actform", decide);
   form("markform", (body) => {
     const unmark = body.mark === "unmark";
     if (unmark) delete body.mark;
-    return api(unmark ? "/api/stability/unmark" : "/api/stability/mark", { ...body, name: state.name });
+    const seen = markSeen(body);
+    return api(unmark ? "/api/stability/unmark" : "/api/stability/mark", { ...body, name: state.name, seen });
   });
   form("redoform", (body) => api("/api/stability/reprocess", body));
+  $("replayform").onsubmit = async (event) => {
+    event.preventDefault();
+    try {
+      showError();
+      const asOf = event.target.elements.as_of.value;
+      const path = "/api/model/replay" + query() + (asOf ? "&as_of=" + encodeURIComponent(asOf) : "");
+      fill($("replay"), ["alert_id", "severity", "state", "action", "valid_until", "message"],
+        (await api(path)).replay);
+    } catch (error) {
+      showError(error.message);
+    }
+  };
+  form("rerunform", async () => {
+    const started = (await api("/api/model/rerun", {})).rerun;
+    $("age").textContent = "started run " + started.run_id + " of job " + started.job_id;
+  });
+  loadPolicy();
   loadOverview();
 });
