@@ -91,7 +91,7 @@ KEYS = frozenset({
     "sample", "references", "features", "feature_binning", "critical_fields", "metrics", "label_lag", "limits",
     "gate", "min_rows", "max_periods", "score_bins", "calibration_bins", "scope", "prefix", "epsilon", "trend",
     "trend_metrics", "persistence", "control_min_points", "lags", "rules", "credit",
-    "psi_limits", "min_rows_per_bin", "psi_smoothing",
+    "psi_limits", "min_rows_per_bin", "psi_smoothing", "serving",
 })  # fmt: skip
 
 
@@ -267,6 +267,7 @@ class ModelMonitorConfig:
     psi_smoothing: str = EPSILON_FLOOR
     rules: tuple[LimitRule, ...] = ()
     credit: Credit | None = None
+    serving: bool = False
 
     @property
     def credit_options(self) -> Credit:
@@ -355,6 +356,8 @@ class ModelMonitorConfig:
             data["rules"] = [r.to_dict() for r in self.rules]
         if self.credit is not None:
             data["credit"] = self.credit.to_dict()
+        if self.serving:
+            data["serving"] = True
         return data
 
     def _base_dict(self) -> dict[str, Any]:
@@ -651,6 +654,13 @@ def _prefix(value: object) -> str:
     return prefix
 
 
+def _serving(value: object) -> bool:
+    if value is not None and not isinstance(value, bool):
+        msg = f"serving must be true or false, got {value!r}"
+        raise _fail(msg)
+    return bool(value)
+
+
 def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorConfig:
     """Validate one declaration mapping into a :class:`ModelMonitorConfig` (unknown keys are errors)."""
     if not isinstance(data, dict):
@@ -717,6 +727,7 @@ def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorCo
             psi_smoothing=_choice(data, "psi_smoothing", EPSILON_FLOOR, PSI_SMOOTHINGS),
             rules=_rules(data.get("rules"), oot, root),
             credit=credit,
+            serving=_serving(data.get("serving")),
         )
     except (TypeError, ValueError) as error:
         msg = f"invalid value: {error}"

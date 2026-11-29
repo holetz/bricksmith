@@ -25,6 +25,7 @@ from bricksmith.monitor.model.engine import (
     error_outcome,
     run_record,
 )
+from bricksmith.monitor.model.serving import serving_statements
 from bricksmith.monitor.model.tables import KINDS, RUNS, merge_rows, table_name, to_frame, write_options
 
 if TYPE_CHECKING:
@@ -189,6 +190,31 @@ def input_version(spark: Any, physical: str) -> str:  # noqa: ANN401 - session
     return str(rows[0]["version"]) if rows else ""
 
 
+def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[str]:  # noqa: ANN401 - a Spark session
+    """Replace the serving tables of a declaration with ``serving`` on; return the errors of the statements that failed.
+
+    The tables are read from the views that trust finished runs, which the same call creates first. A failure is
+    returned, never raised: the rows and the run record are already stored and serving cannot fail the check.
+    """
+    config = declaration.config
+    if not config.serving or spark is None:
+        return []
+    from datetime import UTC, datetime  # noqa: PLC0415 - tiny
+
+    scope = config.scope or declaration.physical.rsplit(".", 1)[0]
+    try:
+        statements = serving_statements(scope, config.prefix, run_id, datetime.now(UTC).isoformat(timespec="seconds"))
+    except MonitorError as error:
+        return [str(error)]
+    failed: list[str] = []
+    for statement in statements:
+        try:
+            spark.sql(statement)
+        except Exception as error:  # noqa: BLE001 - serving is a read accelerator, never a reason to fail the check
+            failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
+    return failed
+
+
 def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outcome:
     data = ctx.io.read(declaration.physical)
     spark = None if is_rows(data) else getattr(ctx.io, "spark", None) or getattr(data, "sparkSession", None)
@@ -204,7 +230,11 @@ def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outco
         raise
     for kind in KINDS:  # the run record is the last kind: readers trust only finished runs
         _write(store, kind, result.tables[kind])
-    return Outcome(**{**result.outcome.to_dict(), "output": declaration.output})
+    outcome = result.outcome.to_dict()
+    errors = create_serving(spark, declaration, run_id)  # after the run record: the views trust finished runs only
+    if errors:
+        outcome["message"] = f"{outcome['message']} (serving not written: {'; '.join(errors)})"
+    return Outcome(**{**outcome, "output": declaration.output})
 
 
 def _record_failure(store: _IOStore, declaration: Declaration, run_id: str, error: BaseException, version: str) -> None:
@@ -250,6 +280,7 @@ def summary_line(outcome: Mapping[str, Any]) -> str:
 
 __all__ = [
     "Declaration",
+    "create_serving",
     "declarations",
     "input_version",
     "model_monitoring_targets",

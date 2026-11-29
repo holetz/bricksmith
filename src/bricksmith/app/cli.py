@@ -50,9 +50,13 @@ def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str
         sql = SqlRunner(workspace, args.warehouse)
         built: dict[str, Operations] = {}
         if "stability" in kinds:
-            built["stability"] = StabilityOperations(sql, args.scope, prefix=args.stability_prefix, jobs=jobs)
+            built["stability"] = StabilityOperations(
+                sql, args.scope, prefix=args.stability_prefix, jobs=jobs, serving=getattr(args, "serving", False)
+            )
         if "model" in kinds:
-            built["model"] = ModelOperations(sql, args.scope, prefix=args.model_prefix, jobs=jobs)
+            built["model"] = ModelOperations(
+                sql, args.scope, prefix=args.model_prefix, jobs=jobs, serving=getattr(args, "serving", False)
+            )
         return built
 
     if args.on_behalf_of:
@@ -152,6 +156,11 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     parser.add_argument("--stability-prefix", default="stability_", help="stability table prefix (default stability_)")
     parser.add_argument(
         "--model-prefix", default="model_monitoring_", help="model monitoring table prefix (default model_monitoring_)"
+    )
+    parser.add_argument(
+        "--serving",
+        action="store_true",
+        help="read status and alerts from the serving tables the monitors' runs write (declare serving: true)",
     )
     parser.add_argument(
         "--job", help="workspace job id the reprocess (its runner takes --reprocess) and model rerun actions start"

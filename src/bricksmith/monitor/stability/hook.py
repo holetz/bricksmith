@@ -25,6 +25,7 @@ from bricksmith.monitor.stability.engine import (
     error_outcome,
 )
 from bricksmith.monitor.stability.rulestable import load_rules
+from bricksmith.monitor.stability.serving import serving_statements
 from bricksmith.monitor.stability.tables import (
     HISTORY_KINDS,
     KINDS,
@@ -231,6 +232,31 @@ def create_views(spark: Any, declaration: Declaration) -> list[str]:  # noqa: AN
     return failed
 
 
+def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[str]:  # noqa: ANN401 - a Spark session
+    """Replace the serving tables of a declaration with ``serving`` on; return the errors of the statements that failed.
+
+    The tables are read from the dashboard views, which the same call creates first. A failure is returned, never
+    raised: the rows are already stored and the serving layer cannot fail the check.
+    """
+    config = declaration.config
+    if not config.serving or spark is None:
+        return []
+    from datetime import UTC, datetime  # noqa: PLC0415 - tiny
+
+    scope = config.scope or declaration.physical.rsplit(".", 1)[0]
+    failed: list[str] = []
+    try:
+        statements = serving_statements(scope, config.prefix, run_id, datetime.now(UTC).isoformat(timespec="seconds"))
+    except MonitorError as error:
+        return [str(error)]
+    for statement in statements:
+        try:
+            spark.sql(statement)
+        except Exception as error:  # noqa: BLE001 - serving is a read accelerator, never a reason to fail the check
+            failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
+    return failed
+
+
 def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run's delivery and its upstream
     ctx: TaskContext,
     declaration: Declaration,
@@ -259,12 +285,15 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
         if result.tables[kind] or not store.exists(kind):
             _write(ctx, store, kind, result.tables[kind])  # an empty write creates the table for dashboards
     view_errors = create_views(spark, declaration)
+    serving_errors = create_serving(spark, declaration, run_id)
     if notifier is not None:
         for event in result.notifications:
             notifier.notify(event)  # never raises: delivery cannot fail the task, and runs after the rows are stored
     outcome = result.outcome
     if view_errors:
         outcome = replace(outcome, message=f"{outcome.message} (views not created: {'; '.join(view_errors)})")
+    if serving_errors:
+        outcome = replace(outcome, message=f"{outcome.message} (serving not written: {'; '.join(serving_errors)})")
     return Outcome(**{**outcome.to_dict(), "output": declaration.output})
 
 
@@ -324,6 +353,7 @@ __all__ = [
     "KEY",
     "SCHEMAS",
     "Declaration",
+    "create_serving",
     "create_views",
     "declarations",
     "delta_version",

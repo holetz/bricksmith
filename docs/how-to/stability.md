@@ -761,6 +761,24 @@ bricksmith --profile free stability reprocess --job <job id> --periods 2026-01..
   the entrypoint option `--reprocess 2026-01..2026-03` (a list or ranges), which becomes `run_plan(reprocess=...)`.
   Without `--job` the command keeps its offline form.
 
+### The serving tables
+
+`serving: true` in the declaration makes the run end by replacing four small tables in the stability scope, each
+selected from the views above (so their counts match the views by construction), after creating those views:
+
+- `stability_serving_status`: one row per dataset, the columns of `stability_datasets`;
+- `stability_serving_alerts`: the open alerts with their latest action, the columns of `stability_open_alerts` plus
+  `metric`, `column`, `last_period`, `opened_period` and `last_value`;
+- `stability_serving_series_index`: one row per series (dataset, version, segment, column, metric) with its point
+  count, first and latest period and latest status, so a reader lists series without scanning them;
+- `stability_serving_incidents`: the columns of `stability_incidents`.
+
+Every row also carries `serving_version` (the contract version, bumped when a column set changes), `run_id` and
+`served_at`; the column sets are `bricksmith.monitor.stability.serving.SERVING_COLUMNS`. The key is off by default and
+does not change the binning fingerprint; a statement that fails is reported in the run message and never fails the
+check. `Operations(..., serving=True)` and `bricksmith app --serving` read `status` and `alerts` from these tables and
+add `incidents` and `series_index`.
+
 ### The monitoring workspace app
 
 `bricksmith app` serves the monitoring workspace, a web app over those verbs and over the model monitoring
