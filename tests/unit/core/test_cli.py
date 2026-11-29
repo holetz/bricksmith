@@ -14,7 +14,10 @@ if TYPE_CHECKING:
 
     import pytest
 
-HEAVY = ("pyspark", "databricks", "mlflow", "sklearn", "pandas", "numpy", "requests", "databricks_bundles")
+HEAVY = (
+    "pyspark", "databricks", "mlflow", "sklearn", "pandas", "numpy", "requests", "databricks_bundles", "fastapi",
+    "starlette", "uvicorn",
+)  # fmt: skip
 
 
 def _run(code: str, cwd: Path | None = None, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
@@ -24,6 +27,7 @@ def _run(code: str, cwd: Path | None = None, env: dict[str, str] | None = None) 
 def test_import_and_help_load_no_heavy_module() -> None:
     code = (
         "import sys, bricksmith, bricksmith.context, bricksmith.params, bricksmith.env, bricksmith.clients\n"
+        "import bricksmith.app, bricksmith.app.cli\n"
         "from bricksmith.cli.main import main\n"
         "try:\n main(['--help'])\nexcept SystemExit: pass\n"
         "main(['context','show'])\n"

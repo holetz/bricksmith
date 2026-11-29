@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Monitoring workspace</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header><h1>Monitoring workspace</h1><span id="age"></span></header>
+<div id="err" role="alert"></div>
+
+<section id="overview">
+  <h2>Overview</h2>
+  <table id="entities"></table>
+</section>
+
+<section id="detail" hidden>
+  <h2 id="title"></h2>
+  <div class="filters">
+    <label>column <select id="column"></select></label>
+    <label>metric <select id="metric"></select></label>
+    <label>segment <select id="segment"></select></label>
+  </div>
+  <svg id="chart" width="720" height="240" role="img" aria-label="series with trend band and marks"></svg>
+
+  <h3>Alert queue</h3>
+  <table id="alerts"></table>
+  <form id="actform">
+    <input name="alert_id" placeholder="alert id" required>
+    <select name="action"><option>analysis</option><option>closed</option><option>risk_accepted</option></select>
+    <input name="resolution" placeholder="resolution (closed)" class="stability-only">
+    <input name="valid_until" placeholder="until YYYY-MM-DD">
+    <input name="reason" placeholder="reason" required>
+    <input name="author" placeholder="author">
+    <button>Save action</button>
+  </form>
+
+  <h3>Run history</h3>
+  <table id="runs"></table>
+
+  <div class="stability-only">
+    <h3>Marks in force</h3>
+    <table id="marks"></table>
+    <form id="markform">
+      <input name="period" placeholder="period" required>
+      <select name="mark">
+        <option>accepted</option><option>excluded</option><option>regime_change</option><option>invalid</option>
+        <option value="unmark">unmark</option>
+      </select>
+      <input name="reason" placeholder="reason" required>
+      <input name="author" placeholder="author">
+      <button>Save mark</button>
+    </form>
+    <h3>Reprocess</h3>
+    <form id="redoform">
+      <input name="periods" placeholder="2026-01,2026-02..2026-03" required>
+      <button>Run job</button>
+    </form>
+  </div>
+</section>
+</body>
+</html>

@@ -761,24 +761,29 @@ bricksmith --profile free stability reprocess --job <job id> --periods 2026-01..
   the entrypoint option `--reprocess 2026-01..2026-03` (a list or ranges), which becomes `run_plan(reprocess=...)`.
   Without `--job` the command keeps its offline form.
 
-### The console
+### The monitoring workspace app
 
-`bricksmith console` serves a local web page over those verbs and nothing else: the dataset list with status, a
-series chart with the trend band and marks, the alert queue with its actions, mark and unmark, a reprocess button and the
-run history.
+`bricksmith app` serves the monitoring workspace, a web app over those verbs and over the model monitoring
+operations, and nothing else: an overview of datasets and models with their status, a detail page with the series
+chart, its trend band and marks, the alert queue with its actions, the run history and, for datasets, the marks in
+force, mark and unmark and a reprocess button. It needs the `app` extra (`pip install 'bricksmith[app]'`: FastAPI,
+uvicorn and the SDK).
 
 ```bash
-bricksmith --profile free console --warehouse <id> --scope main.monitoring --job <job id>
+bricksmith --profile free app --warehouse <id> --scope main.monitoring --job <job id>
+bricksmith --profile free app --warehouse <id> --scope main.monitoring --monitor stability
 ```
 
-It binds `127.0.0.1:8765` (`--host`, `--port`), needs no dependency beyond the `sdk` extra and answers only requests
-whose `Host` is the local address. A change is accepted only as `POST` with `Content-Type: application/json`, and a
-browser `Origin` from another site is refused, so a page elsewhere cannot mark a period. The author of a decision is
-asked in the page, or taken from `x-forwarded-email` when present.
+It binds `127.0.0.1:8765` (`--host`, `--port`), serves both monitors unless `--monitor` names one, and reads the
+tables with the prefixes `stability_` and `model_monitoring_` (`--stability-prefix`, `--model-prefix`). It answers
+only requests whose `Host` is the local address. A change is accepted only as `POST` with
+`Content-Type: application/json`, and a browser `Origin` from another site is refused, so a page elsewhere cannot mark
+a period. Every write appends the same row as the matching verb. The author of a decision is asked in the page, or
+taken from `x-forwarded-email` when present.
 
-As a Databricks App, start it with `--app --allow-host <host the proxy forwards>`: it listens on
+As a Databricks App, start it with `--on-behalf-of --allow-host <host the proxy forwards>`: it listens on
 `DATABRICKS_APP_PORT`, reads the caller's token from `x-forwarded-access-token` on every request and builds the
-workspace client from it, so Unity Catalog grants on the stability tables decide who can mark or act. Declaring the
+workspace client from it, so Unity Catalog grants on the monitoring tables decide who can mark or act. Declaring the
 app as a bundle resource is not covered yet.
 
 ## Backtest a change
@@ -849,5 +854,5 @@ fails with `stability_gate`, and `sales_report` is blocked.
   period column is left out.
 - Revision reliability compares stored profiles, not rows: it says that a period changed and by how much, not which
   keys changed, and it does not read the Delta history of the table.
-- The console and the workspace verbs are covered with injected clients; a proof against a live workspace (a mark
-  changing the next run's trend, a reprocess from the page) needs credentials and is a separate round.
+- The monitoring workspace app and the workspace verbs are covered with injected clients; a proof against a live
+  workspace (a mark changing the next run's trend, a reprocess from the page) needs credentials and is a separate round.

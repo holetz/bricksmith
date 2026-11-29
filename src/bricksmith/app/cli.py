@@ -1,0 +1,113 @@
+"""``bricksmith app``: serve the monitoring workspace locally, or as a Databricks App on behalf of the calling user.
+
+FastAPI, uvicorn and the SDK are imported only when the verb runs (the ``app`` extra), so ``bricksmith --help`` and
+the root import stay light.
+"""
+
+from __future__ import annotations
+
+import os
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.cli.common import context_from_args, emit, global_parent
+from bricksmith.errors import EXIT_OK, UsageError
+
+if TYPE_CHECKING:
+    import argparse
+    from collections.abc import Callable, Mapping
+
+    from fastapi import FastAPI
+
+    from bricksmith.monitor.operations import Operations
+
+DEFAULT_PORT = 8765
+MONITORS = ("stability", "model")
+
+
+def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str, Operations]]:
+    """Return the factory of monitors: one explicit profile locally, the caller's own token on behalf of the user."""
+    from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+    from bricksmith.monitor.model.ops import ModelOperations  # noqa: PLC0415
+    from bricksmith.monitor.stability.ops import Operations as StabilityOperations  # noqa: PLC0415
+    from bricksmith.monitor.stability.sql import SqlRunner  # noqa: PLC0415
+
+    kinds = tuple(dict.fromkeys(args.monitor or MONITORS))
+
+    def build(workspace: Any) -> dict[str, Operations]:  # noqa: ANN401 - a WorkspaceClient
+        sql = SqlRunner(workspace, args.warehouse)
+        built: dict[str, Operations] = {}
+        if "stability" in kinds:
+            built["stability"] = StabilityOperations(sql, args.scope, prefix=args.stability_prefix, jobs=workspace.jobs)
+        if "model" in kinds:
+            built["model"] = ModelOperations(sql, args.scope, prefix=args.model_prefix)
+        return built
+
+    if args.on_behalf_of:
+        host = os.environ.get("DATABRICKS_HOST", "")
+        if not host:
+            msg = (
+                "--on-behalf-of needs DATABRICKS_HOST; the user's token arrives in the x-forwarded-access-token header"
+            )
+            raise UsageError(msg)
+        sdk = import_extra("databricks.sdk", "app")
+        return lambda token: build(sdk.WorkspaceClient(host=host, token=token, auth_type="pat"))
+    monitors = build(Clients(context_from_args(args)).workspace())
+    return lambda _token: monitors
+
+
+def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
+    """Return the app and the address it listens on, from the parsed options."""
+    if not args.warehouse or not args.scope:
+        msg = "the app needs --warehouse and --scope (catalog.schema of the monitoring tables)"
+        raise UsageError(msg)
+    from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+
+    import_extra("fastapi", "app")
+    from bricksmith.app.server import create_app  # noqa: PLC0415 - imports FastAPI
+
+    host = "0.0.0.0" if args.on_behalf_of else args.host  # noqa: S104 - an app listens for the platform proxy
+    port = int(os.environ.get("DATABRICKS_APP_PORT") or args.port) if args.on_behalf_of else args.port
+    allowed = tuple(args.allow_host) if args.on_behalf_of else (f"localhost:{port}", f"127.0.0.1:{port}")
+    if args.on_behalf_of and not allowed:
+        msg = "--on-behalf-of needs --allow-host: the host name the platform proxy forwards"
+        raise UsageError(msg)
+    app = create_app(monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of)
+    return app, host, port
+
+
+def _serve(args: argparse.Namespace) -> int:
+    from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+
+    app, host, port = build_app(args)
+    uvicorn = import_extra("uvicorn", "app")
+    emit(args, {"url": f"http://{host}:{port}"}, f"monitoring workspace on http://{host}:{port} (Ctrl+C stops it)")
+    uvicorn.run(app, host=host, port=port, log_level="warning")
+    return EXIT_OK
+
+
+def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Register ``app``."""
+    parser = subparsers.add_parser(
+        "app",
+        help="serve the monitoring workspace over stability and model monitoring (local, or a Databricks App)",
+        parents=[global_parent()],
+    )
+    parser.add_argument("--warehouse", help="SQL warehouse id every query runs on")
+    parser.add_argument("--scope", help="catalog.schema of the monitoring tables")
+    parser.add_argument(
+        "--monitor", action="append", choices=MONITORS, help="a monitor to serve (repeatable; default both)"
+    )
+    parser.add_argument("--stability-prefix", default="stability_", help="stability table prefix (default stability_)")
+    parser.add_argument(
+        "--model-prefix", default="model_monitoring_", help="model monitoring table prefix (default model_monitoring_)"
+    )
+    parser.add_argument("--job", help="workspace job id the reprocess action starts (its runner takes --reprocess)")
+    parser.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
+    parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to bind (default {DEFAULT_PORT})")
+    parser.add_argument(
+        "--on-behalf-of", action="store_true", help="run as a Databricks App: authorize as the calling user"
+    )
+    parser.add_argument(
+        "--allow-host", action="append", default=[], help="with --on-behalf-of: a Host the proxy sends (repeatable)"
+    )
+    parser.set_defaults(handler=_serve)

@@ -1,0 +1,160 @@
+"""The app's routes: the overview and reads of both monitors, the verbs' rows on write, refusals and on-behalf-of."""
+# ruff: noqa: PT018 - dense assertions
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any
+
+from starlette.testclient import TestClient
+
+from bricksmith.app.server import create_app
+from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.stability.ops import Operations
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+HOST = "localhost:8765"
+JSON = {"content-type": "application/json"}
+NOW = "2026-02-01T00:00:00+00:00"
+
+
+class _Sql:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+        self.calls.append((statement, dict(params or {})))
+        if not statement.startswith("SELECT"):
+            return []
+        return [{"model": "churn", "light": "red"}] if "model_monitoring_" in statement else [{"dataset": "orders"}]
+
+
+class _Jobs:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, Any]] = []
+
+    def run_now(self, **kwargs: Any) -> SimpleNamespace:  # noqa: ANN401
+        self.calls.append(kwargs)
+        return SimpleNamespace(run_id=5)
+
+
+def _client(
+    *,
+    monitors: tuple[str, ...] = ("stability", "model"),
+    **kwargs: Any,  # noqa: ANN401
+) -> tuple[TestClient, _Sql, _Jobs, list]:
+    sql, jobs, tokens = _Sql(), _Jobs(), []
+
+    def ops_for(token: str | None) -> Mapping[str, Any]:
+        tokens.append(token)
+        built = {
+            "stability": Operations(sql, "main.mon", jobs=jobs, now=lambda: NOW),
+            "model": ModelOperations(sql, "main.mon", now=lambda: NOW),
+        }
+        return {k: v for k, v in built.items() if k in monitors}
+
+    app = create_app(ops_for, allowed_hosts=(HOST,), **kwargs)
+    return TestClient(app, base_url=f"http://{HOST}"), sql, jobs, tokens
+
+
+def test_the_overview_and_the_reads_of_both_monitors() -> None:
+    client, sql, _, _ = _client()
+    overview = client.get("/api/overview").json()["monitors"]
+    assert overview["stability"] == [{"dataset": "orders"}] and overview["model"] == [
+        {"model": "churn", "light": "red"}
+    ]
+    assert client.get("/api/model/status").json()["status"][0]["model"] == "churn"
+    assert client.get("/api/stability/series?name=orders&metric=psi").status_code == 200
+    assert sql.calls[-1][1] == {"dataset": "orders", "metric": "psi"}
+    assert client.get("/api/model/series?name=churn&column=score").status_code == 200
+    assert sql.calls[-1][1] == {"model": "churn", "column": "score"}
+    for name in ("alerts", "actions", "runs"):
+        assert client.get(f"/api/model/{name}?name=churn").status_code == 200
+        assert sql.calls[-1][1] == {"model": "churn"}
+        assert client.get(f"/api/stability/{name}").status_code == 200
+        assert sql.calls[-1][1] == {}
+    assert client.get("/api/stability/runs?name=orders&limit=3").status_code == 200
+    assert sql.calls[-1][0].endswith("LIMIT 3")
+    assert client.get("/api/stability/marks?name=orders").status_code == 200
+    assert "stability_marks" in sql.calls[-1][0]
+
+
+def test_unknown_routes_monitors_and_reads_are_404_and_bad_queries_400() -> None:
+    client, _, _, _ = _client(monitors=("stability",))
+    assert client.get("/api/model/status").status_code == 404  # not configured
+    assert client.get("/api/billing/status").json() == {"error": "monitor not configured: billing"}
+    assert client.get("/api/stability/nope").status_code == 404
+    assert client.get("/elsewhere").status_code == 404
+    assert client.get("/api/stability/runs?limit=x").status_code == 400
+    assert "dataset is required" in client.get("/api/stability/series").json()["error"]
+    only_model, _, _, _ = _client(monitors=("model",))
+    assert only_model.get("/api/model/marks").status_code == 404
+    assert only_model.post("/api/stability/mark", json={}).status_code == 404
+
+
+def test_writes_append_the_verbs_rows_for_both_monitors() -> None:
+    client, sql, jobs, _ = _client(job_id="42")
+    mark = {"name": "orders", "period": "2025-04", "mark": "excluded", "reason": "migration", "author": "ana"}
+    reply = client.post("/api/stability/mark", json=mark).json()
+    assert reply["mark"]["mark"] == "excluded" and reply["mark"]["created_at"] == NOW
+    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_marks")
+    undo = {k: v for k, v in mark.items() if k != "mark"}
+    assert client.post("/api/stability/unmark", json=undo).status_code == 200
+    assert sql.calls[-1][1]["mark"] == "unmarked"
+    act = {"name": "orders", "alert_id": "a1", "action": "closed", "resolution": "false_positive", "reason": "ok"}
+    assert client.post("/api/stability/action", json={**act, "author": "ana"}).status_code == 200
+    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
+    model = {"name": "churn", "alert_id": "m1", "action": "risk_accepted", "reason": "known", "author": "ana"}
+    row = client.post("/api/model/action", json={**model, "valid_until": "2026-02-08"}).json()["action"]
+    assert row["model"] == "churn" and row["valid_until"] == "2026-02-08"
+    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.model_monitoring_actions")
+    assert client.post("/api/stability/reprocess", json={"periods": "2026-01..2026-02"}).status_code == 200
+    assert jobs.calls == [{"job_id": 42, "job_parameters": {"reprocess": "2026-01..2026-02"}}]
+
+
+def test_the_author_defaults_to_the_forwarded_user_and_refusals_are_400() -> None:
+    client, sql, _, _ = _client()
+    mark = {"name": "orders", "period": "2025-04", "mark": "accepted", "reason": "ok"}
+    assert client.post("/api/stability/mark", json=mark, headers={"x-forwarded-email": "bo@example.com"}).is_success
+    assert sql.calls[-1][1]["author"] == "bo@example.com"
+    writes = len(sql.calls)
+    refused = client.post("/api/stability/mark", json=mark)  # no author at all
+    assert refused.status_code == 400 and "author" in refused.json()["error"]
+    assert client.post("/api/stability/reprocess", json={"periods": "2026-01"}).status_code == 400  # no job
+    assert "missing: period" in client.post("/api/stability/mark", json={"name": "o", "mark": "x"}).json()["error"]
+    model = {"name": "churn", "alert_id": "m1", "action": "closed", "reason": "r", "author": "a", "resolution": "x"}
+    assert client.post("/api/model/action", json=model).json() == {"error": "model: resolution not accepted"}
+    bad_action = {"name": "churn", "alert_id": "m1", "action": "deleted", "reason": "r", "author": "a"}
+    assert client.post("/api/model/action", json=bad_action).status_code == 400  # the verb's own validation
+    assert client.post("/api/stability/mark", content=b"[1]", headers=JSON).status_code == 400
+    assert client.post("/api/stability/mark", content=b"{", headers=JSON).status_code == 400
+    assert len(sql.calls) == writes
+
+
+def test_an_unexpected_failure_shows_nothing_and_on_behalf_of_needs_the_user_token() -> None:
+    def boom(_token: str | None) -> Mapping[str, Any]:
+        msg = "secret detail"
+        raise RuntimeError(msg)
+
+    broken = TestClient(create_app(boom, allowed_hosts=(HOST,)), base_url=f"http://{HOST}")
+    reply = broken.get("/api/overview")
+    assert reply.status_code == 500 and "secret" not in reply.text
+    client, _, _, tokens = _client(on_behalf_of=True)
+    assert client.get("/api/overview").status_code == 401 and tokens == []
+    assert client.get("/api/overview", headers={"x-forwarded-access-token": "tok"}).status_code == 200
+    assert tokens == ["tok"]
+    local, _, _, local_tokens = _client()
+    local.get("/api/overview", headers={"x-forwarded-access-token": "ignored"})
+    assert local_tokens == [None]  # a token is used only when the app runs on behalf of the user
+
+
+def test_the_guards_wrap_every_route() -> None:
+    client, sql, _, _ = _client()
+    assert client.get("/api/overview", headers={"host": "evil.example"}).status_code == 403
+    form = {"content-type": "application/x-www-form-urlencoded"}
+    assert client.post("/api/stability/mark", content=b"name=o", headers=form).status_code == 415
+    assert sql.calls == []
+    assert client.get("/api/overview").headers["cache-control"] == "no-store"
+    assert len(sql.calls) == 2  # one status read per monitor

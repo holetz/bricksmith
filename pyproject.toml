@@ -26,6 +26,7 @@ feature-engines = ["numpy", "pyarrow"]
 postgres = [
     "psycopg[binary]>=3.3.6",
 ]
+app = ["databricks-sdk", "fastapi", "uvicorn"]
 
 [project.scripts]
 bricksmith = "bricksmith.cli.main:main"
@@ -45,6 +46,8 @@ packages = ["src/bricksmith"]
 [dependency-groups]
 dev = [
   "coverage>=7.17.5",
+  "fastapi",
+  "httpx",
   "numpy",
   "pandas",
   "pyarrow",
@@ -52,6 +55,7 @@ dev = [
   "pytest",
   "pytest-random-order>=1.2.0",
   "ruff",
+  "uvicorn",
 ]
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [

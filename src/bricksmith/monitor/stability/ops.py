@@ -1,4 +1,4 @@
-"""Workspace operations on stability: the one layer behind the CLI verbs and the console.
+"""Workspace operations on stability: the one layer behind the CLI verbs and the app.
 
 Every operation is a function of :class:`Operations`, which holds two injected clients: a SQL runner
 (``run(statement, params) -> rows``, see :mod:`bricksmith.monitor.stability.sql`) and a jobs client. Reads select the

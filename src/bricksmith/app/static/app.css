@@ -1,0 +1,16 @@
+body { font: 14px system-ui, sans-serif; margin: 1.5rem; color: #222; }
+header { display: flex; align-items: baseline; gap: 1rem; }
+#age { color: #666; }
+#err { color: #b00020; min-height: 1.2em; }
+section { margin-bottom: 1.5rem; }
+table { border-collapse: collapse; margin: 0.5rem 0; }
+td, th { border: 1px solid #ccc; padding: 0.25rem 0.5rem; text-align: left; }
+tr.pick { cursor: pointer; }
+tr.pick:hover { background: #eef; }
+.red { color: #b00020; }
+.yellow { color: #9a6700; }
+.green { color: #1a7f37; }
+input, select, button { font: inherit; margin: 0.15rem; }
+svg { border: 1px solid #ccc; background: #fafafa; }
+.filters { margin: 0.5rem 0; }
+.model .stability-only { display: none; }
