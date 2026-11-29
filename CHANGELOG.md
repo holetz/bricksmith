@@ -14,6 +14,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
 - Model monitoring has workspace operations: `ModelOperations` reads status, series, alerts, actions and runs over a SQL
   warehouse, appends alert actions as the rows `model-monitoring act` builds, and replays alerts from stored rows, behind
   one `Operations` protocol the stability operations also satisfy.
+- The monitoring app is declared from Python bundle resources: `bricksmith.app.bundle` (`monitoring_app`,
+  `load_resources`) emits a Databricks App running `bricksmith app --on-behalf-of`, bound to a SQL warehouse (`CAN_USE`)
+  and optionally the reprocess job (`CAN_MANAGE_RUN`), with the `sql` user API scope. The `bundle` extra now needs
+  `databricks-bundles` 1.28 or later.
 - Tasks are classes: subclass a bricksmith base (`Task`, the `Table` strategies, `View`, `MaterializedView`,
   `MetricView`, `SqlFunction`, `FeatureTable`, `ModelDataset`, `Train`, `Evaluate`, `Predict`, the monitor mixins
   and the Databricks workflow task types) and declare it with literal class attributes. The `@task` decorator and
