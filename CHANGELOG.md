@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The monitoring app can cache its reads (`bricksmith app` turns it on; `--no-cache`, `--cache-size`,
+  `--cache-probe-seconds`, `--cache-stale-seconds`): an in-memory LRU keyed by user, monitor, read and query, versioned
+  by a cheap probe of the latest finished run and the latest decision (`version()` on both operations), served
+  stale-while-revalidate, with `ETag` / `304`, `x-cache` and hit-rate counters at `/api/cache`. A decision or a mark
+  drops exactly the reads it can change; one user never receives another's cached rows.
 - Monitoring parameters can be kept as data: `settings: {table: catalog.schema.name}` on either monitor reads limit
   rules, model limits, persistence, ownership and notification changes from one append-only table, validated with the
   run's parsers when written. A change that provably tightens applies at once; any other waits for an approver who is

@@ -844,6 +844,22 @@ mapped group, gets `403` naming the role. Without `--role-group` the role gate i
 floor. Every write and every refusal logs one line on the `bricksmith.app.audit` logger (user, role, route, outcome).
 Declaring the app as a bundle resource is not covered yet.
 
+#### Caching the reads
+
+The app keeps the answers of its reads in memory, so a click answered a few seconds ago costs no warehouse time. The
+cache is per user: the key is the forwarded email, the monitor, the read and its query, so a user never receives
+another user's rows, and a user the grants refuse is refused whatever is cached. Each entry is stamped with a cheap
+data version (`version()` of the operations: the latest finished run, or serving stamp with `--serving`, and the
+latest decision or mark), probed at most every `--cache-probe-seconds` (default 5) for each user and monitor. When the
+version moves, the old answer is served once for up to `--cache-stale-seconds` (default 60) while it refreshes
+(stale-while-revalidate); an entry also expires after five minutes. A decision or a mark drops exactly the cached
+reads it can change (the entity's alerts and actions, or marks and series, the monitor's status and the overview), for
+every user, so the page shows the write at once. The cache holds at most `--cache-size` reads (default 512, least
+recently used first), and `--no-cache` turns it off.
+
+A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`;
+`GET /api/cache` reports hits, stale hits, misses, evictions and the hit rate.
+
 #### Deciding from the app
 
 The decision form writes the same action rows as the `act` verbs; it adds no kind of row:

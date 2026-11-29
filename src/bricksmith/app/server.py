@@ -9,11 +9,16 @@ Decisions follow :mod:`bricksmith.app.writeback`: ``ignore`` and ``snooze`` are 
 is not appended again, a write over a decision the user did not see is ``409`` with the newer row, a bulk decision
 checks every target before the first write, and the alerts read overlays the decisions no run has folded yet.
 
+With a :class:`bricksmith.app.cache.ReadCache` the reads of every monitor are served from memory per identity and data
+version, after the request's authorization; a write drops exactly the keys it can change. The cached answers carry an
+``ETag`` (``304`` on a match) and ``x-cache`` (``hit``, ``stale`` or ``miss``), and ``/api/cache`` reports the counters.
+
 FastAPI and starlette (the ``app`` extra) are imported inside the functions that build and answer requests, so the
 module imports without the extra, as every module of the package must. The module defers no annotation: a route
 defined inside :func:`create_app` is annotated with the ``Request`` class itself, which FastAPI reads to inject it.
 """
 
+import hashlib
 import json
 import traceback
 from datetime import UTC, datetime
@@ -21,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, Identity, audit, permission_denied, require
+from bricksmith.app.cache import Key, ReadCache
 from bricksmith.app.guards import Guards, Refused
 from bricksmith.app.settings import SettingsDesk, register
 from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, check, overlay, translate
@@ -30,7 +36,7 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.stability.marks import selector_of
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
 
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
@@ -50,6 +56,9 @@ _MARK_FIELDS = ("segment", "column", "metric")
 #: The column naming the monitored entity, and the typed resolutions of a closure, per monitor.
 _ENTITY = {"stability": "dataset", "model": "model"}
 _RESOLUTIONS = {"stability": RESOLUTIONS, "model": ()}
+#: The reads a decision and a mark can change, which a write drops (with the overview, which holds the status rows).
+_DECISION_READS = ("alerts", "actions", "status")
+_MARK_READS = ("marks", "series", "status")
 #: How many targets one bulk decision may carry, and how many runs the overlay reads to find the latest finished one.
 MAX_BULK = 200
 _RUNS_SCANNED = 1000
@@ -88,6 +97,26 @@ def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
     return reply
 
 
+def _conditional(request: "Request", reply: "Response", work: "Workspace") -> "Response":
+    """Add ``ETag`` and ``x-cache`` to a cached read and answer ``304`` when the client already holds that body.
+
+    Only with a cache on, and only a ``200``: the tag is a hash of the body, so it says nothing the body does not. The
+    guards' ``Cache-Control: no-store`` stays on every response: a browser keeps no copy, a client that does (and the
+    app's own page, by conditional request) saves the transfer.
+    """
+    if work.cache is None or reply.status_code != 200:  # noqa: PLR2004 - HTTP OK
+        return reply
+    from fastapi.responses import Response  # noqa: PLC0415 - the app extra, loaded where used
+
+    tag = f'W/"{hashlib.sha256(bytes(reply.body)).hexdigest()[:20]}"'
+    headers = {"etag": tag, "x-cache": getattr(request.state, "cache", "miss")}
+    wanted = [t.strip() for t in request.headers.get("if-none-match", "").split(",")]
+    if tag in wanted or "*" in wanted:
+        return Response(status_code=304, headers=headers)
+    reply.headers.update(headers)
+    return reply
+
+
 def _fields(body: bytes) -> dict[str, str]:
     try:
         data: Any = json.loads(body or b"{}")
@@ -121,6 +150,12 @@ def _require(data: "Mapping[str, str]", *names: str) -> None:
         raise Refused(400, f"missing: {', '.join(missing)}")
 
 
+def _version(ops: object) -> str:
+    """Return the data version of one monitor, or empty when its operations offer no probe (cached by age only)."""
+    probe = getattr(ops, "version", None)
+    return str(probe()) if callable(probe) else ""
+
+
 class Workspace:
     """Resolve the monitors of a request and run the reads and writes of the routes."""
 
@@ -133,11 +168,12 @@ class Workspace:
         access: Access | None = None,
         policy: Policy | None = None,
         clock: "Callable[[], str]" = _utc_now,
+        cache: ReadCache | None = None,
     ) -> None:
-        """Bind the operations factory, the job, the on-behalf-of mode, the access rules, the window and a clock."""
+        """Bind the operations factory, the job, the on-behalf-of mode, access rules, window, clock and read cache."""
         self.ops_for, self.job_id, self.on_behalf_of = ops_for, job_id, on_behalf_of
         self.access = access or Access()
-        self.policy, self.clock = policy or Policy(), clock
+        self.policy, self.clock, self.cache = policy or Policy(), clock, cache
 
     def caller(self, request: "Request", role: str) -> tuple[Identity, str | None]:
         """Authorize the request for ``role``; return the identity (the forwarded email only) and the caller's token.
@@ -160,7 +196,9 @@ class Workspace:
     def monitors(self, request: "Request", role: str = "viewer") -> "tuple[Mapping[str, Operations], Identity]":
         """Return the monitors for the caller (built from their token under on-behalf-of) and the caller."""
         who, token = self.caller(request, role)
-        return self.ops_for(token), who
+        if not hasattr(request.state, "monitors"):  # one build per request: the probe and the read share it
+            request.state.monitors = self.ops_for(token)
+        return request.state.monitors, who
 
     def monitor(self, request: "Request", kind: str, role: str = "viewer") -> "tuple[Any, Identity]":
         """Return the operations of one monitor and the caller, or refuse an unknown monitor with ``404``."""
@@ -178,14 +216,43 @@ class Workspace:
 
     def overview(self, request: "Request") -> dict[str, Any]:
         """Return the status rows of every configured monitor."""
-        monitors, _who = self.monitors(request)
+        if self.cache is None:
+            return self._overview(self.monitors(request)[0])
+        who, _token = self.caller(request, "viewer")
+        key = Key(who.email, "*", "overview")
+
+        def probe() -> tuple[str, ...]:
+            return tuple(_version(ops) for ops in self.monitors(request)[0].values())
+
+        return self._cached(request, key, probe, lambda: self._overview(self.monitors(request)[0]))
+
+    @staticmethod
+    def _overview(monitors: "Mapping[str, Operations]") -> dict[str, Any]:
         return {"monitors": {kind: ops.status() for kind, ops in monitors.items()}}
 
+    def _cached(self, request: "Request", key: Key, probe: "Callable[[], Any]", compute: "Callable[[], Any]") -> Any:  # noqa: ANN401
+        """Answer through the cache and note on the request how it was served."""
+        assert self.cache is not None  # noqa: S101 - callers check; narrows the type for the checker
+        value, how = self.cache.get(key, probe, compute)
+        request.state.cache = how
+        return value
+
     def read(self, request: "Request", kind: str, name: str) -> dict[str, Any]:
-        """Serve one read of one monitor, filtered by the query string."""
+        """Serve one read of one monitor, filtered by the query string (from the cache when one is on)."""
         if name not in _READS:
             raise Refused(404, "not found")
-        (ops, _who), query = self.monitor(request, kind), request.query_params
+        query = dict(request.query_params)
+        if self.cache is None:
+            return self._read(self.monitor(request, kind)[0], kind, name, query)
+        who, _token = self.caller(request, "viewer")
+        key = Key(who.email, kind, name, query.get("name") or "", tuple(sorted(query.items())))
+
+        def probe() -> str:
+            return _version(self.monitor(request, kind)[0])
+
+        return self._cached(request, key, probe, lambda: self._read(self.monitor(request, kind)[0], kind, name, query))
+
+    def _read(self, ops: Any, kind: str, name: str, query: "Mapping[str, str]") -> dict[str, Any]:  # noqa: ANN401 - operations
         entity = query.get("name") or None
         if name == "status":
             return {name: ops.status()}
@@ -209,6 +276,25 @@ class Workspace:
             raise Refused(404, f"{kind} has no marks")
         fn = getattr(ops, name)
         return {name: fn(entity) if entity else fn()}
+
+    def touched(self, kind: str, names: "Iterable[str]", reads: tuple[str, ...]) -> None:
+        """Drop the cached reads a write of ``kind`` on ``names`` can change, whichever identity holds them."""
+        if self.cache is None:
+            return
+        entities = set(names)
+
+        def match(key: Key) -> bool:
+            if key.read == "overview":
+                return True
+            same = key.monitor == kind and key.read in reads
+            return same and (key.read == "status" or not key.entity or key.entity in entities)
+
+        self.cache.invalidate(match, monitors=(kind, "*"))
+
+    def cache_payload(self, request: "Request") -> dict[str, Any]:
+        """Return the cache counters (``enabled: false`` when no cache is on)."""
+        self.caller(request, "viewer")
+        return {"cache": {"enabled": False} if self.cache is None else {"enabled": True, **self.cache.snapshot()}}
 
     def _decision(self, kind: str, data: dict[str, str]) -> dict[str, str]:
         """Return the decision's stored fields: translated, complete and with only the monitor's extras."""
@@ -255,7 +341,9 @@ class Workspace:
         cache: dict[str, dict] = {}
         if self._prepare(ops, kind, target, decision, cache):
             return {"action": cache[target["name"]][target["alert_id"]], "duplicate": True}
-        return {"action": self._write(ops, target, decision, kind)}
+        row = self._write(ops, target, decision, kind)
+        self.touched(kind, [target["name"]], _DECISION_READS)
+        return {"action": row}
 
     def decide_many(self, request: "Request", kind: str, body: bytes) -> dict[str, Any]:
         """Apply one decision to many alerts: every target is checked before the first row is appended."""
@@ -274,6 +362,7 @@ class Workspace:
             except (Refused, MonitorError) as error:
                 raise Refused(400, f"target {number} ({target.get('alert_id', '?')}): {error}") from None
         rows = [self._write(ops, t, decision, kind) for t, again in zip(targets, repeats, strict=True) if not again]
+        self.touched(kind, [t["name"] for t in targets], _DECISION_READS)
         return {"actions": rows, "duplicates": sum(repeats)}
 
     def mark(self, request: "Request", data: dict[str, str], *, unmark: bool) -> dict[str, Any]:
@@ -293,6 +382,7 @@ class Workspace:
             unmark=unmark, dataset=data["name"], period=data["period"], reason=data["reason"], author=data["author"],
             **fields,
         )  # fmt: skip
+        self.touched("stability", [data["name"]], _MARK_READS)
         return {"mark": row}
 
     def reprocess(self, request: "Request", data: dict[str, str]) -> dict[str, Any]:
@@ -322,6 +412,7 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     access: Access | None = None,
     policy: Policy | None = None,
     clock: "Callable[[], str]" = _utc_now,
+    cache: ReadCache | None = None,
     settings_for: "SettingsFor | None" = None,
 ) -> "FastAPI":
     """Return the app: the page, the JSON API over ``ops_for(token)`` and the guards around both.
@@ -333,7 +424,9 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
     from starlette.exceptions import HTTPException  # noqa: PLC0415
 
-    work = Workspace(ops_for, job_id=job_id, on_behalf_of=on_behalf_of, access=access, policy=policy, clock=clock)
+    work = Workspace(
+        ops_for, job_id=job_id, on_behalf_of=on_behalf_of, access=access, policy=policy, clock=clock, cache=cache
+    )
     app = FastAPI(title="Monitoring workspace", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.workspace = work
     app.add_middleware(Guards, allowed_hosts=allowed_hosts)
@@ -348,7 +441,11 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
 
     @app.get("/api/overview")
     def overview(request: Request) -> Response:
-        return _answer(request, lambda: work.overview(request))
+        return _conditional(request, _answer(request, lambda: work.overview(request)), work)
+
+    @app.get("/api/cache")
+    def cache_read(request: Request) -> Response:
+        return _answer(request, lambda: work.cache_payload(request))
 
     @app.get("/api/policy")
     def policy_read(request: Request) -> Response:
@@ -356,7 +453,7 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
 
     @app.get("/api/{kind}/{name}")
     def read(request: Request, kind: str, name: str) -> Response:
-        return _answer(request, lambda: work.read(request, kind, name))
+        return _conditional(request, _answer(request, lambda: work.read(request, kind, name)), work)
 
     _writes(app, work)
     register(app, SettingsDesk(work, settings_for), _answer, _change)
