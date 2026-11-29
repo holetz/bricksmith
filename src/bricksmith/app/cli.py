@@ -26,6 +26,16 @@ DEFAULT_PORT = 8765
 MONITORS = ("stability", "model")
 
 
+class _LazyJobs:
+    """The app identity's jobs client, created on the first call so a read never needs the app's credentials."""
+
+    def __init__(self, factory: Callable[[], Any]) -> None:
+        self._factory = factory
+
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401 - forwards to the JobsAPI
+        return getattr(self._factory(), name)
+
+
 def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str, Operations]]:
     """Return the factory of monitors: one explicit profile locally, the caller's own token on behalf of the user."""
     from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration, loaded where used
@@ -35,13 +45,14 @@ def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str
 
     kinds = tuple(dict.fromkeys(args.monitor or MONITORS))
 
-    def build(workspace: Any) -> dict[str, Operations]:  # noqa: ANN401 - a WorkspaceClient
+    def build(workspace: Any, jobs: Any = None) -> dict[str, Operations]:  # noqa: ANN401 - a WorkspaceClient, a JobsAPI
+        jobs = jobs or workspace.jobs
         sql = SqlRunner(workspace, args.warehouse)
         built: dict[str, Operations] = {}
         if "stability" in kinds:
-            built["stability"] = StabilityOperations(sql, args.scope, prefix=args.stability_prefix, jobs=workspace.jobs)
+            built["stability"] = StabilityOperations(sql, args.scope, prefix=args.stability_prefix, jobs=jobs)
         if "model" in kinds:
-            built["model"] = ModelOperations(sql, args.scope, prefix=args.model_prefix, jobs=workspace.jobs)
+            built["model"] = ModelOperations(sql, args.scope, prefix=args.model_prefix, jobs=jobs)
         return built
 
     if args.on_behalf_of:
@@ -52,7 +63,16 @@ def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str
             )
             raise UsageError(msg)
         sdk = import_extra("databricks.sdk", "app")
-        return lambda token: build(sdk.WorkspaceClient(host=host, token=token, auth_type="pat"))
+        # The platform forwards no jobs scope: the user's token reads and writes through the warehouse, and the run is
+        # started by the app's own identity (CAN_MANAGE_RUN on the bound job), after the app's role check passed.
+        app_jobs: list[Any] = []
+
+        def own_jobs() -> Any:  # noqa: ANN401 - a JobsAPI
+            if not app_jobs:
+                app_jobs.append(sdk.WorkspaceClient().jobs)
+            return app_jobs[0]
+
+        return lambda token: build(sdk.WorkspaceClient(host=host, token=token, auth_type="pat"), _LazyJobs(own_jobs))
     monitors = build(Clients(context_from_args(args)).workspace())
     return lambda _token: monitors
 

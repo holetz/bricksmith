@@ -891,5 +891,6 @@ fails with `stability_gate`, and `sales_report` is blocked.
   period column is left out.
 - Revision reliability compares stored profiles, not rows: it says that a period changed and by how much, not which
   keys changed, and it does not read the Delta history of the table.
-- The monitoring workspace app and the workspace verbs are covered with injected clients; a proof against a live
-  workspace (a mark changing the next run's trend, a reprocess from the page) needs credentials and is a separate round.
+- The monitoring workspace app and the workspace verbs are covered with injected clients, and the deployed app is
+  proven live on the free environment: an ignore, a mark and a reprocess made through the app are honored by the
+  next run (see [evidence](../project/evidence/monitoring-app-free.md)). The page itself was not driven in a browser.

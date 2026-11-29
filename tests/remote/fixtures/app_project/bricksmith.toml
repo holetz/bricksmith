@@ -1,0 +1,19 @@
+# Synthetic project for the monitoring app proof. Names come from bundle variables the test supplies; the wheel path
+# is rewritten by the test to the locally built wheel. The catalog and schema are written literally: a run reads this
+# file as synced, where bundle variables are not substituted.
+[mappings.catalogs]
+main = "__CATALOG__"
+
+[mappings.schemas]
+fixture = "__SCHEMA__"
+
+[bundle]
+wheel = "dist/__WHEEL__"
+
+[jobs.stability_run]
+name = "bricksmith_app_fixture_stability"
+select = ["main.fixture.*"]
+max_concurrent_runs = 1
+timeout_seconds = 1800
+# The monitoring app's reprocess starts the job with this parameter; every bricksmith task passes it as --reprocess.
+parameters = { reprocess = "" }

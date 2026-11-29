@@ -63,3 +63,14 @@ def test_a_job_without_period_tasks_has_no_period_parameter(tmp_path: Path) -> N
 def test_a_declared_period_parameter_keeps_its_default(tmp_path: Path) -> None:
     tagged = _job(tmp_path, '[jobs.tagged]\nselect = ["main.sales.*"]\nparameters = { period = "2026-01-31" }')
     assert tagged["parameters"] == [{"name": "period", "default": "2026-01-31"}]
+
+
+def test_a_declared_reprocess_parameter_reaches_each_bricksmith_task_as_the_entrypoint_option(tmp_path: Path) -> None:
+    job = _job(tmp_path, '[jobs.lookup]\nselect = ["main.sales.lookup"]\nparameters = { reprocess = "" }')
+    assert job["parameters"] == [{"name": "reprocess", "default": ""}]
+    assert job["tasks"][0]["python_wheel_task"]["parameters"][-2:] == ["--reprocess", "{{job.parameters.reprocess}}"]
+
+
+def test_a_job_without_a_reprocess_parameter_passes_no_reprocess_option(tmp_path: Path) -> None:
+    job = _job(tmp_path, '[jobs.lookup]\nselect = ["main.sales.lookup"]')
+    assert "--reprocess" not in job["tasks"][0]["python_wheel_task"]["parameters"]

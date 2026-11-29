@@ -15,6 +15,7 @@ defined inside :func:`create_app` is annotated with the ``Request`` class itself
 """
 
 import json
+import traceback
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -78,6 +79,7 @@ def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
         else:
             reply = _json({"error": error.message}, 400)
     except Exception:  # noqa: BLE001 - nothing of an unexpected failure is shown to the browser
+        traceback.print_exc()  # the operator's log (stderr) carries the cause the browser never sees
         reply = _json({"error": "internal error"}, 500)
     if request.method == "POST" or reply.status_code >= 400:  # noqa: PLR2004 - the first error status
         audit(getattr(request.state, "identity", None), f"{request.method} {request.url.path}", str(reply.status_code))
