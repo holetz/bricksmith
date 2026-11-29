@@ -16,6 +16,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.lakebase import synced_names
 from bricksmith.monitor.limits import BOTH, CONTROL, HIGHER, KINDS, LOWER, RELATIVE, Limits
 from bricksmith.monitor.persistence import PersistencePolicy
 from bricksmith.monitor.rules import LimitRule, Resolution, parse_rules, resolve
@@ -92,7 +93,7 @@ KEYS = frozenset({
     "sample", "references", "features", "feature_binning", "critical_fields", "metrics", "label_lag", "limits",
     "gate", "min_rows", "max_periods", "score_bins", "calibration_bins", "scope", "prefix", "epsilon", "trend",
     "trend_metrics", "persistence", "control_min_points", "lags", "rules", "credit",
-    "psi_limits", "min_rows_per_bin", "psi_smoothing", "settings", "serving",
+    "psi_limits", "min_rows_per_bin", "psi_smoothing", "settings", "serving", "serving_sync",
 })  # fmt: skip
 
 
@@ -270,6 +271,7 @@ class ModelMonitorConfig:
     credit: Credit | None = None
     settings_table: str = ""
     serving: bool = False
+    serving_sync: tuple[str, ...] = ()
 
     @property
     def credit_options(self) -> Credit:
@@ -362,6 +364,8 @@ class ModelMonitorConfig:
             data["settings"] = {"table": self.settings_table}
         if self.serving:
             data["serving"] = True
+        if self.serving_sync:
+            data["serving_sync"] = list(self.serving_sync)
         return data
 
     def _base_dict(self) -> dict[str, Any]:
@@ -675,6 +679,17 @@ def _serving(value: object) -> bool:
     return bool(value)
 
 
+def _serving_sync(value: object, *, serving: bool) -> tuple[str, ...]:
+    try:
+        names = synced_names(value)
+    except MonitorError as error:
+        raise _fail(error.message) from None
+    if names and not serving:
+        msg = "serving_sync needs serving: true (it copies the serving tables)"
+        raise _fail(msg)
+    return names
+
+
 def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorConfig:
     """Validate one declaration mapping into a :class:`ModelMonitorConfig` (unknown keys are errors)."""
     if not isinstance(data, dict):
@@ -743,6 +758,7 @@ def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorCo
             credit=credit,
             settings_table=table_of(data.get("settings"), "model_monitoring"),
             serving=_serving(data.get("serving")),
+            serving_sync=_serving_sync(data.get("serving_sync"), serving=_serving(data.get("serving"))),
         )
     except (TypeError, ValueError) as error:
         msg = f"invalid value: {error}"

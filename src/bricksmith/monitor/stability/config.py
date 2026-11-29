@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.infer import InferenceOptions
+from bricksmith.monitor.lakebase import synced_names
 from bricksmith.monitor.limits import ABSOLUTE, BOTH, DIRECTIONS, HIGHER, Limits
 from bricksmith.monitor.persistence import PersistencePolicy
 from bricksmith.monitor.rules import LimitRule, Resolution, parse_rules, resolve
@@ -140,7 +141,7 @@ KEYS = frozenset({
     "auto_columns", "psi_limits", "min_rows_per_bin", "psi_smoothing",
     "noise", "cadence", "expected_by", "settle_periods", "settle_days",
     "history", "history_periods", "keys", "distinct", "owner", "domain", "criticality", "suppress_downstream", "views",
-    "settings", "serving",
+    "settings", "serving", "serving_sync",
 })  # fmt: skip
 OPENED = "opened"
 ESCALATED = "escalated"
@@ -419,6 +420,7 @@ class StabilityConfig:
     distinct: tuple[str, ...] = ()
     views: bool = False
     serving: bool = False
+    serving_sync: tuple[str, ...] = ()
     owner: str = ""
     domain: str = ""
     criticality: str = "medium"
@@ -487,6 +489,8 @@ class StabilityConfig:
         if self.notify is not None:
             data["notify"] = self.notify.to_dict()
         data.update({name: True for name in ("revision", "views", "serving") if getattr(self, name)})
+        if self.serving_sync:
+            data["serving_sync"] = list(self.serving_sync)
         data.update(self._psi_options(), **self._scan_options())
         for name in ("cadence", "expected_by", "settle_periods", "settle_days"):
             if getattr(self, name) not in ("none", 0):
@@ -799,6 +803,17 @@ def _serving(value: object) -> bool:
     return bool(value)
 
 
+def _serving_sync(value: object, *, serving: bool) -> tuple[str, ...]:
+    try:
+        names = synced_names(value)
+    except MonitorError as error:
+        raise _fail(error.message) from None
+    if names and not serving:
+        msg = "serving_sync needs serving: true (it copies the serving tables)"
+        raise _fail(msg)
+    return names
+
+
 def _text(data: dict[str, Any], key: str) -> str:
     value = data.get(key, "")
     if value is None:
@@ -925,6 +940,7 @@ def parse_config(data: object, root: Path | str | None = None) -> StabilityConfi
             distinct=_names(data.get("distinct", []), "distinct"),
             views=_views(data.get("views")),
             serving=_serving(data.get("serving")),
+            serving_sync=_serving_sync(data.get("serving_sync"), serving=_serving(data.get("serving"))),
             owner=_text(data, "owner"),
             domain=_text(data, "domain"),
             criticality=_criticality(data.get("criticality")),

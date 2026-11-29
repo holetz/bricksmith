@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.monitor.errors import MonitorError
-from bricksmith.monitor.model import parse_config
+from bricksmith.monitor.model import hook, parse_config
 from bricksmith.monitor.model.hook import Declaration, create_serving, resolve
 from bricksmith.monitor.model.serving import SERVING_COLUMNS, _selects, serving_statements
 from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, to_frame, view_statements
@@ -113,6 +113,45 @@ def test_a_run_id_with_a_quote_is_refused_not_written() -> None:
     spark = _Spark()
     assert create_serving(spark, _declaration(serving=True), "bad'run")
     assert spark.statements == []
+
+
+SYNCED = ["lb.{schema}.{prefix}serving_status", "lb.{schema}.{prefix}serving_alerts"]
+
+
+def test_serving_sync_lists_synced_tables_and_is_serialized_only_when_set() -> None:
+    names = [n.format(schema="s", prefix="p_") for n in SYNCED]
+    assert parse_config({**BASE, "serving": True}).serving_sync == ()
+    assert "serving_sync" not in parse_config({**BASE, "serving": True}).to_dict()
+    config = parse_config({**BASE, "serving": True, "serving_sync": names})
+    assert config.serving_sync == tuple(names)
+    assert config.to_dict()["serving_sync"] == names
+    assert config.binning_fingerprint() == parse_config(BASE).binning_fingerprint()
+
+
+@pytest.mark.parametrize("value", [["lb.s"], "drop table", [1]])
+def test_serving_sync_refuses_anything_but_synced_table_names(value: object) -> None:
+    with pytest.raises(MonitorError, match=r"^model_monitoring: serving_sync must be a list of synced table names"):
+        parse_config({**BASE, "serving": True, "serving_sync": value})
+
+
+def test_serving_sync_needs_serving() -> None:
+    with pytest.raises(MonitorError, match="serving_sync needs serving: true"):
+        parse_config({**BASE, "serving_sync": ["lb.s.t"]})
+
+
+def test_sync_serving_starts_the_declared_tables_and_reports_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[tuple[str, ...]] = []
+
+    def sync(names: tuple[str, ...]) -> list[str]:
+        started.append(names)
+        return [f"{names[0]}: refused"]
+
+    monkeypatch.setattr(hook, "sync_after_serving", sync)
+    assert hook.sync_serving(_declaration(serving=True)) == []
+    assert started == []
+    errors = hook.sync_serving(_declaration(serving=True, serving_sync=["lb.s.t", "lb.s.u"]))
+    assert started == [("lb.s.t", "lb.s.u")]
+    assert errors == ["lakebase sync lb.s.t: refused"]
 
 
 def _store(spark: Any, root: Path) -> None:  # noqa: ANN401 - a local Spark session
