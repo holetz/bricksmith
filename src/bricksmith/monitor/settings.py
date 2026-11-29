@@ -21,8 +21,9 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
@@ -57,6 +58,25 @@ IN_FORCE = (APPLIED, APPROVED)
 TIGHTEN, RELAX = "tighten", "relax"
 _OWNER_KEYS = ("owner", "domain", "criticality")
 _PREVIEW_ROWS = 50
+
+
+_TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){2}$")
+
+
+def table_of(value: object, owner: str) -> str:
+    """Return the table of a ``settings: {table: catalog.schema.name}`` declaration, ``""`` when it is absent."""
+    if value is None:
+        return ""
+    table = value.get("table") if isinstance(value, dict) else None
+    if not isinstance(value, dict) or set(value) != {"table"} or not isinstance(table, str) or not _TABLE.match(table):
+        msg = f"{owner}: settings must be exactly {{table: catalog.schema.table_name}}, got {value!r}"
+        raise MonitorError(msg)
+    return table
+
+
+def utc_today() -> str:
+    """Return today's date in UTC, the date a run takes its settings on."""
+    return datetime.now(UTC).date().isoformat()
 
 
 def _refuse(message: str) -> MonitorError:
@@ -640,5 +660,7 @@ __all__ = [
     "preview",
     "propose",
     "setting_row",
+    "table_of",
+    "utc_today",
     "validate",
 ]

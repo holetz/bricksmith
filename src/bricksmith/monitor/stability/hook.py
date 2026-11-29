@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.settings import apply_stability, load_settings, utc_today
 from bricksmith.monitor.stability.config import NotifyPolicy, StabilityConfig, parse_declarations
 from bricksmith.monitor.stability.engine import (
     ERROR,
@@ -246,6 +247,9 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
     config = declaration.config
     if config.rules_table:
         config = replace(config, rules=load_rules(ctx.io, config.rules_table), rules_table="")
+    if config.settings_table:
+        rows = load_settings(ctx.io, config.settings_table)
+        config = replace(apply_stability(config, rows, declaration.dataset, utc_today()), settings_table="")
     if notifier is None:
         config = replace(config, notify=None)
     elif config.notify is None:

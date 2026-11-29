@@ -19,6 +19,7 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.limits import BOTH, CONTROL, HIGHER, KINDS, LOWER, RELATIVE, Limits
 from bricksmith.monitor.persistence import PersistencePolicy
 from bricksmith.monitor.rules import LimitRule, Resolution, parse_rules, resolve
+from bricksmith.monitor.settings import table_of
 from bricksmith.monitor.stability.config import EPSILON_FLOOR, FIXED, PSI_LIMITS, PSI_SMOOTHINGS
 from bricksmith.monitor.trend import TrendPolicy
 
@@ -91,7 +92,7 @@ KEYS = frozenset({
     "sample", "references", "features", "feature_binning", "critical_fields", "metrics", "label_lag", "limits",
     "gate", "min_rows", "max_periods", "score_bins", "calibration_bins", "scope", "prefix", "epsilon", "trend",
     "trend_metrics", "persistence", "control_min_points", "lags", "rules", "credit",
-    "psi_limits", "min_rows_per_bin", "psi_smoothing",
+    "psi_limits", "min_rows_per_bin", "psi_smoothing", "settings",
 })  # fmt: skip
 
 
@@ -267,6 +268,7 @@ class ModelMonitorConfig:
     psi_smoothing: str = EPSILON_FLOOR
     rules: tuple[LimitRule, ...] = ()
     credit: Credit | None = None
+    settings_table: str = ""
 
     @property
     def credit_options(self) -> Credit:
@@ -343,7 +345,7 @@ class ModelMonitorConfig:
         return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the serializable form (``rules`` and ``credit`` only when declared, so existing fingerprints stay)."""
+        """Return the serializable form (``rules``, ``credit``, ``settings`` only when declared: fingerprints stay)."""
         data = self._base_dict()
         if self.psi_limits != FIXED:
             data["psi_limits"] = self.psi_limits
@@ -355,6 +357,8 @@ class ModelMonitorConfig:
             data["rules"] = [r.to_dict() for r in self.rules]
         if self.credit is not None:
             data["credit"] = self.credit.to_dict()
+        if self.settings_table:
+            data["settings"] = {"table": self.settings_table}
         return data
 
     def _base_dict(self) -> dict[str, Any]:
@@ -727,6 +731,7 @@ def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorCo
             psi_smoothing=_choice(data, "psi_smoothing", EPSILON_FLOOR, PSI_SMOOTHINGS),
             rules=_rules(data.get("rules"), oot, root),
             credit=credit,
+            settings_table=table_of(data.get("settings"), "model_monitoring"),
         )
     except (TypeError, ValueError) as error:
         msg = f"invalid value: {error}"
