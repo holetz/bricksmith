@@ -39,8 +39,11 @@ mismatches (null when no mismatch is eligible, never zero for "nothing"), and, o
 `sample_limit`, its mismatch samples are ordered by largest deviation, ties by key ascending, each carrying
 `abs_deviation`. Pairs with a null, non-numeric, bool, NaN or infinite operand, or a non-finite difference, keep
 their mismatch count but are excluded from the maximum and ranked last. Floating columns use the double
-difference; integer and `DECIMAL` columns are exact, and a pair needing more than 38 digits raises `QualityError`
-instead of rounding. Values are plain decimal strings with trailing zeros removed. Matching pairs, including
+difference; integer and `DECIMAL` columns are exact, including `DECIMAL(38,s)` and any pair whose common type
+would need more than 38 digits, so nothing is refused from the declared types. Only a mismatching row whose actual
+exact deviation needs more than 38 digits (integer digits plus fractional digits, trailing zeros dropped) raises
+`QualityError` naming the column, in both engines, instead of rounding or falling back to double; this holds for
+every `DECIMAL(38,s)` scale, `s` up to 38. Values are plain decimal strings with trailing zeros removed. Matching pairs, including
 those inside a tolerance, are never sampled. Reports without the option serialize exactly as before and old
 reports still load.
 

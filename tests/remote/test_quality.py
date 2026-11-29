@@ -17,6 +17,7 @@ from bricksmith.plan import build_plan
 from bricksmith.quality import (
     Check,
     GatePolicy,
+    QualityError,
     Tolerance,
     build_regression_report,
     compare,
@@ -257,6 +258,83 @@ def test_spark_numeric_severity_matches_row_engine(quality_env: Env) -> None:
     full = compare(lf, rf, plan, sample_limit=10, numeric_severity=True)
     assert {c.name: c.max_abs_deviation for c in full.columns}["amt"] == "123456789012345678901234.5677"
     assert "numeric_severity" not in compare(lf, rf, plan, sample_limit=2).to_dict()
+
+
+def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(quality_env: Env) -> None:
+    ddl = "a INT, amt DECIMAL(38,2), whole DECIMAL(38,0)"
+    huge = decimal.Decimal("9" * 36 + ".99")
+    below, negative = decimal.Decimal("9" * 36 + ".98"), decimal.Decimal("-" + "9" * 36 + ".99")
+    left = [(1, decimal.Decimal("1.00"), decimal.Decimal(1)), (2, huge, decimal.Decimal("9" * 38)), (3, None, None)]
+    right = [
+        (1, decimal.Decimal("2.50"), decimal.Decimal(2)),
+        (2, below, decimal.Decimal("9" * 37)),
+        (3, None, None),
+    ]
+    lf, rf = quality_env.table("wd_l", left, ddl), quality_env.table("wd_r", right, ddl)
+    plan = plan_for_frames(lf, rf, ["a"])
+    names = ["a", "amt", "whole"]
+    rows_l = [dict(zip(names, r, strict=True)) for r in left]
+    rows_r = [dict(zip(names, r, strict=True)) for r in right]
+    for limit in (None, 5):
+        spark = compare(lf, rf, plan, sample_limit=limit, numeric_severity=True)
+        local = compare_rows(rows_l, rows_r, plan, sample_limit=limit, numeric_severity=True)
+        assert spark.to_dict() == local.to_dict(), limit
+    assert {c.name: c.max_abs_deviation for c in spark.columns}["amt"] == "1.5"
+    over_l = quality_env.table("wd_ol", [(1, huge, decimal.Decimal(0))], ddl)
+    over_r = quality_env.table("wd_or", [(1, negative, decimal.Decimal(1))], ddl)
+    over_plan = plan_for_frames(over_l, over_r, ["a"])
+    with pytest.raises(QualityError, match="'amt'"):
+        compare(over_l, over_r, over_plan, numeric_severity=True)
+    with pytest.raises(QualityError, match="'amt'"):
+        compare_rows(
+            [{"a": 1, "amt": huge, "whole": 0}],
+            [{"a": 1, "amt": negative, "whole": 1}],
+            over_plan,
+            numeric_severity=True,
+        )
+
+
+@pytest.mark.parametrize("scale", [35, 36, 37, 38])
+def test_spark_deep_scale_decimal_severity_matches_row_engine(quality_env: Env, scale: int) -> None:
+    ddl = f"a INT, v DECIMAL(38,{scale})"
+    exact = decimal.Context(prec=80)
+    unit = exact.scaleb(decimal.Decimal(1), -scale)
+    top = decimal.Decimal("9" * (38 - scale) + "." + "9" * scale)
+
+    def dec(text: str, plus: int = 0) -> decimal.Decimal:
+        return exact.add(decimal.Decimal(text), exact.multiply(unit, plus))
+
+    left = [
+        (1, dec("0.5")),
+        (2, dec("0.5", 1)),
+        (3, exact.minus(top)),
+        (4, top),
+        (5, dec("-0.25")),
+        (6, dec("0.75", 1)),
+    ]
+    right = [
+        (1, dec("-0.5", 1)),
+        (2, dec("0.5", -1)),
+        (3, exact.subtract(unit, top)),
+        (4, exact.subtract(top, unit)),
+        (5, dec("0.25")),
+        (6, dec("0.25")),
+    ]
+    lf, rf = quality_env.table(f"ds{scale}_l", left, ddl), quality_env.table(f"ds{scale}_r", right, ddl)
+    plan = plan_for_frames(lf, rf, ["a"])
+    rows_l = [{"a": a, "v": v} for a, v in left]
+    rows_r = [{"a": a, "v": v} for a, v in right]
+    for limit in (None, 10):
+        spark = compare(lf, rf, plan, sample_limit=limit, numeric_severity=True)
+        local = compare_rows(rows_l, rows_r, plan, sample_limit=limit, numeric_severity=True)
+        assert spark.to_dict() == local.to_dict(), limit
+    overflow_l = quality_env.table(f"ds{scale}_ol", [(1, top)], ddl)
+    overflow_r = quality_env.table(f"ds{scale}_or", [(1, exact.minus(top))], ddl)
+    overflow_plan = plan_for_frames(overflow_l, overflow_r, ["a"])
+    with pytest.raises(QualityError, match="'v'"):
+        compare(overflow_l, overflow_r, overflow_plan, numeric_severity=True)
+    with pytest.raises(QualityError, match="'v'"):
+        compare_rows([{"a": 1, "v": top}], [{"a": 1, "v": exact.minus(top)}], overflow_plan, numeric_severity=True)
 
 
 def _project(root: Path, files: dict[str, str]) -> None:

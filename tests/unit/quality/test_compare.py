@@ -17,7 +17,7 @@ from bricksmith.quality import (
     plan_comparison,
     values_equal,
 )
-from bricksmith.quality.rows import absolute_deviation
+from bricksmith.quality.rows import absolute_deviation, deviation_digits
 
 SCHEMA = {"id": "int", "name": "string", "score": "double"}
 
@@ -306,3 +306,57 @@ def test_severity_report_round_trips_and_old_reports_load() -> None:
     assert json.loads(report.to_json())["numeric_severity"] is True
     plain = compare_rows([row(1, 1, x=1.0)], [row(1, 1, x=4.0)], num_plan(), sample_limit=1)
     assert ComparisonReport.from_dict(json.loads(plain.to_json())) == plain
+
+
+def test_wide_decimal_pairs_compute_and_only_unrepresentable_rows_raise() -> None:
+    wide = {"a": "int", "b": "int", "amt": "decimal(38,2)"}
+    plan = plan_comparison(wide, wide, ["a", "b"])
+    ok = compare_rows(
+        [row(1, 1, amt=D("1.00"))], [row(1, 1, amt=D("2.50"))], plan, sample_limit=2, numeric_severity=True
+    )
+    assert column(ok, "amt").max_abs_deviation == "1.5"
+    assert ok.samples["mismatch:amt"][0]["abs_deviation"] == "1.5"  # type: ignore[index]
+    zero_scale = {"a": "int", "b": "int", "amt": "decimal(38,0)"}
+    one = compare_rows(
+        [row(1, 1, amt=D(1))],
+        [row(1, 1, amt=D(2))],
+        plan_comparison(zero_scale, zero_scale, ["a", "b"]),
+        numeric_severity=True,
+    )
+    assert column(one, "amt").max_abs_deviation == "1"
+    huge = D("9" * 36 + ".99")
+    left = [row(1, 1, amt=D("1.00")), row(2, 1, amt=huge)]
+    right = [row(1, 1, amt=D("2.00")), row(2, 1, amt=-huge)]
+    with pytest.raises(QualityError, match="'amt'"):
+        compare_rows(left, right, plan, numeric_severity=True)
+    assert column(compare_rows(left, right, plan), "amt").mismatches == 2  # no severity, no raise
+
+
+def test_deviation_digits_ignore_trailing_zeros() -> None:
+    assert deviation_digits(D("1.50")) == 2 and deviation_digits(D(10**37)) == 38 and deviation_digits(D(10**38)) == 39
+    assert deviation_digits(D("0.001")) == 3 and deviation_digits(D(0)) == 1
+    assert deviation_digits(D("9" * 36 + ".99")) == 38
+
+
+def test_spark_plan_time_type_arithmetic_no_longer_refuses_wide_decimals() -> None:
+    from bricksmith.quality.spark import _narrow_target, _precision_scale  # noqa: PLC0415
+
+    def column_of(left: str, right: str) -> object:
+        return plan_comparison({"k": "int", "v": left}, {"k": "int", "v": right}, ["k"]).columns[0]
+
+    assert _narrow_target(column_of("decimal(30,4)", "decimal(30,4)")) == "decimal(30,4)"  # type: ignore[arg-type]
+    assert _narrow_target(column_of("decimal(38,2)", "decimal(38,2)")) is None  # type: ignore[arg-type]
+    assert _narrow_target(column_of("decimal(38,2)", "bigint")) is None  # type: ignore[arg-type]
+    assert _precision_scale("decimal(38, 2)") == (38, 2) and _precision_scale("array<int>") is None
+
+
+def test_deviation_report_keeps_all_38_digits_and_orders_by_them() -> None:
+    schema = {"k": "int", "v": "decimal(38,37)"}
+    plan = plan_comparison(schema, schema, ["k"])
+    left = [{"k": 1, "v": D("0.25")}, {"k": 2, "v": D("0.25" + "0" * 34 + "1")}]
+    right = [{"k": 1, "v": D(0)}, {"k": 2, "v": D(0)}]
+    report = compare_rows(left, right, plan, sample_limit=5, numeric_severity=True)
+    assert column(report, "v").max_abs_deviation == "0.25" + "0" * 34 + "1"
+    samples = report.samples["mismatch:v"]
+    assert [s["key"] for s in samples] == [{"k": 2}, {"k": 1}]  # type: ignore[index]
+    assert samples[0]["abs_deviation"] == "0.25" + "0" * 34 + "1"  # type: ignore[index]
