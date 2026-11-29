@@ -5,11 +5,14 @@ import argparse
 import hashlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
+from quenching.common import access
 from quenching.common.deploy import MANIFEST, dumps_hash_manifest, read_manifest
+from quenching.common import workspace as workspace_settings
 from quenching.common.config import repository_document
 from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse
 from quenching.common.version import VERSION
@@ -20,19 +23,66 @@ from quenching.deploy import tree as deploy_tree
 LEGACY = (".claude/commands", ".claude/references", ".agents/.generated-from.json")
 GENERATED_ROOTS = (".agents/quenching/", ".agents/skills/quenching-", ".claude/skills/quenching-",
                    ".claude/agents/quenching-")
-MCP_MOUNTS = {"all", "specs"}  # `all` is `cq mcp`; `specs` is `cq specs mcp`
+MCP_MOUNTS = {"all", "specs"}  # `all` is `cq mcp`; `specs` is `cq specs mcp`; a name of
+# `quenching.mcp.catalog.MOUNTS` (`core`) or a comma list of pillars reaches the rest
 MCP_DEFAULT_MOUNT = "all"
 SETTINGS = ".claude/settings.json"
 # Owned files another cq tool rewrites on purpose: `cq components bridge` restamps its marker with
-# its own generator line and hashes. They carry no human work, so a difference is never `edited`.
+# the same generator line and its hashes. They carry no human work, so a difference is never `edited`.
 TOOL_REWRITTEN = {deploy_tree.CLAUDE_SKILLS + "/.generated-files.json"}
 HOOKS_PATH = deploy_tree.PAYLOAD + "/assets/githooks"
+# The client families a repository may ask the deploy to project. `github` is the `.github/agents`
+# tree; 463 and 464 extend the same value with their own artifacts, never a harness branch.
+PROJECTIONS = ("github",)
+HARNESSES = ("claude", "codex", "opencode")  # the default: every harness
 
 
 def _mcp_refusal(message: str, **extra) -> dict:
     return {"code": "ct-deploy-mcp", "message": message, **extra,
-            "remedy": "declare `shared.mcp` as {mount: \"all\"|\"specs\", command: [<python prefix>]} "
+            "remedy": "declare `shared.mcp` as {mount: \"all\"|\"specs\", command: [<python prefix>], "
+                      "cliFallback: true|false} "
                       "to override the default, or remove the key"}
+
+
+def _projection_refusal(message: str, **extra) -> dict:
+    return {"code": "ct-deploy-projection", "message": message, **extra,
+            "remedy": f"declare `shared.projections` as a list chosen from "
+                      f"{', '.join(PROJECTIONS)}, or remove the key for no client projection"}
+
+
+def _projections_option(target: Path) -> tuple[list[str], dict | None]:
+    """`shared.projections` from the repository layer, validated before anything is written.
+
+    Read through `repository_document`, never the merged envelope: a projection is the
+    repository's, and the user layer would make the generated files vary by machine."""
+    document, _info, refusal = repository_document(str(target))
+    if refusal:
+        return [], refusal
+    shared = (document or {}).get("shared")
+    raw = shared.get("projections") if isinstance(shared, dict) else None
+    if raw is None:
+        return [], None
+    if not isinstance(raw, list) or not all(isinstance(item, str) and item for item in raw):
+        return [], _projection_refusal("`shared.projections` must be a list of client names",
+                                       projections=raw)
+    unknown = [item for item in raw if item not in PROJECTIONS]
+    if unknown:
+        return [], _projection_refusal(
+            f"`shared.projections` names a client this deploy does not project: "
+            f"{', '.join(unknown)}", clients=unknown)
+    return list(dict.fromkeys(raw)), None
+
+
+def _worktree_setup(target: Path) -> str | None:
+    """`shared.worktreeSetup` from the repository layer: the command the setup workflow runs
+    verbatim. Read through `repository_document`, never the merged envelope, for the same reason
+    the projections are: a generated file belongs to the repository, not to the machine."""
+    document, _info, refusal = repository_document(str(target))
+    if refusal:
+        return None
+    shared = (document or {}).get("shared")
+    value = shared.get("worktreeSetup") if isinstance(shared, dict) else None
+    return value.strip() if isinstance(value, str) and value.strip() else None
 
 
 def _identity_hooks_warnings(target: Path) -> list[str]:
@@ -71,22 +121,31 @@ def _mcp_option(target: Path) -> tuple[dict | None, dict | None]:
         return None, None
     if not isinstance(raw, dict):
         return None, _mcp_refusal("`shared.mcp` must be an object with `mount` and `command`")
-    unknown = sorted(set(raw) - {"mount", "command"})
+    unknown = sorted(set(raw) - {"mount", "command", "cliFallback"})
     if unknown:
         return None, _mcp_refusal(f"`shared.mcp` has unknown key(s): {', '.join(unknown)}",
                                   keys=unknown)
     mount = raw.get("mount", MCP_DEFAULT_MOUNT)
-    if mount not in MCP_MOUNTS:
+    from quenching.mcp import catalog
+    unknown_pillars = catalog.mount_refusal(mount)
+    if unknown_pillars:
         return None, _mcp_refusal(
-            f"`shared.mcp.mount` must be one of: {', '.join(sorted(MCP_MOUNTS))}", mount=mount)
+            "`shared.mcp.mount` must be `all`, `specs`, one of the named mounts "
+            f"({', '.join(sorted(catalog.MOUNTS))}), or a comma-separated list of pillars; it "
+            f"names no pillar this process routes: {', '.join(unknown_pillars)}", mount=mount)
     command = raw.get("command")
-    if (not isinstance(command, list) or not command
-            or not all(isinstance(part, str) and part for part in command)):
+    if command is not None and (not isinstance(command, list) or not command
+                                or not all(isinstance(part, str) and part for part in command)):
         return None, _mcp_refusal(
             "`shared.mcp.command` must be a non-empty list of strings — the prefix that finds "
             "Python, e.g. [\"uv\", \"run\", \"--no-project\", \"python\"]; the runtime path and "
             "the mount are appended by deploy")
-    return {"mount": mount, "command": list(command)}, None
+    fallback = raw.get("cliFallback", False)
+    if not isinstance(fallback, bool):
+        return None, _mcp_refusal("`shared.mcp.cliFallback` must be true or false",
+                                  cliFallback=fallback)
+    declared = {"mount": mount, "command": list(command) if command is not None else None}
+    return {**declared, "cliFallback": True} if fallback else declared, None
 
 
 def _split(values: list[str] | None) -> list[str]:
@@ -98,6 +157,38 @@ def _split(values: list[str] | None) -> list[str]:
 
 def _change(change: str, rel: str) -> dict:
     return {"path": rel, "change": change}
+
+
+def _without_commit(document: dict | None) -> dict | None:
+    return {k: v for k, v in document.items() if k != "sourceCommit"} \
+        if isinstance(document, dict) else document
+
+
+def regression(source: Path, previous: dict | None) -> dict | None:
+    """The recorded source commit when this source no longer holds it, with what would be lost.
+
+    `None` when the manifest records none, the source is no git checkout, or the recorded commit
+    is an ancestor of the source's HEAD. A commit the source does not know is reported with no
+    list: the history cannot be compared, so it only warns."""
+    recorded_commit = (previous or {}).get("sourceCommit")
+    head = deploy_tree.source_commit(source)
+    if not isinstance(recorded_commit, str) or not head or recorded_commit == head:
+        return None
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(source), *args], capture_output=True, text=True,
+                              encoding="utf-8",
+                              timeout=60, check=False)
+    try:
+        if git("cat-file", "-e", f"{recorded_commit}^{{commit}}").returncode != 0:
+            return {"recorded": recorded_commit, "head": head, "known": False, "lost": []}
+        if git("merge-base", "--is-ancestor", recorded_commit, head).returncode == 0:
+            return None
+        lost = git("log", "--format=%h %s", "--max-count=50", f"{head}..{recorded_commit}")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return {"recorded": recorded_commit, "head": head, "known": True,
+            "lost": lost.stdout.strip().splitlines()}
 
 
 def _owned(previous: dict | None) -> set[str]:
@@ -119,7 +210,8 @@ def _mcp_recorded(previous: dict | None) -> list[str]:
     if isinstance(listed, list):
         return [rel for rel in listed if rel in mcpfiles.FILES]
     files = (previous or {}).get("files")
-    return [rel for rel in mcpfiles.FILES if isinstance(files, dict) and rel in files]
+    return [rel for rel in mcpfiles.FILES
+            if isinstance(files, dict) and rel in files]
 
 
 def _canonical_text(path: Path) -> str | None:
@@ -143,10 +235,19 @@ def _primary_checkout(target: Path) -> str | None:
 
 
 def _opencode_wanted(target: Path, current: str | None, env: dict,
-                     patterns: list[str] | None = None) -> tuple[dict, list[str]]:
+                     patterns: list[str] | None = None,
+                     recorded: dict | None = None) -> tuple[dict, list[str]]:
     """The extras `opencode.json` gets, and why the depth was left out: the slot and store
     patterns of a git target (`patterns` when given), and `experimental.subagent_depth` unless
-    writing a project `experimental` block would hide a global key (anomalyco/opencode#60410)."""
+    writing a project `experimental` block would hide a global key (anomalyco/opencode#60410).
+
+    `recorded` (`--check`) hands back what the last deploy decided instead of deriving it: the
+    patterns name that machine's checkout and the depth its global config, so another clone of a
+    committed `opencode.json` is not drift."""
+    if recorded is not None:
+        return {"subagentDepth": recorded.get("subagentDepth"),
+                "externalDirectory": list(recorded.get("externalDirectory") or []),
+                "bash": list(recorded.get("bash") or [])}, []
     if patterns is None:
         primary = _primary_checkout(target)
         patterns = mcpfiles.external_patterns(primary, os.path.expanduser("~")) if primary else []
@@ -170,7 +271,8 @@ def _opencode_wanted(target: Path, current: str | None, env: dict,
         warnings.extend(f"{path} could not be read as JSONC; experimental.subagent_depth was "
                         "written without checking which global keys it hides"
                         for path in unreadable if depth is not None)
-    return {"subagentDepth": depth, "externalDirectory": patterns}, warnings
+    return {"subagentDepth": depth, "externalDirectory": patterns,
+            "bash": list(access.OPENCODE_BASH)}, warnings
 
 
 def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None,
@@ -181,8 +283,10 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
     no longer wanted loses only that entry. Nothing is touched that cannot be read safely.
     `opencode.json` also carries the extras of `_opencode_wanted`; what a past deploy recorded
     there (`opencodeConfig`) is taken out first, so a changed pattern never lingers.
-    `keep_patterns` (`--check`) reuses the recorded `external_directory` patterns: they name the
-    deploying machine's checkout, so another clone of a committed `opencode.json` is not drift.
+    `keep_patterns` (`--check`) reuses the recorded `external_directory` patterns and depth: they
+    name the deploying machine's checkout and global config, so another clone of a committed
+    `opencode.json` is not drift. A write does the same when the file already carries every
+    recorded value, so it never swaps a checkout's own for this machine's.
     """
     files: list[dict] = []
     warnings: list[str] = []
@@ -197,9 +301,9 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
         current = _canonical_text(path)
         if rel in wanted and rel == mcpfiles.OPENCODE:
             base = mcpfiles.opencode_strip(current, recorded) if recorded and current else current
-            kept = recorded.get("externalDirectory") if keep_patterns and recorded else None
+            reuse = keep_patterns or mcpfiles.carries(current, recorded)
             extras, why = _opencode_wanted(target, base, os.environ if env is None else env,
-                                           kept if isinstance(kept, list) else None)
+                                           recorded=recorded if reuse else None)
             warnings.extend(why)
             new = (None if current is not None and base is None
                    else mcpfiles.merged(rel, base, wanted[rel], extras))
@@ -207,7 +311,18 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
             # theirs, and the removal must not take it out.
             written = mcpfiles.written_extras(base, extras)
             opencode = written if new is not None and (
-                written["subagentDepth"] is not None or written["externalDirectory"]) else None
+                written["subagentDepth"] is not None or written["externalDirectory"]
+                or written["bash"]) else None
+            if (opencode is None and recorded is None and not keep_patterns and new is not None
+                    and current is not None and mcpfiles.NAME in current
+                    and (extras["subagentDepth"] is not None or extras["externalDirectory"]
+                         or extras["bash"])):
+                # A merge dropped the record of an `opencode.json` that already carries this
+                # machine's extras: write nothing there, but record them again, so another
+                # machine's `--check` reuses them instead of deriving its own.
+                opencode = {"subagentDepth": extras["subagentDepth"],
+                            "externalDirectory": list(extras["externalDirectory"]),
+                            "bash": list(extras["bash"])}
         elif rel in wanted:
             new = mcpfiles.merged(rel, current, wanted[rel])
         elif current is not None and mcpfiles.NAME in current:
@@ -223,18 +338,38 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
     return {"files": files, "warnings": warnings, "opencode": opencode}
 
 
-def _edited(target: Path, rel: str, recorded: str | None) -> bool:
+def _edited(target: Path, rel: str, recorded: str | None, deleting: bool = False) -> bool:
     """The owned file no longer holds the bytes the last deploy wrote: someone edited it.
 
     Without a recorded hash (a manifest older than the field) the edit is unknowable, so the
-    answer is no — the file is treated as the last deploy's, exactly as before.
+    answer is no — the file is treated as the last deploy's, exactly as before. So it is for the
+    source repository's own manifest, which records `SOURCE_DERIVED` instead of a hash, on the
+    update path, where the source is the truth. A file about to be deleted has no source left, so
+    there the commit is the record: a change git reports against `HEAD` is an edit to keep.
     """
-    if recorded is None or rel in TOOL_REWRITTEN:
+    if recorded == deploy_tree.SOURCE_DERIVED and deleting and rel not in TOOL_REWRITTEN:
+        return _uncommitted(target, rel)
+    if recorded in (None, deploy_tree.SOURCE_DERIVED) or rel in TOOL_REWRITTEN:
         return False
     data = (target / rel).read_bytes()
     # The raw hash still matches a manifest a Windows deploy recorded before the tree was canonical.
     return recorded not in {hashlib.sha256(data).hexdigest(),
                             hashlib.sha256(deploy_tree.eol_canonical(data)).hexdigest()}
+
+
+def _uncommitted(target: Path, rel: str) -> bool:
+    """Git reports the path as differing from `HEAD` (modified, staged or untracked).
+
+    A git that cannot answer (absent, timed out, no repository, unreadable `HEAD`) proves nothing,
+    so the file is read as edited and kept: only a clean answer lets it be deleted.
+    """
+    try:
+        done = subprocess.run(["git", "-C", str(target), "status", "--porcelain", "--", rel],
+                              capture_output=True, text=True, encoding="utf-8", errors="replace",
+                              timeout=30)
+    except (OSError, subprocess.SubprocessError):
+        return True
+    return done.returncode != 0 or bool(done.stdout.strip())
 
 
 def _same(path: Path, data: bytes) -> bool:
@@ -297,10 +432,47 @@ def recorded(previous: dict | None, key: str, allowed: set[str] | None = None):
     return None
 
 
-def plan(target: Path, built: dict, previous: dict | None) -> dict:
+def _workspace_suggestions(target: Path, declared: bool) -> list[str]:
+    """Advice for the two `.vscode` seeds, which the deploy seeds and never rewrites.
+
+    The seed change covers a declared key with no file; this covers a file someone edited and a
+    VS Code workspace that never declared the key. Both are advice, never a drift failure.
+    """
+    report = workspace_settings.report(str(target), declared_value=declared)
+    tasks = workspace_settings.tasks_report(str(target))
+    if report["state"] == "unreadable":
+        return [f"`.vscode/settings.json` could not be read as JSONC ({report['reason']}); the "
+                "deploy left it untouched — `cq doctor --workspace` prints the recommended block"]
+    if tasks["state"] == "unreadable":
+        return [f"`.vscode/tasks.json` could not be read as JSONC ({tasks['reason']}); the "
+                "deploy left it untouched — `cq doctor --workspace` prints the recommended tasks"]
+    if declared:
+        out = []
+        if report["state"] == "present" and not report["complete"]:
+            gaps = list(report["missingExclusions"]) + list(report["missing"])
+            if (report["maxRequests"] or 0) < workspace_settings.MAX_REQUESTS:
+                gaps.append(f"chat.agent.maxRequests >= {workspace_settings.MAX_REQUESTS}")
+            out.append(f"`.vscode/settings.json` lacks the recommended setting(s) "
+                       f"({', '.join(dict.fromkeys(gaps))}); `cq doctor --workspace` prints them "
+                       "— the deploy never rewrites the file")
+        if tasks["state"] == "present" and not tasks["complete"]:
+            out.append(f"`.vscode/tasks.json` lacks the recommended task(s) "
+                       f"({', '.join(tasks['missing'])}); `cq doctor --workspace` prints them — "
+                       "the deploy never rewrites the file")
+        return out
+    if (target / ".vscode").is_dir():
+        return ["this is a VS Code workspace and `shared.workspace.vscode` is not declared: "
+                "declare it to seed `.vscode/settings.json` and `.vscode/tasks.json` "
+                "(`cq doctor --workspace` prints both)"]
+    return []
+
+
+def plan(target: Path, built: dict, previous: dict | None,
+         workspace: bool = False) -> dict:
     tree, seeds = built["tree"], built["seeds"]
     hashes = _recorded_hashes(previous)
     owned = set(hashes)
+    mirrored = set(built.get("mirrored", ()))
     changes: list[dict] = []
     conflicts: list[dict] = []
     for rel, (data, _mode_) in sorted(tree.items()):
@@ -313,7 +485,11 @@ def plan(target: Path, built: dict, previous: dict | None) -> dict:
         elif not path.is_file():
             conflicts.append({"path": rel, "why": "a directory occupies a generated file's path"})
         elif rel not in owned:
-            if not _same(path, data):
+            if not _same(path, data) and rel in mirrored:
+                # A tracked mirror of a module outside the selection, no manifest owned it yet:
+                # the source is the truth, so it is refreshed, never refused.
+                changes.append(_change("update", rel))
+            elif not _same(path, data):
                 conflicts.append({"path": rel, "why": "exists but no deploy manifest owns it"})
             elif _mode_drift(path, _mode_):
                 changes.append(_change("mode", rel))
@@ -331,8 +507,18 @@ def plan(target: Path, built: dict, previous: dict | None) -> dict:
             changes.append(_change("mode", rel))
     for rel in sorted(owned - set(tree)):
         if (target / rel).is_file():
-            changes.append(_change("edited" if _edited(target, rel, hashes.get(rel)) else "delete",
-                                   rel))
+            changes.append(_change("edited" if _edited(target, rel, hashes.get(rel), deleting=True)
+                                   else "delete", rel))
+    # A file no manifest owns inside a folder this deploy writes whole (a merge that took another
+    # branch's manifest leaves one behind): the commit is the record, as on the owned delete path.
+    for rel in _strays(target, built, owned):
+        changes.append(_change("edited" if _uncommitted(target, rel) else "delete", rel))
+    # The generated per-user bootstraps live in `.quenching/`, which git ignores: a clone that lacks
+    # them is not drift (the CI checkout never has them), a present copy that differs is stale.
+    for rel, (data, _mode_) in sorted((built.get("bootstrap") or {}).items()):
+        path = target / rel
+        if _contained(target, path) and path.is_file() and not _same(path, data):
+            changes.append(_change("update", rel))
     seed_changes, warnings = _seed_plan(target, seeds)
     changes.extend(seed_changes)
     merged = built.get("merged")
@@ -349,19 +535,36 @@ def plan(target: Path, built: dict, previous: dict | None) -> dict:
             current = json.loads((target / MANIFEST).read_text(encoding="utf-8"))
         except ValueError:
             current = None
-        if current != built["manifest"]:
+        # The source commit moves with every source commit: it is no drift of the target.
+        if _without_commit(current) != _without_commit(built["manifest"]):
             changes.append(_change("manifest", MANIFEST))
     else:
         changes.append(_change("create", MANIFEST))
-    return {"changes": changes, "conflicts": conflicts, "warnings": warnings}
+    return {"changes": changes, "conflicts": conflicts, "warnings": warnings,
+            "suggestions": _workspace_suggestions(target, workspace)}
 
 
-def _settings_merge(target: Path, built: dict, previous: dict | None) -> dict | None:
-    """Merge quenching's own hooks into the user's `.claude/settings.json` without writing.
+def _held_allow(text: str | None) -> list:
+    """The `permissions.allow` entries of a settings text, empty when it holds none."""
+    try:
+        document = json.loads(text) if text else None
+    except ValueError:
+        return []
+    permissions = document.get("permissions") if isinstance(document, dict) else None
+    allow = permissions.get("allow") if isinstance(permissions, dict) else None
+    return allow if isinstance(allow, list) else []
+
+
+def _settings_merge(target: Path, built: dict, previous: dict | None,
+                    keep: bool = False) -> dict | None:
+    """Merge quenching's own hooks and access rules into the user's `.claude/settings.json`
+    without writing.
 
     Returns None when there is nothing to do, else `{"text": <new text or None>, "delete": bool,
     "warnings": [...]}`; raises `SettingsRefusal` on a file that cannot be merged safely. With no
-    Claude harness the wanted set is empty, so only entries a past deploy wrote leave.
+    Claude harness the wanted set is empty, so only entries a past deploy wrote leave. `keep`
+    (`--check`) reuses the recorded permission rules: they name the deploying machine's checkout,
+    so another clone of a committed settings file is not drift.
     """
     wanted = built.get("settings")
     recorded = (previous or {}).get("claudeSettings")
@@ -374,13 +577,25 @@ def _settings_merge(target: Path, built: dict, previous: dict | None) -> dict | 
     current = path.read_text(encoding="utf-8") if path.is_file() else None
     keys = recorded.get("attribution") if recorded else []
     keys = keys if isinstance(keys, list) else []
+    rules = recorded.get("permissions") if recorded else []
+    rules = rules if isinstance(rules, list) else []
+    held = _held_allow(current)
+    if rules and (keep or all(rule in held for rule in rules)):
+        wanted_rules = list(rules)
+    else:
+        primary_root = _primary_checkout(target)
+        wanted_rules = (access.claude_rules(primary_root, os.path.expanduser("~"))
+                        if primary_root else [])
     merged = claude_settings.merge(current, wanted["hooks"] if wanted else [],
                                    wanted["attribution"] if wanted else None, keys,
                                    mcpjson=bool(wanted and wanted.get("mcpjson")),
-                                   mcpjson_recorded=bool(recorded and recorded.get("mcpjson")))
+                                   mcpjson_recorded=bool(recorded and recorded.get("mcpjson")),
+                                   permissions=wanted_rules if wanted is not None else None,
+                                   permissions_recorded=rules)
     if wanted is not None:
         built["manifest"]["claudeSettings"]["attribution"] = sorted(merged.attribution)
         built["manifest"]["claudeSettings"]["mcpjson"] = merged.mcpjson
+        built["manifest"]["claudeSettings"]["permissions"] = sorted(merged.permissions)
     delete = (wanted is None and current is not None and recorded is not None
               and json.loads(merged.text if merged.text is not None else current) == {})
     return {"text": merged.text, "delete": delete, "warnings": merged.warnings,
@@ -397,6 +612,23 @@ def _contained(target: Path, path: Path) -> bool:
     root = os.path.realpath(target)
     parent = os.path.realpath(path.parent)
     return parent == root or parent.startswith(root + os.sep)
+
+
+def _strays(target: Path, built: dict, owned: set[str]) -> list[str]:
+    """The files inside a folder the deploy writes whole that neither the new tree nor the
+    previous manifest carries; bytecode is `_sweep_bytecode_only`'s, never a stray."""
+    tree = built["tree"]
+    found = set()
+    for folder in built.get("sweep", ()):
+        root = target / folder
+        if root.is_symlink() or not root.is_dir() or not _contained(target, root):
+            continue
+        for path in root.rglob("*"):
+            rel = path.relative_to(target).as_posix()
+            if (path.is_file() and not deploy_tree._is_build(path)
+                    and rel not in tree and rel not in owned):
+                found.add(rel)
+    return sorted(found)
 
 
 def _unlink_owned(target: Path, rel: str) -> None:
@@ -418,6 +650,23 @@ def _unlink_owned(target: Path, rel: str) -> None:
         parent = parent.parent
 
 
+def _sweep_bytecode_only(target: Path) -> None:
+    """Remove each payload package left holding only `__pycache__`: the bytecode of a module a
+    newer payload dropped is owned by no manifest, and Python would still import the directory
+    as an empty namespace package."""
+    packages = target / ".agents/quenching/assets/bin/quenching"
+    if not packages.is_dir() or not _contained(target, packages):
+        return
+    for package in sorted(packages.iterdir()):
+        if package.is_symlink() or not package.is_dir():
+            continue
+        cache = package / "__pycache__"
+        if [entry.name for entry in package.iterdir()] != ["__pycache__"] or cache.is_symlink():
+            continue
+        if all(entry.is_file() and not entry.is_symlink() for entry in cache.iterdir()):
+            shutil.rmtree(package)
+
+
 def _write_mcp(target: Path, merge: dict | None) -> None:
     for item in (merge or {}).get("files", []):
         path = target / item["rel"]
@@ -434,7 +683,20 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
     owned = _owned(previous)
     for rel in sorted(owned - set(tree)):
         _unlink_owned(target, rel)
+    for rel in _strays(target, built, owned):
+        _unlink_owned(target, rel)
+    _sweep_bytecode_only(target)
     for rel, (data, mode) in sorted(tree.items()):
+        if not _safe_relative(rel):
+            raise ValueError(f"unsafe deploy path: {rel}")
+        path = target / rel
+        if not _contained(target, path):
+            raise ValueError(f"deploy path leaves the target through a symlink: {rel}")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file() or not _same(path, data):
+            path.write_bytes(data)
+        os.chmod(path, mode)
+    for rel, (data, mode) in sorted((built.get("bootstrap") or {}).items()):
         if not _safe_relative(rel):
             raise ValueError(f"unsafe deploy path: {rel}")
         path = target / rel
@@ -508,6 +770,8 @@ def _human(target: Path, built: dict, result: dict, written: bool) -> str:
         lines.append(f"  conflict: {conflict['path']} — {conflict['why']}")
     for warning in result.get("warnings", []):
         lines.append(f"  warning: {warning}")
+    for suggestion in result.get("suggestions", []):
+        lines.append(f"  suggestion: {suggestion}")
     return "\n".join(lines)
 
 
@@ -521,7 +785,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--profiles", action="append", default=None,
                    help="shared.profiles.installed, comma separated (default: derived)")
     p.add_argument("--harness", action="append", default=None,
-                   help="claude, codex, opencode, none (default: claude,codex,opencode)")
+                   help="claude, codex, opencode, none (default: every harness, "
+                        "claude,codex,opencode)")
     p.add_argument("--runtime", choices=("vendor", "uvx"), default=None,
                    help="vendored runtime (offline) or a pinned uvx shim; defaults to the "
                         "manifest's recorded runtime, then vendor")
@@ -530,6 +795,9 @@ def _parser() -> argparse.ArgumentParser:
     mode.add_argument("--check", action="store_true", help="exit 1 on drift")
     p.add_argument("--force", action="store_true",
                    help="with --write or --remove: replace or delete files edited in the target")
+    p.add_argument("--allow-regress", action="store_true",
+                   help="with --write: deploy a source that lacks the commit the target was "
+                        "last deployed from")
     p.add_argument("--remove", action="store_true",
                    help="plan removing the whole deployed surface; with --write, remove it")
     p.add_argument("--prune-legacy", action="store_true",
@@ -537,6 +805,147 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--version", action="version", version=VERSION)
     return p
+
+
+def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, dict | None]:
+    """What `cq deploy` would do for `args`, without writing: `(refusal, None)` or `(None, state)`."""
+    # An explicit flag, then what the manifest recorded, then every harness.
+    harnesses = (_split(args.harness) or recorded(previous, "harnesses")
+                 or list(HARNESSES))
+    if "none" in harnesses:
+        harnesses = [h for h in harnesses if h != "none"]
+    for harness in harnesses:
+        if harness not in HARNESSES:
+            return {"code": "ct-deploy-harness", "harness": harness,
+                           "message": f"unknown harness: {harness}"}, None
+    runtime = args.runtime or recorded(previous, "runtime", {"vendor", "uvx"}) or "vendor"
+    declared, refusal = _mcp_option(target)
+    if refusal:
+        return refusal, None
+    projections, projection_refusal = _projections_option(target)
+    if projection_refusal:
+        return projection_refusal, None
+    workspace_declared, workspace_error = workspace_settings.declared(str(target))
+    if workspace_error:
+        return {
+            "code": "ct-deploy-workspace",
+            "message": workspace_error,
+            "remedy": "declare `shared.workspace.vscode` as true or false, or remove the "
+                      "`shared.workspace` object",
+        }, None
+    if declared and runtime != "vendor":
+        return _mcp_refusal(
+            "`shared.mcp` needs `--runtime vendor`: the generated command points at "
+            "`.agents/quenching/assets/bin/cq`, which a uvx runtime does not carry"), None
+    recorded_mcp = (previous or {}).get("mcp")
+    mcpfiles.forget_probes()
+    declared_command = declared.get("command") if declared else None
+    recorded_command = recorded_mcp.get("command") if isinstance(recorded_mcp, dict) else None
+    python = mcpfiles.python_prefix(declared_command, recorded_command)
+    recorded_settings = (previous or {}).get("claudeSettings")
+    recorded_hooks = recorded_settings.get("command") if isinstance(recorded_settings, dict) else None
+    # The hooks and the MCP server share one direct interpreter: `uv run` never starts either.
+    hooks_python, hooks_warning = mcpfiles.direct_prefix(
+        python, recorded_hooks if isinstance(recorded_hooks, list) else None)
+    # Registered by default, the whole server; `shared.mcp` only overrides the mount and the
+    # prefix. A uvx runtime carries no vendored entry point to call, so there the registration is
+    # skipped, not refused.
+    mcp = ({"mount": declared["mount"] if declared else MCP_DEFAULT_MOUNT, "command": hooks_python,
+            **({"cliFallback": True} if declared and declared.get("cliFallback") else {})}
+           if runtime == "vendor" else None)
+    mcp_warnings = ([] if mcp or not harnesses else [
+        "the MCP server is not registered: `--runtime uvx` carries no vendored entry point; "
+        "use `--runtime vendor` to register it"])
+    if hooks_warning and harnesses and (mcp or "claude" in harnesses):
+        mcp_warnings.append(hooks_warning)
+    # A kept prefix wins over the probe, so one that does not run here only warns; a probed one
+    # already runs, or nothing does and the fallback has no better advice.
+    if (declared_command or recorded_command or recorded_hooks) and harnesses \
+            and (mcp or "claude" in harnesses):
+        unrunnable = mcpfiles.unrunnable_warning(hooks_python)
+        if unrunnable:
+            mcp_warnings.append(unrunnable)
+    try:
+        manifest = deploy_tree.load_modules(deploy_tree.source_root())
+        modules = deploy_tree.normalize_modules(
+            _split(args.modules) or recorded(previous, "modules"), manifest)
+        profiles = (_split(args.profiles) or recorded(previous, "profiles")
+                    or deploy_tree.profiles_for(modules))
+        built = deploy_tree.build_tree(deploy_tree.source_root(), target, modules, harnesses,
+                                       runtime, profiles, mcp=mcp, python=python,
+                                       hooks_python=hooks_python, projections=projections,
+                                       workspace=workspace_declared,
+                                       worktree_setup=_worktree_setup(target))
+    except (OSError, ValueError) as exc:
+        return {"code": "ct-deploy-source", "message": str(exc),
+                "remedy": "run deploy from a complete quenching checkout or wheel"}, None
+    try:
+        built["merged"] = _settings_merge(target, built, previous, keep=args.check)
+    except claude_settings.SettingsRefusal as exc:
+        return {"code": "ct-deploy-settings", "path": SETTINGS,
+                "message": f"{target / SETTINGS} cannot be merged: {exc}; nothing was written",
+                "remedy": "fix the file by hand, or remove it, then rerun `cq deploy`"}, None
+    wanted = {rel: deploy_tree.mcp_argv(mcp) for rel in built["manifest"].get("mcpFiles", [])} \
+        if mcp else {}
+    built["mcpMerge"] = _mcp_merge(target, wanted, previous, keep_patterns=args.check)
+    if built["mcpMerge"]["opencode"]:
+        # What the deploy wrote into the user's `opencode.json`, so a later run takes it out.
+        built["manifest"]["opencodeConfig"] = built["mcpMerge"]["opencode"]
+    result = plan(target, built, previous, workspace=workspace_declared)
+    result["warnings"] = [*result.get("warnings", []), *mcp_warnings,
+                          *_identity_hooks_warnings(target)]
+    regress = None if deploy_tree.self_hosted(target) else regression(
+        deploy_tree.source_root(), previous)
+    if regress and not regress["known"]:
+        result["warnings"] = [f"the target was deployed from source commit {regress['recorded'][:9]}, "
+                              "unknown to this source: a regression cannot be ruled out",
+                              *result["warnings"]]
+    if regress and regress["known"]:
+        result["warnings"] = [f"this source does not hold {regress['recorded'][:9]}, the commit the "
+                              f"target was deployed from: {len(regress['lost'])} commit(s) would be "
+                              "taken back; `--write` refuses without --allow-regress",
+                              *result["warnings"]]
+    installed = (previous or {}).get("version")
+    if isinstance(installed, str) and installed != built["manifest"]["version"]:
+        result["warnings"] = [f"the target carries quenching {installed}; this source is "
+                              f"{built['manifest']['version']}", *result["warnings"]]
+    return None, {"built": built, "result": result, "installed": installed, "modules": modules,
+                  "profiles": profiles, "harnesses": harnesses, "runtime": runtime,
+                  "hooks_python": hooks_python,
+                  "regress": regress if regress and regress["known"] else None}
+
+
+def _payload(target: Path, state: dict, written: bool) -> dict:
+    result, built = state["result"], state["built"]
+    return {"ok": not result["conflicts"], "target": str(target),
+            "version": built["manifest"]["version"],
+            "installedVersion": state["installed"] if isinstance(state["installed"], str) else None,
+            "modules": state["modules"],
+            "profiles": state["profiles"], "harnesses": state["harnesses"],
+            "runtime": state["runtime"],
+            "changes": result["changes"], "conflicts": result["conflicts"],
+            "warnings": result.get("warnings", []),
+            "suggestions": result.get("suggestions", []), "written": written}
+
+
+def deploy_plan(target: Path, modules: list[str] | None = None) -> tuple[dict | None, dict | None]:
+    """`cq deploy --json` for `target`, read-only: `(None, payload)` or `(refusal, None)`.
+
+    The portal's Módulos tab reads this; it never writes, so the same carrier the terminal
+    prints is the one shown."""
+    target = Path(os.path.abspath(target))
+    if not target.is_dir():
+        return {"code": "ct-deploy-target", "target": str(target),
+                "message": "the target is not a directory"}, None
+    args = _parser().parse_args(["--target", str(target), "--check", "--json",
+                                 *(["--modules", ",".join(modules)] if modules else [])])
+    refusal = _legacy_refusal(target)
+    if refusal:
+        return refusal, None
+    refusal, state = _evaluate(args, target, read_manifest(str(target)))
+    if refusal:
+        return refusal, None
+    return None, _payload(target, state, False)
 
 
 def main(argv: list[str]) -> int:
@@ -551,74 +960,10 @@ def main(argv: list[str]) -> int:
     previous = read_manifest(str(target))
     if args.remove:
         return _remove_main(target, previous, args)
-    harnesses = (_split(args.harness) or recorded(previous, "harnesses")
-                 or ["claude", "codex", "opencode"])
-    if "none" in harnesses:
-        harnesses = [h for h in harnesses if h != "none"]
-    for harness in harnesses:
-        if harness not in {"claude", "codex", "opencode"}:
-            return refuse({"code": "ct-deploy-harness", "harness": harness,
-                           "message": f"unknown harness: {harness}"}, args.json)
-    runtime = args.runtime or recorded(previous, "runtime", {"vendor", "uvx"}) or "vendor"
-    declared, refusal = _mcp_option(target)
+    refusal, state = _evaluate(args, target, previous)
     if refusal:
         return refuse(refusal, args.json)
-    if declared and runtime != "vendor":
-        return refuse(_mcp_refusal(
-            "`shared.mcp` needs `--runtime vendor`: the generated command points at "
-            "`.agents/quenching/assets/bin/cq`, which a uvx runtime does not carry"), args.json)
-    recorded_mcp = (previous or {}).get("mcp")
-    python = mcpfiles.python_prefix(
-        declared["command"] if declared else None,
-        recorded_mcp.get("command") if isinstance(recorded_mcp, dict) else None)
-    recorded_settings = (previous or {}).get("claudeSettings")
-    recorded_hooks = recorded_settings.get("command") if isinstance(recorded_settings, dict) else None
-    # The hooks and the MCP server share one direct interpreter: `uv run` never starts either.
-    hooks_python, hooks_warning = mcpfiles.direct_prefix(
-        python, recorded_hooks if isinstance(recorded_hooks, list) else None)
-    # Registered by default, the whole server; `shared.mcp` only overrides the mount and the
-    # prefix. A uvx runtime carries no vendored entry point to call, so there the registration is
-    # skipped, not refused.
-    mcp = ({"mount": declared["mount"] if declared else MCP_DEFAULT_MOUNT, "command": hooks_python}
-           if runtime == "vendor" else None)
-    mcp_warnings = ([] if mcp or not harnesses else [
-        "the MCP server is not registered: `--runtime uvx` carries no vendored entry point; "
-        "use `--runtime vendor` to register it"])
-    if hooks_warning and harnesses and (mcp or "claude" in harnesses):
-        mcp_warnings.append(hooks_warning)
-    try:
-        manifest = deploy_tree.load_modules(deploy_tree.source_root())
-        modules = deploy_tree.normalize_modules(
-            _split(args.modules) or recorded(previous, "modules"), manifest)
-        profiles = (_split(args.profiles) or recorded(previous, "profiles")
-                    or deploy_tree.profiles_for(modules))
-        built = deploy_tree.build_tree(deploy_tree.source_root(), target, modules, harnesses,
-                                       runtime, profiles, mcp=mcp, python=python,
-                                       hooks_python=hooks_python)
-    except (OSError, ValueError) as exc:
-        return refuse({"code": "ct-deploy-source", "message": str(exc),
-                       "remedy": "run deploy from a complete quenching checkout or wheel"},
-                      args.json)
-    try:
-        built["merged"] = _settings_merge(target, built, previous)
-    except claude_settings.SettingsRefusal as exc:
-        return refuse({"code": "ct-deploy-settings", "path": SETTINGS,
-                       "message": f"{target / SETTINGS} cannot be merged: {exc}; nothing was written",
-                       "remedy": "fix the file by hand, or remove it, then rerun `cq deploy`"},
-                      args.json)
-    wanted = {rel: deploy_tree.mcp_argv(mcp) for rel in built["manifest"].get("mcpFiles", [])} \
-        if mcp else {}
-    built["mcpMerge"] = _mcp_merge(target, wanted, previous, keep_patterns=args.check)
-    if built["mcpMerge"]["opencode"]:
-        # What the deploy wrote into the user's `opencode.json`, so a later run takes it out.
-        built["manifest"]["opencodeConfig"] = built["mcpMerge"]["opencode"]
-    result = plan(target, built, previous)
-    result["warnings"] = [*result.get("warnings", []), *mcp_warnings,
-                          *_identity_hooks_warnings(target)]
-    installed = (previous or {}).get("version")
-    if isinstance(installed, str) and installed != built["manifest"]["version"]:
-        result["warnings"] = [f"the target carries quenching {installed}; this source is "
-                              f"{built['manifest']['version']}", *result["warnings"]]
+    built, result, hooks_python = state["built"], state["result"], state["hooks_python"]
     edited = [change["path"] for change in result["changes"] if change["change"] == "edited"]
     if args.write and edited and not args.force and not result["conflicts"]:
         return refuse({"code": "ct-deploy-edited", "paths": edited,
@@ -627,6 +972,16 @@ def main(argv: list[str]) -> int:
                        "remedy": "move each edit to a target-owned skill or into the quenching "
                                  "source, or revert it; rerun with --force to discard the edits"},
                       args.json)
+    regress = state["regress"]
+    if args.write and regress and not args.allow_regress:
+        return refuse({"code": "ct-deploy-regress", "recorded": regress["recorded"],
+                       "head": regress["head"], "lost": regress["lost"],
+                       "message": f"this source does not hold {regress['recorded'][:9]}, the commit "
+                                  "the target was last deployed from; a write would take back "
+                                  f"{len(regress['lost'])} commit(s) of the vendored runtime "
+                                  "(listed in `lost`); nothing was written",
+                       "remedy": "rebase or merge the source onto that commit and rerun, or rerun "
+                                 "with --allow-regress to accept the loss"}, args.json)
     if args.write and result["conflicts"]:
         return refuse({"code": "ct-deploy-unowned", "conflicts": result["conflicts"],
                        "message": "the target holds files no deploy manifest owns; nothing was written",
@@ -636,16 +991,14 @@ def main(argv: list[str]) -> int:
     if args.write:
         write(target, built, result, args.prune_legacy)
         written = True
+        result["suggestions"] = [*result.get("suggestions", []),
+                                 "per-user setup the deploy cannot do (not run by the deploy): "
+                                 "`.quenching/bootstrap/bootstrap.sh --check` "
+                                 "(`bootstrap.cmd` on Windows), then `--write`"]
         compile_warning = _precompile(target, hooks_python)
         if compile_warning:
             result["warnings"] = [*result["warnings"], compile_warning]
-    payload = {"ok": not result["conflicts"], "target": str(target),
-               "version": built["manifest"]["version"],
-               "installedVersion": installed if isinstance(installed, str) else None,
-               "modules": modules,
-               "profiles": profiles, "harnesses": harnesses, "runtime": runtime,
-               "changes": result["changes"], "conflicts": result["conflicts"],
-               "warnings": result.get("warnings", []), "written": written}
+    payload = _payload(target, state, written)
     emit(args.json, payload, _human(target, built, result, written))
     if result["conflicts"]:
         return REFUSAL
@@ -666,7 +1019,12 @@ def remove_plan(target: Path, previous: dict) -> dict:
     for rel in sorted(hashes):
         path = target / rel
         if path.is_file() and _safe_relative(rel):
-            changes.append(_change("edited" if _edited(target, rel, hashes[rel]) else "delete", rel))
+            changes.append(_change("edited" if _edited(target, rel, hashes[rel], deleting=True)
+                                   else "delete", rel))
+    listed = previous.get("bootstrap")
+    for rel in sorted(listed if isinstance(listed, list) else []):
+        if isinstance(rel, str) and _safe_relative(rel) and (target / rel).is_file():
+            changes.append(_change("delete", rel))
     merged = _settings_merge(target, {"settings": None, "manifest": {}}, previous)
     if merged and merged["changed"]:
         changes.append(_change("settings", SETTINGS))

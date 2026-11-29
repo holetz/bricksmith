@@ -7,9 +7,9 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Write, Edit, AskUse
 **Input**: `$ARGUMENTS` (the piece of information to file — a standard, catalog table, announcement, external asset, …).
 
 Files one new piece of knowledge into the canonical OKF bundle so it lands in the right home
-with a complete stamp. Assumes the bundle already exists (run `/quenching-knowledge align` first if not).
+with a complete stamp. Assumes the bundle already exists (run `/quenching-align knowledge` first if not).
 The routing table and procedure are in [knowledge-add/homes.md](.agents/quenching/references/knowledge-add/homes.md). The home boundaries, `type`
-vocabulary, and conformance rules are shared with `/quenching-knowledge align`
+vocabulary, and conformance rules are shared with `/quenching-align knowledge`
 (`.agents/quenching/references/knowledge-align/taxonomy.md`,
 `.agents/quenching/references/knowledge-align/conformance.md`).
 
@@ -69,7 +69,7 @@ written without overwriting filled content.
 ### 5. Update the folder's `index.md`
 Add a bullet-link with the doc's `description` (`* [<title>](<rel-path>.md) — <description>`).
 For `standards/**`, the layer index's **Current docs** tables are a DERIVED zone — run
-`.agents/quenching/bin/cq knowledge listing --write` to regenerate only what is between `<!-- BEGIN GENERATED -->` /
+`knowledge_write(verb="listing", write=true)` to regenerate only what is between `<!-- BEGIN GENERATED -->` /
 `<!-- END GENERATED -->` from disk (`--check` proves it fresh); never hand-edit inside the
 markers. Never add frontmatter to an `index.md`. **Done when:** every touched
 index lists the new file and remains frontmatter-free.

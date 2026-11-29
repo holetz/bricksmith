@@ -1,4 +1,4 @@
-"""`cq git pr create|probe|view|record|merge` — the pull-request writes, with a fixed argv.
+"""`cq git pr create|probe|view|checks|record|merge` — the pull-request writes, with a fixed argv.
 
 The `spec-orchestrator` (the only agent that publishes) holds no `gh pr create`/`gh pr merge` grant and no `az repos pr` grant: a
 pattern on the command text never fenced `-d`, `-s`, `-r`, an alias, or Azure's
@@ -7,9 +7,12 @@ the route is the `provider` `cq specs config --json` prints. `create` names the 
 explicitly — on GitHub the body goes on stdin; on Azure it opens the PR with no completion
 option at all, so no policy is bypassed and nothing completes on its own, and a body past
 Azure's 4000-character description limit goes in cut at a section boundary and whole as the PR's
-first comment thread (`az devops invoke`, argv built here too). `probe` reads the
-provider's route and `view` one PR's state, base and head; neither writes. `merge` dispatches
-Azure web URLs to `azure_pull` (build validation policies, pinned head, no-fast-forward,
+first comment thread (`az devops invoke`, argv built here too). Where the specs or their cards
+live on Azure Boards, `create` first proves the identity reads those Boards (`boards_gate`) and
+opens nothing otherwise. `probe` reads the
+provider's route and `view` one PR's state, base and head; neither writes. `checks` reads a
+GitHub pull URL through `gh` and an Azure web URL through `az` policies, in one vocabulary.
+`merge` dispatches Azure web URLs to `azure_pull` (build validation policies, pinned head, no-fast-forward,
 no policy bypass). On GitHub it reads `gh pr checks`
 first and merges only with every check green — a `skipping` check the gate requires is not
 green — and the PR's `mergeStateStatus` clean, pinning the head it read with
@@ -39,7 +42,7 @@ from quenching.specs.backends import open_backend
 from quenching.specs.commands.epic import AZURE_PR_STATE
 from quenching.specs.commands.output import Emitter, read_one
 from quenching.git.pr import normalize_azure_pull_request
-from quenching.git.push import _specs_note
+from quenching.git.push import _specs_note, boards_gate
 from quenching.specs.commands.push import sync_store
 from quenching.specs.config import find_repo_root, load_config
 
@@ -106,6 +109,56 @@ def _checks(url: str) -> tuple[str, list[dict], str]:
                 return "skipped", [c for c in checks if c.get("name") in skipped], err.strip()
         return "green", checks, err.strip()
     return "pending", checks, err.strip()
+
+
+NONE_MESSAGES = {
+    "no-workflow": "no check is reported for this head: probably no workflow was queued yet "
+                   "(Actions has not run, or is still starting); re-read in a moment",
+    "permission": "gh could not read the checks: the token probably lacks permission to read "
+                  "them (checks:read / repo scope)",
+    "unreachable": "gh could not reach the API; the checks are unknown, not absent",
+}
+
+
+def explain_none(err: str) -> tuple[str, str]:
+    """`reason` and `message` for a PR with no readable check, from gh's stderr."""
+    lowered = err.lower()
+    if any(w in lowered for w in ("403", "permission", "not accessible", "auth", "forbidden")):
+        reason = "permission"
+    elif any(w in lowered for w in ("connect", "timeout", "timed out", "resolve", "network")):
+        reason = "unreachable"
+    else:
+        reason = "no-workflow"
+    return reason, NONE_MESSAGES[reason] + (f" — gh: {err.strip()}" if err.strip() else "")
+
+
+def _checks_read(args) -> int:
+    """Read-only: `state` green|red|skipped|pending|none|error for a PR's checks, their names,
+    and why `none`; a GitHub pull URL reads `gh`, an Azure web URL its policies through `az`."""
+    from quenching.git.azure_pull import AZURE_PR_URL, checks_azure
+
+    azure = AZURE_PR_URL.fullmatch(args.url or "")
+    if not azure and not PR_URL.fullmatch(args.url or ""):
+        return refuse({"code": "git-pr-url-invalid",
+                       "message": f"not a pull-request URL: {args.url}"}, args.json)
+    if azure:
+        return checks_azure(args, azure)
+    state, checks, err = _checks(args.url)
+    names = sorted(str(c.get("name")) for c in checks if isinstance(c, dict))
+    payload = {"ok": True, "url": args.url, "provider": "github", "state": state, "checks": names}
+    if state == "error":
+        reason, message = explain_none(err)
+        if reason == "no-workflow":
+            payload.update(reason="unreadable", message=err or "gh returned no readable checks")
+        elif reason == "permission":
+            payload.update(state="none", reason=reason, message=message)
+        else:
+            payload.update(reason=reason, message=message)
+    elif state == "none":
+        payload["reason"], payload["message"] = explain_none(err)
+    emit(args.json, payload, f"checks {payload['state']}: {' '.join(names)}"
+         + (f" — {payload['message']}" if payload.get("message") else ""))
+    return OK
 
 
 def _required_skipped(url: str, checks: list[dict]) -> set[str]:
@@ -188,16 +241,18 @@ def _merged(args, payload: dict, human: str) -> int:
     return OK
 
 
-def ci_refusal(args, payload: dict, state: str) -> tuple[str | None, str | None] | None:
+def ci_refusal(args, payload: dict, state: str, head: str | None = None
+               ) -> tuple[str | None, str | None] | None:
     """Judge the checks against `shared.ci.enforce` (project layer, default `required`).
 
     `state` is `green`, `none` or `pending`; anything else (red, skipped, unreadable) is refused
     under every value. `None` accepts — and a relaxed accept records `ciRelaxed` in `payload`;
-    otherwise `(reason, message)`, with `reason` None when the caller keeps its own."""
+    otherwise `(reason, message)`, with `reason` None when the caller keeps its own. The gate's
+    proof is the record `verify_repo.sh` wrote for `head`, never a flag the caller declares."""
     from quenching.config import ci
 
     mode, warnings = ci.read(os.getcwd())
-    gate_exit = getattr(args, "gate_exit", None)
+    gate_exit = ci.proven_exit(os.getcwd(), head)
     accepted, reason = ci.judge(mode, state, gate_exit)
     if warnings:
         payload["ciWarnings"] = warnings
@@ -247,13 +302,15 @@ def _merge(args) -> int:
                    and (c.get("bucket") not in GREEN or state == "skipped"))
     payload = {"ok": False, "url": args.url, "number": int(match.group(1)), "checks": state,
                "notGreen": names}
-    refusal = ci_refusal(args, payload, state)
+    refusal = ci_refusal(args, payload, state, head)
     if refusal is not None:
         payload["reason"] = refusal[0] or {"red": "failed", "pending": "pending",
                                            "none": "no-checks", "skipped": "skipped-required"}.get(
             state, "checks-unreadable")
         if refusal[1]:
             payload["message"] = refusal[1]
+        elif state == "none":
+            payload["noneReason"], payload["message"] = explain_none(message)
         elif message:
             payload["message"] = message
         emit(args.json, payload, f"not merged: {payload['reason']} {' '.join(names)}".rstrip())
@@ -536,6 +593,9 @@ def _create(args) -> int:
                            "message": f"az reads a {at} value starting with `@` as a local "
                                       "file; rewrite it so it does not begin with `@`"},
                           args.json)
+    gate = boards_gate(cwd)
+    if gate:   # the PR and its `pr` record go together: neither is opened when the card cannot follow
+        return refuse(gate, args.json)
     opened = _open_azure(args) if provider == "azure-boards" else _open_github(args)
     if isinstance(opened, str):
         emit(args.json, {"ok": False, "provider": provider, "reason": "create-refused",
@@ -552,6 +612,11 @@ def _create(args) -> int:
                                      f"{stamp['message']}")
             return FINDINGS
     payload["specs"] = specs = sync_store(find_repo_root(os.getcwd()))
+    if args.spec and not specs["ok"]:   # the record lives only in this clone until the sync lands
+        payload.update(ok=False, reason="store-not-synced", message=specs.get("message", ""))
+        emit(args.json, payload, f"PR #{number}: {url} opened and `pr` record stamped; "
+                                 f"spec store not synced: {specs.get('message', '')}")
+        return FINDINGS
     notes = "".join(f"\nfinding: {f['message']}" for f in payload.get("findings", []))
     emit(args.json, payload, f"PR #{number}: {url}" + _specs_note(specs) + notes)
     return OK
@@ -624,4 +689,6 @@ def cmd_pr(args) -> int:
         return _record(args)
     if args.action == "probe":
         return _probe(args)
+    if args.action == "checks":
+        return _checks_read(args)
     return _merge(args) if args.action == "merge" else _create(args)

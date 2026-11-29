@@ -17,8 +17,12 @@ The delegation economics and the definition contract live in
 **Why `.claude/agents/` and not `.agents/`.** Skills, references and instructions live in the
 generic `.agents/` layer, but a subagent has no generic home any harness reads: verified on Claude
 Code 2.1.312, a definition in `.agents/agents/` does not appear as a subagent type, and OpenCode
-reads `.opencode/agent`, not `.agents/agents/`. So the definition is Claude's own interface and is
-written where Claude reads it, with no bridge copy.
+reads `.opencode/agent`, not `.agents/agents/`. So a target's own definition is Claude's own
+interface and is written where Claude reads it, with no bridge copy. The plugin's five agents are
+the exception: one source in `quenching/agents/*.md` is projected by `cq deploy` into
+`.claude/agents`, `.opencode/agents` and — when the repository declares
+`shared.projections: ["github"]` — `.github/agents`; this skill mints no copy in the other
+formats.
 
 ## Doctrine
 
@@ -27,7 +31,7 @@ written where Claude reads it, with no bridge copy.
   Absent + OKF bundle present → the plan offers creating it from
   `automation/agents-standard.md`, born `authority: background`; never created without the OK.
 - **No bundle, no tail — but the mint proceeds.** `/docs/index.md` without `okf_version` (or
-  absent) means: write the definition only, skip the OKF tail silently, suggest `/quenching-knowledge align`
+  absent) means: write the definition only, skip the OKF tail silently, suggest `/quenching-align knowledge`
   **once**.
 - **One plan, one OK, nothing before.** The delegation buy, the name, the profile, every
   file, and the tail appear in ONE plan; a declined plan writes nothing.
@@ -46,7 +50,7 @@ Resolve `cq` per
 Read `/docs/standards/automation/agents.md` and confirm the bundle (`/docs/index.md` carries
 `okf_version`). Rule present → it governs. Rule absent, bundle present → add "create the rule
 from `automation/agents-standard.md`" to the plan. No bundle → note the tail as skipped and
-plan the `/quenching-knowledge align` suggestion. **Done when:** the governing rule (or its planned
+plan the `/quenching-align knowledge` suggestion. **Done when:** the governing rule (or its planned
 creation, or the no-bundle note) is fixed.
 
 ### 2. Apply the delegation test
@@ -89,9 +93,9 @@ in this run, one curated registry-prose line for the agent surface and `/quenchi
 for a coined repo-specific term; the user decides both. **Done when:** each offer is answered.
 
 ### 8. Self-check
-```bash
-.agents/quenching/bin/cq components doctor --json
-.agents/quenching/bin/cq components lint --json
+```text
+components_read(verb="doctor")
+components_read(verb="lint")
 ```
 `lint` takes no argument here: `lint <file>` never reaches the agents. Keep every finding whose
 `path` is this file, from either payload, whatever its code (`sk-cq-flag` included). Then read the definition against the contract by eye: tools scoped, voice second-person, a

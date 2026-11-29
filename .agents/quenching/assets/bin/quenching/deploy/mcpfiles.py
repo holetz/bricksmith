@@ -12,6 +12,9 @@ import re
 import shutil
 import subprocess
 
+from quenching.common import access
+from quenching.common.jsonc import jsonc_loads
+
 NAME = "quenching"
 CLAUDE = ".mcp.json"
 CODEX = ".codex/config.toml"
@@ -37,6 +40,22 @@ def _runs(prefix: tuple[str, ...]) -> bool:
     return done.returncode == 0
 
 
+# One probe per prefix per deploy: `forget_probes` opens each evaluation, so a long-lived process
+# (the portal) sees a PATH fixed since its last plan.
+_PROBED: dict[tuple[str, ...], bool] = {}
+
+
+def forget_probes() -> None:
+    _PROBED.clear()
+
+
+def runs_here(prefix: list[str] | tuple[str, ...]) -> bool:
+    key = tuple(prefix)
+    if key not in _PROBED:
+        _PROBED[key] = _runs(key)
+    return _PROBED[key]
+
+
 def python_prefix(declared: list[str] | None, recorded: list[str] | None) -> list[str]:
     """The prefix that finds Python: the declared one, the one the last deploy recorded (so two
     machines never flap), the first that runs here, else `python3`."""
@@ -44,9 +63,35 @@ def python_prefix(declared: list[str] | None, recorded: list[str] | None) -> lis
         if chosen:
             return list(chosen)
     for candidate in CANDIDATES:
-        if _runs(candidate):
+        if runs_here(candidate):
             return list(candidate)
     return list(FALLBACK)
+
+
+def _store_alias(prefix: list[str] | tuple[str, ...]) -> bool:
+    found = shutil.which(prefix[0]) if prefix else None
+    return bool(found) and "windowsapps" in found.replace("\\", "/").lower().split("/")
+
+
+def unrunnable_warning(prefix: list[str] | tuple[str, ...]) -> str | None:
+    """A warning when `prefix`, kept from the declaration or the last deploy, does not run here.
+
+    The prefix stays as it is (two machines never flap); the warning names the first of
+    `CANDIDATES` that runs here and the two ways out. A `uv`/`uvx` prefix is `direct_prefix`'s."""
+    if not prefix or _through_uv(prefix) or runs_here(prefix):
+        return None
+    shown = " ".join(prefix)
+    why = (f"`{shown}` does not run on this machine"
+           + (" (it resolves to the Microsoft Store alias in WindowsApps)" if _store_alias(prefix) else ""))
+    working = next((c for c in CANDIDATES if tuple(c) != tuple(prefix) and runs_here(c)), None)
+    found = (f"; `{' '.join(working)}` does" if working
+             else f"; none of {', '.join('`' + ' '.join(c) + '`' for c in CANDIDATES)} runs either")
+    example = json.dumps(list(working)) if working else '["<path to python>"]'
+    return (f"{why}{found}, so the MCP server and the hooks it calls fail to start; the deploy "
+            f"keeps `{shown}` so machines do not flap: declare `shared.mcp.command` (e.g. "
+            f"{example}) in the repository config `.agents/quenching.json`, or put a real "
+            f"`{prefix[0]}` on the PATH (on Windows: turn off its App execution alias under "
+            f"Settings > Apps > Advanced app settings)")
 
 
 def _through_uv(prefix: list[str] | tuple[str, ...]) -> bool:
@@ -67,7 +112,7 @@ def direct_prefix(prefix: list[str], recorded: list[str] | None = None) -> tuple
     if recorded and not _through_uv(recorded):
         chosen = list(recorded)
     else:
-        chosen = next((list(c) for c in CANDIDATES if _runs(c)), list(FALLBACK))
+        chosen = next((list(c) for c in CANDIDATES if runs_here(c)), list(FALLBACK))
     return chosen, (f"`{' '.join(prefix)}` runs through uv, which resolves the project on every "
                     f"call and exits 2 on failure, blocking every shell call; the hooks and the MCP "
                     f"server run `{' '.join(chosen)}` directly")
@@ -100,6 +145,12 @@ def _depth_wanted(current, depth: int) -> bool:
     return not (isinstance(current, int) and not isinstance(current, bool) and current >= depth)
 
 
+def _writable(mapping: dict, key: str) -> bool:
+    """The merge may set `allow` here: absent or an `ask`. A `deny` is the user's refusal and an
+    `allow` is already theirs, so neither is written nor recorded."""
+    return mapping.get(key) not in ("allow", "deny")
+
+
 def written_extras(text: str | None, extras: dict) -> dict:
     """What merging `extras` into `text` changes — the only part the manifest may record, so that
     removal never deletes a depth or an allow the user already had. A key already holding the
@@ -115,9 +166,41 @@ def written_extras(text: str | None, extras: dict) -> dict:
     permission = document.get("permission")
     directories = permission.get("external_directory") if isinstance(permission, dict) else None
     directories = directories if isinstance(directories, dict) else {}
+    bash = permission.get("bash") if isinstance(permission, dict) else None
+    bash = bash if isinstance(bash, dict) else {}
     return {"subagentDepth": depth if depth is not None and _depth_wanted(current, depth) else None,
             "externalDirectory": [p for p in extras.get("externalDirectory") or []
-                                  if directories.get(p) != "allow"]}
+                                  if _writable(directories, p)],
+            "bash": [p for p in extras.get("bash") or [] if _writable(bash, p)]}
+
+
+def carries(text: str | None, recorded: dict | None) -> bool:
+    """`text` already holds everything `recorded` says a deploy wrote — the depth, every pattern
+    and every shell rule at `allow` — so a deploy on another machine has nothing to derive."""
+    if not recorded or not text:
+        return False
+    try:
+        document = json.loads(text)
+    except ValueError:
+        return False
+    if not isinstance(document, dict):
+        return False
+    depth = recorded.get("subagentDepth")
+    patterns = recorded.get("externalDirectory") or []
+    rules = recorded.get("bash") or []
+    if depth is None and not patterns and not rules:
+        return False
+    experimental = document.get("experimental")
+    if depth is not None and not (isinstance(experimental, dict)
+                                  and experimental.get("subagent_depth") == depth):
+        return False
+    permission = document.get("permission")
+    permission = permission if isinstance(permission, dict) else {}
+    for key, wanted in (("external_directory", patterns), ("bash", rules)):
+        held = permission.get(key)
+        if any(not isinstance(held, dict) or held.get(item) != "allow" for item in wanted):
+            return False
+    return True
 
 
 def _opencode_extras(document: dict, extras: dict) -> bool:
@@ -132,15 +215,25 @@ def _opencode_extras(document: dict, extras: dict) -> bool:
         if _depth_wanted(current, depth):
             experimental["subagent_depth"] = depth
     patterns = extras.get("externalDirectory") or []
-    if patterns:
+    shell_rules = extras.get("bash") or []
+    if patterns or shell_rules:
         permission = _object(document, "permission")
         if permission is None:
             return False
-        directories = _object(permission, "external_directory")
-        if directories is None:
-            return False
-        for pattern in patterns:
-            directories[pattern] = "allow"
+        if patterns:
+            directories = _object(permission, "external_directory")
+            if directories is None:
+                return False
+            for pattern in patterns:
+                if _writable(directories, pattern):
+                    directories[pattern] = "allow"
+        if shell_rules:
+            bash = _object(permission, "bash")
+            if bash is None:
+                return False
+            for pattern in shell_rules:
+                if _writable(bash, pattern):
+                    bash[pattern] = "allow"
     return True
 
 
@@ -170,6 +263,12 @@ def _opencode_strip(document: dict, extras: dict) -> None:
             if directories.get(pattern) == "allow":
                 del directories[pattern]
         _prune(document, "permission", "external_directory")
+    bash = permission.get("bash") if isinstance(permission, dict) else None
+    if isinstance(bash, dict):
+        for pattern in extras.get("bash") or []:
+            if bash.get(pattern) == "allow":
+                del bash[pattern]
+        _prune(document, "permission", "bash")
 
 
 def _json_merge(text: str | None, section: str, entry: dict, schema: bool,
@@ -211,40 +310,11 @@ def opencode_strip(text: str | None, extras: dict) -> str | None:
     return _dump(document)
 
 
-def jsonc_loads(text: str):
-    """JSON with `//` and `/* */` comments and trailing commas, as OpenCode reads its config."""
-    out, index, size = [], 0, len(text)
-    while index < size:
-        char = text[index]
-        if char == '"':
-            end = index + 1
-            while end < size and text[end] != '"':
-                end += 2 if text[end] == "\\" else 1
-            out.append(text[index:end + 1])
-            index = end + 1
-        elif text.startswith("//", index):
-            newline = text.find("\n", index)
-            index = size if newline < 0 else newline
-        elif text.startswith("/*", index):
-            close = text.find("*/", index + 2)
-            index = size if close < 0 else close + 2
-        else:
-            out.append(char)
-            index += 1
-    return json.loads(re.sub(r",(\s*[}\]])", r"\1", "".join(out)))
-
-
 def external_patterns(primary: str, home: str | None) -> list[str]:
     """The `external_directory` patterns of the primary checkout's siblings: the slots
-    (`<parent>/<repo>-slot-*`) and the store (`<primary>.*`), `~/` when under `home`. OpenCode
-    matches `<dir>/*` and its `*` crosses `/`, so each pattern covers every file below."""
-    primary = os.path.normpath(primary).replace(os.sep, "/")
-    parent, name = primary.rsplit("/", 1)
-    patterns = [f"{parent}/{name}-slot-*", f"{primary}.*"]
-    if home:
-        home = os.path.normpath(home).replace(os.sep, "/").rstrip("/")
-        patterns = ["~" + p[len(home):] if p.startswith(home + "/") else p for p in patterns]
-    return patterns
+    (`<parent>/<repo>-slot-*`) and the store (`<primary>.*`), `~/` when under `home`. One
+    derivation, in `common.access`, shared by every client's declaration and by the doctor."""
+    return access.patterns(primary, home)
 
 
 GLOBAL_NAMES = ("opencode.json", "opencode.jsonc", "config.json")
@@ -306,8 +376,13 @@ def _block_ends(lines: list[str]) -> tuple[int, int] | None:
             break
     if start is None:
         return None
-    while end < len(lines) and not _TABLE.match(lines[end]):
-        end += 1
+    # The table ends at its last line of content: a comment or a blank line after it belongs to
+    # whatever follows, so the merge and the removal leave it where it is.
+    index = end
+    while index < len(lines) and not _TABLE.match(lines[index]):
+        if lines[index].strip() and not lines[index].lstrip().startswith("#"):
+            end = index + 1
+        index += 1
     return start, end
 
 
@@ -316,6 +391,7 @@ def _toml_string(value: str) -> str:
 
 
 def toml_merge(text: str | None, argv: list[str]) -> str:
+    """`text` with the `[mcp_servers.quenching]` table written in place, or appended."""
     block = [f"[mcp_servers.{NAME}]", f"command = {_toml_string(argv[0])}",
              "args = [" + ", ".join(_toml_string(part) for part in argv[1:]) + "]"]
     lines = (text or "").splitlines()

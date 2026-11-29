@@ -1,5 +1,6 @@
 """`cq git worktree link` — materialise the target's declared shared paths; `cq git worktree add`
-— cut a branch from the fetched remote base into a new worktree, then link it. The reusable slots
+— cut a branch from the fetched remote base into a new worktree, then link it; `cq git worktree
+adopt` — prepare a linked worktree the harness cut, without taking a slot. The reusable slots
 (`acquire`, `release`, `slots`) live in `slots.py`.
 
 The store is derived from git's common directory rather than from the checkout path.  Asking
@@ -9,7 +10,6 @@ relative ``.git`` and would create a different sibling store depending on the ca
 from __future__ import annotations
 
 import os
-import shutil
 import subprocess
 import sys
 from types import SimpleNamespace
@@ -18,7 +18,7 @@ from quenching.common.git import _git, _git_run
 from quenching.common.config import load_config, namespace
 from quenching.common.output import FINDINGS, emit, refuse
 from quenching.common.paths import native_path
-from quenching.git.audit import SAFE, _branch_ok, _commit, _run
+from quenching.git.audit import SAFE, _branch_ok, _commit, _run, _strip_remote
 from quenching.git.ignored import _is_link, declared_regenerable, ignored_entries, undeclared
 from quenching.git.push import remote_probe
 from quenching.git.pull import _Quiet, _spec_vs_head
@@ -29,22 +29,25 @@ def _repo_root(cwd: str) -> str:
     return native_path(_git(cwd, "rev-parse", "--show-toplevel").strip())
 
 
-def _declared_paths(config: dict) -> list[str]:
-    values = namespace(config, "shared").get("sharedPaths")
+def _declared_relative(values) -> list[str]:
+    """The repo-relative paths of one declared list, never absolute and never escaping the root."""
     if not isinstance(values, list):
         return []
-
     paths = []
     for value in values:
         if not isinstance(value, str) or not value.strip():
             continue
         relative = os.path.normpath(value.strip())
-        if os.path.isabs(relative) or relative == "." or relative == "..":
+        if os.path.isabs(relative) or relative in (".", ".."):
             continue
         if relative.startswith(f"..{os.sep}"):
             continue
         paths.append(relative)
     return paths
+
+
+def _declared_paths(config: dict) -> list[str]:
+    return _declared_relative(namespace(config, "shared").get("sharedPaths"))
 
 
 def _store_names(repo: str, relative: str) -> tuple[str, str] | None:
@@ -76,17 +79,47 @@ def _link_path(repo: str, relative: str) -> str:
 
 
 def _make_link(store: str, link: str) -> None:
-    """Symlink `link` to `store`; on Windows, when the symlink is refused, a junction, which needs no privilege."""
+    """Point `link` at the directory `store`.
+
+    Outside Windows: a symlink, and its error propagates. On Windows a junction comes first,
+    since it needs no symlink privilege (WinError 1314): `_winapi.CreateJunction` with absolute
+    native paths, then `cmd /c mklink /J`, then `os.symlink` last. When all three fail, the
+    OSError raised names every cause, so the real one is never hidden behind the 1314."""
+    if os.name != "nt":
+        os.symlink(store, link, target_is_directory=True)
+        return
+    # `cmd` reads a `/` inside `C:/x` as a switch, and a junction needs an absolute target
+    target, native_link = os.path.abspath(native_path(store)), native_path(link)
+    causes = []
+    try:
+        import _winapi  # CPython stdlib, Windows only
+        create = getattr(_winapi, "CreateJunction", None)
+    except ImportError:
+        create = None
+    if create is None:
+        causes.append("CreateJunction: unavailable")
+    else:
+        try:
+            create(target, native_link)
+            return
+        except OSError as exc:
+            causes.append(f"CreateJunction: {exc}")
+    try:
+        result = subprocess.run(["cmd", "/c", "mklink", "/J", native_link, target],
+                                capture_output=True, text=True, encoding="utf-8", errors="replace")
+    except OSError as exc:
+        causes.append(f"mklink /J: {exc}")
+    else:
+        if result.returncode == 0:
+            return
+        output = (result.stderr or "").strip() or (result.stdout or "").strip()
+        causes.append(f"mklink /J exited {result.returncode}: {output or '(no output)'}")
     try:
         os.symlink(store, link, target_is_directory=True)
-    except OSError:
-        if os.name != "nt":
-            raise
-        # `cmd` reads a `/` inside `C:/x` as a switch, so the junction gets native paths
-        result = subprocess.run(["cmd", "/c", "mklink", "/J", native_path(link), native_path(store)],
-                                capture_output=True, text=True, encoding="utf-8", errors="replace")
-        if result.returncode != 0:
-            raise
+        return
+    except OSError as exc:
+        causes.append(f"symlink: {exc}")
+    raise OSError("no junction nor symlink could be created: " + "; ".join(causes))
 
 
 def _remove_link(link: str) -> None:
@@ -157,6 +190,9 @@ def _link(repo: str) -> tuple[list[dict] | None, dict | None]:
             return None, {"code": "git-worktree-path-not-empty", "path": relative,
                           "message": f"'{relative}' is a real path with content; merge it into "
                                      "the shared store by hand before linking it"}
+        except OSError as exc:
+            return None, {"code": "git-worktree-link-failed", "path": relative, "store": store,
+                          "message": f"could not link '{relative}' to '{store}': {exc}"}
         if migrated:
             item["migratedFrom"] = migrated
         warning = _ignore_warning(repo, relative)
@@ -197,18 +233,174 @@ def _setup(path: str) -> dict | None:
 
     The declaration is read from the worktree just cut — the fetched base, not the caller's tree —
     and is its own consent (git/isolation.md): it is printed verbatim before it runs, its output
-    goes to stderr so `--json` stays parseable, and a failure is reported, never undone."""
+    goes to stderr so `--json` stays parseable, and a failure is reported, never undone.
+
+    The MCP server calls this verb in-process with `sys.stderr` held in memory, a stream with no
+    descriptor a child can inherit: there the output is captured and written to it afterwards,
+    so the setup runs the same from the CLI and from a tool call."""
     command = namespace(load_config(path), "shared").get("worktreeSetup")
     if not isinstance(command, str) or not command.strip():
         return None
     command = command.strip()
     print(f"setup: {command}", file=sys.stderr, flush=True)
     try:
-        code = subprocess.run(command, shell=True, cwd=path, stdin=subprocess.DEVNULL,
-                              stdout=sys.stderr, stderr=sys.stderr).returncode
+        sys.stderr.fileno()
+    except (AttributeError, OSError, ValueError):
+        sink = None
+    else:
+        sink = sys.stderr
+    try:
+        done = subprocess.run(command, shell=True, cwd=path, stdin=subprocess.DEVNULL,
+                              stdout=sink or subprocess.PIPE, stderr=sink or subprocess.STDOUT)
     except OSError as exc:
         return {"command": command, "exit": None, "ok": False, "message": str(exc)}
-    return {"command": command, "exit": code, "ok": code == 0}
+    if sink is None and done.stdout:
+        sys.stderr.write(done.stdout.decode("utf-8", "replace"))
+    return {"command": command, "exit": done.returncode, "ok": done.returncode == 0}
+
+
+SETUP_MARKER = "quenching-setup"
+_GLOB = set("*?[")
+
+
+def _declared_regenerable(config: dict) -> list[str]:
+    """`shared.regenerablePaths` as sanitized repo-relative paths, in declaration order.
+
+    The projection links directories only, so an entry that is a pattern (`*.py[cod]`) is
+    returned as is and skipped by the caller: whether it matches a file or a directory is a
+    question only the filesystem answers, and this verb never copies a file."""
+    return _declared_relative(namespace(config, "shared").get("regenerablePaths"))
+
+
+def _project_regenerable(worktree: str, primary: str, config: dict) -> list[dict]:
+    """Symlink each declared regenerable directory the primary holds and the worktree lacks.
+
+    `shared.regenerablePaths` is the target's own word that the path is disposable and
+    rebuildable, which is exactly what makes sharing it safe. A path already present in the
+    worktree — tracked content, or a tree the harness copied — is never replaced, and a pattern
+    or a file is left to `worktreeSetup`."""
+    results = []
+    for relative in _declared_regenerable(config):
+        source = os.path.join(primary, relative)
+        target = os.path.join(worktree, relative)
+        item = {"path": relative, "source": source}
+        if any(char in relative for char in _GLOB):
+            item["state"] = "pattern"
+        elif os.path.lexists(target):
+            item["state"] = "present"
+        elif not os.path.isdir(source):
+            item["state"] = "absent" if not os.path.lexists(source) else "not-a-directory"
+        else:
+            try:
+                os.makedirs(os.path.dirname(target), exist_ok=True)
+                _make_link(source, target)
+            except OSError as exc:
+                item.update(state="failed", message=str(exc))
+            else:
+                item["state"] = "linked"
+        results.append(item)
+    return results
+
+
+def _adopt_setup(worktree: str, gitdir: str, config: dict, no_setup: bool) -> tuple[dict | None, bool]:
+    """Run the declared `worktreeSetup` once per worktree, or report it already ran.
+
+    The marker lives in the worktree's own git dir, which git removes with the worktree, so a
+    recycled path starts clean. A setup that fails writes no marker: the next session retries
+    the tree it could not finish."""
+    marker = os.path.join(gitdir, SETUP_MARKER)
+    if os.path.isfile(marker):
+        return None, True
+    if no_setup:
+        return None, False
+    result = _setup(worktree)
+    if result is not None and result.get("ok"):
+        try:
+            with open(marker, "w", encoding="utf-8") as stream:
+                stream.write(f"{result.get('command', '')}\n")
+        except OSError:
+            pass
+    return result, False
+
+
+def _adopt_lines(payload: dict) -> list[str]:
+    human = [f"adopted {payload['worktree']} on {payload['branch'] or '(detached)'}",
+             f"base: {payload['base']} — inferred"]
+    for item in payload["shared"]:
+        human.append(f"shared {item['path']}: {item['state']}")
+    linked = [item["path"] for item in payload["regenerable"] if item["state"] == "linked"]
+    human.append("regenerable: " + (", ".join(linked) if linked else "none"))
+    setup = payload.get("setup")
+    if payload.get("alreadySetup"):
+        human.append("setup: already ran in this worktree")
+    elif setup is None:
+        human.append("setup: none declared" if not payload.get("noSetup") else "setup: skipped")
+    else:
+        human.append(f"setup: {setup.get('command')} -> exit {setup.get('exit')}")
+    return human
+
+
+def _adopt(args) -> int:
+    """Prepare a linked worktree the quenching flow did not cut, without taking a slot.
+
+    The harness (VS Code's New Worktree, the Copilot CLI) opens a session with cwd already in
+    its own worktree; adoption is what makes that tree usable — the declared `sharedPaths`, the
+    declared regenerable directories linked from the primary checkout, and the `worktreeSetup`
+    once. A slot is refused: its lock, release and reuse belong to `acquire`/`release`, and a
+    slot already ran its setup."""
+    cwd = native_path(args.path) if getattr(args, "path", None) else os.getcwd()
+    if not os.path.isdir(cwd):
+        return refuse({"code": "git-worktree-not-directory",
+                        "message": f"not a directory: {cwd}"}, args.json)
+    repo = _repo_root(cwd)
+    if not repo:
+        return refuse({"code": "git-worktree-not-repository",
+                        "message": "the current directory is not inside a git repository"},
+                       args.json)
+    from quenching.git.slots import _default_base, _slot_pattern, _worktrees
+    trees = _worktrees(repo)
+    primary = trees[0]["path"] if trees else repo
+    worktree = native_path(repo)
+    if os.path.realpath(worktree) == os.path.realpath(primary):
+        return refuse({"code": "git-worktree-primary",
+                        "message": "the checkout is the repository's primary checkout; there is "
+                                   "no linked worktree to adopt"}, args.json)
+    pattern = _slot_pattern(primary)
+    if (pattern.match(os.path.basename(os.path.realpath(worktree)))
+            and os.path.dirname(os.path.realpath(worktree))
+            == os.path.dirname(os.path.realpath(primary))):
+        return refuse({"code": "git-worktree-slot",
+                        "message": "the checkout is a quenching slot; it belongs to "
+                                   "`cq git worktree acquire`/`release`, not to adoption"},
+                       args.json)
+    branch = _git(worktree, "rev-parse", "--abbrev-ref", "HEAD").strip()
+    if not branch or branch == "HEAD":
+        branch = None
+    base = _default_base(worktree, "origin")
+    config = load_config(worktree)
+    shared, refusal = _link(worktree)
+    if refusal:
+        return refuse(refusal, args.json)
+    regenerable = _project_regenerable(worktree, primary, config)
+    gitdir = native_path(_git(worktree, "rev-parse", "--path-format=absolute", "--git-dir").strip())
+    setup, already = (_adopt_setup(worktree, gitdir, config, args.no_setup)
+                      if gitdir else (None, False))
+    payload = {
+        "ok": True,
+        "adopted": True,
+        "worktree": worktree,
+        "primary": primary,
+        "branch": branch,
+        "base": base,
+        "baseInferred": True,
+        "shared": shared,
+        "regenerable": regenerable,
+        "setup": setup,
+        "alreadySetup": already,
+        "noSetup": bool(args.no_setup),
+    }
+    emit(args.json, payload, "\n".join(_adopt_lines(payload)))
+    return 0
 
 
 def _add(args) -> int:
@@ -230,6 +422,7 @@ def _add(args) -> int:
         if not value or value.startswith("-") or not _branch_ok(cwd, value):
             return refuse({"code": "git-worktree-ref-invalid",
                            "message": f"{label} is not a usable name: {value}"}, args.json)
+    args.base = _strip_remote(args.base, args.remote)
     if args.spec:
         bad = _spec_vs_head(args.spec, args.branch, by_name=False)
         if bad:
@@ -309,13 +502,6 @@ def _registered_worktrees(cwd: str) -> list[tuple[str, str | None]]:
     return found
 
 
-def _is_codex_artifact(entry: str, sep: str = os.sep) -> bool:
-    """Whether an ignored entry is `.quenching/codex` or sits under it; `os.walk` entries carry
-    the platform separator, so it is normalized to `/` before the comparison."""
-    entry = entry.replace(sep, "/")
-    return entry == ".quenching/codex" or entry.startswith(".quenching/codex/")
-
-
 def _retire(args) -> int:
     """Remove a merged spec's worktree and delete its branch with `branch -d`, never `-D`.
 
@@ -326,8 +512,6 @@ def _retire(args) -> int:
     stands, and is read before any write (exit 1, `dirty` lists the paths). A worktree holding
     ignored files that are not symlinks stands too (exit 1, `ignored` lists them) unless
     `shared.regenerablePaths` declares them regenerable or `--discard-ignored` is passed.
-    A real `.quenching/codex` directory is archived in the primary checkout before removal, and put
-    back (`restored`) when `worktree remove` still refuses.
     `branch -d` compares the branch with its upstream when one is configured, so a published branch is
     deleted even while the local base is behind; with no upstream it compares with the checked-out
     HEAD and refuses when the local base is behind: the branch stands, exit 1."""
@@ -340,6 +524,7 @@ def _retire(args) -> int:
         if not value or value.startswith("-") or not _branch_ok(cwd, value):
             return refuse({"code": "git-worktree-ref-invalid",
                            "message": f"{label} is not a usable name: {value}"}, args.json)
+    args.base = _strip_remote(args.base, args.remote)
     if args.branch == args.base:
         return refuse({"code": "git-worktree-retire-base",
                        "message": f"the branch is the base: {args.branch}"}, args.json)
@@ -382,7 +567,7 @@ def _retire(args) -> int:
                        "message": f"{args.branch} is not merged into {target}; nothing was removed"},
                       args.json)
     payload = {"ok": False, "path": path, "branch": args.branch, "base": target,
-               "worktreeRemoved": False, "branchDeleted": False, "archived": None}
+               "worktreeRemoved": False, "branchDeleted": False}
     ignored = [] if args.discard_ignored else ignored_entries(path)
     if ignored:
         declared = declared_regenerable(load_config(_repo_root(cwd)))
@@ -390,7 +575,6 @@ def _retire(args) -> int:
     if ignored is None:
         return refuse({"code": "git-worktree-retire-status-failed",
                        "message": f"git status failed in {path}; nothing was removed"}, args.json)
-    ignored = [entry for entry in ignored if not _is_codex_artifact(entry)]
     if ignored:
         payload.update(ignored=ignored, message=f"the worktree holds ignored files that removal "
                        f"would delete: {', '.join(ignored)}; pass --discard-ignored to remove anyway")
@@ -400,38 +584,15 @@ def _retire(args) -> int:
     if code != 0:
         return refuse({"code": "git-worktree-retire-status-failed",
                        "message": f"git status failed in {path}; nothing was removed"}, args.json)
-    dirty = [line[3:] for line in out.splitlines() if not _is_codex_artifact(line[3:])]
+    dirty = [line[3:] for line in out.splitlines()]
     if dirty:
         payload.update(dirty=dirty, message=f"the worktree has changes that removal would refuse: "
                        f"{', '.join(dirty)}")
         emit(args.json, payload, f"worktree {path} kept: {payload['message']}")
         return FINDINGS
-    source = os.path.join(path, ".quenching", "codex")
-    if os.path.isdir(source) and not _is_link(source):
-        destination = os.path.join(registered[0][0], ".quenching", "codex", "retired",
-                                   os.path.basename(path))
-        archived = destination
-        suffix = 2
-        while os.path.lexists(archived):
-            archived = f"{destination}-{suffix}"
-            suffix += 1
-        try:
-            os.makedirs(os.path.dirname(archived), exist_ok=True)
-            shutil.move(source, archived)
-        except (OSError, shutil.Error) as exc:
-            return refuse({"code": "git-worktree-retire-archive-failed",
-                           "message": f"could not archive {source}: {exc}"}, args.json)
-        payload["archived"] = archived
     code, _out, err = _git_run(cwd, *SAFE, "worktree", "remove", "--", path)
     if code != 0:
         payload["message"] = err.strip()
-        if payload["archived"]:
-            try:
-                shutil.move(payload["archived"], source)
-                payload.update(archived=None, restored=True)
-            except (OSError, shutil.Error) as exc:
-                payload.update(restored=False, message=f"{err.strip()}; the Codex state stays at "
-                               f"{payload['archived']}: {exc}")
         emit(args.json, payload, f"worktree {path} refused: {payload['message']}")
         return FINDINGS
     payload["worktreeRemoved"] = True
@@ -446,11 +607,13 @@ def _retire(args) -> int:
 
 
 def cmd_worktree(args) -> int:
-    if args.action in ("acquire", "release", "slots"):
+    if args.action in ("acquire", "release", "slots", "workspace"):
         from quenching.git import slots
         return getattr(slots, args.action)(args)
     if args.action == "add":
         return _add(args)
+    if args.action == "adopt":
+        return _adopt(args)
     if args.action == "retire":
         return _retire(args)
     repo = _repo_root(os.getcwd())

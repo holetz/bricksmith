@@ -8,7 +8,14 @@ frontmatter. The manifest `.claude/skills/.generated-files.json` records one sha
 file and the Claude Code version the bridge was verified against; freshness is a byte comparison
 against it.
 
+A target whose deploy declares harnesses without `claude` gets no copy at all: the other
+harnesses read `.agents/skills` themselves (`claude_declared`).
+
 A `.claude/skills/<name>/` the manifest does not list is the human's, and is never overwritten.
+
+A skill `.agents/.quenching-deploy.json` declares under `skills` is the deploy's: `cq deploy` writes
+its `.claude` copy and hashes both in its own manifest, and this verb skips the name in its expected
+set, its conflicts and its orphans.
 """
 from __future__ import annotations
 
@@ -23,6 +30,7 @@ from quenching.common.output import FINDINGS, OK, emit, refuse
 SOURCE = Path(".agents") / "skills"
 DESTINATION = Path(".claude") / "skills"
 MANIFEST = DESTINATION / ".generated-files.json"
+DEPLOY_MANIFEST = Path(".agents") / ".quenching-deploy.json"
 SKILL_FILE = "SKILL.md"
 VERIFIED_CLAUDE_CODE = "2.1.312"
 
@@ -56,14 +64,64 @@ def _canonical(path: Path) -> bytes:
     return eol_canonical(path.read_bytes())
 
 
+def deploy_owned(repo: Path) -> set[str]:
+    """The skill names `cq deploy` generated in this target.
+
+    They are the deploy's: it writes both their `.agents/skills` source and their `.claude`
+    projection and hashes both in its own manifest, so the bridge neither expects them, writes
+    them nor reports their copies as orphans. A skill of a module outside the selection that the
+    deploy keeps as a mirror (`mirrors`, one folder per copy) is the deploy's too.
+    """
+    path = repo / DEPLOY_MANIFEST
+    if not path.is_file():
+        return set()
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+        names, mirrors = document.get("skills", []), document.get("mirrors", [])
+    except (ValueError, AttributeError):
+        return set()
+    owned = {name for name in names if isinstance(name, str)} if isinstance(names, list) else set()
+    for folder in mirrors if isinstance(mirrors, list) else []:
+        if isinstance(folder, str):
+            home, _, name = folder.rpartition("/")
+            if home in (".agents/skills", ".claude/skills") and name:
+                owned.add(name)
+    return owned
+
+
+def claude_declared(repo: Path) -> bool:
+    """Whether this target publishes for Claude Code, the one harness that does not read the source.
+
+    OpenCode and Copilot read `.agents/skills` themselves, so a `.claude/skills` copy beside it
+    makes each of them list every skill twice in the prefix of every request. The deploy
+    manifest records the declared harnesses; a manifest that lists some and omits `claude`
+    means nobody here needs the copy. No manifest, or none recording harnesses, keeps the copy:
+    a hand-made target has no declaration to read, and Claude Code is the default consumer.
+    """
+    path = repo / DEPLOY_MANIFEST
+    if not path.is_file():
+        return True
+    try:
+        harnesses = json.loads(path.read_text(encoding="utf-8")).get("harnesses")
+    except (ValueError, AttributeError):
+        return True
+    if not isinstance(harnesses, list) or not harnesses:
+        return True
+    return "claude" in harnesses
+
+
 def expected_tree(repo: Path) -> dict[str, bytes]:
-    """`<name>/<file>` -> the bytes the bridge writes, for every skill of the source."""
+    """`<name>/<file>` -> the bytes the bridge writes, for every skill of the source.
+
+    A skill `.agents/.quenching-deploy.json` declares generated is the deploy's and is skipped.
+    """
     out: dict[str, bytes] = {}
     source = repo / SOURCE
-    if not source.is_dir():
+    if not source.is_dir() or not claude_declared(repo):
         return out
+    generated = deploy_owned(repo)
     for skill in sorted(source.iterdir()):
-        if not (skill / SKILL_FILE).is_file():
+        if skill.name in generated or not (skill / SKILL_FILE).is_file():
             continue
         for path in sorted(p for p in skill.rglob("*") if p.is_file()):
             rel = path.relative_to(source).as_posix()
@@ -96,7 +154,9 @@ def _mode(path: Path) -> int:
 
 def plan(repo: Path) -> dict:
     expected = expected_tree(repo)
-    recorded = read_manifest(repo)
+    generated = deploy_owned(repo)
+    recorded = {rel: digest for rel, digest in read_manifest(repo).items()
+                if rel.split("/", 1)[0] not in generated}
     owned = {rel.split("/", 1)[0] for rel in recorded}
     destination = repo / DESTINATION
     conflicts = sorted({rel.split("/", 1)[0] for rel in expected
@@ -123,6 +183,10 @@ def plan(repo: Path) -> dict:
     return {"expected": expected, "changes": changes, "conflicts": conflicts}
 
 
+#: The `generator` of `.claude/skills/.generated-files.json`; `cq deploy` writes the same line.
+GENERATOR = "cq components bridge"
+
+
 def write(repo: Path, result: dict) -> None:
     destination = repo / DESTINATION
     for change in result["changes"]:
@@ -138,7 +202,7 @@ def write(repo: Path, result: dict) -> None:
         path.write_bytes(result["expected"][change["path"]])
         os.chmod(path, 0o755 if _mode(repo / SOURCE / change["path"]) else 0o644)
     manifest = {
-        "generator": "cq components bridge",
+        "generator": GENERATOR,
         "source": SOURCE.as_posix(),
         "verifiedClaudeCode": VERIFIED_CLAUDE_CODE,
         "files": {rel: sha256(data) for rel, data in sorted(result["expected"].items())},

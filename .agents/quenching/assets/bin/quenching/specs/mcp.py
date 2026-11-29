@@ -12,7 +12,10 @@ same one `cq mcp` mounts with these tables inside its wider catalog.
 * One human decision, asked once. `approved` is the only gated write: the server asks the human
   through the client (`elicitation/create`) and runs the verb only on an accept, writing
   `by=human` and only on a spec that met the ready gate. There is no argument that confirms: a
-  client without the `elicitation` capability gets a refusal, never a silent pass. Everything the
+  client without the `elicitation` capability gets a refusal, never a silent pass. A stamp that
+  claims no human (`by` session or orchestrator-forced, the values the CLI writes for the simple
+  track and declared autonomy) is not that decision and writes without asking, still only on a
+  spec that met the ready gate. Everything the
   flow concludes after that approval — the `reviewed`, `merge` and `outcome` records and
   `promote` — writes without asking, because the approval already covers the run and the verbs
   behind them are mechanical.
@@ -25,12 +28,14 @@ same one `cq mcp` mounts with these tables inside its wider catalog.
 """
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import re
 from datetime import date
 from urllib.parse import parse_qs, urlsplit
 
+from quenching.common.version import VERSION
 from quenching.mcp import server
 from quenching.mcp.server import (BAD_PARAMS, MAX_CHARS, NOT_FOUND,  # noqa: F401 — re-exported
                                   PROTOCOL_VERSIONS, ResourceError, Session, ToolArgs)
@@ -50,9 +55,14 @@ MAX_TERMS = 20
 ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 FIELD = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 MAX_BODY = 200_000
+MAX_SECTIONS = 13
 GATED_RECORDS = ("approved",)
 FREE_RECORDS = ("priority", "refined", "branch", "pr", "reviewed", "merge", "buildCost", "run")
 TASK_ACTIONS = ("check", "uncheck", "block", "descope")
+# Who decided an `approved` stamp: `human` is asked through the client; `session` and
+# `orchestrator-forced` claim no human, so they write without asking, as the CLI does.
+# `low-gear` is historical and never written.
+APPROVED_BY = ("human", "session", "orchestrator-forced")
 
 
 def _text(args: dict, key: str, required: bool = False) -> str | None:
@@ -124,7 +134,12 @@ def _show(args: dict) -> list[str]:
         raise ToolArgs("`tasks` must be a list of at most 20 task ids")
     for task in tasks:
         argv += ["--task", _text({"task": task}, "task", True)]
-    return argv
+    full = args.get("full", False)
+    if not isinstance(full, bool):
+        raise ToolArgs("`full` must be true or false")
+    if full and tasks:
+        raise ToolArgs("`full` asks for the whole document and `tasks` for a slice — give one")
+    return argv + (["--full"] if full else [])
 
 
 def _section(args: dict) -> list[str]:
@@ -145,7 +160,8 @@ def _next(args: dict) -> list[str]:
     if epic and spec:
         raise ToolArgs("give `epic` or `spec`, not both")
     if epic:
-        return ["next", "--epic", epic, "--limit", str(_page(args)[0])]
+        return ["next", "--epic", epic, "--limit", str(_page(args)[0]),
+                *(["--autonomous"] if args.get("autonomous") else [])]
     if spec:
         return ["next", "--spec", spec]
     return ["next", "--front"]
@@ -156,14 +172,20 @@ def _epic(args: dict) -> list[str]:
 
 
 def _schema(props: dict, required: list[str] | None = None) -> dict:
-    return {"type": "object", "properties": props, "required": required or [],
-            "additionalProperties": False}
+    """Every specs tool also takes `root`: the CLI's `--root`, for one call."""
+    return {"type": "object", "properties": {**props, "root": server.ROOT},
+            "required": required or [], "additionalProperties": False}
 
 
 SPEC = {"type": ["string", "integer"], "description": "the spec id"}
 PAGE = {"limit": {"type": "integer", "minimum": 1, "maximum": MAX_LIMIT,
                   "description": f"page size (default {DEFAULT_LIMIT})"},
         "offset": {"type": "integer", "minimum": 0, "description": "rows to skip"}}
+SECTIONS = {"type": "array", "minItems": 1, "maxItems": MAX_SECTIONS,
+            "description": "several sections in one atomic write, in canonical headings",
+            "items": {"type": "object", "properties": {"heading": {"type": "string"},
+                                                       "body": {"type": "string"}},
+                      "required": ["heading", "body"], "additionalProperties": False}}
 
 # name -> (description, input schema, argv builder, paged payload key or None)
 TOOLS: dict[str, tuple] = {
@@ -176,9 +198,11 @@ TOOLS: dict[str, tuple] = {
         _schema({"spec": SPEC}, ["spec"]), _status, None),
     "specs_show": (
         "One spec's map, or only the named tasks (`tasks`: ids) with their files, pattern and "
-        "verify. Never the whole document.",
+        "verify, or the whole document with `full` (never together with `tasks`; above the "
+        "ceiling it is cut and flagged `truncated`).",
         _schema({"spec": SPEC, "tasks": {"type": "array", "items": {"type": "string"},
-                                          "maxItems": 20}}, ["spec"]), _show, None),
+                                          "maxItems": 20},
+                 "full": {"type": "boolean"}}, ["spec"]), _show, None),
     "specs_section": (
         "Read spec sections: `headings` (comma-separated canonical headings) or `moment` "
         "(decision, build, close); `scope` narrows ## Handoff. An answer above the ceiling is cut "
@@ -190,7 +214,10 @@ TOOLS: dict[str, tuple] = {
         "The next action of one spec (`spec`, composition-aware: a ready task, else the ready "
         "members), the member specs of a composite ready to run now (`epic`), or the ranked "
         "front of every active spec (neither), paged.",
-        _schema({"spec": SPEC, "epic": SPEC, **PAGE}), _next, None),
+        _schema({"spec": SPEC, "epic": SPEC, **PAGE,
+                 "autonomous": {"type": "boolean", "description":
+                                "with `epic`: also the members to develop first (needsDevelop)"}}),
+        _next, None),
     "specs_epic_progress": (
         "One spec's composition: progress per wave, its blocked members and critical path.",
         _schema({"epic": SPEC}, ["epic"]), _epic, None),
@@ -214,10 +241,39 @@ def _rec_fields(args: dict) -> list[str]:
     return argv
 
 
+def _sections(args: dict) -> list[tuple[str, str]] | None:
+    """`sections` as `(heading, body)` pairs, or None when the call does not carry it."""
+    sections = args.get("sections")
+    if sections is None:
+        return None
+    if not isinstance(sections, list) or not 1 <= len(sections) <= MAX_SECTIONS:
+        raise ToolArgs(f"`sections` must be a list of 1 to {MAX_SECTIONS} objects")
+    out = []
+    for item in sections:
+        if not isinstance(item, dict) or set(item) != {"heading", "body"}:
+            raise ToolArgs("each of `sections` is an object with exactly `heading` and `body`")
+        heading = _text(item, "heading", True)
+        if "," in heading:
+            raise ToolArgs("a `sections` heading names one heading")
+        body = item["body"]
+        if not isinstance(body, str) or not body.strip():
+            raise ToolArgs(f"`{heading}` needs a non-empty `body`")
+        out.append((heading, body))
+    return out
+
+
+def _stream(pairs: list[tuple[str, str]]) -> str:
+    """The CLI's multi-section stdin: one `## <Heading>` line opening each body."""
+    text = "\n".join(f"## {heading}\n\n{body.strip(chr(10))}\n" for heading, body in pairs)
+    if len(text) > MAX_BODY:
+        raise ToolArgs(f"the sections are above {MAX_BODY} characters; write them in parts")
+    return text
+
+
 def _w_new(args: dict) -> list[str]:
     argv = ["new", _text(args, "name", True)]
-    for key, flag in (("title", "--title"), ("type", "--type"), ("tags", "--tags"),
-                      ("complexity", "--complexity")):
+    for key, flag in (("title", "--title"), ("subject", "--subject"), ("type", "--type"),
+                      ("tags", "--tags"), ("complexity", "--complexity")):
         value = _text(args, key)
         if value:
             argv += [flag, value]
@@ -225,16 +281,29 @@ def _w_new(args: dict) -> list[str]:
     return argv + (["--verification", policy] if policy else [])
 
 
+def _w_new_stdin(args: dict) -> str | None:
+    pairs = _sections(args)
+    return _stream(pairs) if pairs else None
+
+
 def _w_section(args: dict) -> list[str]:
+    pairs = _sections(args)
+    if pairs is not None:
+        if any(args.get(key) is not None for key in ("heading", "body", "scope")):
+            raise ToolArgs("give `sections`, or `heading` and `body` — not both")
+        return ["section", _id(args, "spec", True), ",".join(h for h, _ in pairs), "--write"]
     heading = _text(args, "heading", True)
     if "," in heading:
-        raise ToolArgs("write one `heading` per call")
+        raise ToolArgs("one `heading` per call; several go in `sections`")
     argv = ["section", _id(args, "spec", True), heading, "--write"]
     scope = _choice(args, "scope", SCOPES)
     return argv + (["--scope", scope] if scope else [])
 
 
 def _w_section_stdin(args: dict) -> str:
+    pairs = _sections(args)
+    if pairs is not None:
+        return _stream(pairs)
     body = args.get("body")
     if not isinstance(body, str) or not body.strip():
         raise ToolArgs("`body` is required")
@@ -250,14 +319,24 @@ def _record_name(args: dict) -> str:
     return name
 
 
+def _approved_by(args: dict) -> str:
+    """`by` of an `approved` stamp: `human` unless the call names who else decided."""
+    if _record_name(args) != "approved":
+        if args.get("by") is not None:
+            raise ToolArgs("`by` belongs to `approved`; another record carries it in `fields`")
+        return ""
+    return _choice(args, "by", APPROVED_BY) or "human"
+
+
 def _w_record(args: dict) -> list[str]:
     name = _record_name(args)
+    by = _approved_by(args)
     if name == "approved":
         if args.get("fields") is not None:
-            raise ToolArgs("`approved` takes no fields: the server writes date and by=human "
-                           "after the human confirms")
+            raise ToolArgs("`approved` takes no fields: the server writes date and `by` "
+                           "(human after the human confirms)")
         return ["record", _id(args, "spec", True), name,
-                "--set", f"date={date.today().isoformat()}", "--set", "by=human"]
+                "--set", f"date={date.today().isoformat()}", "--set", f"by={by}"]
     return ["record", _id(args, "spec", True), name, *_rec_fields(args)]
 
 
@@ -269,12 +348,12 @@ def _w_task(args: dict) -> list[str]:
     reason = args.get("reason")
     if action in ("block", "descope") and not reason:
         raise ToolArgs(f"`reason` is required to {action}")
-    for key in ("reason", "subject", "commit"):
+    for key in ("reason", "subject", "commit", "replaced_by"):
         value = args.get(key)
         if value is not None:
             if not isinstance(value, str) or not value.strip() or "\n" in value:
                 raise ToolArgs(f"`{key}` must be a one-line string")
-            argv += [f"--{key}", value.strip()]
+            argv += [f"--{key.replace('_', '-')}", value.strip()]
     return argv
 
 
@@ -315,12 +394,16 @@ def _w_promote(args: dict) -> list[str]:
     argv = ["promote", _id(args, "spec", True)]
     to, outcome = _choice(args, "to", ("plans", "archive")), _choice(args, "outcome",
                                                                        ("done", "abandoned"))
-    return argv + (["--to", to] if to else []) + (["--outcome", outcome] if outcome else [])
+    dry = args.get("dry_run", False)
+    if not isinstance(dry, bool):
+        raise ToolArgs("`dry_run` must be true or false")
+    return (argv + (["--to", to] if to else []) + (["--outcome", outcome] if outcome else [])
+            + (["--dry-run"] if dry else []))
 
 
 def _gate_record(args: dict) -> str | None:
     name = _record_name(args)
-    if name not in GATED_RECORDS:
+    if name not in GATED_RECORDS or _approved_by(args) != "human":
         return None
     return f"Stamp the `{name}` record on spec {_id(args, 'spec', True)}? This records a human decision."
 
@@ -343,35 +426,46 @@ def _preflight_record(args: dict, root: str) -> dict | None:
 # name -> (description, schema, argv builder, stdin builder, gate text builder, preflight)
 WRITES: dict[str, tuple] = {
     "specs_create": (
-        "Capture a new spec into plans/ (`name`, optional `title`, `type`, `tags`, "
-        "`complexity`, `verification`).",
+        "Capture a new spec into plans/ (`name`, optional `title`, `subject`, `type`, `tags`, "
+        "`complexity`, `verification`); `sections` writes the first bodies in the same capture "
+        "(`## Problem` among them), refused whole on a repeated or non-canonical heading.",
         _schema({"name": {"type": "string"}, "title": {"type": "string"},
+                 "subject": {"type": "string"},
                  "type": {"type": "string"}, "tags": {"type": "string"},
                  "complexity": {"type": "string", "enum": ["low", "medium", "high", "xhigh"]},
                  "verification": {"type": "string",
-                                  "enum": ["per-task", "per-section", "end-of-plan"]}},
-                ["name"]), _w_new, None, None, None),
+                                  "enum": ["per-task", "per-section", "end-of-plan"]},
+                 "sections": SECTIONS},
+                ["name"]), _w_new, _w_new_stdin, None, None),
     "specs_section_write": (
-        "Replace ONE section's body (`heading`, `body`); `scope` narrows ## Handoff to one block. "
-        f"A body is at most {MAX_BODY} characters: write a long section in parts.",
+        "Replace ONE section's body (`heading`, `body`; `scope` narrows ## Handoff to one block), "
+        "or several in ONE atomic write (`sections`: `{heading, body}` objects), refused whole — "
+        "nothing written — on a repeated or non-canonical heading. At most "
+        f"{MAX_BODY} characters per call: write a long section in parts.",
         _schema({"spec": SPEC, "heading": {"type": "string"}, "body": {"type": "string"},
-                 "scope": {"type": "string", "enum": list(SCOPES)}},
-                ["spec", "heading", "body"]), _w_section, _w_section_stdin, None, None),
+                 "scope": {"type": "string", "enum": list(SCOPES)}, "sections": SECTIONS},
+                ["spec"]), _w_section, _w_section_stdin, None, None),
     "specs_record": (
-        f"Merge fields into ONE record. `approved` asks the human first and takes no fields (the "
-        "server writes date and by=human after the confirmation, and only on a spec that met the "
-        f"ready gate); {', '.join(FREE_RECORDS)} write without asking. `outcome` is not here: "
-        "`specs_promote` is its one writer.",
+        "Merge fields into ONE record. `approved` takes no fields and only stamps a spec that met "
+        "the ready gate: with `by` human (the default) it asks the human first and writes date "
+        "and by=human after the confirmation; `by` session or orchestrator-forced claims no human "
+        f"and writes without asking. {', '.join(FREE_RECORDS)} write without asking. `outcome` "
+        "is not here: `specs_promote` is its one writer.",
         _schema({"spec": SPEC, "name": {"type": "string",
                                          "enum": list(FREE_RECORDS + GATED_RECORDS)},
-                 "fields": {"type": "object"}}, ["spec", "name"]),
+                 "fields": {"type": "object"},
+                 "by": {"type": "string", "enum": list(APPROVED_BY),
+                        "description": "approved only: who decided (default human)"}},
+                ["spec", "name"]),
         _w_record, None, _gate_record, _preflight_record),
     "specs_task": (
         "Check, uncheck, block or descope ONE task (`action`, `task`); block and descope need a "
-        "`reason`; check takes optional `subject` and `commit`.",
+        "`reason`; check takes optional `subject` and `commit`; descope takes optional `replaced_by`, the task that "
+        "delivers the work instead.",
         _schema({"spec": SPEC, "action": {"type": "string", "enum": list(TASK_ACTIONS)},
                  "task": {"type": "string"}, "reason": {"type": "string"},
-                 "subject": {"type": "string"}, "commit": {"type": "string"}},
+                 "subject": {"type": "string"}, "commit": {"type": "string"},
+                 "replaced_by": {"type": "string"}},
                 ["spec", "action", "task"]), _w_task, None, None, None),
     "specs_epic_add": (
         "Historical alias of `specs_link_add`: list a spec as a member of another.",
@@ -395,15 +489,21 @@ WRITES: dict[str, tuple] = {
     "specs_promote": (
         "Move a spec between plans/ and archive/ (`to`, `outcome`). The approval already given "
         "covers the close-out, so the verb runs without asking; it is never forced and refuses "
-        "(exit 2) only while the `## Outcome` gate or an open task blocks a `done` archive.",
+        "(exit 2) only while the `## Outcome` gate or an open task blocks a `done` archive. "
+        "`dry_run` reports what the move would do, or which gate refuses it, and writes nothing.",
         _schema({"spec": SPEC, "to": {"type": "string", "enum": ["plans", "archive"]},
-                 "outcome": {"type": "string", "enum": ["done", "abandoned"]}}, ["spec"]),
+                 "outcome": {"type": "string", "enum": ["done", "abandoned"]},
+                 "dry_run": {"type": "boolean"}}, ["spec"]),
         _w_promote, None, None, None),
     "specs_push": (
         "Publish every pending local write of this clone in one push of the store branch, the "
         "same as `cq specs push`. No confirmation gate: calling the tool is the publish.",
         _schema({}, []), _w_push, None, None, None),
 }
+
+
+# The write tools that leave the machine: published in the `external` class, `openWorldHint` set.
+EXTERNAL = frozenset({"specs_push"})
 
 
 # The `cq specs` verb path each hand-written tool serves: what the catalog coverage scan
@@ -707,9 +807,24 @@ def _refusal(code: str, message: str) -> tuple[dict, bool]:
     return {"ok": False, "code": code, "message": message}, True
 
 
+def _reject_unknown(schema: dict, args: dict) -> None:
+    """Refuse an argument the tool's `inputSchema` does not declare, never ignore it: a dropped
+    argument answers a different question than the one asked, and `ok: true` hides it."""
+    if not isinstance(args, dict):
+        raise ToolArgs("`arguments` must be an object")
+    unknown = sorted(set(args) - set(schema["properties"]))
+    if unknown:
+        raise ToolArgs(
+            f"unknown argument(s): {', '.join(unknown)}; this server (quenching "
+            f"{VERSION}) accepts: {', '.join(sorted(schema['properties']))}. If the repository's "
+            "source declares it, the loaded server is older: reload the MCP server")
+
+
 def call_write(name: str, args: dict, root: str, session: Session) -> tuple[dict, bool]:
-    _, _, build, stdin, gate, pre = WRITES[name]
+    _, schema, build, stdin, gate, pre = WRITES[name]
     try:
+        _reject_unknown(schema, args)
+        root = server.call_root(args, root)
         argv = build(args)
         body = stdin(args) if stdin else None
         question = gate(args) if gate else None
@@ -738,8 +853,10 @@ def call_tool(name: str, args: dict, root: str,
     """`(payload, is_error)` for one tool call. Raises KeyError for an unknown tool."""
     if name in WRITES:
         return call_write(name, args, root, session or Session())
-    _, _, build, page_key = TOOLS[name]
+    _, schema, build, page_key = TOOLS[name]
     try:
+        _reject_unknown(schema, args)
+        root = server.call_root(args, root)
         argv = build(args)
     except ToolArgs as exc:
         return {"ok": False, "code": "mcp-bad-arguments", "message": str(exc)}, True
@@ -764,7 +881,7 @@ def list_tools() -> list[dict]:
             for name, spec in TOOLS.items()] + [
            {"name": name, "description": spec[0], "inputSchema": spec[1],
             "annotations": {"readOnlyHint": False, "destructiveHint": spec[4] is not None,
-                            "idempotentHint": False, "openWorldHint": False}}
+                            "idempotentHint": False, "openWorldHint": name in EXTERNAL}}
            for name, spec in WRITES.items()]
 
 
@@ -816,4 +933,9 @@ def cmd_mcp(args, root: str, out) -> int:
     # Same reason as `cmd_serve`: `specs_push` runs the git store's push in this process, and
     # `_git` inherits the environment rather than taking one.
     os.environ.setdefault("GIT_TERMINAL_PROMPT", "0")
-    return server.run_stdio(root, SURFACE)
+    # A long-lived process keeps merged PR lookups. Resolved at run time, as the specs CLI
+    # resolves its verbs, so the static import graph the affected-test selector reads does not
+    # tie every catalog consumer to the epic reader.
+    importlib.import_module("quenching.specs.commands.epic").remember_merged()
+    from quenching.mcp import grouped   # lazy: the grouped surface imports the catalog
+    return server.run_stdio(root, grouped.GroupedSurface(SURFACE))

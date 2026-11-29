@@ -16,7 +16,7 @@ reaches past the loop.
 
 ## Contents
 
-`.agents/quenching/bin/cq components read <this file>` returns the heading index; `--sections` addresses one.
+`components_read(verb="read", path=<this file>)` returns the heading index; `sections=[…]` addresses one.
 
 ## The precondition: a clean tree
 
@@ -87,7 +87,7 @@ without moving anything.
 <!-- rules -->
 
 Declared per spec in the frontmatter (`verification`), written by `/quenching-specs develop`, read by
-`.agents/quenching/bin/cq specs status --spec <id> --json`. **Execute never decides when to test.**
+`specs_read(verb="status", spec=<id>)`. **Execute never decides when to test.**
 
 | Policy | Run the `verify:` command |
 | --- | --- |
@@ -116,12 +116,15 @@ command that edits the surface — `/quenching-components command-new`, or `/que
 For each task the policy says to verify:
 
 1. Run the task's `verify:` command, from its declared `cwd:` — or, absent one, from the session's
-   or worktree's root, exactly as before this key existed.
+   or worktree's root, exactly as before this key existed. **Run it without a pipe, and read the
+   command's own exit**: a pipe returns the last stage's exit (`… | tail` exits 0 over a red suite).
+   When a pipe is unavoidable, run under `set -o pipefail` and read the exit before shortening
+   anything; `tail` and `head` belong to reading the output, never to the run that decides the tick.
 2. **Passes** → the task is done; go to the diff self-review.
 3. **Fails** → classify it first. Reproduce the failure in the base worktree (`.quenching/red`): it
    reproduces there → it is **pre-existing**, not this task's, and
    `/docs/standards/workflows/task-execution.md` §Pre-existing errors applies — a declared
-   `[fix-preexistente]` task when the four criteria hold, else a spec captured with `cq specs new`; never
+   `[fix-preexistente]` task when the four criteria hold, else a spec captured with `specs_write(verb="create")`; never
    widen the `verify:` to hide it. It does not reproduce → it is this task's own: read the failure, change
    the code, and run it again.
 
@@ -132,11 +135,11 @@ Two rules bound the loop:
 - **Stop when you stop making progress, and say so in the file.** There is no attempt counter.
   When the orchestrator judges that further attempts are repeating rather than converging, it
   writes the task blocked, with the reason:
-  ```bash
-  .agents/quenching/bin/cq specs task --spec "<id>" --block <id> --reason "<why, one line>"
+  ```text
+  specs_write(verb="task", spec=<id>, action="block", task=<id>, reason=<why, one line>)
   ```
   That writes a **visible marker into `## Tasks`** — `- [!] <id> <title> — blocked: <reason>` —
-  and `.agents/quenching/bin/cq specs next` then skips it and offers the following task, so one bad task never stalls
+  and `specs_read(verb="next")` then skips it and offers the following task, so one bad task never stalls
   the whole spec.
 
 **`--block` requires `--reason`** (the tool refuses without one).
@@ -148,10 +151,12 @@ apply (a reverse patch of the production diff cannot apply to a tree that lacks 
 checkout or reset this replaces would erase other agents' work in the shared checkout. Record the
 result as one evidence line in the task's report: `RED: <test> fails without <fix> (copied test, base worktree)`.
 
+**Run the copied test with `PYTHONDONTWRITEBYTECODE=1`** (and `-p no:cacheprovider` under pytest), so no ignored `__pycache__` or `.pytest_cache` is written and the removal below needs no `--force`.
+
 **Remove the RED worktree before returning**, never with `--force` and only at the fixed path you created: make the tree match the base again (delete the copied test if it is new; when it overwrote a file that already exists in the base, rewrite that file with `git -C .quenching/red cat-file --filters HEAD:<file> > .quenching/red/<file>`, never checkout or restore; the filters restore checkout bytes, including EOL and configured smudge conversions), run `git worktree remove .quenching/red`, then `rmdir .quenching` if empty. A leftover worktree or empty `.quenching/` under the spec's worktree keeps `retire` from retiring it.
 
 A human resumes a blocked task by fixing the cause and un-blocking it —
-`.agents/quenching/bin/cq specs task --spec <id> --uncheck <id>` returns it to `- [ ]` — after changing something,
+`specs_write(verb="task", spec=<id>, action="uncheck", task=<id>)` returns it to `- [ ]` — after changing something,
 never merely to try the same approach again.
 
 ## The diff self-review — four items, before every commit
@@ -179,22 +184,34 @@ then tick the spec task with its subject and commit**. Every task with a diff ge
 and stays resumable from it. The spec write is deliberately last: the specs store cannot
 travel inside the local commit, and a failed write must leave the commit available for a retry.
 
-Run it as **one chained call**, gate included:
+**A diff that creates, moves, renames or deletes a test module under `quenching/tests/` runs
+the proof README check first, `cq proof readme --check`, <!-- cli: no MCP tool for the proof README -->
+and a stale answer runs `cq proof readme --write` <!-- cli: no MCP tool for the proof README -->
+and stages `quenching/README.md` in this same task's commit, never in a later corrective task or the
+conclude; the README was not in the task's `files:`, so record it with one `specs_write(verb="discover")` line.**
+
+Run the shell half as **one chained call** in the worktree, gate included; commit only after it
+exits 0, and tick only after the commit:
 
 ```bash
-<the task's verify:> \
-  && git add <the task's files> \
-  && .agents/quenching/bin/cq git commit --subject "<subject>" --json \
-  && .agents/quenching/bin/cq specs task --check <task-id> --spec "<spec-id>" --subject "<subject reported by .agents/quenching/bin/cq git commit>" --commit "<sha reported by .agents/quenching/bin/cq git commit>"
+cd <worktree> \
+  && <the task's verify:> \
+  && git add <the task's files>
+```
+
+```text
+git_write(verb="commit", subject="<subject>", root="<worktree>")
+specs_write(verb="task", spec=<spec-id>, action="check", task=<task-id>, subject="<subject the commit reported>", commit="<sha the commit reported>")
 ```
 
 **The `&&` is the ordering:** verify before staging, staging before the commit, the
-commit before the spec tick, and a broken link short-circuits every link after it. When the
+commit before the spec tick, and a broken link short-circuits every link after it — the commit
+and the tick included: neither call runs unless the shell half exited 0. When the
 spec's declared policy says this task is not a gate, the chain simply starts at `git add`.
 
 Stage only the task's declared `files:`, never the whole tree and never an assumed spec file —
 `git add -A` also picks up whatever an editor or a tool wrote while the task ran, which is the same
-contamination §The precondition refuses at the start. `.agents/quenching/bin/cq git commit` commits the existing index and never stages; execute resolves the subject from the
+contamination §The precondition refuses at the start. `git_write(verb="commit")` commits the existing index and never stages; execute resolves the subject from the
 conventions it already loaded and passes the subject and sha the verb reports to the spec write.
 
 If verification, staging or the commit **fails** — a rejecting hook or nothing staged — no spec
@@ -239,11 +256,11 @@ once in the report, rather than inventing a placeholder.
 level down: it produces no diff of its own, so there is no commit to anchor to and no subject or
 commit sha to record. Its chain ends at the spec tick:
 
-```bash
-<the task's verify:> && .agents/quenching/bin/cq specs task --check <task-id> --spec "<spec-id>"
+```text
+<the task's verify:>, then, on exit 0: specs_write(verb="task", spec=<spec-id>, action="check", task=<task-id>)
 ```
 
-— no `--subject`, no `git add`, no `git commit`. The box still ticks. Where the backend keeps the
+— no `subject`, no `git add`, no `git commit`. The box still ticks. Where the backend keeps the
 spec in the tree, that tick rides along in the next task's commit; on the specs branch or in a tracker it is
 never a local diff at all. Passing `--subject` here would write a
 `subject:` onto the task line that `git log --grep` can never resolve, which is exactly the

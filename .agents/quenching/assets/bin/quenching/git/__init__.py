@@ -66,6 +66,9 @@ def build_parser() -> argparse.ArgumentParser:
                                        "registers with no directory on disk — a report only")
     sp.add_argument("--remote", default="origin", metavar="REMOTE",
                     help="remote whose fetched branches are reported (default: origin)")
+    sp.add_argument("--full", action="store_true",
+                    help="also print the assessed worktrees, held slots, manifest and groups "
+                         "(the default JSON carries the result and their counts)")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
     sp = sub.add_parser("conventions", help="read-if-present: whether the target declares "
@@ -73,17 +76,25 @@ def build_parser() -> argparse.ArgumentParser:
                                              "plugin's defaults govern")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
-    sp = sub.add_parser("worktree", help="take or give back a reusable worktree slot, materialise "
-                                          "declared shared paths, or cut and retire a worktree")
-    sp.add_argument("action", choices=("acquire", "release", "slots", "link", "add", "retire"),
+    sp = sub.add_parser("worktree", help="take or give back a reusable worktree slot, adopt a "
+                                          "linked worktree, materialise declared shared paths, or "
+                                          "cut and retire a worktree")
+    sp.add_argument("action", choices=("acquire", "release", "slots", "workspace", "link",
+                                       "adopt", "add", "retire"),
                     help="acquire: lock a free slot (or a new one under shared.worktreeSlots.max), "
                          "switch it to --branch, link and run `worktreeSetup`; release: detach a "
-                         "clean slot at the remote base and unlock it; slots: list the slots and "
-                         "who holds each; link: link each declared shared path; add: fetch, cut, "
-                         "link and run the declared `worktreeSetup` in a one-off worktree; "
-                         "retire: remove a merged spec's worktree and `branch -d` its branch")
-    sp.add_argument("--path", metavar="PATH", help="add: the new worktree's directory; "
-                                                    "retire/release: the worktree to give back")
+                         "clean slot at the remote base and re-lock it as free; slots: list "
+                         "the slots and "
+                         "who holds each; link: link each declared shared path; adopt: prepare a "
+                         "linked worktree the quenching flow did not cut; add: fetch, cut, link "
+                         "and run the declared `worktreeSetup` in a one-off worktree; retire: "
+                         "remove a merged spec's worktree and `branch -d` its branch; "
+                         "workspace: project the active slots into a machine-local "
+                         "`.code-workspace`")
+    sp.add_argument("--path", metavar="PATH", help="adopt: the checkout to prepare (default: the "
+                                                    "current directory); add: the new worktree's "
+                                                    "directory; retire/release: the worktree to "
+                                                    "give back")
     sp.add_argument("--branch", metavar="BRANCH", help="acquire/add: the branch to switch to or "
                                                         "create; retire/release: the branch it holds")
     sp.add_argument("--base", metavar="BASE", help="acquire/add: the base branch to cut from; "
@@ -105,11 +116,18 @@ def build_parser() -> argparse.ArgumentParser:
                     help="acquire: the session named in the lock reason (default "
                          "$OPENCODE_SESSION_ID or $CLAUDE_SESSION_ID)")
     sp.add_argument("--no-setup", action="store_true",
-                    help="acquire/add: do not run the declared `worktreeSetup` in the new worktree "
-                         "(it runs by default, once, after the link)")
+                    help="acquire/adopt/add: do not run the declared `worktreeSetup` in the "
+                         "worktree (it runs by default, once, after the link)")
     sp.add_argument("--discard-ignored", action="store_true",
                     help="retire: remove the worktree even though it holds ignored files "
                          "that are not symlinks")
+    sp.add_argument("--write", action="store_true",
+                    help="workspace: write the `.code-workspace` file (default: print it)")
+    sp.add_argument("--all", action="store_true",
+                    help="workspace: include the free slots and every other registered worktree")
+    sp.add_argument("--output", metavar="PATH",
+                    help="workspace: the file to write (default: "
+                         "<primary>/.vscode/quenching-slots.code-workspace)")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
     sp = sub.add_parser("commit", help="commit the existing index with the given subject — "
@@ -139,10 +157,13 @@ def build_parser() -> argparse.ArgumentParser:
                     help="a configured remote (default: origin)")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
-    sp = sub.add_parser("preflight", help="read-only: store writable, type catalog, push reach, "
-                                           "gh auth and base CI availability — never skips a hook")
+    sp = sub.add_parser("preflight", help="read-only by default: store writable, type catalog, push "
+                                           "reach, gh auth and base CI availability — never skips a hook")
     sp.add_argument("--remote", default="origin", metavar="REMOTE",
                     help="the remote probed (default: origin)")
+    sp.add_argument("--probe-claims", action="store_true",
+                    help="also create and delete one refs/quenching/claims/* ref on the remote "
+                         "(a write; off by default)")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
     sp = sub.add_parser("prune", help="act on one item `cq git stale` reports — `branch -d`, "
@@ -190,6 +211,11 @@ def build_parser() -> argparse.ArgumentParser:
                                     "configured provider reports them")
     pp.add_argument("--number", required=True, type=int, metavar="N", help="the PR's id")
     pp.add_argument("--json", action="store_true", help="machine-readable output")
+    pp = pr.add_parser("checks", help="read-only: a PR's checks as green|red|skipped|pending|none"
+                                      "|error, their names and, for none, why")
+    pp.add_argument("--url", required=True, metavar="URL",
+                    help="the PR's URL, a GitHub pull URL or the Azure web URL `pr create` prints")
+    pp.add_argument("--json", action="store_true", help="machine-readable output")
     pp = pr.add_parser("record", help="stamp a spec's `pr` record with a PR opened elsewhere"
                                       "; checks --spec owns --head and the "
                                       "PR really publishes it")
@@ -210,9 +236,9 @@ def build_parser() -> argparse.ArgumentParser:
                     help="deprecated, no effect: declare `shared.ci.enforce` in the project "
                          "layer instead (required | when-present | off)")
     pp.add_argument("--gate-exit", type=int, metavar="N",
-                    help="the exit code of the repository gate just run; `shared.ci.enforce` "
-                         "other than `required` accepts a PR without green CI only with 0. A red, "
-                         "skipped or unreadable check refuses under every value")
+                    help="deprecated, no effect: with `shared.ci.enforce` other than `required` "
+                         "the merge reads the record scripts/verify_repo.sh wrote for the PR's "
+                         "head (.quenching/gate/record.json), never a declared exit")
     pp.add_argument("--json", action="store_true", help="machine-readable output")
 
     sp = sub.add_parser("refresh", help="fast-forward the local base branch to <remote>/<base> — "

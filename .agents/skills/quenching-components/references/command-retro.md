@@ -27,8 +27,8 @@ Split `$ARGUMENTS` first: at most one token names a transcript (a session id or 
 any remainder names the command to analyse. Pass **only** the transcript token below, and
 carry the rest to step 2; nothing given → pass nothing and let the tool resolve this session.
 
-```bash
-.agents/quenching/bin/cq components session list --json <transcript-or-nothing>
+```text
+components_read(verb="session_list", transcript=<transcript-or-nothing>)
 ```
 Exit 2 is a refusal carrying its reason — an absent transcript, an empty one, or a non-empty
 one that yielded no command. Show the reason and stop; a session that proved nothing is never
@@ -43,8 +43,8 @@ to the session opener.
 **Done when:** exactly one command is chosen and named back to the user.
 
 ### 3. Get its evidence
-```bash
-.agents/quenching/bin/cq components session digest --command "<chosen>" --json <transcript-or-nothing>
+```text
+components_read(verb="session_digest", transcript=<transcript-or-nothing>, command=<chosen>)
 ```
 An unknown `--command` refuses with exit 2 and lists what the session did hold — reach step 2's
 question rather than repeating the call.

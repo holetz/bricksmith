@@ -3,7 +3,8 @@
 The source is written in the target dialect.  This module rewrites only frontmatter, the
 generated header, the grants (and OpenCode permissions) and the ``cq.cmd`` launcher note, and
 refuses a source that still carries a plugin-surface id.  It never decides what to deploy; `tree`
-does.
+does.  An agent has three projections of the one source — Claude, OpenCode and the Copilot file
+under `.github/agents/` — and each reads the same role, grant and model band.
 """
 from __future__ import annotations
 
@@ -96,10 +97,13 @@ def _grant_names(tools: str) -> list[str]:
     return [item.strip() for item in re.split(r",\s*(?![^()]*\))", tools) if item.strip()]
 
 
-def mcp_tools(names: list[str]) -> list[str] | None:
+def mcp_tools(names: list[str], mount: frozenset[str] | None = None) -> list[str] | None:
     """The `quenching` MCP tools a grant list covers: `None` for the whole server (`Bash`, or an
-    unscoped `Bash(cq:*)`), else every tool under each scoped `Bash(cq <verbs>:*)` prefix — never
-    wider than the shell grant it mirrors."""
+    unscoped `Bash(cq:*)`), else the published `<pillar>_<class>` tool of every verb under each
+    scoped `Bash(cq <verbs>:*)` prefix. The server publishes one tool per pillar and class, so the
+    grant reaches the other verbs of that class too — never another pillar or class. `mount` keeps
+    only the tools of the pillars the declared mount publishes: a name the server does not publish
+    is not a grant."""
     from quenching.mcp import catalog
     if "Bash" in names:
         return None
@@ -111,31 +115,65 @@ def mcp_tools(names: list[str]) -> list[str] | None:
         if not match.group(2):
             return None
         granted.extend(tool for tool in catalog.tool_names(tuple(match.group(2).split()))
-                       if tool not in granted)
+                       if (mount is None or catalog.pillar_of(tool) in mount)
+                       and tool not in granted)
     return granted
 
 
-def _with_mcp(value: str, enumerate_all: bool) -> str:
+def _with_mcp(value: str, enumerate_all: bool, mount: frozenset[str] | None = None) -> str:
     """Append the Claude Code names of the MCP tools the grant covers, once: `mcp__quenching` for
     the whole server where a rule may name it (skills), every tool by name where only a list of
     names is read (a subagent's `tools:`)."""
     from quenching.mcp import catalog
     names = _grant_names(value)
-    tools = mcp_tools(names)
+    tools = mcp_tools(names, mount)
     prefix = f"mcp__{MCP_SERVER}"
     if tools is None:
-        wanted = [f"{prefix}__{tool}" for tool in catalog.tool_names()] if enumerate_all \
-            else [prefix]
+        wanted = ([f"{prefix}__{tool}" for tool in catalog.tool_names()
+                   if mount is None or catalog.pillar_of(tool) in mount] if enumerate_all
+                  else [prefix])
     else:
         wanted = [f"{prefix}__{tool}" for tool in tools]
+    # A grant re-read from an already translated copy (the payload's agents, never narrowed) may
+    # carry tools a named mount does not publish, or a per-verb name the server no longer
+    # publishes; they go, or a target-local deploy keeps them and its `--check` disagrees with the
+    # source forever.
+    published = {f"{prefix}__{tool}" for tool in catalog.tool_names()
+                 if mount is None or catalog.pillar_of(tool) in mount}
+    hidden = {name for name in names if name.startswith(f"{prefix}__") and name not in published}
+    if hidden:
+        names = [name for name in names if name not in hidden]
+        value = ", ".join(names)
     missing = [name for name in wanted if name not in names]
     return ", ".join([value, *missing]) if missing else value
 
 
-def transform_tools(value: str, enumerate_mcp: bool = False) -> str:
+def narrowed(names: list[str], mount: frozenset[str] | None = None) -> list[str]:
+    """Each `Bash(cq <prefix>:*)` replaced by the shell grants its verbs with no MCP tool still
+    need (`coverage.cli_residue`), on the same launcher; every other grant, and a prefix that
+    names no verb, kept as is. Never wider than the source: the residue sits under its prefix.
+    A `mount` keeps the shell grant of a pillar the mount hides, so no door closes."""
+    from quenching.mcp import coverage
+    out: list[str] = []
+    for name in names:
+        match = CQ_GRANT.match(name)
+        residue = (coverage.cli_residue(tuple((match.group(2) or "").split()), mount)
+                   if match else None)
+        grants = [name] if residue is None else [
+            f"Bash({match.group(1)} {' '.join(path)}:*)" for path in residue]
+        out.extend(grant for grant in grants if grant not in out)
+    return out
+
+
+def transform_tools(value: str, enumerate_mcp: bool = False, narrow: bool = False,
+                    mount: frozenset[str] | None = None) -> str:
     """Keep the shipped grant, re-rooted at the target-local `cq` and its `cq.cmd` twin, plus the
-    `quenching` MCP tools that grant covers."""
-    value = _with_mcp(value, enumerate_mcp)
+    `quenching` MCP tools that grant covers. `narrow` (the server registered, no CLI fallback)
+    drops the shell grant each MCP tool replaces, keeping only `narrowed`'s residue; `mount` keeps
+    the named tools inside the pillars the mount publishes."""
+    value = _with_mcp(value, enumerate_mcp, mount)
+    if narrow:
+        value = ", ".join(narrowed(_grant_names(value), mount))
     value = re.sub(r"Bash\(cq((?:\.cmd)?[^)]*):\*\)",
                    lambda m: f"Bash({CQ}{m.group(1)}:*)", value)
     def target_agent(item: str) -> str:
@@ -175,7 +213,8 @@ def _with_launcher_note(body: str) -> str:
     return LAUNCHER_NOTE + body
 
 
-def skill_document(raw: str, name: str) -> str:
+def skill_document(raw: str, name: str, narrow: bool = False,
+                   mount: frozenset[str] | None = None) -> str:
     fields, body = split_frontmatter(raw)
     description = scalar_value(fields.get("description", ""))
     if not description:
@@ -185,7 +224,9 @@ def skill_document(raw: str, name: str) -> str:
                                                              ensure_ascii=False))]
     for key in ("argument-hint", "allowed-tools", "disable-model-invocation", "user-invocable"):
         if key in fields:
-            value = transform_tools(fields[key]) if key == "allowed-tools" else scalar_value(fields[key])
+            value = (transform_tools(fields[key], narrow=narrow, mount=mount)
+                     if key == "allowed-tools"
+                     else scalar_value(fields[key]))
             out.append((key, json.dumps(transform_platform(value), ensure_ascii=False)
                         if key == "argument-hint" else transform_platform(value)))
     return (_frontmatter(out) + HEADER + "\n\n"
@@ -194,6 +235,86 @@ def skill_document(raw: str, name: str) -> str:
 
 def reference_document(raw: str) -> str:
     return transform_platform(raw)
+
+
+# A path-scoped rule is the target's own source under `.agents/rules/`. The frontmatter is the
+# neutral dialect: `paths:` as a block list (what Claude reads) and an optional `description`. The
+# Copilot instruction gets the same globs as one quoted `applyTo:` list.
+RULE_NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
+RULE_KEYS = {"paths", "description"}
+
+
+def _rule_source(raw: str, name: str) -> tuple[list[str], str, str]:
+    """The neutral rule frontmatter and its body. A rule without `paths:` refuses: an always-on
+    instruction belongs in `AGENTS.md`, which every client reads."""
+    if not raw.startswith("---\n"):
+        raise ValueError(f"rule has no frontmatter: {name}")
+    end = raw.find("\n---\n", 4)
+    if end < 0:
+        raise ValueError(f"rule frontmatter is not closed: {name}")
+    paths: list[str] = []
+    description = ""
+    key = ""
+    for line in raw[4:end].splitlines():
+        if not line.strip() or line.lstrip().startswith("#"):
+            continue
+        if line.startswith((" ", "\t")):
+            item = line.strip()
+            if key != "paths" or not item.startswith("- "):
+                raise ValueError(f"rule {name} has an indented line outside `paths:`")
+            value = scalar_value(item[2:].strip())
+            if not value:
+                raise ValueError(f"rule {name} has an empty `paths:` item")
+            paths.append(value)
+            continue
+        field, sep, value = line.partition(":")
+        field, value = field.strip(), value.strip()
+        if not sep or field not in RULE_KEYS:
+            raise ValueError(f"rule {name} has an unknown frontmatter key: {field or line}")
+        if field == "paths":
+            if value:
+                raise ValueError(f"rule {name} writes `paths:` inline; use a block list")
+            key = "paths"
+        else:
+            description = scalar_value(value)
+            key = "description"
+    if not paths:
+        raise ValueError(f"rule {name} declares no `paths:`; an always-on rule belongs in AGENTS.md")
+    return paths, description, raw[end + len("\n---\n"):]
+
+
+def _rule_body(raw: str) -> str:
+    return transform_platform(_body(raw))
+
+
+def claude_rule_document(raw: str, name: str) -> str:
+    """The rule in the format Claude Code reads (`.claude/rules/<name>.md`)."""
+    paths, description, body = _rule_source(raw, name)
+    lines = ["---", "paths:"]
+    lines.extend(f"  - {json.dumps(path, ensure_ascii=False)}" for path in paths)
+    if description:
+        lines.append(f"description: {json.dumps(description, ensure_ascii=False)}")
+    lines.append("---")
+    return "\n".join(lines) + "\n\n" + HEADER + "\n\n" + _rule_body(body)
+
+
+def copilot_instruction_document(raw: str, name: str) -> str:
+    """The rule in the format the Copilot harness applies by path
+    (`.github/instructions/<name>.instructions.md`). `applyTo` is one quoted, comma-separated
+    list — the client's scalar form of the same globs."""
+    paths, description, body = _rule_source(raw, name)
+    lines = ["---", f"applyTo: {json.dumps(', '.join(paths), ensure_ascii=False)}"]
+    if description:
+        lines.append(f"description: {json.dumps(description, ensure_ascii=False)}")
+    lines.append("---")
+    return "\n".join(lines) + "\n\n" + HEADER + "\n\n" + _rule_body(body)
+
+
+def rule_documents(raw: str, name: str) -> tuple[str, str]:
+    """One `.agents/rules/` source as its Claude rule and its Copilot instruction."""
+    if not RULE_NAME.match(name):
+        raise ValueError(f"rule name is not a flat slug: {name}")
+    return claude_rule_document(raw, name), copilot_instruction_document(raw, name)
 
 
 def _cq_patterns(names: list[str]) -> list[str]:
@@ -224,8 +345,10 @@ def _shell_patterns(names: list[str]) -> list[str]:
     return patterns
 
 
-def opencode_permissions(tools: str | None) -> dict[str, str | dict[str, str]]:
-    """A source `tools:` list as OpenCode permissions: deny-first, with the cq grants allowed.
+def opencode_permissions(tools: str | None, narrow: bool = False,
+                         mount: frozenset[str] | None = None) -> dict[str, str | dict[str, str]]:
+    """A source `tools:` list as OpenCode permissions: deny-first, with the cq grants allowed —
+    under `narrow`, only the cq grants no MCP tool replaces (`narrowed`).
 
     OpenCode applies the last matching rule, so the catch-all bash pattern comes first. The
     mapping mirrors the OpenCode distribution's agent writer; it lives here too because the
@@ -233,7 +356,8 @@ def opencode_permissions(tools: str | None) -> dict[str, str | dict[str, str]]:
     """
     if tools is None:
         return {}
-    names = _grant_names(tools)
+    source = _grant_names(tools)
+    names = narrowed(source, mount) if narrow else source
     heads = {name.split("(", 1)[0] for name in names}
     granted: dict[str, str | dict[str, str]] = {}
     granted["edit"] = "allow" if heads & {"Edit", "Write", "NotebookEdit"} else "deny"
@@ -245,7 +369,7 @@ def opencode_permissions(tools: str | None) -> dict[str, str | dict[str, str]]:
     else:
         granted["bash"] = "ask" if "Bash" in heads else "deny"
     # Last match wins: the server-wide deny first, then the tools the cq grants cover.
-    mcp = mcp_tools(names)
+    mcp = mcp_tools(source, mount)
     granted[f"{MCP_SERVER}_*"] = "allow" if mcp is None else "deny"
     granted.update(dict.fromkeys((f"{MCP_SERVER}_{tool}" for tool in mcp or []), "allow"))
     granted["task"] = _task_grant(names)
@@ -267,13 +391,14 @@ def _task_grant(names: list[str]) -> str | dict[str, str]:
     return {"*": "deny", **dict.fromkeys(allowed, "allow")}
 
 
-def opencode_agent_document(raw: str, name: str) -> str:
+def opencode_agent_document(raw: str, name: str, narrow: bool = False,
+                            mount: frozenset[str] | None = None) -> str:
     """An OpenCode subagent: `mode: subagent`, deny-first permissions and the translated body."""
     fields, body = split_frontmatter(raw)
     description = scalar_value(fields.get("description", ""))
     if not description:
         raise ValueError(f"agent has no description: {name}")
-    granted = opencode_permissions(fields.get("tools"))
+    granted = opencode_permissions(fields.get("tools"), narrow, mount)
     task = granted.pop("task", "allow")
     denies_task = task == "deny"
     if isinstance(task, dict):
@@ -300,7 +425,107 @@ def opencode_agent_document(raw: str, name: str) -> str:
     return "\n".join(out) + "\n\n" + HEADER + "\n\n" + preamble + transform_platform(_body(body))
 
 
-def agent_document(raw: str, name: str) -> str:
+# A plugin agent is judgment work: `opus` and `sonnet` are the band, strongest first, and the small
+# tier never enters it (`haiku` is refused below). One line per client change, dated like the
+# bench's THRESHOLDS — the model inventory belongs to the client, not to this repository.
+COPILOT_MODEL_BANDS = {
+    "opus": ("Claude Opus 4.6", "Claude Sonnet 4.6"),
+    "sonnet": ("Claude Sonnet 4.6", "Claude Opus 4.6"),
+}
+# The documented Copilot tool aliases (VS Code custom agent reference, 2026-11-25). `Skill` has no
+# alias: the harness discovers skills itself, so the item is dropped rather than widened to `*`.
+COPILOT_TOOLS = {"Read": "read", "Grep": "search", "Glob": "search", "Edit": "edit",
+                 "Write": "edit", "NotebookEdit": "edit", "WebFetch": "web", "WebSearch": "web",
+                 "TodoWrite": "todo", "Agent": "agent", "Task": "agent"}
+COPILOT_DROPPED = {"Skill"}
+
+
+def copilot_tools(value: str, narrow: bool = False, mount: frozenset[str] | None = None) -> list[str]:
+    """The source grant as Copilot tool names, never wider than the Claude grant it mirrors.
+
+    The already-translated grant is the input: `mcp__quenching__<tool>` becomes
+    `quenching/<tool>` and the server-wide `mcp__quenching` becomes `quenching/*`, so the mount and
+    the narrowing decide the list. A head with no alias refuses, because a silent drop loses a
+    capability the source still declares."""
+    names = _grant_names(transform_tools(value, enumerate_mcp=True, narrow=narrow, mount=mount))
+    out: list[str] = []
+    for name in names:
+        head = name.split("(", 1)[0]
+        if head == "mcp__quenching" and name == head:
+            mapped = f"{MCP_SERVER}/*"
+        elif name.startswith(f"mcp__{MCP_SERVER}__"):
+            mapped = f"{MCP_SERVER}/{name.split('__', 2)[2]}"
+        elif head == "Bash":
+            mapped = "execute"
+        elif head in COPILOT_DROPPED:
+            continue
+        elif head in COPILOT_TOOLS:
+            mapped = COPILOT_TOOLS[head]
+        else:
+            raise ValueError(f"agent tool has no Copilot projection: {name}")
+        if mapped not in out:
+            out.append(mapped)
+    return out
+
+
+def copilot_models(value: str, name: str) -> str | None:
+    """A source model band as the Copilot ordered list; the small tier is refused, never mapped."""
+    band = scalar_value(value)
+    if not band or band == "inherit":
+        return None
+    if band == "haiku":
+        raise ValueError(f"agent {name} declares the small tier, which a plugin agent never uses")
+    if band not in COPILOT_MODEL_BANDS:
+        raise ValueError(f"agent {name} declares an unknown model band: {band}")
+    return json.dumps(list(COPILOT_MODEL_BANDS[band]), ensure_ascii=False)
+
+
+def _flow_list(items: list[str]) -> str:
+    """A YAML flow sequence of plain scalars; every Copilot tool name is safe unquoted."""
+    return "[" + ", ".join(items) + "]"
+
+
+def copilot_agent_document(raw: str, name: str, narrow: bool = False,
+                           mount: frozenset[str] | None = None) -> str:
+    """The same agent in the Copilot custom-agent format (`.github/agents/<name>.agent.md`)."""
+    fields, body = split_frontmatter(raw)
+    description = scalar_value(fields.get("description", ""))
+    if not description:
+        raise ValueError(f"agent has no description: {name}")
+    out: list[tuple[str, str]] = [("name", agent_name(name)),
+                                  ("description", json.dumps(transform_platform(description),
+                                                             ensure_ascii=False))]
+    tools = copilot_tools(fields.get("tools", ""), narrow, mount)
+    if tools:
+        out.append(("tools", _flow_list(tools)))
+    if fields.get("model"):
+        models = copilot_models(fields["model"], name)
+        if models:
+            out.append(("model", models))
+    if fields.get("effort"):
+        out.append(("reasoning-effort", scalar_value(fields["effort"])))
+    out.extend([("include-custom-instructions", "true"), ("target", "github-copilot")])
+    note = _shell_note(fields.get("tools", ""), narrow, mount) if "execute" in tools else ""
+    return _frontmatter(out) + HEADER + "\n\n" + note + transform_platform(_body(body))
+
+
+SHELL_NOTE = "**Shell on this client.** `execute` is not scoped here: run only commands under "
+
+
+def _shell_note(value: str, narrow: bool, mount: frozenset[str] | None) -> str:
+    """The `Bash(<prefix>:*)` grant `execute` cannot carry, kept as one line of text; empty for a
+    bare `Bash`, which the client's `execute` already matches."""
+    names = _grant_names(transform_tools(value, enumerate_mcp=True, narrow=narrow, mount=mount))
+    if "Bash" in names:
+        return ""
+    prefixes = [match.group(1).strip() for name in names if (match := SHELL_GRANT.match(name))]
+    if not prefixes:
+        return ""
+    return SHELL_NOTE + ", ".join(f"`{prefix}`" for prefix in dict.fromkeys(prefixes)) + ".\n\n"
+
+
+def agent_document(raw: str, name: str, narrow: bool = False,
+                   mount: frozenset[str] | None = None) -> str:
     fields, body = split_frontmatter(raw)
     description = scalar_value(fields.get("description", ""))
     if not description:
@@ -309,8 +534,74 @@ def agent_document(raw: str, name: str) -> str:
                                   ("description", json.dumps(transform_platform(description),
                                                              ensure_ascii=False))]
     if fields.get("tools"):
-        out.append(("tools", transform_tools(fields["tools"], enumerate_mcp=True)))
+        out.append(("tools", transform_tools(fields["tools"], enumerate_mcp=True, narrow=narrow,
+                                             mount=mount)))
     for key in ("model", "effort"):
         if fields.get(key):
             out.append((key, fields[key]))
     return _frontmatter(out) + HEADER + "\n\n" + transform_platform(_body(body))
+
+
+# --- the Copilot setup workflow and the review seed ------------------------------------------- #
+# The client's setup-steps path, job name and action majors are dated client facts (GitHub Docs,
+# 2026-11-25), like the model bands: a client change is one line, never a scan.
+COPILOT_SETUP = ".github/workflows/copilot-setup-steps.yml"
+COPILOT_SETUP_JOB = "copilot-setup-steps"
+COPILOT_CHECKOUT = "actions/checkout@v7"
+COPILOT_SETUP_PYTHON = "actions/setup-python@v7"
+COPILOT_SETUP_UV = "astral-sh/setup-uv@v10"
+COPILOT_PYTHON_FLOOR = "3.11"
+YAML_HEADER = f"# generated by cq deploy {VERSION}; edit the source, not this file"
+
+
+REVIEW_SEED = """# Review context
+
+This repository keeps its standards in `/docs/standards/` and its vocabulary in `/docs/glossary.md`.
+
+When reviewing a change, read `/docs/standards/index.md` and apply every standard whose
+`resource:` covers a changed file; cite the standard's path in each finding. When a change
+contradicts a standard, say which one and why.
+
+_Seeded by `cq deploy`; this file is yours to edit._
+"""
+
+def copilot_setup_document(python_file: str | None, worktree_setup: str | None,
+                           runtime: str) -> str:
+    """The `.github/workflows/copilot-setup-steps.yml` the client reads before a cloud session.
+
+    One job named `copilot-setup-steps`, which is the whole contract the client documents: the
+    Python the target already declares (`.python-version`, else the `requires-python` the deploy
+    found in `pyproject.toml`, else the plugin's floor), `uv` when the deploy chose the `uvx`
+    runtime (its launcher needs it), and the declared `shared.worktreeSetup` verbatim.  The
+    command is a JSON string, a valid YAML double-quoted scalar, so a colon, an accent or a
+    newline in the target's declaration never breaks the document."""
+    pin = (f'          python-version-file: "{python_file}"\n'
+           if python_file else f'          python-version: "{COPILOT_PYTHON_FLOOR}"\n')
+    steps = [
+        f"      - uses: {COPILOT_CHECKOUT}\n",
+        "      - name: Set up Python\n"
+        f"        uses: {COPILOT_SETUP_PYTHON}\n"
+        "        with:\n" + pin,
+    ]
+    if runtime == "uvx":
+        steps.append(f"      - uses: {COPILOT_SETUP_UV}\n")
+    if worktree_setup:
+        steps.append("      - name: Run the repository's worktreeSetup\n"
+                     f"        run: {json.dumps(worktree_setup, ensure_ascii=False)}\n")
+    return (YAML_HEADER + "\n\n"
+            'name: Copilot Setup Steps\n\n'
+            "on:\n"
+            "  workflow_dispatch:\n"
+            "  push:\n"
+            "    paths:\n"
+            f"      - {COPILOT_SETUP}\n"
+            "  pull_request:\n"
+            "    paths:\n"
+            f"      - {COPILOT_SETUP}\n\n"
+            "jobs:\n"
+            f"  {COPILOT_SETUP_JOB}:\n"
+            "    runs-on: ubuntu-latest\n"
+            "    permissions:\n"
+            "      contents: read\n"
+            "    steps:\n"
+            + "".join(steps))

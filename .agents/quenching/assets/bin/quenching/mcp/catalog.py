@@ -6,8 +6,9 @@ new flag on a catalogued verb shows up in the tool with no edit here, and a new 
 when it gets its row.
 
 * Closed: the argv is built only from the schema's properties (`additionalProperties: false`), so
-  no argument reaches a verb or a flag the row does not name. `--root` and `--json` are the
-  server's, never the model's.
+  no argument reaches a verb or a flag the row does not name. `--json` is the server's; `--root`
+  is the server's workspace unless the call names its own `root`, which is validated
+  (`server.call_root`) and becomes both the verb's `--root` and the dispatch's cwd.
 * Classes: `read` (`readOnlyHint`), `write` (changes the workspace or the specs store) and
   `external` (leaves the machine: `openWorldHint`, `destructiveHint` where the row says so). The
   class is what a sub-agent grant is given by.
@@ -22,6 +23,8 @@ import importlib
 import importlib.util
 import json
 import os
+import re
+import sys
 from importlib.machinery import SourceFileLoader
 from typing import NamedTuple
 
@@ -30,7 +33,14 @@ from quenching.mcp.server import ToolArgs
 
 ROUTER_PATH = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(
     os.path.abspath(__file__)))), "cq")
+# The named mounts a repository may declare in `shared.mcp.mount`: each is the set of pillars the
+# server publishes, and `core` is the set a spec cycle reaches through MCP. The deploy expands the
+# name into the registered argv (`cq mcp --only specs,git,components`), so the file says what it
+# mounts instead of hiding a shorthand. `all` and `specs` are the two forms that predate the table.
+MOUNTS = {"core": ("specs", "git", "components")}
 SERVER_OWNED = {"root", "json", "help", "version"}
+# Destinations that carry a spec id: published as string|integer, an integer coerced to its string.
+SPEC_ID_DESTS = {"spec", "spec_id", "claim_id"}
 # A pillar whose `--root` names something narrower than the workspace (`components`: the surface
 # root holding commands/) gets no `--root`; the workspace reaches it as the cwd, from which its own
 # default discovery (nearest `.claude/` upward) runs.
@@ -44,6 +54,7 @@ class Row(NamedTuple):
     cls: str
     destructive: bool = False
     hidden: frozenset = frozenset()   # parser dests the tool never publishes
+    open_world: bool = False          # a read row whose verb reads the remote: `openWorldHint`
 
 
 def _rows(pillar: str, cls: str, *paths: str) -> dict[str, Row]:
@@ -55,15 +66,19 @@ CATALOG: dict[str, Row] = {
     **_rows("components", "read", "read", "lint", "doctor", "session list", "session digest",
             "session cost", "session cache", "session context", "session live"),
     **_rows("components", "write", "registry reindex"),
+    # Reads the target and builds its `ciclo` fixture in the temp area: nothing lands in the target.
+    **_rows("components", "read", "bench"),
     **_rows("knowledge", "read", "validate", "status"),
     **_rows("knowledge", "write", "site-source", "project", "nav", "listing"),
     **_rows("git", "read", "base", "state", "conventions", "history log", "history show",
-            "history diff", "audit", "stale", "preflight", "pr probe", "pr view"),
+            "history diff", "audit", "stale", "pr probe", "pr view", "pr checks"),
+    # `--probe-claims` writes a ref to the remote: a read grant never reaches it.
+    "git_preflight": Row("git", ("preflight",), "read", False, frozenset({"probe_claims"})),
     **_rows("git", "write", "commit", "worktree link", "worktree add", "specs"),
     **_rows("git", "external", "push", "pr create", "pr record"),
-    # `--spec` would stamp the `merge` record with no `specs_record` call behind it: the
-    # record is written by `cq specs record` once the merge landed, not by the merge verb.
-    "git_pr_merge": Row("git", ("pr", "merge"), "external", True, frozenset({"spec"})),
+    # `spec` stamps the `merge` record once the PR merged, as the CLI's `--spec` does: the
+    # record is not a gated decision (the approval already covers the close-out).
+    "git_pr_merge": Row("git", ("pr", "merge"), "external", True),
     "git_worktree_retire": Row("git", ("worktree", "retire"), "write", True),
     "git_prune": Row("git", ("prune",), "external", True),
     **_rows("config", "read", "show", "check", "host"),
@@ -79,7 +94,6 @@ CATALOG: dict[str, Row] = {
     **_rows("security", "read", "audit", "status"),
     **_rows("opensource", "read", "doctor", "status", "readiness"),
     **_rows("opensource", "write", "apply"),
-    **_rows("codex", "read", "eligible", "probe"),
     # The verbs skill and agent bodies cite beyond the hand-written specs tools.
     **_rows("specs", "read", "config", "validate", "parallel", "estimate", "handoff facts",
             "artifact list"),
@@ -97,23 +111,40 @@ CATALOG: dict[str, Row] = {
     **_rows("git", "write", "worktree acquire", "refresh"),
     "git_worktree_release": Row("git", ("worktree", "release"), "write", True),
     **_rows("design", "write", "render", "import"),
+    # The verbs the align and genre flows cite behind a launch-time `--root`, which the coverage
+    # scan did not see before it skipped the flag.
+    **_rows("ops", "read", "inventory"),
+    **_rows("proof", "read", "inventory"),
+    **_rows("design", "write", "align", "genre new"),
     **_rows("security", "read", "leak"),
     # The verbs `references/**` cites beyond the skill and agent bodies.
     **_rows("specs", "read", "doctor", "schedule"),
     **_rows("specs", "write", "title", "depends"),
     **_rows("config", "read", "schema"),
     **_rows("config", "write", "set"),
+    # A build's reservation lives on the `origin`: every change to it is a push.
+    "specs_claim_list": Row("specs", ("claim", "list"), "read", open_world=True),
+    **_rows("specs", "external", "claim acquire", "claim renew"),
+    "specs_claim_release": Row("specs", ("claim", "release"), "external", True),
 }
 
 
-def tool_names(prefix: tuple[str, ...] = ()) -> list[str]:
-    """The MCP tools a `cq <prefix…>` grant covers: every catalog row and hand-written specs tool
-    whose verb path starts with `prefix` (empty: all of them), sorted. The one map from a `cq`
-    citation to a tool name — the deploy's grants and the coverage scan read the same union."""
+def verb_names(prefix: tuple[str, ...] = ()) -> list[str]:
+    """The logical tools (`<pillar>_<verb>`) a `cq <prefix…>` citation covers: every catalog row and
+    hand-written specs tool whose verb path starts with `prefix` (empty: all of them), sorted. The
+    one map from a `cq` citation to a verb — the coverage scan, the citation lint and the session
+    metrics read it."""
     from quenching.specs import mcp as specs_mcp
     paths = {name: (row.pillar, *row.path) for name, row in CATALOG.items()}
     paths.update({name: ("specs", *path) for name, path in specs_mcp.COVERS.items()})
     return sorted(name for name, path in paths.items() if path[:len(prefix)] == tuple(prefix))
+
+
+def tool_names(prefix: tuple[str, ...] = ()) -> list[str]:
+    """The published tools (`<pillar>_<class>`) a `cq <prefix…>` grant covers: the groups of
+    `verb_names(prefix)`, sorted. What the deploy's grants name."""
+    from quenching.mcp import grouped
+    return sorted({grouped.group_of(name) for name in verb_names(prefix)})
 
 
 _router = None
@@ -162,7 +193,32 @@ def resolve(row: Row, parser: argparse.ArgumentParser | None = None) -> Verb:
         if slot is None:
             raise LookupError(f"{row.pillar} has no verb {' '.join(row.path)!r}")
         fixed[slot.dest] = word
+    for dest, word in fixed.items():
+        own = _own_help(next(a for a in parser._actions if a.dest == dest), word)
+        help_text = own or help_text
     return Verb(parser, fixed, help_text or parser.description or "", row.hidden)
+
+
+# A sub-verb of a shared parser documents itself in the help text: the positional's help names each
+# choice as `verb: what it does;` and an option's help is clauses opening with the verbs they serve
+# (`acquire:`, `add/retire:`, `acquire --wait:`); an option with no clause serves every verb.
+_CLAUSE = re.compile(r"(?:^|; )([a-z]+(?:/[a-z]+)*)(?: --[a-z-]+)?: ")
+
+
+def _clauses(text: str) -> list[tuple[list[str], str]]:
+    parts = _CLAUSE.split(" ".join((text or "").split()))
+    return [(parts[i].split("/"), parts[i + 1].strip()) for i in range(1, len(parts) - 1, 2)]
+
+
+def _own_help(action: argparse.Action, word: str) -> str:
+    """The clause of a positional's help that describes `word`, else empty."""
+    return next((body for verbs, body in _clauses(action.help) if word in verbs), "")
+
+
+def _serves(action: argparse.Action, fixed: dict[str, str]) -> bool:
+    """False when the option's help scopes it to verbs that do not include the one in `fixed`."""
+    clauses = _clauses(action.help) if action.option_strings else []
+    return not clauses or not fixed or any(w in v for v, _ in clauses for w in fixed.values())
 
 
 def _declares(parser: argparse.ArgumentParser, flag: str) -> bool:
@@ -174,7 +230,7 @@ def _arguments(verb: Verb) -> list[argparse.Action]:
             if not isinstance(a, (argparse._HelpAction, argparse._VersionAction,
                                   argparse._SubParsersAction))
             and a.dest not in SERVER_OWNED and a.dest not in verb.fixed
-            and a.dest not in verb.hidden]
+            and a.dest not in verb.hidden and _serves(a, verb.fixed)]
 
 
 def _scalar(action: argparse.Action) -> dict:
@@ -189,17 +245,33 @@ def _many(action: argparse.Action) -> bool:
     return isinstance(action, argparse._AppendAction) or action.nargs in ("+", "*")
 
 
-def _property(action: argparse.Action) -> dict:
+_SENTENCE_END = re.compile(r"(?<!\be\.g)(?<!\bi\.e)(?<!\betc)(?<!\bvs)[.!?](?=\s)|;\s")
+
+
+def first_sentence(text: str) -> str:
+    """The schema's description of one property: its first sentence or first `;` clause. The whole `--help` stays on
+    the CLI; the MCP schema is read to choose a tool, not to learn its edge cases."""
+    flat = " ".join(text.split())
+    end = _SENTENCE_END.search(flat)
+    return flat[:end.start() + (end.group()[0] != ";")].rstrip() if end else flat
+
+
+def _property(action: argparse.Action, fixed: dict[str, str] | None = None) -> dict:
     if isinstance(action, (argparse._StoreTrueAction, argparse._StoreFalseAction)):
         prop = {"type": "boolean"}
     else:
         item = _scalar(action)
         if action.choices:
             item = {**item, "enum": list(action.choices)}
+        elif action.dest in SPEC_ID_DESTS and item["type"] == "string":
+            item = {"type": ["string", "integer"]}
         prop = {"type": "array", "items": item} if _many(action) else item
     if action.help and action.help is not argparse.SUPPRESS:
-        prop["description"] = action.help % {"default": action.default} \
-            if "%(default)" in action.help else action.help
+        text = (action.help % {"default": action.default}
+                if "%(default)" in action.help else action.help)
+        clauses = _clauses(text) if action.option_strings and fixed else []
+        own = next((body for verbs, body in clauses if any(w in verbs for w in fixed.values())), "")
+        prop["description"] = first_sentence(own or text)
     return prop
 
 
@@ -210,8 +282,11 @@ def _required(action: argparse.Action) -> bool:
 
 
 def schema(verb: Verb) -> dict:
+    """The verb's own arguments, plus `root`: the one call's working tree, which the server turns
+    into the verb's `--root` and the dispatch's cwd."""
     actions = _arguments(verb)
-    out = {"type": "object", "properties": {a.dest: _property(a) for a in actions},
+    out = {"type": "object",
+           "properties": {**{a.dest: _property(a, verb.fixed) for a in actions}, "root": server.ROOT},
            "additionalProperties": False}
     required = [a.dest for a in actions if _required(a)]
     if required:
@@ -230,7 +305,8 @@ ANNOTATIONS = {
 
 
 def annotations(row: Row) -> dict:
-    return {**ANNOTATIONS[row.cls], **({"destructiveHint": True} if row.destructive else {})}
+    return {**ANNOTATIONS[row.cls], **({"destructiveHint": True} if row.destructive else {}),
+            **({"openWorldHint": True} if row.open_world else {})}
 
 
 _described: dict[str, dict] = {}
@@ -238,21 +314,65 @@ _described: dict[str, dict] = {}
 
 def described(rows: dict[str, Row]) -> list[dict]:
     """`tools/list`: each pillar's `build_parser()` runs once per pass, and a tool once described
-    is kept for the life of the process — the parsers it reads do not change while it runs."""
-    parsers: dict[str, argparse.ArgumentParser] = {}
+    is kept for the life of the process — the parsers it reads do not change while it runs.
+
+    A pillar whose parser does not build is left out of this pass and named on stderr, so one
+    broken pillar never empties the list; the next pass tries it again."""
+    parsers: dict[str, argparse.ArgumentParser | None] = {}
     for name, row in rows.items():
         if name not in _described:
             if row.pillar not in parsers:
-                parsers[row.pillar] = _pillar_parser(row.pillar)
-            _described[name] = describe(name, row, parsers[row.pillar])
-    return [_described[name] for name in rows]
+                try:
+                    parsers[row.pillar] = _pillar_parser(row.pillar)
+                except Exception as exc:  # an import or build failure skips this pillar
+                    parsers[row.pillar] = None
+                    print(f"quenching mcp: pillar {row.pillar} skipped — {type(exc).__name__}: {exc}",
+                          file=sys.stderr)
+            if parsers[row.pillar] is not None:
+                _described[name] = describe(name, row, parsers[row.pillar])
+    return [_described[name] for name in rows if name in _described]
 
 
-def available(present=None) -> dict[str, Row]:
-    """The rows whose pillar is present in this process — an absent pillar publishes nothing."""
+def mount_pillars(value: str) -> tuple[str, ...]:
+    """The pillars a declared mount publishes: a name of `MOUNTS`, else the comma-separated list."""
+    if value in MOUNTS:
+        return MOUNTS[value]
+    return tuple(part.strip() for part in value.split(",") if part.strip())
+
+
+def mount_refusal(value: object) -> list[str]:
+    """The pillar names a declared mount carries that the router does not have; empty when the
+    mount is `all` or names only pillars this process routes."""
+    if value == "all":
+        return []
+    if not isinstance(value, str) or not value.strip():
+        return ["<empty>"]
+    known = set(router().PILLARS)
+    return [pillar for pillar in mount_pillars(value) if pillar not in known]
+
+
+def pillar_of(name: str) -> str | None:
+    """The pillar a tool name belongs to: the catalog row's, the specs adapter's, or the head of a
+    published `<pillar>_<class>`."""
+    row = CATALOG.get(name)
+    if row is not None:
+        return row.pillar
+    from quenching.specs import mcp as specs_mcp
+    if name in specs_mcp.COVERS:
+        return "specs"
+    head, _, cls = name.rpartition("_")
+    pillars = {row.pillar for row in CATALOG.values()} | {"specs"}
+    return head if cls in CLASSES and head in pillars else None
+
+
+def available(present=None, only=None) -> dict[str, Row]:
+    """The rows whose pillar is present in this process — an absent pillar publishes nothing —
+    and, when `only` names pillars, no row of a pillar outside it."""
     present = present or router().present
     shown = {pillar: present(pillar) for pillar in {row.pillar for row in CATALOG.values()}}
-    return {name: row for name, row in CATALOG.items() if shown[row.pillar]}
+    keep = None if only is None else set(only)
+    return {name: row for name, row in CATALOG.items()
+            if shown[row.pillar] and (keep is None or row.pillar in keep)}
 
 
 def describe(name: str, row: Row, parser: argparse.ArgumentParser | None = None) -> dict:
@@ -272,7 +392,10 @@ def _check(action: argparse.Action, value):
     if kind == "array" and (not isinstance(value, list) or not value):
         raise ToolArgs(f"`{action.dest}` must be a non-empty array")
     for one in values:
-        if item["type"] == "boolean":
+        if item["type"] == ["string", "integer"]:
+            ok = (isinstance(one, int) and not isinstance(one, bool)) or (
+                isinstance(one, str) and "\0" not in one and "\n" not in one)
+        elif item["type"] == "boolean":
             ok = isinstance(one, bool)
         elif item["type"] == "integer":
             ok = isinstance(one, int) and not isinstance(one, bool)
@@ -315,6 +438,8 @@ def argv(row: Row, args: dict, root: str) -> tuple[list[str], bool]:
             continue
         value = args[dest]
         _check(action, value)
+        if action.dest in SPEC_ID_DESTS and isinstance(value, int):
+            value = str(value)
         if not action.option_strings:
             if skipped:
                 raise ToolArgs(f"`{dest}` needs `{skipped}` first")
@@ -338,7 +463,10 @@ def call(name: str, args: dict, root: str) -> tuple[dict, bool]:
     """`(payload, is_error)` for one catalogued tool. Raises KeyError for an unknown name."""
     row = CATALOG[name]
     try:
-        cmd, as_json = argv(row, args, root)
+        if not isinstance(args, dict):
+            raise ToolArgs("`arguments` must be an object")
+        root = server.call_root(args, root)
+        cmd, as_json = argv(row, {k: v for k, v in args.items() if k != "root"}, root)
     except ToolArgs as exc:
         return {"ok": False, "code": "mcp-bad-arguments", "message": str(exc)}, True
     try:
@@ -365,11 +493,12 @@ class CatalogSurface:
 
     name = "quenching"
 
-    def __init__(self, present=None):
+    def __init__(self, present=None, only=None):
         self.present = present
+        self.only = only
 
     def tools(self) -> dict[str, Row]:
-        return available(self.present)
+        return available(self.present, self.only)
 
     def has_tool(self, name: str) -> bool:
         return name in self.tools()
@@ -390,11 +519,13 @@ class CatalogSurface:
         raise server.ResourceError(server.NOT_FOUND, f"unknown resource: {uri}")
 
 
-def surface(present=None) -> server.Composite:
-    """The whole `quenching` server: the catalog, plus the specs tools when `specs` is present."""
+def surface(present=None, only=None) -> server.Composite:
+    """The whole `quenching` server: the catalog, plus the specs tools when `specs` is present —
+    and, when `only` names pillars, nothing outside them."""
     present = present or router().present
-    parts = [CatalogSurface(present)]
-    if present("specs"):
+    keep = None if only is None else set(only)
+    parts = [CatalogSurface(present, only)]
+    if present("specs") and (keep is None or "specs" in keep):
         from quenching.specs import mcp as specs_mcp
         parts.append(specs_mcp.SURFACE)
     return server.Composite("quenching", parts)
