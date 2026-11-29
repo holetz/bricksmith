@@ -19,6 +19,7 @@ import uvicorn
 from starlette.testclient import TestClient
 
 from bricksmith.app import cli
+from bricksmith.app.access import Access
 from bricksmith.app.server import create_app
 from bricksmith.cli.main import main
 from bricksmith.errors import UsageError
@@ -72,6 +73,11 @@ def _console(**kwargs: Any) -> tuple[Console, _Sql, _Jobs, list[str | None]]:  #
     return Console(ops_for, allowed_hosts=(HOST,), **kwargs), sql, jobs, tokens
 
 
+def _signed(**kwargs: Any) -> tuple[Console, _Sql, _Jobs, list[str | None]]:  # noqa: ANN401
+    """A local console whose writes are signed by the fixed local author (the form's author is never read)."""
+    return _console(access=Access(local_author="ana"), **kwargs)
+
+
 def _body(reply: tuple[int, str, bytes]) -> Any:  # noqa: ANN401
     return json.loads(reply[2])
 
@@ -92,7 +98,7 @@ def test_the_page_and_the_reads() -> None:
 
 
 def test_changes_go_through_the_verbs_rows() -> None:
-    console, sql, jobs, _ = _console(job_id="42")
+    console, sql, jobs, _ = _signed(job_id="42")
     mark = {"name": "orders", "period": "2025-04", "mark": "excluded", "reason": "migration", "author": "ana"}
     assert _body(console.handle("POST", "/api/stability/mark", JSON, json.dumps(mark).encode()))["mark"]["mark"] == (
         "excluded"
@@ -164,7 +170,8 @@ def _args(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
     values = {
         "warehouse": "wh", "scope": "main.mon", "monitor": None, "stability_prefix": "stability_",
         "model_prefix": "model_monitoring_", "job": "7", "host": "127.0.0.1", "port": 0, "on_behalf_of": False,
-        "allow_host": [], "env_file": None, "env": None, "profile": None, "target": None, "json": False,
+        "allow_host": [], "author": None, "role_group": [],
+        "env_file": None, "env": None, "profile": None, "target": None, "json": False,
     }  # fmt: skip
     return argparse.Namespace(**{**values, **overrides})
 

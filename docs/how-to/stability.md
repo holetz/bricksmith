@@ -778,13 +778,22 @@ It binds `127.0.0.1:8765` (`--host`, `--port`), serves both monitors unless `--m
 tables with the prefixes `stability_` and `model_monitoring_` (`--stability-prefix`, `--model-prefix`). It answers
 only requests whose `Host` is the local address. A change is accepted only as `POST` with
 `Content-Type: application/json`, and a browser `Origin` from another site is refused, so a page elsewhere cannot mark
-a period. Every write appends the same row as the matching verb. The author of a decision is asked in the page, or
-taken from `x-forwarded-email` when present.
+a period. Every write appends the same row as the matching verb. The author of a decision is never a form field: it is
+the `x-forwarded-email` identity, and an `author` sent in the body is ignored. A local run has no proxy, so start it
+with `--author <name>` to sign its writes; without one a write is refused until a field names the author.
 
 As a Databricks App, start it with `--on-behalf-of --allow-host <host the proxy forwards>`: it listens on
 `DATABRICKS_APP_PORT`, reads the caller's token from `x-forwarded-access-token` on every request and builds the
-workspace client from it, so Unity Catalog grants on the monitoring tables decide who can mark or act. Declaring the
-app as a bundle resource is not covered yet.
+workspace client from it, so Unity Catalog grants on the monitoring tables decide who can read, mark or act: a
+statement the warehouse refuses for missing privileges is answered `403`. A write without `x-forwarded-email` is
+refused `401`.
+
+App roles sit on top of the grants. `--role-group <role>=<group>[,<group>]` (repeatable) maps workspace groups to
+`viewer` (reads), `operator` (every write: actions, marks, reprocess) and `approver` (reserved for approvals); a
+caller earns the highest role of their groups, read with their own token, and a caller below the needed role, or in no
+mapped group, gets `403` naming the role. Without `--role-group` the role gate is off and the grants are the only
+floor. Every write and every refusal logs one line on the `bricksmith.app.audit` logger (user, role, route, outcome).
+Declaring the app as a bundle resource is not covered yet.
 
 ## Backtest a change
 

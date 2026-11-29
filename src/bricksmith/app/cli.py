@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.app.access import Access, parse_role_groups
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, UsageError
 
@@ -55,6 +56,31 @@ def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str
     return lambda _token: monitors
 
 
+def groups_for(host: str) -> Callable[[str | None], list[str]]:
+    """Return the reader of a caller's workspace groups, through the caller's own token."""
+    from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+
+    def read(token: str | None) -> list[str]:
+        sdk = import_extra("databricks.sdk", "app")
+        me = sdk.WorkspaceClient(host=host, token=token, auth_type="pat").current_user.me()
+        return [g.display for g in (me.groups or []) if g.display]
+
+    return read
+
+
+def access_for(args: argparse.Namespace) -> Access:
+    """Return the access rules from the options: the role map, the group reader and the local author."""
+    roles = parse_role_groups(args.role_group or [])
+    if roles and not args.on_behalf_of:
+        msg = "--role-group needs --on-behalf-of: groups are read from the caller's token"
+        raise UsageError(msg)
+    if args.author and args.on_behalf_of:
+        msg = "--author is for a local run; on behalf of the user the forwarded email signs every write"
+        raise UsageError(msg)
+    host = os.environ.get("DATABRICKS_HOST", "")
+    return Access(roles, groups_for=groups_for(host) if roles else None, local_author=args.author)
+
+
 def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
     """Return the app and the address it listens on, from the parsed options."""
     if not args.warehouse or not args.scope:
@@ -71,7 +97,10 @@ def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
     if args.on_behalf_of and not allowed:
         msg = "--on-behalf-of needs --allow-host: the host name the platform proxy forwards"
         raise UsageError(msg)
-    app = create_app(monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of)
+    access = access_for(args)
+    app = create_app(
+        monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access
+    )
     return app, host, port
 
 
@@ -109,5 +138,13 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     parser.add_argument(
         "--allow-host", action="append", default=[], help="with --on-behalf-of: a Host the proxy sends (repeatable)"
+    )
+    parser.add_argument("--author", help="local run: the author every write is signed with (never read from a request)")
+    parser.add_argument(
+        "--role-group",
+        action="append",
+        default=[],
+        metavar="ROLE=GROUP[,GROUP]",
+        help="with --on-behalf-of: map a workspace group to viewer, operator or approver (repeatable)",
     )
     parser.set_defaults(handler=_serve)
