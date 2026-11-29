@@ -232,3 +232,12 @@ def test_a_monitor_mixin_keeps_the_kind_base_and_declares_the_same_options_at_im
     assert node.kind == "overwrite_table" and dict(node.metadata) == dict(sales.declaration.options)
     entry = build_plan(load_graph(tmp_path)).entry("main.sales.sales")
     assert "main.sales.stability_results" in {t.physical for t in entry.targets}
+
+
+def test_run_summary_names_the_error_of_a_failed_task() -> None:
+    from bricksmith.runner.report import FAILED, RunReport, TaskResult  # noqa: PLC0415
+
+    failed = TaskResult(
+        "main.sales.orders", FAILED, "task raised", 1, {"code": "x", "message": "boom", "type": "KeyError"}
+    )
+    assert "KeyError: boom" in run_summary(RunReport("fp", dry_run=False, concurrency=1, results=(failed,)))

@@ -94,3 +94,12 @@ def test_cluster_compute_clears_serverless_inherited_from_profile(monkeypatch: p
     ctx = resolve_context(environ={}, compute="cluster:0000-000000-synthetic")
     assert Clients(ctx).spark() == "session"
     assert (seen[0].cluster_id, seen[0].serverless_compute_id) == ("0000-000000-synthetic", None)
+
+
+def test_a_job_task_in_the_runtime_uses_the_ambient_session_and_authentication(monkeypatch: pytest.MonkeyPatch) -> None:
+    context = resolve_context(environ={})
+    assert not clients_module._in_runtime(context)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+    monkeypatch.setenv("DATABRICKS_RUNTIME_VERSION", "client.4.0")
+    assert clients_module._in_runtime(context)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+    selected = resolve_context(environ={"BRICKSMITH_FREE_PROFILE": "free"})
+    assert not clients_module._in_runtime(selected)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001

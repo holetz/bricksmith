@@ -153,6 +153,8 @@ def run_summary(report: RunReport) -> str:
     for r in report.results:
         period = f"  period {r.period}" if r.period else ""
         lines.append(f"{r.state:10} {r.task_id}  {r.reason}{period}".rstrip())
+        if r.error:  # a job log shows only this text, so the cause of a failure must be in it
+            lines.append(f"           {r.error.get('type', 'error')}: {r.error.get('message', '')}")
         if r.stability:
             from bricksmith.monitor.stability.hook import summary_line  # noqa: PLC0415 - only when checks ran
 

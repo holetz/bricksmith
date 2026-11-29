@@ -35,11 +35,18 @@ def _check_profile(context: ExecutionContext) -> None:
         require_profile_defined(context.profile, os.environ)
 
 
+def _in_runtime(context: ExecutionContext) -> bool:
+    """Tell whether this code runs inside a Databricks runtime with no profile or host selected (a job task)."""
+    return context.profile is None and context.host is None and bool(os.environ.get("DATABRICKS_RUNTIME_VERSION"))
+
+
 def _sdk_config(context: ExecutionContext) -> Client:
     _check_profile(context)
     core = import_extra("databricks.sdk.core", "sdk")
     if context.profile is not None:
         return core.Config(profile=context.profile)
+    if _in_runtime(context):
+        return core.Config()  # the runtime's own authentication
     if context.host is None:
         msg = "no profile or workspace host is configured for this context"
         raise ConfigError(msg)
@@ -47,6 +54,9 @@ def _sdk_config(context: ExecutionContext) -> Client:
 
 
 def _spark(context: ExecutionContext) -> Client:
+    if _in_runtime(context):  # inside the workspace the session already exists; Connect is for a remote caller
+        sql = import_extra("pyspark.sql", "spark")
+        return sql.SparkSession.builder.getOrCreate()
     config = _sdk_config(context)
     connect = import_extra("databricks.connect", "spark")
     # Connect rejects an SDK config combined with builder compute parameters, so compute rides on the config.
