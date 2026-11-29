@@ -78,8 +78,8 @@ class Access:
         """Return the caller. The email is the forwarded one (the local author only without on-behalf-of)."""
         who = email or (None if on_behalf_of else self.local_author)
         if not who:
-            msg = "no forwarded identity (x-forwarded-email): open the app through the workspace"
-            raise Refused(401, msg)
+            msg = "missing: author (no forwarded identity in x-forwarded-email; a local run sets --author)"
+            raise Refused(401 if on_behalf_of else 400, msg)
         if not self.roles_on:
             return Identity(who)
         if self.groups_for is None:

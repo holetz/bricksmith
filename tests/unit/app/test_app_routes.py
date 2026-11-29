@@ -3,17 +3,22 @@
 
 from __future__ import annotations
 
+import logging
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 from starlette.testclient import TestClient
 
+from bricksmith.app.access import Access
 from bricksmith.app.server import create_app
+from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.stability.ops import Operations
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    import pytest
 
 HOST = "localhost:8765"
 JSON = {"content-type": "application/json"}
@@ -95,7 +100,7 @@ def test_unknown_routes_monitors_and_reads_are_404_and_bad_queries_400() -> None
 
 
 def test_writes_append_the_verbs_rows_for_both_monitors() -> None:
-    client, sql, jobs, _ = _client(job_id="42")
+    client, sql, jobs, _ = _client(job_id="42", access=Access(local_author="ana"))
     mark = {"name": "orders", "period": "2025-04", "mark": "excluded", "reason": "migration", "author": "ana"}
     reply = client.post("/api/stability/mark", json=mark).json()
     assert reply["mark"]["mark"] == "excluded" and reply["mark"]["created_at"] == NOW
@@ -124,10 +129,15 @@ def test_the_author_defaults_to_the_forwarded_user_and_refusals_are_400() -> Non
     assert refused.status_code == 400 and "author" in refused.json()["error"]
     assert client.post("/api/stability/reprocess", json={"periods": "2026-01"}).status_code == 400  # no job
     assert "missing: period" in client.post("/api/stability/mark", json={"name": "o", "mark": "x"}).json()["error"]
-    model = {"name": "churn", "alert_id": "m1", "action": "closed", "reason": "r", "author": "a", "resolution": "x"}
-    assert client.post("/api/model/action", json=model).json() == {"error": "model: resolution not accepted"}
-    bad_action = {"name": "churn", "alert_id": "m1", "action": "deleted", "reason": "r", "author": "a"}
-    assert client.post("/api/model/action", json=bad_action).status_code == 400  # the verb's own validation
+    who = {"x-forwarded-email": "a@example.com"}
+    model = {"name": "churn", "alert_id": "m1", "action": "closed", "reason": "r", "resolution": "x"}
+    assert client.post("/api/model/action", json=model, headers=who).json() == {
+        "error": "model: resolution not accepted"
+    }
+    bad_action = {"name": "churn", "alert_id": "m1", "action": "deleted", "reason": "r"}
+    assert (
+        client.post("/api/model/action", json=bad_action, headers=who).status_code == 400
+    )  # the verb's own validation
     assert client.post("/api/stability/mark", content=b"[1]", headers=JSON).status_code == 400
     assert client.post("/api/stability/mark", content=b"{", headers=JSON).status_code == 400
     assert len(sql.calls) == writes
@@ -158,3 +168,66 @@ def test_the_guards_wrap_every_route() -> None:
     assert sql.calls == []
     assert client.get("/api/overview").headers["cache-control"] == "no-store"
     assert len(sql.calls) == 2  # one status read per monitor
+
+
+WHO = {"x-forwarded-email": "bo@example.com"}
+TOKEN = {"x-forwarded-access-token": "tok"}
+
+
+def test_a_form_that_names_another_author_never_signs_the_row() -> None:
+    client, sql, _, _ = _client(access=Access(local_author="local"))
+    mark = {"name": "orders", "period": "2025-04", "mark": "accepted", "reason": "ok", "author": "boss@example.com"}
+    assert client.post("/api/stability/mark", json=mark, headers=WHO).is_success
+    assert sql.calls[-1][1]["author"] == "bo@example.com"
+    assert client.post("/api/stability/mark", json=mark).is_success  # no proxy: the fixed local author
+    assert sql.calls[-1][1]["author"] == "local"
+    act = {"name": "churn", "alert_id": "m1", "action": "analysis", "reason": "r", "author": "boss@example.com"}
+    assert client.post("/api/model/action", json=act, headers=WHO).is_success
+    assert sql.calls[-1][1]["author"] == "bo@example.com"
+
+
+def test_on_behalf_of_a_write_needs_the_forwarded_identity() -> None:
+    client, sql, _, _ = _client(on_behalf_of=True)
+    mark = {"name": "orders", "period": "2025-04", "mark": "accepted", "reason": "ok", "author": "boss@example.com"}
+    assert client.post("/api/stability/mark", json=mark, headers=TOKEN).status_code == 401
+    assert sql.calls == []
+    assert client.post("/api/stability/mark", json=mark, headers={**TOKEN, **WHO}).is_success
+    assert sql.calls[-1][1]["author"] == "bo@example.com"
+
+
+def _roles_client(groups: list[str]) -> tuple[TestClient, _Sql]:
+    access = Access({"viewer": ("v",), "operator": ("o",)}, groups_for=lambda _t: groups)
+    client, sql, _, _ = _client(on_behalf_of=True, access=access)
+    return client, sql
+
+
+def test_roles_map_groups_to_reads_and_writes_with_a_clear_403(caplog: pytest.LogCaptureFixture) -> None:
+    mark = {"name": "orders", "period": "2025-04", "mark": "accepted", "reason": "ok"}
+    headers = {**TOKEN, **WHO}
+    viewer, sql = _roles_client(["v"])
+    assert viewer.get("/api/overview", headers=headers).status_code == 200
+    with caplog.at_level(logging.INFO, logger="bricksmith.app.audit"):
+        denied = viewer.post("/api/stability/mark", json=mark, headers=headers)
+    assert denied.status_code == 403 and "needs operator" in denied.json()["error"]
+    assert "user=bo@example.com role=viewer route=POST /api/stability/mark outcome=403" in caplog.text
+    assert [c for c in sql.calls if c[0].startswith("INSERT")] == []
+    operator, sql = _roles_client(["o"])
+    assert operator.post("/api/stability/mark", json=mark, headers=headers).is_success
+    assert "author" in sql.calls[-1][1]
+    stranger, _ = _roles_client(["other"])
+    refused = stranger.get("/api/overview", headers=headers)
+    assert refused.status_code == 403 and "no group" in refused.json()["error"]
+    assert stranger.get("/api/overview", headers=TOKEN).status_code in (400, 401)  # no identity at all
+
+
+def test_a_statement_refused_for_missing_privileges_is_403_and_other_failures_stay_400() -> None:
+    class Denied:
+        def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401, ARG002
+            msg = "stability sql: statement failed: [INSUFFICIENT_PERMISSIONS] User does not have SELECT"
+            raise MonitorError(msg)
+
+    app = create_app(
+        lambda _t: {"stability": Operations(Denied(), "main.mon")}, allowed_hosts=(HOST,), on_behalf_of=False
+    )
+    reply = TestClient(app, base_url=f"http://{HOST}").get("/api/stability/status")
+    assert reply.status_code == 403 and "grants" in reply.json()["error"]

@@ -29,8 +29,9 @@ def test_the_identity_is_the_forwarded_email_and_a_local_author_only_off_behalf(
     with pytest.raises(Refused) as refused:
         access.identity(None, "tok", on_behalf_of=True)
     assert refused.value.status == 401
-    with pytest.raises(Refused):
+    with pytest.raises(Refused) as local:
         Access().identity(None, None, on_behalf_of=False)
+    assert local.value.status == 400 and "author" in local.value.message
 
 
 def _roles(groups: list[str]) -> Access:

@@ -14,6 +14,7 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.app.access import Access, Identity, audit, permission_denied, require
 from bricksmith.app.guards import Guards, Refused
 from bricksmith.errors import BricksmithError
 from bricksmith.monitor.errors import MonitorError
@@ -45,16 +46,22 @@ def _json(payload: object, status: int = 200) -> "Response":
     return Response(json.dumps(payload, default=str), status_code=status, media_type="application/json")
 
 
-def _answer(work: "Callable[[], object]") -> "Response":
-    """Run ``work`` and turn its result or its failure into the JSON reply."""
+def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
+    """Run ``work`` and turn its result or its failure into the JSON reply; audit writes and every refusal."""
     try:
-        return _json(work())
+        reply = _json(work())
     except Refused as refused:
-        return _json({"error": refused.message}, refused.status)
+        reply = _json({"error": refused.message}, refused.status)
     except (MonitorError, BricksmithError) as error:
-        return _json({"error": error.message}, 400)
+        if permission_denied(error.message):
+            reply = _json({"error": f"access denied by the workspace grants: {error.message}"}, 403)
+        else:
+            reply = _json({"error": error.message}, 400)
     except Exception:  # noqa: BLE001 - nothing of an unexpected failure is shown to the browser
-        return _json({"error": "internal error"}, 500)
+        reply = _json({"error": "internal error"}, 500)
+    if request.method == "POST" or reply.status_code >= 400:  # noqa: PLR2004 - the first error status
+        audit(getattr(request.state, "identity", None), f"{request.method} {request.url.path}", str(reply.status_code))
+    return reply
 
 
 def _fields(body: bytes) -> dict[str, str]:
@@ -76,33 +83,59 @@ def _require(data: "Mapping[str, str]", *names: str) -> None:
 class Workspace:
     """Resolve the monitors of a request and run the reads and writes of the routes."""
 
-    def __init__(self, ops_for: "OpsFor", *, job_id: str | None = None, on_behalf_of: bool = False) -> None:
-        """Bind the operations factory, the reprocess job and whether the caller's token is required."""
+    def __init__(
+        self,
+        ops_for: "OpsFor",
+        *,
+        job_id: str | None = None,
+        on_behalf_of: bool = False,
+        access: Access | None = None,
+    ) -> None:
+        """Bind the operations factory, the reprocess job, the on-behalf-of mode and the access rules."""
         self.ops_for, self.job_id, self.on_behalf_of = ops_for, job_id, on_behalf_of
+        self.access = access or Access()
 
-    def monitors(self, request: "Request") -> "Mapping[str, Operations]":
-        """Return the monitors for the caller (built from their token under on-behalf-of)."""
+    def caller(self, request: "Request", role: str) -> tuple[Identity, str | None]:
+        """Authorize the request for ``role``; return the identity (the forwarded email only) and the caller's token.
+
+        Reads need no identity while roles are off (the grants decide); a write names its author, and on behalf of the
+        user a write without the forwarded identity is refused ``401``.
+        """
         token = request.headers.get(TOKEN_HEADER) if self.on_behalf_of else None
         if self.on_behalf_of and not token:
             raise Refused(401, f"missing {TOKEN_HEADER}: open the app through the workspace")
-        return self.ops_for(token)
+        email = request.headers.get(EMAIL_HEADER)
+        if not email and not self.access.roles_on and (role == "viewer" or not self.on_behalf_of):
+            who = Identity(self.access.local_author or "")  # a local write with no author is refused by its own fields
+        else:
+            who = self.access.identity(email, token, on_behalf_of=self.on_behalf_of)
+        request.state.identity = who
+        require(who, role)
+        return who, token
 
-    def monitor(self, request: "Request", kind: str) -> Any:  # noqa: ANN401 - the concrete operations of ``kind``
-        """Return the operations of one monitor, or refuse an unknown or unconfigured one with ``404``."""
-        found = self.monitors(request).get(kind) if kind in MONITORS else None
+    def monitors(self, request: "Request", role: str = "viewer") -> "tuple[Mapping[str, Operations], Identity]":
+        """Return the monitors for the caller (built from their token under on-behalf-of) and the caller."""
+        who, token = self.caller(request, role)
+        return self.ops_for(token), who
+
+    def monitor(self, request: "Request", kind: str, role: str = "viewer") -> "tuple[Any, Identity]":
+        """Return the operations of one monitor and the caller, or refuse an unknown monitor with ``404``."""
+        monitors, who = self.monitors(request, role)
+        found = monitors.get(kind) if kind in MONITORS else None
         if found is None:
             raise Refused(404, f"monitor not configured: {kind}")
-        return found
+        return found, who
 
     def overview(self, request: "Request") -> dict[str, Any]:
         """Return the status rows of every configured monitor."""
-        return {"monitors": {kind: ops.status() for kind, ops in self.monitors(request).items()}}
+        monitors, _who = self.monitors(request)
+        return {"monitors": {kind: ops.status() for kind, ops in monitors.items()}}
 
     def read(self, request: "Request", kind: str, name: str) -> dict[str, Any]:
         """Serve one read of one monitor, filtered by the query string."""
         if name not in _READS:
             raise Refused(404, "not found")
-        ops, query = self.monitor(request, kind), request.query_params
+        (ops, _who), query = self.monitor(request, kind), request.query_params
         entity = query.get("name") or None
         if name == "status":
             return {name: ops.status()}
@@ -121,8 +154,8 @@ class Workspace:
 
     def decide(self, request: "Request", kind: str, data: dict[str, str]) -> dict[str, Any]:
         """Append a decision on an alert through the monitor's ``decide``."""
-        ops = self.monitor(request, kind)
-        data.setdefault("author", request.headers.get(EMAIL_HEADER, ""))
+        ops, who = self.monitor(request, kind, "operator")
+        data["author"] = who.email  # never the form's: the forwarded identity signs every row
         _require(data, "name", "alert_id", "action", "reason", "author")
         accepted = _DECISION_EXTRAS[kind]
         refused = [k for k in ("resolution", "valid_until") if data.get(k) and k not in accepted]
@@ -137,8 +170,8 @@ class Workspace:
 
     def mark(self, request: "Request", data: dict[str, str], *, unmark: bool) -> dict[str, Any]:
         """Append a stability mark, or the row that cancels it."""
-        ops = self.monitor(request, "stability")
-        data.setdefault("author", request.headers.get(EMAIL_HEADER, ""))
+        ops, who = self.monitor(request, "stability", "operator")
+        data["author"] = who.email  # never the form's: the forwarded identity signs every row
         _require(data, "name", "period", "reason", "author", *(() if unmark else ("mark",)))
         keys = (*_MARK_FIELDS, *(() if unmark else ("mark", "valid_until")))
         fields = {k: data[k] for k in keys if data.get(k)}
@@ -150,7 +183,7 @@ class Workspace:
 
     def reprocess(self, request: "Request", data: dict[str, str]) -> dict[str, Any]:
         """Start the reprocess job with the periods to profile again."""
-        ops = self.monitor(request, "stability")
+        ops, _who = self.monitor(request, "stability", "operator")
         _require(data, "periods")
         job = data.get("job_id") or self.job_id
         if not job:
@@ -164,6 +197,7 @@ def create_app(
     allowed_hosts: tuple[str, ...],
     job_id: str | None = None,
     on_behalf_of: bool = False,
+    access: Access | None = None,
 ) -> "FastAPI":
     """Return the app: the page, the JSON API over ``ops_for(token)`` and the guards around both."""
     from fastapi import FastAPI, Request  # noqa: PLC0415 - the app extra, loaded where used
@@ -171,7 +205,7 @@ def create_app(
     from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
     from starlette.exceptions import HTTPException  # noqa: PLC0415
 
-    work = Workspace(ops_for, job_id=job_id, on_behalf_of=on_behalf_of)
+    work = Workspace(ops_for, job_id=job_id, on_behalf_of=on_behalf_of, access=access)
     app = FastAPI(title="Monitoring workspace", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.workspace = work
     app.add_middleware(Guards, allowed_hosts=allowed_hosts)
@@ -186,11 +220,11 @@ def create_app(
 
     @app.get("/api/overview")
     def overview(request: Request) -> Response:
-        return _answer(lambda: work.overview(request))
+        return _answer(request, lambda: work.overview(request))
 
     @app.get("/api/{kind}/{name}")
     def read(request: Request, kind: str, name: str) -> Response:
-        return _answer(lambda: work.read(request, kind, name))
+        return _answer(request, lambda: work.read(request, kind, name))
 
     _writes(app, work)
     app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
@@ -205,7 +239,7 @@ async def _change(request: "Request", act: "Callable[[dict[str, str]], object]")
         data = _fields(await request.body())
     except Refused as refused:
         return _json({"error": refused.message}, refused.status)
-    return await run_in_threadpool(_answer, lambda: act(data))
+    return await run_in_threadpool(_answer, request, lambda: act(data))
 
 
 def _writes(app: "FastAPI", work: Workspace) -> None:

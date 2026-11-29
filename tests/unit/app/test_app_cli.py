@@ -30,7 +30,8 @@ def _args(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
     values = {
         "warehouse": "wh", "scope": "main.mon", "monitor": None, "stability_prefix": "stability_",
         "model_prefix": "model_monitoring_", "job": "7", "host": "127.0.0.1", "port": 0, "on_behalf_of": False,
-        "allow_host": [], "env_file": None, "env": None, "profile": None, "target": None, "json": False,
+        "allow_host": [], "author": None, "role_group": [],
+        "env_file": None, "env": None, "profile": None, "target": None, "json": False,
     }  # fmt: skip
     return argparse.Namespace(**{**values, **overrides})
 
@@ -113,3 +114,32 @@ def test_a_real_request_round_trip(served: str) -> None:
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(request, timeout=5)  # noqa: S310
     assert refused.value.code == 415
+
+
+def test_roles_need_on_behalf_of_and_the_local_author_is_not_for_a_deployed_app(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(UsageError, match="--role-group needs --on-behalf-of"):
+        cli.access_for(_args(role_group=["viewer=g"]))
+    with pytest.raises(UsageError, match="--author is for a local run"):
+        cli.access_for(_args(author="me", on_behalf_of=True))
+    with pytest.raises(UsageError, match="--role-group must be"):
+        cli.access_for(_args(role_group=["boss=g"], on_behalf_of=True))
+    monkeypatch.setenv("DATABRICKS_HOST", "https://h")
+    access = cli.access_for(_args(role_group=["viewer=g,h", "operator=o"], on_behalf_of=True))
+    assert access.roles_on and access.groups_for is not None and access.local_author is None
+    assert cli.access_for(_args(author="me")).local_author == "me"
+
+
+def test_the_groups_of_a_caller_are_read_with_their_own_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    class _Workspace:
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
+            seen.update(kwargs)
+            groups = [SimpleNamespace(display="ops"), SimpleNamespace(display=None)]
+            self.current_user = SimpleNamespace(me=lambda: SimpleNamespace(groups=groups))
+
+    monkeypatch.setattr("bricksmith.clients.import_extra", lambda *_a: SimpleNamespace(WorkspaceClient=_Workspace))
+    assert cli.groups_for("https://h")("tok") == ["ops"]
+    assert seen == {"host": "https://h", "token": "tok", "auth_type": "pat"}
