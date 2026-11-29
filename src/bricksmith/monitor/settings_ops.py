@@ -1,0 +1,80 @@
+"""The settings table over a warehouse: create it when missing, read its rows, append one change.
+
+:class:`SettingsOperations` holds an injected SQL runner (``run(statement, params) -> rows``, see
+:mod:`bricksmith.monitor.stability.sql`) and the table's three-part name. The rules of a change — validation, the
+relax-or-tighten classification, approvals — live in :mod:`bricksmith.monitor.settings`; this layer only moves rows.
+Every value travels as a named parameter and only the validated table name is part of a statement.
+"""
+
+from __future__ import annotations
+
+import re
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.settings import SETTINGS_COLUMNS, SETTINGS_SCHEMA
+from bricksmith.monitor.stability.sql import write_row
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.monitor.operations import Sql
+
+_TABLE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*){2}$")
+_LIMIT = 10000
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def settings_table(name: str) -> str:
+    """Return ``name`` when it is a plain ``catalog.schema.table``; refuse anything else."""
+    if not isinstance(name, str) or not _TABLE.match(name):
+        msg = f"monitoring settings: the table must be catalog.schema.table_name, got {name!r}"
+        raise MonitorError(msg)
+    return name
+
+
+def create_statement(table: str) -> str:
+    """Return the ``CREATE TABLE IF NOT EXISTS`` statement of the settings table."""
+    columns = ", ".join(f"`{c}` {SETTINGS_SCHEMA[c]}" for c in SETTINGS_COLUMNS)
+    return f"CREATE TABLE IF NOT EXISTS {settings_table(table)} ({columns})"
+
+
+class SettingsOperations:
+    """Read and append the rows of one settings table through a warehouse; the table is created on first use."""
+
+    def __init__(self, sql: Sql, table: str, *, now: Callable[[], str] = _now) -> None:
+        """Bind the SQL runner, the validated table name and a clock."""
+        self.sql, self.table, self.now = sql, settings_table(table), now
+        self._ready = False
+
+    def create(self) -> None:
+        """Create the table when it does not exist (once per instance)."""
+        if not self._ready:
+            self.sql.run(create_statement(self.table), {})
+            self._ready = True
+
+    def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
+        """Return the rows of one monitor and entity (or all), oldest first."""
+        self.create()
+        where = {k: v for k, v in (("monitor", monitor), ("entity", entity)) if v}
+        clauses = " AND ".join(f"`{c}` = :{c}" for c in where)
+        text = (
+            f"SELECT {', '.join(f'`{c}`' for c in SETTINGS_COLUMNS)} FROM {self.table}"  # noqa: S608 - validated name
+            + (f" WHERE {clauses}" if clauses else "")
+            + f" ORDER BY `created_at`, `change_id` LIMIT {_LIMIT}"
+        )
+        return self.sql.run(text, where)
+
+    def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        """Append one settings row (built by :mod:`bricksmith.monitor.settings`) and return it."""
+        self.create()
+        statement, params = write_row(self.table, row, SETTINGS_COLUMNS)
+        self.sql.run(statement.replace(":effective_from", "CAST(:effective_from AS DATE)"), params)
+        return dict(row)
+
+
+__all__ = ["SettingsOperations", "create_statement", "settings_table"]
