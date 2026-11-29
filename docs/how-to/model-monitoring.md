@@ -432,6 +432,25 @@ bricksmith model-monitoring views --scope main.monitoring --declared churn,fraud
 
 Time to resolve is in `alert_response` and `response_summary`.
 
+## The serving tables
+
+`serving: true` in the declaration makes the run end, after the run record is written, by replacing four small tables
+in the scope, selected from the views that trust finished runs (which the same step creates), so their counts match
+those views:
+
+- `<prefix>serving_status`: each model's latest monitoring period with its worst light, red, yellow and error counts
+  and `open_alerts`;
+- `<prefix>serving_alerts`: the open alerts with their latest action, the columns of the alerts table;
+- `<prefix>serving_series_index`: one row per series (model, segment, column, metric) with its point count, first and
+  latest period and latest light;
+- `<prefix>serving_incidents`: the alerts grouped per model and opening period with open and critical counts.
+
+Every row also carries `serving_version`, `run_id` and `served_at`; the column sets are
+`bricksmith.monitor.model.serving.SERVING_COLUMNS`. The key is off by default and does not change the binning
+fingerprint; a failed statement is reported in the run message and never fails the check.
+`ModelOperations(..., serving=True)` reads `status` and `alerts` from these tables and adds `incidents` and
+`series_index`.
+
 ## Workspace operations
 
 `bricksmith.monitor.model.ops.ModelOperations` reads and decides on the model monitoring tables through a SQL
