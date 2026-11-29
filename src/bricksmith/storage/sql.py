@@ -2,10 +2,15 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+    from bricksmith.storage.spec import Column, MetricViewSpec, TableDefinition, WriteSpec
+
+METRIC_VIEW_VERSION = "1.1"
 
 INPUT = "{input}"
 
@@ -47,3 +52,78 @@ def column_list(columns: Sequence[str], prefix: str = "") -> str:
 def key_match(keys: Sequence[str], left: str, right: str) -> str:
     """Return the equality of every key between two aliases."""
     return " AND ".join(f"{left}.{quote(k)} = {right}.{quote(k)}" for k in keys)
+
+
+def _scalar(value: str) -> str:
+    """Render text as a double-quoted YAML scalar (JSON strings are valid YAML)."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def metric_view_body(spec: MetricViewSpec) -> str:
+    """Render the YAML body of a metric view from its typed fields, in declaration order."""
+    lines = [f"version: {METRIC_VIEW_VERSION}", f"source: {_scalar(spec.source)}"]
+    if spec.filter:
+        lines.append(f"filter: {_scalar(spec.filter)}")
+    if spec.joins:
+        lines.append("joins:")
+        for join in spec.joins:
+            lines += [
+                f"  - name: {_scalar(join.name)}",
+                f"    source: {_scalar(join.source)}",
+                f"    on: {_scalar(join.on)}",
+            ]
+    for section, fields in (("dimensions", spec.dimensions), ("measures", spec.measures)):
+        if fields:
+            lines.append(f"{section}:")
+            for item in fields:
+                lines += [f"  - name: {_scalar(item.name)}", f"    expr: {_scalar(item.expr)}"]
+                if item.comment:
+                    lines.append(f"    comment: {_scalar(item.comment)}")
+    return "\n".join(lines) + "\n"
+
+
+def cluster_clause(columns: Sequence[str], *, auto: bool = False) -> str:
+    """Return ``CLUSTER BY AUTO``, ``CLUSTER BY (...)`` or ``CLUSTER BY NONE`` for no columns."""
+    if auto:
+        return "CLUSTER BY AUTO"
+    return f"CLUSTER BY ({column_list(columns)})" if columns else "CLUSTER BY NONE"
+
+
+def layout_clause(spec: WriteSpec) -> str:
+    """Return the physical layout of a new table: `` PARTITIONED BY (...)``, a cluster clause or nothing."""
+    if spec.partition_by:
+        return f" PARTITIONED BY ({column_list(spec.partition_by)})"
+    if spec.cluster_by or spec.cluster_auto:
+        return " " + cluster_clause(spec.cluster_by, auto=spec.cluster_auto)
+    return ""
+
+
+def _column_ddl(column: Column, *, key: bool = False) -> str:
+    required = key or not column.nullable
+    ddl = f"{quote(column.name)} {column.type}{' NOT NULL' if required else ''}"
+    return ddl + (f" COMMENT {literal(column.comment)}" if column.comment else "")
+
+
+def create_table_sql(target: str, definition: TableDefinition, spec: WriteSpec) -> tuple[str, ...]:
+    """Return the statements that make ``target`` from its full declaration, in order.
+
+    One ``CREATE TABLE`` with the columns and their comments (primary key columns ``NOT NULL``, as
+    Unity Catalog requires), the primary key constraint, the layout, the table comment and the
+    properties; then one ``ALTER TABLE ... ADD CONSTRAINT ... CHECK`` per check, the way Delta adds them.
+    """
+    key = set(definition.primary_key)
+    parts = [_column_ddl(column, key=column.name in key) for column in definition.columns]
+    if definition.primary_key:
+        name = f"pk_{target.rpartition('.')[2]}"
+        parts.append(f"CONSTRAINT {quote(name)} PRIMARY KEY ({column_list(definition.primary_key)})")
+    sql = f"CREATE TABLE {quote(target)} ({', '.join(parts)}){layout_clause(spec)}"
+    if definition.comment:
+        sql += f" COMMENT {literal(definition.comment)}"
+    if definition.properties:
+        pairs = ", ".join(f"{literal(key)} = {literal(value)}" for key, value in definition.properties)
+        sql += f" TBLPROPERTIES ({pairs})"
+    checks = (
+        f"ALTER TABLE {quote(target)} ADD CONSTRAINT {quote(name)} CHECK ({expression})"
+        for name, expression in definition.checks
+    )
+    return (sql, *checks)

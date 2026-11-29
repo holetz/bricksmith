@@ -9,12 +9,14 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
+from bricksmith.params import expand_periods, parse_date, parse_period_argument
 from bricksmith.plan import Authorization, Plan, build_plan
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
 
 if TYPE_CHECKING:
     import argparse
+    from datetime import date
 
     from bricksmith.graph import TaskGraph
     from bricksmith.runner.io import ExternalProvider, TableIO
@@ -31,6 +33,20 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--downstream", action="store_true", help="add the downstream closure")
     parser.add_argument("--include-static", action="store_true", help="recompute static tasks in the closure")
     parser.add_argument("--partial", action="store_true", help="accept an incomplete closure (warnings, not errors)")
+    parser.add_argument(
+        "--period",
+        default="",
+        metavar="DATE|FIRST..LAST",
+        help="reference date for period tasks (YYYY-MM-DD, normalised per task, lag not applied) or a range run "
+        "once per period end, oldest first; default or empty: today, each task shifted back its lag",
+    )
+    parser.add_argument(
+        "--today",
+        default="",
+        metavar="DATE",
+        help="the date a plan without --period resolves periods from (YYYY-MM-DD, each task shifted back its lag); "
+        "default or empty: the current date. A deployed job passes its start date so every task agrees",
+    )
 
 
 def add_run_options(parser: argparse.ArgumentParser) -> None:
@@ -42,24 +58,76 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--retry-delay", type=float, default=0.0, help="seconds before the first retry")
     parser.add_argument("--fail-fast", action="store_true", help="start no new task after a failure")
     parser.add_argument("--report", help="write the run report JSON to this file")
+    parser.add_argument(
+        "--reprocess", help="periods the run rewrote, for the stability check: a list (a,b) or ranges (first..last)"
+    )
 
 
-def plan_from_args(args: argparse.Namespace) -> tuple[Plan, TaskGraph]:
-    """Load the graph with the explicit context and build a plan from the selection options."""
+def period_steps(graph: TaskGraph, value: str) -> tuple[tuple[date | None, bool], ...]:
+    """Return one ``(reference, exact)`` pair per plan the ``--period`` value asks for.
+
+    Empty: one plan from today. A date: one plan with that reference. A ``first..last`` range: one
+    exact plan per period end of the project's period types in the range, oldest first.
+    """
+    if not value.strip():
+        return ((None, False),)
+    window = parse_period_argument(value)
+    if ".." not in value:
+        return ((window.start, False),)
+    declared = [node.metadata.get("period") for node in graph.tasks]
+    types = {str(item["type"]) for item in declared if isinstance(item, dict)}  # pyright: ignore[reportUnknownArgumentType]
+    ends = sorted({p.end for kind in types for p in expand_periods(window.start, window.end, kind)})
+    if not ends:
+        msg = f"--period {value}: no period of the project's period tasks ends in the range"
+        raise UsageError(msg)
+    return tuple((end, True) for end in ends)
+
+
+def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
+    """Load the graph with the explicit context and build the plans of the selection options, one per period."""
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
     graph = load_graph(args.project, context=context_from_args(args))
-    plan = build_plan(
-        graph,
-        roots=args.task,
-        include=args.include,
-        exclude=args.exclude,
-        upstream=not args.no_upstream,
-        downstream=args.downstream,
-        include_static=args.include_static,
-        partial=args.partial,
+    today_text = getattr(args, "today", "").strip()
+    today = parse_date(today_text, "--today") if today_text else None
+    plans: tuple[Plan, ...] = tuple(
+        build_plan(
+            graph,
+            roots=args.task,
+            include=args.include,
+            exclude=args.exclude,
+            upstream=not args.no_upstream,
+            downstream=args.downstream,
+            include_static=args.include_static,
+            partial=args.partial,
+            period=reference,
+            period_exact=exact,
+            today=today,
+        )
+        for reference, exact in period_steps(graph, getattr(args, "period", ""))
     )
-    return plan, graph
+    return plans, graph
+
+
+def plan_from_args(args: argparse.Namespace) -> tuple[Plan, TaskGraph]:
+    """Build the one plan of the selection options; a ``--period`` range is refused here."""
+    plans, graph = plans_from_args(args)
+    if len(plans) != 1:
+        msg = "--period takes one date here; a range runs one plan per period with run plan or run apply"
+        raise UsageError(msg)
+    return plans[0], graph
+
+
+def selected_plans(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
+    """Return the reviewed ``--plan`` file, or the plans of the selection options."""
+    if not args.plan:
+        return plans_from_args(args)
+    if args.period or args.today:
+        msg = "--period and --today select a new plan; a reviewed --plan already carries its period"
+        raise UsageError(msg)
+    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+
+    return (read_plan(args.plan),), load_graph(args.project, context=context_from_args(args))
 
 
 def read_plan(path: str) -> Plan:
@@ -81,11 +149,27 @@ def grants_from(values: list[str]) -> list[Authorization]:
 
 def run_summary(report: RunReport) -> str:
     """Return one line per task plus the counts."""
-    lines = [f"{r.state:10} {r.task_id}  {r.reason}".rstrip() for r in report.results]
+    lines: list[str] = []
+    for r in report.results:
+        period = f"  period {r.period}" if r.period else ""
+        lines.append(f"{r.state:10} {r.task_id}  {r.reason}{period}".rstrip())
+        if r.stability:
+            from bricksmith.monitor.stability.hook import summary_line  # noqa: PLC0415 - only when checks ran
+
+            lines += [summary_line(s) for s in r.stability]
+        if r.model_monitoring:
+            from bricksmith.monitor.model.hook import summary_line as model_line  # noqa: PLC0415 - only when checks ran
+
+            lines += [model_line(m) for m in r.model_monitoring]
     counts = report.to_dict()["counts"]
     assert isinstance(counts, dict)  # noqa: S101 - narrowing for the type checker
     lines.append(", ".join(f"{k}={v}" for k, v in counts.items() if v))
     return "\n".join(lines)
+
+
+def reprocess_periods(value: str | None) -> tuple[str, ...]:
+    """Return the periods (or ``first..last`` ranges) of the ``--reprocess`` option, in order."""
+    return tuple(p.strip() for p in (value or "").split(",") if p.strip())
 
 
 def apply_from_args(
@@ -110,6 +194,7 @@ def apply_from_args(
         dry_run=args.dry_run,
         fail_fast=args.fail_fast,
         externals=externals,
+        reprocess=reprocess_periods(getattr(args, "reprocess", None)),
     )
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
@@ -117,11 +202,48 @@ def apply_from_args(
     return EXIT_OK if report.ok else EXIT_RUN_FAILED
 
 
+def apply_plans(
+    args: argparse.Namespace,
+    plans: tuple[Plan, ...],
+    graph: TaskGraph,
+    table_io: TableIO | None = None,
+    externals: ExternalProvider | None = None,
+) -> int:
+    """Apply ``plans`` in order (a ``--period`` range, oldest first); stop at the first that does not succeed."""
+    if len(plans) > 1 and args.report:
+        msg = "--report keeps one run; give --period one date per run to keep each report"
+        raise UsageError(msg)
+    for plan in plans:
+        code = apply_from_args(args, plan, graph, table_io, externals)
+        if code != EXIT_OK:
+            return code
+    return EXIT_OK
+
+
+def write_or_emit_plans(args: argparse.Namespace, plans: tuple[Plan, ...], out: str | None) -> None:
+    """Save and print one plan, or print the plans of a ``--period`` range (a JSON list with ``--json``)."""
+    if len(plans) == 1:
+        write_or_emit_plan(args, plans[0], out)
+        return
+    if out:
+        msg = "--out keeps one plan; give --period one date to save a plan"
+        raise UsageError(msg)
+    if args.json:
+        sys.stdout.write(json.dumps([plan.to_dict() for plan in plans], indent=2, sort_keys=True) + "\n")
+        return
+    for plan in plans:
+        sys.stdout.write(f"period {plan.selection.period}\n")
+        write_or_emit_plan(args, plan, None)
+
+
 def write_or_emit_plan(args: argparse.Namespace, plan: Plan, out: str | None) -> None:
     """Save the plan to ``out`` when given, and print it (JSON with ``--json``)."""
     if out:
         Path(out).write_text(plan.to_json(), encoding="utf-8")
-    lines = [f"{e.action:5} {e.task_id}  [{e.selected_by}] {e.reason}" for e in plan.entries]
+    lines = [
+        f"{e.action:5} {e.task_id}  [{e.selected_by}] {e.reason}{f'  period {e.period.key}' if e.period else ''}"
+        for e in plan.entries
+    ]
     lines.extend(
         f"      -> {t.physical} ({', '.join(t.operations)}){' protected' if t.protected else ''}"
         for e in plan.to_run

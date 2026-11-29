@@ -4,7 +4,9 @@
 from __future__ import annotations
 
 import json
+import re
 import shutil
+import string
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -13,9 +15,9 @@ from typing import Any
 import pytest
 
 from bricksmith.cli.main import main
-from bricksmith.errors import EXIT_OK, StalePlanError
+from bricksmith.errors import EXIT_OK, StalePlanError, ValidationError
 from bricksmith.graph import load_graph
-from bricksmith.mlops import load_spec_file
+from bricksmith.mlops import dataset_spec, load_spec_file
 from bricksmith.mlops.adapter import Contract, _auc, contract_of, get_adapter
 from bricksmith.mlops.errors import (
     FeatureContractError,
@@ -36,8 +38,8 @@ from bricksmith.mlops.lifecycle import (
     plan_rollback,
 )
 from bricksmith.mlops.meta import FILE, ModelMetadata, check_runtime, render_card
-from bricksmith.mlops.store import ModelStore, check_selector, registered_name
-from bricksmith.mlops.tasks import parse_model_task
+from bricksmith.mlops.store import _ALIAS, TAG_HISTORY, ModelStore, check_selector, registered_name
+from bricksmith.mlops.tasks import model_task, parse_model_task
 from bricksmith.mlops.training import (
     evaluate_rows,
     predict_rows,
@@ -151,6 +153,9 @@ class FakeTracking:
 
     def set_registered_model_tag(self, name: str, key: str, value: str) -> None:
         self.models[name].tags[key] = value
+
+    def delete_model_version_tag(self, name: str, version: str, key: str) -> None:
+        del self.versions[name, int(version)].tags[key]
 
     def delete_model_version(self, name: str, version: str) -> None:
         del self.versions[name, int(version)]
@@ -360,6 +365,142 @@ def test_register_names_and_resolves_explicit_versions_and_aliases(tmp_path: Pat
     assert store.aliases(NAME) == {"champion": 2}
 
 
+UC_REFUSED_TAG_KEY_CHARS = frozenset(".=><%&?\\")  # spec 80 corporate run: Unity Catalog refuses these in tag keys
+
+
+class UnityCatalogTracking(FakeTracking):
+    """Unity Catalog behaviour: search results carry no tags (``tags`` is a raising method, as in the client),
+    tag values are at most 256 characters and an object holds at most 50 tags."""
+
+    @staticmethod
+    def _check(tags: dict[str, str], key: str, value: str) -> None:
+        if set(key) & UC_REFUSED_TAG_KEY_CHARS:
+            msg = f"INVALID_PARAMETER_VALUE: tag key {key!r} holds a character Unity Catalog refuses"
+            raise ValueError(msg)
+        if len(value) > 256:
+            msg = f"INVALID_PARAMETER_VALUE: tag value exceeds the maximum length of 256 characters ({len(value)})"
+            raise ValueError(msg)
+        if key not in tags and len(tags) >= 50:
+            msg = "INVALID_PARAMETER_VALUE: at most 50 tags per object"
+            raise ValueError(msg)
+
+    def set_model_version_tag(self, name: str, version: str, key: str, value: str) -> None:
+        self._check(self.versions[name, int(version)].tags, key, value)
+        super().set_model_version_tag(name, version, key, value)
+
+    def set_registered_model_tag(self, name: str, key: str, value: str) -> None:
+        self._check(self.models[name].tags, key, value)
+        super().set_registered_model_tag(name, key, value)
+
+    def search_model_versions(self, query: str) -> list[SimpleNamespace]:
+        def no_tags() -> dict[str, str]:
+            msg = "search results do not carry tags; use get_model_version"
+            raise RuntimeError(msg)
+
+        return [
+            SimpleNamespace(version=v.version, run_id=v.run_id, tags=no_tags)
+            for v in super().search_model_versions(query)
+        ]
+
+
+def make_uc_store(tmp_path: Path) -> tuple[ModelStore, UnityCatalogTracking]:
+    client = UnityCatalogTracking(tmp_path / "artifacts")
+    return ModelStore(client, sleep=lambda _: None), client
+
+
+def test_versions_read_tags_per_version_when_search_omits_them(tmp_path: Path) -> None:
+    store, _ = make_uc_store(tmp_path)
+    register_run(store, NAME, "churn_v1", train(store, ThresholdAdapter()))
+    store.set_alias(NAME, "champion", 1)
+    (resolved,) = store.versions(NAME)
+    assert (resolved.model, resolved.version, resolved.aliases, resolved.state) == (
+        "churn_v1", 1, ("champion",), "active"
+    )  # fmt: skip
+    assert store.resolve(NAME, "churn_v1", alias="champion").version == 1
+    store.delete_model(NAME)
+    assert store.registered(NAME) is None
+
+
+def test_alias_history_tag_keys_use_only_characters_unity_catalog_accepts(tmp_path: Path) -> None:
+    store, client = make_uc_store(tmp_path)
+    alphabet = string.ascii_letters + string.digits + "_-"
+    aliases = ["a" + char for char in alphabet] + ["a-b", "a_b-c-", "A" + "-" * 62]
+    keys: list[str] = []
+    for index, alias in enumerate(aliases):
+        model = f"main.sandbox.m{index}"  # one model per alias: Unity Catalog caps an object at 50 tags
+        client.create_registered_model(model)
+        assert _ALIAS.match(alias)
+        store.record_history(model, alias, {"from": None, "to": 1})  # the fake refuses a refused key
+        assert store.history(model, alias) == [{"from": None, "to": 1}]
+        keys += [k for k in client.models[model].tags if k.startswith(TAG_HISTORY)]
+    assert len(keys) == len(aliases)
+    assert all(re.fullmatch(r"[A-Za-z0-9_-]+", key) and not set(key) & UC_REFUSED_TAG_KEY_CHARS for key in keys)
+
+
+def test_lifecycle_events_and_alias_history_stay_within_unity_catalog_tag_limits(tmp_path: Path) -> None:
+    store, client = make_uc_store(tmp_path)
+    adapter = ThresholdAdapter()
+    for _ in range(2):
+        register_run(store, NAME, "churn_v1", train(store, adapter))
+    long_reason = "r\u00e9sum\u00e9 " + "x" * 400  # non-ASCII text is escaped, so characters equal bytes
+    apply_alias_plan(store, plan_promotion(store, NAME, "churn_v1", "champion", 1, reviewer="rev", reason=long_reason))
+    for cycle in range(6):  # 12 more changes: v1 receives 6 rollbacks, v2 6 promotions
+        apply_alias_plan(
+            store, plan_promotion(store, NAME, "churn_v1", "champion", 2, reviewer="rev", reason=f"p{cycle}")
+        )
+        apply_alias_plan(store, plan_rollback(store, NAME, "churn_v1", "champion", reviewer="rev", reason=f"b{cycle}"))
+    assert store.aliases(NAME) == {"champion": 1}
+    first, *rollbacks = store.events(NAME, 1)
+    assert [e["reason"] for e in rollbacks] == ["b0", "b1", "b2", "b3", "b4", "b5"]
+    assert first["action"] == "promote" and first["to"] == 1 and first["reviewer"] == "rev"
+    assert first["reason"].startswith("r\u00e9sum\u00e9 xxx") and first["reason"].endswith("...")
+    apply_alias_plan(store, plan_promotion(store, NAME, "churn_v1", "champion", 2, reviewer="rev", reason="p6"))
+    apply_alias_plan(store, plan_rollback(store, NAME, "churn_v1", "champion", reviewer="rev", reason="b6"))
+    events = store.events(NAME, 1)
+    assert [e["action"] for e in events] == ["promote"] + ["rollback"] * 7
+    tags = client.versions[NAME, 1].tags
+    assert sum(k.startswith("bricksmith_event_") for k in tags) == 8 and all(len(v) <= 256 for v in tags.values())
+    history = store.history(NAME, "champion")
+    assert len(history) == 8 and history[-1] == {"from": 2, "to": 1} and history[-2] == {"from": 1, "to": 2}
+    assert len(client.models[NAME].tags["bricksmith_history_champion"]) <= 256
+    back = plan_rollback(store, NAME, "churn_v1", "champion", reviewer="rev", reason="again")
+    assert (back.from_version, back.to_version) == (1, 2)
+    card = render_card(
+        ModelMetadata.from_json((client.root / store.resolve(NAME, "churn_v1", version=1).run_id / "model" / FILE).read_text()),
+        name=NAME, version=1, aliases=("champion",), state="active", history=tuple(events),
+    )  # fmt: skip
+    assert "- rollback `champion` v1 by rev: b6" in card
+    apply_alias_plan(store, plan_promotion(store, NAME, "churn_v1", "champion", 2, reviewer="rev", reason="move"))
+    apply_retirement(store, plan_retirement(store, NAME, "churn_v1", versions=[1]))
+    kept = store.events(NAME, 1)  # the ninth event drops the oldest tag
+    assert [e.get("reason") for e in kept] == ["b0", "b1", "b2", "b3", "b4", "b5", "b6", None]
+    assert kept[-1]["action"] == "retire" and sum(k.startswith("bricksmith_event_") for k in tags) == 8
+
+
+def test_an_event_whose_structure_alone_overflows_a_tag_is_refused(tmp_path: Path) -> None:
+    store, _ = make_uc_store(tmp_path)
+    register_run(store, NAME, "churn_v1", train(store, ThresholdAdapter()))
+    with pytest.raises(ModelError, match="does not fit"):
+        store.record_event(NAME, 1, {"action": "x" * 300, "reason": "short"})
+
+
+def test_legacy_event_and_history_values_are_still_read_and_extended(tmp_path: Path) -> None:
+    store, client = make_store(tmp_path)
+    register_run(store, NAME, "churn_v1", train(store, ThresholdAdapter()))
+    register_run(store, NAME, "churn_v1", train(store, ThresholdAdapter()))
+    legacy = [{"action": "promote", "alias": "champion", "from": None, "reason": "old", "reviewer": "rev", "to": 1}]
+    client.versions[NAME, 1].tags["bricksmith_events"] = json.dumps(legacy)
+    client.models[NAME].tags["bricksmith_history_champion"] = json.dumps(legacy)
+    store.set_alias(NAME, "champion", 1)
+    assert store.events(NAME, 1) == legacy and store.history(NAME, "champion") == [{"from": None, "to": 1}]
+    apply_alias_plan(store, plan_promotion(store, NAME, "churn_v1", "champion", 2, reviewer="rev", reason="new"))
+    back = plan_rollback(store, NAME, "churn_v1", "champion", reviewer="rev", reason="undo")
+    assert (back.from_version, back.to_version) == (2, 1)
+    apply_alias_plan(store, back)
+    assert [e["reason"] for e in store.events(NAME, 1)] == ["old", "undo"]
+    assert json.loads(client.models[NAME].tags["bricksmith_history_champion"]) == [[None, 1], [1, 2], [2, 1]]
+
+
 @pytest.mark.parametrize(
     ("alias", "version"), [(None, None), ("champion", 1), ("latest", None), ("v3", None), (None, 0), (None, "latest")]
 )
@@ -508,7 +649,7 @@ def test_pinned_version_consumers_block_retirement(tmp_path: Path) -> None:
     root = tmp_path / "project"
     shutil.copytree(SHARED, root, ignore=shutil.ignore_patterns("__pycache__"))
     path = root / "catalogs/demo/ml/churn_model.py"
-    path.write_text(path.read_text().replace('"alias": "champion"', '"version": 1'), encoding="utf-8")
+    path.write_text(path.read_text().replace('alias = "champion"', "version = 1"), encoding="utf-8")
     graph = load_graph(root)
     assert {(u.task_id.split(".")[-1], u.version) for u in model_uses(graph)} == {
         ("churn_evaluate", 1),
@@ -628,6 +769,45 @@ def test_model_task_declarations_require_an_explicit_selector() -> None:
     ):
         with pytest.raises(ModelError):
             parse_model_task({"model_task": bad})
+
+
+DATASET_TASK = """
+from bricksmith.tasks import ModelDataset
+
+
+class ChurnLabels(ModelDataset):
+    model = "churn_v1"
+    role = "labels"
+    spec = "models/churn_v1.toml"
+"""
+
+
+def test_the_running_task_instance_resolves_its_declaration_and_spec(tmp_path: Path) -> None:
+    from bricksmith.runner.loader import load_task_class  # noqa: PLC0415
+
+    root = tmp_path / "project"
+    shutil.copytree(SHARED, root, ignore=shutil.ignore_patterns("__pycache__"))
+    (root / "catalogs/demo/ml/labels.py").write_text(DATASET_TASK, encoding="utf-8")
+    evaluate = load_task_class(root, "catalogs/demo/ml/churn_model.py", "ChurnEvaluate")
+    assert evaluate.declaration.kind == "evaluate" and evaluate.declaration.operations == ("overwrite",)
+    declared, spec = model_task(evaluate())
+    assert (declared.role, declared.alias, declared.version, spec.model) == ("evaluate", "champion", None, "churn_v1")
+    labels = load_task_class(root, "catalogs/demo/ml/labels.py", "ChurnLabels")
+    assert dataset_spec(labels()) == spec
+    with pytest.raises(ModelError, match="is not a Train, Evaluate or Predict task"):
+        model_task(labels())
+
+
+def test_model_bases_refuse_invalid_declarations_when_the_class_is_created() -> None:
+    from bricksmith.tasks import ModelDataset, Predict, Train  # noqa: PLC0415
+
+    spec = "models/churn_v1.toml"
+    with pytest.raises(ValidationError, match="train task creates versions"):
+        type("Fit", (Train,), {"model": "churn_v1", "spec": spec, "alias": "champion"})
+    with pytest.raises(ValidationError, match="score: "):
+        type("Score", (Predict,), {"model": "churn_v1", "spec": spec})
+    with pytest.raises(ValidationError, match="role must be one of"):
+        type("Rows", (ModelDataset,), {"model": "churn_v1", "role": "serving", "spec": spec})
 
 
 def test_example_declares_train_evaluate_predict_tasks() -> None:

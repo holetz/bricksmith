@@ -6,12 +6,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 TAG = "tag"
+COLUMN_TAG = "column_tag"
 GRANT = "grant"
 COMMENT = "comment"
 PROPERTY = "property"
 MASK = "mask"
 ROW_FILTER = "row_filter"
-CONTROL_KINDS = (TAG, GRANT, COMMENT, PROPERTY, MASK, ROW_FILTER)
+CONTROL_KINDS = (TAG, COLUMN_TAG, GRANT, COMMENT, PROPERTY, MASK, ROW_FILTER)
 RESOURCE_KINDS = ("table", "view", "schema", "catalog")
 
 DESIRED = "desired"
@@ -25,7 +26,10 @@ NO_MUTATION_ADAPTER = "no mutation adapter for column masks and row filters in t
 
 @dataclass(frozen=True)
 class Control:
-    """One desired control on one resource. ``key`` is the tag/property name or ``principal:PRIVILEGE``."""
+    """One desired control on one resource.
+
+    ``key`` is the tag or property name, ``column:tag`` for a column tag, or ``principal:PRIVILEGE``.
+    """
 
     resource: str
     kind: str
@@ -70,12 +74,16 @@ class DesiredState:
 
 @dataclass(frozen=True)
 class LiveResource:
-    """What the platform reports for one resource; ``unreadable`` maps a section to a redacted reason."""
+    """What the platform reports for one resource; ``unreadable`` maps a section to a redacted reason.
+
+    ``column_tags`` maps ``column:tag`` to the tag value.
+    """
 
     exists: bool = True
     tags: dict[str, str] = field(default_factory=dict)
     grants: frozenset[tuple[str, str]] = frozenset()
     comment: str | None = None
+    column_tags: dict[str, str] = field(default_factory=dict)
     properties: dict[str, str] = field(default_factory=dict)
     masks: tuple[str, ...] = ()
     row_filters: tuple[str, ...] = ()
@@ -86,6 +94,7 @@ class LiveResource:
         return {
             "exists": self.exists,
             "tags": dict(sorted(self.tags.items())),
+            "column_tags": dict(sorted(self.column_tags.items())),
             "grants": sorted([p, a] for p, a in self.grants),
             "comment": self.comment,
             "properties": dict(sorted(self.properties.items())),
@@ -102,6 +111,7 @@ class LiveResource:
             tags=dict(data.get("tags", {})),
             grants=frozenset((str(p), str(a)) for p, a in data.get("grants", [])),
             comment=data.get("comment"),
+            column_tags=dict(data.get("column_tags", {})),
             properties=dict(data.get("properties", {})),
             masks=tuple(data.get("masks", ())),
             row_filters=tuple(data.get("row_filters", ())),

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -13,7 +13,7 @@ from bricksmith.evolution.errors import SchemaSpecError
 from bricksmith.evolution.model import TableSchema, normalize_expression, references, substitute
 from bricksmith.evolution.types import INCOMPATIBLE, NARROW, WIDEN
 from bricksmith.storage.plan import CHECK, MUTATE, Step
-from bricksmith.storage.sql import literal, quote
+from bricksmith.storage.sql import cluster_clause, literal, quote
 
 COMPATIBLE = "compatible"
 INCOMPATIBLE_CLASS = "incompatible"
@@ -25,6 +25,11 @@ COLUMN_MAPPING = {
     "delta.minWriterVersion": "5",
 }
 TYPE_WIDENING = {"delta.enableTypeWidening": "true"}
+AUTO = "auto"
+#: Live table properties that report liquid clustering.
+CLUSTERING_COLUMNS = "clusteringColumns"
+CLUSTER_BY_AUTO = "clusterByAuto"
+SET_CLUSTERING = "set_clustering"
 _POLICY_KEYS = frozenset({"renames", "narrowing", "incompatible", "destructive"})
 _HANDLING = ("refuse", "checked")
 
@@ -361,6 +366,30 @@ class _Builder:
         return out
 
 
+def live_clustering(live: TableSchema) -> tuple[str, ...] | str:
+    """Return the live clustering: ``"auto"``, the clustering columns, or ``()`` when not clustered."""
+    if live.properties.get(CLUSTER_BY_AUTO) == "true":
+        return AUTO
+    raw = live.properties.get(CLUSTERING_COLUMNS)
+    if not raw:
+        return ()
+    try:
+        parsed = json.loads(raw)
+    except ValueError as error:
+        msg = f"cannot read the live {CLUSTERING_COLUMNS} property {raw!r}"
+        raise SchemaSpecError(msg) from error
+    return tuple(".".join(map(str, part)) if isinstance(part, list) else str(part) for part in parsed)
+
+
+def _clustering(builder: _Builder, cluster_by: Sequence[str] | str) -> list[Operation]:
+    wanted = AUTO if cluster_by == AUTO else tuple(cluster_by)
+    if wanted == live_clustering(builder.live):
+        return []
+    shown = AUTO if wanted == AUTO else f"({', '.join(wanted) or 'none'})"
+    clause = cluster_clause(() if wanted == AUTO else wanted, auto=wanted == AUTO)
+    return [builder.op(SET_CLUSTERING, "", COMPATIBLE, f"set clustering to {shown}", builder.alter(clause))]
+
+
 def _dependents(live: TableSchema, paths: list[str], skip: set[str]) -> list[str]:
     return sorted(
         name for name, expr in live.checks.items() if name not in skip and any(references(expr, p) for p in paths)
@@ -368,12 +397,18 @@ def _dependents(live: TableSchema, paths: list[str], skip: set[str]) -> list[str
 
 
 def plan_migration(  # noqa: C901 - one block per ordered phase
-    target: str, declared: TableSchema, live: TableSchema, policy: EvolutionPolicy | None = None
+    target: str,
+    declared: TableSchema,
+    live: TableSchema,
+    policy: EvolutionPolicy | None = None,
+    *,
+    cluster_by: Sequence[str] | str | None = None,
 ) -> MigrationPlan:
     """Plan the migration of ``live`` to ``declared`` under ``policy``; reads and writes nothing.
 
     Order: required properties, checks that depend on changing columns are dropped, renames, adds, type
-    changes, nullability, comments, drops, checks (re)created, keys, other properties, table comment.
+    changes, nullability, comments, drops, checks (re)created, keys, other properties, table comment and
+    clustering. ``cluster_by`` (columns, ``[]`` for none, or ``"auto"``) is managed only when given.
     """
     policy = policy or EvolutionPolicy()
     changes = d.diff_schemas(declared, live, policy.renames)
@@ -450,6 +485,8 @@ def plan_migration(  # noqa: C901 - one block per ordered phase
         )
         for c in of(d.SET_TABLE_COMMENT)
     )
+    if cluster_by is not None:
+        ops.extend(_clustering(builder, cluster_by))
     names = _projected(live, changes, renamed, dropped, rewrites)
     return MigrationPlan(target, fingerprint(live), tuple(ops), policy.to_dict(), names)
 

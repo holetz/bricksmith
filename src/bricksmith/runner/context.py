@@ -8,9 +8,10 @@ from bricksmith.errors import AuthorizationError, ConfigError, ValidationError
 from bricksmith.tasks.declaration import DATA, EXTERNAL, TEMPORAL
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.params import Period
     from bricksmith.plan import PlanEntry, Target
     from bricksmith.runner.io import ExternalProvider, TableIO
 
@@ -22,26 +23,37 @@ class TaskContext:
     task's own targets, only declared operations, and protected targets only when granted.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the run's bindings, the last one keyword-only
         self,
         entry: PlanEntry,
         execution: ExecutionContext,
         table_io: TableIO,
         granted: frozenset[tuple[str, str]] = frozenset(),
         externals: ExternalProvider | None = None,
+        *,
+        reprocess: Sequence[str] = (),
     ) -> None:
-        """Bind the entry, the execution context, the I/O backend, the granted pairs and optional external I/O."""
+        """Bind the entry, the execution context, the I/O backend, the granted pairs and optional external I/O.
+
+        ``reprocess`` lists the periods (or ``first..last`` ranges) this run rewrote, for the stability check.
+        """
         self.entry = entry
         self.execution = execution
         self.io = table_io
         self.writes: list[tuple[str, str]] = []
         self._granted = granted
         self._externals = externals
+        self.reprocess = tuple(reprocess)
 
     @property
     def task_id(self) -> str:
         """Return the task identity."""
         return self.entry.task_id
+
+    @property
+    def period(self) -> Period | None:
+        """Return this run's processing period of a period task (``start``, ``end``, ``key``), else ``None``."""
+        return self.entry.period
 
     @property
     def variant(self) -> Mapping[str, object]:
@@ -70,7 +82,7 @@ class TaskContext:
         raise ValidationError(msg)
 
     def write_external(self, name: str, data: object) -> None:
-        """Write ``data`` to an external sink declared in the task's ``external_sinks`` metadata."""
+        """Write ``data`` to an external sink the task declares in its ``external_sinks`` attribute."""
         if name not in self.entry.sinks:
             msg = f"{self.task_id} wrote external sink {name!r}, which the task did not declare in external_sinks"
             raise ValidationError(msg)

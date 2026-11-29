@@ -1,8 +1,9 @@
-"""``model_task`` declarations and the helpers that run train, evaluate and predict inside ordinary tasks.
+"""Model task declarations and the helpers that run train, evaluate and predict inside their tasks.
 
-A task declares ``metadata={"model_task": {"model", "role", "spec", ...}}`` next to its kind (``train``,
-``evaluate``, ``predict``); the graph treats it like any other task. Evaluate and predict tasks must pin an
-explicit ``version`` or ``alias``. Tracking clients come from ``Clients(ctx.execution)`` unless injected.
+A ``Train``, ``Evaluate`` or ``Predict`` task (``bricksmith.tasks``) declares ``model``, ``spec`` and the
+other model attributes; its kind is its role and the graph treats it like any other task. Evaluate and
+predict tasks must pin an explicit ``version`` or ``alias``. The helpers take the running task
+(``train_task(ctx, self, ...)``). Tracking clients come from ``Clients(ctx.execution)`` unless injected.
 """
 
 from __future__ import annotations
@@ -21,7 +22,7 @@ from bricksmith.mlops.training import TrainResult, evaluate_rows, predict_rows, 
 from bricksmith.mlops.validate import rows_from
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Mapping
 
     from bricksmith.clients import Clients
 
@@ -33,7 +34,7 @@ _FIELDS = ("model", "role", "spec", "adapter", "alias", "version", "params", "ca
 
 @dataclass(frozen=True)
 class ModelTask:
-    """The static ``model_task`` declaration of a task."""
+    """The static model declaration of a ``Train``, ``Evaluate`` or ``Predict`` task."""
 
     model: str
     role: str
@@ -54,11 +55,11 @@ class ModelTask:
         return spec
 
 
-def parse_model_task(metadata: Mapping[str, object]) -> ModelTask | None:
-    """Return the declaration in task metadata (validated), or None when the task has none."""
-    if MODEL_TASK_KEY not in metadata:
+def parse_model_task(options: Mapping[str, object]) -> ModelTask | None:
+    """Return the declaration in a task's declaration options (validated), or None when it has none."""
+    if MODEL_TASK_KEY not in options:
         return None
-    data = metadata[MODEL_TASK_KEY]
+    data = options[MODEL_TASK_KEY]
     if not isinstance(data, dict):
         msg = f"{MODEL_TASK_KEY} must be a mapping"
         raise ModelError(msg)
@@ -97,16 +98,17 @@ def parse_model_task(metadata: Mapping[str, object]) -> ModelTask | None:
     )
 
 
-def model_task(function: Callable[..., object]) -> tuple[ModelTask, ModelSpec]:
-    """Return the declaration and resolved spec of the ``@task`` function being run."""
-    from bricksmith.tasks import declaration_of  # noqa: PLC0415
+def model_task(task: object) -> tuple[ModelTask, ModelSpec]:
+    """Return the declaration and resolved spec of the running ``Train``, ``Evaluate`` or ``Predict`` task."""
+    from bricksmith.tasks import TaskDeclaration  # noqa: PLC0415
 
-    declared = declaration_of(function)
-    parsed = parse_model_task(declared.metadata) if declared else None
+    cls = task if isinstance(task, type) else type(task)
+    declared = getattr(cls, "declaration", None)
+    parsed = parse_model_task(declared.options) if isinstance(declared, TaskDeclaration) else None
     if parsed is None:
-        msg = f"{getattr(function, '__name__', function)!r} has no {MODEL_TASK_KEY} metadata"
+        msg = f"{cls.__name__!r} is not a Train, Evaluate or Predict task"
         raise ModelError(msg)
-    source = inspect.getsourcefile(function)
+    source = inspect.getsourcefile(cls)
     return parsed, parsed.resolve(find_project_root(source) if source else Path.cwd())
 
 
@@ -150,7 +152,7 @@ def _output(ctx: Any, rows: list[dict[str, Any]], ddl: str) -> Any:  # noqa: ANN
 
 def train_task(  # noqa: PLR0913 - the task passes its reads and output explicitly
     ctx: Any,  # noqa: ANN401
-    function: Callable[..., object],
+    task: object,
     training: Any,  # noqa: ANN401
     provenance: Any,  # noqa: ANN401
     *,
@@ -162,7 +164,7 @@ def train_task(  # noqa: PLR0913 - the task passes its reads and output explicit
 
     The run is not registered: registration and promotion are deliberate steps (``bricksmith model ...``).
     """
-    declared, spec = model_task(function)
+    declared, spec = model_task(task)
     stamps = {
         str(p["dataset"]): {
             "config": p["config"],
@@ -201,7 +203,7 @@ def train_task(  # noqa: PLR0913 - the task passes its reads and output explicit
 
 def evaluate_task(  # noqa: PLR0913 - the task passes its reads and output explicitly
     ctx: Any,  # noqa: ANN401
-    function: Callable[..., object],
+    task: object,
     training: Any,  # noqa: ANN401
     *,
     output: str,
@@ -210,7 +212,7 @@ def evaluate_task(  # noqa: PLR0913 - the task passes its reads and output expli
     split: str = "evaluation",
 ) -> dict[str, float | None]:
     """Evaluate the pinned model on the ``split`` rows of ``training`` and write one row per metric."""
-    declared, spec = model_task(function)
+    declared, spec = model_task(task)
     rows = [r for r in _rows(training) if r.get("split") == split]
     resolved, metrics = evaluate_rows(
         _store(ctx, clients), adapter or get_adapter(declared.adapter), spec, rows,
@@ -226,7 +228,7 @@ def evaluate_task(  # noqa: PLR0913 - the task passes its reads and output expli
 
 def predict_task(  # noqa: PLR0913 - the task passes its reads and output explicitly
     ctx: Any,  # noqa: ANN401
-    function: Callable[..., object],
+    task: object,
     prediction: Any,  # noqa: ANN401
     *,
     output: str,
@@ -241,7 +243,7 @@ def predict_task(  # noqa: PLR0913 - the task passes its reads and output explic
     """
     from pyspark.sql import types as t  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
-    declared, spec = model_task(function)
+    declared, spec = model_task(task)
     rows = _rows(prediction)
     result = predict_rows(
         _store(ctx, clients), adapter or get_adapter(declared.adapter), spec, rows,

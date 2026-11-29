@@ -11,9 +11,10 @@ from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.dab.build import build_resources
 from bricksmith.dab.jobs import ENTRY_POINT, PACKAGE
-from bricksmith.dab.model import KIND_BRICKSMITH, KIND_CONDITION, KIND_NOTEBOOK, KIND_RUN_JOB, KIND_SCRIPT
+from bricksmith.dab.model import KIND_BRICKSMITH, KIND_FOR_EACH, KIND_RUN_JOB
 from bricksmith.errors import MissingExtraError, ValidationError
 from bricksmith.tasks.project import PROJECT_FILE
+from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
     from databricks.bundles.core import Bundle, Resources  # pyright: ignore[reportMissingImports]
@@ -21,6 +22,8 @@ if TYPE_CHECKING:
     from bricksmith.dab.model import JobResource, JobTask, ResourceSet
 
 ENVIRONMENT_KEY = "bricksmith"
+#: Kinds that run code in the job's serverless environment and so name it.
+ENVIRONMENT_KINDS = frozenset({KIND_BRICKSMITH, "notebook", "python_script", "python_wheel", "spark_jar", "dbt"})
 
 
 def _require() -> None:
@@ -38,7 +41,7 @@ def _task(task: JobTask) -> dict[str, Any]:
         fields["depends_on"] = [
             {"task_key": d.key, **({"outcome": d.outcome} if d.outcome else {})} for d in task.depends_on
         ]
-    if task.kind not in {KIND_CONDITION, KIND_RUN_JOB}:
+    if task.kind in ENVIRONMENT_KINDS:
         fields["environment_key"] = ENVIRONMENT_KEY
     if task.timeout_seconds:
         fields["timeout_seconds"] = task.timeout_seconds
@@ -50,15 +53,12 @@ def _task(task: JobTask) -> dict[str, Any]:
             "entry_point": ENTRY_POINT,
             "parameters": list(task.parameters),
         }
-    elif task.kind == KIND_SCRIPT:
-        fields["spark_python_task"] = {"python_file": task.path, "parameters": list(task.parameters)}
-    elif task.kind == KIND_NOTEBOOK:
-        base = dict(item.split("=", 1) for item in task.parameters if "=" in item)
-        fields["notebook_task"] = {"notebook_path": task.path, "base_parameters": base}
-    elif task.kind == KIND_CONDITION:
-        fields["condition_task"] = {"op": task.op, "left": task.left, "right": task.right}
     elif task.kind == KIND_RUN_JOB:
         fields["run_job_task"] = {"job_id": f"${{resources.jobs.{task.job}.id}}"}
+    elif task.kind == KIND_FOR_EACH and task.inner is not None:
+        fields["for_each_task"] = {**task.payload, "task": _task(task.inner)}
+    elif task.kind in JOB_FIELDS and task.kind != KIND_FOR_EACH:
+        fields[JOB_FIELDS[task.kind]] = dict(task.payload)
     else:
         msg = f"unsupported task kind {task.kind!r}"
         raise ValidationError(msg)

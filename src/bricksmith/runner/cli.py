@@ -10,9 +10,12 @@ from bricksmith.runner.service import (
     add_run_options,
     add_selection_options,
     apply_from_args,
-    plan_from_args,
+    apply_plans,
+    plans_from_args,
     read_plan,
+    selected_plans,
     write_or_emit_plan,
+    write_or_emit_plans,
 )
 
 if TYPE_CHECKING:
@@ -20,20 +23,14 @@ if TYPE_CHECKING:
 
 
 def _plan(args: argparse.Namespace) -> int:
-    plan, _ = plan_from_args(args)
-    write_or_emit_plan(args, plan, args.out)
-    return EXIT_VALIDATION if plan.errors else EXIT_OK
+    plans, _ = plans_from_args(args)
+    write_or_emit_plans(args, plans, args.out)
+    return EXIT_VALIDATION if any(plan.errors for plan in plans) else EXIT_OK
 
 
 def _apply(args: argparse.Namespace) -> int:
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
-
-    if args.plan:
-        graph = load_graph(args.project, context=context_from_args(args))
-        plan = read_plan(args.plan)
-    else:
-        plan, graph = plan_from_args(args)
-    return apply_from_args(args, plan, graph)
+    plans, graph = selected_plans(args)
+    return apply_plans(args, plans, graph)
 
 
 def _replay(args: argparse.Namespace) -> int:

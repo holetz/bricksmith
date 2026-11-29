@@ -49,7 +49,7 @@ def locate(args: argparse.Namespace) -> Located:
     nodes = [(n, parse_model_task(n.metadata)) for n in graph.tasks if MODEL_TASK_KEY in n.metadata]
     mine = [(n, d) for n, d in nodes if d is not None and d.model == args.model]
     if not mine:
-        msg = f"no task declares model_task for model {args.model!r}"
+        msg = f"no Train, Evaluate or Predict task declares model {args.model!r}"
         raise ModelNotFoundError(msg)
     train = next((n for n, d in mine if d.role == "train"), None)
     scoped = next((d.scope for _, d in mine if d.scope), None)

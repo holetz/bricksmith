@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
-from bricksmith.evolution.declaration import load_declaration, load_live_snapshot
+from bricksmith.evolution.declaration import load_declaration, load_live_snapshot, task_declaration
 from bricksmith.evolution.diff import diff_schemas
 from bricksmith.evolution.maintenance import OPERATIONS, plan_maintenance, run_maintenance
 from bricksmith.evolution.planner import EvolutionPolicy, plan_migration
@@ -15,6 +15,7 @@ from bricksmith.evolution.planner import EvolutionPolicy, plan_migration
 if TYPE_CHECKING:
     import argparse
 
+    from bricksmith.evolution.declaration import Declaration
     from bricksmith.evolution.model import TableSchema
 
 
@@ -33,6 +34,16 @@ def _policy(args: argparse.Namespace, base: EvolutionPolicy) -> EvolutionPolicy:
     )
 
 
+def _declared(args: argparse.Namespace) -> Declaration:
+    """Load ``--declared``, or read the declaration of the Table task ``table`` names and target its table."""
+    if args.declared:
+        return load_declaration(args.declared)
+    from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when a task id is given
+
+    args.table, declaration = task_declaration(load_graph(args.project), args.table)
+    return declaration
+
+
 def _live(args: argparse.Namespace) -> TableSchema:
     if args.live:
         return load_live_snapshot(args.live)
@@ -42,7 +53,7 @@ def _live(args: argparse.Namespace) -> TableSchema:
 
 
 def _diff(args: argparse.Namespace) -> int:
-    declaration = load_declaration(args.declared)
+    declaration = _declared(args)
     policy = _policy(args, declaration.policy)
     changes = diff_schemas(declaration.schema, _live(args), policy.renames)
     text = "\n".join(f"{c.kind} {c.path}: {c.before} -> {c.after}" for c in changes) or "no differences"
@@ -51,7 +62,7 @@ def _diff(args: argparse.Namespace) -> int:
 
 
 def _plan(args: argparse.Namespace) -> int:
-    declaration = load_declaration(args.declared)
+    declaration = _declared(args)
     plan = plan_migration(args.table, declaration.schema, _live(args), _policy(args, declaration.policy))
     emit(args, plan.to_dict(), plan.to_text())
     return EXIT_OK if plan.ok else EXIT_VALIDATION
@@ -60,7 +71,7 @@ def _plan(args: argparse.Namespace) -> int:
 def _apply(args: argparse.Namespace) -> int:
     from bricksmith.evolution.apply import migrate  # noqa: PLC0415 - Spark only when applying
 
-    declaration = load_declaration(args.declared)
+    declaration = _declared(args)
     result = migrate(_spark(args), args.table, declaration.schema, _policy(args, declaration.policy))
     text = result.plan.to_text() + ("\napplied" if result.applied else "")
     emit(args, result.to_dict(), text)
@@ -68,7 +79,7 @@ def _apply(args: argparse.Namespace) -> int:
 
 
 def _maintain(args: argparse.Namespace) -> int:
-    declaration = load_declaration(args.declared)
+    declaration = _declared(args)
     plan = plan_maintenance(args.table, declaration.maintenance, tuple(args.only) if args.only else None)
     if args.run:
         run_maintenance(_spark(args), plan)  # type: ignore[arg-type]
@@ -81,8 +92,9 @@ def _maintain(args: argparse.Namespace) -> int:
 
 
 def _common(parser: argparse.ArgumentParser, *, policy: bool) -> None:
-    parser.add_argument("table", help="three-part table name")
-    parser.add_argument("--declared", required=True, help="declaration file (.toml or .json)")
+    parser.add_argument("table", help="three-part table name, or a Table task id when --declared is omitted")
+    parser.add_argument("--declared", help="declaration file (.toml or .json); omit it to use the task's attributes")
+    parser.add_argument("--project", default=".", help="project root for a task id (default: .)")
     if policy:
         parser.add_argument("--narrowing", action="store_true", help="allow narrowing after a lossless check")
         parser.add_argument("--incompatible", action="store_true", help="allow incompatible families after a check")

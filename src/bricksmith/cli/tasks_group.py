@@ -21,7 +21,10 @@ def _graph(args: argparse.Namespace) -> TaskGraph:
 
 def _list(args: argparse.Namespace) -> int:
     graph = _graph(args)
-    lines = [f"{node.id}  kind={node.kind}  outputs={','.join(node.outputs) or '-'}" for node in graph.tasks]
+    lines = [
+        f"{node.id}  kind={node.kind}  class={node.cls}  outputs={','.join(node.outputs) or '-'}"
+        for node in graph.tasks
+    ]
     emit(args, {"tasks": [node.to_dict() for node in graph.tasks]}, "\n".join(lines) or "no tasks found")
     return EXIT_OK
 

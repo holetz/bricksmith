@@ -106,10 +106,8 @@ class IoLink:
 
 
 def io_lineage(graph: TaskGraph) -> tuple[IoLink, ...]:
-    """List external inputs (graph edges of kind ``external``) and sinks (``metadata.external_sinks``)."""
+    """List external inputs (graph edges of kind ``external``) and sinks (each task's ``external_sinks``)."""
     links = {IoLink(e.consumer, "in", e.target or e.reference) for e in graph.edges if e.kind == "external"}
     for node in graph.tasks:
-        sinks = node.metadata.get("external_sinks")
-        if isinstance(sinks, list):
-            links |= {IoLink(node.id, "out", item) for item in sinks if isinstance(item, str)}
+        links |= {IoLink(node.id, "out", item) for item in node.external_sinks}
     return tuple(sorted(links, key=lambda link: (link.task, link.direction, link.resource)))

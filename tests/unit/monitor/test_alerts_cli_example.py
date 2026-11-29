@@ -227,10 +227,11 @@ def test_example_graph_has_feature_model_and_monitor_tasks_in_one_schema() -> No
     assert graph.ok
     by_name = {t.name: t for t in graph.tasks}
     assert {t.schema for t in graph.tasks} == {"ml"} and {t.catalog for t in graph.tasks} == {"demo"}
-    assert by_name["customer_features"].kind == "feature" and by_name["churn_training"].kind == "training_dataset"
-    assert {n for n, t in by_name.items() if t.kind == "monitor"} == {
+    assert by_name["customer_features"].kind == "task" and by_name["churn_training"].kind == "model_dataset"
+    assert {n for n, t in by_name.items() if t.kind == "merge_table"} == {
         "monitor_references",
         "monitor_measurements",
+        "monitor_evaluations",
         "monitor_alerts",
     }
 
@@ -239,11 +240,8 @@ def test_example_graph_has_feature_model_and_monitor_tasks_in_one_schema() -> No
 
     assert deps("monitor_references") == {"customer_features", "monitor_predictions"}
     assert deps("monitor_measurements") == {"customer_features", "monitor_predictions", "monitor_references"}
-    assert deps("monitor_alerts") == {"monitor_references", "monitor_measurements"}
-    assert {o.rsplit(".", 1)[-1] for o in by_name["monitor_alerts"].outputs} == {
-        "monitor_evaluations",
-        "monitor_alerts",
-    }
+    assert deps("monitor_alerts") == deps("monitor_evaluations") == {"monitor_references", "monitor_measurements"}
+    assert [o.rsplit(".", 1)[-1] for o in by_name["monitor_alerts"].outputs] == ["monitor_alerts"]
 
 
 def test_example_data_raises_the_expected_alerts_with_the_pure_engine() -> None:

@@ -18,11 +18,30 @@ _SENSITIVE_KEY = re.compile(
 _ROW_KEYS = frozenset(
     {"row", "rows", "record", "records", "sample", "samples", "values", "data", "payload", "content", "body", "frame"}
 )
+# Known non-secret words that are exactly ``<word>pass`` (``lowpass``, ``bypass``, ``compass``...). Any other
+# concatenated ``<qualifier>pass`` (``storepass``, ``keypass``, ``firewallpass``, ``callpass``) is a credential key:
+# the exemption needs the WHOLE letter run before ``pass`` to be one of these words, so a qualifier that merely ends
+# in one fails closed. Fixed-width lookbehinds anchored at a non-letter or the text start keep the match linear.
+_NON_SECRET_PASS_PREFIXES = (
+    "low",
+    "high",
+    "band",
+    "all",
+    "multi",
+    "com",
+    "by",
+    "over",
+    "sur",
+    "tres",
+    "under",
+    "im",
+)
+_OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
 _KEYWORD = (
     r"(?:(?-i:(?<![a-z])|(?<=[a-z])(?=[A-Z]))"
     r"(?:pass(?:word|wd|phrase|code)?s?|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key)"
-    r"|(?<=[a-z])(?<!com)(?<!by)(?<!over)(?<!sur)(?<!tres)(?<!under)(?<!im)pass"
-    r"|(?:secret|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikey)(?-i:(?![a-z]))"
+    rf"|{_OPEN_PASS}"
+    r"|(?:secrets?|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikeys?)(?-i:(?![a-z]))"
 )
 _SEP = r"[ \t]*(?:=>|:=|==|=|:)[ \t]*"
 _HEADER = re.compile(
@@ -36,7 +55,9 @@ _UNQUOTED = re.compile(r"[^\s,;'\"&)]+")
 _SEMICOLON_VALUE = re.compile(r"[^;\r\n]+")
 _PLAIN_QUOTES = frozenset({'"', "'", "`"})
 _CURLY_CLOSERS = {"\u201c": "\u201d", "\u2018": "\u2019"}
-_URL_CREDENTIALS = re.compile(r"(://[^/\s:@]+:)(\S+)")
+_URL_USER = re.compile(r"://[^/\s:@]*:")
+_NON_SPACE = re.compile(r"\S+")
+_ADDRESS_TAIL = re.compile(r"[\w-]+(?:\.[\w-]+)+(?![\w@/:-]|\.\w)")
 _PORT = re.compile(r"\d{1,5}(?:[/?#]|$)")
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdapi[0-9a-f]{12,}\b"), REDACTED),
@@ -118,10 +139,83 @@ def _block_scalar_end(text: str, start: int, key_start: int) -> int:
     return end
 
 
+def _first_line_end(text: str, start: int) -> int:
+    """Index of the first carriage return or line feed at or after ``start``, else the end of the text."""
+    ends = (found for found in (text.find("\r", start), text.find("\n", start)) if found >= 0)
+    return min(ends, default=len(text))
+
+
+def _closes(text: str, i: int, quote: str) -> bool:
+    """Whether the character at ``i`` closes a ``quote`` region: an apostrophe directly before a letter is prose (``it's``)."""
+    return text[i] == quote and (quote != "'" or not text[i + 1 : i + 2].isalnum())
+
+
+def _quote_step(text: str, i: int, quote: str) -> tuple[int, str]:
+    """Advance one character through a quoted region: return the index of the character handled and the quote state.
+
+    A quote region never crosses a newline: the line end closes it, and an escape never consumes a newline.
+    """
+    ch = text[i]
+    if ch in "\r\n":
+        return i, ""
+    if ch == "\\" and text[i + 1 : i + 2] not in {"\r", "\n"}:
+        return i + 1, quote
+    return i, "" if _closes(text, i, quote) else quote
+
+
+def _bracket_ends(text: str) -> dict[int, int]:
+    """Map every ``[`` opened outside a quote to the index past its ``]``, or ``-1`` when it never closes.
+
+    One forward pass with a bracket stack: each character is visited once, so the cost is linear whatever the text
+    holds. A ``[`` inside a quote region has no entry (ambiguous: the caller treats it as unclosed).
+    """
+    ends: dict[int, int] = {}
+    stack: list[int] = []
+    quote = ""
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if quote:
+            i, quote = _quote_step(text, i, quote)
+        elif ch in _PLAIN_QUOTES and not (ch == "'" and i > 0 and text[i - 1].isalnum()):
+            quote = ch
+        elif ch == "[":
+            stack.append(i)
+        elif ch == "]" and stack:
+            ends[stack.pop()] = i + 1
+        i += 1
+    for open_at in stack:
+        ends[open_at] = -1
+    return ends
+
+
+def _unclosed_end(text: str, start: int, key_start: int) -> int:
+    """End of an unresolved bracket under a secret key: its line plus the indented lines after it.
+
+    The continuation stops at a blank line, a line indented at or left of the key's line, or the end of the text.
+    """
+    line_start = text.rfind("\n", 0, key_start) + 1
+    head = text[line_start:key_start]
+    indent = len(head) - len(head.lstrip())
+    end = _first_line_end(text, start)
+    while end < len(text) and text[end] in "\r\n":
+        pos = end + 1 if text[end] == "\n" or text[end + 1 : end + 2] != "\n" else end + 2
+        newline = text.find("\n", pos)
+        line = text[pos : len(text) if newline < 0 else newline]
+        if not line.strip() or len(line) - len(line.lstrip()) <= indent:
+            break
+        end = pos + len(line.rstrip())
+        if newline < 0:
+            break
+    return end
+
+
 def _mask_assignments(text: str) -> str:
     """Mask the value of every sensitive-looking ``key SEP value`` in one left-to-right sweep."""
     out: list[str] = []
     pos = 0
+    ends = _bracket_ends(text)
     for match in _HEADER.finditer(text):
         if match.start() < pos:
             continue
@@ -135,6 +229,9 @@ def _mask_assignments(text: str) -> str:
         elif _after_semicolon(text, match.start()):
             bare = _SEMICOLON_VALUE.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
+        elif text.startswith("[", i):
+            closed = ends.get(i, -1)
+            replacement = (REDACTED, closed if closed >= 0 else _unclosed_end(text, i, match.start()))
         else:
             bare = _UNQUOTED.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
@@ -149,28 +246,49 @@ def _mask_assignments(text: str) -> str:
 def _credential_separator(rest: str) -> int:
     """Index of the ``@`` that ends the password in ``rest``, or ``-1`` when the text holds no credential.
 
-    A leading ``1-5 digits`` followed by ``/``, ``?``, ``#`` or the end is ``host:port``. The separator is the
-    last ``@`` before the first ``?`` or ``#`` that does not directly follow a ``/`` (a path handle); a password
-    holding ``?`` or ``#`` falls back to the whole text, so it is masked rather than shown.
+    ``rest`` stops where the next URL starts. The separator is the rightmost ``@`` of the token, with no guess at
+    the shape of what follows, so everything before it is the password, whatever ``@``, ``/``, ``?`` or ``#`` it
+    holds: ambiguity masks more, never less. A leading ``1-5 digits`` then ``/``, ``?``, ``#`` or the end is
+    ``host:port``: it holds a credential only when an ``@`` before the first ``?`` or ``#`` is neither a path handle
+    (``/@alice``) nor the tail of a path address (``a@b.com``), so a port URL with an address in its path stays
+    visible.
     """
-    if _PORT.match(rest):
+    port = _PORT.match(rest) is not None
+    limit = len(rest)
+    if port:
+        limit = min((i for i in (rest.find("?"), rest.find("#")) if i >= 0), default=limit)
+    ats: list[int] = []
+    at = rest.find("@", 0, limit)
+    while at >= 0:
+        if not (port and at > 0 and rest[at - 1] == "/"):
+            ats.append(at)
+        at = rest.find("@", at + 1, limit)
+    if port and all(_ADDRESS_TAIL.match(rest, i + 1) for i in ats):
         return -1
-    for end in (min((i for i in (rest.find("?"), rest.find("#")) if i >= 0), default=len(rest)), len(rest)):
-        at = rest.rfind("@", 0, end)
-        while at > 0 and rest[at - 1] == "/":
-            at = rest.rfind("@", 0, at)
-        if at >= 0:
-            return at
-    return -1
+    return ats[-1] if ats else -1
 
 
-def _mask_url_credentials(match: re.Match[str]) -> str:
+def _mask_url_credentials(text: str) -> str:
     """Keep the user and the host; mask the password, which may itself hold ``/`` or ``@``."""
-    rest = match.group(2)
-    at = _credential_separator(rest)
-    if at < 0:
-        return match.group(0)
-    return f"{match.group(1)}{REDACTED}{rest[at:]}"
+    out: list[str] = []
+    pos = 0
+    scan = 0
+    while match := _URL_USER.search(text, scan):
+        start = match.end()
+        nxt = text.find("://", start)
+        if nxt >= 0:
+            while nxt > start and (text[nxt - 1].isalnum() or text[nxt - 1] in "+.-"):
+                nxt -= 1
+        end = _NON_SPACE.match(text, start, len(text) if nxt < 0 else nxt)
+        stop = end.end() if end else start
+        at = _credential_separator(text[start:stop])
+        if at < 0:
+            scan = start  # not a credential: rescan the text it spans, a later URL may hold one
+            continue
+        out += (text[pos:start], REDACTED)
+        pos = scan = start + at
+    out.append(text[pos:])
+    return "".join(out)
 
 
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
@@ -181,7 +299,7 @@ def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -
     window = max(limit, _MAX_SCAN)
     cut = len(out) > window
     out = out[:window]
-    out = _URL_CREDENTIALS.sub(_mask_url_credentials, _mask_assignments(_BEARER.sub(rf"\1 {REDACTED}", out)))
+    out = _mask_url_credentials(_mask_assignments(_BEARER.sub(rf"\1 {REDACTED}", out)))
     for pattern, replacement in _PATTERNS:
         out = pattern.sub(replacement, out)
     if cut or len(out) > limit:

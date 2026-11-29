@@ -2,12 +2,15 @@
 
 import time
 
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 
-@task(kind="probe", outputs="first_out")
-def first(ctx: object) -> None:
+class First(Task):
     """Print a marker line."""
-    del ctx
-    time.sleep(5)
-    print("BRICKSMITH_FIXTURE first")  # noqa: T201
+
+    outputs = "first_out"
+
+    def run(self, ctx: object) -> None:
+        del ctx
+        time.sleep(5)
+        print("BRICKSMITH_FIXTURE first")  # noqa: T201

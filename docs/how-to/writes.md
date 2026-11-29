@@ -1,0 +1,181 @@
+---
+type: how-to
+title: "Writing tables from tasks"
+description: "How to declare how a task output is written to Spark and Delta tables."
+resource: "src/bricksmith/storage/**"
+timestamp: "2026-11-28T21:00:00-03:00"
+audience: both
+authority: current
+---
+
+# Writing tables from tasks
+
+A table task derives from one write strategy base. `build(self, ctx)` returns the frame; the base's
+`run` checks it against `schema` (a missing column, a wrong type or an extra column fails) and hands it
+to the Spark/Delta backend (`default_table_io`, Databricks Connect). Every write is planned and
+reported before it mutates.
+
+```python
+from bricksmith.tasks import MergeTable
+
+
+class Totals(MergeTable):
+    keys = ("customer",)
+    on_empty = "skip"
+    schema = {"customer": "string", "amount": {"type": "bigint", "comment": "Sum of order amounts"}}
+
+    def build(self, ctx):
+        orders = ctx.read("orders")  # a DataFrame; reading never writes
+        return orders.groupBy("customer").agg({"amount": "sum"}).withColumnRenamed("sum(amount)", "amount")
+```
+
+`schema` maps each column to a type string or to `{"type", "nullable", "comment", "tags"}`, in the
+order of the table's columns. A table writes exactly one output. Overriding `run` is allowed when a
+task needs more than build, check and write.
+
+| Base | Result of a repeat run | Attributes |
+|---|---|---|
+| `OverwriteTable` | same table | `on_empty` |
+| `StaticTable` | skipped once populated | `force` |
+| `SliceTable` | only its slice changes (`REPLACE WHERE`) | `period` ([processing periods](#processing-periods)), `partitions` or `window`, else the `partition_by` values in the frame; `late_input` |
+| `MergeTable` | upsert on keys | `keys`, `update_columns`, `window`, `late_input` |
+| `AppendTable` | inserts absent keys only | `keys` (or `allow_duplicates = True`, not idempotent) |
+| `Scd2Table` | unchanged input is a no-op | `keys`, `tracked`, `effective`, `late_input` |
+
+Policies shared by every table: `on_empty` is `fail` (default), `skip` or `allow_empty`; `late_input` is
+`fail` (default), `drop` or `accept`; `window` is `{"column", "start", "end"}` (start inclusive, end
+exclusive). `input_checks` and `target_checks` are SQL boolean expressions checked before and after the
+write ([quality](quality.md)); `evolution` and `maintenance` are the [schema evolution](schema-evolution.md)
+policies. Protected outputs (`protected = True`) need their grant; the check happens before anything is
+read or written.
+
+## Layout, description and constraints
+
+Every table base takes the same layout and description attributes, independent of its strategy:
+
+```python
+class Orders(MergeTable):
+    keys = ("order_id",)
+    comment = "One row per order, merged daily"  # the table description
+    schema = {
+        "order_id": {"type": "bigint", "nullable": False, "comment": "Order identifier"},
+        "order_date": "date",
+        "amount": {"type": "decimal(12,2)", "comment": "Order total"},
+    }
+    primary_key = ("order_id",)
+    checks = {"positive_amount": "amount >= 0"}  # name -> SQL boolean expression
+    properties = {"quality.tier": "silver"}
+    cluster_by = ("order_date",)  # or "auto"; or partition_by = ("order_date",)
+```
+
+- `partition_by` is the physical layout (`PARTITIONED BY`); `cluster_by` is liquid clustering, a column list or
+  `"auto"` (`CLUSTER BY AUTO`). A table declares at most one of them; both is a declaration error. Columns they
+  name must be in `schema`.
+- `comment` is the table description; each column's `comment` in `schema` describes the column.
+- `primary_key` and `checks` become table constraints and `properties` table properties. Only what you declare is
+  managed: undeclared checks and properties on a live table are left alone.
+
+A missing table is created from the whole declaration in one write plan: a `CREATE TABLE` with the columns,
+their types, nullability and comments, the table comment, the primary key (its columns are made `NOT NULL`), the
+properties and the `PARTITIONED BY` or `CLUSTER BY` clause, followed by one `ALTER TABLE ... ADD CONSTRAINT` per
+check. Later changes, clustering and comment included, go through
+[schema evolution](schema-evolution.md): with `evolution` declared (`{}` admits compatible changes), each run
+migrates the live table to the declaration before it writes, so a first run and a later run converge on the same
+table. Ownership, tags and grants are [governance](governance.md) attributes.
+
+## Processing periods
+
+A `SliceTable` with `period` computes its slice on every run: it replaces only the rows whose period column
+holds the end of the task's period.
+
+```python
+from bricksmith.tasks import SliceTable
+
+
+class PlanSpendMonthly(SliceTable):
+    schema = {"plan": "string", "spend": "double", "closing_date": "date"}
+    partition_by = "closing_date"
+    period = "month_end"  # lag = 1 by default
+
+    def build(self, ctx):
+        from pyspark.sql import functions as f
+
+        rows = ctx.read("customer_snapshots").where(f.col("snapshot_date") == ctx.period.key)
+        totals = rows.groupBy("plan").agg(f.sum("spend").alias("spend"))
+        return totals.withColumn("closing_date", f.lit(ctx.period.end))
+```
+
+- `period` is `day`, `week_end` (weeks run Monday to Sunday), `month_end`, `quarter_end` or `year_end`. A date
+  belongs to the period that contains it, and the period is identified by its last day.
+- `period_column` is the column that holds the period end. It defaults to the `partition_by` column when there is
+  exactly one; a clustered or plain table names it. A partitioned period table is partitioned by that column alone.
+- `lag` (default 1) is how many periods back a run without `--period` goes from today: on 2026-11-28 a
+  `month_end` task with `lag = 1` writes 2026-10-31 (the last completed month), and `lag = 0` writes the current
+  month, 2026-11-30.
+- A run with `--period` uses that date for every period task, normalised to each task's period end, and does not
+  apply `lag`. A range runs once per period; see [running](running.md#processing-periods).
+- `ctx.period` gives `start`, `end` (dates) and `key` (the ISO end date); it is `None` for tasks without `period`.
+
+The write is `INSERT INTO ... REPLACE WHERE <period_column> = '<end>'`, created from the declaration when the
+table is missing. Every built row must fall in that slice, and `on_empty` keeps its default `fail`, so an empty
+upstream never wipes a period. A period table declares neither `partitions` nor `window`. The plan, dry-run and
+run report show the resolved period of each task.
+
+## Views, functions and metric views
+
+`View`, `MaterializedView` and `SqlFunction` are recreated on every run from the SQL text `build`
+returns; a function adds `params` (the SQL parameter list) and `returns`. `MetricView` has no `build`:
+its body is rendered from `source`, `dimensions`, `measures`, `filter` and `joins`. Declare the source's
+producer in `reads`, since discovery cannot see a dependency inside SQL text.
+
+```python
+from bricksmith.tasks import MetricView, SqlFunction, View
+
+
+class OpenOrders(View):
+    reads = "orders"
+
+    def build(self, ctx):
+        return "SELECT * FROM main.sales.orders WHERE status = 'open'"
+
+
+class Net(SqlFunction):
+    params = "amount DECIMAL(10,2)"
+    returns = "DECIMAL(10,2)"
+
+    def build(self, ctx):
+        return "amount * 0.9"
+
+
+class Revenue(MetricView):
+    reads = "orders"
+    source = "main.sales.orders"
+    filter = "status <> 'void'"
+    dimensions = {"day": "order_date", "region": {"expr": "region", "comment": "Billing region"}}
+    measures = {"revenue": "SUM(amount)", "orders": "COUNT(1)"}
+```
+
+## SCD2
+
+History columns `valid_from`, `valid_to` (empty for the current row) and `is_current` are added; rename
+them with the `valid_from`, `valid_to` and `current` attributes, and list only the built columns in
+`schema`. Changed tracked values close the current row and add a version at the effective time.
+Backdated input and conflicting redeliveries fail (`late_input = "drop"` ignores backdated rows).
+Corrections of history and removals are not supported.
+
+## Inspect, recover, maintain
+
+```python
+io = SparkTableIO(spark)
+plan = io.explain("c.s.t", frame, operation="merge", options=Totals.declaration.options)  # no effect
+print(plan.to_json())
+```
+
+A failed write leaves the target at `WriteResult.version_before` unless a post-check failed after the commit;
+then `run_plan(spark, plan_restore(target, version=...))` restores it, or re-run the task (writes are
+repeat-safe). `plan_retention`, `table_history` and `current_version` cover retention and history. Materialized
+views need compute that allows them; otherwise the write raises `UnsupportedError`.
+
+Pass `registry=` and `registry_tables={physical_or_logical: registry_table}` to `SparkTableIO` to apply registry
+comments and properties after each write while keeping unrelated table metadata. Inside a task the session is
+`ctx.io.spark`.

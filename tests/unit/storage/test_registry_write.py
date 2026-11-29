@@ -19,11 +19,15 @@ REGISTRY = parse_registry(
 )
 
 
+_NO_COMMENT: dict[str, str] = {}
+_KEPT_COMMENT = {"comment": "keep"}
+
+
 class MetaFrame(Frame):
     schema = SimpleNamespace(
         fields=[
-            SimpleNamespace(name="id", metadata={}),
-            SimpleNamespace(name="v", metadata={"comment": "keep"}),
+            SimpleNamespace(name="id", metadata=_NO_COMMENT),
+            SimpleNamespace(name="v", metadata=_KEPT_COMMENT),
         ]
     )
 

@@ -12,7 +12,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 TABLE_STRATEGIES = ("overwrite", "static_refresh", "replace_partitions", "append", "merge", "scd2")
-OBJECT_STRATEGIES = ("view", "materialized_view", "function")
+OBJECT_STRATEGIES = ("view", "materialized_view", "function", "metric_view")
 STRATEGIES = (*TABLE_STRATEGIES, *OBJECT_STRATEGIES)
 EMPTY_POLICIES = ("fail", "skip", "allow_empty")
 LATE_POLICIES = ("fail", "drop", "accept")
@@ -33,6 +33,88 @@ class Window:
 
 
 @dataclass(frozen=True)
+class Column:
+    """One declared column of a table definition; ``type`` is the declared SQL type text."""
+
+    name: str
+    type: str
+    nullable: bool = True
+    comment: str = ""
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {"comment": self.comment, "name": self.name, "nullable": self.nullable, "type": self.type}
+
+
+@dataclass(frozen=True)
+class TableDefinition:
+    """What a table is created with: columns, description, primary key, checks and properties."""
+
+    columns: tuple[Column, ...]
+    comment: str = ""
+    primary_key: tuple[str, ...] = ()
+    checks: tuple[tuple[str, str], ...] = ()
+    properties: tuple[tuple[str, str], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "checks": dict(self.checks),
+            "columns": [c.to_dict() for c in self.columns],
+            "comment": self.comment,
+            "primary_key": list(self.primary_key),
+            "properties": dict(self.properties),
+        }
+
+
+@dataclass(frozen=True)
+class MetricField:
+    """One metric view dimension or measure: a name, its SQL expression and an optional comment."""
+
+    name: str
+    expr: str
+    comment: str = ""
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the serializable form."""
+        return {"comment": self.comment, "expr": self.expr, "name": self.name}
+
+
+@dataclass(frozen=True)
+class MetricJoin:
+    """One metric view join: the name it is referenced by, its source and the join condition."""
+
+    name: str
+    source: str
+    on: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the serializable form."""
+        return {"name": self.name, "on": self.on, "source": self.source}
+
+
+@dataclass(frozen=True)
+class MetricViewSpec:
+    """The typed body of a metric view."""
+
+    source: str
+    measures: tuple[MetricField, ...]
+    dimensions: tuple[MetricField, ...] = ()
+    filter: str = ""
+    joins: tuple[MetricJoin, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "dimensions": [d.to_dict() for d in self.dimensions],
+            "filter": self.filter,
+            "joins": [j.to_dict() for j in self.joins],
+            "measures": [m.to_dict() for m in self.measures],
+            "source": self.source,
+        }
+
+
+@dataclass(frozen=True)
 class WriteSpec:
     """Validated write metadata of one task output."""
 
@@ -40,6 +122,8 @@ class WriteSpec:
     on_empty: str = "fail"
     keys: tuple[str, ...] = ()
     partition_by: tuple[str, ...] = ()
+    cluster_by: tuple[str, ...] = ()
+    cluster_auto: bool = False
     partitions: tuple[tuple[tuple[str, object], ...], ...] = ()
     window: Window | None = None
     late_input: str = "fail"
@@ -56,18 +140,23 @@ class WriteSpec:
     target_checks: tuple[str, ...] = ()
     params: str = ""
     returns: str = ""
+    metric_view: MetricViewSpec | None = None
+    definition: TableDefinition | None = None
     extra: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form (stable, sorted by key when dumped)."""
         return {
             "allow_duplicates": self.allow_duplicates,
+            "cluster_by": "auto" if self.cluster_auto else list(self.cluster_by),
             "current": self.current,
+            "definition": self.definition.to_dict() if self.definition else None,
             "effective": self.effective,
             "force": self.force,
             "input_checks": list(self.input_checks),
             "keys": list(self.keys),
             "late_input": self.late_input,
+            "metric_view": self.metric_view.to_dict() if self.metric_view else None,
             "on_empty": self.on_empty,
             "partition_by": list(self.partition_by),
             "partitions": [dict(p) for p in self.partitions],
@@ -142,25 +231,135 @@ def _window(options: Mapping[str, object]) -> Window | None:
     return Window(_identifier(raw["column"], "window column"), start, end)
 
 
+def _cluster_by(options: Mapping[str, object]) -> tuple[tuple[str, ...], bool]:
+    """Return the liquid clustering columns and whether clustering is ``auto``."""
+    if options.get("cluster_by") == "auto":
+        return (), True
+    return _columns(options, "cluster_by"), False
+
+
 def _partitions(
     options: Mapping[str, object], partition_by: tuple[str, ...]
 ) -> tuple[tuple[tuple[str, object], ...], ...]:
+    """Return the listed slice values: the ``partition_by`` columns, or one shared column set on any layout."""
     raw = options.get("partitions")
     if raw is None:
         return ()
-    if not isinstance(raw, list) or not raw:
+    if not isinstance(raw, list) or not raw or not all(isinstance(item, dict) and item for item in raw):
         msg = "partitions must be a non-empty list of {column: value} mappings"
         raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    columns = partition_by or tuple(sorted(_identifier(c, "partitions column") for c in entries[0]))
     parts: list[tuple[tuple[str, object], ...]] = []
-    for item in raw:
-        if not isinstance(item, dict) or set(item) != set(partition_by):
-            msg = "each partitions entry must give exactly the partition_by columns"
+    for item in entries:
+        if set(item) != set(columns):
+            what = "the partition_by columns" if partition_by else "the same columns"
+            msg = f"each partitions entry must give exactly {what}"
             raise _fail(msg)
         if not all(isinstance(v, str | int | bool) for v in item.values()):
             msg = "partition values must be strings, integers or booleans"
             raise _fail(msg)
-        parts.append(tuple((c, item[c]) for c in partition_by))
+        parts.append(tuple((c, item[c]) for c in columns))
     return tuple(sorted(set(parts), key=repr))
+
+
+def _text(value: object, what: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        msg = f"{what} must be non-empty text, got {value!r}"
+        raise _fail(msg)
+    return value.strip()
+
+
+def _metric_fields(raw: object, what: str) -> tuple[MetricField, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(isinstance(item, dict) for item in raw):
+        msg = f"{what} must be a list of {{name, expr, comment}} mappings"
+        raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    fields: list[MetricField] = []
+    for item in entries:
+        if not set(item) <= {"name", "expr", "comment"}:
+            msg = f"{what} entry {item!r} takes only name, expr and comment"
+            raise _fail(msg)
+        comment = item.get("comment", "")
+        if not isinstance(comment, str):
+            msg = f"{what} comment must be text, got {comment!r}"
+            raise _fail(msg)
+        fields.append(
+            MetricField(_identifier(item.get("name"), f"{what} name"), _text(item.get("expr"), f"{what} expr"), comment)
+        )
+    return tuple(fields)
+
+
+def _metric_joins(raw: object) -> tuple[MetricJoin, ...]:
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not all(
+        isinstance(item, dict) and set(item) == {"name", "source", "on"} for item in raw
+    ):
+        msg = "joins must be a list of {name, source, on} mappings"
+        raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    return tuple(
+        MetricJoin(_identifier(j["name"], "join name"), _text(j["source"], "join source"), _text(j["on"], "join on"))
+        for j in entries
+    )
+
+
+def _metric_view(options: Mapping[str, object]) -> MetricViewSpec:
+    """Validate the typed metric view body: a source, at least one measure, unique field names."""
+    spec = MetricViewSpec(
+        source=_text(options.get("source"), "metric view source"),
+        measures=_metric_fields(options.get("measures"), "measures"),
+        dimensions=_metric_fields(options.get("dimensions"), "dimensions"),
+        filter=_text(options["filter"], "metric view filter") if "filter" in options else "",
+        joins=_metric_joins(options.get("joins")),
+    )
+    if not spec.measures:
+        msg = "a metric view needs at least one measure"
+        raise _fail(msg)
+    names = [f.name for f in (*spec.dimensions, *spec.measures)] + [j.name for j in spec.joins]
+    if len(set(names)) != len(names):
+        msg = f"metric view dimension, measure and join names must be unique: {names}"
+        raise _fail(msg)
+    return spec
+
+
+def _pairs(options: Mapping[str, object], name: str) -> tuple[tuple[str, str], ...]:
+    raw = options.get(name) or {}
+    if not isinstance(raw, dict) or not all(isinstance(k, str) and isinstance(v, str) for k, v in raw.items()):
+        msg = f"{name} must be a mapping of text to text"
+        raise _fail(msg)
+    entries: dict[str, str] = raw
+    return tuple(sorted(entries.items()))
+
+
+def _definition(options: Mapping[str, object]) -> TableDefinition | None:
+    """Return the declared table definition, or ``None`` when the options carry no ``schema``."""
+    raw = options.get("schema")
+    if raw is None:
+        return None
+    if not isinstance(raw, list) or not raw or not all(isinstance(c, dict) for c in raw):
+        msg = "schema must be a non-empty list of {name, type, nullable, comment} columns"
+        raise _fail(msg)
+    entries: list[dict[str, object]] = raw
+    columns = tuple(
+        Column(
+            _identifier(c.get("name"), "schema column"),
+            _text(c.get("type"), "schema column type"),
+            c.get("nullable", True) is not False,
+            str(c.get("comment", "")),
+        )
+        for c in entries
+    )
+    comment = options.get("comment", "")
+    if not isinstance(comment, str):
+        msg = "comment must be text"
+        raise _fail(msg)
+    return TableDefinition(
+        columns, comment, _columns(options, "primary_key"), _pairs(options, "checks"), _pairs(options, "properties")
+    )
 
 
 def resolve_strategy(options: Mapping[str, object], operation: str | None) -> str:
@@ -182,6 +381,10 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
     strategy = resolve_strategy(options, operation)
     keys = _columns(options, "keys")
     partition_by = _columns(options, "partition_by")
+    cluster_by, cluster_auto = _cluster_by(options)
+    if partition_by and (cluster_by or cluster_auto):
+        msg = "a table is laid out by partition_by or cluster_by, not both"
+        raise _fail(msg)
     window = _window(options)
     partitions = _partitions(options, partition_by)
     tracked = _columns(options, "tracked")
@@ -191,6 +394,8 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         on_empty=_choice(options, "on_empty", EMPTY_POLICIES, "fail"),
         keys=keys,
         partition_by=partition_by,
+        cluster_by=cluster_by,
+        cluster_auto=cluster_auto,
         partitions=partitions,
         window=window,
         late_input=late,
@@ -207,16 +412,15 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         target_checks=_texts(options, "target_checks"),
         params=str(options.get("params", "")),
         returns=str(options.get("returns", "")),
+        metric_view=_metric_view(options) if strategy == "metric_view" else None,
+        definition=_definition(options) if strategy in TABLE_STRATEGIES else None,
     )
     if strategy == "replace_partitions":
-        if not partition_by and window is None:
-            msg = "replace_partitions needs partition_by, a window, or both"
+        if not partition_by and window is None and not partitions:
+            msg = "replace_partitions needs partition_by, a window or listed partitions"
             raise _fail(msg)
         if partitions and window is not None:
             msg = "replace_partitions takes either partitions or a window, not both"
-            raise _fail(msg)
-        if partitions and not partition_by:
-            msg = "partitions needs partition_by"
             raise _fail(msg)
         if late == "accept":
             msg = "late_input=accept would write outside the replaced window; use fail or drop"

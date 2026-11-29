@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor import stats
-from bricksmith.monitor.bins import ABOVE, BELOW, NULL, UNSEEN, is_null
+from bricksmith.monitor.bins import ABOVE, BELOW, NULL, UNSEEN, category_text, is_null
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -136,6 +136,7 @@ def _unavailable(metric: str, subject: str, segment: str, reason: str, count: in
 def _distribution(reference: Reference, summary: Summary, segment: str) -> list[Measurement]:
     out: list[Measurement] = []
     epsilon = float(reference.metric_config["epsilon"])
+    smoothing = float(reference.metric_config.get("psi_smoothing", 0.0))
     for spec in reference.columns:
         name = "psi" if spec.column == reference.score else "csi"
         current = summary.bins[spec.column]
@@ -145,7 +146,7 @@ def _distribution(reference: Reference, summary: Summary, segment: str) -> list[
             if sum(spec.counts.values()) == 0:
                 out.append(_unavailable(name, spec.column, segment, "empty_reference", summary.n))
             else:
-                terms = stats.psi_terms(spec.counts, current, epsilon)
+                terms = stats.psi_terms(spec.counts, current, epsilon, smoothing)
                 value = sum(t["contribution"] for t in terms.values())
                 out.append(Measurement(name, spec.column, segment, value, count=summary.n, detail={"bins": terms}))
             outside = sum(current.get(b, 0) for b in (NULL, BELOW, ABOVE, UNSEEN))
@@ -241,8 +242,8 @@ def in_window(rows: Sequence[Mapping[str, Any]], window: Mapping[str, str] | Non
 
 
 def segment_name(value: object) -> str:
-    """Return the segment label of a value (``(null)`` for null)."""
-    return NULL_SEGMENT if is_null(value) else str(value)
+    """Return the segment label of a value: ``(null)`` for null or NaN, else the ``category_text`` spelling."""
+    return NULL_SEGMENT if is_null(value) else category_text(value)
 
 
 def measure_rows(

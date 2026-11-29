@@ -5,16 +5,28 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .coverage
+coverage.json
 htmlcov/
 
 # Builds
 build/
+# The design projections are generated but versioned: the design doctor checks them byte for byte.
+!.design/build/
 dist/
 *.egg-info/
+# The JVM kernel: sbt outputs and the JAR scripts/build_kernel.py places for the wheel
+jvm/target/
+jvm/project/target/
+jvm/project/project/
+src/bricksmith/features/_jars/
 
 # Databricks and local tools
 .databricks/
+# Local bundle definition carrying a personal workspace host (written by the Databricks extension)
+/databricks.yml
 .tools/
+# The quenching CLI's local cache, written by every `cq` run
+.quenching/
 
 # Local-only files: credentials and notes that must never be committed
 .env
@@ -26,3 +38,15 @@ CLAUDE.local.md
 
 # Editor state
 .vscode/
+
+.databricks
+
+# Secrets never enter the repository: private keys and credential files.
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+credentials.json
+secrets.json
+token.json

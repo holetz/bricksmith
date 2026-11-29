@@ -1,0 +1,20 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "mcp": {
+    "quenching": {
+      "type": "local",
+      "command": [
+        "python3",
+        ".agents/quenching/assets/bin/cq",
+        "mcp"
+      ],
+      "enabled": true
+    }
+  },
+  "permission": {
+    "external_directory": {
+      "~/Projetos/bricksmith-slot-*": "allow",
+      "~/Projetos/bricksmith.*": "allow"
+    }
+  }
+}

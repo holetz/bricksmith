@@ -1,8 +1,9 @@
 from bricksmith.quality import Check, require_check
-from bricksmith.tasks import task
+from bricksmith.tasks import Task
 
 
-@task(kind="check")
-def check_customer_features(ctx):
+class CheckCustomerFeatures(Task):
     """Gate: every feature row has a customer."""
-    require_check(Check.not_null("customer_id"), ctx.read("customer_features"))
+
+    def run(self, ctx):
+        require_check(Check.not_null("customer_id"), ctx.read("customer_features"))

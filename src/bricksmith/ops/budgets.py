@@ -174,19 +174,18 @@ class DryRunExplanation:
             raise BudgetExceededError("; ".join(v.message for v in self.violations))
 
 
-def _entry_estimate(task_id: str, options: Mapping[str, Any], declared: Mapping[str, TaskEstimate]) -> TaskEstimate:
+def _entry_estimate(task_id: str, ops: Mapping[str, Any], declared: Mapping[str, TaskEstimate]) -> TaskEstimate:
     found = declared.get(task_id)
     if found:
         return found
-    ops = options.get("ops")
-    return _estimate(ops, f"ops in {task_id}") if isinstance(ops, dict) else TaskEstimate()
+    return _estimate(ops, f"ops in {task_id}")
 
 
 def explain_plan(plan: Plan, config: OpsConfig, *, concurrency: int) -> DryRunExplanation:
     """Explain the expensive operations of ``plan`` and check ``config.budgets`` before anything runs.
 
     Transfer and scan sizes come only from declarations (``[ops.estimates."<task id>"]`` or a task's
-    ``metadata={"ops": {...}}``); a task with writes, sinks or maintenance and no declared size is listed
+    ``ops`` attribute); a task with writes, sinks or maintenance and no declared size is listed
     under ``unchecked`` rather than assumed to be small.
     """
     budgets = config.budgets
@@ -194,8 +193,7 @@ def explain_plan(plan: Plan, config: OpsConfig, *, concurrency: int) -> DryRunEx
     transfer = scan = maintenance = 0
     unchecked: list[str] = []
     for entry in (e for e in plan.entries if e.action == RUN):
-        options: Mapping[str, Any] = entry.targets[0].options if entry.targets else {}
-        estimate = _entry_estimate(entry.task_id, options, config.estimates)
+        estimate = _entry_estimate(entry.task_id, entry.ops, config.estimates)
         transfer += estimate.transfer_bytes or 0
         scan += estimate.scan_bytes or 0
         heavy = bool(entry.sinks)

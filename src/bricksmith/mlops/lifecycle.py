@@ -1,7 +1,7 @@
 """Review, promotion, rollback, change propagation and retirement of registered models.
 
 Everything mutating is a plan first (``to_dict``/``to_text``), then applied against the current registry state.
-Consumers come from the task graph (``model_task`` metadata) and from the aliases; downstream impact follows
+Consumers come from the task graph (``Evaluate`` and ``Predict`` tasks) and from the aliases; downstream impact follows
 the graph's data edges.
 """
 
@@ -46,7 +46,7 @@ class ModelUse:
 
 
 def model_uses(graph: TaskGraph, model: str | None = None) -> list[ModelUse]:
-    """Return the evaluate and predict tasks declaring a ``model_task``, optionally for one identity."""
+    """Return the ``Evaluate`` and ``Predict`` tasks, optionally for one identity."""
     uses = []
     for node in graph.tasks:
         if MODEL_TASK_KEY not in node.metadata:

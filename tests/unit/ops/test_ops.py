@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import io
+import itertools
 import json
 import logging
 import textwrap
@@ -58,35 +59,43 @@ CTX = ExecutionContext(environment="test", parameters={})
 FILES = {
     "bricksmith.toml": "",
     "catalogs/main/sales/raw.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="raw_orders")
-        def raw(ctx):
-            ctx.write("raw_orders", [1])
-            raise RuntimeError("boom password=hunter2 Row(id=7, name='ann')")
+        class Raw(Task):
+            outputs = 'raw_orders'
+
+            def run(self, ctx):
+                ctx.write("raw_orders", [1])
+                raise RuntimeError("boom password=hunter2 Row(id=7, name='ann')")
     """,
     "catalogs/main/sales/clean.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="clean_orders")
-        def clean(ctx):
-            ctx.read("raw_orders")
-            ctx.write("clean_orders", [1])
+        class Clean(Task):
+            outputs = 'clean_orders'
+
+            def run(self, ctx):
+                ctx.read("raw_orders")
+                ctx.write("clean_orders", [1])
     """,
     "catalogs/main/sales/mart.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="mart")
-        def mart(ctx):
-            ctx.read("clean_orders")
-            ctx.write("mart", [1])
+        class Mart(Task):
+            outputs = 'mart'
+
+            def run(self, ctx):
+                ctx.read("clean_orders")
+                ctx.write("mart", [1])
     """,
     "catalogs/main/sales/side.py": """
-        from bricksmith.tasks import task
+        from bricksmith.tasks import Task
 
-        @task(kind="table", outputs="side")
-        def side(ctx):
-            ctx.write("side", [1])
+        class Side(Task):
+            outputs = 'side'
+
+            def run(self, ctx):
+                ctx.write("side", [1])
     """,
 }
 
@@ -435,25 +444,34 @@ def test_budget_violation_and_expensive_operations_are_shown_in_the_dry_run(tmp_
             scan_bytes = 5000
         """,
         "catalogs/main/sales/big.py": """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="table", outputs="big", metadata={"write": "overwrite"})
-            def big(ctx):
-                ctx.write("big", [1], operation="overwrite")
+            class Big(Task):
+                outputs = 'big'
+                operations = ('overwrite',)
+
+                def run(self, ctx):
+                    ctx.write("big", [1], operation="overwrite")
         """,
         "catalogs/main/sales/merged.py": """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="table", outputs="merged", metadata={"write": "merge"})
-            def merged(ctx):
-                ctx.write("merged", [1], operation="merge")
+            class Merged(Task):
+                outputs = 'merged'
+                operations = ('merge',)
+
+                def run(self, ctx):
+                    ctx.write("merged", [1], operation="merge")
         """,
         "catalogs/main/sales/tidy.py": """
-            from bricksmith.tasks import task
+            from bricksmith.tasks import Task
 
-            @task(kind="table", outputs="tidy", metadata={"operations": ["optimize", "vacuum"]})
-            def tidy(ctx):
-                ctx.write("tidy", [1], operation="optimize")
+            class Tidy(Task):
+                outputs = 'tidy'
+                operations = ('optimize', 'vacuum')
+
+                def run(self, ctx):
+                    ctx.write("tidy", [1], operation="optimize")
         """,
     }
     project(tmp_path, files)
@@ -469,6 +487,26 @@ def test_budget_violation_and_expensive_operations_are_shown_in_the_dry_run(tmp_
     with pytest.raises(BudgetExceededError):
         explanation.enforce()
     assert explain_plan(plan, config, concurrency=2).totals["scan_bytes"] == 5000
+
+
+def test_a_task_ops_attribute_declares_its_sizes(tmp_path: Path) -> None:
+    files = {
+        "bricksmith.toml": "[ops.budgets]\nmax_scan_bytes = 100\n",
+        "catalogs/main/sales/sized.py": """
+            from bricksmith.tasks import Task
+
+            class Sized(Task):
+                ops = {"scan_bytes": 300, "transfer_bytes": 7}
+
+                def run(self, ctx):
+                    ctx.write("sized", [1])
+        """,
+    }
+    project(tmp_path, files)
+    explanation = explain_plan(build_plan(load_graph(tmp_path, context=CTX)), load_ops_config(tmp_path), concurrency=1)
+    assert explanation.unchecked == ()
+    assert (explanation.totals["scan_bytes"], explanation.totals["transfer_bytes"]) == (300, 7)
+    assert [v.budget for v in explanation.violations] == ["max_scan_bytes"]
 
 
 def test_ops_config_rejects_bad_budgets(tmp_path: Path) -> None:
@@ -533,9 +571,11 @@ def test_cli_report_diagnose_readiness_and_explain(
         ("http://host:8080/path", "http://host:8080/path"),
         ("GET http://host:8080/api?email=bob@example.com 200", "GET http://host:8080/api?email=bob@example.com 200"),
         ("https://host:443/users/@alice", "https://host:443/users/@alice"),
-        ("https://u:pw@host:8080/api?e=a@b.com", "https://u:<redacted>@host:8080/api?e=a@b.com"),
-        ("https://u:pw@host/users/@alice", "https://u:<redacted>@host/users/@alice"),
+        ("https://u:pw@host:8080/api?e=a@b.com", "https://u:<redacted>@b.com"),
+        ("https://u:pw@host/users/@alice", "https://u:<redacted>@alice"),
         ("https://user:p@ss/w@host/x", "https://user:<redacted>@host/x"),
+        ("postgresql://admin:p@ss@db.example.com", "postgresql://admin:<redacted>@db.example.com"),
+        ("smtp://user:P@ss.w0rd@mail.example.com", "smtp://user:<redacted>@mail.example.com"),
         ("https://user:1234@host/x", "https://user:<redacted>@host/x"),
         ("https://user:p?x@host/y", "https://user:<redacted>@host/y"),
         ("jdbc:x://h;user=a;password=abc def;db=1", "jdbc:x://h;user=a;password=<redacted>;db=1"),
@@ -662,3 +702,598 @@ def test_url_credential_masking_stays_bounded_in_time() -> None:
     redact_text("https://user:" + "@/" * 40_000 + "?x", limit=200_000)
     redact_text("https://user:12/" + "@" * 40_000, limit=200_000)
     assert time.perf_counter() - started < 5
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            '{"health":"http://host:8080/ok","db":"postgres://u:pw@db/x"}',
+            '{"health":"http://host:8080/ok","db":"postgres://u:<redacted>@db/x"}',
+        ),
+        ("http://h:80/,postgres://u:secret@db/x", "http://h:80/,postgres://u:<redacted>@db/x"),
+        ("https://user:1234/secret@host/x", "https://user:<redacted>@host/x"),
+        ("https://u:a@b?c@host/x", "https://u:<redacted>@host/x"),
+        ("https://user:p@ss?word@host/x", "https://user:<redacted>@host/x"),
+        ("https://u:pa/@host/x", "https://u:<redacted>@host/x"),
+        ("https://u:pw@host/api/users/bob@example.com", "https://u:<redacted>@example.com"),
+        ("https://u:pw@host:8080/api/users/bob@example.com", "https://u:<redacted>@example.com"),
+        ("https://host:8080/api/users/bob@example.com", "https://host:8080/api/users/bob@example.com"),
+        ("https://u:pw@example.com", "https://u:<redacted>@example.com"),
+        ("postgres://bob:p/ss@word@db.example.com", "postgres://bob:<redacted>@db.example.com"),
+        ("postgres://bob:p?ss@word@db.example.com", "postgres://bob:<redacted>@db.example.com"),
+        ("postgres://bob:p#ss@word@db.example.com", "postgres://bob:<redacted>@db.example.com"),
+        ("postgres://bob:a/b@c.d@e.f", "postgres://bob:<redacted>@e.f"),
+        ("postgres://bob:p/ss@word@db.example.com/x", "postgres://bob:<redacted>@db.example.com/x"),
+        ("postgres://bob:p/ss@word@db.example.com/users/a@b.com", "postgres://bob:<redacted>@b.com"),
+        ("postgres://bob:p/s/s@word@db.example.com", "postgres://bob:<redacted>@db.example.com"),
+        ("postgres://bob:p/ss@wo@rd@db.example.com", "postgres://bob:<redacted>@db.example.com"),
+        ("see postgres://bob:p/ss@word@db.example.com now", "see postgres://bob:<redacted>@db.example.com now"),
+        ("https://u:pw@host/a/bob@x.com", "https://u:<redacted>@x.com"),
+        ("postgres://admin:p@ss/word@db.example.com", "postgres://admin:<redacted>@db.example.com"),
+        ("postgres://admin:p@ss?word@db.example.com", "postgres://admin:<redacted>@db.example.com"),
+        ("redis://u:x@y/z@cache.example.com", "redis://u:<redacted>@cache.example.com"),
+        ("postgres://u:p@ss#w@db.example.com:5432/x", "postgres://u:<redacted>@db.example.com:5432/x"),
+        ("redis://u:p@ss@[::1]:6379/0", "redis://u:<redacted>@[::1]:6379/0"),
+        ("x://u:pw@", "x://u:<redacted>@"),
+        ("x://u:5432/p@ss/w@h.example.com/x", "x://u:<redacted>@h.example.com/x"),
+        ('{"d":"postgres://u:p@ss/w@db.example.com"}', '{"d":"postgres://u:<redacted>@db.example.com"}'),
+    ],
+)
+def test_url_credentials_are_masked_after_the_separator_rules(text: str, expected: str) -> None:
+    out = redact_text(text)
+    assert out == expected
+    assert redact_text(out) == expected
+
+
+def test_url_credential_masking_with_many_urls_and_addresses_stays_bounded_in_time() -> None:
+    started = time.perf_counter()
+    out = redact_text("http://h:80/,a://u:p@x.y/z " * 20_000, limit=1_000_000)
+    redact_text("https://u:" + "a@b.c" * 40_000, limit=300_000)
+    redact_text("x://a:1/" * 40_000, limit=500_000)
+    assert time.perf_counter() - started < 5
+    assert "p@x" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("lowpass=100 highpass=200 bandpass=300 multipass=4", "lowpass=100 highpass=200 bandpass=300 multipass=4"),
+        ("clientsecrets=s3cretval", "clientsecrets=<redacted>"),
+        ("appsecrets: s3cretval", "appsecrets: <redacted>"),
+        (
+            "dbpass=a ldappass=b mypass=c smtppass=d",
+            "dbpass=<redacted> ldappass=<redacted> mypass=<redacted> smtppass=<redacted>",
+        ),
+        ("passwords=a secrets=b", "passwords=<redacted> secrets=<redacted>"),
+        ("apikeys=abc compass=n tokens=1 secretsmanager=1", "apikeys=<redacted> compass=n tokens=1 secretsmanager=1"),
+    ],
+)
+def test_pass_suffix_is_allow_listed_and_compound_plurals_are_masked(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+def test_open_pass_suffix_masks_keystore_and_database_credentials() -> None:
+    assert (
+        redact_text("keytool -storepass=changeit -keypass=hunter2")
+        == "keytool -storepass=<redacted> -keypass=<redacted>"
+    )
+    assert (
+        redact_text("postgrespass=hunter2 vaultpass=s3cr3t jdbcpass=x")
+        == "postgrespass=<redacted> vaultpass=<redacted> jdbcpass=<redacted>"
+    )
+    assert (
+        redact_text("bypass=1 surpass=2 trespass=3 impass=4 underpass=5")
+        == "bypass=1 surpass=2 trespass=3 impass=4 underpass=5"
+    )
+
+
+def test_allow_listed_suffix_keeps_linear_time() -> None:
+    out = redact_text("dbpass=a lowpass=1 clientsecrets=b " * 20_000, limit=100_000)
+    assert "lowpass=1" in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('passwords=["alpha", "beta"]', "passwords=<redacted>"),
+        ("secret=['alpha', 'beta'] next=1", "secret=<redacted> next=1"),
+        ('{"token": ["a", "b"], "ok": 1}', '{"token": <redacted>, "ok": 1}'),
+        ("secrets: [alpha, beta]", "secrets: <redacted>"),
+        ("password=[[a, b], [c]] tail", "password=<redacted> tail"),
+        ('password=["a]b", "c"] tail', "password=<redacted> tail"),
+        ("password=[a, b\nnext=1", "password=<redacted>\nnext=1"),
+        ("password=[a, b", "password=<redacted>"),
+        ('"passwords": [\n  "hunter2",\n  "swordfish"\n]', '"passwords": <redacted>'),
+        ("secrets: [\n  a,\n  [b, c],\n  'd]'\n] tail", "secrets: <redacted> tail"),
+    ],
+)
+def test_bracketed_list_values_under_secret_keys_are_masked_whole(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+def test_bracketed_list_masking_keeps_linear_time() -> None:
+    out = redact_text("password=[a, [b, c], 'd'] ok=1 " * 20_000 + "secret=[" * 20_000, limit=100_000)
+    assert "ok=1" in out
+
+
+def test_multiline_bracketed_list_masking_keeps_linear_time() -> None:
+    out = redact_text("secret=[\n  a,\n" * 20_000 + "password=[x, y] ok=1", limit=1_000_000)
+    assert "x, y" not in out
+
+
+_HUNTER_LIST = 'password: [\n  "hunter2"\n]\n'
+
+
+@pytest.mark.parametrize(
+    "prefix",
+    [
+        "token=[\n" * 5,
+        "token=[\n" * 500,
+        "secret=[a,\n" * 50,
+        "password=[\n[\n[\n",
+        "token=[ 'x\n" * 20,
+        "token=[\n" * 5 + "unclosed text\n" * 20,
+    ],
+    ids=["five", "many", "items", "nested", "single-quote", "with-text"],
+)
+def test_earlier_unclosed_brackets_do_not_unmask_a_later_secret_list(prefix: str) -> None:
+    out = redact_text(prefix + _HUNTER_LIST + "x" * 20_000, limit=100_000)
+    assert "hunter2" not in out
+    assert "password: <redacted>" in out
+
+
+def test_earlier_unclosed_double_quote_brackets_still_mask_the_later_secret() -> None:
+    out = redact_text('token=[ "x\n' * 20 + _HUNTER_LIST + "x" * 20_000, limit=100_000)
+    assert "hunter2" not in out
+    assert out.startswith("token=<redacted>")
+
+
+def test_unclosed_prefix_reproduction_masks_the_later_list() -> None:
+    out = redact_text("token=[\n" * 5 + 'password: [\n  "hunter2"\n]\n' + "x" * 20000)
+    assert "hunter2" not in out
+
+
+def test_bracket_masking_leaves_ordinary_text_unchanged() -> None:
+    text = "items = [1, 2, 3]\nnames: [alpha, beta]\nmatrix=[[1, 2],\n[3, 4]]\nnote: see [docs] and [more\nend"
+    assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ('secrets: [\n  "alpha",\n  it\'s-beta\n]', "secrets: <redacted>"),
+        ("password: [abc'def,\n ghi]", "password: <redacted>"),
+        ("password: [ 'abc,\n ghi]", "password: <redacted>"),
+        ("secrets: [\n  james' book,\n  beta\n]", "secrets: <redacted>"),
+        ("secrets: [don't, can't,\r\n  won't]\r\nok=1", "secrets: <redacted>\r\nok=1"),
+        ("secrets: [\n  [it's, a],\n  [b]\n] tail", "secrets: <redacted> tail"),
+        ('secrets: [\n  it\'s\n]\npassword: [\n  "h"\n]', "secrets: <redacted>\npassword: <redacted>"),
+        ("secrets: [\n  'it''s',\n  \"it's\"\n]", "secrets: <redacted>"),
+        ("'tis: 1\nsecrets: [\n  a,\n  b\n]", "'tis: 1\nsecrets: <redacted>"),
+        ('secrets: [\n  "a",\n  say "hi\n]', "secrets: <redacted>"),
+        ("secrets: [\n  `a`,\n  say `hi\n]", "secrets: <redacted>"),
+        ('password: [ "abc,\n ghi]', "password: <redacted>"),
+        ("password: [ `abc,\n ghi]", "password: <redacted>"),
+        ('secrets: [\n  2" pipe,\n  beta\n]', "secrets: <redacted>"),
+        (
+            'secrets: [\n  "it\'s",\n  `x`,\n  say "hi\n]\npassword: [\n  b\n]',
+            "secrets: <redacted>\npassword: <redacted>",
+        ),
+    ],
+)
+def test_multiline_secret_lists_with_lone_quotes_are_masked_whole(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "don't leak [it's fine], won't you? the dog's bone",
+        "names: [it's, o'neil,\n ghi]",
+        "items = ['a', 'b']\nnote: 'quoted' and it's here",
+        "tokenize: [it's,\n  not]\nthe dogs' bowl",
+        "I can't say: 'maybe' [or\nnot]",
+        'say "hi [or\nnot] ok',
+        "run `ls [or\nnot] ok",
+        'names: [say "hi,\n ghi]',
+        "names: [`x,\n ghi]",
+        'a 2" pipe, b: "ok"',
+    ],
+)
+def test_ordinary_apostrophe_text_is_returned_unchanged(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_secret_list_masking_leaves_following_apostrophe_prose_unchanged() -> None:
+    assert redact_text("secrets: [a, b]\nthe dog's bone, don't") == "secrets: <redacted>\nthe dog's bone, don't"
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "secret=[ it's\n",
+        "token=[ 'x\n",
+        "token=[a'b,\n",
+        "token=[ james'\n[",
+        "token=['\n",
+        "secret=[ it's, 'x',\n",
+        'token=[ "x\n',
+        'token=[ say "hi,\n',
+        'token=["\n',
+        "token=[ `x\n",
+        "token=[ say `hi,\n",
+        "token=[`\n",
+    ],
+    ids=[
+        "mid-word",
+        "lone-leading",
+        "mid-comma",
+        "trailing",
+        "bare",
+        "mixed",
+        "dq",
+        "dq-mid",
+        "dq-bare",
+        "bt",
+        "bt-mid",
+        "bt-bare",
+    ],
+)
+def test_lone_apostrophe_list_scan_is_linear_in_time(unit: str) -> None:
+    for size in (4_096, 65_536):
+        text = unit * (size // len(unit)) + _HUNTER_LIST
+        started = time.perf_counter()
+        out = redact_text(text, limit=1_000_000)
+        assert time.perf_counter() - started < 2.0
+        assert "hunter2" not in out
+
+
+def test_bracket_scan_budget_is_not_exhausted_by_early_input_at_scale() -> None:
+    for size in (4_000, 64_000):
+        out = redact_text("token=[\n" * (size // 8) + _HUNTER_LIST, limit=1_000_000)
+        assert "hunter2" not in out
+
+
+def test_bracket_scan_stays_bounded_in_time_including_quote_mismatched_brackets() -> None:
+    def run(n: int) -> float:
+        started = time.perf_counter()
+        redact_text("token=[\n" * n + _HUNTER_LIST, limit=1_000_000)
+        redact_text("token=['[\n" * n + _HUNTER_LIST, limit=1_000_000)
+        redact_text('token=["[\n' * n + _HUNTER_LIST, limit=1_000_000)
+        redact_text("token=[ 'a\n[ " * n + _HUNTER_LIST, limit=1_000_000)
+        redact_text("token=['[' [\n" * n + _HUNTER_LIST, limit=1_000_000)
+        return time.perf_counter() - started
+
+    small, large = run(500), run(8_000)
+    assert large < 5
+    assert large < max(small, 0.01) * 16 * 8
+
+
+@pytest.mark.parametrize(
+    "key",
+    [
+        "firewallpass",
+        "simpass",
+        "callpass",
+        "smallpass",
+        "xlowpass",
+        "mybypass",
+        "dbcompass",
+        "tunderpass",
+        "ximpass",
+        "Firewallpass",
+    ],
+)
+def test_qualifier_ending_in_exempt_word_is_still_a_credential_key(key: str) -> None:
+    out = redact_text(f"{key}=hunter2 tail")
+    assert "hunter2" not in out
+    assert out == f"{key}=<redacted> tail"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "lowpass=1",
+        "highpass=1",
+        "bandpass=1",
+        "allpass=1",
+        "multipass=1",
+        "compass=1",
+        "bypass=1",
+        "overpass=1",
+        "surpass=1",
+        "trespass=1",
+        "underpass=1",
+        "impass=1",
+        "my_lowpass=1",
+        "cfg.bypass=1",
+    ],
+)
+def test_whole_word_exempt_pass_keys_stay_unmasked(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_whole_qualifier_pass_denylist_stays_linear() -> None:
+    timings = []
+    for size in (4_000, 64_000):
+        started = time.perf_counter()
+        redact_text("firewallpass=a lowpass=b " * (size // 24), limit=500_000)
+        timings.append(time.perf_counter() - started)
+    assert timings[1] < 5.0
+
+
+def test_bare_host_url_password_with_slash_and_at_stays_bounded_in_time() -> None:
+    def run(n: int) -> float:
+        started = time.perf_counter()
+        redact_text("postgres://bob:p/ss" + "@w" * n + "@db.example.com", limit=1_000_000)
+        redact_text("postgres://bob:p/ss" + "@w.x" * n, limit=1_000_000)
+        return time.perf_counter() - started
+
+    assert run(4_000) < 5
+    assert run(64_000) < 5
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://example.com/users/a@b.com",
+        "https://example.com/p/ss@word",
+        "https://example.com?mail=a@b.com",
+        "https://example.com/a/@alice/x",
+        "https://example.com/a?x=1&y=p/q@r.s",
+        "https://user@example.com/a/b@c.com",
+        "ping me at a@b.com? or c@d.org/now",
+        "mail a@b.com/c@d.org today",
+    ],
+)
+def test_url_masking_does_not_over_redact_bare_host_paths_and_prose(text: str) -> None:
+    assert redact_text(text) == text
+
+
+_PASSWORD_PARTS = ("@", "/", "?", "#")
+_ORDERED_PASSWORDS = [
+    "Zq9" + "Kw7".join(order)
+    for size in range(1, len(_PASSWORD_PARTS) + 1)
+    for order in itertools.permutations(_PASSWORD_PARTS, size)
+]
+
+
+@pytest.mark.parametrize("host", ["db", "db.example.com", "[::1]"])
+@pytest.mark.parametrize("tail", ["", "/x", "/x/y", ":5432", ":5432/x", "?sslmode=require", "#frag"])
+@pytest.mark.parametrize("password", _ORDERED_PASSWORDS)
+def test_url_password_is_masked_whole_for_every_ordering_of_separator_characters(
+    password: str, tail: str, host: str
+) -> None:
+    out = redact_text(f"postgres://bob:{password}@{host}{tail} end")
+    assert out == f"postgres://bob:<redacted>@{host}{tail} end"
+    assert "Zq9" not in out
+    assert "Kw7" not in out
+    assert redact_text(out) == out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "https://example.com/users/a@b.com",
+        "https://host:8080/api/users/bob@example.com",
+        "https://host:8080/api?email=a@b.com",
+        "https://host:443/users/@alice/x",
+        "ping me at a@b.com or c@d.org/now",
+        "postgres://u@db.example.com/x",
+        "see https://example.com:8080/a b@c.d",
+        "user:name@host is not a url",
+        "mailto:bob@example.com",
+    ],
+)
+def test_url_masking_leaves_text_without_a_url_credential_exactly_unchanged(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_url_userinfo_separator_scan_is_linear_at_4k_and_64k() -> None:
+    def run(n: int) -> float:
+        started = time.perf_counter()
+        for body in ("@a/" * n, "@a.b" * n, "@" * n, "@w?#/" * n, "/" * n + "@h"):
+            redact_text("postgres://bob:p" + body, limit=2_000_000)
+            redact_text("postgres://bob:1234" + body, limit=2_000_000)
+        return time.perf_counter() - started
+
+    assert run(4_000) < 5
+    assert run(64_000) < 5
+
+
+_QUOTES = ['"', "'", "`"]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        'passwords: [\n  abc"def,\n  s3cr3t\n]\nname: "app"\n',
+        "passwords = [\n  'lone,\n  s3cr3t\n]\nINFO user='bob' done",
+        "token=[ 'a\n" * 10 + "password: [\n  hunter2,\n  s3cr3t\n]\n" + "x" * 3000 + " 'bob' ",
+    ],
+    ids=["double-quote", "single-quote", "repeated-prefix"],
+)
+def test_lone_quote_with_a_later_closer_never_unmasks_the_secret_list(text: str) -> None:
+    out = redact_text(text, limit=1_000_000)
+    assert "s3cr3t" not in out
+    assert "hunter2" not in out
+
+
+@pytest.mark.parametrize("quote", _QUOTES)
+@pytest.mark.parametrize("prefixes", [0, 1, 7])
+@pytest.mark.parametrize(
+    "closer", ["", 'name: "app"\n', "INFO user='bob' done\n", "run `ls`\n", "a b\n" * 3 + "'z' \"y\" `x`"]
+)
+def test_generated_quote_variants_close_the_secret_list_class(quote: str, prefixes: int, closer: str) -> None:
+    prefix = f"token=[ {quote}a\n" * prefixes
+    text = f"{prefix}password: [\n  {quote}lone,\n  s3cr3t\n]\n{closer}"
+    out = redact_text(text, limit=1_000_000)
+    assert "s3cr3t" not in out
+    assert "lone" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("password: [ 'x,\n  a\n  b\nname: 1\n", "password: <redacted>\nname: 1\n"),
+        ("  password: [ 'x,\n    a\n  b: 1\n", "  password: <redacted>\n  b: 1\n"),
+        ("password: [ 'x,\n  a\n\n  b\n", "password: <redacted>\n\n  b\n"),
+        ("password: [ 'x,\n  a", "password: <redacted>"),
+        ("password: [ 'x,\r\n  a\r\nname: 1\r\n", "password: <redacted>\r\nname: 1\r\n"),
+        ("password: [a, b]\n  note\n", "password: <redacted>\n  note\n"),
+        ("items: [ 'x,\n  a\n", "items: [ 'x,\n  a\n"),
+        ("x = 'q' and password: [a]\nname: 'z'\n", "x = 'q' and password: <redacted>\nname: 'z'\n"),
+    ],
+)
+def test_unresolved_secret_bracket_masks_only_its_indented_continuation(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize("unit", ["token=[ 'a\n", 'token=[ "a\n', "token=[ `a\n", "token=['[' [\n", "token=[\\\n"])
+def test_secret_list_scan_is_one_linear_pass(unit: str) -> None:
+    def run(size: int) -> float:
+        text = unit * (size // len(unit)) + _HUNTER_LIST + "x" * 3000 + " 'bob' "
+        started = time.perf_counter()
+        out = redact_text(text, limit=1_000_000)
+        elapsed = time.perf_counter() - started
+        assert "hunter2" not in out
+        return elapsed
+
+    small, large = run(4_096), run(65_536)
+    assert large < 3.0
+    assert large < max(small, 0.01) * 16 * 4
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "postgresql://app:Pa@ss!@%2Fvar%2Frun%2Fpostgresql/app",
+            "postgresql://app:<redacted>@%2Fvar%2Frun%2Fpostgresql/app",
+        ),
+        (
+            "postgresql://admin:Adm1n@2024!@%2Fcloudsql%2Fproj%3Aregion%3Ainst/db",
+            "postgresql://admin:<redacted>@%2Fcloudsql%2Fproj%3Aregion%3Ainst/db",
+        ),
+        ("postgres://u:p@ss!w@[fe80::1%25eth0]:5432/db", "postgres://u:<redacted>@[fe80::1%25eth0]:5432/db"),
+        ("sftp://deploy:p@ss!@files.example.com:/srv/data", "sftp://deploy:<redacted>@files.example.com:/srv/data"),
+    ],
+)
+def test_url_userinfo_reviewer_reproductions_keep_no_password_tail(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+_SEPARATOR_SYMBOLS = ["!", "$", "*", "%", "&", "+", "=", "~", "a", "7"]
+_HOST_KINDS = [
+    "db",
+    "db.example.com",
+    "10.0.0.5",
+    "[::1]",
+    "[fe80::1%25eth0]",
+    "%2Fvar%2Frun%2Fpostgresql",
+    "files.example.com:/srv/data",
+]
+
+
+@pytest.mark.parametrize("host", _HOST_KINDS)
+@pytest.mark.parametrize("tail", ["", "/app", ":5432/app", "?sslmode=require"])
+@pytest.mark.parametrize("symbol", _SEPARATOR_SYMBOLS)
+def test_url_password_with_at_then_symbol_is_masked_whole_for_every_host_kind(
+    symbol: str, tail: str, host: str
+) -> None:
+    out = redact_text(f"postgres://bob:Zq9@{symbol}Kw7@{host}{tail} end")
+    assert out == f"postgres://bob:<redacted>@{host}{tail} end"
+    assert "Zq9" not in out
+    assert "Kw7" not in out
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("https://u:pw@host/x?mail=a@b.com", "https://u:<redacted>@b.com"),
+        ("https://u:pw@host/users/@alice", "https://u:<redacted>@alice"),
+        ("https://u@host/x and https://v:q@h/y", "https://u@host/x and https://v:<redacted>@h/y"),
+        ("https://host:8080/api?e=a@b.com", "https://host:8080/api?e=a@b.com"),
+        ("postgres://u@db/x p@ss", "postgres://u@db/x p@ss"),
+        (
+            "see https://a.example.com/x@y then https://u:p@h/z",
+            "see https://a.example.com/x@y then https://u:<redacted>@h/z",
+        ),
+    ],
+)
+def test_url_userinfo_rightmost_separator_exact_outputs(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+def test_url_userinfo_rightmost_separator_is_linear_at_4k_and_64k() -> None:
+    def run(n: int) -> float:
+        started = time.perf_counter()
+        for body in ("@%2F" * n, "@[::1%25z]" * n, "@h:/p" * n, "@!" * n):
+            redact_text("postgres://bob:p" + body, limit=2_000_000)
+        return time.perf_counter() - started
+
+    assert run(4_000) < 5
+    assert run(64_000) < 5
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (
+            "redis://:S3cretPw@cache.example.com:6379/0",
+            "redis://:<redacted>@cache.example.com:6379/0",
+        ),
+        ("REDIS_URL=redis://:S3cretPw@cache:6379/0", "REDIS_URL=redis://:<redacted>@cache:6379/0"),
+        ("rediss://:S3cretPw@cache:6380", "rediss://:<redacted>@cache:6380"),
+    ],
+)
+def test_url_empty_user_reviewer_reproductions_mask_the_password(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize("host", ["cache", "cache.example.com", "10.0.0.5", "[::1]", "%2Fvar%2Frun%2Fredis"])
+@pytest.mark.parametrize("tail", ["", "/0", ":6379/0", "?ssl=true"])
+@pytest.mark.parametrize("password", ["Zq9", "Zq9@Kw7", "Zq9/Kw7", "Zq9!Kw7"])
+@pytest.mark.parametrize("user", ["", "bob"])
+def test_url_password_is_masked_for_empty_and_non_empty_user(user: str, password: str, tail: str, host: str) -> None:
+    out = redact_text(f"redis://{user}:{password}@{host}{tail} end")
+    assert out == f"redis://{user}:<redacted>@{host}{tail} end"
+    assert "Zq9" not in out
+    assert "Kw7" not in out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "scheme://:8080",
+        "scheme://:8080/x",
+        "scheme://:8080?x=1",
+        "scheme://:8080#frag",
+        "scheme://:8080/users/@alice",
+        "scheme://:8080/a/b.c",
+        "tcp://::1",
+        "see redis://: and more",
+        "redis://cache:6379/0",
+    ],
+)
+def test_url_without_an_empty_user_credential_is_exactly_unchanged(text: str) -> None:
+    assert redact_text(text) == text
+
+
+def test_url_empty_user_scan_is_linear_at_4k_and_64k() -> None:
+    def run(n: int) -> float:
+        started = time.perf_counter()
+        for text in (
+            "redis://" + ":" * n,
+            "redis://:" * n,
+            "redis://:p" + "@a/" * n,
+            "redis://:" + "x" * n,
+            "redis://:8080" + "/x" * n,
+        ):
+            redact_text(text, limit=2_000_000)
+        return time.perf_counter() - started
+
+    small, large = run(4_000), run(64_000)
+    assert large < 5
+    assert large < max(small, 0.01) * 16 * 4

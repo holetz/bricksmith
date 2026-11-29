@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import time
+import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import BricksmithError, PlanError, ValidationError
+from bricksmith.features.record import collecting
 from bricksmith.ops.events import (
     RUN_FINISHED,
     RUN_STARTED,
@@ -18,21 +21,28 @@ from bricksmith.ops.events import (
     RunEvents,
 )
 from bricksmith.plan import PlanEntry, check_authorization, validate_plan
+from bricksmith.plan.build import DEFAULT_OPERATION
 from bricksmith.plan.model import RUN
 from bricksmith.runner.context import TaskContext
-from bricksmith.runner.loader import load_task_function
+from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
+from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.features.record import EngineChoice
     from bricksmith.graph import TaskGraph
+    from bricksmith.monitor.stability.config import NotifyPolicy
+    from bricksmith.monitor.stability.incident import Upstream
     from bricksmith.ops.events import EventSink
+    from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan import Plan
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.tasks.base import Task
 
-    type Loader = Callable[[Path, str, str], Callable[..., object]]
+    type Loader = Callable[[Path, str, str], type[Task]]
 
 
 @dataclass(frozen=True)
@@ -68,6 +78,11 @@ class _Worker:
     sleep: Callable[[float], None]
     externals: ExternalProvider | None = None
     events: RunEvents | None = None
+    run_id: str = ""
+    notifier: AlertNotifier | None = None
+    notify: NotifyPolicy | None = None
+    reprocess: tuple[str, ...] = ()
+    incidents: dict[str, tuple[Upstream, ...]] = field(default_factory=dict)
 
     def __call__(self, entry: PlanEntry) -> TaskResult:
         result = self._execute(entry)
@@ -78,10 +93,16 @@ class _Worker:
         started = time.monotonic()
         events = self.events
         try:
-            function = self.loader(self.root, entry.path, entry.function)
+            cls = self.loader(self.root, entry.path, entry.cls)
         except Exception as error:  # noqa: BLE001 - any import failure is a task failure
             return TaskResult(
                 entry.task_id, FAILED, "import failed", 0, _error(error), seconds=time.monotonic() - started
+            )
+        try:
+            _check_declaration(cls, entry)
+        except ValidationError as error:
+            return TaskResult(
+                entry.task_id, FAILED, "declaration changed", 0, _error(error), seconds=time.monotonic() - started
             )
         attempts = 0
         wait_for = self.retry.delay
@@ -89,14 +110,18 @@ class _Worker:
             attempts += 1
             if events:
                 events.emit(TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry))
-            ctx = TaskContext(entry, self.execution, self.table_io, self.granted, self.externals)
+            ctx = TaskContext(
+                entry, self.execution, self.table_io, self.granted, self.externals, reprocess=self.reprocess
+            )
+            choices: list[EngineChoice] = []
             try:
-                function(ctx)
+                with collecting() as choices:
+                    cls().run(ctx)
             except Exception as error:  # noqa: BLE001 - task code may raise anything
                 if attempts >= self.retry.max_attempts or isinstance(error, BricksmithError):
                     return TaskResult(
                         entry.task_id, FAILED, "task raised", attempts, _error(error), (), tuple(ctx.writes),
-                        time.monotonic() - started,
+                        time.monotonic() - started, feature_engines=_engines(choices),
                     )  # fmt: skip
                 if events:
                     events.emit(
@@ -105,9 +130,85 @@ class _Worker:
                 self.sleep(wait_for)
                 wait_for *= self.retry.backoff
             else:
-                return TaskResult(
-                    entry.task_id, SUCCEEDED, "", attempts, None, (), tuple(ctx.writes), time.monotonic() - started
-                )  # fmt: skip
+                return self._observe(cls, entry, ctx, attempts, started, engines=_engines(choices))
+
+    def _observe(  # noqa: PLR0913 - the task class and what its run produced
+        self,
+        cls: type[Task],
+        entry: PlanEntry,
+        ctx: TaskContext,
+        attempts: int,
+        started: float,
+        *,
+        engines: tuple[dict[str, object], ...] = (),
+    ) -> TaskResult:
+        """Run the checks of a ``StabilityMonitor`` or ``ModelMonitor`` task after it succeeded; a gate may fail it."""
+        stability: tuple[dict[str, object], ...] = ()
+        models: tuple[dict[str, object], ...] = ()
+        reason, failure = "", None
+        if issubclass(cls, StabilityMonitor):
+            from bricksmith.monitor.stability.hook import incidents_of, run_stability  # noqa: PLC0415 - declaring
+
+            seen = tuple(u for d in entry.depends_on for u in self.incidents.get(d, ()))
+            found, failure = run_stability(ctx, self.run_id, self.notifier, self.notify, self.root, upstream=seen)
+            self.incidents[entry.task_id] = incidents_of(
+                found
+            )  # read by the dependents, which start after this returns
+            stability = tuple(o.to_dict() for o in found)
+            reason = "stability check failed" if failure else ""
+        if issubclass(cls, ModelMonitor):
+            from bricksmith.monitor.model.hook import run_model_monitoring  # noqa: PLC0415 - only for declaring tasks
+
+            measured, model_failure = run_model_monitoring(ctx, self.run_id, self.root)
+            models = tuple(o.to_dict() for o in measured)
+            if failure is None and model_failure is not None:
+                reason, failure = "model monitoring check failed", model_failure
+        state, error = (FAILED, _error(failure)) if failure is not None else (SUCCEEDED, None)
+        return TaskResult(
+            entry.task_id, state, reason, attempts, error, (), tuple(ctx.writes), time.monotonic() - started,
+            stability, models, engines,
+        )  # fmt: skip
+
+
+def _plain(value: object) -> object:
+    """Return ``value`` as JSON would carry it, so a plan read from a file compares equal."""
+    return json.loads(json.dumps(value, sort_keys=True, default=str))
+
+
+def _check_declaration(cls: type[Task], entry: PlanEntry) -> None:
+    """Fail when the imported class declares other effects than the planned node (kind, options, sinks, sizes).
+
+    Identity, outputs and reads are left out: the loader finds the class by name and the write guard
+    refuses outputs outside the plan's targets. A period table's slice options are resolved by the plan.
+    """
+    declared = cls.declaration
+    options = dict(declared.options)
+    planned = [dict(t.options) for t in entry.targets[: len(declared.outputs)]]
+    if isinstance(options.pop("period", None), dict):
+        options.pop("partitions", None)
+        for item in planned:
+            item.pop("partitions", None)
+    operations = tuple(sorted(declared.operations)) or (str(options.get("write") or DEFAULT_OPERATION),)
+    found = {
+        "kind": (declared.kind, entry.kind),
+        "options": ([options] * len(planned), planned),
+        "operations": ([operations] * len(planned), [t.operations for t in entry.targets[: len(planned)]]),
+        "protected": ([declared.protected] * len(planned), [t.protected for t in entry.targets[: len(planned)]]),
+        "external_sinks": (sorted(declared.external_sinks), entry.sinks),
+        "ops": (declared.ops, entry.ops),
+    }
+    drift = [name for name, (now, then) in found.items() if _plain(now) != _plain(then)]
+    if drift:
+        msg = (
+            f"{entry.task_id}: the imported class {entry.cls} declares other {', '.join(drift)} than the plan; "
+            "plan again from the current source"
+        )
+        raise ValidationError(msg)
+
+
+def _engines(choices: list[EngineChoice]) -> tuple[dict[str, object], ...]:
+    """Return the feature engine choices a task recorded, serializable."""
+    return tuple(c.to_dict() for c in choices)
 
 
 def _targets(entry: PlanEntry) -> tuple[str, ...]:
@@ -118,7 +219,11 @@ def _emit_finished(events: RunEvents | None, entry: PlanEntry, result: TaskResul
     """Emit ``task_finished`` for a result, with its classified error and the upstream that blocked it."""
     if events is None:
         return
-    fields = {"blocked_by": list(result.blocked_by), "reason": result.reason}
+    fields: dict[str, object] = {"blocked_by": list(result.blocked_by), "reason": result.reason}
+    if result.stability:
+        fields["stability"] = [dict(s) for s in result.stability]
+    if result.model_monitoring:
+        fields["model_monitoring"] = [dict(m) for m in result.model_monitoring]
     events.emit(
         TASK_FINISHED,
         task_id=result.task_id,
@@ -155,11 +260,14 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     retry: RetryPolicy | None = None,
     dry_run: bool = False,
     fail_fast: bool = False,
-    loader: Loader = load_task_function,
+    loader: Loader = load_task_class,
     sleep: Callable[[float], None] = time.sleep,
     externals: ExternalProvider | None = None,
     events: EventSink | None = None,
     run_id: str | None = None,
+    notifier: AlertNotifier | None = None,
+    notify: object = None,
+    reprocess: Sequence[str] = (),
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -171,6 +279,14 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     With an ``events`` sink the run emits structured events (``run_started``, ``task_started``,
     ``task_retry``, ``task_finished``, ``run_finished``; see :mod:`bricksmith.ops`); the sink never
     changes the report, and its failures are ignored.
+
+    With a ``notifier`` the stability alerts that open, escalate or recur are delivered through it after the task's
+    rows are stored. ``notify`` is the project default policy (``True``, ``False`` or ``{on, min_severity}``) for
+    tasks whose ``stability`` declaration has no ``notify`` of its own; without it only declared tasks notify.
+    Delivery never fails a task and never changes the report.
+
+    ``reprocess`` lists the periods (or ``first..last`` ranges) the run rewrites: every task that declares
+    ``stability`` re-profiles those it has, so a backfill is judged again without raising ``refresh_periods``.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -196,12 +312,19 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
 
     granted = frozenset((g.object, op) for g in plan.grants for op in g.operations)
     worker = _Worker(
-        Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream
-    )
+        Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream,
+        stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
+    )  # fmt: skip
     _drive(worker, pending, results, {e.task_id for e in plan.entries}, limit, fail_fast=fail_fast)
     for entry in pending:
         results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, "run stopped after a failure")
     return _finish(plan, results, stream, dry_run=False, limit=limit)
+
+
+def _policy(notify: object) -> NotifyPolicy | None:
+    from bricksmith.monitor.stability.config import parse_notify  # noqa: PLC0415 - only with a project default
+
+    return None if notify is None else parse_notify(notify)
 
 
 def _finish(
@@ -219,7 +342,9 @@ def _finish(
 
 
 def _report(plan: Plan, results: dict[str, TaskResult], *, dry_run: bool, limit: int) -> RunReport:
-    ordered = tuple(results[e.task_id] for e in plan.entries)
+    ordered = tuple(
+        replace(results[e.task_id], period=e.period.key) if e.period else results[e.task_id] for e in plan.entries
+    )
     return RunReport(plan.fingerprint, dry_run, limit, ordered)
 
 

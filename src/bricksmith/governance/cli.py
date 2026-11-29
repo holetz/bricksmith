@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
 from bricksmith.governance.adapter import apply_plan, read_live, spark_runner
-from bricksmith.governance.config import desired_state, load_config
+from bricksmith.governance.config import desired_state, load_config, task_resources, with_task_resources
 from bricksmith.governance.model import LiveResource
 from bricksmith.governance.planner import audit_governance, plan_governance
 from bricksmith.governance.report import governance_findings, governance_report
@@ -47,6 +47,10 @@ def _variables(args: argparse.Namespace, default_catalog: str | None) -> dict[st
 
 def _prepare(args: argparse.Namespace) -> tuple[GovernanceConfig, DesiredState, str | None]:
     config = load_config(args.config)
+    if args.project:
+        from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when tasks are included
+
+        config = with_task_resources(config, task_resources(load_graph(args.project)))
     context = context_from_args(args)
     today = dt.date.fromisoformat(args.today) if args.today else dt.datetime.now(dt.UTC).date()
     desired = desired_state(
@@ -117,6 +121,7 @@ def _common(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--config", default="governance.toml", help="governance TOML file")
     parser.add_argument("--var", action="append", help="KEY=VALUE for {placeholders} in resource objects")
     parser.add_argument("--hook", action="append", help="policy hook as module:callable (repeatable)")
+    parser.add_argument("--project", help="also govern the Table tasks of this project root")
     parser.add_argument("--today", help="ISO date for principal-mapping expiry (default: today, UTC)")
 
 

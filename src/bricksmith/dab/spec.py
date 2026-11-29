@@ -45,28 +45,6 @@ class VolumeSpec:
 
 
 @dataclass(frozen=True)
-class StepSpec:
-    """A job task that is not a graph task: ``script``, ``notebook``, ``condition`` or ``run_job``.
-
-    ``after`` lists task ids or step keys (``key:true``/``key:false`` selects a condition branch);
-    ``before`` lists graph task ids that must wait for this step.
-    """
-
-    key: str
-    kind: str
-    path: str = ""
-    parameters: tuple[str, ...] = ()
-    after: tuple[str, ...] = ()
-    before: tuple[str, ...] = ()
-    op: str = "EQUAL_TO"
-    left: str = ""
-    right: str = ""
-    job: str = ""
-    timeout_seconds: int = 0
-    max_retries: int = 0
-
-
-@dataclass(frozen=True)
 class JobSpec:
     """A job: which graph tasks it runs and how it is scheduled, notified and limited.
 
@@ -79,7 +57,6 @@ class JobSpec:
     select: tuple[str, ...]
     name: str = ""
     exclude: tuple[str, ...] = ()
-    steps: tuple[StepSpec, ...] = ()
     contracts: Mapping[str, str] = field(default_factory=dict)
     schedule: str = ""
     timezone: str = "UTC"
@@ -203,30 +180,7 @@ def _volume(key: str, raw: object) -> VolumeSpec:
     )
 
 
-_STEP_KEYS = {"key", "kind", "path", "parameters", "after", "before", "op", "left", "right", "job"}
-_STEP_KEYS |= {"timeout_seconds", "max_retries"}
-
-
-def _step(raw: object, where: str) -> StepSpec:
-    table = _table(raw, where)
-    _check_keys(table, _STEP_KEYS, where)
-    return StepSpec(
-        key=_text(table, "key", where),
-        kind=_text(table, "kind", where),
-        path=_text(table, "path", where),
-        parameters=_list(table, "parameters", where),
-        after=_list(table, "after", where),
-        before=_list(table, "before", where),
-        op=_text(table, "op", where, "EQUAL_TO"),
-        left=_text(table, "left", where),
-        right=_text(table, "right", where),
-        job=_text(table, "job", where),
-        timeout_seconds=_count(table, "timeout_seconds", where),
-        max_retries=_count(table, "max_retries", where),
-    )
-
-
-_JOB_KEYS = {"name", "select", "exclude", "steps", "contracts", "schedule", "timezone", "paused", "trigger_tables"}
+_JOB_KEYS = {"name", "select", "exclude", "contracts", "schedule", "timezone", "paused", "trigger_tables"}
 _JOB_KEYS |= {"trigger_condition", "trigger_min_seconds", "trigger_wait_seconds", "notify_start", "notify_success"}
 _JOB_KEYS |= {"notify_failure", "run_as_user", "run_as_service_principal", "max_concurrent_runs", "timeout_seconds"}
 _JOB_KEYS |= {"max_retries", "parameters", "tags", "targets", "environment"}
@@ -235,17 +189,15 @@ _JOB_KEYS |= {"max_retries", "parameters", "tags", "targets", "environment"}
 def _job(key: str, raw: object) -> JobSpec:
     where = f"[jobs.{key}]"
     table = _table(raw, where)
+    if "steps" in table:
+        raise _fail(where, "steps are workflow task classes now (Notebook, Condition, RunJob, ...); select them")
     _check_keys(table, _JOB_KEYS, where)
-    steps = table.get("steps", [])
-    if not isinstance(steps, list):
-        raise _fail(where, "steps must be an array of tables ([[jobs.<key>.steps]])")
     parameters = _table(table.get("parameters", {}), f"{where}.parameters")
     return JobSpec(
         key=key,
         name=_text(table, "name", where),
         select=_list(table, "select", where),
         exclude=_list(table, "exclude", where),
-        steps=tuple(_step(item, f"{where}.steps[{i}]") for i, item in enumerate(steps)),
         contracts=_strings(table, "contracts", where),
         schedule=_text(table, "schedule", where),
         timezone=_text(table, "timezone", where, "UTC"),
