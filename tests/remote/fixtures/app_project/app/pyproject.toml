@@ -1,0 +1,13 @@
+# The app's own install manifest: Databricks Apps runs `uv sync` when pyproject.toml and uv.lock exist and there is no
+# requirements.txt, and requires-python selects the interpreter. The test fills __WHEEL__ and writes uv.lock.
+[project]
+name = "bricksmith-app-fixture"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["bricksmith[app]", "databricks-sdk"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+bricksmith = { path = "./__WHEEL__" }

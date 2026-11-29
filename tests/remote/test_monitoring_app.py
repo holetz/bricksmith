@@ -93,7 +93,7 @@ class Deployment:
         return str(json.loads(out.stdout)["access_token"])
 
 
-def _build_project(directory: Path) -> None:
+def _build_project(directory: Path, catalog: str, schema: str) -> None:
     shutil.copytree(FIXTURE, directory, ignore=shutil.ignore_patterns("__pycache__", ".databricks"))
     dist = directory / "dist"
     built = subprocess.run(
@@ -107,8 +107,8 @@ def _build_project(directory: Path) -> None:
     wheel_file = next(dist.glob("bricksmith-*.whl"))
     shutil.copy(wheel_file, directory / "app" / wheel_file.name)  # the app installs it from its own source directory
     for name, replacements in (
-        ("bricksmith.toml", {"__WHEEL__": wheel_file.name}),
-        ("app/requirements.txt", {"__WHEEL__": wheel_file.name}),
+        ("bricksmith.toml", {"__WHEEL__": wheel_file.name, "__CATALOG__": catalog, "__SCHEMA__": schema}),
+        ("app/pyproject.toml", {"__WHEEL__": wheel_file.name}),
         ("databricks.yml", {"__VENV__": str(ROOT / ".venv")}),
     ):
         path = directory / name
@@ -116,6 +116,17 @@ def _build_project(directory: Path) -> None:
             _replace(path.read_text(encoding="utf-8"), replacements),
             encoding="utf-8",
         )
+    # The Apps runtime installs with `uv sync` from pyproject.toml + uv.lock (no requirements.txt); the lock pins the
+    # wheel just built, so it is written here, next to it, never committed.
+    locked = subprocess.run(
+        ["uv", "lock", "--python", "3.12"],
+        cwd=directory / "app",
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=TIMEOUT,
+    )
+    assert locked.returncode == 0, locked.stderr[-800:]
 
 
 def _replace(text: str, replacements: dict[str, str]) -> str:
@@ -137,7 +148,7 @@ def deployment(tmp_path: Path, remote_context: ExecutionContext, remote_clients:
     schema = unique_schema_name(remote_context.schema_prefix or "bricksmith_ci")
     app = f"bs-mon-{uuid.uuid4().hex[:8]}"
     directory = tmp_path / "project"
-    _build_project(directory)
+    _build_project(directory, remote_context.catalog or "", schema)
     current = Deployment(directory, remote_context, schema, _warehouse(remote_clients), app)
     workspace = remote_clients.workspace()
     try:
@@ -149,7 +160,11 @@ def deployment(tmp_path: Path, remote_context: ExecutionContext, remote_clients:
             workspace.workspace.delete(folder, recursive=True)
         except Exception as error:  # noqa: BLE001 - an already removed folder is fine
             sys.stderr.write(f"workspace folder cleanup: {type(error).__name__}\n")
+        deadline = time.monotonic() + 600  # an app is deleted asynchronously: wait for it to leave the list
         left_apps = [a.name for a in workspace.apps.list() if a.name == app]
+        while left_apps and time.monotonic() < deadline:
+            time.sleep(10)
+            left_apps = [a.name for a in workspace.apps.list() if a.name == app]
         left = [s.name for s in workspace.schemas.list(catalog_name=remote_context.catalog or "")]
         leftovers = [name for name in left if (name or "") == schema]
         if leftovers:
@@ -174,6 +189,27 @@ def _sql(clients: Clients, warehouse: str, statement: str) -> list[dict[str, Any
     ]
     rows = result.result.data_array if result.result and result.result.data_array else []
     return [dict(zip(names, row, strict=True)) for row in rows]
+
+
+def _diagnose(clients: Clients, warehouse: str, scope: str, job_id: int) -> None:
+    """Print what the run left in the schema and how each job task ended, before teardown removes them."""
+    workspace = clients.workspace()
+    shown = _sql(clients, warehouse, f"SHOW TABLES IN {scope}")
+    sys.stderr.write(f"SCHEMA: {[r.get('tableName') for r in shown]}\n")
+    for listed in workspace.jobs.list_runs(job_id=job_id):
+        for task in workspace.jobs.get_run(run_id=listed.run_id or 0).tasks or []:
+            out = workspace.jobs.get_run_output(run_id=task.run_id or 0)
+            sys.stderr.write(f"TASK {task.task_key} {task.state} {out.error} {(out.logs or '')[-1500:]}\n")
+
+
+def _app_log(deployment: Deployment) -> None:
+    """Print the app's own log (build, start or a refused request) before teardown removes the app."""
+    logs = subprocess.run(
+        ["databricks", "apps", "logs", deployment.app, "--profile", deployment.context.profile or ""],
+        env=deployment.environment(), capture_output=True, text=True, check=False, timeout=120,
+    )  # fmt: skip
+    lines = [ln for ln in (logs.stdout + logs.stderr).splitlines() if "[APP]" in ln or "[SYSTEM]" in ln]
+    sys.stderr.write("APP LOG:\n" + "\n".join(lines)[-6000:] + "\n")
 
 
 class AppClient:
@@ -229,11 +265,15 @@ def test_decisions_made_in_the_deployed_app_are_honored_by_the_next_run(
     deployment.ok("run", "monitoring")
     app = AppClient(url, deployment.token())
     status, policy = app.wait_ready()
+    if status != 200:
+        _app_log(deployment)
     assert status == 200, f"the deployed app did not answer: {status} {policy}"
     assert policy["policy"]["ignore_max_days"] == 90
 
     overview_status, overview = app.call("GET", "/api/overview")
-    assert overview_status == 200, overview
+    if overview_status != 200:
+        _diagnose(remote_clients, deployment.warehouse, scope, int(summary["resources"]["jobs"]["stability_run"]["id"]))
+    assert overview_status == 200, json.dumps(overview)
     datasets = overview["monitors"]["stability"]
     assert datasets, "the app lists no monitored dataset after the first run"
     dataset = str(datasets[0]["dataset"])
@@ -257,6 +297,8 @@ def test_decisions_made_in_the_deployed_app_are_honored_by_the_next_run(
     )
     assert mark_status == 200, marked
     reprocess_status, started = app.call("POST", "/api/stability/reprocess", {"periods": PERIODS})
+    if reprocess_status != 200:
+        _app_log(deployment)
     assert reprocess_status == 200, started
     run_id = int(started["reprocess"]["run_id"])
     run = workspace.jobs.wait_get_run_job_terminated_or_skipped(run_id=run_id)

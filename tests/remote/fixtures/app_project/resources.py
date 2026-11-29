@@ -18,7 +18,8 @@ def load_resources(bundle: Bundle) -> Resources:  # noqa: ARG001 - signature fix
         monitoring_app(
             warehouse_id="${var.warehouse_id}",
             scope="${var.catalog}.${var.schema}",
-            allow_hosts=("${var.app_allow_host}",),
+            # The proxy forwards Host as localhost:<DATABRICKS_APP_PORT> (8000); the public host is the browser Origin.
+            allow_hosts=("localhost:8000", "${var.app_allow_host}"),
             name="${var.app_name}",
             source_code_path="./app",
             job_key="stability_run",

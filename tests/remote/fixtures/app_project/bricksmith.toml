@@ -1,10 +1,11 @@
 # Synthetic project for the monitoring app proof. Names come from bundle variables the test supplies; the wheel path
-# is rewritten by the test to the locally built wheel.
+# is rewritten by the test to the locally built wheel. The catalog and schema are written literally: a run reads this
+# file as synced, where bundle variables are not substituted.
 [mappings.catalogs]
-main = "${var.catalog}"
+main = "__CATALOG__"
 
 [mappings.schemas]
-fixture = "${var.schema}"
+fixture = "__SCHEMA__"
 
 [bundle]
 wheel = "dist/__WHEEL__"

@@ -1,4 +1,0 @@
-./__WHEEL__
-fastapi
-uvicorn
-databricks-sdk
