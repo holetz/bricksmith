@@ -463,6 +463,8 @@ Every row also carries `serving_version`, `run_id` and `served_at`; the column s
 fingerprint; a failed statement is reported in the run message and never fails the check.
 `ModelOperations(..., serving=True)` reads `status` and `alerts` from these tables and adds `incidents` and
 `series_index`.
+The [monitoring workspace app](monitoring-app.md) reads them, optionally from
+[Lakebase](monitoring-app.md#the-lakebase-read-accelerator), to decide on alerts and change parameters.
 
 ## Workspace operations
 

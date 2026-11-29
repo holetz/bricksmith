@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The monitoring workspace app has its own how-to page, [Monitoring workspace app](docs/how-to/monitoring-app.md): local
+  and Databricks App runs, the `uv` install route, identity and roles, deciding and writing back, parameters as data,
+  caching, serving tables and the optional Lakebase accelerator. Two decisions record the choices: storage tiers and
+  caching ([0026](docs/decisions/0026-monitoring-storage-tiers-and-caching.md)) and app authorization with the Lakebase
+  route as an extension of 0002 ([0027](docs/decisions/0027-monitoring-app-authorization-and-lakebase-route.md)). The
+  app section moved out of the data stability page.
 - The monitoring app can read its serving tables from Lakebase (the `postgres` extra): `bricksmith app --serving
   --lakebase-instance` (Provisioned) or `--lakebase-endpoint` (Autoscaling) answers status, alerts, incidents and the
   series index from snapshot-synced copies, as the caller, with a credential minted per pooled connection; any Lakebase
