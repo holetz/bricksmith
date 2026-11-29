@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Monitoring parameters can be kept as data: `settings: {table: catalog.schema.name}` on either monitor reads limit
+  rules, model limits, persistence, ownership and notification changes from one append-only table, validated with the
+  run's parsers when written. A change that provably tightens applies at once; any other waits for an approver who is
+  not its author. `bricksmith app --settings-table` previews a change over the stored results, proposes, approves and
+  rejects from a settings panel. See [decision 0025](docs/decisions/0025-monitoring-parameters-as-data.md).
 - The deployed monitoring app is proven on Free Edition. Runs inside a Databricks runtime with no profile or host now use
   the ambient Spark session and authentication; the text run summary prints a failed task's error; the app starts the
   reprocess run with its own identity (the platform has no `jobs` user scope) and logs the traceback of an unexpected
