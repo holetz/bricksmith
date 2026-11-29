@@ -9,6 +9,9 @@ Decisions follow :mod:`bricksmith.app.writeback`: ``ignore`` and ``snooze`` are 
 is not appended again, a write over a decision the user did not see is ``409`` with the newer row, a bulk decision
 checks every target before the first write, and the alerts read overlays the decisions no run has folded yet.
 
+With a :class:`bricksmith.app.lakebase.Accelerator` (built into ``ops_for`` by the CLI) the serving reads come from
+Lakebase; every write of a decision or a mark starts its snapshot sync, and ``/api/lakebase`` reports its counters.
+
 With a :class:`bricksmith.app.cache.ReadCache` the reads of every monitor are served from memory per identity and data
 version, after the request's authorization; a write drops exactly the keys it can change. The cached answers carry an
 ``ETag`` (``304`` on a match) and ``x-cache`` (``hit``, ``stale`` or ``miss``), and ``/api/cache`` reports the counters.
@@ -41,6 +44,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
 
+    from bricksmith.app.lakebase import Accelerator
     from bricksmith.app.settings import SettingsFor
     from bricksmith.monitor.operations import Operations
 
@@ -169,11 +173,12 @@ class Workspace:
         policy: Policy | None = None,
         clock: "Callable[[], str]" = _utc_now,
         cache: ReadCache | None = None,
+        lakebase: "Accelerator | None" = None,
     ) -> None:
-        """Bind the operations factory, the job, the on-behalf-of mode, access rules, window, clock and read cache."""
+        """Bind the operations factory, job, on-behalf-of mode, access rules, window, clock, cache and Lakebase."""
         self.ops_for, self.job_id, self.on_behalf_of = ops_for, job_id, on_behalf_of
         self.access = access or Access()
-        self.policy, self.clock, self.cache = policy or Policy(), clock, cache
+        self.policy, self.clock, self.cache, self.lakebase = policy or Policy(), clock, cache, lakebase
 
     def caller(self, request: "Request", role: str) -> tuple[Identity, str | None]:
         """Authorize the request for ``role``; return the identity (the forwarded email only) and the caller's token.
@@ -278,7 +283,9 @@ class Workspace:
         return {name: fn(entity) if entity else fn()}
 
     def touched(self, kind: str, names: "Iterable[str]", reads: tuple[str, ...]) -> None:
-        """Drop the cached reads a write of ``kind`` on ``names`` can change, whichever identity holds them."""
+        """Start the Lakebase sync; drop the cached reads a write of ``kind`` on ``names`` can change (any identity)."""
+        if self.lakebase is not None:
+            self.lakebase.after_write()
         if self.cache is None:
             return
         entities = set(names)
@@ -295,6 +302,11 @@ class Workspace:
         """Return the cache counters (``enabled: false`` when no cache is on)."""
         self.caller(request, "viewer")
         return {"cache": {"enabled": False} if self.cache is None else {"enabled": True, **self.cache.snapshot()}}
+
+    def lakebase_payload(self, request: "Request") -> dict[str, Any]:
+        """Return the Lakebase accelerator's store and counters (``enabled: false`` when it is off)."""
+        self.caller(request, "viewer")
+        return {"lakebase": {"enabled": False} if self.lakebase is None else self.lakebase.snapshot()}
 
     def _decision(self, kind: str, data: dict[str, str]) -> dict[str, str]:
         """Return the decision's stored fields: translated, complete and with only the monitor's extras."""
@@ -414,10 +426,12 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     clock: "Callable[[], str]" = _utc_now,
     cache: ReadCache | None = None,
     settings_for: "SettingsFor | None" = None,
+    lakebase: "Accelerator | None" = None,
 ) -> "FastAPI":
     """Return the app: the page, the JSON API over ``ops_for(token)`` and the guards around both.
 
-    ``settings_for(token)`` returns the settings table the parameters routes read and append to (none: ``404``).
+    ``settings_for(token)`` returns the settings table the parameters routes read and append to (none: ``404``);
+    ``lakebase`` is the accelerator ``ops_for`` reads through, whose sync the writes start.
     """
     from fastapi import FastAPI, Request  # noqa: PLC0415 - the app extra, loaded where used
     from fastapi.responses import FileResponse, Response  # noqa: PLC0415
@@ -425,8 +439,9 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     from starlette.exceptions import HTTPException  # noqa: PLC0415
 
     work = Workspace(
-        ops_for, job_id=job_id, on_behalf_of=on_behalf_of, access=access, policy=policy, clock=clock, cache=cache
-    )
+        ops_for, job_id=job_id, on_behalf_of=on_behalf_of, access=access, policy=policy, clock=clock, cache=cache,
+        lakebase=lakebase,
+    )  # fmt: skip
     app = FastAPI(title="Monitoring workspace", docs_url=None, redoc_url=None, openapi_url=None)
     app.state.workspace = work
     app.add_middleware(Guards, allowed_hosts=allowed_hosts)
@@ -446,6 +461,10 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     @app.get("/api/cache")
     def cache_read(request: Request) -> Response:
         return _answer(request, lambda: work.cache_payload(request))
+
+    @app.get("/api/lakebase")
+    def lakebase_read(request: Request) -> Response:
+        return _answer(request, lambda: work.lakebase_payload(request))
 
     @app.get("/api/policy")
     def policy_read(request: Request) -> Response:
