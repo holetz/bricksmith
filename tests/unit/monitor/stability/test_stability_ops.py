@@ -1,4 +1,4 @@
-"""The workspace operations behind the verbs and the console, over a fake SQL runner and a fake jobs client."""
+"""The workspace operations behind the verbs and the app, over a fake SQL runner and a fake jobs client."""
 # ruff: noqa: PT018 - dense assertions
 
 from __future__ import annotations
