@@ -12,7 +12,7 @@ have installed.
 
 ## Contents
 
-`.agents/quenching/bin/cq components read .agents/skills/quenching-components/references/components-command-eval/evaluation.md` returns the heading index;
+`components_read(verb="read", path=".agents/skills/quenching-components/references/components-command-eval/evaluation.md")` returns the heading index;
 `--sections` addresses one.
 
 ## Where the artifacts live
@@ -26,7 +26,7 @@ have installed.
     benchmark.json                  # the run's aggregate and its delta
 ```
 
-In a target repo `<name>` **mirrors the skill name**: `/release-notes` is measured by
+In a target repo `<name>` **mirrors the skill name**: the `release-notes` command is measured by
 `.agents/evals/release-notes/evals.json`, beside the `.agents/` source and never under the
 generated `.claude/skills/` bridge. In this plugin the tree lives at
 `.agents/quenching/assets/evals/<path>/`, `<path>` mirroring the command path
@@ -236,6 +236,6 @@ record whether it routes to this skill:
 
 **A trigger is only removed on a measured miss**, never because a
 description needs to be shorter — that is how a skill quietly stops firing for the user who
-worded it differently. And after any edit, re-run `.agents/quenching/bin/cq components lint`: the caps
+worded it differently. And after any edit, re-run `components_read(verb="lint")`: the caps
 (`sk-metadata-cap`, `sk-description-portable`) and the trigger position
 (`sk-trigger-position`) still hold.

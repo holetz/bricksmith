@@ -16,24 +16,8 @@
       "maxLaunches": 40,
       "maxWorkers": 3,
       "merge": "policy",
-      "runAloneUpTo": "low"
-    },
-    "codex": {
-      "executor": {
-        "enabled": false,
-        "maxTaskTokens": 20000,
-        "modelSmall": "gpt-6.1-sol",
-        "modelSmallTier": "gpt-6-luna",
-        "modelVerified": "gpt-6.1-sol",
-        "reasoningEffort": "medium",
-        "reservePercent": 10,
-        "stopLossPercent": 15
-      },
-      "maxUsedPercent": {
-        "primary": 80,
-        "secondary": 90
-      },
-      "timeoutSeconds": 900
+      "runAloneUpTo": "low",
+      "claimMinutes": 45
     },
     "contextBudgets": {
       "conductor": 150000,
@@ -72,7 +56,13 @@
         "delivery",
         "opensource"
       ]
-    }
+    },
+    "components": {
+      "usageWindowDays": 60
+    },
+    "projections": [
+      "github"
+    ]
   },
   "ops": {
     "opsRoot": "scripts",

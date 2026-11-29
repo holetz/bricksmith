@@ -14,7 +14,7 @@ CI runs the suite in random order under coverage; the floor is `[tool.coverage.r
 `pyproject.toml`, and `.coverage-floor.json` records the per-root ratchet.
 
 <!-- quenching-proof-readme-start -->
-<!-- quenching-proof-readme-sha256 ee57c81d807340dd8b77f2294a5a4eb5377351e9ee98c3b8686ada0269d4f2b2 -->
+<!-- quenching-proof-readme-sha256 b8dc82816213d0515750d64565309426c893b5106bc05fc7c445605884fc7dcf -->
 ## Declared proof layers
 
 ### contract
@@ -23,7 +23,6 @@ CI runs the suite in random order under coverage; the floor is `[tool.coverage.r
 - Reach: tree
 - Budget: 300
 - Required: yes
-- Test modules: 6
 - Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### jvm
@@ -32,7 +31,6 @@ CI runs the suite in random order under coverage; the floor is `[tool.coverage.r
 - Reach: session
 - Budget: 600
 - Required: no
-- Test modules: 1
 - Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### remote
@@ -41,7 +39,6 @@ CI runs the suite in random order under coverage; the floor is `[tool.coverage.r
 - Reach: workspace
 - Budget: 3600
 - Required: no
-- Test modules: 25
 - Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### unit
@@ -50,7 +47,6 @@ CI runs the suite in random order under coverage; the floor is `[tool.coverage.r
 - Reach: session
 - Budget: 120
 - Required: yes
-- Test modules: 86
 - Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### Declared cost contract
