@@ -8,8 +8,17 @@ from typing import Any
 
 import pytest
 
-from bricksmith.app.bundle import app_command, load_resources, monitoring_app
+from bricksmith.app.bundle import (
+    PRIMARY_KEYS,
+    app_command,
+    lakebase_resources,
+    load_resources,
+    monitoring_app,
+    synced_table_names,
+)
 from bricksmith.errors import ValidationError
+from bricksmith.monitor.model.serving import SERVING_COLUMNS as MODEL_COLUMNS
+from bricksmith.monitor.stability.serving import SERVING_COLUMNS as STABILITY_COLUMNS
 
 pytest.importorskip("databricks.bundles")
 
@@ -104,3 +113,103 @@ def test_load_resources_defers_every_target_to_bundle_variables() -> None:
 def test_the_module_import_stays_light() -> None:
     code = "import sys, bricksmith.app.bundle as m; assert not {'databricks.bundles', 'fastapi'} & set(sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0
+
+
+# --- the Lakebase accelerator --------------------------------------------------------------------------------------
+
+SYNC = ("lb.monitoring.stability_serving_status", "lb.monitoring.stability_serving_alerts")
+
+
+def test_the_lakebase_binding_adds_the_database_the_postgres_scope_and_the_accelerator() -> None:
+    app = _app(monitoring_app(**_kwargs(lakebase_instance="inst", lakebase_schema="monitoring", lakebase_sync=SYNC)))
+    database = next(r for r in app.resources if r.name == "lakebase").database
+    assert (database.instance_name, database.database_name) == ("inst", "databricks_postgres")
+    assert str(getattr(database.permission, "value", database.permission)) == "CAN_CONNECT_AND_CREATE"
+    assert list(app.user_api_scopes) == ["sql", "postgres"]
+    command = _command(app)
+    assert command[command.index("--serving") :] == [
+        "--serving", "--lakebase-instance", "inst", "--lakebase-schema", "monitoring",
+        "--lakebase-sync", SYNC[0], "--lakebase-sync", SYNC[1],
+    ]  # fmt: skip
+
+
+def test_without_lakebase_nothing_changes() -> None:
+    app = _app(monitoring_app(**_kwargs(scopes=("sql", "postgres"))))
+    assert [r.name for r in app.resources] == ["warehouse"]
+    assert "--serving" not in _command(app)
+    assert "--lakebase-instance" not in _command(app)
+    with_scope = _app(monitoring_app(**_kwargs(lakebase_instance="inst", scopes=("sql", "postgres"))))
+    assert list(with_scope.user_api_scopes) == ["sql", "postgres"]
+
+
+@pytest.mark.parametrize(
+    "bad", [{"lakebase_sync": SYNC}, {"lakebase_schema": "s"}, {"lakebase_instance": "i", "lakebase_database": ""}]
+)
+def test_lakebase_options_without_an_instance_or_database_are_refused(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        monitoring_app(**_kwargs(**bad))
+
+
+def test_lakebase_resources_declare_the_instance_catalog_and_snapshot_synced_tables() -> None:
+    resources = lakebase_resources(scope="main.monitoring", catalog="lb", schema="monitoring")
+    instance: Any = resources.database_instances["monitoring_lakebase"]
+    assert (instance.name, instance.capacity) == ("bricksmith-monitoring", "CU_1")
+    catalog: Any = resources.database_catalogs["monitoring_lakebase"]
+    assert (catalog.name, catalog.database_instance_name, catalog.database_name) == (
+        "lb", "bricksmith-monitoring", "databricks_postgres",
+    )  # fmt: skip
+    assert catalog.create_database_if_not_exists
+    tables: dict[str, Any] = dict(resources.synced_database_tables)
+    assert len(tables) == 8
+    status = tables["monitoring_lakebase_stability_serving_status"]
+    assert status.name == "lb.monitoring.stability_serving_status"
+    assert status.spec.source_table_full_name == "main.monitoring.stability_serving_status"
+    assert list(status.spec.primary_key_columns) == ["dataset"]
+    assert str(getattr(status.spec.scheduling_policy, "value", status.spec.scheduling_policy)) == "SNAPSHOT"
+    assert status.database_instance_name == "bricksmith-monitoring"
+    assert status.logical_database_name == "databricks_postgres"
+    model = tables["monitoring_lakebase_model_serving_alerts"]
+    assert model.spec.source_table_full_name == "main.monitoring.model_monitoring_serving_alerts"
+    assert list(model.spec.primary_key_columns) == ["model", "alert_id"]
+
+
+def test_every_primary_key_is_a_column_of_its_serving_table() -> None:
+    for monitor, columns in (("stability", STABILITY_COLUMNS), ("model", MODEL_COLUMNS)):
+        assert set(PRIMARY_KEYS[monitor]) == set(columns)
+        for kind, key in PRIMARY_KEYS[monitor].items():
+            assert key, (monitor, kind)
+            assert set(key) <= set(columns[kind]), (monitor, kind)
+
+
+def test_lakebase_resources_reuse_an_instance_override_keys_and_choose_monitors() -> None:
+    resources = lakebase_resources(
+        scope="${var.monitoring_scope}", catalog="lb", schema="mon", instance="shared", create_instance=False,
+        monitors=("stability",), prefixes={"stability": "st_"},
+        primary_keys={"stability_serving_status": ["dataset", "version"]},
+    )  # fmt: skip
+    assert resources.database_instances == {}
+    tables: dict[str, Any] = dict(resources.synced_database_tables)
+    assert sorted(tables) == sorted(f"monitoring_lakebase_stability_{k}" for k in PRIMARY_KEYS["stability"])
+    status = tables["monitoring_lakebase_stability_serving_status"]
+    assert status.name == "lb.mon.st_serving_status"
+    assert status.spec.source_table_full_name == "${var.monitoring_scope}.st_serving_status"
+    assert list(status.spec.primary_key_columns) == ["dataset", "version"]
+    assert synced_table_names("lb", "mon", ("model",)) == {
+        f"model_{k}": f"lb.mon.model_monitoring_{k}" for k in PRIMARY_KEYS["model"]
+    }
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"catalog": "lb-x"},
+        {"schema": "a.b"},
+        {"monitors": ("drift",)},
+        {"monitors": ()},
+        {"scope": ""},
+        {"primary_keys": {"unknown_table": ["a"]}},
+    ],
+)
+def test_invalid_lakebase_resources_are_refused(bad: dict[str, Any]) -> None:
+    with pytest.raises(ValidationError):
+        lakebase_resources(**{"scope": "main.monitoring", "catalog": "lb", "schema": "monitoring", **bad})
