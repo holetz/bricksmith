@@ -10,6 +10,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, parse_role_groups
+from bricksmith.app.writeback import MAX_IGNORE_DAYS, Policy
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, UsageError
 
@@ -40,7 +41,7 @@ def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str
         if "stability" in kinds:
             built["stability"] = StabilityOperations(sql, args.scope, prefix=args.stability_prefix, jobs=workspace.jobs)
         if "model" in kinds:
-            built["model"] = ModelOperations(sql, args.scope, prefix=args.model_prefix)
+            built["model"] = ModelOperations(sql, args.scope, prefix=args.model_prefix, jobs=workspace.jobs)
         return built
 
     if args.on_behalf_of:
@@ -98,9 +99,11 @@ def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
         msg = "--on-behalf-of needs --allow-host: the host name the platform proxy forwards"
         raise UsageError(msg)
     access = access_for(args)
+    policy = Policy(ignore_days=args.ignore_days, ignore_max_days=args.ignore_max_days)
     app = create_app(
-        monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access
-    )
+        monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access,
+        policy=policy,
+    )  # fmt: skip
     return app, host, port
 
 
@@ -130,7 +133,18 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     parser.add_argument(
         "--model-prefix", default="model_monitoring_", help="model monitoring table prefix (default model_monitoring_)"
     )
-    parser.add_argument("--job", help="workspace job id the reprocess action starts (its runner takes --reprocess)")
+    parser.add_argument(
+        "--job", help="workspace job id the reprocess (its runner takes --reprocess) and model rerun actions start"
+    )
+    parser.add_argument(
+        "--ignore-days", type=int, default=7, help="days an ignore lasts unless the user picks a date (default 7)"
+    )
+    parser.add_argument(
+        "--ignore-max-days",
+        type=int,
+        default=MAX_IGNORE_DAYS,
+        help=f"the longest an ignore or acceptance may last, in days (default and at most {MAX_IGNORE_DAYS})",
+    )
     parser.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to bind (default {DEFAULT_PORT})")
     parser.add_argument(

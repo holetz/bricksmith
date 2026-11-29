@@ -180,7 +180,8 @@ def overlay(
     out: list[dict[str, Any]] = []
     for alert in rows:
         name = str(alert.get(entity) or "")
-        latest = decided[name].get(str(alert.get("alert_id") or ""))
+        alert_id = str(alert.get("alert_id") or "")
+        latest = decided[name].get(alert_id) if alert_id else None
         alert["seen"] = str(latest.get("action_id") or "") if latest else ""
         since = latest_run(by_entity.get(name, ()))
         pending = latest is not None and (not since or order_key(latest) > order_key({"created_at": since}))

@@ -30,7 +30,7 @@ def _args(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
     values = {
         "warehouse": "wh", "scope": "main.mon", "monitor": None, "stability_prefix": "stability_",
         "model_prefix": "model_monitoring_", "job": "7", "host": "127.0.0.1", "port": 0, "on_behalf_of": False,
-        "allow_host": [], "author": None, "role_group": [],
+        "allow_host": [], "author": None, "role_group": [], "ignore_days": 7, "ignore_max_days": 90,
         "env_file": None, "env": None, "profile": None, "target": None, "json": False,
     }  # fmt: skip
     return argparse.Namespace(**{**values, **overrides})
