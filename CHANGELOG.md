@@ -11,6 +11,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   stability and model monitoring operations (overview, series with trend band and marks, alert queue, run history,
   actions, marks and reprocess) behind the host, JSON-only and origin guards as middleware. It replaces the stdlib
   `bricksmith console`.
+- The monitoring app writes decisions back: *ignore* is a time-boxed `risk_accepted` (default 7 days, at most 90, set
+  per project with `--ignore-days` and `--ignore-max-days`), *snooze* a short one (up to 3 days) labelled in its
+  reason, *close* keeps the typed resolutions; several alerts take one decision at once; a repeated write is one row
+  and a write over a decision the user did not see is refused `409` with the newer row; the alert queue shows
+  decisions no run has folded yet as pending; model monitoring gains a replay preview and a rerun of the project job.
 - Model monitoring has workspace operations: `ModelOperations` reads status, series, alerts, actions and runs over a SQL
   warehouse, appends alert actions as the rows `model-monitoring act` builds, and replays alerts from stored rows, behind
   one `Operations` protocol the stability operations also satisfy.
