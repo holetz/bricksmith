@@ -25,6 +25,7 @@ features = ["databricks-feature-engineering"]
 feature-engines = ["numpy", "pyarrow"]
 postgres = [
     "psycopg[binary]>=3.3.6",
+    "psycopg-pool>=3.2",
 ]
 app = ["databricks-sdk", "fastapi", "uvicorn"]
 
@@ -50,6 +51,8 @@ dev = [
   "httpx",
   "numpy",
   "pandas",
+  "psycopg[binary]>=3.3.6",
+  "psycopg-pool>=3.2",
   "pyarrow",
   "pyright",
   "pytest",
