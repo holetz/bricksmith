@@ -550,6 +550,16 @@ def _rules(value: object, oot: Sample | None, root: Path | str | None = None) ->
     return tuple(found)
 
 
+def rules_of(value: object, oot: Sample | None = None) -> tuple[LimitRule, ...]:
+    """Validate rule mappings the way a declaration does; without ``oot`` a rule may not compare with out-of-time."""
+    return _rules(value, oot)
+
+
+def limits_of(value: object, oot: Sample | None = None, *, credit: bool = True) -> dict[str, Limits | None]:
+    """Validate a ``limits`` mapping (metric to limits, or ``None`` to disable) the way a declaration does."""
+    return _limits(value, oot, credit=credit)
+
+
 def _trend(data: dict[str, Any]) -> tuple[TrendPolicy | None, tuple[str, ...]]:
     value = data.get("trend", {})
     metrics = data.get("trend_metrics", list(DEFAULT_TREND_METRICS))
@@ -768,6 +778,8 @@ __all__ = [
     "Lag",
     "ModelMonitorConfig",
     "Sample",
+    "limits_of",
     "parse_config",
     "parse_declarations",
+    "rules_of",
 ]
