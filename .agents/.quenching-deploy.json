@@ -27,6 +27,8 @@
     "opensource"
   ],
   "harnesses": [
+    "claude",
+    "codex",
     "opencode"
   ],
   "runtime": "vendor",
@@ -1046,6 +1048,212 @@
 
     ".agents/skills/quenching-specs/references/triage.md": "07289b8f0839c0b2142b606fec5d1fe34adb1f622ba1ec6bff6f9f9084c0f156",
 
+    ".claude/agents/quenching-spec-orchestrator.md": "d0b903bb7a52b4ab77cb8a89bc5b6c6c1ac1c3dc4372735a3dab1f7338663e28",
+
+    ".claude/agents/quenching-spec-reviewer.md": "23506252c0844096c715c409091c4497e0fe288942a1ce7ba0c5eaeb085fdb57",
+
+    ".claude/agents/quenching-spec-runner.md": "42aa9a4a70c77fbda0ab32271d634b5954b602cb285c586d51891f5e0a6c4f6a",
+
+    ".claude/agents/quenching-spec-scout.md": "d3a558b658c8379f04d36d524252a163082f04bba4dc9abafe8a2e327ef90d36",
+
+    ".claude/agents/quenching-spec-verifier.md": "7cf2150b9eec37f348d632cce434ee9e03d7b139de08dd0f0af88795f829df40",
+
+    ".claude/skills/quenching-align/SKILL.md": "c935878ed822c0caf240454f5ac94bc609c28e2f7b471768b25073c0f167cd92",
+
+    ".claude/skills/quenching-components/SKILL.md": "7359ddc5f7a437cdc00107acf59621b8cf78684c5e141fcb09930b8009ac3b36",
+
+    ".claude/skills/quenching-components/references/agent-new.md": "8cae27e17d7dfc27e4f2d5fad01ed8ca351e5e7dfb81e9b889d170f10cece435",
+
+    ".claude/skills/quenching-components/references/command-eval.md": "d2358152b892f1a7d94cd33650f23545154d8d0236173be6623afb0b799a57d6",
+
+    ".claude/skills/quenching-components/references/command-new.md": "feb08e056462efbd323939c6e5fec2666b6c7e503696c747ebe716c6948b5061",
+
+    ".claude/skills/quenching-components/references/command-retro.md": "570fdf585b6ece11670c66b0891b2a75f3756e42a093546a9320dc6344403fdf",
+
+    ".claude/skills/quenching-components/references/components-command-eval/evaluation.md": "03d7fee86ff2e42f19ed03cf6452603df466eb1adc9d1131301d14febc694dd1",
+
+    ".claude/skills/quenching-components/references/entrypoint-new.md": "6381bcc36bde1b16d421897cbab26b52101a8e0f1332d8b39fe2ef78c5e714df",
+
+    ".claude/skills/quenching-components/references/genre-new.md": "60af80aa3f6f8ca3fcaf1f0984003fca93c7030850d1f08444d416bbad41b9f8",
+
+    ".claude/skills/quenching-components/references/hook-new.md": "752584ac46692cebe32469f9dbc0980d90c186cbd8aa3646aaf3b8bad9faa377",
+
+    ".claude/skills/quenching-components/references/layer-new.md": "bb5c46917aff9ed3549bc5be553a8c8b870975dd66be9bc2aa036391a9879567",
+
+    ".claude/skills/quenching-components/references/rules.md": "22c9fb96439825a6d1a3e6d2c92f00e9c4f654181c7ecdaa08015ca4d30028d3",
+
+    ".claude/skills/quenching-git/SKILL.md": "ee614199e2339ea6c9696ed8cef7036368d9ba9fe24818178d1f334ed0fb57fe",
+
+    ".claude/skills/quenching-git/references/branch.md": "1afe880cf36225fecb9d2648d31e975b52a10e5405e14ab2a3c64f4200915766",
+
+    ".claude/skills/quenching-git/references/cleanup.md": "af90f74db891f4e58d7abf570e1fba0fcf1e4dee182d62732b9fd98fc082935e",
+
+    ".claude/skills/quenching-git/references/commit-incremental.md": "f036d435cf3ed95492f6c6799c29eccea2a0d4cb9e1e38cf8bd2133e32cbf116",
+
+    ".claude/skills/quenching-git/references/commit.md": "7980eca099ce067ae39b421aed1c7e67d94f78a9b042dad075555d60b25d6e69",
+
+    ".claude/skills/quenching-git/references/conflict-resolve.md": "3eaaf2a16e6741131dff20e1d7f8e02e9cc9ca3a5aef913fb6875cc6d0b030a6",
+
+    ".claude/skills/quenching-git/references/merge.md": "8c1c7d57badce823e29b2f0c8d225f2593754e954164ed0e588f67472fe123ab",
+
+    ".claude/skills/quenching-git/references/pr-create.md": "2573f4a9f990af986341ec6e52342513cb9c4f8ac765ff59b2d6c5207219dafb",
+
+    ".claude/skills/quenching-git/references/pr-review.md": "d6ffc1dd767ade86d7fd9b2f16a5028676fe3172390c37ca0dff49972ceb3524",
+
+    ".claude/skills/quenching-git/references/pr-status.md": "040da5582bd067968ef87bbc5744256165b2eb2d2f18281bde2f35cc60b8ef54",
+
+    ".claude/skills/quenching-git/references/push.md": "72febac25d0772e7af65545e38eac35366192f4de2848cc1ddb33464688b286d",
+
+    ".claude/skills/quenching-git/references/revert.md": "ab8aaba89282ebfb4242f66f3fcadb4da5db0c97b47d73fe99620984bdd2137e",
+
+    ".claude/skills/quenching-git/references/sync.md": "09b063d7526dee073dd8ced40be9f9b9e64cc0797e9ae50fedb8886a69a0684d",
+
+    ".claude/skills/quenching-knowledge/SKILL.md": "892e6c31cede160ac232ef62f91b3c1f22e4a7a3486431d12371db7e1d30770e",
+
+    ".claude/skills/quenching-knowledge/references/add.md": "bdc2869927d7724ec8b9f03e1e3a822245d0a18eaed2fa9af2d1dc91837ae6f2",
+
+    ".claude/skills/quenching-knowledge/references/define.md": "17e9963b7681d35f323b05f8dc26eebfc99f775be24cec701b04b232f7850474",
+
+    ".claude/skills/quenching-knowledge/references/documentation-build.md": "ebac4264d2bb4449fa4815685799244ddb746152703535ad620ac70fd615fd37",
+
+    ".claude/skills/quenching-knowledge/references/documentation-plan.md": "3e531e3b291550c18193071d5104dd8b8ef76db4a5748c7f80b77243739a9ba4",
+
+    ".claude/skills/quenching-knowledge/references/documentation-produce.md": "751f5dc988963be7cc33466da10f4fa23486277f502457ed32b23fb4d595d65a",
+
+    ".claude/skills/quenching-knowledge/references/documentation-review.md": "f985432c976fbf31e3553eb527486edfb7c0d9e1ef0afc203dc09ca8c42d5c0e",
+
+    ".claude/skills/quenching-knowledge/references/documentation-write.md": "bcd85cb04f1e5fc15c4699f0b65b61c0e97dfacb1627c8c6c2e77e414710170b",
+
+    ".claude/skills/quenching-knowledge/references/glossary-backfill.md": "fe7eb21a1f9791689a9e039d02c39e9151f36037bf57a29361c6301bb70dd37f",
+
+    ".claude/skills/quenching-knowledge/references/import-memory.md": "d970456085ab7e56aa1f4dd1665c2a417e99913b4ba42f3a392c26e37b2807b4",
+
+    ".claude/skills/quenching-knowledge/references/import.md": "1a8c1b7a8f046e389989bab63fe269855686d79799ab4e98d74d27ef4d6ab6be",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/agent-readability.md": "298bc5d27ae10f5c4832549fec8eeba2a7a06da915405e207b59d20838713cd4",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/architecture.md": "059c9047c478e69dcad595ded2dc80abb2a973ec967b6c5af52bae2813d386a8",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/craft.md": "12f290bcbfb15de3d977ec961ba9acb298666505b7b2ca5b811e1b5b6587bde7",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/quality.md": "0d9b5becb94a19f662be5ac8f22e741eaf746849bacd3d693019c45b9c1fdfcc",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/validation.md": "b3f4f40948169b06c1a101935c918a1b7aa646d06177c4d8c77599e4d3a05bef",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/visual.md": "267ea8be90acc961d20b52df1d6865c9d80b67e6c85e993c38ac69ff7202c3ff",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-documentation/zensical-capabilities.md": "53a4c8d37b0fc9b2c257b73eeb5ed2fbb7a130aabd048c19c239d2b4b1361eef",
+
+    ".claude/skills/quenching-knowledge/references/knowledge-import-memory/memory-routing.md": "9b21f7eb82e6f1bdb3d4390fb1390c145863b8c928355ad6b44f6d5b16d6ca4a",
+
+    ".claude/skills/quenching-knowledge/references/learn.md": "133f12bc4165849bafd25cf2baf27ef53cfa0b9c1e6415e645e46de11398082d",
+
+    ".claude/skills/quenching-knowledge/references/status.md": "e6e63ca025277ef811908518e4be6be0d51497d306d5db8a8f62af591f4f3aa0",
+
+    ".claude/skills/quenching-specs/SKILL.md": "0c6bc1e1ed23f5a23920a7db4efe7b096dc416c9dada1179f1da86796c604632",
+
+    ".claude/skills/quenching-specs/references/autopilot.md": "8b42f64758f9391c333750dfa25a638192df1653710ea40fb198661ae63ac2a2",
+
+    ".claude/skills/quenching-specs/references/board.md": "f23f25a70443e60cb15174e2763370280b57c7396d5a4cf424b5319a867017dc",
+
+    ".claude/skills/quenching-specs/references/conclude.md": "8e26cf07d9f7f1fec518080adb971c99019bb3c28e828b0b6f920c32e3eecad5",
+
+    ".claude/skills/quenching-specs/references/create.md": "523f93cf9f471f96df62456a1a548f3692b162c06f7e8292bcc8d571aab1d265",
+
+    ".claude/skills/quenching-specs/references/develop.md": "4fa04096c8e28e29809d98f1e4a090dee969de036b9220e132522c66071f8322",
+
+    ".claude/skills/quenching-specs/references/execute.md": "6599ac580f87295edfdd210b43fb63d923b465244d5e6c4a60c2102ef5e51b01",
+
+    ".claude/skills/quenching-specs/references/handoff.md": "8940edbc2643c75f63817ee197a1c1f873a440bcb0835c2e8f9347a70ac23b6a",
+
+    ".claude/skills/quenching-specs/references/handoff/template.md": "42bfb0c1619b3633ab56ca158601307ef3978271ffa0fca2089f46a16d9ec18d",
+
+    ".claude/skills/quenching-specs/references/improve.md": "4101b38abb43e02d6d193ff798ecd92dc1bffd3e6572753ec9cb3e676215a0af",
+
+    ".claude/skills/quenching-specs/references/orchestrate.md": "afc1606880dfaeba0ca5070fd9de89190e6f15370e967387a294027891bb7a8d",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-1-resolve.md": "cec9f7797a82e0295d40117685b801fc02c537b15f5ab18d3d71f0bef79d4300",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-2-review.md": "805bac4fb007c8d4a04a8e37d2a33d819bede1b63419ca0c804430f1bc710f37",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-3-docs.md": "3ee20bf7f9385c206f94a21f9fa20625fa681f8bbe600dbea86573f4e3f0723e",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-4-outcome.md": "a33ff07cc3bbab5560253565ab2ff70ed2793322b351fd8bf94520a240082afe",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-5-distil.md": "af7b1527f6aec9db1d19984707a96d9e5e12b4f3c99e51729b99d66c975f012b",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-6-sweep.md": "b185df82084cfe2b68ec57670e7cadbb7c60ed26fbf1e4ff01074e14536f490a",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-7-gate.md": "135d05b9408e6fd33e5eac69fbcbbf2d65a76085b204918c09c685824a932fe3",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-8-archive.md": "84949efe8c340e80843955e1a5299154bdf5908f93218cbb75ca14f000a52653",
+
+    ".claude/skills/quenching-specs/references/specs-conclude/step-9-report.md": "153ae19ae9d67e2fcbe47baa26bc62e3e09c914d50dfada627074fb5aa0a974c",
+
+    ".claude/skills/quenching-specs/references/specs-create/plan-mapping.md": "120aa843e0e4768268b2fd31100cb066fc0f6225ee633e8884f97dbec2ddff78",
+
+    ".claude/skills/quenching-specs/references/specs-create/step-1-classify.md": "9ae70d5b699b4ba986e01ca84ad45b504f5bd0f3536a019088ca35cd54a1b9b2",
+
+    ".claude/skills/quenching-specs/references/specs-create/step-2-title.md": "611d083c2d1f1cd829da5d8611f9946eb97e3648df396a6fe8d6ae163da6e333",
+
+    ".claude/skills/quenching-specs/references/specs-create/step-3-plan-source.md": "4bd2a350003f2219452e91f8efc932af27371d711ca4b0aabd5e1608c3399b09",
+
+    ".claude/skills/quenching-specs/references/specs-create/step-4-metadata.md": "5192ec39df6c7f173746403534b6470b96f51d8a802089a6b7e6b08110edf354",
+
+    ".claude/skills/quenching-specs/references/specs-create/step-5-capture.md": "ada538902aeebd190fd4c42ebb3188bf2cbbf19cb72f0b876c48e38b45c3454d",
+
+    ".claude/skills/quenching-specs/references/specs-create/step-6-screen.md": "d4580873516f0f525ea79fa011dabfc639f203b265f6f57a1dfdf808843c21ed",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-1-resolve.md": "4e9137c6d31529c754b84abe1c4f4f641264bff79e3e3becf9895a1f87de63d8",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-2-read-state.md": "78d3b52b387392292a199ec70bc6d68089c648473e23a1d882ebe46bd489e144",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-3-derive.md": "96cd2d7272a1b76a2219bd82a638b402ea7bb054b57eb3f4321e29066a79f85c",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-3b-load.md": "742db944d3a519977bb4d73fa395db1955e84452c8205bc9453aaf0f55077503",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-3c-sweep.md": "3409497d432758ccbdb4c921384625fa58c1c5e5e42fbb1bfa04ef6dde9bcd22",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-3d-surface.md": "c8b4df06fe3919dea104be5d7c0a49658e74847e1bd7e65db9da13eab11787f5",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-4-compose.md": "2425abe4b9978ff73e20ab6f064b78a4dd32dad0446c67769246ce0097b099a5",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-5-refine.md": "9ed061eb6dc5bbaf73f25ef5073653749fb57c0a98441aacaacebfa833fbfbda",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-6-consolidate.md": "d3b24994458400997a1f97826788d367a962f92ee83de19685ab8d6f92f92550",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-7-apply.md": "fc3733fbf29c000c327934f5a1f25e5895966d786d1a43769fcc9852269f8f39",
+
+    ".claude/skills/quenching-specs/references/specs-develop/step-8-close.md": "cb143aff96a1adb1944d2ab8a12f798b2e8a5c688bd088bfef461c4a9b232a1b",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-1-select-the-spec.md": "3b9533980d593949d02285cbf58fe6a1808035b8d710245fba13e7e6ca679838",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-2-tree-isolation-state.md": "3b38eb369de856999580080c1bb7b822d9b9f1e1d6231e072eff41fe36142f73",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-3-settle-the-approval.md": "a5aeafcfbe1330b0f476b2e5d5bc42c429468c346f5394b1ad026e5d9fa38e62",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-4-read-what-tasks-satisfy.md": "29d75559dde20dc69b50fab0700f21cc0a7ce4d5a003f7113e1930b4f76c1183",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-5-implement-tasks.md": "c2dea5a1ea96e6a9e586be0b83ab2b81005a73a8db1ea09e0cc9dc132a602010",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-5b-delegate-an-executor.md": "fcffca1c60dfe805c45b8692456a08d1b30f195291ad2d3e84b7241d737ffe77",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-5c-docs-this-task-names.md": "e1d939a781ec3276520c963548d08a71114589e7573c49648d76b1ec105b9433",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-5de-verify-commit.md": "794adb5ce546d358dba8a97d93ceb7850d316782714e85dd581cbfe222ee5572",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-5g-after-task-hook.md": "0f3ea15b3d3f9a19b30c7cdbc8f4426af16c0875a51e847f4c5cf22cbf7036f1",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-5i-preexisting-red.md": "f0027e350cfc7c541bfab29557d0b50b198608b21c6d5d90b18ff5fc6978f363",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-6-refresh-handoff.md": "f52ec163dbbeb336f8f38216624b596c8245596cdd72c29d5f570a7b0a3ef2c2",
+
+    ".claude/skills/quenching-specs/references/specs-execute/step-7-report-and-hand-off.md": "c50e1e9c7b60992cdc3682e608823009f7997b09889d7f5f7b930422582df9d1",
+
+    ".claude/skills/quenching-specs/references/status.md": "8540c2d5e69d0d7836ec6730671d516b5a7b296c7f9f3574ec0bc4d45b448729",
+
+    ".claude/skills/quenching-specs/references/triage.md": "07289b8f0839c0b2142b606fec5d1fe34adb1f622ba1ec6bff6f9f9084c0f156",
+
     ".opencode/agents/quenching-spec-orchestrator.md": "886486415d0f46a233dd7583d9af29aeccc3e3abb1040814402bad926d9313a3",
 
     ".opencode/agents/quenching-spec-reviewer.md": "4b04991d41ec06526857425cd58a0a3d37e43c5d1265c5be4e91fb9b3571b65c",
@@ -1068,8 +1276,37 @@
     ]
   },
   "mcpFiles": [
+    ".mcp.json",
+    ".codex/config.toml",
     "opencode.json"
   ],
+  "claudeSettings": {
+    "hooks": [
+      "deny-claude-coauthor",
+      "adopt-worktree",
+      "warn-git-add-all"
+    ],
+    "attribution": [
+      "commit",
+      "pr"
+    ],
+    "command": [
+      "python3"
+    ],
+    "mcpjson": true,
+    "permissions": [
+      "Bash(./.agents/quenching/bin/cq:*)",
+      "Bash(.agents/quenching/bin/cq:*)",
+      "Bash(python .agents/quenching/bin/cq:*)",
+      "Bash(python3 .agents/quenching/bin/cq:*)",
+      "Edit(~/Projetos/bricksmith-slot-*/**)",
+      "Edit(~/Projetos/bricksmith.*/**)",
+      "Read(~/Projetos/bricksmith-slot-*/**)",
+      "Read(~/Projetos/bricksmith.*/**)",
+      "Write(~/Projetos/bricksmith-slot-*/**)",
+      "Write(~/Projetos/bricksmith.*/**)"
+    ]
+  },
   "opencodeConfig": {
     "subagentDepth": null,
     "externalDirectory": [
