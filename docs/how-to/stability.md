@@ -642,7 +642,7 @@ See [decision 0021](../decisions/0021-limit-rules-selectors.md).
 ### Parameters kept as data
 
 `settings: {table: catalog.schema.monitoring_settings}` keeps some parameters of the monitor in one append-only Delta
-table that both monitors share, changed from the [monitoring workspace app](#the-monitoring-workspace-app) with four
+table that both monitors share, changed from the [monitoring workspace app](monitoring-app.md) with four
 eyes. A stability run reads it after the declaration and its rules: the `rule` rows (keyed by the rule id; a `null`
 body removes the rule) replace or add rules, and the `persistence`, `owner` and `notify` rows replace those keys. The
 body of every row has the exact shape of the declaration key, and it is validated with the run's own parser when it is
@@ -667,7 +667,7 @@ the run's date (UTC). Nothing is updated in place, so the table is its own audit
 be read fails the check naming it.
 
 Start the app with `--settings-table catalog.schema.monitoring_settings` to read and change it; the table is created
-on the first change. See [changing parameters from the app](#changing-parameters-from-the-app) and
+on the first change. See [changing parameters from the app](monitoring-app.md#changing-parameters-from-the-app) and
 [decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
 
 ## Tables
@@ -808,99 +808,13 @@ Every row also carries `serving_version` (the contract version, bumped when a co
 `served_at`; the column sets are `bricksmith.monitor.stability.serving.SERVING_COLUMNS`. The key is off by default and
 does not change the binning fingerprint; a statement that fails is reported in the run message and never fails the
 check. `Operations(..., serving=True)` and `bricksmith app --serving` read `status` and `alerts` from these tables and
-add `incidents` and `series_index`.
+add `incidents` and `series_index`; the app can read them from [Lakebase](monitoring-app.md#the-lakebase-read-accelerator).
 
 ### The monitoring workspace app
 
-`bricksmith app` serves the monitoring workspace, a web app over those verbs and over the model monitoring
-operations, and nothing else: an overview of datasets and models with their status, a detail page with the series
-chart, its trend band and marks, the alert queue with its actions, the run history and, for datasets, the marks in
-force, mark and unmark and a reprocess button. It needs the `app` extra (`pip install 'bricksmith[app]'`: FastAPI,
-uvicorn and the SDK).
-
-```bash
-bricksmith --profile free app --warehouse <id> --scope main.monitoring --job <job id>
-bricksmith --profile free app --warehouse <id> --scope main.monitoring --monitor stability
-```
-
-It binds `127.0.0.1:8765` (`--host`, `--port`), serves both monitors unless `--monitor` names one, and reads the
-tables with the prefixes `stability_` and `model_monitoring_` (`--stability-prefix`, `--model-prefix`). It answers
-only requests whose `Host` is the local address. A change is accepted only as `POST` with
-`Content-Type: application/json`, and a browser `Origin` from another site is refused, so a page elsewhere cannot mark
-a period. Every write appends the same row as the matching verb. The author of a decision is never a form field: it is
-the `x-forwarded-email` identity, and an `author` sent in the body is ignored. A local run has no proxy, so start it
-with `--author <name>` to sign its writes; without one a write is refused until a field names the author.
-
-As a Databricks App, start it with `--on-behalf-of --allow-host <host the proxy forwards>`: it listens on
-`DATABRICKS_APP_PORT`, reads the caller's token from `x-forwarded-access-token` on every request and builds the
-workspace client from it, so Unity Catalog grants on the monitoring tables decide who can read, mark or act: a
-statement the warehouse refuses for missing privileges is answered `403`. A write without `x-forwarded-email` is
-refused `401`.
-
-App roles sit on top of the grants. `--role-group <role>=<group>[,<group>]` (repeatable) maps workspace groups to
-`viewer` (reads), `operator` (every write: actions, marks, reprocess) and `approver` (reserved for approvals); a
-caller earns the highest role of their groups, read with their own token, and a caller below the needed role, or in no
-mapped group, gets `403` naming the role. Without `--role-group` the role gate is off and the grants are the only
-floor. Every write and every refusal logs one line on the `bricksmith.app.audit` logger (user, role, route, outcome).
-Declaring the app as a bundle resource is not covered yet.
-
-#### Caching the reads
-
-The app keeps the answers of its reads in memory, so a click answered a few seconds ago costs no warehouse time. The
-cache is per user: the key is the forwarded email, the monitor, the read and its query, so a user never receives
-another user's rows, and a user the grants refuse is refused whatever is cached. Each entry is stamped with a cheap
-data version (`version()` of the operations: the latest finished run, or serving stamp with `--serving`, and the
-latest decision or mark), probed at most every `--cache-probe-seconds` (default 5) for each user and monitor. When the
-version moves, the old answer is served once for up to `--cache-stale-seconds` (default 60) while it refreshes
-(stale-while-revalidate); an entry also expires after five minutes. A decision or a mark drops exactly the cached
-reads it can change (the entity's alerts and actions, or marks and series, the monitor's status and the overview), for
-every user, so the page shows the write at once. The cache holds at most `--cache-size` reads (default 512, least
-recently used first), and `--no-cache` turns it off.
-
-A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`;
-`GET /api/cache` reports hits, stale hits, misses, evictions and the hit rate.
-
-#### Deciding from the app
-
-The decision form writes the same action rows as the `act` verbs; it adds no kind of row:
-
-- **ignore** is a `risk_accepted` with an end date. The date is pre-filled with the project default (7 days) and may
-  be moved up to the project maximum (90 days); a missing date, a date before today or one past the maximum is
-  refused. Set the window per project with `--ignore-days` and `--ignore-max-days` (at most 90); a plain
-  `risk_accepted` sent to the API obeys the same window.
-- **snooze** is a short `risk_accepted`, ending at most 3 days from today, whose reason starts with `snooze: `.
-- **close** takes the typed resolution (`fixed`, `expected`, `new_normal`, `false_positive`) on stability alerts; model
-  closures take none, as `model-monitoring act`.
-- **analysis** records that someone is looking, with no date.
-
-Tick several alerts in the queue to apply one decision to all of them (`POST /api/<monitor>/actions`, at most 200
-targets): every target is validated and version-checked before the first row is appended, so one bad target writes
-nothing. Every row is still signed by the forwarded identity.
-
-Writes are idempotent and refuse stale versions. Each alert in the queue carries `seen`, the id of its latest
-decision, and the page sends it back: a decision equal to the latest one is not appended again (a retried click is
-one row), and a decision over one the user did not see is refused `409` with the newer row, which the page then shows.
-Marks work the same way per selector (period, segment, column, metric).
-
-Until the next run folds a decision, the queue shows it at once: decisions written after the latest finished run are
-folded with the shared action rule on today's date and flagged `pending`. For model monitoring, the detail page offers
-a replay preview (`GET /api/model/replay?name=<model>&as_of=<date>`: the alerts a run would rebuild from the stored
-results, runs and decisions, writing nothing) and a rerun button that starts the `--job` run (`POST /api/model/rerun`),
-which re-judges the models and folds the decisions; stability keeps its reprocess button.
-
-#### Changing parameters from the app
-
-With `--settings-table catalog.schema.monitoring_settings` the detail page shows the
-[parameters kept as data](#parameters-kept-as-data) of the open dataset or model: the values in effect, the proposals
-waiting for approval and the history. An `operator` changes one parameter: **Preview** (`POST /api/settings/preview`)
-shows the value in effect, whether the change tightens or relaxes, the diff, and a replay of the stored results under
-both values (the colors that change and the alerts it would open or close; `owner` and `notify` color nothing), writing
-nothing. **Propose** (`POST /api/settings/propose`) appends the row: `applied` when it tightens, `proposed` when it
-relaxes. An `approver` who is not the author approves or rejects a proposal (`POST /api/settings/approve`, `/reject`);
-the author approving their own proposal is refused `403`. Like decisions, a change over a newer one than the preview
-saw, or the approval of a proposal a newer change superseded, is refused `409`. Reads need only `SELECT` on the table;
-`GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists. Without `--settings-table` the panel is
-hidden and the routes answer `404`.
+`bricksmith app` serves a web app over these verbs and over the model monitoring operations: overview, series detail with
+marks, alert queue with decisions, run history, mark and reprocess, and parameter changes. It has its own page:
+[Monitoring workspace app](monitoring-app.md).
 
 ## Backtest a change
 
@@ -970,6 +884,6 @@ fails with `stability_gate`, and `sales_report` is blocked.
   period column is left out.
 - Revision reliability compares stored profiles, not rows: it says that a period changed and by how much, not which
   keys changed, and it does not read the Delta history of the table.
-- The monitoring workspace app and the workspace verbs are covered with injected clients, and the deployed app is
+- The [monitoring workspace app](monitoring-app.md) and the workspace verbs are covered with injected clients, and the deployed app is
   proven live on the free environment: an ignore, a mark and a reprocess made through the app are honored by the
   next run (see [evidence](../project/evidence/monitoring-app-free.md)). The page itself was not driven in a browser.

@@ -1,0 +1,192 @@
+---
+type: how-to
+title: "Monitoring workspace app"
+description: "How to run the monitoring workspace app locally or as a Databricks App, decide on alerts, change parameters, cache reads and add the optional Lakebase accelerator."
+resource: "src/bricksmith/app/**"
+timestamp: "2026-11-29T18:00:00-03:00"
+audience: both
+authority: current
+---
+
+# Monitoring workspace app
+
+`bricksmith app` serves the monitoring workspace: one web app over [data stability](stability.md) and
+[model monitoring](model-monitoring.md). It shows an overview of datasets and models with their status, a detail page
+with the series chart, its trend band and marks, the alert queue with its actions, the run history and, for datasets,
+the marks in force, mark and unmark and a reprocess button. A team acts on what it sees (ignore, snooze or close an
+alert, mark a period, change a parameter, re-judge) and the decision is written to the tables the next run honors.
+
+The app owns no query and no store of its own. Delta tables stay the system of record; every write is an append-only
+row built by the same functions as the matching CLI verb, so the run stays the only judge
+([decision 0026](../decisions/0026-monitoring-storage-tiers-and-caching.md) and
+[decision 0027](../decisions/0027-monitoring-app-authorization-and-lakebase-route.md) explain the choices). It needs the
+`app` extra (`pip install 'bricksmith[app]'`: FastAPI, uvicorn and the SDK); the root import stays light.
+
+## Run it locally
+
+```bash
+bricksmith --profile free app --warehouse <id> --scope main.monitoring --job <job id> --author <name>
+bricksmith --profile free app --warehouse <id> --scope main.monitoring --monitor stability --author <name>
+```
+
+It binds `127.0.0.1:8765` (`--host`, `--port`), serves both monitors unless `--monitor` names one, and reads the
+tables with the prefixes `stability_` and `model_monitoring_` (`--stability-prefix`, `--model-prefix`). The profile is
+the one explicit context of the run (see [context and command line](context-and-cli.md)). It answers only requests
+whose `Host` is the local address. A change is accepted only as `POST` with `Content-Type: application/json` and a
+body of at most 64 KiB, and a browser `Origin` from another site is refused, so a page elsewhere cannot mark a period.
+A local run has no proxy, so `--author <name>` signs its writes; without one a write is refused until an author is
+named.
+
+## Run it as a Databricks App
+
+Start it with `--on-behalf-of --allow-host <host the proxy forwards>`: it listens on `DATABRICKS_APP_PORT`, reads the
+caller's token from `x-forwarded-access-token` on every request and builds the workspace client from it, so Unity
+Catalog grants on the monitoring tables decide who can read, mark or act. A statement the warehouse refuses for missing
+privileges is answered `403`. The platform supports only the `apps`, `files`, `genie` and `sql` user API scopes (`postgres`
+too for the Lakebase accelerator), so the token reads and writes through the warehouse.
+
+Declare the app, its warehouse and its job from Python bundle resources
+([Declare the monitoring app](bundles-and-jobs.md#declare-the-monitoring-app)). The platform proxy forwards
+`Host: localhost:<DATABRICKS_APP_PORT>` (8000), not the public host, so `--allow-host` lists `localhost:8000` and the
+public host, which is the `Origin` a browser sends.
+
+### Install it with `uv`
+
+The Databricks Apps runtime defaults to Python 3.11 with `pip` when the app has a `requirements.txt`, and bricksmith
+requires Python 3.12. Give the app's source directory a `pyproject.toml` and a `uv.lock` and **no** `requirements.txt`:
+the platform then runs `uv sync` and `requires-python` picks the interpreter. The example `pyproject.toml` and the
+locking rule (lock after each build of a wheel) are in
+[Install the app with `uv`](bundles-and-jobs.md#install-the-app-with-uv). The deployed app was proven live on the free
+environment this way (see [evidence](../project/evidence/monitoring-app-free.md)).
+
+## Identity and roles
+
+The identity of a request is the forwarded `x-forwarded-email` and nothing else. The author of a decision is never a
+form field: an `author` sent in the body is ignored, and a deployed write without the header is refused `401`.
+
+App roles sit on top of the grants. `--role-group <role>=<group>[,<group>]` (repeatable, only with `--on-behalf-of`)
+maps workspace groups to `viewer` (reads), `operator` (every write: actions, marks, reprocess, rerun, proposing a
+parameter change) and `approver` (approving or rejecting a parameter change). A caller earns the highest role of their
+groups, read with their own token, and a caller below the needed role, or in no mapped group, gets `403` naming the
+role. Without `--role-group` the role gate is off and the Unity Catalog grants are the only floor; they are never
+bypassed either way. Every write and every refusal logs one line on the `bricksmith.app.audit` logger (user, role,
+route, outcome).
+
+The platform supports no `jobs` user scope. The token of the caller therefore cannot start a job, and the reprocess
+(stability) and rerun (model) actions start the bound `--job` run with the **app's own identity**, which needs
+`CAN_MANAGE_RUN` on that job, only after the caller's role check passed. The run's job parameter is `reprocess`, which
+the generated job forwards to the runner as `--reprocess`.
+
+## Deciding from the app
+
+The decision form writes the same action rows as the `act` verbs; it adds no kind of row:
+
+- **ignore** is a `risk_accepted` with an end date. The date is pre-filled with the project default (7 days) and may be
+  moved up to the project maximum (90 days); a missing date, a date before today or one past the maximum is refused.
+  Set the window per project with `--ignore-days` and `--ignore-max-days` (at most 90); a plain `risk_accepted` sent to
+  the API obeys the same window.
+- **snooze** is a short `risk_accepted`, ending at most 3 days from today, whose reason starts with `snooze: `.
+- **close** takes the typed resolution (`fixed`, `expected`, `new_normal`, `false_positive`) on stability alerts; model
+  closures take none, as `model-monitoring act`.
+- **analysis** records that someone is looking, with no date.
+
+Tick several alerts in the queue to apply one decision to all of them (`POST /api/<monitor>/actions`, at most 200
+targets): every target is validated and version-checked before the first row is appended, so one bad target writes
+nothing. Every row is still signed by the forwarded identity.
+
+Writes are idempotent and refuse stale versions. Each alert in the queue carries `seen`, the id of its latest decision,
+and the page sends it back: a decision equal to the latest one is not appended again (a retried click is one row), and
+a decision over one the user did not see is refused `409` with the newer row, which the page then shows. Marks work the
+same way per selector (period, segment, column, metric).
+
+Until the next run folds a decision, the queue shows it at once: decisions written after the latest finished run are
+folded with the shared action rule on today's date and flagged `pending`. For model monitoring, the detail page offers a
+replay preview (`GET /api/model/replay?name=<model>&as_of=<date>`: the alerts a run would rebuild from the stored
+results, runs and decisions, writing nothing) and a rerun button that starts the `--job` run (`POST /api/model/rerun`),
+which re-judges the models and folds the decisions; stability keeps its reprocess button.
+
+## Changing parameters from the app
+
+With `--settings-table catalog.schema.monitoring_settings` the detail page shows the
+[parameters kept as data](stability.md#parameters-kept-as-data) of the open dataset or model: the values in effect, the
+proposals waiting for approval and the history. An `operator` changes one parameter: **Preview**
+(`POST /api/settings/preview`) shows the value in effect, whether the change tightens or relaxes, the diff, and a replay
+of the stored results under both values (the colors that change and the alerts it would open or close; `owner` and
+`notify` color nothing), writing nothing. **Propose** (`POST /api/settings/propose`) appends the row: `applied` when it
+tightens, `proposed` when it relaxes. An `approver` who is not the author approves or rejects a proposal
+(`POST /api/settings/approve`, `/reject`); the author approving their own proposal is refused `403`. Like decisions, a
+change over a newer one than the preview saw, or the approval of a proposal a newer change superseded, is refused `409`.
+Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
+Without `--settings-table` the panel is hidden and the routes answer `404`. See
+[decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
+
+## Caching the reads
+
+The app keeps the answers of its reads in memory, so a click answered a few seconds ago costs no warehouse time. The
+cache is per user: the key is the forwarded email, the monitor, the read and its query, so a user never receives another
+user's rows, and a user the grants refuse is refused whatever is cached. Each entry is stamped with a cheap data version
+(`version()` of the operations: the latest finished run, or serving stamp with `--serving`, and the latest decision or
+mark), probed at most every `--cache-probe-seconds` (default 5) for each user and monitor. When the version moves, the
+old answer is served once for up to `--cache-stale-seconds` (default 60) while it refreshes (stale-while-revalidate); an
+entry also expires after five minutes. A decision or a mark drops exactly the cached reads it can change (the entity's
+alerts and actions, or marks and series, the monitor's status and the overview), for every user, so the page shows the
+write at once. The cache holds at most `--cache-size` reads (default 512, least recently used first), and `--no-cache`
+turns it off.
+
+A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`; `GET /api/cache`
+reports hits, stale hits, misses, evictions and the hit rate. The cache lives in the app process and a restart empties
+it; it never replaces the warehouse's own result cache underneath.
+
+## Serving tables
+
+Both monitors can end each run by replacing four small tables (`serving: true` in the declaration): status, open
+alerts, a series index and incidents. They are described for each monitor in
+[the stability serving tables](stability.md#the-serving-tables) and
+[the model monitoring ones](model-monitoring.md#the-serving-tables). `--serving` makes the app read `status` and
+`alerts` from them, and add `incidents` and `series_index`, instead of the views over the full history; the version
+probe then reads their latest stamp.
+
+## The Lakebase read accelerator
+
+Optionally, the serving tables are copied to Lakebase Postgres and the app reads them from there. It is off unless an
+option names a credential source, it never writes to Lakebase, and any read it cannot answer is answered from the
+warehouse (counted at `GET /api/lakebase`). Needs the `postgres` extra and `--serving`.
+
+1. **Declare the sync.** Declare `serving: true` and `serving_sync: [catalog.schema.<prefix>serving_status, ...]` (the
+   names of the synced tables, a list of `catalog.schema.table`) on the monitor. After the serving tables are written
+   the run starts a snapshot update of each; a failed trigger is added to the run's message and never fails the run.
+   Snapshot mode needs no Change Data Feed.
+2. **Create the store.** With a Lakebase **Provisioned** database, declare the resources from Python:
+   `lakebase_resources(scope=..., catalog=..., schema=...)` from `bricksmith.app.bundle` returns the database
+   instance, its database catalog and one snapshot-mode synced table per serving table (`create_instance=False` reuses
+   an instance); `monitoring_app(lakebase_instance=...)` binds it to the app (`CAN_CONNECT_AND_CREATE`), adds the
+   `postgres` user scope and turns on `--serving` and the accelerator. A **Lakebase Autoscaling** project is
+   referenced, never created by the bundle, because its resources have no Python classes (see
+   [decision 0027](../decisions/0027-monitoring-app-authorization-and-lakebase-route.md)): create it outside the
+   bundle and pass `--lakebase-endpoint projects/<p>/branches/<b>/endpoints/<e>`.
+3. **Start the app with the source.** `--lakebase-instance <name>` or `--lakebase-endpoint <path>`, plus
+   `--lakebase-host`, `--lakebase-port`, `--lakebase-database` and `--lakebase-schema` (defaults: `PGHOST`, `PGPORT`,
+   `PGDATABASE`, which a Databricks App's database resource sets, and the scope's schema), and `--lakebase-sync
+   <catalog.schema.table>` (repeatable) for the tables the app syncs after each write. The options are refused without a
+   credential source.
+
+The credential is an OAuth token used as the Postgres password, valid one hour. The app keeps one pool per Postgres user
+(the caller's own name) whose connection class mints a fresh credential on each connect, and a connection lives 45
+minutes, so none outlives its password. Reads run as the caller. Only single-table `SELECT` statements over the synced
+serving tables are sent. Every decision or mark written through the app starts the snapshot sync in the background, at
+most once per 30 seconds; the pending overlay covers the gap until the copy catches up.
+
+Two platform behaviors to expect: snapshot synced tables leave `status.last_sync_time` unset, so check the data and not
+the timestamp; and a synced table that joins an existing pipeline stays `OFFLINE` until that pipeline's next update.
+Free Edition provides one Lakebase Autoscaling project, where the accelerator was proven live; the Provisioned bundle
+resources are proven offline only.
+
+## Limits
+
+- Writes are not transactional across the check and the append: a same-instant race can pass both writes, and the fold
+  still takes the latest.
+- The page was not driven in a browser by the live proof; it called the API.
+- A period range in one mark is not offered; mark each selector.
+- Lakebase serves `status`, `alerts`, `incidents` and `series_index` only; series, actions, runs and marks come from the
+  warehouse.
+- Free Edition allows at most three apps and stops each one 24 hours after it starts.

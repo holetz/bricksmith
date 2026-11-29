@@ -19,6 +19,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [End-to-end model flow](model-flow.md) — How the model flow example takes synthetic monthly data through feature tables, development stages, selection, training, pinned scoring, model monitoring and the technical document on one runner.
 * [Model monitoring on tasks](model-monitoring.md) — How to declare model monitoring on the task that writes predictions and read its dashboard-ready results.
 * [Models: training, registry and lifecycle](models.md) — How to train, evaluate, register and promote models with ordinary tasks.
+* [Monitoring workspace app](monitoring-app.md) — How to run the monitoring workspace app locally or as a Databricks App, decide on alerts, change parameters, cache reads and add the optional Lakebase accelerator.
 * [Monitoring: references, drift, model quality and alerts](monitoring.md) — How to monitor references, drift, model quality and alerts from tables.
 * [Operations: events, reports, readiness, alerts and budgets](operations.md) — How to record run events and use reports, readiness checks, alerts and budgets.
 * [Comparing data and checking quality](quality.md) — How to compare data and check quality with offline plans and bounded samples.
