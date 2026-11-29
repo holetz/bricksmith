@@ -142,11 +142,14 @@ forwards) per target. For more control call `monitoring_app(...)` from a resourc
 ```python
 from bricksmith.app.bundle import monitoring_app
 
+
 def load(bundle):
     return monitoring_app(
-        warehouse_id="${var.warehouse_id}", scope="main.monitoring", allow_hosts=["my-app.example.com"],
-        job_key="stability_run",          # the reprocess job: a job of this bundle, or job_id="123"
-        role_groups=["operator=ops"],     # workspace group to role, see the app's authorization
+        warehouse_id="${var.warehouse_id}",
+        scope="main.monitoring",
+        allow_hosts=["my-app.example.com"],
+        job_key="stability_run",  # the reprocess job: a job of this bundle, or job_id="123"
+        role_groups=["operator=ops"],  # workspace group to role, see the app's authorization
     )
 ```
 
