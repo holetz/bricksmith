@@ -73,6 +73,28 @@ def test_the_page_offers_every_decision_with_its_window_bulk_versions_and_the_pe
     assert ".stability .model-only" in STATIC.joinpath("app.css").read_text()
 
 
+def test_the_page_offers_the_settings_panel_with_preview_proposals_and_four_eyes_decisions() -> None:
+    page = STATIC.joinpath("index.html").read_text()
+    script = STATIC.joinpath("app.js").read_text()
+    for element in ("settings", "seteffective", "setpending", "sethistory", "setform", "setdecideform", "setkind",
+                    "setpreview"):  # fmt: skip
+        assert f'id="{element}"' in page and f'"{element}"' in script
+    assert 'id="settings" hidden' in page and 'value="preview"' in page and 'value="propose"' in page
+    for route in (
+        "/api/settings",
+        "/api/settings/preview",
+        "/api/settings/propose",
+        '"/api/settings/" + body.decision',
+    ):
+        assert route in script
+    assert '<option value="approve">' in page and '<option value="reject">' in page
+    assert (
+        "seen: state.setseen" in script
+        and "error.status !== 404" in script
+        and "#setbody" in STATIC.joinpath("app.css").read_text()
+    )
+
+
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
 def test_the_script_parses() -> None:
     done = subprocess.run(

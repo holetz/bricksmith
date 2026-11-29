@@ -2,7 +2,9 @@
 "use strict";
 
 const $ = (id) => document.getElementById(id);
-const state = { kind: "", name: "", points: [], alerts: [], marks: [], selected: new Set(), policy: null };
+const state = {
+  kind: "", name: "", points: [], alerts: [], marks: [], selected: new Set(), policy: null, setseen: "",
+};
 
 function showError(message) {
   $("err").textContent = message || "";
@@ -227,9 +229,74 @@ async function refresh() {
       state.marks = (await api(base + "marks" + query())).marks;
       fill($("marks"), ["period", "mark", "reason", "author", "valid_until"], state.marks);
     }
+    await loadSettings();
   } catch (error) {
     showError(error.message);
   }
+}
+
+// The settings of the open entity: in effect, waiting for approval and the history (hidden without a table).
+const settingsQuery = () => "?monitor=" + encodeURIComponent(state.kind) + "&name=" + encodeURIComponent(state.name);
+const shown = (row) => ({ ...row, body: JSON.stringify(row.body) });
+
+async function loadSettings() {
+  let settings;
+  try {
+    settings = (await api("/api/settings" + settingsQuery())).settings;
+  } catch (error) {
+    $("settings").hidden = true;
+    if (error.status !== 404) showError(error.message);
+    return;
+  }
+  $("settings").hidden = false;
+  const kind = $("setkind");
+  if (kind.dataset.monitor !== state.kind) {
+    options(kind, settings.kinds);
+    kind.value = settings.kinds[0];
+    kind.dataset.monitor = state.kind;
+  }
+  fill($("seteffective"), ["kind", "key", "body", "effective_from", "state", "author"], settings.effective.map(shown));
+  fill($("setpending"), ["change_id", "kind", "key", "body", "direction", "author", "reason"],
+    settings.pending.map(shown), (row) => { $("setdecideform").elements.change_id.value = row.change_id; });
+  fill($("sethistory"), ["created_at", "change_id", "state", "kind", "key", "body", "author", "reason"],
+    settings.history.map(shown));
+}
+
+// What a change would do: the value in effect, the direction, the diff and the alerts it opens or closes.
+function describe(assessed) {
+  const lines = ["direction: " + assessed.direction + (assessed.direction === "relax" ? " (needs an approver)" : "")];
+  if (assessed.current) lines.push("in effect: " + JSON.stringify(assessed.current.body));
+  assessed.diff.forEach((d) => lines.push(JSON.stringify(d)));
+  const preview = assessed.preview;
+  if (!preview.supported) lines.push(preview.note);
+  else lines.push("colors changed: " + preview.changes.length + ", alerts opened: " + preview.opened.length
+    + ", closed: " + preview.closed.length);
+  return lines.join("\n");
+}
+
+async function changeSetting(event) {
+  event.preventDefault();
+  const go = event.submitter ? event.submitter.value : "preview";
+  const body = Object.fromEntries([...new FormData(event.target)].filter(([, v]) => v));
+  body.monitor = state.kind;
+  body.name = state.name;
+  try {
+    showError();
+    if (go === "preview") {
+      const assessed = await api("/api/settings/preview", body);
+      state.setseen = assessed.seen;
+      $("setpreview").textContent = describe(assessed);
+      return;
+    }
+    const done = await api("/api/settings/propose", { ...body, seen: state.setseen });
+    $("setpreview").textContent = "saved " + done.change.change_id + " as " + done.change.state;
+    event.target.reset();
+    state.setseen = "";
+  } catch (error) {
+    if (error.status === 409) $("setpreview").textContent = "a newer change exists: preview again";
+    showError(error.message);
+  }
+  await loadSettings();
 }
 
 const COLORS = { red: "#b00020", yellow: "#9a6700", green: "#1a7f37" };
@@ -300,6 +367,8 @@ document.addEventListener("DOMContentLoaded", () => {
     return api(unmark ? "/api/stability/unmark" : "/api/stability/mark", { ...body, name: state.name, seen });
   });
   form("redoform", (body) => api("/api/stability/reprocess", body));
+  $("setform").onsubmit = changeSetting;
+  form("setdecideform", (body) => api("/api/settings/" + body.decision, body));
   $("replayform").onsubmit = async (event) => {
     event.preventDefault();
     try {

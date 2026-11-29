@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI
 
     from bricksmith.monitor.operations import Operations
+    from bricksmith.monitor.settings_ops import SettingsOperations
 
 DEFAULT_PORT = 8765
 MONITORS = ("stability", "model")
@@ -81,6 +82,30 @@ def monitors_for(args: argparse.Namespace) -> Callable[[str | None], Mapping[str
     return lambda _token: monitors
 
 
+def settings_for(args: argparse.Namespace) -> Callable[[str | None], SettingsOperations] | None:
+    """Return the factory of the settings table (``None`` without ``--settings-table``), built like the monitors."""
+    if not getattr(args, "settings_table", None):
+        return None
+    from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+    from bricksmith.monitor.errors import MonitorError  # noqa: PLC0415
+    from bricksmith.monitor.settings_ops import SettingsOperations, settings_table  # noqa: PLC0415
+    from bricksmith.monitor.stability.sql import SqlRunner  # noqa: PLC0415
+
+    try:
+        table = settings_table(args.settings_table)
+    except MonitorError as error:
+        msg = f"--settings-table: {error.message}"
+        raise UsageError(msg) from None
+    if args.on_behalf_of:
+        host = os.environ.get("DATABRICKS_HOST", "")
+        sdk = import_extra("databricks.sdk", "app")
+        return lambda token: SettingsOperations(
+            SqlRunner(sdk.WorkspaceClient(host=host, token=token, auth_type="pat"), args.warehouse), table
+        )
+    ops = SettingsOperations(SqlRunner(Clients(context_from_args(args)).workspace(), args.warehouse), table)
+    return lambda _token: ops
+
+
 def groups_for(host: str) -> Callable[[str | None], list[str]]:
     """Return the reader of a caller's workspace groups, through the caller's own token."""
     from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration, loaded where used
@@ -126,7 +151,7 @@ def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
     policy = Policy(ignore_days=args.ignore_days, ignore_max_days=args.ignore_max_days)
     app = create_app(
         monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access,
-        policy=policy,
+        policy=policy, settings_for=settings_for(args),
     )  # fmt: skip
     return app, host, port
 
@@ -173,6 +198,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         type=int,
         default=MAX_IGNORE_DAYS,
         help=f"the longest an ignore or acceptance may last, in days (default and at most {MAX_IGNORE_DAYS})",
+    )
+    parser.add_argument(
+        "--settings-table",
+        help="catalog.schema.table of the monitoring settings the app reads and changes (created on the first change)",
     )
     parser.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to bind (default {DEFAULT_PORT})")

@@ -11,7 +11,7 @@ from __future__ import annotations
 import contextlib
 import threading
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.adapter import is_rows
@@ -27,6 +27,7 @@ from bricksmith.monitor.model.engine import (
 )
 from bricksmith.monitor.model.serving import serving_statements
 from bricksmith.monitor.model.tables import KINDS, RUNS, merge_rows, table_name, to_frame, write_options
+from bricksmith.monitor.settings import apply_model, load_settings, utc_today
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -216,13 +217,17 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
 
 
 def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outcome:
+    config = declaration.config
+    if config.settings_table:
+        rows = load_settings(ctx.io, config.settings_table)
+        config = replace(apply_model(config, rows, utc_today()), settings_table="")
     data = ctx.io.read(declaration.physical)
     spark = None if is_rows(data) else getattr(ctx.io, "spark", None) or getattr(data, "sparkSession", None)
     store = _IOStore(ctx, declaration, spark)
     started_version = input_version(spark, declaration.physical)
     try:
         result = check(
-            data, declaration.config, store, run_id=run_id, task_id=ctx.task_id, physical=declaration.physical,
+            data, config, store, run_id=run_id, task_id=ctx.task_id, physical=declaration.physical,
             input_version=started_version,
         )  # fmt: skip
     except Exception as error:

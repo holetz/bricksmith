@@ -14,6 +14,7 @@ from bricksmith.monitor.infer import InferenceOptions
 from bricksmith.monitor.limits import ABSOLUTE, BOTH, DIRECTIONS, HIGHER, Limits
 from bricksmith.monitor.persistence import PersistencePolicy
 from bricksmith.monitor.rules import LimitRule, Resolution, parse_rules, resolve
+from bricksmith.monitor.settings import table_of
 from bricksmith.monitor.trend import TrendPolicy
 
 if TYPE_CHECKING:
@@ -139,7 +140,7 @@ KEYS = frozenset({
     "auto_columns", "psi_limits", "min_rows_per_bin", "psi_smoothing",
     "noise", "cadence", "expected_by", "settle_periods", "settle_days",
     "history", "history_periods", "keys", "distinct", "owner", "domain", "criticality", "suppress_downstream", "views",
-    "serving",
+    "settings", "serving",
 })  # fmt: skip
 OPENED = "opened"
 ESCALATED = "escalated"
@@ -400,6 +401,7 @@ class StabilityConfig:
     epsilon: float = 1e-4
     rules: tuple[LimitRule, ...] = ()
     rules_table: str = ""
+    settings_table: str = ""
     notify: NotifyPolicy | None = None
     revision: bool = False
     auto_columns: str = FREEZE
@@ -481,11 +483,7 @@ class StabilityConfig:
 
     def to_dict(self) -> dict[str, Any]:
         """Return the serializable form (``rules``, ``notify``, ``revision``, ``auto_columns`` only when set)."""
-        data = self._base_dict()
-        if self.rules:
-            data["rules"] = [r.to_dict() for r in self.rules]
-        elif self.rules_table:
-            data["rules"] = {"table": self.rules_table}
+        data = self._base_dict() | self._rules_dict()
         if self.notify is not None:
             data["notify"] = self.notify.to_dict()
         data.update({name: True for name in ("revision", "views", "serving") if getattr(self, name)})
@@ -502,6 +500,17 @@ class StabilityConfig:
         if self.noise is not None:
             data["noise"] = self.noise.to_dict()
         return data | self._ownership_dict()
+
+    def _rules_dict(self) -> dict[str, Any]:
+        """Return the rules (inline or their table) and the settings table, each only when declared."""
+        data: dict[str, Any] = {}
+        if self.rules:
+            data["rules"] = [r.to_dict() for r in self.rules]
+        elif self.rules_table:
+            data["rules"] = {"table": self.rules_table}
+        if self.settings_table:
+            data["settings"] = {"table": self.settings_table}
+        return data
 
     def _ownership_dict(self) -> dict[str, Any]:
         """Return the ownership and suppression keys that differ from their defaults."""
@@ -897,6 +906,7 @@ def parse_config(data: object, root: Path | str | None = None) -> StabilityConfi
             epsilon=_epsilon(data.get("epsilon", 1e-4)),
             rules=() if rules_table else _rules(data.get("rules"), root),
             rules_table=rules_table,
+            settings_table=table_of(data.get("settings"), "stability"),
             notify=parse_notify(data.get("notify")),
             revision=_revision(data.get("revision")),
             auto_columns=_auto_columns(data.get("auto_columns"), data.get("columns", "auto")),

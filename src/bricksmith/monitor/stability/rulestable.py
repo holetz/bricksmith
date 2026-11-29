@@ -1,9 +1,10 @@
-"""Limit rules kept as data: a Delta table the run reads, appended to by people and the console.
+"""Limit rules kept as data: a Delta table the run reads, appended to by people through ``rule_row``.
 
 ``rules: {table: catalog.schema.stability_rules}`` replaces the inline list or the rules file. One row is one rule
 version: ``rule_id``, ``version``, ``body`` (the rule mapping as JSON, the exact shape of a rules file), ``author`` and
 ``created_at``. The table is append-only, so it is also the audit trail: for a repeated ``(rule_id, version)`` the
-latest ``created_at`` wins, and every row ever written stays readable.
+latest ``created_at`` wins, and every row ever written stays readable. Neither the console nor the monitoring app
+appends rules rows; the app changes parameters through the settings table (:mod:`bricksmith.monitor.settings`).
 """
 
 from __future__ import annotations
