@@ -1,0 +1,26 @@
+# Remote proof bundle: the job and schema come from bricksmith.dab, the dashboard and the monitoring app from
+# resources.py (all Python, decision 0002). No host is declared; the test passes the selected profile explicitly.
+bundle:
+  name: bricksmith_app_fixture
+
+python:
+  venv_path: __VENV__
+  resources:
+    - "bricksmith.dab:load_resources"
+    - "resources:load_resources"
+
+variables:
+  catalog:
+    description: Catalog that owns the test schema (supplied by the test)
+  schema:
+    description: Unique test schema name (supplied by the test)
+  warehouse_id:
+    description: The SQL warehouse the app and the dashboard use (supplied by the test)
+  app_name:
+    description: Unique app name (supplied by the test)
+  app_allow_host:
+    description: The Host the app proxy forwards; known only after the app exists, so the test sets it on a second deploy
+    default: pending.invalid
+
+targets:
+  ci: {}
