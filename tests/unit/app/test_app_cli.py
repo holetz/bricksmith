@@ -175,3 +175,12 @@ def test_the_groups_of_a_caller_are_read_with_their_own_token(monkeypatch: pytes
     monkeypatch.setattr("bricksmith.clients.import_extra", lambda *_a: SimpleNamespace(WorkspaceClient=_Workspace))
     assert cli.groups_for("https://h")("tok") == ["ops"]
     assert seen == {"host": "https://h", "token": "tok", "auth_type": "pat"}
+
+
+def test_serving_turns_on_the_serving_reads_of_both_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = SimpleNamespace(jobs=object(), statement_execution=object())
+    monkeypatch.setattr("bricksmith.clients.Clients.workspace", lambda _self: workspace)
+    plain = cli.monitors_for(_args())(None)
+    assert not plain["stability"].serving and not plain["model"].serving  # type: ignore[attr-defined]
+    served = cli.monitors_for(_args(serving=True))(None)
+    assert served["stability"].serving and served["model"].serving  # type: ignore[attr-defined]

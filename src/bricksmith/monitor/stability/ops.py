@@ -15,8 +15,11 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.operations import Sql
+from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
+from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
 from bricksmith.monitor.stability.marks import COLUMNS as MARK_COLUMNS
 from bricksmith.monitor.stability.marks import UNMARKED, effective_marks, mark_row
+from bricksmith.monitor.stability.serving import SERVING_COLUMNS
 from bricksmith.monitor.stability.sql import write_row
 from bricksmith.monitor.stability.tables import ACTIONS, MARKS, RUNS, SCHEMAS, VIEW_COLUMNS, table_name
 
@@ -39,7 +42,7 @@ def _select(table: str, columns: tuple[str, ...]) -> str:
 class Operations:
     """Read and decide on the stability tables of one ``scope`` (``catalog.schema``) through a warehouse."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the runner, the tables, and one keyword per optional client or switch
         self,
         sql: Sql,
         scope: str,
@@ -47,10 +50,16 @@ class Operations:
         prefix: str = "stability_",
         jobs: Any = None,  # noqa: ANN401 - a JobsAPI or a fake
         now: Callable[[], str] = _now,
+        serving: bool = False,
     ) -> None:
-        """Bind the SQL runner, the tables' scope and prefix, an optional jobs client and a clock."""
+        """Bind the SQL runner, the tables' scope and prefix, an optional jobs client and a clock.
+
+        With ``serving`` the reads of ``status`` and ``alerts`` come from the small tables each run replaces (see
+        :mod:`bricksmith.monitor.stability.serving`) instead of the views on the whole history.
+        """
         table_name(scope, prefix, "marks")  # validates scope and prefix once
         self.sql, self.scope, self.prefix, self.jobs, self._now = sql, scope, prefix, jobs, now
+        self.serving = serving
 
     def _t(self, name: str) -> str:
         return table_name(self.scope, self.prefix, name)
@@ -62,7 +71,8 @@ class Operations:
 
     def status(self) -> list[dict[str, Any]]:
         """Return one row per dataset with its status, latest period, last run and open alerts (worst first)."""
-        return self._read(self._t("datasets"), VIEW_COLUMNS["datasets"], {}, " ORDER BY `status_rank` DESC, `dataset`")
+        table = self._t(STATUS) if self.serving else self._t("datasets")
+        return self._read(table, VIEW_COLUMNS["datasets"], {}, " ORDER BY `status_rank` DESC, `dataset`")
 
     def series(self, dataset: str, **filters: str) -> list[dict[str, Any]]:
         """Return the points of a dataset's series with value, limits, trend band, light, mark and action."""
@@ -78,9 +88,26 @@ class Operations:
     def alerts(self, dataset: str | None = None) -> list[dict[str, Any]]:
         """Return the open alerts with their latest action (the queue)."""
         where = {"dataset": dataset} if dataset else {}
-        return self._read(
-            self._t("open_alerts"), VIEW_COLUMNS["open_alerts"], where, " ORDER BY `severity_rank` DESC, `alert_id`"
+        table = self._t(SERVING_ALERTS) if self.serving else self._t("open_alerts")
+        return self._read(table, VIEW_COLUMNS["open_alerts"], where, " ORDER BY `severity_rank` DESC, `alert_id`")
+
+    def incidents(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return the incidents (alerts per dataset and opening period), newest first; needs ``serving``."""
+        where = {"dataset": dataset} if dataset else {}
+        return self._read_serving(INCIDENTS, where, " ORDER BY `severity_rank` DESC, `period` DESC, `dataset`")
+
+    def series_index(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return one row per series with its extent and latest status; needs ``serving``."""
+        where = {"dataset": dataset} if dataset else {}
+        return self._read_serving(
+            SERIES_INDEX, where, f" ORDER BY `dataset`, `column`, `metric`, `segment` LIMIT {_LIMIT}"
         )
+
+    def _read_serving(self, kind: str, where: dict[str, str], tail: str) -> list[dict[str, Any]]:
+        if not self.serving:
+            msg = f"stability {kind.removeprefix('serving_')}: reads the serving tables; build with serving=True"
+            raise MonitorError(msg)
+        return self._read(self._t(kind), SERVING_COLUMNS[kind][:-3], where, tail)
 
     def marks(self, dataset: str | None = None, as_of: str | None = None) -> list[dict[str, Any]]:
         """Return the marks in force on ``as_of`` (default today, UTC): latest per selector, unmarked ones dropped."""

@@ -12,6 +12,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   run's parsers when written. A change that provably tightens applies at once; any other waits for an approver who is
   not its author. `bricksmith app --settings-table` previews a change over the stored results, proposes, approves and
   rejects from a settings panel. See [decision 0025](docs/decisions/0025-monitoring-parameters-as-data.md).
+- Both monitors can write a versioned serving layer at the end of each run (`serving: true`): four small tables per
+  monitor — latest status, open alerts with their latest action, a series index and incidents — replaced from the
+  existing views, so counts match them, each row carrying `serving_version`, `run_id` and `served_at`. The operations
+  read them with `serving=True` (`bricksmith app --serving`) and gain `incidents` and `series_index`.
 - The deployed monitoring app is proven on Free Edition. Runs inside a Databricks runtime with no profile or host now use
   the ambient Spark session and authentication; the text run summary prints a failed task's error; the app starts the
   reprocess run with its own identity (the platform has no `jobs` user scope) and logs the traceback of an unexpected

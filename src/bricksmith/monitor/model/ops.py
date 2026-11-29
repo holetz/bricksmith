@@ -16,7 +16,10 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.actions import action_row
 from bricksmith.monitor.model.alerts import replay_alerts
+from bricksmith.monitor.model.serving import SERVING_COLUMNS
 from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, table_name
+from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
+from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
 from bricksmith.monitor.stability.sql import write_row
 
 if TYPE_CHECKING:
@@ -62,7 +65,7 @@ def _typed(kind: str, row: Mapping[str, Any]) -> dict[str, Any]:
 class ModelOperations:
     """Read and decide on the model monitoring tables of one ``scope`` (``catalog.schema``) through a warehouse."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the runner, the tables, and one keyword per optional client or switch
         self,
         sql: Sql,
         scope: str,
@@ -70,10 +73,16 @@ class ModelOperations:
         prefix: str = "model_monitoring_",
         jobs: Any = None,  # noqa: ANN401 - a JobsAPI or a fake
         now: Callable[[], str] = _now,
+        serving: bool = False,
     ) -> None:
-        """Bind the SQL runner, the tables' scope and prefix, an optional jobs client and a clock."""
+        """Bind the SQL runner, the tables' scope and prefix, an optional jobs client and a clock.
+
+        With ``serving`` the reads of ``status`` and ``alerts`` come from the small tables each run replaces (see
+        :mod:`bricksmith.monitor.model.serving`) instead of the views on the whole history.
+        """
         table_name(scope, prefix, ACTIONS)  # validates scope and prefix once
         self.sql, self.scope, self.prefix, self.jobs, self._now = sql, scope, prefix, jobs, now
+        self.serving = serving
 
     def _t(self, name: str) -> str:
         return table_name(self.scope, self.prefix, name)
@@ -85,12 +94,10 @@ class ModelOperations:
 
     def status(self) -> list[dict[str, Any]]:
         """Return one row per model, version and monitoring period with its worst light (worst first)."""
-        return self._read(
-            self._t("model_status"),
-            _STATUS_COLUMNS,
-            {},
-            " ORDER BY `light_rank` DESC, `model`, `monitoring_period` DESC",
-        )
+        order = " ORDER BY `light_rank` DESC, `model`, `monitoring_period` DESC"
+        if self.serving:
+            return self._read(self._t(STATUS), SERVING_COLUMNS[STATUS][:-3], {}, order)
+        return self._read(self._t("model_status"), _STATUS_COLUMNS, {}, order)
 
     def series(self, model: str, **filters: str) -> list[dict[str, Any]]:
         """Return the stored results of a model's latest finished runs, optionally of one column, metric or segment."""
@@ -107,9 +114,26 @@ class ModelOperations:
     def alerts(self, name: str | None = None, /) -> list[dict[str, Any]]:
         """Return the open alerts with their latest action (the queue), of one model or of all."""
         where = {"model": name} if name else {}
-        return self._read(
-            self._t("open_alerts"), tuple(SCHEMAS[ALERTS]), where, " ORDER BY `severity_rank` DESC, `alert_id`"
+        table = self._t(SERVING_ALERTS) if self.serving else self._t("open_alerts")
+        return self._read(table, tuple(SCHEMAS[ALERTS]), where, " ORDER BY `severity_rank` DESC, `alert_id`")
+
+    def incidents(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return the incidents (alerts per model and opening period), worst first; needs ``serving``."""
+        where = {"model": name} if name else {}
+        return self._read_serving(INCIDENTS, where, " ORDER BY `severity_rank` DESC, `period` DESC, `model`")
+
+    def series_index(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return one row per series with its extent and latest light; needs ``serving``."""
+        where = {"model": name} if name else {}
+        return self._read_serving(
+            SERIES_INDEX, where, f" ORDER BY `model`, `column`, `metric`, `segment` LIMIT {_LIMIT}"
         )
+
+    def _read_serving(self, kind: str, where: dict[str, str], tail: str) -> list[dict[str, Any]]:
+        if not self.serving:
+            msg = f"model monitoring {kind.removeprefix('serving_')}: reads the serving tables; build with serving=True"
+            raise MonitorError(msg)
+        return self._read(self._t(kind), SERVING_COLUMNS[kind][:-3], where, tail)
 
     def actions(self, name: str | None = None, /) -> list[dict[str, Any]]:
         """Return the action history, newest first."""
