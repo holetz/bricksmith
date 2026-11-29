@@ -22,6 +22,8 @@ src/bricksmith/features/_jars/
 
 # Databricks and local tools
 .databricks/
+# Local bundle definition carrying a personal workspace host (written by the Databricks extension)
+/databricks.yml
 .tools/
 # The quenching CLI's local cache, written by every `cq` run
 .quenching/
