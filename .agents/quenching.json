@@ -59,7 +59,10 @@
     },
     "components": {
       "usageWindowDays": 60
-    }
+    },
+    "projections": [
+      "github"
+    ]
   },
   "ops": {
     "opsRoot": "scripts",

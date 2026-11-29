@@ -1254,6 +1254,18 @@
 
     ".claude/skills/quenching-specs/references/triage.md": "07289b8f0839c0b2142b606fec5d1fe34adb1f622ba1ec6bff6f9f9084c0f156",
 
+    ".github/agents/quenching-spec-orchestrator.agent.md": "9ea184c1848c7d0df51c42485928eb9a70cff0aa77dc03f0aa9d9d5ae645a6e3",
+
+    ".github/agents/quenching-spec-reviewer.agent.md": "55e6d9dd9080200c56028b181e002482521cba2ba3ec75f6966cf0b159786e36",
+
+    ".github/agents/quenching-spec-runner.agent.md": "34ab591e628eac78d0b58b3dee28a2e0963457a9e5e1b97eadd7bd1a0191e5a8",
+
+    ".github/agents/quenching-spec-scout.agent.md": "ff67e480f9bc6069629c0737af5016386b9d498050fec54544378e44d274ea99",
+
+    ".github/agents/quenching-spec-verifier.agent.md": "7d0b54e3539aea4aac3e176ca82ecfe635008ee0db72e9251841ccdbdb2a1b41",
+
+    ".github/workflows/copilot-setup-steps.yml": "b245d68c893e8d10767d58fb9527a5577431e1ba57dd00aa814660dd5d80bf5a",
+
     ".opencode/agents/quenching-spec-orchestrator.md": "886486415d0f46a233dd7583d9af29aeccc3e3abb1040814402bad926d9313a3",
 
     ".opencode/agents/quenching-spec-reviewer.md": "4b04991d41ec06526857425cd58a0a3d37e43c5d1265c5be4e91fb9b3571b65c",

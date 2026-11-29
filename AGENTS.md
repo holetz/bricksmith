@@ -70,8 +70,9 @@ until explicitly resumed; this metadata conversion does not restart the autopilo
 ## quenching
 
 - Configuration: [`.agents/quenching.json`](.agents/quenching.json); launcher `.agents/quenching/bin/cq`.
-- Harnesses: Claude Code, Codex and OpenCode (`.claude/`, `.codex/config.toml`, `.mcp.json` and
-  `opencode.json` are written by the deploy).
+- Harnesses: Claude Code, Codex and OpenCode, plus the GitHub Copilot projection
+  (`shared.projections`). `.claude/`, `.codex/config.toml`, `.mcp.json`, `opencode.json`,
+  `.github/agents/` and `.github/workflows/copilot-setup-steps.yml` are written by the deploy.
 - Skills: `.agents/skills/` (source) and `.claude/skills/` (generated copy).
 - Deployed runtime: `.agents/quenching/` (generated; do not edit).
 - Upgrade with `cq deploy --write` from a new quenching release; never edit a generated file.
