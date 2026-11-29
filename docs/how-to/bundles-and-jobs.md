@@ -157,6 +157,36 @@ The app runs `bricksmith app --on-behalf-of`, binds the SQL warehouse with `CAN_
 `CAN_MANAGE_RUN`, and declares the `sql` user API scope so the platform forwards each caller's token (add
 `postgres` through `scopes=` for a Lakebase accelerator). Needs `databricks-bundles` 1.28 or later.
 
+The platform proxy forwards `Host: localhost:<DATABRICKS_APP_PORT>` (8000), not the public host, so list both as
+`allow_hosts`: `["localhost:8000", "<public host>"]` (the public host is the `Origin` a browser sends). The platform
+supports only the `apps`, `files`, `genie` and `sql` user scopes: reads and writes go through the warehouse with the
+caller's token, and the reprocess run is started by the app's own identity through the `CAN_MANAGE_RUN` binding, after
+the role check.
+
+### Install the app with `uv`
+
+Python 3.12 is required, and the Databricks Apps runtime defaults to 3.11 with `pip` when the app has a
+`requirements.txt`. Give the app's source directory a `pyproject.toml` and a `uv.lock` and no `requirements.txt`:
+the platform then runs `uv sync` and `requires-python` picks the interpreter.
+
+```toml
+# app/pyproject.toml
+[project]
+name = "my-monitoring-app"
+version = "0.0.0"
+requires-python = ">=3.12,<3.13"
+dependencies = ["bricksmith[app]", "databricks-sdk"]
+
+[tool.uv]
+package = false
+
+[tool.uv.sources]
+bricksmith = { path = "./bricksmith-<version>-py3-none-any.whl" }  # or a pinned index release
+```
+
+Run `uv lock` in that directory before `databricks bundle deploy`. A wheel built from source changes hash on every
+build, so lock after each build; with a released version from an index the lock is committed.
+
 ## Inspect before deploying
 
 ```bash
