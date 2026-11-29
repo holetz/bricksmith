@@ -379,7 +379,7 @@ remote = [
 
 [package.metadata]
 requires-dist = [
-    { name = "databricks-bundles", marker = "extra == 'bundle'" },
+    { name = "databricks-bundles", marker = "extra == 'bundle'", specifier = ">=1.28" },
     { name = "databricks-connect", marker = "extra == 'spark'" },
     { name = "databricks-feature-engineering", marker = "extra == 'features'" },
     { name = "databricks-sdk", marker = "extra == 'app'" },
@@ -409,7 +409,7 @@ dev = [
     { name = "uvicorn" },
 ]
 remote = [
-    { name = "databricks-bundles" },
+    { name = "databricks-bundles", specifier = ">=1.28" },
     { name = "databricks-connect", specifier = ">=17.3,<20" },
     { name = "databricks-sdk" },
     { name = "mlflow" },
