@@ -25,6 +25,8 @@ from quenching.specs.schema import (MERGE_ANCHORLESS_STRATEGIES, MERGE_NO_PR_STR
                                     MERGE_STRATEGIES, RECORD_NONE_RE, VERIFICATION_POLICIES,
                                     canonical_headings, load_schema)
 
+DESCOPED_RE = re.compile(r"—\s*descoped\s*:", re.IGNORECASE)
+
 
 # A task whose title or `verify:` runs a generator writes files; with `files:` empty the
 # verifier fails the scope of what it wrote. Heuristic by design: a warning, never an error.
@@ -178,6 +180,8 @@ def validate_spec(backend: SpecBackend, s: dict,
     # executor as a path that exists nowhere, which is the exact silence `_split_files`
     # exists to stop. Refuse it at the points that hand paths out and report it here.
     for t in tasks:
+        if t["checked"] and DESCOPED_RE.search(t["text"]):
+            continue   # closed as out of scope: its `files:` never reaches an executor
         for entry in t["files"]:
             note = _files_bad_annotation(entry)
             if note:
@@ -213,6 +217,27 @@ def validate_spec(backend: SpecBackend, s: dict,
                                 spec=spec_id, path=where, task=t["id"] or t["index"],
                                 remedy="keep `(operational)` as the whole `files:`, or "
                                        "declare only the paths the task writes"))
+
+    # `(dropped → <id>)` must name ANOTHER task of this document that is not itself dropped:
+    # the verifier excuses the abandoned task's missing sha only because the replacement
+    # carries one, so a dangling or circular target would excuse a task nobody delivered.
+    by_id = {t["id"]: t for t in tasks if t["id"]}
+    for t in tasks:
+        target = t.get("dropped")
+        if not target:
+            continue
+        ident = t["id"] or t["index"]
+        if target == t["id"] or target not in by_id:
+            why = "itself" if target == t["id"] else "no task of this document"
+        elif by_id[target].get("dropped"):
+            why = "a task that is itself dropped"
+        else:
+            continue
+        out.append(_finding("sp-dropped-target", "error",
+                            f"{where}: task {ident} is `(dropped → {target})` but {target} "
+                            f"is {why}", spec=spec_id, path=where, task=ident, target=target,
+                            remedy="point `(dropped → <id>)` at the live task that "
+                                   "delivered the work"))
 
     for t in tasks:
         # `files: []` is parsed as the single entry `[]`: the explicit empty declaration.
@@ -409,9 +434,20 @@ def _emit_by_code(args, root: str, specs: list, findings: list, errors: list) ->
     ordered = sorted(groups.items(), key=lambda kv: (kv[0][1] != "error", -len(kv[1]), kv[0][0]))
     rows = [{"code": code, "severity": sev, "count": len(ids),
              "specs": sorted(set(ids), key=str)} for (code, sev), ids in ordered]
+    # The implicit summary (no --spec, no --full, no --by-code) keeps the spec lists out of the
+    # JSON unless asked for with --with-specs: on a store of hundreds of specs they are the bulk.
+    implicit = not getattr(args, "by_code", False)
+    json_rows = rows
+    if implicit and not getattr(args, "with_specs", False):
+        json_rows = [{k: v for k, v in r.items() if k != "specs"} for r in rows]
     if args.json:
-        print(json.dumps({"ok": not errors, **front_fields(root), "specs": len(specs),
-                          "byCode": rows}, indent=2, ensure_ascii=False))
+        payload = {"ok": not errors, **front_fields(root), "specs": len(specs),
+                   "byCode": json_rows}
+        if implicit:
+            payload["summary"] = True
+            payload["hint"] = ("summary by code; --with-specs lists the affected specs, "
+                               "--spec <id> or --full gives the findings")
+        print(json.dumps(payload, indent=2, ensure_ascii=False))
         return exit_for(findings)
     print(f"specs validate — {root} ({len(errors)} error(s), "
           f"{len(findings) - len(errors)} warning(s)) by code")
@@ -464,7 +500,10 @@ def cmd_validate(args, root: str, out: Emitter) -> int:
     findings.extend(dependency_sweep(backend, read))
 
     errors = [f for f in findings if f["severity"] == "error"]
-    if getattr(args, "by_code", False):
+    # A sweep of the whole store defaults to the summary: `full` is absent (True) only for callers
+    # that build their own namespace; the CLI and the MCP tool always carry it.
+    summary = (not args.spec and not getattr(args, "full", True))
+    if getattr(args, "by_code", False) or summary:
         return _emit_by_code(args, root, specs, findings, errors)
     if args.json:
         print(json.dumps({"ok": not errors, **front_fields(root), "specs": len(specs),

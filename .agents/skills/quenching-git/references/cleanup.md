@@ -2,7 +2,7 @@
 allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Bash(python3:*), Read, AskUserQuestion 
 ---
 
-# /quenching-git cleanup — prune what `.agents/quenching/bin/cq git stale` already found
+# /quenching-git cleanup — prune what `git_read(verb="stale")` already found
 
 **Input**: `$ARGUMENTS` — optional `remote:<name>`; omitted → `origin`. This command always starts
 from a fresh report for the selected remote.
@@ -10,9 +10,10 @@ from a fresh report for the selected remote.
 ## Workflow
 
 ### 1. Ask the tool for the current report
-```bash
-.agents/quenching/bin/cq git stale --remote <remote> --json
+```text
+git_read(verb="stale", remote=<remote>, full=true)
 ```
+`full=true` is required: without it the report omits `worktrees`, `heldSlots`, `manifest` and `groups`, and carries only their `counts`.
 The report contains local `staleBranches` (removable), `keptBranches` (staying, with reasons), fetched `remoteBranches` from `<remote>`, registered
 `orphanWorktrees`, assessed `worktrees`, the `manifest` and its `groups`, and unregistered `unregisteredWorktrees` siblings with their path, branch and
 size. Each assessed worktree and its `manifest` entry carries
@@ -26,7 +27,7 @@ lowest-numbered free slots up to `shared.worktreeSlots.min` are `preserved` with
 `kind: worktree`, and in `heldSlots` with its evidence: it is a `candidate` with reason
 `archived-holder` only when every fact is in favour — the spec its lock names is in `archive`, its
 HEAD is contained in `<remote>/<base>`, its porcelain is clean, no ignored content sits outside the
-regenerable class (`.quenching/handoff/` and `.quenching/codex/` excepted: the release carries them
+regenerable class (`.quenching/handoff/` excepted: the release carries it
 to the main checkout), and no process has its cwd inside it. Anything missing or contrary keeps it
 `preserved` with the blocker named (`holder-not-archived`, `holder-unknown`, `holder-not-a-spec`,
 `foreign-lock`, `base-unresolved`, `unmerged-head`, `dirty`, `ignored-content-unrecognized`,
@@ -48,7 +49,7 @@ For branches, present concise choices, not one line per entry: summarize the rep
 candidates by scope, kind, reasons and date provenance) with their count and `oldest`–`newest` tip
 date, and expand an entry only when it stands alone. A group resolves to the `ids` it displays —
 never to a target discovered later — and every selected item has its exact action available on
-request (`git branch -d <branch>`, `git worktree remove <path>`; `.agents/quenching/bin/cq git prune` runs them).
+request (`git branch -d <branch>`, `git worktree remove <path>`; `git_external(verb="prune")` runs them).
 
 Put ONE decision sheet ([specs-develop/questions.md](.agents/quenching/references/specs-develop/questions.md) §1) that ends the turn, with four separate decisions:
 **D1**, the local selection of branches; **D2**, the remote selection; **D3**, the worktree
@@ -58,7 +59,7 @@ selection; and **D4**, the archived slots to release. Each lists numbered choice
   `recommended` subset when the report marks one, else `none`; never "all".
 - **D2 — remote branches:** list the branch groups and items from the fresh `remoteBranches`
   list, with the same recommendation rule. Show each branch's exact destructive action
-  `git push <remote> --delete <branch>`, which `.agents/quenching/bin/cq git prune --remote-branch`
+  `git push <remote> --delete <branch>`, which `git_external(verb="prune", remote_branch=<branch>)`
   runs. A remote branch is never included in the local selection.
 - **D3 — worktrees:** list eligible (`candidate`) worktrees separately from branches; Option A
   (recommended) is this eligible subset, else `none`. Show each worktree's exact path and both
@@ -82,8 +83,8 @@ has one explicit action, and each selected live worktree or slot has its own ina
 confirmation or is dropped.
 
 ### 3. Delete the chosen branches
-```bash
-.agents/quenching/bin/cq git prune --branch <branch> --id <id> --expect-tip <tip> --json
+```text
+git_external(verb="prune", branch=<branch>, expect_tip=<tip>, id=<id>)
 ```
 `<id>` and `<tip>` are the ones the manifest displayed. The verb re-reads the stale report and acts only on a branch it still lists at that tip (exit 2 otherwise, and a moved tip means a fresh run);
 git refusing (`error: the branch '<branch>' is not fully merged`, exit 1) → report why and leave it standing;
@@ -91,26 +92,26 @@ this command never escalates to `-D`. **Done when:** every chosen branch is dele
 is reported.
 
 ### 4. Remove the chosen worktrees
-```bash
-.agents/quenching/bin/cq git prune --worktree <path> --id <id> --expect-tip <tip> --confirm-inactive --json
+```text
+git_external(verb="prune", worktree=<path>, expect_tip=<tip>, id=<id>, confirm_inactive=true)
 ```
-`--confirm-inactive` is passed only for a worktree the owner confirmed inactive. Orphan worktrees (directory missing) take neither flag. Worktree removal is **never --force**. A refusal (modified or untracked files inside) is reported with git's own
+`confirm_inactive=true` is passed only for a worktree the owner confirmed inactive. Orphan worktrees (directory missing) take neither flag. Worktree removal is **never --force**. A refusal (modified or untracked files inside) is reported with git's own
 message, and that worktree is left standing. **Done when:** every chosen worktree is
 removed, or its refusal is reported.
 
 ### 4b. Release the chosen archived slots
-```bash
-.agents/quenching/bin/cq git prune --slot <path> --id <id> --expect-tip <tip> --confirm-inactive --json
+```text
+git_external(verb="prune", slot=<path>, expect_tip=<tip>, id=<id>, confirm_inactive=true)
 ```
 The verb re-reads the report and releases only a slot it still lists as a `kind: slot` candidate
-at that tip and id (exit 2 otherwise), through `cq git worktree release` itself. Report each
+at that tip and id (exit 2 otherwise), through `git_write(verb="worktree_release")` itself. Report each
 release with the handoff files it moved (`handoff: [{from, to}]`) and whether the branch was
 deleted; a release that stays held (exit 1) is reported with its message and the slot is left
 standing. **Done when:** every chosen slot is released, or its refusal is reported.
 
 ### 5. Delete the chosen remote branches
-```bash
-.agents/quenching/bin/cq git prune --remote-branch <branch> --remote <remote> --id <id> --expect-tip <tip> --json
+```text
+git_external(verb="prune", remote_branch=<branch>, remote=<remote>, expect_tip=<tip>, id=<id>)
 ```
 Run this only for a selected item from the fresh `remoteBranches` list, after the separate remote
 confirmation. The command is an external write: report its exact remote/branch and its output. A
@@ -126,7 +127,7 @@ classes are named.
 
 ## Invariants
 
-- Never prune a branch or worktree `.agents/quenching/bin/cq git stale` did not report.
+- Never prune a branch or worktree `git_read(verb="stale")` did not report.
 - Never offer `keptBranches` or `preserved` manifest entries for pruning: each is listed with the reason it stays.
 - Never offer a worktree with unrecognized ignored content for pruning.
 - Never release a slot the report does not list as a `kind: slot` candidate, and never discard a
@@ -134,7 +135,7 @@ classes are named.
 - Never remove a live worktree without the owner's explicit inactivity confirmation, the displayed `id` and the approved tip.
 - Never offer `unregisteredWorktrees` for pruning: `git worktree remove` does not act on an
   unregistered directory, and this class carries no action.
-- Never delete a remote branch that `.agents/quenching/bin/cq git stale` did not report in `remoteBranches`.
+- Never delete a remote branch that `git_read(verb="stale")` did not report in `remoteBranches`.
 - Use only the selected remote (`origin` when omitted); a branch reported by another remote is not
   a candidate for this run.
 - Never pre-select "all" in the prune offer — every item is the human's own pick.

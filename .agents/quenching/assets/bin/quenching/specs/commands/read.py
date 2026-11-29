@@ -10,6 +10,7 @@ import os
 
 from quenching.common.config import load_config
 from quenching.common.io import write_text
+from quenching.specs import claims
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.epic import cmd_epic_status, composition_view, pr_states
 from quenching.specs.commands.output import Emitter, display_locator, front_fields, read_one
@@ -35,22 +36,45 @@ def epic_meta(row_id, fm: dict) -> dict:
     return {"epic": epic, "workItemType": None if wit in (None, "") else str(wit)}
 
 
+DEFAULT_PAGE = 50
+
+
+def _window(items: list, args) -> tuple[list, dict]:
+    """The `--limit`/`--offset` slice and the paging keys the MCP's `specs_list` reports
+    (`returned`, `offset`, `nextOffset`); no flag given → every item and no keys."""
+    limit, offset = getattr(args, "limit", None), getattr(args, "offset", None)
+    if limit is None and offset is None:
+        return items, {}
+    offset = offset or 0
+    window = items[offset:offset + (limit if limit is not None else DEFAULT_PAGE)]
+    end = offset + len(window)
+    return window, {"returned": len(window), "offset": offset,
+                    "nextOffset": end if end < len(items) else None}
+
+
 def cmd_list(args, root: str, out: Emitter) -> int:
     backend, err = open_backend(root)
     if err:
         return out.emit_err(args.json, err)
     phase = getattr(args, "phase", None)
-    if getattr(args, "lean", False):
+    # `--json` is lean unless `--full` asks for the document-derived shape: the full front is
+    # megabytes, and the MCP's `specs_list` is already lean.
+    if getattr(args, "lean", False) or (args.json and not getattr(args, "full", False)):
+        listed = backend.list_specs(phase, lean=True)
+        total = len(listed)
+        listed, page = _window(listed, args)
+        snap = claims.snapshot(root) if listed else None
         rows = [{
             "id": s["id"], "title": s.get("title", ""), "phase": s["phase"],
             "state": s.get("state"), "path": display_locator(s["path"], root),
             "records": s.get("records", []),
+            "claim": claims.reading(snap, s["id"], s["phase"] == "archive"),
             **epic_meta(s["id"], {"epic": s.get("epic"), "workItemType": s.get("workItemType")}),
-        } for s in backend.list_specs(phase, lean=True)]
+        } for s in listed]
         unavailable = ["date", "stage", "outcome", "verification",
                        "ready", "sections", "tasks", "unreadable"]
-        obj = {"ok": True, **front_fields(root), "lean": True, "count": len(rows),
-               "specs": rows, "unavailable": unavailable}
+        obj = {"ok": True, **front_fields(root), "lean": True, "count": total,
+               "specs": rows, "unavailable": unavailable, **page}
         if args.json:
             print(json.dumps(obj, indent=2, ensure_ascii=False))
             return 0
@@ -62,6 +86,8 @@ def cmd_list(args, root: str, out: Emitter) -> int:
         print(f"  unavailable: {', '.join(unavailable)}")
         return 0
     specs = backend.list_specs(phase)
+    total = len(specs)
+    specs, page = _window(specs, args)
     rows = []
     # ONE batched read for the whole front: `read_spec` per spec re-lists the store each time.
     batch = backend.read_specs([s["id"] for s in specs])
@@ -99,7 +125,7 @@ def cmd_list(args, root: str, out: Emitter) -> int:
             **epic_meta(s["id"], info["frontmatter"]),
         })
     if args.json:
-        print(json.dumps({"ok": True, **front_fields(root), "count": len(rows), "specs": rows},
+        print(json.dumps({"ok": True, **front_fields(root), "count": total, "specs": rows, **page},
                          indent=2, ensure_ascii=False))
         return 0
     if not rows:
@@ -210,6 +236,11 @@ def cmd_status(args, root: str, out: Emitter) -> int:
         "promote": gates,
         "path": display_locator(info["path"], root),
         "pending": _pending(backend),
+        # The reservation another machine may hold; `--no-fetch` promises no network, so none.
+        "claim": None if no_fetch else claims.reading(
+            claims.snapshot(root), info["id"],
+            info["phase"] == "archive" or bool(info["frontmatter"].get("outcome")
+                                               or info["frontmatter"].get("merge"))),
     }
     if comp:
         obj["level"] = comp.pop("level")
@@ -252,6 +283,11 @@ def cmd_status(args, root: str, out: Emitter) -> int:
             if isinstance(v, dict):
                 v = ", ".join(f"{kk}: {vv}" for kk, vv in v.items())
             print(f"    {k + ':':<10} {v}")
+    if obj["claim"]:
+        c = obj["claim"]
+        print(f"  claim: {c['holder']}" + (f" ({c['label']})" if c["label"] else "")
+              + f" · {'live' if c['live'] else 'not live'} · expires {c['expires']}"
+              + (" · mine" if c["mine"] else ""))
     if obj["pending"]:
         artifacts = len(obj["pending"]["artifacts"])
         counted = f"{len(obj['pending']['specs'])} spec(s)"

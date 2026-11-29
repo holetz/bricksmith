@@ -6,7 +6,7 @@ In a target repo this rule is stamped to `docs/standards/automation/skills.md` f
 **Owned elsewhere — cite, never restate.** The
 invocation/permission decision table, the scoped-`allowed-tools` rule, and the description
 caps all live in `docs/standards/automation/skills.md`; the registry zone's row format in
-`.agents/quenching/bin/cq components registry reindex`. Findings arrive as `sk-*` codes and are named by code, never by
+`components_write(verb="registry_reindex")`. Findings arrive as `sk-*` codes and are named by code, never by
 restated threshold.
 
 ## The single axis
@@ -85,20 +85,20 @@ top level is repo-wide by declaration.
   `name:` equals the folder name. The name is the whole identity, and nothing derives a second
   name that could disagree with it. Mold: `assets/templates/automation/command.md`.
 - **`.agents/` is the only editable source.** `.claude/skills/<name>/` is the copy
-  `.agents/quenching/bin/cq components bridge` generates from it, marked as generated and pinned by a sha256
+  `components_write(verb="bridge")` generates from it, marked as generated and pinned by a sha256
   manifest; it is never edited, and `bridge --check` names its drift.
 - **A generic skill with no evident category is a flat** `<verb-object>`, never prefixed with a
   folder or category it does not serve.
 
 **A skill's folder holds only that skill**: `SKILL.md` and the files it alone reads. Shared
 procedure lives in `.agents/references/<name>/` and eval cases in `.agents/evals/<name>/`, cited
-by path. A legacy `.agents/skills/` surface is `/quenching-components align`'s to migrate
-(`.agents/quenching/bin/cq components migrate`); the mint never writes into it.
+by path. A legacy `.agents/skills/` surface is `/quenching-align components`'s to migrate
+(`components_write(verb="migrate")`); the mint never writes into it.
 
 **A family is a router, not a set of skills.** Three or more skills of the target sharing the first
 kebab segment are one vertical: `.agents/skills/<family>/SKILL.md` with the flow table and
 `references/<flow>.md` inside the skill. The mint adds a flow to an existing router; the grouping of
-loose skills is `/quenching-components align`'s, with the human's answer per family.
+loose skills is `/quenching-align components`'s, with the human's answer per family.
 
 **Accepted variation (documented, never generated):** directory-scoped surfaces
 (`<folder>/.agents/skills/`) also bind a command to a folder — the sweep classifies them in
@@ -106,10 +106,10 @@ place. The mint always writes into the repo-root `.agents/`, keeping the surface
 one place.
 
 <!-- rationale -->
-the host merged custom commands into skills, and OpenCode reads `.claude/skills/` and
-`.agents/skills/` alike. A flat `.agents/skills/<name>/` source copied verbatim into
-`.claude/skills/<name>/` is the one shape all three harnesses discover, with no link, so it holds
-on Windows without administrator rights.
+the host merged custom commands into skills, OpenCode reads `.claude/skills/` and
+`.agents/skills/` alike, and Codex reads only `.agents/skills/`. A flat `.agents/skills/<name>/`
+source copied verbatim into `.claude/skills/<name>/` is the one pair every harness discovers, with
+no link, so it holds on Windows without administrator rights.
 
 Discovery story: `/` + tab walks the command tree in folder order, so the paths make the
 automation surface navigable the same way the repo is.
@@ -121,7 +121,7 @@ The registry at `docs/project/automation.md` (`type: project`,
 stamped from `assets/templates/automation/registry.md`) is the bundle's authoritative
 listing of the local automation surface.
 
-**`.agents/quenching/bin/cq components registry reindex` owns the zone's format.** The row shape, the column
+**`components_write(verb="registry_reindex")` owns the zone's format.** The row shape, the column
 order, the sort, and the placeholders are the tool's. To see the current shape, run the
 tool; to change it, change the tool.
 
@@ -138,7 +138,7 @@ This file owns, because no tool decides it:
   installed plugins (`/quenching-specs-*`, marketplace plugins) stay out of it and may be pointed
   at from the curated prose.
 - **Who may run the regeneration.** `/quenching-components command-new` (in its OKF tail) and
-  `/quenching-components align` (in its verify step). Neither writes between the markers by
+  `/quenching-align components` (in its verify step). Neither writes between the markers by
   hand, and neither composes the table itself. Both end their run on a second
   `registry reindex` reporting `changed: false`.
 

@@ -6,6 +6,7 @@ its effective value and the layer that supplied it (`default`, `user`, `reposito
 from __future__ import annotations
 
 import argparse
+import difflib
 import json
 import os
 import shlex
@@ -252,21 +253,75 @@ def cmd_set(args) -> int:
     return OK
 
 
-def cmd_schema(args) -> int:
+def _layer_files(root: str, layers: list[dict]) -> dict[str, str | None]:
+    """The file each effective-row `source` names; `default` has none."""
+    repo = find_repo_root(root)
+    paths = {layer["name"]: layer["path"] for layer in layers}
+    return {"default": None, "user": paths.get("user"),
+            "repository": paths.get("repository") or posix_path(config_path(repo)),
+            "local": posix_path(local_config_path(repo)), "branch": paths.get("branch")}
+
+
+def schema_payload(root: str, category: str | None = None, prefix: str | None = None,
+                   values: bool = False) -> tuple[dict | None, dict | None]:
+    """`cq config schema`'s JSON, once: the terminal, the portal and the OpenCode page read it.
+
+    Returns `(payload, None)`, or `(None, refusal)` for an unknown category."""
     payload = {"ok": True, **key_schema()}
-    if args.values:
-        payload["values"] = {row["key"]: {"value": row["value"], "source": row["source"]}
-                             for row in effective(resolve_root(args.root))["values"]}
-        repo = find_repo_root(resolve_root(args.root))
+    known = {cat["id"] for cat in payload["categories"]}
+    if category and category not in known:
+        return None, {"code": "cq-config-category-unknown", "category": category,
+                      "message": f"{category} is not a configuration category",
+                      "remedy": "categories: " + ", ".join(sorted(known))}
+
+    def kept(row: dict) -> bool:
+        return ((not category or row["category"] == category)
+                and (not prefix or row["key"].startswith(prefix)))
+
+    if prefix and not any(kept(row) for row in payload["keys"]):
+        every = [row["key"] for row in payload["keys"]]
+        near = difflib.get_close_matches(prefix, every, n=5, cutoff=0.4)
+        return None, {"code": "cq-config-key-unknown", "key": prefix,
+                      "message": f"no configuration key starts with {prefix}",
+                      "remedy": "closest keys: " + ", ".join(near) if near
+                      else "top-level namespaces: " + ", ".join(sorted({k.split(".")[0] for k in every}))}
+
+    if category or prefix:
+        payload["keys"] = [row for row in payload["keys"] if kept(row)]
+        used = {row["category"] for row in payload["keys"]}
+        payload["categories"] = [cat for cat in payload["categories"] if cat["id"] in used]
+    if values:
+        state = effective(root)
+        files = _layer_files(root, state["layers"])
+        wanted = {row["key"] for row in payload["keys"]}
+        filtered = bool(category or prefix)
+        payload["values"] = {row["key"]: {"value": row["value"], "source": row["source"],
+                                          "path": files.get(row["source"])}
+                             for row in state["values"] if not filtered or row["key"] in wanted}
+        repo = find_repo_root(root)
         payload["layerPaths"] = {"project": posix_path(config_path(repo)),
                                  "local": posix_path(local_config_path(repo))}
+    return payload, None
+
+
+def cmd_schema(args) -> int:
+    root = resolve_root(args.root) if args.values else args.root
+    payload, refusal = schema_payload(root, args.category, args.key, args.values)
+    if refusal:
+        return refuse(refusal, args.json)
     lines = []
     for cat in payload["categories"]:
         lines.append(cat["title"]["en"])
         for row in (k for k in payload["keys"] if k["category"] == cat["id"]):
             lock = "" if row["editable"] else "  (read-only)"
-            lines.append(f"  {row['key']:<44} {row['type']:<8} {row['scope']:<8}"
-                         f" default={json.dumps(row['default'], ensure_ascii=False)}{lock}")
+            line = (f"  {row['key']:<44} {row['type']:<8} {row['scope']:<8}"
+                    f" default={json.dumps(row['default'], ensure_ascii=False)}{lock}")
+            if args.values and row["key"] in payload["values"]:
+                got = payload["values"][row["key"]]
+                line += f"  value={json.dumps(got['value'], ensure_ascii=False)} ← {got['source']}"
+                if got["path"]:
+                    line += f" ({got['path']})"
+            lines.append(line)
     emit(args.json, payload, "\n".join(lines))
     return OK
 
@@ -294,6 +349,8 @@ def build_parser() -> argparse.ArgumentParser:
                                        "copy (English and pt-BR)")
     sc.add_argument("--values", action="store_true",
                     help="add each key's effective value and the layer that supplied it")
+    sc.add_argument("--category", help="only the keys of this category id (`worktrees`, `autonomy`, …)")
+    sc.add_argument("--key", help="only the keys starting with this dotted prefix")
     sc.add_argument("--json", action="store_true", help="machine-readable output")
     for verb, text in (("set", "write one key into one layer, validated; nothing else moves"),
                        ("unset", "remove one key from one layer, so the next layer down governs")):

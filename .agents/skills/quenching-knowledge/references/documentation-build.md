@@ -17,7 +17,7 @@ home boundaries and the `documentation` type live in
 [knowledge-align/taxonomy.md](.agents/quenching/references/knowledge-align/taxonomy.md) and
 [knowledge-add/homes.md](.agents/quenching/references/knowledge-add/homes.md).
 
-`/quenching-knowledge align` step 7 offers the **first** install; every later install, update and
+`/quenching-align knowledge` step 7 offers the **first** install; every later install, update and
 re-verification is **this** skill.
 
 ## Doctrine
@@ -29,13 +29,13 @@ re-verification is **this** skill.
 - **The confirmed Publication map is the publication boundary.** Zensical builds every
   Markdown below `docs_dir` and has no `exclude_docs`, `draft_docs` or `not_in_nav`. So
   `docs_dir = "site-source"` and the command stages only the shared
-  publication allow-list with `.agents/quenching/bin/cq knowledge site-source docs site-source --write`; it never points
+  publication allow-list with `knowledge_write(verb="site_source", write=true)`; it never points
   at the complete bundle. Raw `catalog/` and `external/` homes are excluded from that tree even
   when they remain useful knowledge sources. A home marked `publish` or `publish derived` is
   exposed only when its content is in the allow-list or is curated into an allowlisted page;
   `do not publish` creates no nav entry, staged file or published link. A missing or stale derived route is reported to the planning or writing stage; this site-layer
   command never invents or rewrites Markdown.
-- **The nav is GENERATED, not maintained.** `.agents/quenching/bin/cq knowledge nav --write` generates the allowlisted
+- **The nav is GENERATED, not maintained.** `knowledge_write(verb="nav", write=true)` generates the allowlisted
   list in reading order, idempotent to the byte, so `--check` is a diff. A **title a human wrote survives regeneration untouched**; a missing one is derived
   from the section's `index.md` H1.
 - **MERGE, never clobber.** A `zensical.toml` a human has customized is authoritative: add only the
@@ -51,8 +51,8 @@ re-verification is **this** skill.
   from a target contract or owned asset. Missing evidence is a finding, never a public placeholder.
 - **Glossary projection has one source.** When the accepted map exposes the glossary, derive the
   site-layer abbreviation snippet from root `glossary.md`, then stage both into `site-source/`.
-  The glossary publishes as `glossary.md` in that bounded tree. `.agents/quenching/bin/cq knowledge project --check` and
-  `.agents/quenching/bin/cq knowledge site-source --check` prove the projection and staging; the rendered checker proves
+  The glossary publishes as `glossary.md` in that bounded tree. `knowledge_write(verb="project", check=true)` and
+  `knowledge_write(verb="site_source", check=true)` prove the projection and staging; the rendered checker proves
   a known `<abbr>`. Never
   ask an author to edit the derived snippet or a duplicate term list. A non-empty canonical glossary is required by default;
   only an accepted `do not publish` map row can exclude it.
@@ -76,7 +76,7 @@ re-verification is **this** skill.
   conversion as its **own** confirmation item, and never stamp a second config beside a live one.
 - **Report page-level drift; never fix it here.** A section with no `index.md`, a page with no
   frontmatter, an absolute `/docs/<other-home>/…` link that cannot resolve in a site rooted at
-  another home — each is **reported** with the command that closes it (`/quenching-knowledge align`,
+  another home — each is **reported** with the command that closes it (`/quenching-align knowledge`,
   `/quenching-knowledge add`), never repaired by this skill.
 - **The build is verification, not a deliverable.** `zensical build --strict` reads the generated
   bounded `site-source/` input and writes to the gitignored `site_dir`
@@ -107,12 +107,12 @@ the plugin cannot enumerate.
 | `site-edit-uri-absent` | a mapped host needs an edit URL Zensical cannot derive | **FIX** — add its tested template, preserving a human value |
 | `site-config-legacy` | a root `mkdocs.yml` and no `zensical.toml` | **REPORT** — it still builds, but every MkDocs plugin in it is inert; converting is its **own confirmation** |
 | `site-docs-dir-mismatch` | `docs_dir` does not point at generated `site-source/` | **FIX, own confirmation** — pointing at the bundle would process excluded homes |
-| `site-source-missing` | generated bounded source tree is absent | **FIX** — run `.agents/quenching/bin/cq knowledge site-source docs site-source --write` |
-| `site-source-stale` | generated source manifest differs from the allowlisted bundle files | **FIX** — restage with `.agents/quenching/bin/cq knowledge site-source docs site-source --write` |
+| `site-source-missing` | generated bounded source tree is absent | **FIX** — run `knowledge_write(verb="site_source", write=true)` |
+| `site-source-stale` | generated source manifest differs from the allowlisted bundle files | **FIX** — restage with `knowledge_write(verb="site_source", write=true)` |
 | `site-publication-map-absent` | the accepted plan has no Publication map | **REPORT** → `/quenching-knowledge documentation-plan` |
 | `site-publication-route-missing` | a `publish`/`publish derived` row has no corresponding built page | **REPORT** → `/quenching-knowledge documentation-write` |
 | `site-publication-leak` | a `do not publish` home appears in nav, a route or an internal link | **FIX** only in config/nav; otherwise **REPORT** → page author |
-| `site-glossary-projection-stale` | route/snippet origin or source hash differs from the canonical glossary | **FIX** with `.agents/quenching/bin/cq knowledge project --write`; never rewrite the source glossary |
+| `site-glossary-projection-stale` | route/snippet origin or source hash differs from the canonical glossary | **FIX** with `knowledge_write(verb="project", write=true)`; never rewrite the source glossary |
 | `site-glossary-snippet-missing` | the accepted glossary projection has no generated abbreviation snippet | **REPORT** → `/quenching-knowledge documentation-write` |
 | `site-glossary-term-unrendered` | a known canonical term is not present as rendered `<abbr>` | **REPORT** → `/quenching-knowledge documentation-write` |
 | `site-coverage-incomplete` | a publishable document has no built, non-empty page and no explicit `do not publish` row of its own | **REPORT** → `/quenching-knowledge documentation-write` |
@@ -123,7 +123,7 @@ the plugin cannot enumerate.
 | `site-nav-stale` | the `nav` names an entry that does not exist, or omits a page the home has | **FIX** — regenerate the list, keep every human title |
 | `site-feature-absent` | `navigation.indexes` missing while sections use `index.md` as landing page | **FIX** — add to `theme.features` |
 | `site-extension-absent` | a page uses a component syntax whose Markdown extension or Mermaid fence is absent | **FIX** — add the extension in the site layer |
-| `site-extra-css-absent` | pages use `.q-badge`/`.q-hero`/card styling but `extra_css` or the CSS asset is absent | **FIX** — stamp the CSS and connect `extra_css` |
+| `site-extra-css-absent` | pages use `.q-badge`, `.q-hero` or card styling but `extra_css` or the CSS asset is absent | **FIX** — stamp the CSS and connect `extra_css` |
 | `site-requirements-absent` | no supported pin exists in `pyproject.toml`/`uv.lock` or `requirements.txt` | **FIX** — write or merge exactly one source |
 | `site-dependency-source-duplicate` | `zensical` is independently pinned in `pyproject.toml` and `requirements.txt` | **REPORT** the conflict; preserve the target's chosen source and remove only with its confirmation |
 | `site-uv-lock-stale` | `uv.lock` does not resolve the current `pyproject.toml` | **FIX** — run `uv lock`, never hand-edit the lock |
@@ -132,9 +132,9 @@ the plugin cannot enumerate.
 | `site-artifacts-tracked` | `site/` not gitignored (or already tracked) | **FIX** the gitignore; a tracked build is **REPORTED** for the human to remove |
 | `site-scratch-tracked` | `.quenching/` not gitignored — the family's plan-of-record would land in the human's next commit | **FIX** the gitignore; an already-tracked plan is **REPORTED** for the human to remove |
 | `site-source-tracked` | generated bounded `site-source/` is not gitignored (or is already tracked) | **FIX** the gitignore; an already-tracked generated source is **REPORTED** for the human to remove |
-| `site-section-no-index` | a section folder with no `index.md` (breaks `navigation.indexes` *and* the OKF listing rule) | **REPORT** → `/quenching-knowledge align` |
+| `site-section-no-index` | a section folder with no `index.md` (breaks `navigation.indexes` *and* the OKF listing rule) | **REPORT** → `/quenching-align knowledge` |
 | `site-link-escapes` | a page links an exposed home by an internal bundle path instead of its mapped route | **REPORT** → `/quenching-knowledge documentation-write` |
-| `site-page-unstamped` | a page in a reader-facing quadrant with no `type` matching its home | **REPORT** → `/quenching-knowledge align` |
+| `site-page-unstamped` | a page in a reader-facing quadrant with no `type` matching its home | **REPORT** → `/quenching-align knowledge` |
 | `site-ci-absent` | no `.github/workflows/docs.yml` | **REPORT**; install only on request (own confirmation — platform-specific) |
 | `site-azure-payload-available` | Azure DevOps remote has no documented opt-in pipeline payload | **OFFER** `azure-pipelines-docs.yml` under its own confirmation; never overwrite an existing pipeline |
 | `site-capability-prerequisite-missing` | an enabled capability lacks its declared prerequisite or fixture | **REPORT** and leave it disabled; do not guess support |
@@ -164,9 +164,9 @@ Never choose a runner from `PATH` alone when a project-managed runner is availab
 
 ### 1. Preflight — the bundle and the home
 Confirm `/docs/index.md` carries `okf_version`. **No bundle → stop** and offer
-`/quenching-knowledge align` first; there is nothing to render. Bundle
+`/quenching-align knowledge` first; there is nothing to render. Bundle
 but **no reader-facing quadrant** (`tutorials/`, `how-to/`, `documentation/`, `project/`) → stop and
-offer `/quenching-knowledge align`; never scaffold a home here.
+offer `/quenching-align knowledge`; never scaffold a home here.
 **Done when:** the bundle and documentation home are confirmed, or the handoff is reported.
 
 ### 2. Inventory the site layer (read-only)
@@ -199,7 +199,7 @@ Collect, without writing anything:
   inventory and focus are fixed.
 
 - the generated `site-source/` tree and its manifest; compare it with
-  `.agents/quenching/bin/cq knowledge site-source docs site-source --check` before any build. The source inventory still
+  `knowledge_write(verb="site_source", check=true)` before any build. The source inventory still
   lists `catalog/` and `external/`, but their raw files must not be copied into or counted as
   Zensical pages.
 
@@ -255,12 +255,12 @@ For an Azure remote, the equivalent opt-in copies `azure-pipelines-docs.yml` onl
 confirmation is granted and the target path is absent; report `documentation-site` as an artifact,
 not as deployed content.
 The CSS asset is the one file this skill writes inside the docs home; Markdown pages remain
-untouched. Finally run `.agents/quenching/bin/cq knowledge site-source docs site-source --write` so Zensical receives
+untouched. Finally run `knowledge_write(verb="site_source", write=true)` so Zensical receives
 only the bounded publication tree. **Done when:** only approved site-layer edits are applied,
 `docs_dir` is `site-source`, and the staged manifest is current.
 
 ### 7. Verify with a real build and rendered QA
-Before the build, require `.agents/quenching/bin/cq knowledge site-source docs site-source --check`; a missing or stale
+Before the build, require `knowledge_write(verb="site_source", check=true)`; a missing or stale
 manifest is `site-source-missing`/`site-source-stale` and must be fixed by staging. If the toolchain
 is present, run the selected runner (`uv run zensical`, `python -m zensical`, or
 the executable) with `build --clean --strict`. **Always, immediately after every build**, run
@@ -272,8 +272,8 @@ When the map makes the glossary mandatory, run the same checker with
 `--require-glossary --glossary-source docs/glossary.md
 --glossary-snippet site-source/assets/glossary-abbreviations.txt --glossary-route glossary.md
 --glossary-term <term explicitly evidenced by the accepted map>`; run
-`.agents/quenching/bin/cq knowledge project docs --check`, `.agents/quenching/bin/cq knowledge nav docs --check` and
-`.agents/quenching/bin/cq knowledge site-source docs site-source --check` beside it. For a local-only build
+`knowledge_write(verb="project", check=true)`, `knowledge_write(verb="nav", check=true)` and
+`knowledge_write(verb="site_source", check=true)` beside it. For a local-only build
 whose config has no `site_url`, add `--local` (a relative or empty sitemap passes; XML and
 page/asset integrity are still checked). Read the Zensical output: every
 warning is either a site-layer finding you fix now (a nav entry, a feature, an extension) or a
@@ -326,4 +326,4 @@ and its result. **Done when:** every fixed/reported finding, build status, and r
   generator-neutral.
 - Never run `zensical serve` and never commit the built `site/`.
 - Never report a site as building when no build ran — an unverified run says `unverified`.
-- Never scaffold the bundle, a home, or a missing `index.md` here → `/quenching-knowledge align`.
+- Never scaffold the bundle, a home, or a missing `index.md` here → `/quenching-align knowledge`.

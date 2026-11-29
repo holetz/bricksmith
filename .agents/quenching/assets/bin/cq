@@ -122,9 +122,6 @@ PILLARS: dict[str, Pillar] = {
     "opensource": Pillar(
         "quenching.opensource.cli", True,
         "the open source front — every owner's catalog answers and the baseline level"),
-    "codex": Pillar(
-        "quenching.codex", True,
-        "the Codex CLI — quota probe, an independent read-only review, and the per-task executor"),
     "git": Pillar(
         "quenching.git", False,
         "a repository's git facts — the base branch, and whether it is the host's own default"),
@@ -165,6 +162,15 @@ def _is_source(root: str) -> bool:
     return os.path.isfile(os.path.join(root, "VERSION")) and os.path.isfile(os.path.join(root, "assets", "modules.json"))
 
 
+def _carries_source(path: str) -> bool:
+    """A package directory with anything beside `__pycache__`; one left holding only bytecode is
+    a module a newer deploy removed, which Python would still import as an empty namespace."""
+    try:
+        return any(name != "__pycache__" for name in os.listdir(path))
+    except OSError:
+        return False
+
+
 def package_root(package: str) -> str | None:
     """The installed root (the source, or a target's `.agents/quenching/`) carrying `package`, or None.
 
@@ -173,7 +179,7 @@ def package_root(package: str) -> str | None:
     """
     owner = module_owners().get(package)
     for entry in sys.path:
-        if os.path.basename(os.path.normpath(entry)) != "bin" or not os.path.isdir(os.path.join(entry, "quenching", package)):
+        if os.path.basename(os.path.normpath(entry)) != "bin" or not _carries_source(os.path.join(entry, "quenching", package)):
             continue
         root = os.path.dirname(os.path.dirname(os.path.realpath(entry)))
         if owner is None or _is_source(root):
@@ -231,7 +237,7 @@ def build_parser() -> argparse.ArgumentParser:
                  "`cq <pillar> --help` prints that pillar's own subcommands.")
     p.add_argument("--root",
                     help="forwarded to the pillar as its own --root; design, specs, "
-                    "components, ops, proof, delivery, toolchain, security, opensource, codex, config, and mcp declare one")
+                    "components, ops, proof, delivery, toolchain, security, opensource, config, and mcp declare one")
     # Bare, so `cq --version` IS the lockstep probe: the whole assertion is
     # `test "$(cq --version)" = "$(cat VERSION)"`, with nothing to strip first. A pillar
     # named before it keeps its own prefixed line — this option only answers for the plugin.
@@ -261,6 +267,12 @@ def build_doctor_parser() -> argparse.ArgumentParser:
     p.add_argument("--antivirus", action="store_true",
                    help="print the paths and processes to exclude from an on-access antivirus; "
                         "applies nothing")
+    p.add_argument("--access", action="store_true",
+                   help="print what each client declares for the worktree slots and the sibling "
+                        "stores, the VS Code block and the Copilot CLI invocation; applies nothing")
+    p.add_argument("--workspace", action="store_true",
+                   help="print the recommended .vscode/settings.json block and whether the file "
+                        "carries it; applies nothing")
     return p
 
 
@@ -289,7 +301,8 @@ def _run_top_doctor(argv: list[str], command_index: int) -> int:
     args = argv[:command_index] + argv[command_index + 1:]
     parsed = build_doctor_parser().parse_args(args)
     return run_doctor(parsed.json, os.path.abspath(parsed.root), setup=parsed.setup,
-                      write=parsed.write, antivirus=parsed.antivirus)
+                      write=parsed.write, antivirus=parsed.antivirus,
+                      access=parsed.access, workspace=parsed.workspace)
 
 
 def _provider_refusal() -> int | None:

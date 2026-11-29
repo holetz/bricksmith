@@ -7,7 +7,7 @@ rule governs whether the defaults below apply at all.
 
 ## Contents
 
-`.agents/quenching/bin/cq components read <this file>` returns the heading index; `--sections` addresses one.
+`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
 
 ## Commit messages
 
@@ -47,7 +47,7 @@ branch when the archived records must continue resolving by subject.
 <!-- rules -->
 
 The task→commit link is the **subject line of the commit**, written onto the task line by
-`.agents/quenching/bin/cq specs task --check --subject`:
+`specs_write(verb="task", action="check", subject=…)`:
 
 ```markdown
 - [x] 3.2 Validate the token

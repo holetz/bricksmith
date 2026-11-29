@@ -8,7 +8,7 @@ any of them.
 
 ## Contents
 
-`.agents/quenching/bin/cq components read <this file>` returns the heading index; `--sections` addresses one.
+`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
 
 ## The declared-directive layer
 
@@ -46,8 +46,8 @@ target's own notation for its own reader, not a field this pillar fills.
 Both declared layers arrive in **one** read, and it is the same call §The read-if-present rule
 already runs:
 
-```bash
-.agents/quenching/bin/cq git conventions --json
+```text
+git_read(verb="conventions")
 ```
 
 `config` carries the declared directives, `configUnknown` the sub-keys nothing reads; `governs`
@@ -127,7 +127,7 @@ ones in this pillar.
 <!-- rationale -->
 
 Writing `docs/standards/git/**` into a repository that
-never asked for it is `/quenching-specs-*` reaching into `/quenching-knowledge align`'s territory, and it converts a default
+never asked for it is `/quenching-specs-*` reaching into `/quenching-align knowledge`'s territory, and it converts a default
 this file *offers* into a rule the repo now *declares* — which then wins over this file forever,
 without anyone having agreed to it.
 

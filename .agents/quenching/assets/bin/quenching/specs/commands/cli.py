@@ -22,11 +22,26 @@ from quenching.common.output import CQArgumentParser, OK, refuse
 from quenching.common.version import VERSION
 from quenching.specs.backends.base import BackendRefusal
 from quenching.specs.parse.fields import UnclosedFence
+from quenching.specs.commands.claim import add_parser as add_claim_parser
+from quenching.specs.commands.delegate import add_parser as add_delegate_parser
 from quenching.specs.commands.handoff import add_parser as add_handoff_parser
 from quenching.specs.commands.output import Emitter
 from quenching.specs.config import find_repo_root
 from quenching.specs.parse import PHASES
 from quenching.specs.schema import DEFAULT_VERIFICATION, OUTCOMES, VERIFICATION_POLICIES
+
+
+def _bounded(low: int, high: int):
+    """An argparse `type` for an integer in `[low, high]`, the MCP's page bounds."""
+    def parse(value: str) -> int:
+        try:
+            number = int(value)
+        except ValueError:
+            raise argparse.ArgumentTypeError(f"{value!r} is not an integer") from None
+        if not low <= number <= high:
+            raise argparse.ArgumentTypeError(f"must be an integer from {low} to {high}")
+        return number
+    return parse
 
 
 def add_json(sp):
@@ -36,7 +51,7 @@ def add_json(sp):
 
 # Verbs that take the spec id as a positional as well as `--spec`; True = the id is required.
 SPEC_POSITIONAL = {"status": False, "show": True, "parallel": True, "estimate": True,
-                   "depends": True, "schedule": False}
+                   "depends": True, "schedule": False, "delegate": True}
 
 
 def add_spec(sp, required: bool):
@@ -81,7 +96,15 @@ def _add_read(sub) -> None:
     sp.add_argument("--phase", choices=list(PHASES),
                     help="cut the listing to one phase (default: every phase)")
     sp.add_argument("--lean", action="store_true",
-                    help="use the provider's native index; omit document-derived fields")
+                    help="use the provider's native index; omit document-derived fields "
+                         "(`--json` is lean unless `--full`)")
+    sp.add_argument("--full", action="store_true",
+                    help="with --json, the complete document-derived shape (stage, tasks)")
+    sp.add_argument("--limit", type=_bounded(1, 200), metavar="N",
+                    help="page size, 1-200 (default 50 once --offset is given); "
+                         "absent, every row is listed")
+    sp.add_argument("--offset", type=_bounded(0, 10**9), metavar="N",
+                    help="rows to skip")
 
     sp = add_json(sub.add_parser("status", help="one spec's sections, stage, tasks, gates — "
                                                 "or its composition when it lists member specs"))
@@ -194,6 +217,9 @@ def _add_record_promote_task(sub) -> None:
     sp.add_argument("--descope", help="close TASK as deliberately out of scope (requires --reason)")
     sp.add_argument("--reason", help="why the task is blocked, reopened or descoped — written "
                                       "into the spec")
+    sp.add_argument("--replaced-by", dest="replaced_by",
+                    help="with --descope: the task that delivers the work instead — writes "
+                         "`(dropped → <id>)` so the verifier owes the descoped task no sha")
     sp.add_argument("--subject", help="the subject of the commit that implements the task, "
                                       "recorded as a `subject:` metadata line "
                                       "(goes with --check)")
@@ -219,9 +245,15 @@ def _add_next_and_epic(sub) -> None:
                          "ranking alone")
     sp.add_argument("--front", action="store_true",
                     help="rank every active spec: executing, closest to done, priority, age")
+    sp.add_argument("--include-claimed", action="store_true",
+                    help="with --front: also list specs another machine holds a live lease on "
+                         "(left out by default)")
     sp.add_argument("--epic", help="a spec ID: its member specs ready to run now — "
                                    "dependencies done, approved or ready, not blocked")
     sp.add_argument("--limit", type=int, help="with --epic: at most N ready specs")
+    sp.add_argument("--autonomous", action="store_true",
+                    help="with --epic: also list the members below approved whose dependencies "
+                         "are done, as needsDevelop")
 
     sp = sub.add_parser("epic", help="the historical alias of `link add`")
     esub = sp.add_subparsers(dest="epic_cmd")
@@ -299,6 +331,7 @@ def _add_inspection(sub) -> None:
     pad.add_argument("--spec")
     pad.add_argument("--name", required=True)
 
+    add_delegate_parser(sub, add_json)
     add_handoff_parser(sub, add_json)
 
     sp = add_json(sub.add_parser("discover", help="append a line to ## Discoveries"))
@@ -312,6 +345,11 @@ def _add_inspection(sub) -> None:
     sp.add_argument("--by-code", action="store_true", dest="by_code",
                     help="one line per (code, severity) with the count and the specs, "
                          "instead of one line per finding")
+    sp.add_argument("--full", action="store_true", dest="full",
+                    help="every finding of the whole store (default without --spec: "
+                         "the summary by code)")
+    sp.add_argument("--with-specs", action="store_true", dest="with_specs",
+                    help="the summary lists the affected specs per code in the JSON")
 
     add_json(sub.add_parser("config", help="the workspace's declared parameters, as data"))
 
@@ -406,6 +444,7 @@ def build_parser() -> tuple[argparse.ArgumentParser, argparse._SubParsersAction]
     _add_next_and_epic(sub)
     _add_inspection(sub)
     _add_migrate_export_serve(sub)
+    add_claim_parser(sub, add_json)
     for verb in ("status", "show", "section"):
         sub.choices[verb].add_argument(
             "--root", metavar="PATH", default=argparse.SUPPRESS,
@@ -467,6 +506,7 @@ DISPATCH: dict = _LazyDispatch({
     "push": "quenching.specs.commands.push:cmd_push",
     "artifact": "quenching.specs.commands.artifacts:cmd_artifact",
     "handoff": "quenching.specs.commands.handoff:cmd_handoff",
+    "delegate": "quenching.specs.commands.delegate:cmd_delegate",
     "epic": "quenching.specs.commands.epic:cmd_epic",
     "link": "quenching.specs.commands.epic:cmd_epic",
     "validate": "quenching.specs.commands.validate:cmd_validate",
@@ -478,6 +518,7 @@ DISPATCH: dict = _LazyDispatch({
     "serve": "quenching.specs.portal:cmd_serve",
     "mcp": "quenching.specs.mcp:cmd_mcp",
     "sync": "quenching.specs.commands.sync:cmd_sync",
+    "claim": "quenching.specs.commands.claim:cmd_claim",
 })
 
 
