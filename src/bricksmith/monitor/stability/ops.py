@@ -129,6 +129,20 @@ class Operations:
             self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
         )
 
+    def version(self) -> str:
+        """Return the data version a cache keys on: the latest finished run (serving rows when on) and latest decisions.
+
+        Two or three one-row aggregates (``MAX`` of a timestamp column), so the probe stays cheap on a large history.
+        """
+        run = (STATUS, "served_at") if self.serving else (RUNS, "finished_at")
+        parts = [(run[0], run[1]), (ACTIONS, "created_at"), (MARKS, "created_at")]
+        found = [self._latest(self._t(table), column) for table, column in parts]
+        return "|".join(found)
+
+    def _latest(self, table: str, column: str) -> str:
+        rows = self.sql.run(f"SELECT MAX(`{column}`) AS `latest` FROM {table}", {})  # noqa: S608 - validated names
+        return str(rows[0].get("latest") or "") if rows else ""
+
     def mark(self, *, unmark: bool = False, mark: str = "", **fields: str) -> dict[str, Any]:
         """Append a mark (or, with ``unmark``, the row that cancels the selector) and return the row written."""
         row = mark_row(mark=UNMARKED if unmark else mark, created_at=self._now(), **fields)  # pyright: ignore[reportArgumentType]
