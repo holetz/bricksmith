@@ -10,7 +10,7 @@ authority: current
 
 # Configure Databricks test environments
 
-- Status: configuration contract and setup guide; the preflight (`bricksmith env check`) and the remote harness (`tests/remote`) exist and are proven on the free environment, see [evidence](evidence/bs-00-free.md); corporate and CI remote workflows are not run
+- Status: configuration contract and setup guide; the preflight (`bricksmith env check`) and the remote harness (`tests/remote`) exist and are proven on the free environment, see [evidence](evidence/bs-00-free.md); the deployed monitoring app is proven too, see [evidence](evidence/monitoring-app-free.md); corporate and CI remote workflows are not run
 - Documentation checked: 2026-10-13
 
 ## Test policy

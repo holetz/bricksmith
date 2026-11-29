@@ -25,3 +25,4 @@ hosts, profile names or identities.
 * [Credit-model performance checks evidence: free environment](model-credit-free.md) — Remote test evidence for the credit-model performance checks of model monitoring (spec 82) on the free Databricks environment.
 * [Model monitoring report evidence: free environment](model-report-free.md) — Remote test evidence for the model monitoring report and governance views (spec 83) on the free Databricks environment.
 * [Model flow evidence: free environment](model-flow-free.md) — Remote test evidence for the end-to-end model flow example (spec 84) on the free Databricks environment.
+* [Monitoring app evidence: free environment](monitoring-app-free.md) — Remote test evidence for the deployed monitoring workspace app (spec 200) on the free Databricks environment.
