@@ -5,8 +5,9 @@ tables are seeded in a test-owned schema; a test-owned Lakebase project receives
 a second test-owned schema; every serving read through :class:`bricksmith.app.lakebase.Accelerator` (the caller's own
 identity, a minted credential as the Postgres password) equals the same read on the warehouse; a new alert written to
 the source reaches Lakebase once :func:`bricksmith.monitor.lakebase.sync_tables` starts the snapshot sync; a store
-whose tables are missing is answered by the warehouse and counted. Synced tables, their pipeline, the project and both
-schemas are removed on every exit path, and the test fails when anything is left over.
+whose tables are missing, and the same store once the project is deleted, are answered by the warehouse and counted.
+Synced tables, their pipeline, the project and both schemas are removed on every exit path, and the test fails when
+anything is left over.
 """
 # ruff: noqa: PT018 - dense assertions; SQL over test-owned schemas
 
@@ -165,6 +166,13 @@ class Lakebase:
             time.sleep(15)
         pytest.fail(f"{name} not online after {SYNC_TIMEOUT}s: {state}", pytrace=False)
 
+    def delete_project(self) -> None:
+        """Delete the project for good (idempotent: an absent project is only logged)."""
+        try:
+            self.workspace.postgres.delete_project(self.project, purge=True).wait()
+        except Exception as error:  # noqa: BLE001 - the listing in remove decides
+            sys.stderr.write(f"delete project {self.project}: {error}\n")
+
     def remove(self) -> list[str]:
         """Delete the synced tables, their pipeline and the project; return what is left over."""
         leftovers: list[str] = []
@@ -178,10 +186,7 @@ class Lakebase:
                 self.workspace.pipelines.delete(pipeline_id=pipeline)
             except Exception as error:  # noqa: BLE001 - the synced tables' deletion may have removed it
                 sys.stderr.write(f"delete pipeline {pipeline}: {error}\n")
-        try:
-            self.workspace.postgres.delete_project(self.project, purge=True).wait()
-        except Exception as error:  # noqa: BLE001 - the listing below decides
-            sys.stderr.write(f"delete project {self.project}: {error}\n")
+        self.delete_project()
         alive = [p for p in self.workspace.postgres.list_projects() if str(p.name) == self.project]
         if alive and getattr(alive[0], "delete_time", None) is None:
             leftovers.append(self.project)
@@ -266,11 +271,22 @@ def test_the_synced_serving_tables_answer_like_the_warehouse(
         accelerator.pools.close()
 
     # A store whose tables are missing is answered by the warehouse, and the fallback is counted.
-    missing = Accelerator(Store(host=store_project.host, database=DATABASE, schema="bricksmith_missing"))
+    minter = autoscaling_minter(workspace, store_project.endpoint)
+    missing = Store(host=store_project.host, database=DATABASE, schema="bricksmith_missing")
+    _assert_fallback(missing, warehouse, user, minter, ("status",))
+    # With the project deleted, the same store is answered by the warehouse, and the fallback is counted.
+    store_project.delete_project()
+    _assert_fallback(store, warehouse, user, minter, ("status", "alerts"))
+
+
+def _assert_fallback(store: Store, warehouse: Operations, user: str, minter: Any, reads: tuple[str, ...]) -> None:  # noqa: ANN401
+    """Every read in ``reads`` through ``store`` equals the warehouse's, each one counted as a fallback."""
+    accelerator = Accelerator(store)
     try:
-        fallback = missing.wrap({"stability": warehouse}, user, autoscaling_minter(workspace, store_project.endpoint))
-        assert fallback["stability"].status() == warehouse.status()
-        report = missing.snapshot()
-        assert report["fallbacks"] == 1 and report["reads"] == 0 and report["last_error"], report
+        ops = accelerator.wrap({"stability": warehouse}, user, minter)["stability"]
+        for read in reads:
+            assert getattr(ops, read)() == getattr(warehouse, read)(), read
+        report = accelerator.snapshot()
+        assert report["fallbacks"] == len(reads) and report["reads"] == 0 and report["last_error"], report
     finally:
-        missing.pools.close()
+        accelerator.pools.close()

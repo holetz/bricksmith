@@ -3,15 +3,18 @@
 from __future__ import annotations
 
 import re
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model import hook, parse_config
+from bricksmith.monitor.model.engine import Outcome
 from bricksmith.monitor.model.hook import Declaration, create_serving, resolve
 from bricksmith.monitor.model.serving import SERVING_COLUMNS, _selects, serving_statements
 from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, to_frame, view_statements
+from bricksmith.monitor.model.tables import KINDS as TABLE_KINDS
 from bricksmith.monitor.serving import AUDIT_COLUMNS, KINDS, SERVING_VERSION
 
 if TYPE_CHECKING:
@@ -200,3 +203,34 @@ def test_the_serving_selects_count_what_the_views_count(local_spark: Any, tmp_pa
     assert sorted((r["model"], r["points"], r["latest_light"]) for r in index) == [("m1", 2, "red"), ("m2", 1, "green")]
     incidents = spark.sql(selects["serving_incidents"]).collect()
     assert sorted((r["model"], r["alerts"], r["open_alerts"]) for r in incidents) == [("m1", 1, 1), ("m2", 1, 0)]
+
+
+def _run_with(monkeypatch: pytest.MonkeyPatch, *, serving_errors: list[str], sync: list[str]) -> Outcome:
+    """Run one declaration's check with Spark present, its storage faked, serving and the sync returning the given."""
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(hook, "_IOStore", lambda *_a: object())
+    monkeypatch.setattr(hook, "_write", lambda *_a: None)
+    monkeypatch.setattr(hook, "input_version", lambda *_a: "")
+    monkeypatch.setattr(hook, "create_serving", lambda *_a: serving_errors)
+    monkeypatch.setattr(hook, "sync_after_serving", lambda names: started.append(names) or sync)
+    result = SimpleNamespace(
+        tables={key: [] for key in TABLE_KINDS}, outcome=Outcome(model="churn", status="ok", message="ok")
+    )
+    monkeypatch.setattr(hook, "check", lambda *_a, **_k: result)
+    ctx = SimpleNamespace(io=SimpleNamespace(read=lambda _p: object(), spark=object()), task_id="t")
+    declaration = _declaration(serving=True, serving_sync=["lb.s.t"])
+    outcome = hook._check_one(ctx, declaration, "run-1")  # noqa: SLF001  # pyright: ignore[reportArgumentType]
+    assert started == ([] if serving_errors else [("lb.s.t",)])
+    return outcome
+
+
+def test_a_failed_sync_is_reported_in_the_outcome_without_failing_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcome = _run_with(monkeypatch, serving_errors=[], sync=["lb.s.t: pipeline busy"])
+    assert outcome.status == "ok"
+    assert outcome.message == "ok (lakebase sync lb.s.t: pipeline busy)"
+    assert _run_with(monkeypatch, serving_errors=[], sync=[]).message == "ok"
+
+
+def test_no_sync_starts_when_the_serving_tables_were_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcome = _run_with(monkeypatch, serving_errors=["boom"], sync=["never"])
+    assert outcome.message == "ok (serving not written: boom)"

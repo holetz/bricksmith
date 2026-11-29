@@ -199,7 +199,14 @@ def _lakebase(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
 
 def test_the_accelerator_is_off_unless_an_instance_or_endpoint_is_given() -> None:
     assert cli.lakebase_for(_args()) is None
-    assert cli.lakebase_for(_args(serving=True, lakebase_host="lb.example")) is None
+    assert cli.lakebase_for(_args(serving=True, lakebase_sync=[])) is None
+
+
+def test_lakebase_options_without_a_credential_source_are_refused() -> None:
+    with pytest.raises(UsageError, match=r"^--lakebase-host need a credential source"):
+        cli.lakebase_for(_args(serving=True, lakebase_host="lb.example"))
+    with pytest.raises(UsageError, match=r"--lakebase-schema, --lakebase-sync need"):
+        cli.lakebase_for(_args(serving=True, lakebase_schema="s", lakebase_sync=["a.b.c"]))
 
 
 def test_the_accelerator_refuses_what_it_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:

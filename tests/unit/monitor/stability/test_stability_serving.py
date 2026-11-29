@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -11,6 +13,7 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.serving import AUDIT_COLUMNS, KINDS, SERVING_VERSION
 from bricksmith.monitor.stability import hook
 from bricksmith.monitor.stability.config import parse_config
+from bricksmith.monitor.stability.engine import Outcome
 from bricksmith.monitor.stability.hook import Declaration, create_serving, resolve
 from bricksmith.monitor.stability.serving import SERVING_COLUMNS, _selects, serving_statements
 from bricksmith.monitor.stability.tables import VIEW_COLUMNS, to_frame, view_statements
@@ -213,3 +216,40 @@ def test_the_serving_selects_count_what_the_views_count(local_spark: Any, tmp_pa
         ("b", 1, "green"),
     ]
     assert spark.sql(selects["serving_alerts"]).count() == 1
+
+
+class _Store:
+    def __init__(self, *_: object) -> None:
+        pass
+
+    def exists(self, _kind: str) -> bool:
+        return True
+
+
+def _run_with(monkeypatch: pytest.MonkeyPatch, *, serving_errors: list[str], sync: list[str]) -> Outcome:
+    """Run one declaration's check with Spark present, its storage faked, serving and the sync returning the given."""
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(hook, "_IOStore", _Store)
+    monkeypatch.setattr(hook, "_write", lambda *_a: None)
+    monkeypatch.setattr(hook, "create_views", lambda *_a: [])
+    monkeypatch.setattr(hook, "create_serving", lambda *_a: serving_errors)
+    monkeypatch.setattr(hook, "sync_after_serving", lambda names: started.append(names) or sync)
+    result = SimpleNamespace(tables={}, notifications=[], outcome=Outcome(dataset="orders", status="ok", message="ok"))
+    monkeypatch.setattr(hook, "check", lambda *_a, **_k: result)
+    ctx = SimpleNamespace(io=SimpleNamespace(read=lambda _p: object(), spark=object()), task_id="t", reprocess=None)
+    declaration = _declaration(serving=True, serving_sync=["lb.s.t"])
+    outcome = hook._check_one(ctx, replace(declaration, tables={}), "run-1", None, None)  # noqa: SLF001  # pyright: ignore[reportArgumentType]
+    assert started == ([] if serving_errors else [("lb.s.t",)])
+    return outcome
+
+
+def test_a_failed_sync_is_reported_in_the_outcome_without_failing_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcome = _run_with(monkeypatch, serving_errors=[], sync=["lb.s.t: pipeline busy"])
+    assert outcome.status == "ok"
+    assert outcome.message == "ok (lakebase sync lb.s.t: pipeline busy)"
+    assert _run_with(monkeypatch, serving_errors=[], sync=[]).message == "ok"
+
+
+def test_no_sync_starts_when_the_serving_tables_were_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcome = _run_with(monkeypatch, serving_errors=["boom"], sync=["never"])
+    assert outcome.message == "ok (serving not written: boom)"

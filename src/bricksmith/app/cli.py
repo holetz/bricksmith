@@ -32,6 +32,7 @@ if TYPE_CHECKING:
 DEFAULT_PORT = 8765
 MONITORS = ("stability", "model")
 _IDENTITIES = 256
+_LAKEBASE_OPTIONS = ("host", "port", "database", "schema", "sync")
 type OpsFactory = Callable[[str | None], Mapping[str, Operations]]
 
 
@@ -154,6 +155,10 @@ def lakebase_for(args: argparse.Namespace) -> Accelerator | None:
     """Return the Lakebase accelerator from the options; ``None`` when neither an instance nor an endpoint is given."""
     instance, endpoint = getattr(args, "lakebase_instance", None), getattr(args, "lakebase_endpoint", None)
     if not instance and not endpoint:
+        given = [f"--lakebase-{name}" for name in _LAKEBASE_OPTIONS if getattr(args, f"lakebase_{name}", None)]
+        if given:
+            msg = f"{', '.join(given)} need a credential source: --lakebase-instance or --lakebase-endpoint"
+            raise UsageError(msg)
         return None
     if instance and endpoint:
         msg = "give --lakebase-instance (Provisioned) or --lakebase-endpoint (Autoscaling), not both"
