@@ -1,0 +1,145 @@
+"""Settings through the app over a stored fake warehouse: read, preview, propose, four-eyes approval and conflicts."""
+# ruff: noqa: PT018 - dense assertions
+
+from __future__ import annotations
+
+import json
+import re
+from typing import TYPE_CHECKING, Any
+
+from starlette.testclient import TestClient
+
+from bricksmith.app.access import Access
+from bricksmith.app.server import TOKEN_HEADER, create_app
+from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.settings import APPLIED, APPROVED, PROPOSED, REJECTED
+from bricksmith.monitor.settings_ops import SettingsOperations
+from bricksmith.monitor.stability.ops import Operations
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+HOST = "localhost:8765"
+NOW = "2026-02-01T00:00:00+00:00"
+TABLE = "main.mon.monitoring_settings"
+DATASET = "main.sales.orders"
+GROUPS = {"tok-ana": ["ops"], "tok-bo": ["approvers"], "tok-cy": ["approvers"], "tok-vi": ["readers"]}
+ROLES = {"viewer": ("readers",), "operator": ("ops",), "approver": ("approvers",)}
+
+
+def _as(name: str) -> dict[str, str]:
+    return {"x-forwarded-email": f"{name}@example.com", TOKEN_HEADER: f"tok-{name}"}
+
+
+def _rule(green: float, red: float) -> str:
+    return json.dumps({"id": "amount-psi", "metric": "psi", "column": "amount", "limits": {"green": green, "red": red}})
+
+
+class _Warehouse:
+    """Tables in memory: an INSERT appends its parameters as a row; a SELECT filters by its named parameters."""
+
+    def __init__(self) -> None:
+        self.tables: dict[str, list[dict[str, Any]]] = {}
+
+    def run(self, statement: str, params: Mapping[str, object] | None = None) -> list[dict[str, Any]]:
+        values = dict(params or {})
+        if statement.startswith("CREATE"):
+            return []
+        inserted = re.match(r"INSERT INTO (\S+)", statement)
+        if inserted:
+            self.tables.setdefault(inserted.group(1), []).append(values)
+            return []
+        found = re.search(r"FROM (\S+)", statement)
+        rows = self.tables.get(found.group(1) if found else "", [])
+        return [dict(r) for r in rows if all(r.get(k) == v for k, v in values.items())]
+
+
+def _client(*, settings: bool = True) -> tuple[TestClient, _Warehouse]:
+    sql = _Warehouse()
+    monitors = {"stability": Operations(sql, "main.mon", now=lambda: NOW), "model": ModelOperations(sql, "main.mon")}
+    table = SettingsOperations(sql, TABLE)
+    app = create_app(
+        lambda _t: monitors, allowed_hosts=(HOST,), clock=lambda: NOW, on_behalf_of=True,
+        access=Access(ROLES, groups_for=lambda token: GROUPS.get(token or "", [])),
+        settings_for=(lambda _t: table) if settings else None,
+    )  # fmt: skip
+    return TestClient(app, base_url=f"http://{HOST}"), sql
+
+
+def _change(body: str, **extra: str) -> dict[str, str]:
+    return {"monitor": "stability", "name": DATASET, "kind": "rule", "key": "amount-psi", "body": body,
+            "reason": "review", **extra}  # fmt: skip
+
+
+def test_a_relaxing_change_waits_for_a_second_person_and_the_author_cannot_approve_it() -> None:
+    client, sql = _client()
+    proposed = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("ana"))
+    assert proposed.status_code == 200, proposed.text
+    row = proposed.json()["change"]
+    assert row["state"] == PROPOSED and row["author"] == "ana@example.com" and row["body"]["id"] == "amount-psi"
+    read = client.get(f"/api/settings?monitor=stability&name={DATASET}", headers=_as("vi")).json()["settings"]
+    assert read["effective"] == [] and [p["change_id"] for p in read["pending"]] == [row["change_id"]]
+
+    decision = {"change_id": row["change_id"], "reason": "fine"}
+    assert client.post("/api/settings/approve", json=decision, headers=_as("ana")).status_code == 403
+    approved = client.post("/api/settings/approve", json=decision, headers=_as("bo"))
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["change"]["state"] == APPROVED and len(sql.tables[TABLE]) == 2
+    read = client.get(f"/api/settings?monitor=stability&name={DATASET}", headers=_as("vi")).json()["settings"]
+    assert read["pending"] == [] and read["effective"][0]["body"] == json.loads(_rule(0.1, 0.2))
+    again = client.post("/api/settings/reject", json=decision, headers=_as("cy"))
+    assert again.status_code == 400 and "no pending proposal" in again.json()["error"]
+
+
+def test_an_approver_who_authored_the_proposal_is_refused() -> None:
+    client, _sql = _client()
+    row = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("bo")).json()["change"]
+    refused = client.post(
+        "/api/settings/approve", json={"change_id": row["change_id"], "reason": "me"}, headers=_as("bo")
+    )
+    assert refused.status_code == 403
+    rejected = client.post("/api/settings/reject", json={"change_id": row["change_id"], "reason": "no"},
+                           headers=_as("cy"))  # fmt: skip
+    assert rejected.status_code == 200 and rejected.json()["change"]["state"] == REJECTED
+
+
+def test_approving_a_proposal_a_newer_change_superseded_is_a_conflict() -> None:
+    client, _sql = _client()
+    old = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()["change"]
+    client.post("/api/settings/propose", json=_change(_rule(0.2, 0.3)), headers=_as("ana"))
+    stale = client.post(
+        "/api/settings/approve", json={"change_id": old["change_id"], "reason": "ok"}, headers=_as("bo")
+    )
+    assert stale.status_code == 409 and stale.json()["newer"]["change_id"] != old["change_id"]
+
+
+def test_a_tightening_change_applies_at_once_and_a_stale_seen_is_a_conflict() -> None:
+    client, _sql = _client()
+    first = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()["change"]
+    client.post("/api/settings/approve", json={"change_id": first["change_id"], "reason": "ok"}, headers=_as("bo"))
+    preview = client.post("/api/settings/preview", json=_change(_rule(0.05, 0.1)), headers=_as("ana"))
+    assert preview.status_code == 200, preview.text
+    assessed = preview.json()
+    assert assessed["direction"] == "tighten" and assessed["current"] is not None and assessed["preview"]["supported"]
+    stale = client.post("/api/settings/propose", json=_change(_rule(0.05, 0.1), seen="old"), headers=_as("ana"))
+    assert stale.status_code == 409 and "newer" in stale.json()
+    fresh = client.post("/api/settings/propose", json=_change(_rule(0.05, 0.1), seen=assessed["seen"]),
+                        headers=_as("ana"))  # fmt: skip
+    assert fresh.status_code == 200 and fresh.json()["change"]["state"] == APPLIED
+    assert fresh.json()["diff"]
+
+
+def test_roles_bad_bodies_and_an_unconfigured_table_are_refused() -> None:
+    client, sql = _client()
+    assert client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("vi")).status_code == 403
+    assert client.post("/api/settings/propose", json=_change("{not json"), headers=_as("ana")).status_code == 400
+    invalid = client.post("/api/settings/propose", json=_change('{"metric": "psi"}'), headers=_as("ana"))
+    assert invalid.status_code == 400
+    assert (
+        client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2), reason=""), headers=_as("ana")).status_code
+        == 400
+    )
+    assert client.get("/api/settings?monitor=nope&name=x", headers=_as("vi")).status_code == 400
+    assert TABLE not in sql.tables
+    bare, _ = _client(settings=False)
+    assert bare.get(f"/api/settings?monitor=stability&name={DATASET}", headers=_as("vi")).status_code == 404

@@ -1,4 +1,4 @@
-"""The settings table over a warehouse: create it when missing, read its rows, append one change.
+"""The settings table over a warehouse: read its rows (none while it does not exist), append one change.
 
 :class:`SettingsOperations` holds an injected SQL runner (``run(statement, params) -> rows``, see
 :mod:`bricksmith.monitor.stability.sql`) and the table's three-part name. The rules of a change — validation, the
@@ -43,23 +43,29 @@ def create_statement(table: str) -> str:
     return f"CREATE TABLE IF NOT EXISTS {settings_table(table)} ({columns})"
 
 
+def _missing(error: MonitorError) -> bool:
+    """Tell whether a statement failed because the table does not exist yet."""
+    text = error.message.upper()
+    return "TABLE_OR_VIEW_NOT_FOUND" in text or "CANNOT BE FOUND" in text
+
+
 class SettingsOperations:
-    """Read and append the rows of one settings table through a warehouse; the table is created on first use."""
+    """Read and append the rows of one settings table through a warehouse.
+
+    A write to a table that does not exist yet creates it and writes again; a read before it finds no rows. Nothing
+    runs DDL while the table exists, so a viewer needs only ``SELECT`` on it and an operator ``MODIFY``.
+    """
 
     def __init__(self, sql: Sql, table: str, *, now: Callable[[], str] = _now) -> None:
         """Bind the SQL runner, the validated table name and a clock."""
         self.sql, self.table, self.now = sql, settings_table(table), now
-        self._ready = False
 
     def create(self) -> None:
-        """Create the table when it does not exist (once per instance)."""
-        if not self._ready:
-            self.sql.run(create_statement(self.table), {})
-            self._ready = True
+        """Create the table when it does not exist."""
+        self.sql.run(create_statement(self.table), {})
 
     def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
-        """Return the rows of one monitor and entity (or all), oldest first."""
-        self.create()
+        """Return the rows of one monitor and entity (or all), oldest first; none while the table does not exist."""
         where = {k: v for k, v in (("monitor", monitor), ("entity", entity)) if v}
         clauses = " AND ".join(f"`{c}` = :{c}" for c in where)
         text = (
@@ -67,13 +73,24 @@ class SettingsOperations:
             + (f" WHERE {clauses}" if clauses else "")
             + f" ORDER BY `created_at`, `change_id` LIMIT {_LIMIT}"
         )
-        return self.sql.run(text, where)
+        try:
+            return self.sql.run(text, where)
+        except MonitorError as error:
+            if _missing(error):
+                return []
+            raise
 
     def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
-        """Append one settings row (built by :mod:`bricksmith.monitor.settings`) and return it."""
-        self.create()
+        """Append one settings row (built by :mod:`bricksmith.monitor.settings`); the first write creates the table."""
         statement, params = write_row(self.table, row, SETTINGS_COLUMNS)
-        self.sql.run(statement.replace(":effective_from", "CAST(:effective_from AS DATE)"), params)
+        statement = statement.replace(":effective_from", "CAST(:effective_from AS DATE)")
+        try:
+            self.sql.run(statement, params)
+        except MonitorError as error:
+            if not _missing(error):
+                raise
+            self.create()
+            self.sql.run(statement, params)
         return dict(row)
 
 

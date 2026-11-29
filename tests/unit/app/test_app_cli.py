@@ -20,6 +20,7 @@ from bricksmith.app import cli
 from bricksmith.cli.main import main
 from bricksmith.errors import UsageError
 from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.settings_ops import SettingsOperations
 from bricksmith.monitor.stability.ops import Operations
 
 if TYPE_CHECKING:
@@ -31,7 +32,7 @@ def _args(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
         "warehouse": "wh", "scope": "main.mon", "monitor": None, "stability_prefix": "stability_",
         "model_prefix": "model_monitoring_", "job": "7", "host": "127.0.0.1", "port": 0, "on_behalf_of": False,
         "allow_host": [], "author": None, "role_group": [], "ignore_days": 7, "ignore_max_days": 90,
-        "env_file": None, "env": None, "profile": None, "target": None, "json": False,
+        "env_file": None, "env": None, "profile": None, "target": None, "json": False, "settings_table": None,
     }  # fmt: skip
     return argparse.Namespace(**{**values, **overrides})
 
@@ -74,6 +75,37 @@ def test_the_monitors_are_built_from_one_workspace_or_from_the_callers_token(mon
     )
     cli.monitors_for(_args(on_behalf_of=True))("user-token")
     assert made == [{"host": "https://example.cloud.databricks.com", "token": "user-token", "auth_type": "pat"}]
+
+
+def test_the_settings_table_is_optional_validated_and_built_like_the_monitors(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert cli.settings_for(_args()) is None
+    with pytest.raises(UsageError, match="--settings-table"):
+        cli.settings_for(_args(settings_table="main.mon"))
+    workspace = SimpleNamespace(statement_execution=object())
+    monkeypatch.setattr("bricksmith.clients.Clients.workspace", lambda _self: workspace)
+    factory = cli.settings_for(_args(settings_table="main.mon.monitoring_settings"))
+    assert factory is not None
+    table = factory(None)
+    assert isinstance(table, SettingsOperations) and table.table == "main.mon.monitoring_settings"
+    made: list[dict[str, Any]] = []
+
+    def client(**kwargs: Any) -> SimpleNamespace:  # noqa: ANN401
+        made.append(kwargs)
+        return workspace
+
+    monkeypatch.setenv("DATABRICKS_HOST", "https://example.cloud.databricks.com")
+    sdk = SimpleNamespace(WorkspaceClient=client)
+    monkeypatch.setattr(
+        "bricksmith.clients.import_extra",
+        lambda module, extra: sdk if (module, extra) == ("databricks.sdk", "app") else None,
+    )
+    on_behalf = cli.settings_for(_args(settings_table="main.mon.monitoring_settings", on_behalf_of=True))
+    assert on_behalf is not None and isinstance(on_behalf("user-token"), SettingsOperations)
+    assert made == [{"host": "https://example.cloud.databricks.com", "token": "user-token", "auth_type": "pat"}]
+    parser = argparse.ArgumentParser()
+    cli.register(parser.add_subparsers())
+    parsed = parser.parse_args(["app", "--warehouse", "wh", "--settings-table", "main.mon.monitoring_settings"])
+    assert parsed.settings_table == "main.mon.monitoring_settings"
 
 
 def test_on_behalf_of_listens_for_the_proxy(monkeypatch: pytest.MonkeyPatch) -> None:
