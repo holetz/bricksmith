@@ -667,7 +667,8 @@ the run's date (UTC). Nothing is updated in place, so the table is its own audit
 be read fails the check naming it.
 
 Start the app with `--settings-table catalog.schema.monitoring_settings` to read and change it; the table is created
-on the first change. See [changing parameters from the app](#changing-parameters-from-the-app).
+on the first change. See [changing parameters from the app](#changing-parameters-from-the-app) and
+[decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
 
 ## Tables
 
