@@ -260,7 +260,7 @@ def test_spark_numeric_severity_matches_row_engine(quality_env: Env) -> None:
     assert "numeric_severity" not in compare(lf, rf, plan, sample_limit=2).to_dict()
 
 
-def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(env: Env) -> None:
+def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(quality_env: Env) -> None:
     ddl = "a INT, amt DECIMAL(38,2), whole DECIMAL(38,0)"
     huge = decimal.Decimal("9" * 36 + ".99")
     below, negative = decimal.Decimal("9" * 36 + ".98"), decimal.Decimal("-" + "9" * 36 + ".99")
@@ -270,7 +270,7 @@ def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(env:
         (2, below, decimal.Decimal("9" * 37)),
         (3, None, None),
     ]
-    lf, rf = env.table("wd_l", left, ddl), env.table("wd_r", right, ddl)
+    lf, rf = quality_env.table("wd_l", left, ddl), quality_env.table("wd_r", right, ddl)
     plan = plan_for_frames(lf, rf, ["a"])
     names = ["a", "amt", "whole"]
     rows_l = [dict(zip(names, r, strict=True)) for r in left]
@@ -280,8 +280,8 @@ def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(env:
         local = compare_rows(rows_l, rows_r, plan, sample_limit=limit, numeric_severity=True)
         assert spark.to_dict() == local.to_dict(), limit
     assert {c.name: c.max_abs_deviation for c in spark.columns}["amt"] == "1.5"
-    over_l = env.table("wd_ol", [(1, huge, decimal.Decimal(0))], ddl)
-    over_r = env.table("wd_or", [(1, negative, decimal.Decimal(1))], ddl)
+    over_l = quality_env.table("wd_ol", [(1, huge, decimal.Decimal(0))], ddl)
+    over_r = quality_env.table("wd_or", [(1, negative, decimal.Decimal(1))], ddl)
     over_plan = plan_for_frames(over_l, over_r, ["a"])
     with pytest.raises(QualityError, match="'amt'"):
         compare(over_l, over_r, over_plan, numeric_severity=True)
@@ -295,7 +295,7 @@ def test_spark_wide_decimal_severity_matches_row_engine_and_raises_by_value(env:
 
 
 @pytest.mark.parametrize("scale", [35, 36, 37, 38])
-def test_spark_deep_scale_decimal_severity_matches_row_engine(env: Env, scale: int) -> None:
+def test_spark_deep_scale_decimal_severity_matches_row_engine(quality_env: Env, scale: int) -> None:
     ddl = f"a INT, v DECIMAL(38,{scale})"
     exact = decimal.Context(prec=80)
     unit = exact.scaleb(decimal.Decimal(1), -scale)
@@ -320,7 +320,7 @@ def test_spark_deep_scale_decimal_severity_matches_row_engine(env: Env, scale: i
         (5, dec("0.25")),
         (6, dec("0.25")),
     ]
-    lf, rf = env.table(f"ds{scale}_l", left, ddl), env.table(f"ds{scale}_r", right, ddl)
+    lf, rf = quality_env.table(f"ds{scale}_l", left, ddl), quality_env.table(f"ds{scale}_r", right, ddl)
     plan = plan_for_frames(lf, rf, ["a"])
     rows_l = [{"a": a, "v": v} for a, v in left]
     rows_r = [{"a": a, "v": v} for a, v in right]
@@ -328,8 +328,8 @@ def test_spark_deep_scale_decimal_severity_matches_row_engine(env: Env, scale: i
         spark = compare(lf, rf, plan, sample_limit=limit, numeric_severity=True)
         local = compare_rows(rows_l, rows_r, plan, sample_limit=limit, numeric_severity=True)
         assert spark.to_dict() == local.to_dict(), limit
-    overflow_l = env.table(f"ds{scale}_ol", [(1, top)], ddl)
-    overflow_r = env.table(f"ds{scale}_or", [(1, exact.minus(top))], ddl)
+    overflow_l = quality_env.table(f"ds{scale}_ol", [(1, top)], ddl)
+    overflow_r = quality_env.table(f"ds{scale}_or", [(1, exact.minus(top))], ddl)
     overflow_plan = plan_for_frames(overflow_l, overflow_r, ["a"])
     with pytest.raises(QualityError, match="'v'"):
         compare(overflow_l, overflow_r, overflow_plan, numeric_severity=True)
