@@ -49,18 +49,22 @@ def check_sample_limit(limit: int | None) -> int | None:
     return limit
 
 
+# A deviation can carry 38 significant digits; the default 28-digit context would round it.
+_EXACT = decimal.Context(prec=2000, traps=[decimal.Inexact, decimal.InvalidOperation, decimal.Overflow])
+
+
 def format_deviation(value: decimal.Decimal | None) -> str | None:
     """Render a deviation as a plain decimal string without trailing zeros; ``None`` stays ``None``."""
     if value is None:
         return None
-    return format(value.normalize(), "f")
+    return format(value.normalize(_EXACT), "f")
 
 
 def sample_order(deviation: str | None, key: tuple[object, ...]) -> tuple[bool, decimal.Decimal, tuple[object, ...]]:
     """Order severity samples: largest deviation first, ineligible last, then the key ascending."""
     if deviation is None:
         return (True, decimal.Decimal(0), key)
-    return (False, -decimal.Decimal(deviation), key)
+    return (False, _EXACT.minus(decimal.Decimal(deviation)), key)
 
 
 @dataclass(frozen=True)

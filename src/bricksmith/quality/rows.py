@@ -61,7 +61,8 @@ def values_equal(left: object, right: object, tolerance: Tolerance | None = None
     return abs(a - b) <= allowed
 
 
-_EXACT = decimal.Context(prec=2000, traps=[decimal.Inexact, decimal.InvalidOperation, decimal.Overflow])
+MAX_DECIMAL_DIGITS = 38
+EXACT_CONTEXT = decimal.Context(prec=2000, traps=[decimal.Inexact, decimal.InvalidOperation, decimal.Overflow])
 
 
 def absolute_deviation(left: object, right: object) -> decimal.Decimal | None:
@@ -80,10 +81,19 @@ def absolute_deviation(left: object, right: object) -> decimal.Decimal | None:
             return None
         return decimal.Decimal(repr(diff)) if math.isfinite(diff) else None
     try:
-        return _EXACT.abs(_EXACT.subtract(decimal.Decimal(left), decimal.Decimal(right)))  # type: ignore[arg-type]
+        return EXACT_CONTEXT.abs(EXACT_CONTEXT.subtract(decimal.Decimal(left), decimal.Decimal(right)))  # type: ignore[arg-type]
     except decimal.DecimalException as exc:
         msg = f"deviation of {left!r} and {right!r} is outside the exact supported range"
         raise QualityError(msg) from exc
+
+
+def deviation_digits(deviation: decimal.Decimal) -> int:
+    """Return the integer digits plus the fractional digits (trailing zeros dropped) of a finite deviation."""
+    parts = deviation.normalize(EXACT_CONTEXT).as_tuple()
+    exponent, digits = parts.exponent, len(parts.digits)
+    if not isinstance(exponent, int) or deviation == 0:
+        return 1
+    return digits + exponent if exponent >= 0 else max(digits + exponent, 0) - exponent
 
 
 def _eligible(value: object) -> bool:
@@ -194,6 +204,13 @@ class _Tally:
         ranked = self.severity and is_numeric(column.left_type) and is_numeric(column.right_type)
         if ranked:
             dev = absolute_deviation(sample["left"], sample["right"])
+            exact = not isinstance(sample["left"], float) and not isinstance(sample["right"], float)
+            if dev is not None and exact and deviation_digits(dev) > MAX_DECIMAL_DIGITS:
+                msg = (
+                    f"column {column.name!r}: the deviation of {sample['left']!r} and {sample['right']!r} needs more "
+                    f"than {MAX_DECIMAL_DIGITS} digits to be exact"
+                )
+                raise QualityError(msg)
             if dev is not None and (column.name not in self._worst or dev > self._worst[column.name]):
                 self._worst[column.name] = dev
             sample["abs_deviation"] = format_deviation(dev)
