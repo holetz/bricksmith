@@ -10,10 +10,11 @@ from __future__ import annotations
 
 import re
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.operations import Sql
 from bricksmith.monitor.stability.marks import COLUMNS as MARK_COLUMNS
 from bricksmith.monitor.stability.marks import UNMARKED, effective_marks, mark_row
 from bricksmith.monitor.stability.sql import write_row
@@ -25,14 +26,6 @@ if TYPE_CHECKING:
 _PERIODS = re.compile(r"^[\w.\- :]+(,[\w.\- :]+)*$")
 _SERIES_FILTERS = ("column", "metric", "segment")
 _LIMIT = 5000
-
-
-class Sql(Protocol):
-    """What the operations need of a SQL runner."""
-
-    def run(self, statement: str, params: Mapping[str, object] | None = None) -> list[dict[str, Any]]:
-        """Execute ``statement`` with named ``params`` and return its rows."""
-        ...
 
 
 def _now() -> str:
@@ -125,6 +118,10 @@ class Operations:
         )  # fmt: skip
         self._write(ACTIONS, row, tuple(SCHEMAS[ACTIONS]))
         return row
+
+    def decide(self, name: str, /, *, alert_id: str, action: str, reason: str, author: str, **extra: str) -> dict:
+        """Append a human action on an alert of the dataset ``name`` (the shared form of ``act``)."""
+        return self.act(dataset=name, alert_id=alert_id, action=action, reason=reason, author=author, **extra)
 
     def reprocess(self, job_id: str | int, periods: str) -> dict[str, Any]:
         """Start the job's run with the periods to profile again (the runner's ``--reprocess``); return its run id."""

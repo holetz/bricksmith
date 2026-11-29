@@ -1,0 +1,166 @@
+"""Workspace operations on model monitoring: the one layer a workspace surface reads and decides through.
+
+:class:`ModelOperations` holds an injected SQL runner (``run(statement, params) -> rows``, see
+:mod:`bricksmith.monitor.stability.sql`). Reads select explicit columns of the dashboard views or of a table; ``act``
+appends the row :func:`bricksmith.monitor.model.actions.action_row` builds for the offline ``act`` verb;
+``replay`` folds the stored results, runs and actions of one model into the alerts a replay rebuilds. All values
+travel as named parameters, and only validated table names are part of a statement.
+"""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.model.actions import action_row
+from bricksmith.monitor.model.alerts import replay_alerts
+from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, table_name
+from bricksmith.monitor.stability.sql import write_row
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.monitor.model.config import ModelMonitorConfig
+    from bricksmith.monitor.operations import Sql
+
+_SERIES_FILTERS = ("column", "metric", "segment")
+_STATUS_COLUMNS = (
+    "model", "model_version", "monitoring_period", "period_date", "light_rank", "light", "red", "yellow", "errors",
+    "row_count",
+)  # fmt: skip
+_LIMIT = 5000
+_NUMERIC = {"DOUBLE": float, "INT": int, "BIGINT": int}
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _select(table: str, columns: tuple[str, ...]) -> str:
+    return f"SELECT {', '.join(f'`{c}`' for c in columns)} FROM {table}"  # noqa: S608 - validated names
+
+
+def _typed(kind: str, row: Mapping[str, Any]) -> dict[str, Any]:
+    """Return ``row`` with the numbers and booleans of its table's schema; the warehouse returns text."""
+    kinds = SCHEMAS[kind]
+    out: dict[str, Any] = {}
+    for column, value in row.items():
+        wanted = kinds.get(column, "STRING")
+        if value is None or (value == "" and wanted != "STRING"):
+            out[column] = None
+        elif wanted in _NUMERIC and isinstance(value, str):
+            out[column] = _NUMERIC[wanted](value)
+        elif wanted == "BOOLEAN" and isinstance(value, str):
+            out[column] = value.lower() == "true"
+        else:
+            out[column] = value
+    return out
+
+
+class ModelOperations:
+    """Read and decide on the model monitoring tables of one ``scope`` (``catalog.schema``) through a warehouse."""
+
+    def __init__(
+        self,
+        sql: Sql,
+        scope: str,
+        *,
+        prefix: str = "model_monitoring_",
+        now: Callable[[], str] = _now,
+    ) -> None:
+        """Bind the SQL runner, the tables' scope and prefix and a clock."""
+        table_name(scope, prefix, ACTIONS)  # validates scope and prefix once
+        self.sql, self.scope, self.prefix, self._now = sql, scope, prefix, now
+
+    def _t(self, name: str) -> str:
+        return table_name(self.scope, self.prefix, name)
+
+    def _read(self, table: str, columns: tuple[str, ...], where: dict[str, str], tail: str = "") -> list[dict]:
+        clauses = [f"`{c}` = :{c}" for c in where]
+        text = _select(table, columns) + (" WHERE " + " AND ".join(clauses) if clauses else "") + tail
+        return self.sql.run(text, where)
+
+    def status(self) -> list[dict[str, Any]]:
+        """Return one row per model, version and monitoring period with its worst light (worst first)."""
+        return self._read(
+            self._t("model_status"),
+            _STATUS_COLUMNS,
+            {},
+            " ORDER BY `light_rank` DESC, `model`, `monitoring_period` DESC",
+        )
+
+    def series(self, model: str, **filters: str) -> list[dict[str, Any]]:
+        """Return the stored results of a model's latest finished runs, optionally of one column, metric or segment."""
+        unknown = sorted(set(filters) - set(_SERIES_FILTERS))
+        if unknown:
+            msg = f"model monitoring series: unknown filter {', '.join(unknown)}; known: {', '.join(_SERIES_FILTERS)}"
+            raise MonitorError(msg)
+        where = {"model": _need(model, "model"), **{k: v for k, v in filters.items() if v is not None}}
+        return self._read(
+            self._t("latest"), tuple(SCHEMAS[RESULTS]), where,
+            f" ORDER BY `period_date`, `monitoring_period` LIMIT {_LIMIT}",
+        )  # fmt: skip
+
+    def alerts(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return the open alerts with their latest action (the queue), of one model or of all."""
+        where = {"model": name} if name else {}
+        return self._read(
+            self._t("open_alerts"), tuple(SCHEMAS[ALERTS]), where, " ORDER BY `severity_rank` DESC, `alert_id`"
+        )
+
+    def actions(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return the action history, newest first."""
+        where = {"model": name} if name else {}
+        return self._read(
+            self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, f" ORDER BY `created_at` DESC LIMIT {_LIMIT}"
+        )
+
+    def runs(self, name: str | None = None, /, limit: int = 20) -> list[dict[str, Any]]:
+        """Return the latest runs, newest first."""
+        where = {"model": name} if name else {}
+        return self._read(
+            self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
+        )
+
+    def act(  # noqa: PLR0913 - one keyword per column a person writes
+        self, *, model: str, alert_id: str, action: str, reason: str, author: str, valid_until: str = ""
+    ) -> dict:
+        """Append a human action on an alert (analysis, closed, risk_accepted) and return the row written."""
+        row = action_row(
+            model=model, alert_id=alert_id, action=action, reason=reason, author=author, created_at=self._now(),
+            valid_until=valid_until,
+        )  # fmt: skip
+        statement, params = write_row(self._t(ACTIONS), row, tuple(SCHEMAS[ACTIONS]))
+        self.sql.run(statement, params)
+        return row
+
+    def decide(self, name: str, /, *, alert_id: str, action: str, reason: str, author: str, **extra: str) -> dict:
+        """Append a human action on an alert of the model ``name`` (the shared form of ``act``)."""
+        return self.act(model=name, alert_id=alert_id, action=action, reason=reason, author=author, **extra)
+
+    def replay(self, model: str, *, config: ModelMonitorConfig | None = None, as_of: str = "") -> list[dict[str, Any]]:
+        """Return the alerts rebuilt from the model's stored results, runs and actions on the date ``as_of``.
+
+        Nothing is written; ``config`` recolors the stored values with its current limits and persistence policy.
+        """
+        _need(model, "model")
+        where = {"model": model}
+        results = self._read(self._t(RESULTS), tuple(SCHEMAS[RESULTS]), where, f" LIMIT {_LIMIT * 20}")
+        runs = self._read(self._t(RUNS), tuple(SCHEMAS[RUNS]), where)
+        stored = self._read(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where)
+        _, alerts = replay_alerts(
+            [_typed(RESULTS, r) for r in results], [_typed(RUNS, r) for r in runs], config=config,
+            created_at=self._now(), actions=stored, as_of=as_of,
+        )  # fmt: skip
+        return alerts
+
+
+def _need(value: str, what: str) -> str:
+    if not value or not value.strip():
+        msg = f"model monitoring: {what} is required"
+        raise MonitorError(msg)
+    return value
+
+
+__all__ = ["ModelOperations"]
