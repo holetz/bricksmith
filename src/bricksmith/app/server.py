@@ -28,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.access import Access, Identity, audit, permission_denied, require
 from bricksmith.app.cache import Key, ReadCache
 from bricksmith.app.guards import Guards, Refused
+from bricksmith.app.settings import SettingsDesk, register
 from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, check, overlay, translate
 from bricksmith.errors import BricksmithError
 from bricksmith.monitor.actions import RESOLUTIONS, action_row, latest_actions
@@ -40,6 +41,7 @@ if TYPE_CHECKING:
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
 
+    from bricksmith.app.settings import SettingsFor
     from bricksmith.monitor.operations import Operations
 
 TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
@@ -411,8 +413,12 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     policy: Policy | None = None,
     clock: "Callable[[], str]" = _utc_now,
     cache: ReadCache | None = None,
+    settings_for: "SettingsFor | None" = None,
 ) -> "FastAPI":
-    """Return the app: the page, the JSON API over ``ops_for(token)`` and the guards around both."""
+    """Return the app: the page, the JSON API over ``ops_for(token)`` and the guards around both.
+
+    ``settings_for(token)`` returns the settings table the parameters routes read and append to (none: ``404``).
+    """
     from fastapi import FastAPI, Request  # noqa: PLC0415 - the app extra, loaded where used
     from fastapi.responses import FileResponse, Response  # noqa: PLC0415
     from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
@@ -450,6 +456,7 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
         return _conditional(request, _answer(request, lambda: work.read(request, kind, name)), work)
 
     _writes(app, work)
+    register(app, SettingsDesk(work, settings_for), _answer, _change)
     app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
     return app
 

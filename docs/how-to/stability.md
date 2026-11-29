@@ -639,6 +639,37 @@ cannot be read, or a row whose body is not JSON or is not a valid rule, fails th
 
 See [decision 0021](../decisions/0021-limit-rules-selectors.md).
 
+### Parameters kept as data
+
+`settings: {table: catalog.schema.monitoring_settings}` keeps some parameters of the monitor in one append-only Delta
+table that both monitors share, changed from the [monitoring workspace app](#the-monitoring-workspace-app) with four
+eyes. A stability run reads it after the declaration and its rules: the `rule` rows (keyed by the rule id; a `null`
+body removes the rule) replace or add rules, and the `persistence`, `owner` and `notify` rows replace those keys. The
+body of every row has the exact shape of the declaration key, and it is validated with the run's own parser when it is
+written, so a row the run would refuse is never stored.
+
+| Column | Holds |
+| --- | --- |
+| `change_id` | the row's identity |
+| `monitor`, `entity` | `stability` and the dataset (`catalog.schema.table`), or `model` and the model |
+| `kind`, `key` | the parameter: `rule` (key: the rule id), `persistence`, `owner`, `notify` |
+| `body` | the value as JSON |
+| `effective_from` | the first date the run uses it (today or later) |
+| `state`, `direction`, `refers_to` | `applied`, `proposed`, `approved` or `rejected`; `tighten` or `relax`; the proposal an approval or rejection decides |
+| `author`, `reason`, `created_at` | who wrote the row, why and when |
+
+A change is classified against the value in effect. It **tightens** only when that is provable: narrower bands, an
+alert that opens sooner or closes later, more notifications, a higher criticality. It is stored `applied` and judges
+from its `effective_from`. Anything else **relaxes**, including a first value with nothing in effect to compare with:
+it is stored `proposed` and changes nothing until somebody other than its author appends an `approved` row (or a
+`rejected` one closes it). The run folds the `applied` and `approved` rows, the latest per `(kind, key)` in effect on
+the run's date (UTC). Nothing is updated in place, so the table is its own audit trail. A declared table that cannot
+be read fails the check naming it.
+
+Start the app with `--settings-table catalog.schema.monitoring_settings` to read and change it; the table is created
+on the first change. See [changing parameters from the app](#changing-parameters-from-the-app) and
+[decision 0025](../decisions/0025-monitoring-parameters-as-data.md).
+
 ## Tables
 
 All tables are flat and typed. Reports only filter on scalar columns. `binnings.body` keeps the reference JSON,
@@ -856,6 +887,20 @@ folded with the shared action rule on today's date and flagged `pending`. For mo
 a replay preview (`GET /api/model/replay?name=<model>&as_of=<date>`: the alerts a run would rebuild from the stored
 results, runs and decisions, writing nothing) and a rerun button that starts the `--job` run (`POST /api/model/rerun`),
 which re-judges the models and folds the decisions; stability keeps its reprocess button.
+
+#### Changing parameters from the app
+
+With `--settings-table catalog.schema.monitoring_settings` the detail page shows the
+[parameters kept as data](#parameters-kept-as-data) of the open dataset or model: the values in effect, the proposals
+waiting for approval and the history. An `operator` changes one parameter: **Preview** (`POST /api/settings/preview`)
+shows the value in effect, whether the change tightens or relaxes, the diff, and a replay of the stored results under
+both values (the colors that change and the alerts it would open or close; `owner` and `notify` color nothing), writing
+nothing. **Propose** (`POST /api/settings/propose`) appends the row: `applied` when it tightens, `proposed` when it
+relaxes. An `approver` who is not the author approves or rejects a proposal (`POST /api/settings/approve`, `/reject`);
+the author approving their own proposal is refused `403`. Like decisions, a change over a newer one than the preview
+saw, or the approval of a proposal a newer change superseded, is refused `409`. Reads need only `SELECT` on the table;
+`GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists. Without `--settings-table` the panel is
+hidden and the routes answer `404`.
 
 ## Backtest a change
 

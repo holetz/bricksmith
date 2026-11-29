@@ -19,6 +19,7 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.limits import BOTH, CONTROL, HIGHER, KINDS, LOWER, RELATIVE, Limits
 from bricksmith.monitor.persistence import PersistencePolicy
 from bricksmith.monitor.rules import LimitRule, Resolution, parse_rules, resolve
+from bricksmith.monitor.settings import table_of
 from bricksmith.monitor.stability.config import EPSILON_FLOOR, FIXED, PSI_LIMITS, PSI_SMOOTHINGS
 from bricksmith.monitor.trend import TrendPolicy
 
@@ -91,7 +92,7 @@ KEYS = frozenset({
     "sample", "references", "features", "feature_binning", "critical_fields", "metrics", "label_lag", "limits",
     "gate", "min_rows", "max_periods", "score_bins", "calibration_bins", "scope", "prefix", "epsilon", "trend",
     "trend_metrics", "persistence", "control_min_points", "lags", "rules", "credit",
-    "psi_limits", "min_rows_per_bin", "psi_smoothing", "serving",
+    "psi_limits", "min_rows_per_bin", "psi_smoothing", "settings", "serving",
 })  # fmt: skip
 
 
@@ -267,6 +268,7 @@ class ModelMonitorConfig:
     psi_smoothing: str = EPSILON_FLOOR
     rules: tuple[LimitRule, ...] = ()
     credit: Credit | None = None
+    settings_table: str = ""
     serving: bool = False
 
     @property
@@ -344,7 +346,7 @@ class ModelMonitorConfig:
         return hashlib.sha256(json.dumps(content, sort_keys=True, default=str).encode()).hexdigest()
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the serializable form (``rules`` and ``credit`` only when declared, so existing fingerprints stay)."""
+        """Return the serializable form (``rules``, ``credit``, ``settings`` only when declared: fingerprints stay)."""
         data = self._base_dict()
         if self.psi_limits != FIXED:
             data["psi_limits"] = self.psi_limits
@@ -356,6 +358,8 @@ class ModelMonitorConfig:
             data["rules"] = [r.to_dict() for r in self.rules]
         if self.credit is not None:
             data["credit"] = self.credit.to_dict()
+        if self.settings_table:
+            data["settings"] = {"table": self.settings_table}
         if self.serving:
             data["serving"] = True
         return data
@@ -553,6 +557,16 @@ def _rules(value: object, oot: Sample | None, root: Path | str | None = None) ->
     return tuple(found)
 
 
+def rules_of(value: object, oot: Sample | None = None) -> tuple[LimitRule, ...]:
+    """Validate rule mappings the way a declaration does; without ``oot`` a rule may not compare with out-of-time."""
+    return _rules(value, oot)
+
+
+def limits_of(value: object, oot: Sample | None = None, *, credit: bool = True) -> dict[str, Limits | None]:
+    """Validate a ``limits`` mapping (metric to limits, or ``None`` to disable) the way a declaration does."""
+    return _limits(value, oot, credit=credit)
+
+
 def _trend(data: dict[str, Any]) -> tuple[TrendPolicy | None, tuple[str, ...]]:
     value = data.get("trend", {})
     metrics = data.get("trend_metrics", list(DEFAULT_TREND_METRICS))
@@ -727,6 +741,7 @@ def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorCo
             psi_smoothing=_choice(data, "psi_smoothing", EPSILON_FLOOR, PSI_SMOOTHINGS),
             rules=_rules(data.get("rules"), oot, root),
             credit=credit,
+            settings_table=table_of(data.get("settings"), "model_monitoring"),
             serving=_serving(data.get("serving")),
         )
     except (TypeError, ValueError) as error:
@@ -779,6 +794,8 @@ __all__ = [
     "Lag",
     "ModelMonitorConfig",
     "Sample",
+    "limits_of",
     "parse_config",
     "parse_declarations",
+    "rules_of",
 ]

@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.settings import apply_stability, load_settings, utc_today
 from bricksmith.monitor.stability.config import NotifyPolicy, StabilityConfig, parse_declarations
 from bricksmith.monitor.stability.engine import (
     ERROR,
@@ -257,6 +258,23 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
     return failed
 
 
+def _resolved_config(
+    ctx: TaskContext, declaration: Declaration, notifier: AlertNotifier | None, default: NotifyPolicy | None
+) -> StabilityConfig:
+    """Return the declaration's config with its rules and settings tables read and the run's delivery applied."""
+    config = declaration.config
+    if config.rules_table:
+        config = replace(config, rules=load_rules(ctx.io, config.rules_table), rules_table="")
+    if config.settings_table:
+        rows = load_settings(ctx.io, config.settings_table)
+        config = replace(apply_stability(config, rows, declaration.dataset, utc_today()), settings_table="")
+    if notifier is None:
+        return replace(config, notify=None)
+    if config.notify is None:
+        return replace(config, notify=default)
+    return config
+
+
 def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run's delivery and its upstream
     ctx: TaskContext,
     declaration: Declaration,
@@ -269,13 +287,7 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
     data = ctx.io.read(declaration.physical)
     spark = None if is_rows(data) else getattr(ctx.io, "spark", None) or getattr(data, "sparkSession", None)
     store = _IOStore(ctx, declaration.tables, spark)
-    config = declaration.config
-    if config.rules_table:
-        config = replace(config, rules=load_rules(ctx.io, config.rules_table), rules_table="")
-    if notifier is None:
-        config = replace(config, notify=None)
-    elif config.notify is None:
-        config = replace(config, notify=default)
+    config = _resolved_config(ctx, declaration, notifier, default)
     result = check(
         data, config, store, dataset=declaration.dataset, run_id=run_id, task_id=ctx.task_id,
         physical=declaration.physical, reprocess=ctx.reprocess, skip_unknown=True,

@@ -12,6 +12,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   by a cheap probe of the latest finished run and the latest decision (`version()` on both operations), served
   stale-while-revalidate, with `ETag` / `304`, `x-cache` and hit-rate counters at `/api/cache`. A decision or a mark
   drops exactly the reads it can change; one user never receives another's cached rows.
+- Monitoring parameters can be kept as data: `settings: {table: catalog.schema.name}` on either monitor reads limit
+  rules, model limits, persistence, ownership and notification changes from one append-only table, validated with the
+  run's parsers when written. A change that provably tightens applies at once; any other waits for an approver who is
+  not its author. `bricksmith app --settings-table` previews a change over the stored results, proposes, approves and
+  rejects from a settings panel. See [decision 0025](docs/decisions/0025-monitoring-parameters-as-data.md).
 - Both monitors can write a versioned serving layer at the end of each run (`serving: true`): four small tables per
   monitor — latest status, open alerts with their latest action, a series index and incidents — replaced from the
   existing views, so counts match them, each row carrying `serving_version`, `run_id` and `served_at`. The operations
