@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.lakebase import sync_after_serving
 from bricksmith.monitor.settings import apply_stability, load_settings, utc_today
 from bricksmith.monitor.stability.config import NotifyPolicy, StabilityConfig, parse_declarations
 from bricksmith.monitor.stability.engine import (
@@ -258,6 +259,16 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
     return failed
 
 
+def sync_serving(declaration: Declaration) -> list[str]:
+    """Start the snapshot sync of the Lakebase tables a declaration lists (``serving_sync``); return the failures.
+
+    Called only once the serving tables were written. A failure is returned, never raised: the copy lags and the app
+    answers from the warehouse until the next sync.
+    """
+    names = declaration.config.serving_sync
+    return [f"lakebase sync {error}" for error in sync_after_serving(names)] if names else []
+
+
 def _resolved_config(
     ctx: TaskContext, declaration: Declaration, notifier: AlertNotifier | None, default: NotifyPolicy | None
 ) -> StabilityConfig:
@@ -298,6 +309,7 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
             _write(ctx, store, kind, result.tables[kind])  # an empty write creates the table for dashboards
     view_errors = create_views(spark, declaration)
     serving_errors = create_serving(spark, declaration, run_id)
+    sync_errors = sync_serving(declaration) if spark is not None and not serving_errors else []
     if notifier is not None:
         for event in result.notifications:
             notifier.notify(event)  # never raises: delivery cannot fail the task, and runs after the rows are stored
@@ -306,6 +318,8 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
         outcome = replace(outcome, message=f"{outcome.message} (views not created: {'; '.join(view_errors)})")
     if serving_errors:
         outcome = replace(outcome, message=f"{outcome.message} (serving not written: {'; '.join(serving_errors)})")
+    if sync_errors:
+        outcome = replace(outcome, message=f"{outcome.message} ({'; '.join(sync_errors)})")
     return Outcome(**{**outcome.to_dict(), "output": declaration.output})
 
 
@@ -374,4 +388,5 @@ __all__ = [
     "run_stability",
     "stability_targets",
     "summary_line",
+    "sync_serving",
 ]

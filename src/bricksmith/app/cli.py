@@ -1,19 +1,24 @@
 """``bricksmith app``: serve the monitoring workspace locally, or as a Databricks App on behalf of the calling user.
 
 FastAPI, uvicorn and the SDK are imported only when the verb runs (the ``app`` extra), so ``bricksmith --help`` and
-the root import stay light.
+the root import stay light. ``--lakebase-instance`` (Provisioned) or ``--lakebase-endpoint`` (Autoscaling) turns on the
+Lakebase read accelerator (:mod:`bricksmith.app.lakebase`, the ``postgres`` extra) over the serving tables; host, port
+and database default to the ``PGHOST``, ``PGPORT`` and ``PGDATABASE`` a Databricks App's database resource sets.
 """
 
 from __future__ import annotations
 
+import hashlib
 import os
+from collections import OrderedDict
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, parse_role_groups
 from bricksmith.app.cache import ReadCache
+from bricksmith.app.lakebase import Accelerator, Minter, Store, autoscaling_minter, provisioned_minter
 from bricksmith.app.writeback import MAX_IGNORE_DAYS, Policy
 from bricksmith.cli.common import context_from_args, emit, global_parent
-from bricksmith.errors import EXIT_OK, UsageError
+from bricksmith.errors import EXIT_OK, BricksmithError, UsageError
 
 if TYPE_CHECKING:
     import argparse
@@ -26,6 +31,9 @@ if TYPE_CHECKING:
 
 DEFAULT_PORT = 8765
 MONITORS = ("stability", "model")
+_IDENTITIES = 256
+_LAKEBASE_OPTIONS = ("host", "port", "database", "schema", "sync")
+type OpsFactory = Callable[[str | None], Mapping[str, Operations]]
 
 
 class _LazyJobs:
@@ -143,6 +151,86 @@ def cache_for(args: argparse.Namespace) -> ReadCache:
     return ReadCache(max_entries=size, probe_seconds=probe, stale_seconds=stale)
 
 
+def lakebase_for(args: argparse.Namespace) -> Accelerator | None:
+    """Return the Lakebase accelerator from the options; ``None`` when neither an instance nor an endpoint is given."""
+    instance, endpoint = getattr(args, "lakebase_instance", None), getattr(args, "lakebase_endpoint", None)
+    if not instance and not endpoint:
+        given = [f"--lakebase-{name}" for name in _LAKEBASE_OPTIONS if getattr(args, f"lakebase_{name}", None)]
+        if given:
+            msg = f"{', '.join(given)} need a credential source: --lakebase-instance or --lakebase-endpoint"
+            raise UsageError(msg)
+        return None
+    if instance and endpoint:
+        msg = "give --lakebase-instance (Provisioned) or --lakebase-endpoint (Autoscaling), not both"
+        raise UsageError(msg)
+    if not getattr(args, "serving", False):
+        msg = "the Lakebase accelerator reads the synced serving tables: add --serving"
+        raise UsageError(msg)
+    host = getattr(args, "lakebase_host", None) or os.environ.get("PGHOST", "")
+    database = getattr(args, "lakebase_database", None) or os.environ.get("PGDATABASE", "")
+    port = getattr(args, "lakebase_port", None) or os.environ.get("PGPORT") or "5432"
+    schema = getattr(args, "lakebase_schema", None) or args.scope.rsplit(".", 1)[-1]
+    if not host or not database or not str(port).isdigit():
+        msg = "the Lakebase accelerator needs --lakebase-host and --lakebase-database (or PGHOST and PGDATABASE)"
+        raise UsageError(msg)
+    store = Store(host=host, database=database, schema=schema, port=int(port))
+    names = tuple(getattr(args, "lakebase_sync", None) or ())
+    return Accelerator(store, sync=_sync_for(args, names) if names else None)
+
+
+def _sync_for(args: argparse.Namespace, names: tuple[str, ...]) -> Callable[[], list[str]]:
+    """Return the sync of ``names``, started by the app's own identity (or the local profile)."""
+    from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+    from bricksmith.monitor.lakebase import sync_tables, synced_names  # noqa: PLC0415
+
+    try:
+        synced_names(list(names), "--lakebase-sync")
+    except BricksmithError as error:
+        raise UsageError(error.message) from None
+
+    def sync() -> list[str]:
+        if args.on_behalf_of:
+            return sync_tables(import_extra("databricks.sdk", "app").WorkspaceClient(), names)
+        return sync_tables(Clients(context_from_args(args)).workspace(), names)
+
+    return sync
+
+
+def accelerated(base: OpsFactory, args: argparse.Namespace, accelerator: Accelerator) -> OpsFactory:
+    """Return ``base`` with the serving reads answered from Lakebase as the caller (or the local profile)."""
+    from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration, loaded where used
+
+    instance, endpoint = getattr(args, "lakebase_instance", None), getattr(args, "lakebase_endpoint", None)
+
+    def minter(client: Any) -> Minter:  # noqa: ANN401 - a WorkspaceClient
+        return provisioned_minter(client, instance) if instance else autoscaling_minter(client, endpoint or "")
+
+    if not args.on_behalf_of:
+        local: list[tuple[str, Minter]] = []
+
+        def build_local(token: str | None) -> Mapping[str, Operations]:
+            if not local:
+                client = Clients(context_from_args(args)).workspace()
+                local.append((str(client.current_user.me().user_name), minter(client)))
+            return accelerator.wrap(base(token), *local[0])
+
+        return build_local
+    host = os.environ.get("DATABRICKS_HOST", "")
+    sdk = import_extra("databricks.sdk", "app")
+    users: OrderedDict[str, str] = OrderedDict()
+
+    def build(token: str | None) -> Mapping[str, Operations]:
+        client = sdk.WorkspaceClient(host=host, token=token, auth_type="pat")
+        key = hashlib.sha256((token or "").encode()).hexdigest()
+        if key not in users:  # the Postgres user is the caller's own name, read once per forwarded token
+            users[key] = str(client.current_user.me().user_name)
+            while len(users) > _IDENTITIES:
+                users.popitem(last=False)
+        return accelerator.wrap(base(token), users[key], minter(client))
+
+    return build
+
+
 def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
     """Return the app and the address it listens on, from the parsed options."""
     if not args.warehouse or not args.scope:
@@ -162,9 +250,13 @@ def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
     access = access_for(args)
     cache = None if getattr(args, "no_cache", False) else cache_for(args)
     policy = Policy(ignore_days=args.ignore_days, ignore_max_days=args.ignore_max_days)
+    lakebase = lakebase_for(args)
+    ops_for = monitors_for(args)
+    if lakebase is not None:
+        ops_for = accelerated(ops_for, args, lakebase)
     app = create_app(
-        monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access,
-        policy=policy, cache=cache, settings_for=settings_for(args),
+        ops_for, allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access,
+        policy=policy, cache=cache, settings_for=settings_for(args), lakebase=lakebase,
     )  # fmt: skip
     return app, host, port
 
@@ -232,6 +324,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--settings-table",
         help="catalog.schema.table of the monitoring settings the app reads and changes (created on the first change)",
     )
+    _lakebase_options(parser)
     parser.add_argument("--host", default="127.0.0.1", help="address to bind (default 127.0.0.1)")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT, help=f"port to bind (default {DEFAULT_PORT})")
     parser.add_argument(
@@ -249,3 +342,23 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="with --on-behalf-of: map a workspace group to viewer, operator or approver (repeatable)",
     )
     parser.set_defaults(handler=_serve)
+
+
+def _lakebase_options(parser: argparse.ArgumentParser) -> None:
+    """Add the options of the Lakebase read accelerator."""
+    group = parser.add_argument_group("Lakebase read accelerator (needs --serving and the postgres extra)")
+    group.add_argument("--lakebase-instance", help="a Lakebase Provisioned database instance: read the synced tables")
+    group.add_argument(
+        "--lakebase-endpoint", help="a Lakebase Autoscaling endpoint (projects/<p>/branches/<b>/endpoints/<e>)"
+    )
+    group.add_argument("--lakebase-host", help="Postgres host (default: PGHOST)")
+    group.add_argument("--lakebase-port", help="Postgres port (default: PGPORT, else 5432)")
+    group.add_argument("--lakebase-database", help="Postgres database (default: PGDATABASE)")
+    group.add_argument("--lakebase-schema", help="Postgres schema of the synced tables (default: the scope's schema)")
+    group.add_argument(
+        "--lakebase-sync",
+        action="append",
+        default=[],
+        metavar="CATALOG.SCHEMA.TABLE",
+        help="a synced table whose snapshot sync starts after each write (repeatable)",
+    )

@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.lakebase import sync_after_serving
 from bricksmith.monitor.model.config import KEY, ModelMonitorConfig, parse_declarations
 from bricksmith.monitor.model.engine import (
     ERROR,
@@ -216,6 +217,16 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
     return failed
 
 
+def sync_serving(declaration: Declaration) -> list[str]:
+    """Start the snapshot sync of the Lakebase tables a declaration lists (``serving_sync``); return the failures.
+
+    Called only once the serving tables were written. A failure is returned, never raised: the copy lags and the app
+    answers from the warehouse until the next sync.
+    """
+    names = declaration.config.serving_sync
+    return [f"lakebase sync {error}" for error in sync_after_serving(names)] if names else []
+
+
 def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outcome:
     config = declaration.config
     if config.settings_table:
@@ -239,6 +250,8 @@ def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outco
     errors = create_serving(spark, declaration, run_id)  # after the run record: the views trust finished runs only
     if errors:
         outcome["message"] = f"{outcome['message']} (serving not written: {'; '.join(errors)})"
+    elif spark is not None and (synced := sync_serving(declaration)):
+        outcome["message"] = f"{outcome['message']} ({'; '.join(synced)})"
     return Outcome(**{**outcome, "output": declaration.output})
 
 
@@ -292,4 +305,5 @@ __all__ = [
     "resolve",
     "run_model_monitoring",
     "summary_line",
+    "sync_serving",
 ]

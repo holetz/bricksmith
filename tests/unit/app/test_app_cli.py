@@ -17,6 +17,7 @@ import pytest
 import uvicorn
 
 from bricksmith.app import cli
+from bricksmith.app.lakebase import Accelerated, Pools
 from bricksmith.cli.main import main
 from bricksmith.errors import UsageError
 from bricksmith.monitor.model.ops import ModelOperations
@@ -184,3 +185,159 @@ def test_serving_turns_on_the_serving_reads_of_both_monitors(monkeypatch: pytest
     assert not plain["stability"].serving and not plain["model"].serving  # type: ignore[attr-defined]
     served = cli.monitors_for(_args(serving=True))(None)
     assert served["stability"].serving and served["model"].serving  # type: ignore[attr-defined]
+
+
+# --- the Lakebase read accelerator ---------------------------------------------------------------------------------
+
+ENDPOINT = "projects/p/branches/production/endpoints/primary"
+
+
+def _lakebase(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
+    values = {"serving": True, "lakebase_endpoint": ENDPOINT, "lakebase_host": "lb.example", "lakebase_database": "db"}
+    return _args(**{**values, **overrides})
+
+
+def test_the_accelerator_is_off_unless_an_instance_or_endpoint_is_given() -> None:
+    assert cli.lakebase_for(_args()) is None
+    assert cli.lakebase_for(_args(serving=True, lakebase_sync=[])) is None
+
+
+def test_lakebase_options_without_a_credential_source_are_refused() -> None:
+    with pytest.raises(UsageError, match=r"^--lakebase-host need a credential source"):
+        cli.lakebase_for(_args(serving=True, lakebase_host="lb.example"))
+    with pytest.raises(UsageError, match=r"--lakebase-schema, --lakebase-sync need"):
+        cli.lakebase_for(_args(serving=True, lakebase_schema="s", lakebase_sync=["a.b.c"]))
+
+
+def test_the_accelerator_refuses_what_it_cannot_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    for name in ("PGHOST", "PGDATABASE", "PGPORT"):
+        monkeypatch.delenv(name, raising=False)
+    with pytest.raises(UsageError, match="not both"):
+        cli.lakebase_for(_lakebase(lakebase_instance="inst"))
+    with pytest.raises(UsageError, match="--serving"):
+        cli.lakebase_for(_lakebase(serving=False))
+    with pytest.raises(UsageError, match="--lakebase-host and --lakebase-database"):
+        cli.lakebase_for(_lakebase(lakebase_host=None))
+    with pytest.raises(UsageError, match="--lakebase-sync must be a list of synced table names"):
+        cli.lakebase_for(_lakebase(lakebase_sync=["not-a-table"]))
+
+
+def test_the_store_defaults_to_the_app_resource_environment_and_the_scope_schema(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("PGHOST", "env.example")
+    monkeypatch.setenv("PGDATABASE", "envdb")
+    monkeypatch.setenv("PGPORT", "6543")
+    accelerator = cli.lakebase_for(_lakebase(lakebase_host=None, lakebase_database=None))
+    assert accelerator is not None
+    store = accelerator.store
+    assert (store.host, store.database, store.port, store.schema) == ("env.example", "envdb", 6543, "mon")
+    assert accelerator.snapshot()["enabled"]
+    explicit = cli.lakebase_for(_lakebase(lakebase_schema="synced"))
+    assert explicit is not None and explicit.store.host == "lb.example" and explicit.store.schema == "synced"
+
+
+def test_the_sync_after_writes_is_built_only_when_tables_are_named(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[str] = []
+    workspace = SimpleNamespace(
+        database=SimpleNamespace(
+            get_synced_database_table=lambda n: SimpleNamespace(
+                data_synchronization_status=SimpleNamespace(pipeline_id=n)
+            )
+        ),
+        pipelines=SimpleNamespace(start_update=started.append),
+    )
+    monkeypatch.setattr("bricksmith.clients.Clients.workspace", lambda _self: workspace)
+    quiet = cli.lakebase_for(_lakebase())
+    assert quiet is not None and quiet._sync is None  # noqa: SLF001
+    accelerator = cli.lakebase_for(_lakebase(lakebase_sync=["lb.mon.stability_serving_status"]))
+    assert accelerator is not None and accelerator._sync is not None  # noqa: SLF001
+    assert accelerator._sync() == []  # noqa: SLF001
+    assert started == ["lb.mon.stability_serving_status"]
+
+
+class _Me:
+    def __init__(self, name: str) -> None:
+        self.name = name
+
+    def me(self) -> Any:  # noqa: ANN401
+        return SimpleNamespace(user_name=self.name)
+
+
+def test_locally_the_profile_identity_reads_lakebase(monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[str] = []
+
+    def generate(endpoint: str) -> Any:  # noqa: ANN401
+        asked.append(endpoint)
+        return SimpleNamespace(token="cred")  # noqa: S106 - a fake credential
+
+    workspace = SimpleNamespace(
+        jobs=object(),
+        current_user=_Me("dev@example.com"),
+        postgres=SimpleNamespace(generate_database_credential=generate),
+    )
+    monkeypatch.setattr("bricksmith.clients.Clients.workspace", lambda _self: workspace)
+    args = _lakebase()
+    accelerator = cli.lakebase_for(args)
+    assert accelerator is not None
+    opened: list[tuple[str, str]] = []
+    accelerator.pools = Pools(accelerator.store, opener=lambda _s, user, cred: opened.append((user, cred())))
+    monitors = cli.accelerated(cli.monitors_for(args), args, accelerator)(None)
+    assert set(monitors) == {"stability", "model"}
+    assert all(isinstance(m, Accelerated) for m in monitors.values())
+    assert opened == [("dev@example.com", "cred")] and asked == [ENDPOINT]
+
+
+def test_on_behalf_of_each_caller_reads_lakebase_as_themselves(monkeypatch: pytest.MonkeyPatch) -> None:
+    built: list[dict[str, Any]] = []
+    names = {"tok-ana": "ana@example.com", "tok-bob": "bob@example.com"}
+
+    class _Workspace:
+        def __init__(self, **kwargs: Any) -> None:  # noqa: ANN401
+            built.append(kwargs)
+            self.jobs = object()
+            self.current_user = _Me(names.get(kwargs.get("token") or "", "app"))
+            self.database = SimpleNamespace(
+                generate_database_credential=lambda **k: SimpleNamespace(
+                    token=f"{kwargs.get('token')}:{k['instance_names'][0]}"
+                )
+            )
+
+    monkeypatch.setattr("bricksmith.clients.import_extra", lambda *_a: SimpleNamespace(WorkspaceClient=_Workspace))
+    monkeypatch.setenv("DATABRICKS_HOST", "https://h")
+    args = _lakebase(on_behalf_of=True, lakebase_endpoint=None, lakebase_instance="inst")
+    accelerator = cli.lakebase_for(args)
+    assert accelerator is not None
+    opened: list[tuple[str, Any]] = []
+    accelerator.pools = Pools(accelerator.store, opener=lambda _s, user, cred: opened.append((user, cred)))
+    ops_for = cli.accelerated(cli.monitors_for(args), args, accelerator)
+    ops_for("tok-ana")
+    ops_for("tok-bob")
+    ops_for("tok-ana")
+    assert [user for user, _ in opened] == ["ana@example.com", "bob@example.com"]
+    assert [cred() for _, cred in opened] == ["tok-ana:inst", "tok-bob:inst"]
+
+
+def test_build_app_serves_the_accelerator_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(cli, "monitors_for", lambda _a: lambda _t: {})
+    monkeypatch.setattr(cli, "accelerated", lambda base, _args, _acc: base)
+    app, _host, _port = cli.build_app(_lakebase(no_cache=True))
+    assert app.state.workspace.lakebase is not None
+    assert app.state.workspace.lakebase.store.host == "lb.example"
+
+
+def test_the_lakebase_options_are_registered() -> None:
+    parser = argparse.ArgumentParser()
+    cli.register(parser.add_subparsers())
+    args = parser.parse_args(
+        ["app", "--serving", "--lakebase-endpoint", ENDPOINT, "--lakebase-host", "h", "--lakebase-database", "d",
+         "--lakebase-port", "5433", "--lakebase-schema", "s", "--lakebase-sync", "a.b.c", "--lakebase-sync", "a.b.d"]
+    )  # fmt: skip
+    assert args.lakebase_endpoint == ENDPOINT and args.lakebase_instance is None
+    assert (args.lakebase_host, args.lakebase_database, args.lakebase_port, args.lakebase_schema) == (
+        "h",
+        "d",
+        "5433",
+        "s",
+    )
+    assert args.lakebase_sync == ["a.b.c", "a.b.d"]

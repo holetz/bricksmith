@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import re
+from dataclasses import replace
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.serving import AUDIT_COLUMNS, KINDS, SERVING_VERSION
+from bricksmith.monitor.stability import hook
 from bricksmith.monitor.stability.config import parse_config
+from bricksmith.monitor.stability.engine import Outcome
 from bricksmith.monitor.stability.hook import Declaration, create_serving, resolve
 from bricksmith.monitor.stability.serving import SERVING_COLUMNS, _selects, serving_statements
 from bricksmith.monitor.stability.tables import VIEW_COLUMNS, to_frame, view_statements
@@ -118,6 +122,45 @@ def test_a_run_id_with_a_quote_is_refused_not_written() -> None:
     assert spark.statements == []
 
 
+SYNCED = ["lb.{schema}.{prefix}serving_status", "lb.{schema}.{prefix}serving_alerts"]
+
+
+def test_serving_sync_lists_synced_tables_and_is_serialized_only_when_set() -> None:
+    names = [n.format(schema="s", prefix="p_") for n in SYNCED]
+    assert parse_config({"period": "month", "serving": True}).serving_sync == ()
+    assert "serving_sync" not in parse_config({"period": "month", "serving": True}).to_dict()
+    config = parse_config({"period": "month", "serving": True, "serving_sync": names})
+    assert config.serving_sync == tuple(names)
+    assert config.to_dict()["serving_sync"] == names
+    assert config.binning_fingerprint() == parse_config({"period": "month"}).binning_fingerprint()
+
+
+@pytest.mark.parametrize("value", [["lb.s"], "drop table", [1]])
+def test_serving_sync_refuses_anything_but_synced_table_names(value: object) -> None:
+    with pytest.raises(MonitorError, match=r"^stability: serving_sync must be a list of synced table names"):
+        parse_config({"period": "month", "serving": True, "serving_sync": value})
+
+
+def test_serving_sync_needs_serving() -> None:
+    with pytest.raises(MonitorError, match="serving_sync needs serving: true"):
+        parse_config({"period": "month", "serving_sync": ["lb.s.t"]})
+
+
+def test_sync_serving_starts_the_declared_tables_and_reports_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    started: list[tuple[str, ...]] = []
+
+    def sync(names: tuple[str, ...]) -> list[str]:
+        started.append(names)
+        return [f"{names[0]}: refused"]
+
+    monkeypatch.setattr(hook, "sync_after_serving", sync)
+    assert hook.sync_serving(_declaration(serving=True)) == []
+    assert started == []
+    errors = hook.sync_serving(_declaration(serving=True, serving_sync=["lb.s.t", "lb.s.u"]))
+    assert started == [("lb.s.t", "lb.s.u")]
+    assert errors == ["lakebase sync lb.s.t: refused"]
+
+
 def _store(spark: Any, root: Path) -> None:  # noqa: ANN401 - a local Spark session
     spark.sql("DROP DATABASE IF EXISTS sv_stab CASCADE")
     spark.sql(f"CREATE DATABASE sv_stab LOCATION '{root / 'db'}'")
@@ -173,3 +216,40 @@ def test_the_serving_selects_count_what_the_views_count(local_spark: Any, tmp_pa
         ("b", 1, "green"),
     ]
     assert spark.sql(selects["serving_alerts"]).count() == 1
+
+
+class _Store:
+    def __init__(self, *_: object) -> None:
+        pass
+
+    def exists(self, _kind: str) -> bool:
+        return True
+
+
+def _run_with(monkeypatch: pytest.MonkeyPatch, *, serving_errors: list[str], sync: list[str]) -> Outcome:
+    """Run one declaration's check with Spark present, its storage faked, serving and the sync returning the given."""
+    started: list[tuple[str, ...]] = []
+    monkeypatch.setattr(hook, "_IOStore", _Store)
+    monkeypatch.setattr(hook, "_write", lambda *_a: None)
+    monkeypatch.setattr(hook, "create_views", lambda *_a: [])
+    monkeypatch.setattr(hook, "create_serving", lambda *_a: serving_errors)
+    monkeypatch.setattr(hook, "sync_after_serving", lambda names: started.append(names) or sync)
+    result = SimpleNamespace(tables={}, notifications=[], outcome=Outcome(dataset="orders", status="ok", message="ok"))
+    monkeypatch.setattr(hook, "check", lambda *_a, **_k: result)
+    ctx = SimpleNamespace(io=SimpleNamespace(read=lambda _p: object(), spark=object()), task_id="t", reprocess=None)
+    declaration = _declaration(serving=True, serving_sync=["lb.s.t"])
+    outcome = hook._check_one(ctx, replace(declaration, tables={}), "run-1", None, None)  # noqa: SLF001  # pyright: ignore[reportArgumentType]
+    assert started == ([] if serving_errors else [("lb.s.t",)])
+    return outcome
+
+
+def test_a_failed_sync_is_reported_in_the_outcome_without_failing_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcome = _run_with(monkeypatch, serving_errors=[], sync=["lb.s.t: pipeline busy"])
+    assert outcome.status == "ok"
+    assert outcome.message == "ok (lakebase sync lb.s.t: pipeline busy)"
+    assert _run_with(monkeypatch, serving_errors=[], sync=[]).message == "ok"
+
+
+def test_no_sync_starts_when_the_serving_tables_were_not_written(monkeypatch: pytest.MonkeyPatch) -> None:
+    outcome = _run_with(monkeypatch, serving_errors=["boom"], sync=["never"])
+    assert outcome.message == "ok (serving not written: boom)"
