@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.app.lakebase import Accelerated, Accelerator, Store, autoscaling_minter
+from bricksmith.clients import import_extra
 from bricksmith.monitor.lakebase import sync_tables
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.monitor.stability.serving import SERVING_COLUMNS
@@ -93,10 +94,10 @@ class Lakebase:
         self.branch = self.endpoint = self.host = ""
 
     def create(self) -> None:
-        from databricks.sdk.service.postgres import Project, ProjectSpec  # noqa: PLC0415
-
-        spec = ProjectSpec(display_name=self.project_id, pg_version=17)
-        made = self.workspace.postgres.create_project(project=Project(spec=spec), project_id=self.project_id).wait()
+        postgres = import_extra("databricks.sdk.service.postgres", "sdk")
+        spec = postgres.ProjectSpec(display_name=self.project_id, pg_version=17)
+        project = postgres.Project(spec=spec)
+        made = self.workspace.postgres.create_project(project=project, project_id=self.project_id).wait()
         self.branch = str(getattr(made.status, "default_branch", "") or f"{self.project}/branches/production")
         endpoints = list(self.workspace.postgres.list_endpoints(parent=self.branch))
         assert endpoints, f"{self.branch} has no endpoint"
@@ -111,7 +112,7 @@ class Lakebase:
         The first table creates the pipeline and is waited for; the next ones join it and are synced by
         :meth:`refresh`.
         """
-        from databricks.sdk.service import postgres  # noqa: PLC0415
+        postgres = import_extra("databricks.sdk.service.postgres", "sdk")
 
         name = f"{self.catalog}.{schema}.{table}"
         shared = next(iter(self.pipelines), None)
