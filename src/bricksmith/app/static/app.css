@@ -17,3 +17,5 @@ svg { border: 1px solid #ccc; background: #fafafa; }
 .stability .model-only { display: none; }
 .pending { background: #fff3c4; border-radius: 3px; padding: 0 0.3rem; }
 .hint { color: #666; margin: 0.25rem 0; }
+#setpreview { background: #f4f4f4; padding: 0.5rem; white-space: pre-wrap; min-height: 1.2em; }
+#setbody { font-family: ui-monospace, monospace; vertical-align: top; }

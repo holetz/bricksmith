@@ -63,6 +63,34 @@
     </form>
   </div>
 
+  <div id="settings" hidden>
+    <h3>Settings</h3>
+    <p class="hint">Parameters kept as data. A change that tightens the value in effect applies at once; one that relaxes
+      it waits for an approver who is not its author.</p>
+    <table id="seteffective"></table>
+    <h4>Proposals waiting for approval</h4>
+    <table id="setpending"></table>
+    <form id="setdecideform">
+      <input name="change_id" placeholder="change id (or pick a proposal)" required>
+      <input name="reason" placeholder="reason" required>
+      <select name="decision"><option value="approve">approve</option><option value="reject">reject</option></select>
+      <button>Decide</button>
+    </form>
+    <h4>Change a parameter</h4>
+    <form id="setform">
+      <select name="kind" id="setkind"></select>
+      <input name="key" placeholder="key (rule id or metric)">
+      <textarea name="body" id="setbody" rows="4" cols="60" placeholder="value as JSON" required></textarea>
+      <input name="effective_from" type="date">
+      <input name="reason" placeholder="reason" required>
+      <button name="go" value="preview">Preview</button>
+      <button name="go" value="propose">Propose</button>
+    </form>
+    <pre id="setpreview"></pre>
+    <h4>History</h4>
+    <table id="sethistory"></table>
+  </div>
+
   <div class="model-only">
     <h3>Replay</h3>
     <form id="replayform">
