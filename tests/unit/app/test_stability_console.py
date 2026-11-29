@@ -184,7 +184,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, _Sql]]:
     port = sock.getsockname()[1]
     monitors: Mapping[str, Operations] = {"stability": Operations(sql, "main.mon", jobs=jobs)}
     monkeypatch.setattr(cli, "monitors_for", lambda _a: lambda _t: monitors)
-    app, _, _ = cli.build_app(_args(port=port))
+    app, _, _ = cli.build_app(_args(port=port, no_cache=True))
     server = uvicorn.Server(uvicorn.Config(app, log_level="warning"))
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()

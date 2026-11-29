@@ -10,6 +10,7 @@ import os
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, parse_role_groups
+from bricksmith.app.cache import ReadCache
 from bricksmith.app.writeback import MAX_IGNORE_DAYS, Policy
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, UsageError
@@ -106,6 +107,17 @@ def access_for(args: argparse.Namespace) -> Access:
     return Access(roles, groups_for=groups_for(host) if roles else None, local_author=args.author)
 
 
+def cache_for(args: argparse.Namespace) -> ReadCache:
+    """Return the read cache from the options (the defaults when the options are absent)."""
+    size = getattr(args, "cache_size", 512)
+    probe = getattr(args, "cache_probe_seconds", 5.0)
+    stale = getattr(args, "cache_stale_seconds", 60.0)
+    if size < 1 or probe < 0 or stale < 0:
+        msg = "--cache-size must be at least 1, --cache-probe-seconds and --cache-stale-seconds at least 0"
+        raise UsageError(msg)
+    return ReadCache(max_entries=size, probe_seconds=probe, stale_seconds=stale)
+
+
 def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
     """Return the app and the address it listens on, from the parsed options."""
     if not args.warehouse or not args.scope:
@@ -123,10 +135,11 @@ def build_app(args: argparse.Namespace) -> tuple[FastAPI, str, int]:
         msg = "--on-behalf-of needs --allow-host: the host name the platform proxy forwards"
         raise UsageError(msg)
     access = access_for(args)
+    cache = None if getattr(args, "no_cache", False) else cache_for(args)
     policy = Policy(ignore_days=args.ignore_days, ignore_max_days=args.ignore_max_days)
     app = create_app(
         monitors_for(args), allowed_hosts=allowed, job_id=args.job, on_behalf_of=args.on_behalf_of, access=access,
-        policy=policy,
+        policy=policy, cache=cache,
     )  # fmt: skip
     return app, host, port
 
@@ -161,6 +174,22 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--serving",
         action="store_true",
         help="read status and alerts from the serving tables the monitors' runs write (declare serving: true)",
+    )
+    parser.add_argument("--no-cache", action="store_true", help="answer every read from the warehouse (cache off)")
+    parser.add_argument(
+        "--cache-size", type=int, default=512, help="reads the cache holds, per identity and query (default 512)"
+    )
+    parser.add_argument(
+        "--cache-probe-seconds",
+        type=float,
+        default=5.0,
+        help="at most how often the data version is probed per user and monitor (default 5)",
+    )
+    parser.add_argument(
+        "--cache-stale-seconds",
+        type=float,
+        default=60.0,
+        help="how long a read whose data moved may still be served while it refreshes (default 60)",
     )
     parser.add_argument(
         "--job", help="workspace job id the reprocess (its runner takes --reprocess) and model rerun actions start"

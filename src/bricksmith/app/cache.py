@@ -122,6 +122,8 @@ class ReadCache:
         """Return ``(value, how)``: from the cache (``hit``, ``stale``) or computed (``miss``)."""
         version = self.version(key.identity, key.monitor, probe)
         now = self._clock()
+        stale: Any = None
+        serve_stale = False
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None:
@@ -133,14 +135,14 @@ class ReadCache:
                 if entry.version != version and age <= self.stale_seconds and key not in self._refreshing:
                     self._refreshing.add(key)
                     self.metrics.stale += 1
-                    stale = entry.value
+                    stale, serve_stale = entry.value, True
                 else:
-                    stale = None
                     self._entries.pop(key, None)
-                if stale is not None:
-                    self._spawn(lambda: self._refresh(key, version, compute))
-                    return stale, STALE
-            self.metrics.misses += 1
+            if not serve_stale:
+                self.metrics.misses += 1
+        if serve_stale:
+            self._spawn(lambda: self._refresh(key, version, compute))  # outside the lock: a refresh stores under it
+            return stale, STALE
         value = compute()
         self._store(key, value, version)
         return value, MISS
