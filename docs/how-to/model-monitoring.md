@@ -89,6 +89,7 @@ task that writes its outputs itself); it never sets the kind. Every key below is
 | `gate` | `fail_on` (`red`, `yellow`, `critical`, `alert`) and `on_error` (`warn`, the default, or `fail`). |
 | `min_rows`, `max_periods`, `score_bins`, `calibration_bins`, `epsilon` | Volume floor for a light, monitored periods kept (default 24), score bins (default 10), calibration bins, PSI smoothing (`epsilon`, default `1e-4`, a finite number greater than 0). |
 | `psi_limits`, `min_rows_per_bin`, `psi_smoothing` | Small-sample handling of `psi`, `csi`, `grade_psi` and `exclusion_psi`, with the same keys and meaning as in [stability](stability.md#small-samples-and-psi). `psi_limits: sample_size` raises the limits to the sampling-noise floor of the sample sizes and stores the limits that judged each row in `green_limit` and `red_limit`; `min_rows_per_bin` reports `insufficient_volume` below that many rows per bin; `psi_smoothing: laplace` adds one pseudo-count to every bin. Defaults here are `fixed`, `0` and `epsilon`, so existing declarations produce the same results. |
+| `settings` | `{"table": "catalog.schema.monitoring_settings"}`: parameters kept as data and changed with four eyes. See [Parameters kept as data](#parameters-kept-as-data). |
 | `scope`, `prefix` | Where the tables live (default: the output's schema) and their name prefix (default `model_monitoring_`). |
 | `credit` | Enables the [credit-model performance checks](#credit-model-performance-checks): probability horizons, grade order, the expected-events gate, early-warning labels and the exclusion column. |
 
@@ -239,6 +240,18 @@ measured. Every result carries `rule_id` and `rule_version`, and `replay_alerts`
 rows with the current rules (an informational segment keeps its value but no light, alert or gate count). Tables
 created before the columns gain them through the `evolution` write option. See
 [decision 0021](../decisions/0021-limit-rules-selectors.md).
+
+### Parameters kept as data
+
+`settings: {table: catalog.schema.monitoring_settings}` reads the parameters changed from the monitoring workspace app
+out of the append-only settings table shared with [stability](stability.md#parameters-kept-as-data), where the
+columns, the tighten-or-relax classification and the four-eyes approval are described. For a model the `entity` is the
+model name and the kinds are `rule` (key: the rule id; a `null` body removes it), `limits` (key: the metric; the body
+is that metric's limits, `null` drops its light) and `persistence`. The run applies the `applied` and `approved` rows
+in effect on its date over the declaration, keeping the declared limits of every other metric; a `proposed` row
+changes nothing. A body is validated with the run's parser when it is written, except that a relative limit naming
+`out_of_time` is refused there (the app does not know the declaration's references). A declared table that cannot be
+read fails the check naming it.
 
 ## Trend and persistence
 
