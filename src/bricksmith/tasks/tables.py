@@ -147,10 +147,6 @@ def _with_foreign_key_reads(values: Mapping[str, object]) -> Mapping[str, object
     return {**values, "reads": [*current, *(name for name in references if name not in current)]}
 
 
-def _same_output(reference: str, output: str) -> bool:
-    return reference == output or output.endswith(f".{reference}") or reference.endswith(f".{output}")
-
-
 def _validate_policies(options: Mapping[str, object]) -> None:
     from bricksmith.evolution.maintenance import parse_maintenance  # noqa: PLC0415 - keep the tasks import light
     from bricksmith.evolution.planner import parse_policy  # noqa: PLC0415 - keep the tasks import light
@@ -221,7 +217,7 @@ class Table(Task, builtin=True):
             msg = f"schema lists the generated {cls.write_strategy} columns {clash}; declare only the built columns"
             raise _fail(str(subject), msg)
         declaration = _declare(cls, default_name, values, options)
-        own = sorted(r for r in _foreign_key_references(values) if any(_same_output(r, o) for o in declaration.outputs))
+        own = sorted(set(_foreign_key_references(values)) & set(declaration.outputs))
         if own:
             msg = f"a foreign key references another task's table, not this task's own output {own}"
             raise _fail(declaration.name, msg)

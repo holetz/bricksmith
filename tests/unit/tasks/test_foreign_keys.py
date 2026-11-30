@@ -141,3 +141,11 @@ def test_a_referenced_table_without_a_primary_key_is_a_graph_error(tmp_path: Pat
     assert [(d.code, d.message) for d in graph.errors] == [
         ("invalid_foreign_key", "foreign key fk_customer: main.sales.customers declares no primary_key to reference")
     ]
+
+
+def test_a_qualified_reference_to_another_schema_is_not_a_self_reference() -> None:
+    class Orders(OverwriteTable):
+        schema: ClassVar = {"order_id": "bigint"}
+        foreign_keys: ClassVar = {"fk_archive": {"columns": "order_id", "references": "archive.orders"}}
+
+    assert Orders.declaration.reads == ("archive.orders",)
