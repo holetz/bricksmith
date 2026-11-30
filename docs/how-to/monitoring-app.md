@@ -147,6 +147,10 @@ alerts, a series index and incidents. They are described for each monitor in
 `alerts` from them, and add `incidents` and `series_index`, instead of the views over the full history; the version
 probe then reads their latest stamp.
 
+`--serving` needs no Lakebase: on a small warehouse it is the cheapest way to cut the round trips of opening a dataset.
+In a bundle, `monitoring_app(serving=True)` (or `app_command(serving=True)`) passes it alone; a `lakebase_instance`
+turns it on as before. Use it once the monitors declare `serving: true`.
+
 ## The Lakebase read accelerator
 
 Optionally, the serving tables are copied to Lakebase Postgres and the app reads them from there. It is off unless an

@@ -142,6 +142,17 @@ def test_without_lakebase_nothing_changes() -> None:
     assert list(with_scope.user_api_scopes) == ["sql", "postgres"]
 
 
+def test_serving_alone_passes_the_flag_without_lakebase() -> None:
+    app = _app(monitoring_app(**_kwargs(serving=True)))
+    command = _command(app)
+    assert [r.name for r in app.resources] == ["warehouse"]
+    assert command.count("--serving") == 1
+    assert "--lakebase-instance" not in command
+    assert "--serving" not in _command(_app(monitoring_app(**_kwargs())))
+    with_lakebase = _command(_app(monitoring_app(**_kwargs(serving=True, lakebase_instance="inst"))))
+    assert with_lakebase.count("--serving") == 1
+
+
 @pytest.mark.parametrize(
     "bad", [{"lakebase_sync": SYNC}, {"lakebase_schema": "s"}, {"lakebase_instance": "i", "lakebase_database": ""}]
 )
