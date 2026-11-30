@@ -1,0 +1,64 @@
+// The readable preview of a settings change: the value in effect against the proposed one, the direction, the colours
+// changed, the alerts opened and closed, and the series chart with the proposed limits and the points that change.
+import { html, useMemo } from "./lib.js";
+import { Table } from "./ui.js";
+import { ChartFrame } from "./charts/core.js";
+import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
+import { label } from "./format.js";
+
+const show = (v) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
+const where = (a) => [a.column, a.metric, a.segment].filter(Boolean).join(" · ") || "all";
+
+// The limits a body proposes: a rule carries them under `limits`, a model's limits row is the limits themselves.
+export function limitsOf(kind, body) {
+  const lim = kind === "rule" ? body && body.limits : kind === "limits" ? body : null;
+  if (!lim || typeof lim !== "object" || !Number.isFinite(Number(lim.green)) || !Number.isFinite(Number(lim.red))) return null;
+  return { green: Number(lim.green), red: Number(lim.red) };
+}
+
+// The points of the metric (and column) the change is about, as one series, and the overlay to draw on it.
+export function overlayOf(kind, setting, body, assessed, series) {
+  const metric = kind === "limits" ? setting : body && body.metric;
+  if (!metric) return null;
+  const column = kind === "rule" && body.column ? body.column : "";
+  const mine = series.filter((p) => p.metric === metric && (!column || p.column === column));
+  const first = mine.find((p) => p.column) ? mine.find((p) => p.column).column : "";
+  const points = mine.filter((p) => (!first || p.column === first) && !p.segment);
+  if (!points.length) return null;
+  const changed = new Set((assessed.preview.changes || []).filter((c) => !c.segment).map((c) => c.period));
+  return { metric, points, limits: limitsOf(kind, body), changed };
+}
+
+export function Preview({ assessed, kind, setting, body, series, theme }) {
+  const preview = assessed.preview;
+  const relax = assessed.direction === "relax";
+  const overlay = useMemo(() => overlayOf(kind, setting, body, assessed, series), [assessed, series]);
+  const entries = overlay ? [{ name: overlay.metric, points: overlay.points }] : [];
+  const build = useMemo(() => (t) => seriesOption(entries, overlay ? overlay.metric : "", t,
+    overlay ? { limits: overlay.limits, changed: overlay.changed } : null), [overlay, theme]);
+  const rows = useMemo(() => seriesRows(entries), [overlay]);
+  const changes = preview.changes || [];
+  return html`<div class="preview" data-test="settings-preview">
+    <p class=${"direction " + assessed.direction} data-test="preview-direction"><strong>Direction: ${assessed.direction}</strong>
+      ${relax ? " — needs an approver who is not the author" : assessed.direction === "tighten" ? " — applies at once" : ""}</p>
+    <div class="compare" data-test="preview-compare">
+      <div><h5>In effect</h5><code>${show(assessed.current ? assessed.current.body : null)}</code></div>
+      <div><h5>Proposed</h5><code>${show(body)}</code></div>
+    </div>
+    ${assessed.diff.length ? html`<table class="diff" data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table>` : html`<p class="hint">No difference from the value in effect.</p>`}
+    ${!preview.supported ? html`<p class="hint" data-test="preview-note">${preview.note}</p>` : html`
+      <div class="effects">
+        <div data-test="preview-opened"><h5>Alerts opened (${preview.opened.length})</h5>
+          ${preview.opened.length ? html`<ul>${preview.opened.map((a) => html`<li>${where(a)}</li>`)}</ul>` : html`<p class="subtle">none</p>`}</div>
+        <div data-test="preview-closed"><h5>Alerts closed (${preview.closed.length})</h5>
+          ${preview.closed.length ? html`<ul>${preview.closed.map((a) => html`<li>${where(a)}</li>`)}</ul>` : html`<p class="subtle">none</p>`}</div>
+      </div>
+      <h5>Colours changed (${changes.length})</h5>
+      <${Table} columns=${["period", "segment", "column", "metric", "value", "before", "after"]} rows=${changes}
+        testid="preview-changes" empty="No stored result changes colour." />`}
+    ${overlay ? html`<h5>On the series</h5>
+      <${ChartFrame} build=${build} theme=${theme} tall=${true} testid="preview-chart" columns=${SERIES_COLUMNS} rows=${rows}
+        filename="proposed-limits" summary=${`${label(overlay.metric)} with the proposed limits and ${overlay.changed.size} changed points`} />` : null}
+  </div>`;
+}

@@ -11,7 +11,9 @@ const line = (name, color, data, extra) => ({
 });
 
 // `entries` is `[{ name, points }]`: one entry draws the rich view (limits, band, marks); several draw one line each.
-export function seriesOption(entries, metric, t) {
+// `overlay` (optional) is `{ limits: { green, red } | null, changed: Set<period> }`: a proposal's limits drawn beside the current ones and
+// a ring around the points whose light the proposal would change.
+export function seriesOption(entries, metric, t, overlay) {
   const lightColor = (p) => t[p.light || p.status] || t.muted;
   const periods = [...new Set(entries.flatMap((e) => e.points.map(periodOf)))].sort();
   const at = (e) => { const by = new Map(e.points.map((p) => [periodOf(p), p])); return periods.map((x) => by.get(x)); };
@@ -34,6 +36,20 @@ export function seriesOption(entries, metric, t) {
     const red = get("red_limit");
     if (green.some((v) => v !== null)) { series.push(line("Green limit", t.green, green)); legend.push("Green limit"); }
     if (red.some((v) => v !== null)) { series.push(line("Red limit", t.red, red)); legend.push("Red limit"); }
+  }
+  if (rich && overlay) {
+    const [cell] = cells;
+    const flat = (v) => periods.map(() => v);
+    if (overlay.limits) {
+      const dotted = { lineStyle: { color: t.accent, type: "dotted", width: 2 }, itemStyle: { color: t.accent } };
+      series.push(line("Proposed green limit", t.accent, flat(overlay.limits.green), dotted));
+      series.push(line("Proposed red limit", t.accent, flat(overlay.limits.red), dotted));
+      legend.push("Proposed green limit", "Proposed red limit");
+    }
+    const hits = periods.map((x, i) => (overlay.changed.has(x) && cell[i] && num(cell[i].value) !== null ? [x, num(cell[i].value)] : null)).filter(Boolean);
+    series.push({ name: "Changed by proposal", type: "scatter", data: hits, symbol: "circle", symbolSize: 20, silent: true,
+      itemStyle: { color: "transparent", borderColor: t.accent, borderWidth: 3 } });
+    legend.push("Changed by proposal");
   }
   entries.forEach((entry, index) => {
     const color = rich ? t.text : t.series[index % t.series.length];

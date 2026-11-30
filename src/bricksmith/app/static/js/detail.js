@@ -55,7 +55,7 @@ export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError
       ${current === "runs" ? html`<${RunsTab} resource=${runs} />` : null}
       ${current === "marks" ? html`<${MarksTab} name=${name} resource=${marks} reload=${reload} onError=${onError} />` : null}
       ${current === "settings" ? html`<${SettingsTab} kind=${kind} name=${name} resource=${settings} reload=${reload}
-        onError=${onError} />` : null}
+        onError=${onError} series=${series.data || []} theme=${theme} />` : null}
       ${current === "replay" ? html`<${ReplayTab} name=${name} onError=${onError} onInfo=${onInfo} reload=${reload} />` : null}
     </div>
   </div>`;
