@@ -81,7 +81,7 @@ function App() {
         data-test="notice">${notice.text}</p>
       ${overview.error && !overview.data ? html`<p class="banner" role="alert">${overview.error}</p>` : null}
       ${route ? html`<${Detail} kind=${route.kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data}
-          theme=${theme} onError=${onError} onInfo=${onInfo} go=${(tab) => { location.hash = link(route.kind, route.name, tab); }}
+          theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} go=${(tab) => { location.hash = link(route.kind, route.name, tab); }}
           back=${() => { location.hash = "#/"; }} key=${route.kind + "/" + route.name} />`
         : html`<${Overview} resource=${overview} open=${open} />`}
     </main>`;

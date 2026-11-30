@@ -16,8 +16,8 @@ from bricksmith.app.server import create_app
 HOST = "localhost:8765"
 STATIC = files("bricksmith.app") / "static"
 MODULES = sorted(p.name for p in STATIC.joinpath("js").iterdir() if p.name.endswith(".js"))
-VIEWS = ("alerts", "api", "detail", "format", "lib", "main", "marks", "overview", "replay", "runs", "series",
-         "settings", "ui")  # fmt: skip
+VIEWS = ("alerts", "api", "detail", "format", "keys", "lib", "main", "marks", "overview", "panel", "queue", "replay",
+         "runs", "series", "settings", "ui")  # fmt: skip
 
 
 def _client() -> TestClient:

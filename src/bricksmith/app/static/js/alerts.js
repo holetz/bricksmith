@@ -1,12 +1,20 @@
-// The Alerts tab: the queue with a checkbox per alert for bulk decisions, a pending badge until a run folds the
-// decision, and the decision form bounded by the project's acceptance window.
-import { html, useState, useEffect } from "./lib.js";
-import { Block, Table, Badge, useSubmit } from "./ui.js";
+// The Alerts tab, a triage tool: sort, filter, search and group the queue; select by click, range or "all matching";
+// decide through a sticky action bar bounded by the project's acceptance window; keyboard shortcuts; a side panel
+// per alert; and decisions shown at once as pending, rolled back when the server refuses them.
+import { html, useState, useEffect, useRef, useMemo } from "./lib.js";
+import { Block, Badge, Cell } from "./ui.js";
 import { api, addDays } from "./api.js";
-import { label } from "./format.js";
+import { label, words } from "./format.js";
+import {
+  NO_FILTER, MAX_BULK, options, applyFilters, sortRows, groupRows, visibleRows, range, batches,
+} from "./queue.js";
+import { useShortcuts, Help } from "./keys.js";
+import { AlertPanel } from "./panel.js";
 
 const COLUMNS = ["alert_id", "severity", "effective_state", "state", "action", "valid_until", "message"];
 const ACTIONS = [["ignore", "Ignore"], ["snooze", "Snooze"], ["closed", "Close"], ["analysis", "Analysis"]];
+const KEY_ACTION = { i: "ignore", s: "snooze", c: "closed", a: "analysis" };
+const NOTHING = "pick an alert: click it, press x or tick it in the queue";
 
 // Bound the end date to the decision: ignore up to the project maximum (pre-filled with its default), snooze up to
 // its own maximum, and no date for a closure or an analysis; the resolution only for a closure.
@@ -19,51 +27,239 @@ function acceptanceWindow(policy, action) {
   };
 }
 
-export function AlertsTab({ kind, name, resource, policy, selected, setSelected, reload, onError, rows }) {
+const withKey = (map, keys, value) => {
+  const next = new Map(map);
+  keys.forEach((key) => (value === undefined ? next.delete(key) : next.set(key, value)));
+  return next;
+};
+
+export function AlertsTab({
+  kind, name, resource, policy, selected, setSelected, reloadDecisions, onError, rows, actions, series, theme,
+}) {
+  const [filter, setFilter] = useState(NO_FILTER);
+  const [sort, setSort] = useState({ column: "", dir: 1 });
+  const [groupBy, setGroupBy] = useState("");
+  const [collapsed, setCollapsed] = useState(new Set());
+  const [cursor, setCursor] = useState("");
+  const [anchor, setAnchor] = useState("");
+  const [openId, setOpenId] = useState("");
+  const [help, setHelp] = useState(false);
   const [action, setAction] = useState("ignore");
   const [until, setUntil] = useState("");
-  const [alertId, setAlertId] = useState("");
+  const [version, setVersion] = useState(0);
+  const [optimistic, setOptimistic] = useState(new Map());
+  const [overrides, setOverrides] = useState(new Map());
+  const [plan, setPlan] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const written = useRef([]);
+  const reasonRef = useRef(null);
+  const searchRef = useRef(null);
   const bounds = acceptanceWindow(policy, action);
   useEffect(() => { setUntil(bounds ? bounds.value : ""); }, [action, policy]);
   const resolutions = (policy && policy.resolutions && policy.resolutions[kind]) || [];
-  const seenOf = (id) => rows.find((r) => r.alert_id === id)?.seen;
 
-  const send = (body) => {
-    if (body.action !== "ignore" && body.action !== "snooze") delete body.valid_until;
-    if (body.action !== "closed") delete body.resolution;
-    if (selected.size) {
-      delete body.alert_id;
-      const targets = [...selected].map((id) => ({ name, alert_id: id, seen: seenOf(id) ?? "" }));
-      return api("/api/" + kind + "/actions", { decision: body, targets }).then((reply) => {
-        setSelected(new Set());
-        return reply;
-      });
-    }
-    if (!body.alert_id) throw new Error("pick an alert: type its id or tick it in the queue");
-    const seen = seenOf(body.alert_id);
-    return api("/api/" + kind + "/action", { ...body, name, ...(seen === undefined ? {} : { seen }) });
-  };
-  const [submit, version] = useSubmit({
-    send, onError, after: async () => { setAlertId(""); setAction("ignore"); await reload(); },
-  });
+  // The queue as the page shows it: the rows with the decisions still in flight, filtered, sorted and grouped.
+  const view = useMemo(() => rows.map((row) => {
+    const mine = optimistic.get(row.alert_id) || overrides.get(row.alert_id);
+    return mine ? { ...row, pending: true, action: mine.action, valid_until: mine.valid_until ?? row.valid_until } : row;
+  }), [rows, optimistic, overrides]);
+  const choices = useMemo(() => options(view, kind), [view, kind]);
+  const filtered = useMemo(() => applyFilters(view, filter, kind), [view, filter, kind]);
+  const groups = useMemo(() => groupRows(sortRows(filtered, sort), groupBy, kind), [filtered, sort, groupBy, kind]);
+  const visible = useMemo(() => visibleRows(groups, collapsed, groupBy), [groups, collapsed, groupBy]);
 
-  const toggle = (id, on) => {
+  const has = (id) => view.some((r) => r.alert_id === id);
+  const focus = has(cursor) ? cursor : has(openId) ? openId : "";
+  const chosen = view.filter((r) => selected.has(r.alert_id));
+  const panelRow = openId ? view.find((r) => r.alert_id === openId) : null;
+
+  useEffect(() => {
+    if (!cursor) return;
+    const row = document.querySelector(`[data-test=alerts-table] tr[data-id="${CSS.escape(cursor)}"]`);
+    if (row && row.scrollIntoView) row.scrollIntoView({ block: "nearest" });
+  }, [cursor]);
+
+  const select = (ids, on) => {
     const next = new Set(selected);
-    if (on) next.add(id); else next.delete(id);
+    ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
     setSelected(next);
   };
-  const lead = (row) => html`<td><input type="checkbox" aria-label=${"Select " + row.alert_id} checked=${selected.has(row.alert_id)}
-    onClick=${(e) => e.stopPropagation()} onChange=${(e) => toggle(row.alert_id, e.target.checked)} /></td>`;
-  const trail = (row) => html`<td>${row.pending ? html`<${Badge} value="pending" />` : null}</td>`;
+  const pick = (id, on, shift) => {
+    if (shift && anchor && anchor !== id) select(range(visible, anchor, id), true);
+    else select([id], on);
+    setAnchor(id);
+    setCursor(id);
+  };
+  const open = (id) => { setOpenId(id); setCursor(id); };
+  const move = (step) => {
+    if (!visible.length) return;
+    const at = visible.findIndex((r) => r.alert_id === focus);
+    const next = at < 0 ? (step > 0 ? 0 : visible.length - 1) : Math.min(visible.length - 1, Math.max(0, at + step));
+    setCursor(visible[next].alert_id);
+    if (openId) setOpenId(visible[next].alert_id);
+  };
 
-  return html`<${Block} title="Alert queue" resource=${resource} testid="alerts">
-    <p class="hint">Tick alerts to decide on all of them at once; a decision no run has folded yet is marked
-      <${Badge} value="pending" />.</p>
-    <${Table} columns=${COLUMNS} rows=${rows} lead=${lead} trail=${trail} onPick=${(row) => setAlertId(row.alert_id)}
-      testid="alerts-table" empty="No open alert." />
-    <form class="form" key=${version} onSubmit=${submit} data-test="decision-form">
-      <label class="field wide"><span>${label("alert_id")}</span>
-        <input name="alert_id" placeholder="alert id (or tick alerts)" value=${alertId} onInput=${(e) => setAlertId(e.target.value)} /></label>
+  useShortcuts({
+    j: () => move(1), k: () => move(-1),
+    x: () => { if (focus) pick(focus, !selected.has(focus), false); },
+    "/": () => { if (searchRef.current) searchRef.current.focus(); },
+    "?": () => setHelp((on) => !on),
+    Escape: () => { if (help) setHelp(false); else if (openId) setOpenId(""); },
+    ...Object.fromEntries(Object.entries(KEY_ACTION).map(([key, kindOf]) => [key, () => {
+      setAction(kindOf);
+      if (reasonRef.current) reasonRef.current.focus();
+    }])),
+  });
+
+  // --- writing -----------------------------------------------------------------------------------------------
+  const settle = async (ids) => {
+    await reloadDecisions();
+    setOptimistic((old) => withKey(old, ids));
+    setOverrides(new Map());
+  };
+  const report = (error, batch) => {
+    const done = written.current.length;
+    const newer = error.newer;
+    const more = newer ? ` (now: ${words(newer.action)} by ${newer.author || "someone else"})` : "";
+    const lead = done ? `${done} of ${done + batch.length} alerts written before the refusal. ` : "";
+    onError(lead + error.message + more);
+  };
+  const sendOne = async (batch, body, single) => {
+    setOptimistic((old) => withKey(old, batch, { action: body.action, valid_until: body.valid_until }));
+    try {
+      if (single) {
+        const row = view.find((r) => r.alert_id === batch[0]);
+        await api("/api/" + kind + "/action", { ...body, alert_id: batch[0], name, ...(row ? { seen: row.seen ?? "" } : {}) });
+      } else {
+        const targets = batch.map((id) => ({ name, alert_id: id, seen: view.find((r) => r.alert_id === id)?.seen ?? "" }));
+        await api("/api/" + kind + "/actions", { decision: body, targets });
+      }
+      written.current = [...written.current, ...batch];
+      return true;
+    } catch (error) {
+      setOptimistic((old) => withKey(old, batch)); // the rows go back to what they were
+      if (error.status === 409 && error.newer && error.newer.alert_id) {
+        setOverrides((old) => withKey(old, [error.newer.alert_id], error.newer)); // the newer row replaces the guess
+      }
+      report(error, batch);
+      if (error.status === 409 || written.current.length) {
+        setSelected(new Set([...selected].filter((id) => !written.current.includes(id))));
+        await settle(written.current);
+      }
+      return false;
+    }
+  };
+  const finish = async () => {
+    const ids = written.current;
+    setSelected(new Set());
+    setVersion((n) => n + 1);
+    setAction("ignore");
+    await settle(ids);
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    if (busy || plan) return;
+    const body = Object.fromEntries([...new FormData(event.currentTarget)].filter(([, v]) => v));
+    if (body.action !== "ignore" && body.action !== "snooze") delete body.valid_until;
+    if (body.action !== "closed") delete body.resolution;
+    const ids = chosen.length ? chosen.map((r) => r.alert_id) : focus ? [focus] : [];
+    if (!ids.length) { onError(NOTHING); return; }
+    onError("");
+    written.current = [];
+    const single = !chosen.length;
+    const groupsOf = single ? [ids] : batches(ids, MAX_BULK);
+    if (groupsOf.length > 1) { setPlan({ body, groups: groupsOf, at: 0 }); return; }
+    setBusy(true);
+    try {
+      if (await sendOne(ids, body, single)) await finish();
+    } finally { setBusy(false); }
+  };
+  const confirmBatch = async () => {
+    if (!plan || busy) return;
+    setBusy(true);
+    try {
+      const ok = await sendOne(plan.groups[plan.at], plan.body, false);
+      if (!ok) setPlan(null);
+      else if (plan.at + 1 < plan.groups.length) setPlan({ ...plan, at: plan.at + 1 });
+      else { setPlan(null); await finish(); }
+    } finally { setBusy(false); }
+  };
+
+  const cancel = async () => {
+    setPlan(null);
+    if (!written.current.length) return;
+    onError(`${written.current.length} alerts written; the rest was cancelled`);
+    await finish();
+  };
+
+  // --- markup ------------------------------------------------------------------------------------------------
+  const flip = (column) => setSort((old) => ({ column, dir: old.column === column ? -old.dir : 1 }));
+  const mark = (column) => (sort.column === column ? (sort.dir > 0 ? " ▲" : " ▼") : "");
+  const toggleGroup = (key) => setCollapsed((old) => {
+    const next = new Set(old);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const choose = (key, text) => html`<label class="field"><span>${text}</span>
+    <select value=${filter[key]} onChange=${(e) => setFilter({ ...filter, [key]: e.target.value })} data-test=${"filter-" + key}>
+      <option value="">(all)</option>${choices[key].map((v) => html`<option value=${v}>${v}</option>`)}
+    </select></label>`;
+
+  const row = (r) => html`<tr key=${r.alert_id} data-id=${r.alert_id} class=${"pick" + (r.alert_id === focus ? " cursor" : "")
+      + (r.alert_id === openId ? " open" : "")} aria-current=${r.alert_id === focus ? "true" : null}
+      onClick=${(e) => (e.shiftKey ? (e.preventDefault(), pick(r.alert_id, true, true)) : open(r.alert_id))}>
+    <td><input type="checkbox" aria-label=${"Select " + r.alert_id} checked=${selected.has(r.alert_id)}
+      onClick=${(e) => { e.stopPropagation(); pick(r.alert_id, e.target.checked, e.shiftKey); }} /></td>
+    ${COLUMNS.map((column) => html`<${Cell} column=${column} value=${r[column]} />`)}
+    <td>${r.pending ? html`<${Badge} value="pending" />` : null}</td>
+  </tr>`;
+
+  const body = !view.length ? html`<div class="empty" data-test="alerts-table">No open alert.</div>`
+    : !filtered.length ? html`<div class="empty" data-test="alerts-table">No alert matches the filters.</div>`
+    : html`<div class="table-wrap"><table data-test="alerts-table">
+      <thead><tr><th><span class="subtle">Pick</span></th>
+        ${COLUMNS.map((column) => html`<th aria-sort=${sort.column === column ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
+          <button type="button" onClick=${() => flip(column)}>${label(column)}${mark(column)}</button></th>`)}
+        <th></th></tr></thead>
+      <tbody>${groups.flatMap((g) => [
+        groupBy ? html`<tr key=${"group:" + g.key} class="group" data-test="group-row"><td colspan=${COLUMNS.length + 2}>
+          <button type="button" class="btn link" aria-expanded=${!collapsed.has(g.key)} onClick=${() => toggleGroup(g.key)}>
+            ${collapsed.has(g.key) ? "▸" : "▾"} ${g.title} <span class="subtle">· ${g.rows.length} ${g.rows.length === 1 ? "alert" : "alerts"}</span>
+          </button></td></tr>` : null,
+        ...(groupBy && collapsed.has(g.key) ? [] : g.rows.map(row)),
+      ])}</tbody>
+    </table></div>`;
+
+  return html`<${Block} title="Alert queue" resource=${resource} testid="alerts"
+      actions=${html`<button type="button" class="btn" onClick=${() => setHelp(true)} data-test="help-open">Shortcuts (?)</button>`}>
+    <div class="filters" data-test="filters">
+      <label class="field wide"><span>Search</span>
+        <input type="search" ref=${searchRef} placeholder="Search the messages ( / )" value=${filter.search} data-test="search"
+          onInput=${(e) => setFilter({ ...filter, search: e.target.value })} /></label>
+      ${choose("severity", "Severity")}${choose("state", "State")}${choose("column", "Column")}${choose("metric", "Metric")}
+      ${choose("segment", "Segment")}
+      <label class="field"><span>Pending</span>
+        <select value=${filter.pending} onChange=${(e) => setFilter({ ...filter, pending: e.target.value })} data-test="filter-pending">
+          <option value="">(all)</option><option value="yes">Pending</option><option value="no">Not pending</option></select></label>
+      <label class="field"><span>Group by</span>
+        <select value=${groupBy} onChange=${(e) => setGroupBy(e.target.value)} data-test="group-by">
+          <option value="">(none)</option><option value="column">Column</option><option value="metric">Metric</option>
+          <option value="segment">Segment</option></select></label>
+      <button type="button" class="btn" onClick=${() => { setFilter(NO_FILTER); setGroupBy(""); }}>Reset</button>
+    </div>
+    <p class="hint"><span data-test="queue-count">${filtered.length} of ${view.length} alerts</span> · a decision no run has folded
+      yet is marked <${Badge} value="pending" />.
+      <button type="button" class="btn link" disabled=${!filtered.length} data-test="select-all"
+        onClick=${() => select(filtered.map((r) => r.alert_id), true)}>Select all ${filtered.length} matching</button>
+      <button type="button" class="btn link" disabled=${!selected.size} onClick=${() => setSelected(new Set())}>Clear selection</button></p>
+    <div class=${"triage" + (panelRow ? " with-panel" : "")}>
+      <div class="queue">${body}</div>
+      ${panelRow ? html`<${AlertPanel} row=${panelRow} kind=${kind} actions=${actions} series=${series} theme=${theme}
+        onClose=${() => setOpenId("")} />` : null}
+    </div>
+    <form class="action-bar" key=${version} onSubmit=${submit} data-test="action-bar">
+      <p class="target" data-test="selection">${chosen.length ? `${chosen.length} selected` : focus ? "Focused: " + focus : "No alert selected"}</p>
       <label class="field"><span>${label("action")}</span>
         <select name="action" value=${action} onChange=${(e) => setAction(e.target.value)}>
           ${ACTIONS.map(([value, text]) => html`<option value=${value}>${text}</option>`)}
@@ -73,8 +269,16 @@ export function AlertsTab({ kind, name, resource, policy, selected, setSelected,
       <label class="field"><span>${label("valid_until")}</span>
         <input name="valid_until" type="date" disabled=${!bounds} min=${bounds ? bounds.min : null}
           max=${bounds ? bounds.max : null} value=${until} onInput=${(e) => setUntil(e.target.value)} /></label>
-      <label class="field wide"><span>${label("reason")}</span><input name="reason" placeholder="reason" required /></label>
-      <button class="btn primary">Save decision</button>
+      <label class="field wide"><span>${label("reason")}</span>
+        <input name="reason" ref=${reasonRef} placeholder="reason" required /></label>
+      <button class="btn primary" disabled=${busy || Boolean(plan)}>Save decision</button>
+      ${plan ? html`<div class="confirm" data-test="batch-confirm" role="group" aria-label="Confirm the next batch">
+        <span>A decision takes at most ${MAX_BULK} alerts: batch ${plan.at + 1} of ${plan.groups.length}: ${plan.groups[plan.at].length} alerts.</span>
+        <button type="button" class="btn primary" disabled=${busy} data-test="batch-yes" onClick=${confirmBatch}>
+          Confirm batch ${plan.at + 1} of ${plan.groups.length}</button>
+        <button type="button" class="btn" onClick=${cancel}>Cancel</button>
+      </div>` : null}
     </form>
+    ${help ? html`<${Help} onClose=${() => setHelp(false)} />` : null}
   </${Block}>`;
 }

@@ -132,9 +132,9 @@ def test_a_decision_posts_its_window_and_the_alert_turns_pending(session: Sessio
     page = session.page
     _detail(session, harness, "alerts")
     row = page.locator("[data-test=alerts-table] tbody tr").first
-    row.click()
-    form = page.locator("[data-test=decision-form]")
-    expect(form.locator("[name=alert_id]")).to_have_value("orders|amount|psi|2026-01")
+    row.click()  # the row becomes the focused alert, the target of the action bar, and opens its panel
+    form = page.locator("[data-test=action-bar]")
+    expect(page.locator("[data-test=selection]")).to_have_text("Focused: orders|amount|psi|2026-01")
     expect(form.locator("[name=valid_until]")).to_have_value("2026-02-08")  # the policy's default window
     form.locator("[name=reason]").fill("known promotion")
     form.get_by_role("button", name="Save decision").click()
@@ -143,6 +143,7 @@ def test_a_decision_posts_its_window_and_the_alert_turns_pending(session: Sessio
         {"alert_id": "orders|amount|psi|2026-01", "action": "ignore", "valid_until": "2026-02-08",
          "reason": "known promotion", "name": "orders", "seen": ""},
     ]  # fmt: skip
+    assert wait_for(lambda: bool(harness.stability.decisions))  # the badge is optimistic: wait for the write
     assert harness.stability.decisions[0]["action"] == "risk_accepted"
     form.locator("[name=action]").select_option("closed")
     expect(form.locator("[name=valid_until]")).to_be_disabled()
@@ -156,7 +157,7 @@ def test_ticked_alerts_get_one_bulk_decision(session: Session, harness: Harness)
     expect(page.locator("[data-test=alerts-table] tbody tr")).to_have_count(2)
     for box in page.locator("[data-test=alerts-table] input[type=checkbox]").all():
         box.check()
-    form = page.locator("[data-test=decision-form]")
+    form = page.locator("[data-test=action-bar]")
     form.locator("[name=action]").select_option("snooze")
     expect(form.locator("[name=valid_until]")).to_have_value("2026-02-02")  # the policy's snooze default
     form.locator("[name=reason]").fill("batch")
@@ -171,11 +172,11 @@ def test_ticked_alerts_get_one_bulk_decision(session: Session, harness: Harness)
 
 def test_a_refused_decision_is_reported_and_the_form_keeps_its_input(session: Session, harness: Harness) -> None:
     _detail(session, harness, "alerts")
-    form = session.page.locator("[data-test=decision-form]")
-    form.get_by_role("button", name="Save decision").click()
+    form = session.page.locator("[data-test=action-bar]")
     form.locator("[name=reason]").fill("no id")
     form.get_by_role("button", name="Save decision").click()
     expect(session.page.locator("[data-test=notice]")).to_contain_text("pick an alert")
+    expect(form.locator("[name=reason]")).to_have_value("no id")
 
 
 def test_marks_and_unmarks_post_their_bodies(session: Session, harness: Harness) -> None:

@@ -12,11 +12,12 @@ import { ReplayTab } from "./replay.js";
 const TITLES = { series: "Series", alerts: "Alerts", runs: "Runs", marks: "Marks", settings: "Settings", replay: "Replay" };
 const KIND = { stability: "Dataset", model: "Model" };
 
-export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError, onInfo }) {
+export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError, onInfo, onDecided }) {
   const query = "?name=" + encodeURIComponent(name);
   const base = "/api/" + kind + "/";
   const series = useResource(base + "series" + query, tick, (r) => r.series);
   const alerts = useResource(base + "alerts" + query, tick, (r) => r.alerts);
+  const actions = useResource(base + "actions" + query, tick, (r) => r.actions);
   const runs = useResource(base + "runs" + query, tick, (r) => r.runs);
   const marks = useResource(kind === "stability" ? base + "marks" + query : "", tick, (r) => r.marks);
   const settings = useResource("/api/settings?monitor=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(name),
@@ -25,6 +26,8 @@ export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError
 
   const rows = alerts.data || [];
   const live = new Set([...selected].filter((id) => rows.some((r) => r.alert_id === id)));
+  // After a decision only what it changes is read again: the alerts, the actions and the status (the overview).
+  const reloadDecisions = async () => { await Promise.all([alerts.reload(), actions.reload(), onDecided ? onDecided() : null]); };
   const reload = async () => { await Promise.all([alerts.reload(), runs.reload(), series.reload(), marks.reload(), settings.reload()]); };
 
   const tabs = ["series", "alerts", "runs", ...(kind === "stability" ? ["marks"] : []),
@@ -42,7 +45,8 @@ export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError
     <div role="tabpanel" aria-labelledby=${"tab-" + current} data-test=${"panel-" + current}>
       ${current === "series" ? html`<${SeriesTab} resource=${series} theme=${theme} />` : null}
       ${current === "alerts" ? html`<${AlertsTab} kind=${kind} name=${name} resource=${alerts} rows=${rows} policy=${policy}
-        selected=${live} setSelected=${setSelected} reload=${reload} onError=${onError} />` : null}
+        selected=${live} setSelected=${setSelected} reloadDecisions=${reloadDecisions} onError=${onError}
+        actions=${actions.data || []} series=${series.data || []} theme=${theme} />` : null}
       ${current === "runs" ? html`<${RunsTab} resource=${runs} />` : null}
       ${current === "marks" ? html`<${MarksTab} name=${name} resource=${marks} reload=${reload} onError=${onError} />` : null}
       ${current === "settings" ? html`<${SettingsTab} kind=${kind} name=${name} resource=${settings} reload=${reload}
