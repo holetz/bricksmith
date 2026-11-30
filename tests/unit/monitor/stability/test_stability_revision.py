@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import itertools
 import json
 import textwrap
 from typing import TYPE_CHECKING
@@ -14,6 +15,7 @@ from bricksmith.context import ExecutionContext
 from bricksmith.graph import load_graph
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.limits import Limits
+from bricksmith.monitor.stability import engine
 from bricksmith.monitor.stability.config import REVISION_LIMITS, REVISION_METRICS, StabilityConfig, parse_config
 from bricksmith.monitor.stability.engine import CheckResult, MemoryStore, check
 from bricksmith.monitor.stability.profile import fit_rows_binning, periods_of_rows, profile_rows
@@ -259,7 +261,10 @@ def _later_period(baseline: object, *, revision: bool) -> list[dict]:
     declared: dict[str, object] = {"baseline": baseline, "revision": revision}
     _commit(store, _check(_rows(3), store, "r1", **declared))
     second = _check(_without(_rows(3), "2026-02"), store, "r2", **declared)
-    return [r for r in second.tables["results"] if r["period"] == "2026-03" and not r["metric"].startswith("revision_")]
+    judged = [
+        r for r in second.tables["results"] if r["period"] == "2026-03" and not r["metric"].startswith("revision_")
+    ]
+    return [{k: v for k, v in r.items() if k != "computed_at"} for r in judged]
 
 
 @pytest.mark.parametrize("baseline", ["previous", {"kind": "rolling", "periods": 2}])
@@ -275,6 +280,12 @@ def test_engine_an_emptied_period_is_never_a_baseline_for_previous_and_rolling(b
 
 
 def test_engine_the_fixed_baseline_ignores_an_emptied_period() -> None:
+    assert _later_period("fixed", revision=True) == _later_period("fixed", revision=False)
+
+
+def test_engine_the_fixed_baseline_comparison_ignores_the_clock(monkeypatch: pytest.MonkeyPatch) -> None:
+    ticks = itertools.count()
+    monkeypatch.setattr(engine, "_now", lambda: f"2026-11-29T00:00:{next(ticks):02d}+00:00")
     assert _later_period("fixed", revision=True) == _later_period("fixed", revision=False)
 
 
