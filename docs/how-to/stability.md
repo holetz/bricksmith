@@ -715,7 +715,7 @@ denotes when it can be read as a date.
 - `stability_incidents`: the alerts grouped per dataset and opening period, with open and critical counts and the
   worst severity (an incident is derived from the alerts, never stored).
 
-`views: true` in the declaration makes the run create or replace all of these in the stability scope after it
+`views: true` in the declaration (`stability_views = True` on a class) makes the run create or replace all of these in the stability scope after it
 writes the tables (`CREATE OR REPLACE VIEW`, so a rerun is idempotent). It is off by default, and a view that fails
 to create is reported in the run message but never fails the check. Without it, run the printed statements yourself.
 
@@ -794,7 +794,8 @@ bricksmith --profile free stability reprocess --job <job id> --periods 2026-01..
 
 ### The serving tables
 
-`serving: true` in the declaration makes the run end by replacing four small tables in the stability scope, each
+`serving: true` in the declaration (`stability_serving = True` on a class, with `stability_serving_sync` for the
+[Lakebase sync](monitoring-app.md#the-lakebase-read-accelerator)) makes the run end by replacing four small tables in the stability scope, each
 selected from the views above (so their counts match the views by construction), after creating those views:
 
 - `stability_serving_status`: one row per dataset, the columns of `stability_datasets`;
