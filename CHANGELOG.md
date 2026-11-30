@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The monitoring app answers with fewer warehouse round trips, with the same payloads. `monitoring_app(serving=True)`
+  and `app_command(serving=True)` pass `--serving` without a Lakebase instance, so `status` and `alerts` read the small
+  serving tables; the alerts overlay reads each entity's latest finished run with one grouped statement
+  (`latest_finished` on both monitors' operations) instead of up to 1,000 runs; each monitor's data-version probe is
+  one statement instead of two or three; and the read cache coalesces concurrent probes and misses of the same key
+  (single flight), so the page's parallel reads of one entity pay one probe and one computation each.
 - A `Table` declares `foreign_keys`: a constraint name mapped to `{"columns", "references", "ref_columns"}`, where
   `references` names another task's output. The referenced output becomes a read, so its table is produced first; the
   plan resolves it to the environment's physical table and `ref_columns` default to its `primary_key`. A referenced
