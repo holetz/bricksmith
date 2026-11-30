@@ -569,7 +569,7 @@ def test_cli_report_diagnose_readiness_and_explain(
         ("https://user:pa/ss@host/x", "https://user:<redacted>@host/x"),
         ("https://user:p@ss@host/x u", "https://user:<redacted>@host/x u"),
         ("http://host:8080/path", "http://host:8080/path"),
-        ("GET http://host:8080/api?email=bob@example.com 200", "GET http://host:8080/api?email=bob@example.com 200"),
+        ("GET http://host:8080/api?email=bob@example.com 200", "GET http://host:<redacted>@example.com 200"),
         ("https://host:443/users/@alice", "https://host:443/users/@alice"),
         ("https://u:pw@host:8080/api?e=a@b.com", "https://u:<redacted>@b.com"),
         ("https://u:pw@host/users/@alice", "https://u:<redacted>@alice"),
@@ -718,7 +718,7 @@ def test_url_credential_masking_stays_bounded_in_time() -> None:
         ("https://u:pa/@host/x", "https://u:<redacted>@host/x"),
         ("https://u:pw@host/api/users/bob@example.com", "https://u:<redacted>@example.com"),
         ("https://u:pw@host:8080/api/users/bob@example.com", "https://u:<redacted>@example.com"),
-        ("https://host:8080/api/users/bob@example.com", "https://host:8080/api/users/bob@example.com"),
+        ("https://host:8080/api/users/bob@example.com", "https://host:<redacted>@example.com"),
         ("https://u:pw@example.com", "https://u:<redacted>@example.com"),
         ("postgres://bob:p/ss@word@db.example.com", "postgres://bob:<redacted>@db.example.com"),
         ("postgres://bob:p?ss@word@db.example.com", "postgres://bob:<redacted>@db.example.com"),
@@ -1076,9 +1076,10 @@ def test_url_password_is_masked_whole_for_every_ordering_of_separator_characters
     "text",
     [
         "https://example.com/users/a@b.com",
-        "https://host:8080/api/users/bob@example.com",
-        "https://host:8080/api?email=a@b.com",
+        "https://host:8080/api/users",
+        "https://host:8080/api?email=a",
         "https://host:443/users/@alice/x",
+        "scheme://:8080/x",
         "ping me at a@b.com or c@d.org/now",
         "postgres://u@db.example.com/x",
         "see https://example.com:8080/a b@c.d",
@@ -1088,6 +1089,44 @@ def test_url_password_is_masked_whole_for_every_ordering_of_separator_characters
 )
 def test_url_masking_leaves_text_without_a_url_credential_exactly_unchanged(text: str) -> None:
     assert redact_text(text) == text
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("postgres://app:2024#Winter@db.example.com/app", "postgres://app:<redacted>@db.example.com/app"),
+        ("postgres://app:2024?Go@db/app", "postgres://app:<redacted>@db/app"),
+        ("https://svc:2024/Spring@api.example.com", "https://svc:<redacted>@api.example.com"),
+        ("mysql://root:99#rootpw@10.0.0.5:3306/db", "mysql://root:<redacted>@10.0.0.5:3306/db"),
+        ("http://host:8080/u/bob@x.com", "http://host:<redacted>@x.com"),
+        ("https://host:443/users/@alice", "https://host:443/users/@alice"),
+        ("https://host:8080", "https://host:8080"),
+    ],
+)
+def test_digit_first_url_password_before_a_separator_is_not_read_as_a_port(text: str, expected: str) -> None:
+    assert redact_text(text) == expected
+
+
+@pytest.mark.parametrize("user", ["", "app"])
+@pytest.mark.parametrize("sep", ["#", "?", "/", "@", "!"])
+@pytest.mark.parametrize("digits", ["2024", "99", "12345", "7"])
+@pytest.mark.parametrize("host", ["db", "10.0.0.5", "[::1]", "%2Fvar%2Frun%2Fpg"])
+@pytest.mark.parametrize("tail", ["", ":5432", "/x", "?a=b"])
+def test_digit_first_password_class_is_masked_whole(user: str, sep: str, digits: str, host: str, tail: str) -> None:
+    out = redact_text(f"postgres://{user}:{digits}{sep}Zq9@{host}{tail} end")
+    assert out == f"postgres://{user}:<redacted>@{host}{tail} end"
+
+
+def test_digit_first_password_masking_is_linear_at_4k_and_64k() -> None:
+    def run(n: int) -> float:
+        started = time.perf_counter()
+        for body in ("/@" * n, "#@" * n, "?x@y.z" * n, "@" * n):
+            redact_text("postgres://u:2024" + body, limit=2_000_000)
+        return time.perf_counter() - started
+
+    small = run(4_000)
+    assert small < 5
+    assert run(64_000) < max(small, 0.05) * 60
 
 
 def test_url_userinfo_separator_scan_is_linear_at_4k_and_64k() -> None:
@@ -1214,7 +1253,7 @@ def test_url_password_with_at_then_symbol_is_masked_whole_for_every_host_kind(
         ("https://u:pw@host/x?mail=a@b.com", "https://u:<redacted>@b.com"),
         ("https://u:pw@host/users/@alice", "https://u:<redacted>@alice"),
         ("https://u@host/x and https://v:q@h/y", "https://u@host/x and https://v:<redacted>@h/y"),
-        ("https://host:8080/api?e=a@b.com", "https://host:8080/api?e=a@b.com"),
+        ("https://host:8080/api?e=a@b.com", "https://host:<redacted>@b.com"),
         ("postgres://u@db/x p@ss", "postgres://u@db/x p@ss"),
         (
             "see https://a.example.com/x@y then https://u:p@h/z",
