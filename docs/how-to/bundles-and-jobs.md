@@ -101,9 +101,9 @@ class Publish(RunJob):
 |---|---|
 | `Notebook` | `path`, `base_parameters` |
 | `PythonScript` | `path`, `parameters` |
-| `PythonWheel` | `package_name`, `entry_point`, `parameters` |
-| `SparkJar` | `main_class_name`, `parameters` |
-| `SparkSubmit` | `parameters` |
+| `PythonWheel` | `package_name`, `entry_point`, `parameters`, `libraries` |
+| `SparkJar` | `main_class_name`, `parameters`, `libraries` |
+| `SparkSubmit` | `parameters` (refused: jobs run on serverless) |
 | `Sql` | `warehouse_id` and exactly one of `query_id`, `file` or `alert_id`; `parameters` |
 | `Dbt` | `commands`, `project_directory`, `profiles_directory`, `catalog`, `schema`, `warehouse_id` |
 | `Pipeline` | `pipeline_id`, `full_refresh` |
@@ -113,6 +113,13 @@ class Publish(RunJob):
 | `Dashboard` | `dashboard_id`, `warehouse_id` |
 | `PowerBi` | `connection_resource_name`, `power_bi_model`, `tables`, `warehouse_id`, `refresh_after_update` |
 | `CleanRoomNotebook` | `clean_room_name`, `notebook_name`, `notebook_base_parameters` |
+
+`PythonWheel` and `SparkJar` run in the job's serverless environment, whose only dependency is the bricksmith wheel.
+`libraries` adds your own to it: a `PythonWheel` entry (wheel or volume path, or a pip requirement) joins the
+environment `dependencies`, a `SparkJar` entry (jar or volume path) joins `java_dependencies`. Entries of every task of a
+job are merged in order without duplicates. A job with a `SparkJar` task needs `environment_version = "4"` or later in
+`[bundle]`, else the build reports `unsupported_option`. `SparkSubmit` has no serverless form, so the build reports
+`unsupported_serverless_task`; use `SparkJar`.
 
 Every workflow task also takes `timeout_seconds` and `max_retries`. Script and notebook paths are relative to the
 bundle root; notebook paths keep their extension (`src/report.py`, `src/report.ipynb`). The job task key derives

@@ -147,6 +147,7 @@ class JobTask(_Record):
     inner: JobTask | None = None
     timeout_seconds: int = 0
     max_retries: int = 0
+    libraries: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -192,6 +193,7 @@ class Environment(_Record):
 
     version: str
     dependencies: tuple[str, ...] = ()
+    java_dependencies: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)

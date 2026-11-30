@@ -47,6 +47,8 @@ REPROCESS_PARAMETER = "reprocess"
 REPROCESS_REF = "{{job.parameters.reprocess}}"
 #: The run's start date (a Databricks dynamic value reference): every task of one run resolves periods from it.
 TODAY_REF = "{{job.start_time.iso_date}}"
+#: The first serverless environment version that runs JAR tasks and accepts ``java_dependencies``.
+JAR_ENVIRONMENT_VERSION = 4
 TRIGGER_CONDITIONS = ("ANY_UPDATED", "ALL_UPDATED")
 OUTCOMES = ("true", "false")
 _TASK_KEY = re.compile(r"[A-Za-z0-9_-]{1,100}")
@@ -368,6 +370,7 @@ class _JobBuilder:
             inner=self.workflow_task(inner) if inner else None,
             timeout_seconds=cast("int", options.get("timeout_seconds", 0)),
             max_retries=cast("int", options.get("max_retries", 0)),
+            libraries=tuple(cast("list[str]", options.get("libraries", ()))),
         )
 
     def order(self, built: dict[str, JobTask]) -> tuple[JobTask, ...]:
@@ -403,11 +406,16 @@ class _JobBuilder:
         if self.periodic:
             parameters = {PERIOD_PARAMETER: "", **parameters}
         wheel = (self.settings.wheel,) if self.settings.wheel else ()
+        flat = _flatten(tasks)
+        python_libraries = _unique(lib for t in flat if t.kind == "python_wheel" for lib in t.libraries)
+        java_libraries = _unique(lib for t in flat if t.kind == "spark_jar" for lib in t.libraries)
         return JobResource(
             key=spec.key,
             name=spec.name or spec.key,
             tasks=tasks,
-            environment=Environment(self.settings.environment_version, wheel),
+            environment=Environment(
+                self.settings.environment_version, _unique((*wheel, *python_libraries)), java_libraries
+            ),
             schedule=Schedule(spec.schedule, spec.timezone, spec.paused) if spec.schedule else None,
             trigger=(
                 TableTrigger(
@@ -431,6 +439,46 @@ class _JobBuilder:
             parameters=parameters,
             tags=dict(spec.tags),
             targets=spec.targets,
+        )
+
+
+def _flatten(tasks: Iterable[JobTask]) -> list[JobTask]:
+    """Return every task, the inner task of a for-each included."""
+    flat: list[JobTask] = []
+    for task in tasks:
+        flat.append(task)
+        if task.inner is not None:
+            flat.extend(_flatten([task.inner]))
+    return flat
+
+
+def _unique(items: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(items))
+
+
+def _check_serverless_tasks(
+    spec: JobSpec, tasks: tuple[JobTask, ...], settings: BundleSettings, findings: Findings
+) -> None:
+    """Refuse the task types serverless compute cannot run, and a JAR task on too old an environment."""
+    flat = _flatten(tasks)
+    for task in flat:
+        if task.kind == "spark_submit":
+            findings.error(
+                "unsupported_serverless_task",
+                f"{spec.key}:{task.task_id}",
+                "SparkSubmit cannot run on serverless compute and jobs run on serverless only; use SparkJar instead",
+            )
+    has_jar = any(t.kind == "spark_jar" for t in flat)
+    if (
+        has_jar
+        and settings.environment_version.isdigit()
+        and int(settings.environment_version) < JAR_ENVIRONMENT_VERSION
+    ):
+        findings.error(
+            "unsupported_option",
+            spec.key,
+            f"SparkJar tasks need environment_version {JAR_ENVIRONMENT_VERSION} or later on serverless, "
+            f"got {settings.environment_version!r}",
         )
 
 
@@ -471,6 +519,7 @@ def assemble_jobs(
             findings.error(
                 "missing_wheel", spec.key, "bricksmith tasks need [bundle] wheel (the wheel is the dependency)"
             )
+        _check_serverless_tasks(spec, tasks, settings, findings)
         jobs.append(builder.resource(tasks))
     names: dict[str, str] = {}
     for job in jobs:
