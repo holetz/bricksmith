@@ -90,7 +90,7 @@ def test_the_series_chart_draws_axes_limits_band_and_a_red_point(session: Sessio
 def test_hovering_a_point_shows_its_period_value_limits_light_and_mark(session: Session, harness: Harness) -> None:
     _open(session, harness)
     where = _inside(session, CHART, "(c) => c.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, ['2026-01', 0.31])")
-    session.page.locator(CHART).scroll_into_view_if_needed()
+    session.page.locator(CHART).evaluate("(e) => e.scrollIntoView({ block: 'center' })")
     box = session.page.locator(CHART).bounding_box()
     assert box is not None
     session.page.mouse.move(box["x"] + where["x"] - 20, box["y"] + where["y"])
@@ -163,7 +163,7 @@ HEAT = "[data-test=heatmap]"
 def _click_chart(session: Session, selector: str, finder: str) -> None:
     """Click a drawn item of the chart at ``selector`` (``finder`` gives its pixel inside the chart)."""
     where = _inside(session, selector, finder)
-    session.page.locator(selector).scroll_into_view_if_needed()
+    session.page.locator(selector).evaluate("(e) => e.scrollIntoView({ block: 'center' })")
     box = session.page.locator(selector).bounding_box()
     assert box is not None
     session.page.mouse.move(box["x"] + where["x"] - 15, box["y"] + where["y"])
@@ -213,7 +213,7 @@ def test_the_period_comparison_shows_two_periods_across_segments_with_the_differ
     _wait(session, "series[0].name === '2025-05'", PERIODS)
     session.shot("periods-light")
     where = _inside(session, PERIODS, "(c) => c.convertToPixel({ seriesIndex: 1 }, ['(overall)', 0.31])")
-    session.page.locator(PERIODS).scroll_into_view_if_needed()
+    session.page.locator(PERIODS).evaluate("(e) => e.scrollIntoView({ block: 'center' })")
     box = session.page.locator(PERIODS).bounding_box()
     assert box is not None
     session.page.mouse.move(box["x"] + where["x"] - 10, box["y"] + where["y"] + 40)
@@ -313,3 +313,17 @@ def test_the_chart_redraws_when_the_theme_is_toggled(session: Session, harness: 
     page.locator("[data-test=theme]").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
     _wait(session, f"series.find((s) => s.name === 'Psi').lineStyle.color !== '{before}'")
+
+
+def test_a_click_on_a_comparison_bar_opens_the_series_of_that_segment(session: Session, harness: Harness) -> None:
+    _open(session, harness)
+    session.page.locator("[data-test=view-periods]").click()
+    _option(session, PERIODS)
+    _click_chart(
+        session,
+        PERIODS,
+        "(c) => { const [x, y] = c.convertToPixel({ seriesIndex: 1 }, ['store', 0.05]); return [x + 12, y]; }",
+    )
+    expect(session.page.locator("[data-test=view-series]")).to_have_attribute("aria-pressed", "true")
+    expect(session.page.locator("[data-test=filter-segment]").get_by_label("store", exact=True)).to_be_checked()
+    assert session.console == []
