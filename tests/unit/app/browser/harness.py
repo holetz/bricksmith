@@ -98,6 +98,11 @@ class Fake:
             for day in ("31", "30")
         ][:limit]  # fmt: skip
 
+    def latest_finished(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return one row per entity with its latest ``finished_at`` (the alerts overlay's only run input)."""
+        self.probe.read("runs")
+        return [{self.entity: name or "", "finished_at": "2026-01-31T06:09:00+00:00"}]
+
     def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
         """Return the series of ``name`` (overridden per monitor)."""
         raise NotImplementedError
