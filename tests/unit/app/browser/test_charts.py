@@ -194,3 +194,28 @@ def test_the_heatmap_rows_can_be_the_segments_of_one_column(session: Session, ha
     session.page.locator("[data-test=heatmap-rows]").select_option("segment")
     _wait(session, "yAxis[0].data.length === 3", HEAT)
     assert _option(session, HEAT)["yAxis"][0]["data"] == ["(overall)", "store", "web"]
+
+
+PERIODS = "[data-test=periods]"
+
+
+def test_the_period_comparison_shows_two_periods_across_segments_with_the_difference(
+    session: Session, harness: Harness
+) -> None:
+    _open(session, harness)
+    session.page.locator("[data-test=view-periods]").click()
+    option = _option(session, PERIODS)
+    assert option["xAxis"][0]["data"] == ["(overall)", "store", "web"]
+    assert [s["name"] for s in option["series"]] == ["2025-12", "2026-01"]  # the last two periods by default
+    assert option["series"][1]["data"][0]["value"] == 0.31 and option["series"][0]["data"][0]["value"] == 0.1
+    session.page.locator("[data-test=periods-first]").select_option("2025-05")
+    _wait(session, "series[0].name === '2025-05'", PERIODS)
+    session.shot("periods-light")
+    where = _inside(session, PERIODS, "(c) => c.convertToPixel({ seriesIndex: 1 }, ['(overall)', 0.31])")
+    session.page.locator(PERIODS).scroll_into_view_if_needed()
+    box = session.page.locator(PERIODS).bounding_box()
+    assert box is not None
+    session.page.mouse.move(box["x"] + where["x"] - 10, box["y"] + where["y"] + 40)
+    session.page.mouse.move(box["x"] + where["x"], box["y"] + where["y"] + 40, steps=4)
+    expect(session.page.locator(f"{PERIODS} div").filter(has_text="Difference").last).to_contain_text("Difference: +")
+    assert session.console == []

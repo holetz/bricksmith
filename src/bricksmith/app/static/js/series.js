@@ -5,12 +5,13 @@ import { Block } from "./ui.js";
 import { Chart } from "./charts/core.js";
 import { MultiSelect } from "./charts/filters.js";
 import { seriesOption } from "./charts/series-chart.js";
+import { periodsModel, periodsOption, periodsOf } from "./charts/periods.js";
 import { heatmapModel, heatmapOption, OVERALL } from "./charts/heatmap.js";
 import { label } from "./format.js";
 
 const distinct = (points, field) => [...new Set(points.map((p) => p[field] ?? "").filter((v) => v !== ""))].sort(
   (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
-const VIEWS = [["series", "Series"], ["heatmap", "Heatmap"]];
+const VIEWS = [["series", "Series"], ["heatmap", "Heatmap"], ["periods", "Period comparison"]];
 
 // The selection of one filter: what the analyst chose that still exists, else the default.
 const keep = (picked, options, fallback) => {
@@ -22,6 +23,7 @@ export function SeriesTab({ resource, theme }) {
   const [filter, setFilter] = useState({});
   const [view, setView] = useState("series");
   const [rowsBy, setRowsBy] = useState("column");
+  const [pair, setPair] = useState({ first: "", second: "" });
   const points = resource.data || [];
   const options = useMemo(() => {
     const segments = distinct(points, "segment").map((v) => ({ value: v, text: v }));
@@ -62,10 +64,19 @@ export function SeriesTab({ resource, theme }) {
     points.filter((p) => p.metric === chosen.metric[0] && (rowsBy === "column" || !chosen.column || p.column === chosen.column)),
     rowsBy), [points, chosen.metric[0], chosen.column, rowsBy]);
   const buildHeat = useMemo(() => (t) => heatmapOption(model, t), [model]);
+  const scoped = useMemo(() => points.filter((p) => (!chosen.column || p.column === chosen.column) && p.metric === chosen.metric[0]),
+    [points, chosen.column, chosen.metric[0]]);
+  const allPeriods = useMemo(() => periodsOf(scoped), [scoped]);
+  const picked = {
+    first: allPeriods.includes(pair.first) ? pair.first : allPeriods[allPeriods.length - 2] || allPeriods[0] || "",
+    second: allPeriods.includes(pair.second) ? pair.second : allPeriods[allPeriods.length - 1] || "",
+  };
+  const compare = useMemo(() => periodsModel(scoped, picked.first, picked.second), [scoped, picked.first, picked.second]);
+  const buildPeriods = useMemo(() => (t) => periodsOption(compare, t), [compare]);
   // A cell opens the series of its row: the same filters, narrowed to that column or segment.
   const openCell = ({ data }) => {
-    if (!data || !data.cell) return;
-    const { point } = data.cell;
+    const point = data && (data.cell ? data.cell.point : data.point);
+    if (!point) return;
     setFilter({ ...filter, column: point.column || chosen.column, metric: [point.metric], segment: [point.segment || ""] });
     setView("series");
   };
@@ -86,6 +97,13 @@ export function SeriesTab({ resource, theme }) {
         <option value="column">Column</option><option value="segment">Segment</option></select></label></div>
       ${model.cells.length ? html`<${Chart} build=${buildHeat} theme=${theme} onPick=${openCell} testid="heatmap" tall=${true}
         summary=${`Heatmap of the ${label(chosen.metric[0] || "metric")} light: ${model.rows.length} rows by ${model.periods.length} periods`} />`
+        : html`<div class="empty">No point matches these filters.</div>`}`
+    : view === "periods" ? html`<div class="filters">${["first", "second"].map((which) => html`<label class="field">
+      <span>${which === "first" ? "Compare" : "With"}</span><select value=${picked[which]} data-test=${"periods-" + which}
+        onChange=${(e) => setPair({ ...picked, [which]: e.target.value })}>
+        ${allPeriods.map((v) => html`<option value=${v}>${v}</option>`)}</select></label>`)}</div>
+      ${compare.rows.length ? html`<${Chart} build=${buildPeriods} theme=${theme} onPick=${openCell} testid="periods" tall=${true}
+        summary=${`${label(chosen.metric[0] || "metric")} of ${picked.first} against ${picked.second} across ${compare.rows.length} segments`} />`
         : html`<div class="empty">No point matches these filters.</div>`}`
     : entries.length ? html`<${Chart} build=${build} theme=${theme} tall=${true}
       summary=${`Series chart of ${chosen.column} ${entries.map((e) => e.name).join(", ")}: ${entries[0].points.length} periods`} />`
