@@ -57,7 +57,6 @@ _PLAIN_QUOTES = frozenset({'"', "'", "`"})
 _CURLY_CLOSERS = {"\u201c": "\u201d", "\u2018": "\u2019"}
 _URL_USER = re.compile(r"://[^/\s:@]*:")
 _NON_SPACE = re.compile(r"\S+")
-_ADDRESS_TAIL = re.compile(r"[\w-]+(?:\.[\w-]+)+(?![\w@/:-]|\.\w)")
 _PORT = re.compile(r"\d{1,5}(?:[/?#]|$)")
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdapi[0-9a-f]{12,}\b"), REDACTED),
@@ -249,22 +248,16 @@ def _credential_separator(rest: str) -> int:
     ``rest`` stops where the next URL starts. The separator is the rightmost ``@`` of the token, with no guess at
     the shape of what follows, so everything before it is the password, whatever ``@``, ``/``, ``?`` or ``#`` it
     holds: ambiguity masks more, never less. A leading ``1-5 digits`` then ``/``, ``?``, ``#`` or the end is
-    ``host:port``: it holds a credential only when an ``@`` before the first ``?`` or ``#`` is neither a path handle
-    (``/@alice``) nor the tail of a path address (``a@b.com``), so a port URL with an address in its path stays
-    visible.
+    ``host:port`` only when no ``@`` follows it, apart from ``/@alice`` path handles: any other ``@`` makes the
+    digits the start of a password, so a port URL with an address in its path is masked as well.
     """
     port = _PORT.match(rest) is not None
-    limit = len(rest)
-    if port:
-        limit = min((i for i in (rest.find("?"), rest.find("#")) if i >= 0), default=limit)
     ats: list[int] = []
-    at = rest.find("@", 0, limit)
+    at = rest.find("@")
     while at >= 0:
         if not (port and at > 0 and rest[at - 1] == "/"):
             ats.append(at)
-        at = rest.find("@", at + 1, limit)
-    if port and all(_ADDRESS_TAIL.match(rest, i + 1) for i in ats):
-        return -1
+        at = rest.find("@", at + 1)
     return ats[-1] if ats else -1
 
 

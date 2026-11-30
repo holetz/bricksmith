@@ -12,6 +12,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates
   its dashboard views after the run, like `stability_views`, so the monitoring app's overview no longer fails with
   `TABLE_OR_VIEW_NOT_FOUND` on a missing view until someone runs the printed DDL by hand.
+- Log and error redaction masks a URL password that starts with digits and holds an unencoded `#`, `?` or `/`
+  (`postgres://app:2024#Winter@db/app`): `scheme://user:digits…@host` is a credential whenever an `@` follows in the
+  token. A port URL with an address in its path (`http://host:8080/u/bob@x.com`) is now masked too, a deliberate
+  fail-closed trade-off; `/@handle` paths and `host:port` with no `@` stay unchanged.
 - `bricksmith.tasks` no longer exports `make_declaration` or the mutable `BUILTIN_BASES` registry; they remain importable from `bricksmith.tasks.declaration` and `bricksmith.tasks.base` for internal use. The public surface is the task bases, `TaskDeclaration`, `TaskReads`, `READ_METHODS` and `variant_key`.
 - Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
   the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
@@ -71,3 +75,6 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   ([decision 0024](docs/decisions/0024-class-based-tasks.md)).
 - Tables declare their layout (`partition_by` or `cluster_by`), description, keys, checks, properties and
   governance, and `SliceTable` processes periods (`period`, `lag`, `--period`, `--today`).
+- A stability or model monitor whose declared settings table does not exist yet runs with its declared config
+  instead of failing the check: a missing table reads as no rows, the same rule the app's reader uses, while any other
+  read failure (permission, malformed table) still refuses naming the table.
