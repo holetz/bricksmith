@@ -7,8 +7,11 @@ from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
+from bricksmith.context import ExecutionContext
 from bricksmith.errors import ValidationError
 from bricksmith.graph import load_graph
+from bricksmith.plan import build_plan
+from bricksmith.storage import parse_write_spec, plan_write
 from bricksmith.tasks import OverwriteTable
 
 if TYPE_CHECKING:
@@ -85,3 +88,56 @@ def test_discovery_orders_the_referenced_table_first(tmp_path: Path) -> None:
     edges = {(e.reference, e.producer) for e in graph.edges if e.consumer == "main.sales.orders"}
     assert edges == {("customers", "main.sales.customers")}
     assert graph.order().index("main.sales.customers") < graph.order().index("main.sales.orders")
+
+
+def test_the_plan_resolves_the_physical_table_and_the_referenced_key(tmp_path: Path) -> None:
+    context = ExecutionContext(environment="dev", catalogs={"main": "dev_main"})
+    graph = load_graph(project(tmp_path), context=context)
+    plan = build_plan(graph, roots=["main.sales.orders"])
+    options = plan.entry("main.sales.orders").targets[0].options
+    assert options["foreign_keys"] == {
+        "fk_customer": {
+            "columns": ["customer_id"],
+            "references": "dev_main.sales.customers",
+            "ref_columns": ["customer_id"],
+        }
+    }
+    spec = parse_write_spec(options)
+    steps = plan_write(
+        "dev_main.sales.orders", spec, operation=spec.strategy, input_columns=("order_id", "customer_id")
+    ).steps
+    assert (
+        "CONSTRAINT `fk_customer` FOREIGN KEY (`customer_id`) "
+        "REFERENCES `dev_main`.`sales`.`customers` (`customer_id`)" in steps[0].sql
+    )
+
+
+@pytest.mark.parametrize(
+    ("foreign_keys", "message"),
+    [
+        (
+            '{"fk": {"columns": "customer_id", "references": "customers", "ref_columns": ["name"]}}',
+            "ref_columns ['name'] are not the primary key ['customer_id'] of main.sales.customers",
+        ),
+        (
+            '{"fk": {"columns": ["customer_id", "order_id"], "references": "customers"}}',
+            "2 column(s) cannot reference the 1-column key of main.sales.customers",
+        ),
+    ],
+)
+def test_a_key_that_is_not_the_referenced_primary_key_is_a_graph_error(
+    tmp_path: Path, foreign_keys: str, message: str
+) -> None:
+    graph = load_graph(project(tmp_path, foreign_keys))
+    found = [(d.code, d.subject, d.message) for d in graph.errors]
+    assert found == [("invalid_foreign_key", "main.sales.orders -> fk", f"foreign key fk: {message}")]
+
+
+def test_a_referenced_table_without_a_primary_key_is_a_graph_error(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    customers = root / "catalogs/main/sales/customers.py"
+    customers.write_text(customers.read_text(encoding="utf-8").replace('primary_key = ("customer_id",)', ""))
+    graph = load_graph(root)
+    assert [(d.code, d.message) for d in graph.errors] == [
+        ("invalid_foreign_key", "foreign key fk_customer: main.sales.customers declares no primary_key to reference")
+    ]

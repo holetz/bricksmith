@@ -5,14 +5,14 @@ from __future__ import annotations
 import heapq
 import json
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.declaration import DATA, VariantValue
 from bricksmith.tasks.diagnostics import ERROR, Diagnostic
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
 GRAPH_VERSION = 1
@@ -172,6 +172,53 @@ class Edge:
         )
 
 
+def _names(value: object) -> tuple[str, ...]:
+    if isinstance(value, str):
+        return (value,)
+    if isinstance(value, list | tuple):
+        return tuple(str(item) for item in cast("Sequence[object]", value))
+    return ()
+
+
+def resolve_foreign_keys(
+    node: TaskNode, edges: Iterable[Edge], nodes: Mapping[str, TaskNode], physical: Mapping[str, str]
+) -> tuple[dict[str, dict[str, object]], list[tuple[str, str]]]:
+    """Return ``node``'s foreign keys with physical references and referenced columns, plus ``(name, problem)`` pairs.
+
+    A reference is bound like a read (the node's data edge for it); its ``ref_columns`` default to the
+    producer's ``primary_key`` and must equal it. A reference with no producer is left out: the graph
+    already reports it as ``missing_producer``.
+    """
+    raw = node.metadata.get("foreign_keys")
+    if not isinstance(raw, dict):
+        return {}, []
+    bound = {e.reference: e for e in edges if e.consumer == node.id and e.kind == DATA}
+    resolved: dict[str, dict[str, object]] = {}
+    problems: list[tuple[str, str]] = []
+    for name, entry in sorted(cast("dict[str, object]", raw).items()):
+        if not isinstance(entry, dict):
+            continue
+        fields = cast("dict[str, object]", entry)
+        edge = bound.get(str(fields.get("references")))
+        producer = nodes.get(edge.producer or "") if edge else None
+        if edge is None or edge.target is None or producer is None:
+            continue
+        key = _names(producer.metadata.get("primary_key"))
+        columns = _names(fields.get("columns"))
+        wanted = _names(fields.get("ref_columns")) or key
+        if not key:
+            problems.append((name, f"{edge.target} declares no primary_key to reference"))
+        elif wanted != key:
+            problems.append((name, f"ref_columns {list(wanted)} are not the primary key {list(key)} of {edge.target}"))
+        elif len(columns) != len(key):
+            problems.append(
+                (name, f"{len(columns)} column(s) cannot reference the {len(key)}-column key of {edge.target}")
+            )
+        else:
+            resolved[name] = {"columns": list(columns), "references": physical[edge.target], "ref_columns": list(key)}
+    return resolved, problems
+
+
 @dataclass(frozen=True)
 class TaskGraph:
     """The complete graph: every task, output, read and diagnostic, valid or not."""
@@ -199,6 +246,12 @@ class TaskGraph:
                 return node
         msg = f"no task {task_id!r} in the graph"
         raise ValidationError(msg)
+
+    def foreign_keys(self, task_id: str) -> dict[str, dict[str, object]]:
+        """Return the task's foreign keys resolved to physical tables and referenced key columns."""
+        nodes = {node.id: node for node in self.tasks}
+        physical = {output.name: output.physical for output in self.outputs}
+        return resolve_foreign_keys(self.task(task_id), self.edges, nodes, physical)[0]
 
     def dependencies(self, task_id: str, *, kind: str = DATA) -> tuple[str, ...]:
         """Return the producers ``task_id`` reads through edges of ``kind``, sorted."""
