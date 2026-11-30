@@ -97,6 +97,7 @@ class _Chain:
     mixins: list[type[Task]] = field(default_factory=list)
     assigned: dict[str, tuple[_Module, ast.expr]] = field(default_factory=dict)
     methods: dict[str, tuple[_Module, _Function]] = field(default_factory=dict)
+    lineage: dict[str, list[tuple[_Module, _Function]]] = field(default_factory=dict)
     unfollowed: list[tuple[_Module, ast.expr]] = field(default_factory=list)
     consistent: bool = True
 
@@ -334,6 +335,7 @@ class _Scanner:
                 for name in vars(item):
                     result.assigned.pop(name, None)
                     result.methods.pop(name, None)
+                    result.lineage.pop(name, None)
                 continue
             owner, cls = item
             for statement in cls.body:
@@ -343,6 +345,7 @@ class _Scanner:
                     result.methods.pop(assigned[0], None)
                 elif isinstance(statement, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     result.methods[statement.name] = (owner, statement)
+                    result.lineage.setdefault(statement.name, []).insert(0, (owner, statement))
                     result.assigned.pop(statement.name, None)
         self._chains[key] = result
         return result
@@ -358,11 +361,14 @@ class _Scanner:
         seen: set[object],
         *,
         methods: Mapping[str, tuple[_Module, _Function]] | None = None,
+        lineage: Mapping[str, list[tuple[_Module, _Function]]] | None = None,
     ) -> None:
         """Collect literal context reads in ``function`` and in resolvable helpers given the context.
 
         With ``methods``, ``function`` is a method: its first parameter is the instance and
-        ``self.<method>(...)`` calls are followed into the class chain.
+        ``self.<method>(...)`` calls are followed into the class chain, and ``super().<method>(...)``
+        calls into the next class that defines the method (``lineage`` lists each method's definitions,
+        nearest class first).
         """
         key = (module.path, function.lineno, function.name, context)
         if key in seen or not context:
@@ -393,7 +399,10 @@ class _Scanner:
                 and func.value.id == instance
                 else None
             )
-            callee = method or self._callee(module, func)
+            upper = self._super_callee(function, func, lineage) if methods is not None else None
+            callee = method or upper or self._callee(module, func)
+            if upper is not None:
+                method = upper
             if callee is None:
                 found.unfollowed.add((module.relative, node.lineno, _dotted(func) or "<expression>"))
                 continue
@@ -401,7 +410,37 @@ class _Scanner:
             parameters = _positional(callee[1])[1 if method else 0 :]
             accepted = {*parameters, *(arg.arg for arg in arguments.kwonlyargs)}
             bound = {parameters[i] for i in positions if i < len(parameters)} | {k for k in keywords if k in accepted}
-            self.infer(callee[0], callee[1], frozenset(bound), found, seen, methods=methods if method else None)
+            self.infer(
+                callee[0],
+                callee[1],
+                frozenset(bound),
+                found,
+                seen,
+                methods=methods if method else None,
+                lineage=lineage if method else None,
+            )
+
+    @staticmethod
+    def _super_callee(
+        function: _Function,
+        func: ast.expr,
+        lineage: Mapping[str, list[tuple[_Module, _Function]]] | None,
+    ) -> tuple[_Module, _Function] | None:
+        """Return the next definition of the method after ``function`` when ``func`` is ``super().<method>``."""
+        if not (
+            isinstance(func, ast.Attribute)
+            and isinstance(func.value, ast.Call)
+            and isinstance(func.value.func, ast.Name)
+            and func.value.func.id == "super"
+            and not func.value.args
+            and lineage is not None
+        ):
+            return None
+        stack = lineage.get(func.attr, [])
+        position = next((i for i, item in enumerate(stack) if item[1] is function), None)
+        if position is None or position + 1 >= len(stack):
+            return None
+        return stack[position + 1]
 
     @staticmethod
     def _read_call(module: _Module, node: ast.Call, method: str, found: _Found) -> None:
@@ -535,7 +574,15 @@ class _Scanner:
         for entry in _ENTRY_METHODS:
             if entry in chain.methods:
                 owner, method = chain.methods[entry]
-                self.infer(owner, method, frozenset(_positional(method)[1:2]), found, seen, methods=chain.methods)
+                self.infer(
+                    owner,
+                    method,
+                    frozenset(_positional(method)[1:2]),
+                    found,
+                    seen,
+                    methods=chain.methods,
+                    lineage=chain.lineage,
+                )
         subject = f"{scope[0]}.{scope[1]}.{declaration.name}"
         for path, line in sorted(found.dynamic):
             message = (
