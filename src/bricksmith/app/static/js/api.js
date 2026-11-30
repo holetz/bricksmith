@@ -1,0 +1,21 @@
+// The JSON API: one function for reads and writes; a refusal throws with the server's message and status.
+export async function api(path, body) {
+  const init = body
+    ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
+    : {};
+  const reply = await fetch(path, init);
+  const data = await reply.json();
+  if (!reply.ok) {
+    const error = new Error(data.error || String(reply.status));
+    error.status = reply.status;
+    throw error;
+  }
+  return data;
+}
+
+// Today plus some days, as YYYY-MM-DD (the policy's today, so the bounds match the server's).
+export function addDays(day, days) {
+  const date = new Date(day + "T00:00:00Z");
+  date.setUTCDate(date.getUTCDate() + days);
+  return date.toISOString().slice(0, 10);
+}

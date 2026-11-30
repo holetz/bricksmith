@@ -141,8 +141,8 @@ input, select, textarea {
 input[type="checkbox"] { width: 1rem; height: 1rem; padding: 0; accent-color: var(--accent); }
 textarea { font-family: var(--mono); width: 100%; }
 .form { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: flex-end; margin-top: var(--space-3); }
-.form .field { display: grid; gap: var(--space-1); }
-.form .field > span { color: var(--muted); font-size: var(--text-sm); }
+.field { display: grid; gap: var(--space-1); }
+.field > span { color: var(--muted); font-size: var(--text-sm); }
 .form .wide { flex: 1 1 18rem; }
 .hint { color: var(--muted); font-size: var(--text-sm); margin: var(--space-1) 0; }
 
@@ -162,6 +162,7 @@ textarea { font-family: var(--mono); width: 100%; }
 .status-card.red { border-left-color: var(--red); }
 .status-card.yellow { border-left-color: var(--yellow); }
 .status-card.green { border-left-color: var(--green); }
+.status-card .badge { justify-self: start; }
 .status-card .name { font-weight: 600; font-size: var(--text-lg); overflow-wrap: anywhere; }
 .status-card .meta { display: flex; justify-content: space-between; color: var(--muted); font-size: var(--text-sm); }
 .status-card .kind { text-transform: uppercase; letter-spacing: 0.05em; font-size: 0.7rem; color: var(--muted); }

@@ -5,104 +5,10 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Monitoring workspace</title>
 <link rel="stylesheet" href="/static/app.css">
-<script src="/static/app.js" defer></script>
+<script src="/static/vendor/echarts.min.js" defer></script>
+<script type="module" src="/static/js/main.js"></script>
 </head>
 <body>
-<header><h1>Monitoring workspace</h1><span id="age"></span></header>
-<div id="err" role="alert"></div>
-
-<section id="overview">
-  <h2>Overview</h2>
-  <table id="entities"></table>
-</section>
-
-<section id="detail" hidden>
-  <h2 id="title"></h2>
-  <div class="filters">
-    <label>column <select id="column"></select></label>
-    <label>metric <select id="metric"></select></label>
-    <label>segment <select id="segment"></select></label>
-  </div>
-  <svg id="chart" width="720" height="240" role="img" aria-label="series with trend band and marks"></svg>
-
-  <h3>Alert queue</h3>
-  <p class="hint">Tick alerts to decide on all of them at once; a decision no run has folded yet is marked
-    <span class="pending">pending</span>.</p>
-  <table id="alerts"></table>
-  <form id="actform">
-    <input name="alert_id" placeholder="alert id (or tick alerts)">
-    <select name="action" id="action">
-      <option value="ignore">ignore</option><option value="snooze">snooze</option>
-      <option value="closed">close</option><option value="analysis">analysis</option>
-    </select>
-    <select name="resolution" id="resolution" class="stability-only"></select>
-    <input name="valid_until" id="until" type="date">
-    <input name="reason" placeholder="reason" required>
-    <button>Save decision</button>
-  </form>
-
-  <h3>Run history</h3>
-  <table id="runs"></table>
-
-  <div class="stability-only">
-    <h3>Marks in force</h3>
-    <table id="marks"></table>
-    <form id="markform">
-      <input name="period" placeholder="period" required>
-      <select name="mark">
-        <option>accepted</option><option>excluded</option><option>regime_change</option><option>invalid</option>
-        <option value="unmark">unmark</option>
-      </select>
-      <input name="reason" placeholder="reason" required>
-      <button>Save mark</button>
-    </form>
-    <h3>Reprocess</h3>
-    <form id="redoform">
-      <input name="periods" placeholder="2026-01,2026-02..2026-03" required>
-      <button>Run job</button>
-    </form>
-  </div>
-
-  <div id="settings" hidden>
-    <h3>Settings</h3>
-    <p class="hint">Parameters kept as data. A change that tightens the value in effect applies at once; one that relaxes
-      it waits for an approver who is not its author.</p>
-    <table id="seteffective"></table>
-    <h4>Proposals waiting for approval</h4>
-    <table id="setpending"></table>
-    <form id="setdecideform">
-      <input name="change_id" placeholder="change id (or pick a proposal)" required>
-      <input name="reason" placeholder="reason" required>
-      <select name="decision"><option value="approve">approve</option><option value="reject">reject</option></select>
-      <button>Decide</button>
-    </form>
-    <h4>Change a parameter</h4>
-    <form id="setform">
-      <select name="kind" id="setkind"></select>
-      <input name="key" placeholder="key (rule id or metric)">
-      <textarea name="body" id="setbody" rows="4" cols="60" placeholder="value as JSON" required></textarea>
-      <input name="effective_from" type="date">
-      <input name="reason" placeholder="reason" required>
-      <button name="go" value="preview">Preview</button>
-      <button name="go" value="propose">Propose</button>
-    </form>
-    <pre id="setpreview"></pre>
-    <h4>History</h4>
-    <table id="sethistory"></table>
-  </div>
-
-  <div class="model-only">
-    <h3>Replay</h3>
-    <form id="replayform">
-      <input name="as_of" type="date">
-      <button>Preview the alerts a run rebuilds</button>
-    </form>
-    <table id="replay"></table>
-    <h3>Rerun</h3>
-    <form id="rerunform">
-      <button>Run the job (re-judges and folds the decisions)</button>
-    </form>
-  </div>
-</section>
+<div id="root"></div>
 </body>
 </html>

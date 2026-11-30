@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 from typing import TYPE_CHECKING, Any
 
@@ -40,9 +41,10 @@ def harness() -> Iterator[Harness]:
 class Session:
     """A page with its console and its requests recorded, for one test."""
 
-    def __init__(self, page: Any, harness: Harness, shots: Path) -> None:  # noqa: ANN401
+    def __init__(self, context: Any, harness: Harness, shots: Path) -> None:  # noqa: ANN401
         """Listen to the console, the page errors and the requests."""
-        self.page, self.harness, self.shots = page, harness, shots
+        self.context, self.page, self.harness, self.shots = context, context.new_page(), harness, shots
+        page = self.page
         self.console: list[str] = []
         self.posts: list[tuple[str, str]] = []
         page.on(
@@ -50,6 +52,10 @@ class Session:
         )
         page.on("pageerror", lambda e: self.console.append(f"pageerror: {e}"))
         page.on("request", lambda r: self.posts.append((r.url, r.post_data or "")) if r.method == "POST" else None)
+
+    def sent(self, path: str) -> list[dict[str, Any]]:
+        """Return the JSON bodies the page posted to ``path``, oldest first."""
+        return [json.loads(body) for url, body in self.posts if url.endswith(path)]
 
     def shot(self, name: str) -> None:
         """Save a screenshot under the test's temporary directory (an artefact, never an assertion)."""
@@ -59,11 +65,12 @@ class Session:
 @pytest.fixture
 def session(browser: Any, harness: Harness, tmp_path: Path) -> Iterator[Session]:  # noqa: ANN401
     """A fresh browser context on the harness; screenshots go to ``tmp_path`` (or ``$BRICKSMITH_SHOTS``)."""
-    context = browser.new_context(viewport={"width": 1280, "height": 900})
-    page = context.new_page()
+    context = browser.new_context(
+        viewport={"width": 1280, "height": 900}, extra_http_headers={"x-forwarded-email": "ana@example.com"}
+    )
     shots = tmp_path
     if os.environ.get("BRICKSMITH_SHOTS"):
         shots = tmp_path.__class__(os.environ["BRICKSMITH_SHOTS"])
         shots.mkdir(parents=True, exist_ok=True)
-    yield Session(page, harness, shots)
+    yield Session(context, harness, shots)
     context.close()
