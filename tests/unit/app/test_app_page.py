@@ -20,7 +20,8 @@ JS = Path(str(STATIC.joinpath("js")))
 MODULES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
 VIEWS = (
     *("alerts", "api", "charts/core", "charts/filters", "charts/heatmap", "charts/periods", "charts/series-chart"),
-    *("detail", "format", "lib", "main", "marks", "overview", "replay", "runs", "series", "settings", "ui"),
+    *("detail", "format", "keys", "lib", "main", "marks", "overview", "panel", "queue", "replay", "runs", "series"),
+    *("settings", "ui"),
 )
 
 

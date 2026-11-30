@@ -112,7 +112,27 @@ the generated job forwards to the runner as `--reprocess`.
 
 ## Deciding from the app
 
-The decision form writes the same action rows as the `act` verbs; it adds no kind of row:
+### Triage the queue
+
+The Alerts tab is built to clear dozens of alerts in a sitting:
+
+- **Find**: sort by any column; filter by severity, state, column, metric, segment and pending; search the messages;
+  group by column, metric or segment, with counts and collapsible groups.
+- **Select**: tick alerts, shift-click a second one to select the range between them in the order on screen, or
+  press "Select all N matching" to select exactly the filtered alerts. The sticky action bar at the bottom shows what
+  the decision will apply to (the selection, else the focused alert), the action, the end date within the window the
+  policy allows, the reason and one confirm.
+- **Keyboard**: `j`/`k` move, `x` selects, `i` ignore, `s` snooze, `c` close, `a` analysis (each sets the action and
+  moves to the reason, which is always required), `/` searches, `?` lists them. Shortcuts are off while you type in a
+  field.
+- **Side panel**: a click opens the alert's message, the timeline of its decisions and its series focused on the
+  alert's period; `Esc` closes it.
+- **Immediate feedback**: a decision shows as pending at once. If the server answers `409` the newer decision replaces
+  it and a notice names it; on any other error the row returns to what it was and the message is shown. Only the
+  alerts, the actions and the status are read again, not the whole detail. A selection of more than 200 alerts is sent
+  in batches of at most 200, each confirmed before it goes.
+
+The decision bar writes the same action rows as the `act` verbs; it adds no kind of row:
 
 - **ignore** is a `risk_accepted` with an end date. The date is pre-filled with the project default (7 days) and may be
   moved up to the project maximum (90 days); a missing date, a date before today or one past the maximum is refused.
@@ -123,8 +143,8 @@ The decision form writes the same action rows as the `act` verbs; it adds no kin
   closures take none, as `model-monitoring act`.
 - **analysis** records that someone is looking, with no date.
 
-Tick several alerts in the queue to apply one decision to all of them (`POST /api/<monitor>/actions`, at most 200
-targets): every target is validated and version-checked before the first row is appended, so one bad target writes
+Select several alerts in the queue to apply one decision to all of them (`POST /api/<monitor>/actions`, at most 200
+targets per request): every target is validated and version-checked before the first row is appended, so one bad target writes
 nothing. Every row is still signed by the forwarded identity.
 
 Writes are idempotent and refuse stale versions. Each alert in the queue carries `seen`, the id of its latest decision,

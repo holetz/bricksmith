@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The monitoring app's Alerts tab is a triage tool: sort by any column, filter by severity, state, column, metric,
+  segment and pending, search the messages and group by column, metric or segment; select by click, shift-click range
+  or "select all matching"; decide from a sticky action bar bounded by the policy window, in confirmed batches of at
+  most 200; keyboard shortcuts (`j`/`k`, `x`, `i`/`s`/`c`/`a`, `/`, `?`); and a side panel with the alert's decision
+  timeline and its series. A decision shows as pending at once, rolls back on an error, shows the newer row on a `409`,
+  and refreshes only the alerts, actions and status. No route or decision kind changes.
 - The monitoring app's Series tab draws rich ECharts views from the series it already reads: axes by period, points
   coloured by light, the green and red limits as dashed lines, the trend band, labelled mark pins, tooltips, zoom with a
   range slider and a legend that toggles each element. Searchable multi-selects compare several segments, metrics or
