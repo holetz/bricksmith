@@ -5,8 +5,11 @@ reads another user's entry. Each entry carries the *data version* it was compute
 from a probe the caller supplies (the latest finished run and the latest decision); it is asked at most every
 ``probe_seconds`` per identity and monitor, never per request. A hit needs the same version and an age within
 ``max_age``. An entry whose version moved but whose age is within ``stale_seconds`` is served once, flagged ``stale``,
-and refreshed in the background (stale-while-revalidate). A write drops exactly the keys it can change
-(:meth:`ReadCache.invalidate`) and forgets the probed version of their monitor, so the next read looks again.
+and refreshed in the background (stale-while-revalidate). Concurrent probes of one identity and monitor, and
+concurrent misses of one key, are coalesced (single flight): one caller probes or computes and the others wait for
+the same value, or the same exception, so a page's parallel reads of one entity pay one probe and one computation
+each. A write drops exactly the keys it can change (:meth:`ReadCache.invalidate`) and forgets the probed version of
+their monitor, so the next read looks again.
 
 Pure: no web framework and no client; the app wires the probe and the computation.
 """
@@ -73,6 +76,15 @@ class Metrics:
         }
 
 
+class _Flight:
+    """One computation in progress: its waiters block on ``done`` and read the leader's ``value`` or ``error``."""
+
+    def __init__(self) -> None:
+        self.done = threading.Event()
+        self.value: Any = None
+        self.error: BaseException | None = None
+
+
 def _thread(job: Callable[[], None]) -> None:
     threading.Thread(target=job, daemon=True).start()
 
@@ -97,6 +109,7 @@ class ReadCache:
         self._entries: OrderedDict[Key, _Entry] = OrderedDict()
         self._versions: dict[tuple[str, str], tuple[Hashable, float]] = {}
         self._refreshing: set[Key] = set()
+        self._flights: dict[Hashable, _Flight] = {}
         self._lock = threading.Lock()
         self.metrics = Metrics()
 
@@ -112,11 +125,15 @@ class ReadCache:
             known = self._versions.get((identity, monitor))
             if known is not None and now - known[1] < self.probe_seconds:
                 return known[0]
-        found = probe()  # outside the lock: a probe is a warehouse round trip
-        with self._lock:
-            self.metrics.probes += 1
-            self._versions[identity, monitor] = (found, self._clock())
-        return found
+
+        def look() -> Hashable:
+            found = probe()  # outside the lock: a probe is a warehouse round trip
+            with self._lock:
+                self.metrics.probes += 1
+                self._versions[identity, monitor] = (found, self._clock())
+            return found
+
+        return self._single(("probe", identity, monitor), look)
 
     def get(self, key: Key, probe: Callable[[], Hashable], compute: Callable[[], Any]) -> tuple[Any, str]:
         """Return ``(value, how)``: from the cache (``hit``, ``stale``) or computed (``miss``)."""
@@ -143,9 +160,36 @@ class ReadCache:
         if serve_stale:
             self._spawn(lambda: self._refresh(key, version, compute))  # outside the lock: a refresh stores under it
             return stale, STALE
-        value = compute()
-        self._store(key, value, version)
-        return value, MISS
+
+        def build() -> Any:  # noqa: ANN401 - the read's value
+            value = compute()
+            self._store(key, value, version)
+            return value
+
+        return self._single(("read", key), build), MISS
+
+    def _single(self, flight_key: Hashable, work: Callable[[], Any]) -> Any:  # noqa: ANN401 - the work's value
+        """Run ``work`` once per ``flight_key`` at a time: concurrent callers wait for its value or its exception."""
+        with self._lock:
+            flight = self._flights.get(flight_key)
+            leader = flight is None
+            if flight is None:
+                flight = self._flights[flight_key] = _Flight()
+        if not leader:
+            flight.done.wait()
+            if flight.error is not None:
+                raise flight.error
+            return flight.value
+        try:
+            flight.value = work()
+        except BaseException as error:
+            flight.error = error
+            raise
+        finally:
+            with self._lock:
+                del self._flights[flight_key]
+            flight.done.set()
+        return flight.value
 
     def _refresh(self, key: Key, version: Hashable, compute: Callable[[], Any]) -> None:
         try:
