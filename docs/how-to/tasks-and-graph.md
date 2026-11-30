@@ -129,6 +129,9 @@ must be declared:
 - A computed name (`ctx.read(f"totals_{region}")`) is reported as `dynamic_read`. It is an error
   until the task declares its reads.
 - A context passed to a function discovery cannot follow is reported as `unfollowed_helper`.
+- `super().build(ctx)` and `super().run(ctx)` are followed to the next project class in the linearization that
+  defines the method, so the literal reads a parent class makes are inferred without redeclaring them. A `super()` call
+  with no project class left to follow (the built-in base) is still `unfollowed_helper`.
 
 ## Variants
 

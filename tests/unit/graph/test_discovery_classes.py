@@ -243,6 +243,54 @@ def test_an_unknown_self_method_given_the_context_is_unfollowed(tmp_path: Path) 
     ]
 
 
+def test_super_calls_are_followed_to_the_next_class_that_defines_the_method(tmp_path: Path) -> None:
+    files = {
+        "catalogs/main/s/a.py": """
+            from bricksmith.tasks import Task
+
+            class Grand(Task):
+                abstract = True
+
+                def build(self, ctx):
+                    return ctx.read_external("crm.accounts")
+
+            class Parent(Grand):
+                abstract = True
+
+                def build(self, ctx):
+                    ctx.read("orders")
+                    return super().build(ctx)
+
+            class Child(Parent):
+                def build(self, context):
+                    context.read_state("child")
+                    return super().build(context)
+        """,
+    }
+    discovery = found(tmp_path, files)
+    (child,) = discovery.definitions
+    assert reads(child) == {
+        ("orders", "data", "inferred"),
+        ("child", "temporal", "inferred"),
+        ("crm.accounts", "external", "inferred"),
+    }
+    assert discovery.diagnostics == ()
+
+
+def test_a_super_call_with_no_project_class_to_follow_stays_unfollowed(tmp_path: Path) -> None:
+    files = {
+        "catalogs/main/s/a.py": """
+            from bricksmith.tasks import Task
+
+            class A(Task):
+                def run(self, ctx):
+                    return super().run(ctx)
+        """,
+    }
+    discovery = found(tmp_path, files)
+    assert [(d.code, d.subject) for d in discovery.diagnostics] == [("unfollowed_helper", "main.s.a")]
+
+
 def test_a_non_literal_attribute_in_a_base_is_reported_where_it_is_assigned(tmp_path: Path) -> None:
     files = {
         "catalogs/main/s/bases.py": """

@@ -11,6 +11,17 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   job's serverless environment (`dependencies` and `java_dependencies`), so a task no longer fails at run time for a
   missing library. `SparkSubmit` cannot run on serverless compute, so the bundle build now refuses it with
   `unsupported_serverless_task`, and a `SparkJar` task needs `environment_version` 4 or later (`unsupported_option`).
+- Governance applies the `masks` and `row_filter` a `Table` declares instead of reporting them as unavailable. A value is a
+  function or `function(col, col)`; the planner renders `ALTER COLUMN ... SET MASK` (with `USING COLUMNS`) and
+  `SET ROW FILTER ... ON (...)`, compares them with the function read from `information_schema.column_masks` and
+  `row_filters`, and replaces a different one. Undeclared masks and filters stay external and are never dropped; views,
+  schemas and catalogs keep the control `unavailable`.
+- A failed or blocked task now fails its Databricks job task: `bricksmith-run` ends the process with the run's exit code
+  (`SystemExit`), because a `python_wheel_task` ignores a returned value and the run used to end SUCCESS. A monitor
+  check that errors under the default `gate.on_error: warn` still does not fail the task; use `on_error: fail`. Redeploy
+  the bundle to pick up the new entry point.
+- Static discovery follows `super().build(ctx)` and `super().run(ctx)` to the next project class in the linearization,
+  so literal reads inherited from a parent task class are inferred and need not be redeclared with `reads`.
 - A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
   (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
@@ -26,6 +37,9 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
 - Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
   the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
   merge, in both the stability and the model monitoring hooks.
+- A `MetricView` can take its source from another task's output: `source_output = "orders"` (and a join entry
+  `{"name", "output", "on"}`) adds the dependency without repeating it in `reads` and resolves to the physical name of
+  the run's environment, so catalog and schema mappings apply. A literal `source` is unchanged.
 - The monitoring workspace app has its own how-to page, [Monitoring workspace app](docs/how-to/monitoring-app.md): local
   and Databricks App runs, the `uv` install route, identity and roles, deciding and writing back, parameters as data,
   caching, serving tables and the optional Lakebase accelerator. Two decisions record the choices: storage tiers and

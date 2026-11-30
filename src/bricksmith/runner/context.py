@@ -67,6 +67,14 @@ class TaskContext:
         msg = f"{self.task_id} read {kind} {name!r}, which the plan did not bind to this task"
         raise ValidationError(msg)
 
+    def resolve(self, name: str) -> str:
+        """Return the physical name the plan bound for the task output ``name`` (no read happens)."""
+        for binding in self.entry.reads:
+            if binding.kind == DATA and binding.reference == name:
+                return binding.physical
+        msg = f"{self.task_id} resolved {name!r}, which the plan did not bind to this task"
+        raise ValidationError(msg)
+
     def read(self, name: str) -> object:
         """Read an output of another task."""
         return self._read(DATA, name)
