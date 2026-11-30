@@ -22,11 +22,11 @@ def _run(session: Session, body: str, selector: str = CHART) -> Any:  # noqa: AN
     return session.page.evaluate(f"(sel) => {{ {INSTANCE} {body} }}", selector)
 
 
-def _wait(session: Session, condition: str) -> None:
+def _wait(session: Session, condition: str, selector: str = CHART) -> None:
     """Wait until ``condition`` holds over the chart's option (``series``, ``yAxis``...)."""
     session.page.wait_for_function(
         f"(sel) => {{ const o = {INSTANCE_OF}.getOption(); return o.{condition}; }}",
-        arg=CHART,
+        arg=selector,
     )
 
 
@@ -154,3 +154,43 @@ def test_a_model_draws_one_line_per_version(session: Session, harness: Harness) 
     _wait(session, "series.length === 2")
     assert sorted(s["name"] for s in _option(session)["series"]) == ["v2", "v3"]
     assert session.console == []
+
+
+HEAT = "[data-test=heatmap]"
+
+
+def _click_chart(session: Session, selector: str, finder: str) -> None:
+    """Click a drawn item of the chart at ``selector`` (``finder`` gives its pixel inside the chart)."""
+    where = _inside(session, selector, finder)
+    session.page.locator(selector).scroll_into_view_if_needed()
+    box = session.page.locator(selector).bounding_box()
+    assert box is not None
+    session.page.mouse.move(box["x"] + where["x"] - 15, box["y"] + where["y"])
+    session.page.mouse.click(box["x"] + where["x"], box["y"] + where["y"])
+
+
+def test_the_heatmap_has_one_cell_per_column_and_period_and_a_click_opens_that_series(
+    session: Session, harness: Harness
+) -> None:
+    _open(session, harness)
+    session.page.locator("[data-test=view-heatmap]").click()
+    option = _option(session, HEAT)
+    cells = option["series"][0]["data"]
+    assert len(cells) == 2 * 12 and option["yAxis"][0]["data"] == ["amount", "country"]
+    assert sorted({c["value"][2] for c in cells}) == [1, 2, 3]  # green, yellow and red cells
+    assert [c["value"] for c in cells if c["value"][2] == 3] == [[11, 0, 3]]  # the one red cell: amount, 2026-01
+    session.shot("heatmap-light")
+    _click_chart(session, HEAT, "(c) => c.convertToPixel({ seriesIndex: 0 }, ['2026-01', 'amount'])")
+    expect(session.page.locator("[data-test=view-series]")).to_have_attribute("aria-pressed", "true")
+    expect(session.page.locator("[data-test=filter-metric]").get_by_label("psi", exact=True)).to_be_checked()
+    _wait(session, "yAxis[0].name === 'Psi'")
+    assert _option(session)["series"][-1]["data"][-1]["value"] == 0.31  # the series of the clicked cell
+    assert session.console == []
+
+
+def test_the_heatmap_rows_can_be_the_segments_of_one_column(session: Session, harness: Harness) -> None:
+    _open(session, harness)
+    session.page.locator("[data-test=view-heatmap]").click()
+    session.page.locator("[data-test=heatmap-rows]").select_option("segment")
+    _wait(session, "yAxis[0].data.length === 3", HEAT)
+    assert _option(session, HEAT)["yAxis"][0]["data"] == ["(overall)", "store", "web"]

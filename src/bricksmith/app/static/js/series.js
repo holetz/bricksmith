@@ -5,11 +5,12 @@ import { Block } from "./ui.js";
 import { Chart } from "./charts/core.js";
 import { MultiSelect } from "./charts/filters.js";
 import { seriesOption } from "./charts/series-chart.js";
+import { heatmapModel, heatmapOption, OVERALL } from "./charts/heatmap.js";
 import { label } from "./format.js";
 
 const distinct = (points, field) => [...new Set(points.map((p) => p[field] ?? "").filter((v) => v !== ""))].sort(
   (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
-const OVERALL = "(overall)";
+const VIEWS = [["series", "Series"], ["heatmap", "Heatmap"]];
 
 // The selection of one filter: what the analyst chose that still exists, else the default.
 const keep = (picked, options, fallback) => {
@@ -19,6 +20,8 @@ const keep = (picked, options, fallback) => {
 
 export function SeriesTab({ resource, theme }) {
   const [filter, setFilter] = useState({});
+  const [view, setView] = useState("series");
+  const [rowsBy, setRowsBy] = useState("column");
   const points = resource.data || [];
   const options = useMemo(() => {
     const segments = distinct(points, "segment").map((v) => ({ value: v, text: v }));
@@ -55,6 +58,18 @@ export function SeriesTab({ resource, theme }) {
   const metric = chosen.metric.length === 1 ? chosen.metric[0] : "";
   const build = useMemo(() => (t) => seriesOption(entries, metric, t), [entries, metric]);
 
+  const model = useMemo(() => heatmapModel(
+    points.filter((p) => p.metric === chosen.metric[0] && (rowsBy === "column" || !chosen.column || p.column === chosen.column)),
+    rowsBy), [points, chosen.metric[0], chosen.column, rowsBy]);
+  const buildHeat = useMemo(() => (t) => heatmapOption(model, t), [model]);
+  // A cell opens the series of its row: the same filters, narrowed to that column or segment.
+  const openCell = ({ data }) => {
+    if (!data || !data.cell) return;
+    const { point } = data.cell;
+    setFilter({ ...filter, column: point.column || chosen.column, metric: [point.metric], segment: [point.segment || ""] });
+    setView("series");
+  };
+
   const columns = html`<label class="field"><span>${label("column")}</span>
     <select value=${chosen.column} onChange=${(e) => set("column")(e.target.value)} data-test="filter-column">
       ${options.column.map((o) => html`<option value=${o.value}>${o.text}</option>`)}
@@ -64,7 +79,15 @@ export function SeriesTab({ resource, theme }) {
   return html`<${Block} title="Series" resource=${resource} testid="series">
     <div class="filters">${options.column.length ? columns : null}${multi("metric", "Metrics")}${multi("segment", "Segments")}
       ${options.version.length > 1 ? multi("version", "Versions") : null}</div>
-    ${entries.length ? html`<${Chart} build=${build} theme=${theme} tall=${true}
+    <div class="views" role="group" aria-label="Chart view">${VIEWS.map(([id, text]) => html`<button type="button" class="btn"
+      aria-pressed=${view === id} data-test=${"view-" + id} onClick=${() => setView(id)}>${text}</button>`)}</div>
+    ${view === "heatmap" ? html`<div class="filters"><label class="field"><span>Rows by</span>
+      <select value=${rowsBy} onChange=${(e) => setRowsBy(e.target.value)} data-test="heatmap-rows">
+        <option value="column">Column</option><option value="segment">Segment</option></select></label></div>
+      ${model.cells.length ? html`<${Chart} build=${buildHeat} theme=${theme} onPick=${openCell} testid="heatmap" tall=${true}
+        summary=${`Heatmap of the ${label(chosen.metric[0] || "metric")} light: ${model.rows.length} rows by ${model.periods.length} periods`} />`
+        : html`<div class="empty">No point matches these filters.</div>`}`
+    : entries.length ? html`<${Chart} build=${build} theme=${theme} tall=${true}
       summary=${`Series chart of ${chosen.column} ${entries.map((e) => e.name).join(", ")}: ${entries[0].points.length} periods`} />`
       : html`<div class="empty">No point matches these filters.</div>`}
   </${Block}>`;
