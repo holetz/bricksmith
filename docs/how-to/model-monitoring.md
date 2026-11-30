@@ -91,6 +91,7 @@ task that writes its outputs itself); it never sets the kind. Every key below is
 | `psi_limits`, `min_rows_per_bin`, `psi_smoothing` | Small-sample handling of `psi`, `csi`, `grade_psi` and `exclusion_psi`, with the same keys and meaning as in [stability](stability.md#small-samples-and-psi). `psi_limits: sample_size` raises the limits to the sampling-noise floor of the sample sizes and stores the limits that judged each row in `green_limit` and `red_limit`; `min_rows_per_bin` reports `insufficient_volume` below that many rows per bin; `psi_smoothing: laplace` adds one pseudo-count to every bin. Defaults here are `fixed`, `0` and `epsilon`, so existing declarations produce the same results. |
 | `settings` | `{"table": "catalog.schema.monitoring_settings"}`: parameters kept as data and changed with four eyes. See [Parameters kept as data](#parameters-kept-as-data). |
 | `scope`, `prefix` | Where the tables live (default: the output's schema) and their name prefix (default `model_monitoring_`). |
+| `views`, `serving`, `serving_sync` | `views: true` makes the run create or replace the [dashboard views](#the-dashboard-views) after the run record is written; `serving: true` writes the [serving tables](#the-serving-tables); `serving_sync` lists the Lakebase synced tables (needs `serving`). All three are off by default and on a class they are `monitoring_views`, `monitoring_serving` and `monitoring_serving_sync`. |
 | `credit` | Enables the [credit-model performance checks](#credit-model-performance-checks): probability horizons, grade order, the expected-events gate, early-warning labels and the exclusion column. |
 
 Segment names and categories use the same canonical text on both engines (pure rows and Spark), as in
@@ -445,9 +446,18 @@ bricksmith model-monitoring views --scope main.monitoring --declared churn,fraud
 
 Time to resolve is in `alert_response` and `response_summary`.
 
+## The dashboard views
+
+`views: true` in the declaration (`monitoring_views = True` on a `ModelMonitor` task) makes the run create or replace
+the dashboard views printed by `bricksmith model-monitoring views` in the scope, after the run record is written
+(`CREATE OR REPLACE VIEW`, so a rerun is idempotent). A project that deploys the
+[monitoring workspace app](monitoring-app.md) over class-based tasks needs them, or its overview fails with
+`TABLE_OR_VIEW_NOT_FOUND ... model_monitoring_model_status`. The key is off by default; a view that fails to create is
+reported in the run message and never fails the check. Without it, run the printed statements yourself.
+
 ## The serving tables
 
-`serving: true` in the declaration makes the run end, after the run record is written, by replacing four small tables
+`serving: true` in the declaration (`monitoring_serving = True` on a class; `monitoring_serving_sync` for the sync) makes the run end, after the run record is written, by replacing four small tables
 in the scope, selected from the views that trust finished runs (which the same step creates), so their counts match
 those views:
 

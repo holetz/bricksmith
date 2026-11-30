@@ -65,6 +65,8 @@ class StabilityMonitor(Task, builtin=True, mixin=True):
         "stability_rules",
         "stability_scope",
         "stability_segments",
+        "stability_serving",
+        "stability_serving_sync",
         "stability_settings",
         "stability_settle_days",
         "stability_settle_periods",
@@ -113,6 +115,8 @@ class StabilityMonitor(Task, builtin=True, mixin=True):
     stability_rules: ClassVar[object] = None
     stability_scope: ClassVar[str | None] = None
     stability_segments: ClassVar[object] = None
+    stability_serving: ClassVar[bool | None] = None
+    stability_serving_sync: ClassVar[Sequence[str] | None] = None
     stability_settings: ClassVar[Mapping[str, object] | None] = None
     stability_settle_days: ClassVar[int | None] = None
     stability_settle_periods: ClassVar[int | None] = None
@@ -167,9 +171,12 @@ class ModelMonitor(Task, builtin=True, mixin=True):
         "monitoring_score",
         "monitoring_score_bins",
         "monitoring_segment",
+        "monitoring_serving",
+        "monitoring_serving_sync",
         "monitoring_settings",
         "monitoring_trend",
         "monitoring_trend_metrics",
+        "monitoring_views",
     )
 
     monitoring_calibration_bins: ClassVar[object] = None
@@ -205,6 +212,9 @@ class ModelMonitor(Task, builtin=True, mixin=True):
     monitoring_score: ClassVar[str | None] = None
     monitoring_score_bins: ClassVar[object] = None
     monitoring_segment: ClassVar[object] = None
+    monitoring_serving: ClassVar[bool | None] = None
+    monitoring_serving_sync: ClassVar[Sequence[str] | None] = None
     monitoring_settings: ClassVar[Mapping[str, object] | None] = None
     monitoring_trend: ClassVar[object] = None
     monitoring_trend_metrics: ClassVar[Sequence[str] | None] = None
+    monitoring_views: ClassVar[bool | None] = None

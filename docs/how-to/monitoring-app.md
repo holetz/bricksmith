@@ -139,7 +139,8 @@ it; it never replaces the warehouse's own result cache underneath.
 
 ## Serving tables
 
-Both monitors can end each run by replacing four small tables (`serving: true` in the declaration): status, open
+Both monitors can end each run by replacing four small tables (`serving: true` in the declaration, or
+`stability_serving` / `monitoring_serving` on a class): status, open
 alerts, a series index and incidents. They are described for each monitor in
 [the stability serving tables](stability.md#the-serving-tables) and
 [the model monitoring ones](model-monitoring.md#the-serving-tables). `--serving` makes the app read `status` and
@@ -153,7 +154,8 @@ option names a credential source, it never writes to Lakebase, and any read it c
 warehouse (counted at `GET /api/lakebase`). Needs the `postgres` extra and `--serving`.
 
 1. **Declare the sync.** Declare `serving: true` and `serving_sync: [catalog.schema.<prefix>serving_status, ...]` (the
-   names of the synced tables, a list of `catalog.schema.table`) on the monitor. After the serving tables are written
+   names of the synced tables, a list of `catalog.schema.table`) on the monitor (on a class: `stability_serving`, `stability_serving_sync`, `monitoring_serving` and
+   `monitoring_serving_sync`). After the serving tables are written
    the run starts a snapshot update of each; a failed trigger is added to the run's message and never fails the run.
    Snapshot mode needs no Change Data Feed.
 2. **Create the store.** With a Lakebase **Provisioned** database, declare the resources from Python:
