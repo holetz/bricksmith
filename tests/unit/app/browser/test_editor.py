@@ -1,0 +1,164 @@
+"""The guided settings editor in a real browser, offline: form, readable preview, chart overlay and approval."""
+# ruff: noqa: PT018 - dense assertions over a page's visible state
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING, Any
+
+from playwright.sync_api import expect
+
+from bricksmith.monitor.settings import Change, propose
+
+if TYPE_CHECKING:
+    from tests.unit.app.browser.conftest import Session
+    from tests.unit.app.browser.harness import Harness
+
+OPTION = "(sel) => echarts.getInstanceByDom(document.querySelector(sel)).getOption()"
+RULE = {"id": "amount-psi", "metric": "psi", "column": "amount", "limits": {"green": 0.1, "red": 0.25}}
+
+
+def _seed(harness: Harness, monitor: str, entity: str, setting: tuple[str, str, object]) -> None:
+    """Hold one setting in effect, as an earlier author's applied row."""
+    kind, key, body = setting
+    change = Change(monitor=monitor, entity=entity, kind=kind, key=key, body=body, reason="seed", effective_from="")
+    row = propose(harness.settings.rows(), change, author="seed@example.org", created_at="2026-01-01T00:00:00+00:00")
+    harness.settings.table.append({**row, "state": "applied"})
+
+
+def _open(session: Session, harness: Harness, entity: str = "stability/orders") -> Any:  # noqa: ANN401 - the form locator
+    session.page.goto(f"{harness.url}/#/{entity}/settings")
+    form = session.page.locator("[data-test=settings-form]")
+    expect(form).to_be_visible()
+    return form
+
+
+def _fill(form: Any, **fields: str) -> None:  # noqa: ANN401 - a locator
+    for name, value in fields.items():
+        form.locator(f"[data-field={name}]").fill(value)
+    form.locator("[name=reason]").fill("review")
+
+
+def _option(session: Session, selector: str) -> dict[str, Any]:
+    session.page.wait_for_selector(f"{selector} canvas")
+    return session.page.evaluate(OPTION, selector)
+
+
+def test_the_form_shows_the_value_in_effect_for_the_chosen_kind_and_key(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", RULE))
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    expect(form.locator("[data-test=editor-current]")).to_contain_text('"red":0.25')
+    expect(form.locator("[data-field=green]")).to_have_value("0.1")
+    expect(form.locator("[data-field=red]")).to_have_value("0.25")
+    expect(form.locator("[data-field=metric]")).to_have_value("psi")
+    form.locator("[name=kind]").select_option("persistence")
+    expect(form.locator("[data-field=close_after]")).to_be_visible()
+    expect(form.locator("[data-test=editor-current]")).to_contain_text("defaults apply")
+
+
+def test_the_advanced_toggle_shows_the_same_value_as_json(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", RULE))
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    form.locator("[data-field=red]").fill("0.3")
+    form.locator("[data-test=editor-advanced]").click()
+    assert json.loads(form.locator("[name=body]").input_value())["limits"]["red"] == 0.3
+    form.locator("[name=body]").fill(json.dumps({**RULE, "limits": {"green": 0.1, "red": 0.35}}))
+    form.locator("[data-test=editor-advanced]").click()
+    expect(form.locator("[data-field=red]")).to_have_value("0.35")
+
+
+def test_a_preview_reads_as_a_diff_a_direction_and_lists_and_draws_the_proposed_limits(
+    session: Session, harness: Harness
+) -> None:
+    _seed(harness, "model", "churn", ("limits", "psi", {"green": 0.1, "red": 0.25, "direction": "higher"}))
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    _fill(form, green="0.05", red="0.08")
+    form.get_by_role("button", name="Preview").click()
+    panel = session.page.locator("[data-test=settings-preview]")
+    expect(panel.locator("[data-test=preview-direction]")).to_contain_text("tighten")
+    expect(panel.locator("[data-test=preview-compare]")).to_contain_text("Proposed")
+    expect(panel.locator("[data-test=preview-diff]")).to_contain_text("green")
+    expect(panel.locator("[data-test=preview-opened]")).to_contain_text("Alerts opened")
+    expect(panel.locator("[data-test=preview-closed]")).to_contain_text("Alerts closed")
+    assert panel.locator("[data-test=preview-changes] tbody tr").count() > 0
+    chart = _option(session, "[data-test=preview-chart]")
+    names = [s["name"] for s in chart["series"]]
+    assert "Proposed green limit" in names and "Proposed red limit" in names and "Changed by proposal" in names
+    proposed = next(s for s in chart["series"] if s["name"] == "Proposed red limit")
+    assert {d if not isinstance(d, dict) else d["value"] for d in proposed["data"]} == {0.08}
+    changed = next(s for s in chart["series"] if s["name"] == "Changed by proposal")
+    assert len(changed["data"]) > 0
+    session.shot("preview")
+    assert session.console == []
+
+
+def test_a_relax_preview_says_it_needs_an_approver(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", RULE))
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    _fill(form, red="0.4")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=preview-direction]")).to_contain_text("relax")
+    expect(session.page.locator("[data-test=preview-direction]")).to_contain_text("needs an approver")
+    expect(session.page.locator("[data-test=preview-diff]")).to_contain_text("limits.red")
+
+
+def test_an_invalid_value_shows_the_servers_message_by_its_field(session: Session, harness: Harness) -> None:
+    form = _open(session, harness, "model/churn")
+    form.locator("[name=kind]").select_option("limits")
+    form.locator("[name=key]").fill("psi")
+    _fill(form, red="0.2")  # no green
+    form.get_by_role("button", name="Preview").click()
+    message = session.page.locator("[data-test=error-green]")
+    expect(message).to_contain_text("must be numbers")
+    assert session.sent("/api/settings/preview")[0]["kind"] == "limits"
+    assert session.page.locator("[data-test=settings-preview]").count() == 0
+
+
+def test_propose_posts_the_same_body_as_before(session: Session, harness: Harness) -> None:
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", RULE))
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    _fill(form, red="0.4")
+    form.get_by_role("button", name="Preview").click()
+    expect(session.page.locator("[data-test=settings-preview]")).to_be_visible()
+    form.get_by_role("button", name="Propose").click()
+    expect(session.page.locator("[data-test=proposal-card]")).to_have_count(1)
+    [sent] = session.sent("/api/settings/propose")
+    assert set(sent) == {"monitor", "name", "kind", "key", "body", "reason", "seen"}
+    assert sent["monitor"] == "stability" and sent["name"] == "orders" and sent["kind"] == "rule"
+    assert sent["key"] == "amount-psi" and sent["reason"] == "review" and sent["seen"]
+    assert json.loads(sent["body"]) == {**RULE, "limits": {"green": 0.1, "red": 0.4}}
+
+
+def test_a_relax_proposal_waits_its_author_cannot_approve_it_and_another_user_can(
+    session: Session, harness: Harness
+) -> None:
+    page = session.page
+    _seed(harness, "stability", "orders", ("rule", "amount-psi", RULE))
+    form = _open(session, harness)
+    form.locator("[name=key]").fill("amount-psi")
+    _fill(form, red="0.4")
+    form.get_by_role("button", name="Preview").click()
+    expect(page.locator("[data-test=settings-preview]")).to_be_visible()
+    form.get_by_role("button", name="Propose").click()
+    card = page.locator("[data-test=proposal-card]")
+    expect(card).to_have_count(1)
+    expect(card).to_contain_text("amount-psi")
+    expect(card.locator("[data-test=own-proposal]")).to_be_visible()
+    card.locator("[data-test=card-reason]").fill("mine")
+    card.get_by_role("button", name="Approve").click()
+    expect(card.locator("[data-test=card-error]")).to_be_visible()
+    assert card.locator("[data-test=card-error]").inner_text() != ""
+    session.context.set_extra_http_headers({"x-forwarded-email": "bo@example.com"})
+    card.locator("[data-test=card-reason]").fill("fine")
+    card.get_by_role("button", name="Approve").click()
+    expect(page.locator("[data-test=settings-pending]")).to_have_text("No proposal waits.")
+    history = page.locator("[data-test=settings-history] li")
+    assert history.count() == 3
+    assert [s["decision"] for s in session.sent("/api/settings/approve")] == ["approve", "approve"]
+    session.shot("approved")
