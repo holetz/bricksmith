@@ -22,6 +22,21 @@ row built by the same functions as the matching CLI verb, so the run stays the o
 [decision 0027](../decisions/0027-monitoring-app-authorization-and-lakebase-route.md) explain the choices). It needs the
 `app` extra (`pip install 'bricksmith[app]'`: FastAPI, uvicorn and the SDK); the root import stays light.
 
+## The page
+
+The page is a set of Preact components (with `htm`) and an Apache ECharts chart, vendored as pinned files under
+`src/bricksmith/app/static/vendor/` so the wheel needs no JavaScript build step and the page loads nothing from another
+origin ([decision 0028](../decisions/0028-vendored-no-build-interface-libraries.md)). The overview is a card per dataset
+and per model version above a sortable table; a card opens the detail, whose tabs (Series, Alerts, Runs, and Marks,
+Settings or Replay where they apply) live in the URL hash, so a link opens the same view and the back button works. The
+blocks of a detail load in parallel behind skeletons, the page refreshes every 60 seconds (`/?refresh=<seconds>` changes
+it) and pauses while the tab is hidden, timestamps show in your browser's time zone with the ISO value as the tooltip,
+and the theme follows your system with a toggle.
+
+Refresh a vendored library with `uv run python scripts/vendor_app_assets.py --bump <package>=<version>`; the browser
+tests (`uv run pytest tests/unit/app/browser`, which need `playwright install chromium`) drive the page offline over
+in-memory fake operations of both monitors.
+
 ## Run it locally
 
 ```bash
