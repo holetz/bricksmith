@@ -3,12 +3,13 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import AuthorizationError
 from bricksmith.storage.errors import WriteSpecError
-from bricksmith.storage.spec import OBJECT_STRATEGIES, Column, TableDefinition, WriteSpec
+from bricksmith.storage.spec import OBJECT_STRATEGIES, Column, MetricViewSpec, TableDefinition, WriteSpec
 from bricksmith.storage.sql import (
     INPUT,
     column_list,
@@ -22,7 +23,7 @@ from bricksmith.storage.sql import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Sequence
 
 CHECK, CREATE, MUTATE, POST_CHECK, GUARD = "check", "create", "mutate", "post_check", "guard"
 MUTATING = frozenset({CREATE, MUTATE})
@@ -279,9 +280,23 @@ def _scd2_steps(
     return pre, [Step(MUTATE, "close changed current rows and insert the new versions", merge)]
 
 
+def _resolved_metric_view(view: MetricViewSpec, resolved: object) -> MetricViewSpec:
+    """Apply the physical sources a run resolved from task outputs (``{"source", "joins": {name: physical}}``)."""
+    if not isinstance(resolved, Mapping):
+        return view
+    joins = resolved.get("joins")
+    mapping = joins if isinstance(joins, Mapping) else {}
+    source = resolved.get("source")
+    return replace(
+        view,
+        source=source if isinstance(source, str) else view.source,
+        joins=tuple(replace(j, source=str(mapping[j.name])) if j.name in mapping else j for j in view.joins),
+    )
+
+
 def _object_steps(spec: WriteSpec, target: str, statement: object) -> list[Step]:
     if spec.metric_view is not None:
-        body = metric_view_body(spec.metric_view)
+        body = metric_view_body(_resolved_metric_view(spec.metric_view, statement))
         sql = f"CREATE OR REPLACE VIEW {quote(target)} WITH METRICS LANGUAGE YAML AS $$\n{body}$$"
         return [Step(MUTATE, "create or replace the metric view (where available)", sql)]
     if not isinstance(statement, str) or not statement.strip():

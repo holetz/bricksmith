@@ -28,6 +28,9 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
 - Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
   the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
   merge, in both the stability and the model monitoring hooks.
+- A `MetricView` can take its source from another task's output: `source_output = "orders"` (and a join entry
+  `{"name", "output", "on"}`) adds the dependency without repeating it in `reads` and resolves to the physical name of
+  the run's environment, so catalog and schema mappings apply. A literal `source` is unchanged.
 - The monitoring workspace app has its own how-to page, [Monitoring workspace app](docs/how-to/monitoring-app.md): local
   and Databricks App runs, the `uv` install route, identity and roles, deciding and writing back, parameters as data,
   caching, serving tables and the optional Lakebase accelerator. Two decisions record the choices: storage tiers and
