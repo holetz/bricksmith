@@ -9,10 +9,10 @@ import pytest
 
 import bricksmith.tasks
 from bricksmith.errors import ValidationError
-from bricksmith.tasks import BUILTIN_BASES, Task, make_declaration
+from bricksmith.tasks import Task
 from bricksmith.tasks import base as task_base
-from bricksmith.tasks.base import builtin_base, kind_of
-from bricksmith.tasks.declaration import snake_case
+from bricksmith.tasks.base import BUILTIN_BASES, builtin_base, kind_of
+from bricksmith.tasks.declaration import make_declaration, snake_case
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -134,7 +134,9 @@ def test_run_must_be_overridden() -> None:
 def test_the_decorator_is_gone() -> None:
     assert not hasattr(bricksmith.tasks, "task")
     functions = {name for name in dir(bricksmith.tasks) if inspect.isfunction(getattr(bricksmith.tasks, name))}
-    assert functions == {"make_declaration", "variant_key"}
+    assert functions == {"variant_key"}
+    assert not hasattr(bricksmith.tasks, "make_declaration")
+    assert not hasattr(bricksmith.tasks, "BUILTIN_BASES")
     assert BUILTIN_BASES["Task"] is Task
 
 

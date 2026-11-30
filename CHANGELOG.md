@@ -7,6 +7,7 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `bricksmith.tasks` no longer exports `make_declaration` or the mutable `BUILTIN_BASES` registry; they remain importable from `bricksmith.tasks.declaration` and `bricksmith.tasks.base` for internal use. The public surface is the task bases, `TaskDeclaration`, `TaskReads`, `READ_METHODS` and `variant_key`.
 - Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
   the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
   merge, in both the stability and the model monitoring hooks.
