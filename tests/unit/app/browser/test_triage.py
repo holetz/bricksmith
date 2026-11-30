@@ -236,6 +236,7 @@ def test_keyboard_moves_selects_and_decides_on_the_selection(session: Session, h
     expect(bar.locator("[name=action]")).to_have_value("snooze")
     expect(bar.locator("[name=reason]")).to_be_focused()
     page.keyboard.type("keyboard")
+    expect(bar.locator("[name=reason]")).to_have_value("keyboard")
     # the pending badge lasts only until the answer arrives: hold the answer so the assertion cannot miss it
     page.route("**/api/stability/actions", lambda route: (page.wait_for_timeout(800), route.continue_()))
     page.keyboard.press("Enter")
