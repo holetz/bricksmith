@@ -137,7 +137,7 @@ def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
 
 def test_a_real_request_round_trip(served: str) -> None:
     with urllib.request.urlopen(f"{served}/", timeout=5) as page:  # noqa: S310 - localhost
-        assert page.status == 200 and b"/static/app.js" in page.read()
+        assert page.status == 200 and b"/static/js/main.js" in page.read()
     with urllib.request.urlopen(f"{served}/api/overview", timeout=5) as response:  # noqa: S310
         assert response.headers["Cache-Control"] == "no-store"
         assert json.loads(response.read())["monitors"]["stability"][0]["dataset"] == "orders"

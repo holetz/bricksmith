@@ -59,4 +59,5 @@ def test_the_wheel_ships_the_vendored_files_and_the_page_modules(tmp_path: Path)
         names = set(wheel.namelist())
     base = "bricksmith/app/static/"
     assert base + "vendor/echarts.min.js" in names and base + "vendor/htm-preact-standalone.module.js" in names
-    assert base + "vendor/manifest.json" in names and base + "index.html" in names
+    assert base + "vendor/manifest.json" in names and base + "index.html" in names and base + "app.css" in names
+    assert base + "js/main.js" in names and base + "js/series.js" in names
