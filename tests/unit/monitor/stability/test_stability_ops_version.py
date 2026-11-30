@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from bricksmith.monitor.stability.ops import Operations
@@ -14,18 +15,15 @@ class _Sql:
 
     def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401, ARG002
         self.calls.append(statement)
-        for table, latest in self.answers.items():
-            if table in statement:
-                return [{"latest": latest}]
-        return []
+        parts = re.findall(r"\(SELECT MAX\(`\w+`\) FROM (\S+)\) AS `(p\d)`", statement)
+        return [{alias: next((v for t, v in self.answers.items() if t in table), None) for table, alias in parts}]
 
 
 def test_the_version_joins_the_latest_run_decision_and_mark_timestamps() -> None:
     sql = _Sql({"stability_runs": "2026-02-01T10", "stability_actions": "2026-02-01T11", "stability_marks": None})
     version = Operations(sql, "main.mon").version()
     assert version == "2026-02-01T10|2026-02-01T11|"
-    assert len(sql.calls) == 3 and all(c.startswith("SELECT MAX(") for c in sql.calls)
-    assert "`finished_at`" in sql.calls[0] and "stability_runs" in sql.calls[0]
+    assert len(sql.calls) == 1 and "`finished_at`" in sql.calls[0] and "stability_runs" in sql.calls[0]
 
 
 def test_with_serving_the_run_part_is_the_serving_stamp() -> None:
@@ -44,3 +42,9 @@ def test_the_version_moves_when_a_decision_is_written() -> None:
     before = ops.version()
     answers["stability_actions"] = "t2"
     assert ops.version() != before
+
+
+def test_the_version_is_one_statement() -> None:
+    sql = _Sql({"stability_runs": "r", "stability_actions": "a", "stability_marks": "m"})
+    assert Operations(sql, "main.mon").version() == "r|a|m"
+    assert len(sql.calls) == 1 and sql.calls[0].count("SELECT MAX(") == 3 and sql.calls[0].startswith("SELECT (SELECT")

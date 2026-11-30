@@ -167,16 +167,18 @@ class ModelOperations:
     def version(self) -> str:
         """Return the data version a cache keys on: the latest finished run (serving rows when on) and latest decision.
 
-        Two one-row aggregates (``MAX`` of a timestamp column), so the probe stays cheap on a large history.
+        One statement of scalar ``MAX`` subqueries (a timestamp column each), so the probe is a single round trip and
+        stays cheap on a large history.
         """
         run = (STATUS, "served_at") if self.serving else (RUNS, "finished_at")
         parts = [(run[0], run[1]), (ACTIONS, "created_at")]
-        found = [self._latest(self._t(table), column) for table, column in parts]
-        return "|".join(found)
-
-    def _latest(self, table: str, column: str) -> str:
-        rows = self.sql.run(f"SELECT MAX(`{column}`) AS `latest` FROM {table}", {})  # noqa: S608 - validated names
-        return str(rows[0].get("latest") or "") if rows else ""
+        scalars = ", ".join(
+            f"(SELECT MAX(`{column}`) FROM {self._t(table)}) AS `p{i}`"  # noqa: S608 - validated names
+            for i, (table, column) in enumerate(parts)
+        )
+        rows = self.sql.run(f"SELECT {scalars}", {})
+        row = rows[0] if rows else {}
+        return "|".join(str(row.get(f"p{i}") or "") for i in range(len(parts)))
 
     def act(  # noqa: PLR0913 - one keyword per column a person writes
         self, *, model: str, alert_id: str, action: str, reason: str, author: str, valid_until: str = ""
