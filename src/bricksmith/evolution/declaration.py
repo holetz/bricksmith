@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
     from bricksmith.graph.model import TaskGraph
 
-_TABLE_KEYS = ("comment", "checks", "primary_key", "properties", "evolution", "maintenance")
+_TABLE_KEYS = ("comment", "checks", "primary_key", "foreign_keys", "properties", "evolution", "maintenance")
 
 
 @dataclass(frozen=True)
@@ -80,11 +80,17 @@ def declaration_from_options(options: Mapping[str, object]) -> Declaration:
 
 
 def task_declaration(graph: TaskGraph, task_id: str) -> tuple[str, Declaration]:
-    """Return the physical table a ``Table`` task writes and the declaration its attributes make."""
+    """Return the physical table a ``Table`` task writes and the declaration its attributes make.
+
+    Foreign keys reference the physical tables the graph resolves for them.
+    """
     node = graph.task(task_id)
     physical = {output.name: output.physical for output in graph.outputs}
+    options = dict(node.metadata)
+    if "foreign_keys" in options:
+        options["foreign_keys"] = graph.foreign_keys(task_id)
     try:
-        declaration = declaration_from_options(node.metadata)
+        declaration = declaration_from_options(options)
     except SchemaSpecError as error:
         msg = f"{task_id}: {error.message}"
         raise SchemaSpecError(msg) from error

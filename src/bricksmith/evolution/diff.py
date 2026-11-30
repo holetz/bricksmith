@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.evolution.errors import SchemaSpecError
-from bricksmith.evolution.model import TableSchema, normalize_expression
+from bricksmith.evolution.model import TableSchema, normalize_expression, same_foreign_key
 from bricksmith.evolution.types import (
     INCOMPATIBLE,
     SAME,
@@ -25,6 +25,7 @@ ADD_COLUMN, DROP_COLUMN, RENAME_COLUMN = "add_column", "drop_column", "rename_co
 CHANGE_TYPE, SET_NULLABLE, SET_COMMENT = "change_type", "set_nullable", "set_comment"
 ADD_CHECK, CHANGE_CHECK = "add_check", "change_check"
 SET_KEY, SET_PROPERTY, SET_TABLE_COMMENT = "set_key", "set_property", "set_table_comment"
+ADD_FOREIGN_KEY, CHANGE_FOREIGN_KEY = "add_foreign_key", "change_foreign_key"
 
 
 @dataclass(frozen=True)
@@ -112,7 +113,8 @@ def renamed_live(live: TableSchema, renames: Mapping[str, str]) -> tuple[TableSc
     key = live.primary_key
     if key is not None:
         key = tuple(renames.get(k, k) for k in key)
-    return TableSchema(columns, live.comment, live.checks, key, live.key_name, live.properties), changes
+    moved = TableSchema(columns, live.comment, live.checks, key, live.key_name, live.properties, live.foreign_keys)
+    return moved, changes
 
 
 def _diff_fields(declared: tuple[Field, ...], live: tuple[Field, ...], prefix: str) -> list[Change]:
@@ -167,7 +169,7 @@ def diff_schemas(declared: TableSchema, live: TableSchema, renames: Mapping[str,
     """Return the changes that turn ``live`` into ``declared``, in a stable order.
 
     Renames must be declared; without one, a missing and an extra column are a drop plus an add. Only
-    declared checks, keys and properties are managed; undeclared live ones are left alone.
+    declared checks, keys, foreign keys and properties are managed; undeclared live ones are left alone.
     """
     moved, changes = renamed_live(live, renames or {})
     changes = [*changes, *_diff_fields(declared.columns, moved.columns, "")]
@@ -181,6 +183,12 @@ def diff_schemas(declared: TableSchema, live: TableSchema, renames: Mapping[str,
             changes.append(Change(CHANGE_CHECK, name, have, expression))
     if declared.primary_key is not None and tuple(declared.primary_key) != tuple(moved.primary_key or ()):
         changes.append(Change(SET_KEY, "primary_key", list(moved.primary_key or ()), list(declared.primary_key)))
+    for name, want in sorted(declared.foreign_keys.items()):
+        have = live.foreign_keys.get(name)
+        if have is None:
+            changes.append(Change(ADD_FOREIGN_KEY, name, None, want.to_dict()))
+        elif not same_foreign_key(want, have):
+            changes.append(Change(CHANGE_FOREIGN_KEY, name, have.to_dict(), want.to_dict()))
     changes.extend(
         Change(SET_PROPERTY, key, live.properties.get(key), value)
         for key, value in sorted(declared.properties.items())

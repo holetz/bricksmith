@@ -13,7 +13,7 @@ from bricksmith.evolution.errors import SchemaSpecError
 from bricksmith.evolution.model import TableSchema, normalize_expression, references, substitute
 from bricksmith.evolution.types import INCOMPATIBLE, NARROW, WIDEN
 from bricksmith.storage.plan import CHECK, MUTATE, Step
-from bricksmith.storage.sql import cluster_clause, literal, quote
+from bricksmith.storage.sql import cluster_clause, foreign_key_clause, literal, quote
 
 COMPATIBLE = "compatible"
 INCOMPATIBLE_CLASS = "incompatible"
@@ -365,6 +365,21 @@ class _Builder:
             )
         return out
 
+    def foreign_keys(self, changes: list[d.Change]) -> list[Operation]:
+        """Add each missing or changed declared foreign key by name; a changed one is dropped first."""
+        out: list[Operation] = []
+        for change in sorted(changes, key=lambda c: c.path):
+            key = self.declared.foreign_keys[change.path]
+            if change.kind == d.CHANGE_FOREIGN_KEY:
+                text = f"drop foreign key {key.name} (its columns or reference changed)"
+                drop = self.alter(f"DROP CONSTRAINT {quote(key.name)}")
+                out.append(self.op("drop_foreign_key", key.name, COMPATIBLE, text, drop))
+            text = f"add foreign key {key.name} ({', '.join(key.columns)}) referencing {key.references}"
+            out.append(
+                self.op(d.ADD_FOREIGN_KEY, key.name, COMPATIBLE, text, self.alter(f"ADD {foreign_key_clause(key)}"))
+            )
+        return out
+
 
 def live_clustering(live: TableSchema) -> tuple[str, ...] | str:
     """Return the live clustering: ``"auto"``, the clustering columns, or ``()`` when not clustered."""
@@ -396,7 +411,7 @@ def _dependents(live: TableSchema, paths: list[str], skip: set[str]) -> list[str
     )
 
 
-def plan_migration(  # noqa: C901 - one block per ordered phase
+def plan_migration(  # noqa: C901, PLR0915 - one block per ordered phase
     target: str,
     declared: TableSchema,
     live: TableSchema,
@@ -407,8 +422,8 @@ def plan_migration(  # noqa: C901 - one block per ordered phase
     """Plan the migration of ``live`` to ``declared`` under ``policy``; reads and writes nothing.
 
     Order: required properties, checks that depend on changing columns are dropped, renames, adds, type
-    changes, nullability, comments, drops, checks (re)created, keys, other properties, table comment and
-    clustering. ``cluster_by`` (columns, ``[]`` for none, or ``"auto"``) is managed only when given.
+    changes, nullability, comments, drops, checks (re)created, keys, foreign keys, other properties, table
+    comment and clustering. ``cluster_by`` (columns, ``[]`` for none, or ``"auto"``) is managed only when given.
     """
     policy = policy or EvolutionPolicy()
     changes = d.diff_schemas(declared, live, policy.renames)
@@ -474,6 +489,7 @@ def plan_migration(  # noqa: C901 - one block per ordered phase
     ops.extend(builder.add_check(n, e) for n, e in sorted(final.items()))
     for change in of(d.SET_KEY):
         ops.extend(builder.key(change))
+    ops.extend(builder.foreign_keys([*of(d.CHANGE_FOREIGN_KEY), *of(d.ADD_FOREIGN_KEY)]))
     ops.extend(builder.properties({c.path: str(c.after)}) for c in of(d.SET_PROPERTY) if c.path not in required)
     ops.extend(
         builder.op(
