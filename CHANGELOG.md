@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Log and error redaction masks a URL password that starts with digits and holds an unencoded `#`, `?` or `/`
+  (`postgres://app:2024#Winter@db/app`): `scheme://user:digits…@host` is a credential whenever an `@` follows in the
+  token. A port URL with an address in its path (`http://host:8080/u/bob@x.com`) is now masked too, a deliberate
+  fail-closed trade-off; `/@handle` paths and `host:port` with no `@` stay unchanged.
 - `bricksmith.tasks` no longer exports `make_declaration` or the mutable `BUILTIN_BASES` registry; they remain importable from `bricksmith.tasks.declaration` and `bricksmith.tasks.base` for internal use. The public surface is the task bases, `TaskDeclaration`, `TaskReads`, `READ_METHODS` and `variant_key`.
 - Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
   the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
