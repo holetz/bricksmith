@@ -7,6 +7,8 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Static discovery follows `super().build(ctx)` and `super().run(ctx)` to the next project class in the linearization,
+  so literal reads inherited from a parent task class are inferred and need not be redeclared with `reads`.
 - Log and error redaction masks a URL password that starts with digits and holds an unencoded `#`, `?` or `/`
   (`postgres://app:2024#Winter@db/app`): `scheme://user:digits…@host` is a credential whenever an `@` follows in the
   token. A port URL with an address in its path (`http://host:8080/u/bob@x.com`) is now masked too, a deliberate
