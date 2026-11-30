@@ -145,7 +145,8 @@ mark), probed at most every `--cache-probe-seconds` (default 5) for each user an
 old answer is served once for up to `--cache-stale-seconds` (default 60) while it refreshes (stale-while-revalidate); an
 entry also expires after five minutes. A decision or a mark drops exactly the cached reads it can change (the entity's
 alerts and actions, or marks and series, the monitor's status and the overview), for every user, so the page shows the
-write at once. The cache holds at most `--cache-size` reads (default 512, least recently used first), and `--no-cache`
+write at once. Reads that arrive together are coalesced: parallel requests for one user, monitor and read share one
+version probe (one statement) and one computation, and a failure reaches all of them. The cache holds at most `--cache-size` reads (default 512, least recently used first), and `--no-cache`
 turns it off.
 
 A cached read carries an `ETag` (`304` for a matching `If-None-Match`) and `x-cache: hit|stale|miss`; `GET /api/cache`
@@ -161,6 +162,10 @@ alerts, a series index and incidents. They are described for each monitor in
 [the model monitoring ones](model-monitoring.md#the-serving-tables). `--serving` makes the app read `status` and
 `alerts` from them, and add `incidents` and `series_index`, instead of the views over the full history; the version
 probe then reads their latest stamp.
+
+`--serving` needs no Lakebase: on a small warehouse it is the cheapest way to cut the round trips of opening a dataset.
+In a bundle, `monitoring_app(serving=True)` (or `app_command(serving=True)`) passes it alone; a `lakebase_instance`
+turns it on as before. Use it once the monitors declare `serving: true`.
 
 ## The Lakebase read accelerator
 

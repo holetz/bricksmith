@@ -13,6 +13,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   labels and local dates. Every write the page offered still posts the same body. `scripts/vendor_app_assets.py` refreshes
   and checks the vendored libraries against `static/vendor/manifest.json`, and `playwright` joins the dev dependencies for
   the offline browser tests.
+- The monitoring app answers with fewer warehouse round trips, with the same payloads. `monitoring_app(serving=True)`
+  and `app_command(serving=True)` pass `--serving` without a Lakebase instance, so `status` and `alerts` read the small
+  serving tables; the alerts overlay reads each entity's latest finished run with one grouped statement
+  (`latest_finished` on both monitors' operations) instead of up to 1,000 runs; each monitor's data-version probe is
+  one statement instead of two or three; and the read cache coalesces concurrent probes and misses of the same key
+  (single flight), so the page's parallel reads of one entity pay one probe and one computation each.
 - A `Table` declares `foreign_keys`: a constraint name mapped to `{"columns", "references", "ref_columns"}`, where
   `references` names another task's output. The referenced output becomes a read, so its table is produced first; the
   plan resolves it to the environment's physical table and `ref_columns` default to its `primary_key`. A referenced

@@ -129,19 +129,38 @@ class Operations:
             self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
         )
 
+    def latest_finished(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return one row per dataset (or the one given) with its latest ``finished_at``.
+
+        One grouped statement instead of reading the run history; the alerts overlay needs only these timestamps.
+        """
+        clauses = ["`finished_at` IS NOT NULL", "`finished_at` <> ''"]
+        if dataset:
+            clauses.append("`dataset` = :dataset")
+        where = " AND ".join(clauses)
+        statement = (
+            f"SELECT `dataset`, MAX(`finished_at`) AS `finished_at` FROM {self._t(RUNS)} "  # noqa: S608 - validated names
+            f"WHERE {where} GROUP BY `dataset`"
+        )
+        return self.sql.run(statement, {"dataset": dataset} if dataset else {})
+
     def version(self) -> str:
         """Return the data version a cache keys on: the latest finished run (serving rows when on) and latest decisions.
 
-        Two or three one-row aggregates (``MAX`` of a timestamp column), so the probe stays cheap on a large history.
+        One statement of scalar ``MAX`` subqueries (a timestamp column each), so the probe is a single round trip and
+        stays cheap on a large history.
         """
         run = (STATUS, "served_at") if self.serving else (RUNS, "finished_at")
-        parts = [(run[0], run[1]), (ACTIONS, "created_at"), (MARKS, "created_at")]
-        found = [self._latest(self._t(table), column) for table, column in parts]
-        return "|".join(found)
+        return self._latest([(run[0], run[1]), (ACTIONS, "created_at"), (MARKS, "created_at")])
 
-    def _latest(self, table: str, column: str) -> str:
-        rows = self.sql.run(f"SELECT MAX(`{column}`) AS `latest` FROM {table}", {})  # noqa: S608 - validated names
-        return str(rows[0].get("latest") or "") if rows else ""
+    def _latest(self, parts: list[tuple[str, str]]) -> str:
+        scalars = ", ".join(
+            f"(SELECT MAX(`{column}`) FROM {self._t(table)}) AS `p{i}`"  # noqa: S608 - validated names
+            for i, (table, column) in enumerate(parts)
+        )
+        rows = self.sql.run(f"SELECT {scalars}", {})
+        row = rows[0] if rows else {}
+        return "|".join(str(row.get(f"p{i}") or "") for i in range(len(parts)))
 
     def mark(self, *, unmark: bool = False, mark: str = "", **fields: str) -> dict[str, Any]:
         """Append a mark (or, with ``unmark``, the row that cancels the selector) and return the row written."""
