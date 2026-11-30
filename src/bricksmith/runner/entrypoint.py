@@ -50,5 +50,15 @@ def run_entrypoint(
         return EXIT_UNEXPECTED
 
 
+def main() -> None:
+    """End the process with the run's exit code; this is the ``bricksmith-run`` console script.
+
+    A Databricks ``python_wheel_task`` calls the entry-point function and ignores what it returns, so a
+    failed or blocked task would leave the job task (and the run) successful; raising ``SystemExit``
+    makes a non-zero code fail it.
+    """
+    raise SystemExit(run_entrypoint())
+
+
 if __name__ == "__main__":
-    sys.exit(run_entrypoint())
+    main()

@@ -31,7 +31,7 @@ app = ["databricks-sdk", "fastapi", "uvicorn"]
 
 [project.scripts]
 bricksmith = "bricksmith.cli.main:main"
-bricksmith-run = "bricksmith.runner.entrypoint:run_entrypoint"
+bricksmith-run = "bricksmith.runner.entrypoint:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]
