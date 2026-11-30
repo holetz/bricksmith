@@ -43,7 +43,7 @@ def _open(session: Session, harness: Harness, tab: str = "series", entity: str =
     session.page.goto(f"{harness.url}/#/{entity}/{tab}")
     expect(session.page.locator(f"[data-test=panel-{tab}]")).to_be_visible()
     if tab == "series" and entity == "stability/orders":
-        _pick(session, "metric", "psi", off="mean")
+        _pick(session, "metric", "psi", off="median")
         _wait(session, "yAxis[0].name === 'Psi'")
 
 
@@ -135,9 +135,9 @@ def test_several_metrics_of_one_column_are_compared_with_a_search_to_narrow_the_
     session: Session, harness: Harness
 ) -> None:
     _open(session, harness)
-    _pick(session, "metric", "mean")
+    _pick(session, "metric", "median")
     _wait(session, "series.length === 2")
-    assert sorted(s["name"] for s in _option(session)["series"]) == ["Mean", "Psi"]
+    assert sorted(s["name"] for s in _option(session)["series"]) == ["Median", "Psi"]
     box = session.page.locator("[data-test=filter-segment]")
     box.get_by_role("searchbox").fill("we")
     expect(box.get_by_label("web", exact=True)).to_be_visible()

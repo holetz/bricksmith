@@ -46,11 +46,11 @@ class Probe:
             self._now -= 1
 
 
-LIMITS = {"psi": (0.1, 0.25), "mean": (1.2, 1.6), "auc": (0.75, 0.7)}  # metric -> (green, red) limit
-BASES = {"psi": 0.06, "mean": 0.9, "auc": 0.82}
-SLOPES = {"psi": 0.004, "mean": 0.01, "auc": -0.003}
+LIMITS = {"psi": (0.1, 0.25), "median": (1.2, 1.6), "auc": (0.75, 0.7)}  # metric -> (green, red) limit
+BASES = {"psi": 0.06, "median": 0.9, "auc": 0.82}
+SLOPES = {"psi": 0.004, "median": 0.01, "auc": -0.003}
 SPIKES = {  # (column, metric, segment, period index) -> value
-    ("amount", "psi", "", 11): 0.31, ("amount", "mean", "", 10): 1.3, ("country", "psi", "store", 11): 0.18,
+    ("amount", "psi", "", 11): 0.31, ("amount", "median", "", 10): 1.3, ("country", "psi", "store", 11): 0.18,
     ("", "auc", "", 11): 0.62,
 }  # fmt: skip
 ALERT_IDS = {("amount", "psi", "", 11): "orders|amount|psi|2026-01", ("", "auc", "", 11): "churn|3|auc|2026-01"}
@@ -201,7 +201,7 @@ class FakeStability(Fake):
         """Return twelve periods of each column, metric and segment, with a trend band and one mark."""
         self.probe.read("series")
         return _series(
-            (name, "dataset", "period"), (("amount", "country"), ("psi", "mean"), ("", "web", "store"), ("",))
+            (name, "dataset", "period"), (("amount", "country"), ("psi", "median"), ("", "web", "store"), ("",))
         )
 
     def marks(self, name: str | None = None, as_of: str | None = None) -> list[dict[str, Any]]:
