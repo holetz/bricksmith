@@ -104,12 +104,17 @@ def app_command(  # noqa: PLR0913 - one keyword per app option
     if serving or lakebase_instance:
         command.append("--serving")
     if lakebase_instance:
-        command += ["--lakebase-instance", lakebase_instance]
-        if lakebase_schema:
-            command += ["--lakebase-schema", lakebase_schema]
-        for name in lakebase_sync:
-            command += ["--lakebase-sync", name]
+        command += _lakebase_options(lakebase_instance, lakebase_schema, lakebase_sync)
     return command
+
+
+def _lakebase_options(instance: str, schema: str, sync: Sequence[str]) -> list[str]:
+    options = ["--lakebase-instance", instance]
+    if schema:
+        options += ["--lakebase-schema", schema]
+    for name in sync:
+        options += ["--lakebase-sync", name]
+    return options
 
 
 def synced_table_names(
