@@ -3,7 +3,7 @@ type: how-to
 title: "Schema evolution and maintenance"
 description: "How to declare a target table, plan its Delta migration and run maintenance."
 resource: "src/bricksmith/evolution/**"
-timestamp: "2026-11-28T19:00:00-03:00"
+timestamp: "2026-11-30T01:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -16,7 +16,8 @@ only what your policy allows. Specification: [BS-05](https://github.com/holetz/b
 ## Declare
 
 A table task's attributes are its declaration: `schema` (columns with type, nullability and comment), `comment`,
-`primary_key`, `checks`, `properties`, `cluster_by`, `evolution` and `maintenance` (see [writes](writes.md)). For a
+`primary_key`, `foreign_keys`, `checks`, `properties`, `cluster_by`, `evolution` and `maintenance` (see
+[writes](writes.md)); the task's foreign keys reference the physical tables the graph resolves for them. For a
 table no task owns, use a TOML or JSON file (or `TableSchema.from_dict`):
 
 ```toml
@@ -32,11 +33,20 @@ nullable = false
 name = "value"
 type = "decimal(12,2)"
 
+[[columns]]
+name = "customer_id"
+type = "bigint"
+
 [checks]
 positive = "value > 0"
 
 [properties]
 "team.tag" = "kept"
+
+[foreign_keys.fk_orders_customer]    # optional; references a physical table here
+columns = ["customer_id"]
+references = "main.sales.customers"
+ref_columns = ["customer_id"]        # optional; omit to compare columns and table only
 
 [evolution]                          # the policy; everything not listed is refused
 renames = { amount = "value" }       # declared, never inferred
@@ -51,7 +61,9 @@ vacuum = { retain_hours = 168 }
 schedule = "0 3 * * 0"
 ```
 
-Only what you declare is managed: undeclared checks, properties and (unset) comments or keys stay as they are.
+Only what you declare is managed: undeclared checks, properties, foreign keys and (unset) comments or keys stay as
+they are. A declared foreign key missing on the live table is added; one whose columns or referenced table changed
+is dropped and added again. Both are compatible changes.
 
 ## Command line
 
@@ -72,7 +84,7 @@ bricksmith schema maintain main.sales.orders --declared orders.toml     # plan o
 
 | Change | Class | Needs |
 |---|---|---|
-| add nullable column or struct field, rename, widen a type, allow nulls, comments, checks, properties | compatible | declared (rename: `renames`) |
+| add nullable column or struct field, rename, widen a type, allow nulls, comments, checks, foreign keys, properties | compatible | declared (rename: `renames`) |
 | narrowing, incompatible family, tighten nullability, add NOT NULL column | incompatible | `narrowing` / `incompatible` = `checked` |
 | drop a column | destructive | `destructive = true` |
 

@@ -3,7 +3,7 @@ type: how-to
 title: "Writing tables from tasks"
 description: "How to declare how a task output is written to Spark and Delta tables."
 resource: "src/bricksmith/storage/**"
-timestamp: "2026-11-28T21:00:00-03:00"
+timestamp: "2026-11-30T01:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -74,10 +74,29 @@ class Orders(MergeTable):
 - `comment` is the table description; each column's `comment` in `schema` describes the column.
 - `primary_key` and `checks` become table constraints and `properties` table properties. Only what you declare is
   managed: undeclared checks and properties on a live table are left alone.
+- `foreign_keys` maps a constraint name to `{"columns", "references", "ref_columns"}`. `references` names another
+  task's output, resolved like a read (a short name stays in the declaring task's schema), so the referenced table
+  is produced first and each environment references its own physical table. `ref_columns` defaults to the
+  referenced table's `primary_key` and must equal it; a referenced table without a primary key, or a mismatch, is
+  an `invalid_foreign_key` graph error. A table cannot reference its own output. Unity Catalog key constraints are
+  informational: they document the relationship and are not enforced on the data.
+
+```python
+class Customers(OverwriteTable):
+    schema = {"customer_id": "bigint", "name": "string"}
+    primary_key = ("customer_id",)
+
+
+class Orders(MergeTable):
+    keys = ("order_id",)
+    schema = {"order_id": "bigint", "customer_id": "bigint"}
+    primary_key = ("order_id",)
+    foreign_keys = {"fk_orders_customer": {"columns": ["customer_id"], "references": "customers"}}
+```
 
 A missing table is created from the whole declaration in one write plan: a `CREATE TABLE` with the columns,
 their types, nullability and comments, the table comment, the primary key (its columns are made `NOT NULL`), the
-properties and the `PARTITIONED BY` or `CLUSTER BY` clause, followed by one `ALTER TABLE ... ADD CONSTRAINT` per
+foreign keys, the properties and the `PARTITIONED BY` or `CLUSTER BY` clause, followed by one `ALTER TABLE ... ADD CONSTRAINT` per
 check. Later changes, clustering and comment included, go through
 [schema evolution](schema-evolution.md): with `evolution` declared (`{}` admits compatible changes), each run
 migrates the live table to the declaration before it writes, so a first run and a later run converge on the same
