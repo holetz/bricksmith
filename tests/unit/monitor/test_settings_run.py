@@ -99,6 +99,23 @@ def _run(root: Path, io: InMemoryTableIO) -> RunReport:
     return apply_plan(build_plan(graph), graph, project_root=root, execution=execution, table_io=io)
 
 
+class _SettingsFailsIO(InMemoryTableIO):
+    """A table I/O whose read of the settings table fails with ``message`` (a Spark error text)."""
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self.message = message
+
+    def read(self, physical: str) -> object:
+        if physical == SETTINGS:
+            raise RuntimeError(self.message)
+        return super().read(physical)
+
+
+NOT_FOUND = f"[TABLE_OR_VIEW_NOT_FOUND] The table or view `{SETTINGS}` cannot be found."
+DENIED = f"[INSUFFICIENT_PERMISSIONS] User does not have SELECT on table {SETTINGS}."
+
+
 def _ruled(io: InMemoryTableIO, table: str, rule: str) -> list[dict[str, Any]]:
     rows = io.tables[table]
     assert isinstance(rows, list)
@@ -129,11 +146,18 @@ def test_a_stability_run_judges_with_the_rule_in_effect_and_not_with_a_proposal(
 
 
 def test_an_unreadable_settings_table_refuses_the_stability_check(tmp_path: Path) -> None:
-    io = InMemoryTableIO()
+    io = _SettingsFailsIO(DENIED)
     report = _run(_stability_project(tmp_path), io)
     text = repr(report)
     assert f"table {SETTINGS} cannot be read" in text
     assert "main.sales.stability_results" not in io.tables
+
+
+def test_a_missing_settings_table_reads_as_no_rows_in_the_stability_check(tmp_path: Path) -> None:
+    io = _SettingsFailsIO(NOT_FOUND)
+    report = _run(_stability_project(tmp_path), io)
+    assert "cannot be read" not in repr(report)
+    assert "main.sales.stability_results" in io.tables
 
 
 MODEL_TASK = """
@@ -192,6 +216,13 @@ def test_a_model_run_judges_with_the_limits_in_effect_and_not_with_a_proposal(tm
 
 
 def test_an_unreadable_settings_table_refuses_the_model_check(tmp_path: Path) -> None:
-    io = InMemoryTableIO()
+    io = _SettingsFailsIO(DENIED)
     report = _run(_model_project(tmp_path), io)
     assert f"table {SETTINGS} cannot be read" in repr(report)
+
+
+def test_a_missing_settings_table_reads_as_no_rows_in_the_model_check(tmp_path: Path) -> None:
+    io = _SettingsFailsIO(NOT_FOUND)
+    report = _run(_model_project(tmp_path), io)
+    assert "cannot be read" not in repr(report)
+    assert "main.risk.model_monitoring_results" in io.tables

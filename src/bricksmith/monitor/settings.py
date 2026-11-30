@@ -504,11 +504,19 @@ def apply_model(config: ModelMonitorConfig, rows: Iterable[Mapping[str, Any]], o
     return config
 
 
+def table_missing(error: BaseException | str) -> bool:
+    """Tell whether a failure says the table does not exist yet (the rule of the app's reader and the run's)."""
+    text = (error if isinstance(error, str) else str(error)).upper()
+    return "TABLE_OR_VIEW_NOT_FOUND" in text or "CANNOT BE FOUND" in text
+
+
 def load_settings(io: Any, table: str) -> list[dict[str, Any]]:  # noqa: ANN401 - the run's table I/O
-    """Read the settings ``table`` through the run's table I/O (rows or a Spark frame); an unreadable one refuses."""
+    """Read the settings ``table`` through the run's table I/O: none while it is missing; other failures refuse."""
     try:
         data = io.read(table)
-    except Exception as error:  # noqa: BLE001 - any read failure is one refusal naming the table
+    except Exception as error:  # noqa: BLE001 - any other read failure is one refusal naming the table
+        if table_missing(error):
+            return []
         msg = f"table {table} cannot be read: {error}"
         raise _refuse(msg) from None
     rows = data.collect() if hasattr(data, "collect") else data
@@ -660,6 +668,7 @@ __all__ = [
     "preview",
     "propose",
     "setting_row",
+    "table_missing",
     "table_of",
     "utc_today",
     "validate",
