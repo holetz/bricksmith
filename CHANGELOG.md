@@ -7,6 +7,13 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The monitoring app's Settings tab is a guided editor: a form per settings kind (limit thresholds as number inputs, a
+  rule's metric and column, persistence counts, owner and criticality, notify on or off) that starts from the value in
+  effect, with the raw JSON one toggle away and the parser's refusal shown next to the field. A preview reads as the
+  value in effect against the proposed one, a diff, the direction (a relax says it needs an approver), the colors changed
+  and the alerts opened and closed, and draws the series chart with the proposed limits and a ring around the points
+  whose light would change. Proposals waiting for approval are cards with approve and reject, the history a timeline.
+  No route, settings rule or approval rule changes.
 - The monitoring app's Alerts tab is a triage tool: sort by any column, filter by severity, state, column, metric,
   segment and pending, search the messages and group by column, metric or segment; select by click, shift-click range
   or "select all matching"; decide from a sticky action bar bounded by the policy window, in confirmed batches of at
