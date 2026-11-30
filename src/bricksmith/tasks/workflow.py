@@ -55,6 +55,14 @@ def _checked(value: object, tag: str, what: str, subject: str) -> object:
     return value
 
 
+def _libraries(values: Mapping[str, object], subject: str) -> dict[str, object]:
+    """Return ``{"libraries": [...]}`` when the task declares any, checked as a list of text."""
+    value = values.get("libraries")
+    if value is None:
+        return {}
+    return {"libraries": _checked(value, TEXTS, "libraries", subject)}
+
+
 class _Workflow(Task):
     """A job task of the bundles field ``job_field``, built from the typed ``attributes``.
 
@@ -137,7 +145,7 @@ class PythonScript(_Workflow, builtin=True):
 class PythonWheel(_Workflow, builtin=True):
     """Run ``entry_point`` of the wheel ``package_name`` (installed in the job environment)."""
 
-    declaration_fields = (*_Workflow.declaration_fields, "package_name", "entry_point", "parameters")
+    declaration_fields = (*_Workflow.declaration_fields, "package_name", "entry_point", "parameters", "libraries")
     job_field = "python_wheel_task"
     attributes = (
         ("package_name", "package_name", TEXT),
@@ -148,21 +156,33 @@ class PythonWheel(_Workflow, builtin=True):
     package_name: ClassVar[str | None] = None
     entry_point: ClassVar[str | None] = None
     parameters: ClassVar[Sequence[str] | None] = None
+    libraries: ClassVar[Sequence[str] | None] = None
+
+    @classmethod
+    def settings(cls, values: Mapping[str, object], subject: str) -> dict[str, object]:
+        """Keep ``libraries`` (wheel paths or pip requirements for the job environment) beside the payload."""
+        return _libraries(values, subject)
 
 
 class SparkJar(_Workflow, builtin=True):
     """Run the JVM class ``main_class_name`` with ``parameters``."""
 
-    declaration_fields = (*_Workflow.declaration_fields, "main_class_name", "parameters")
+    declaration_fields = (*_Workflow.declaration_fields, "main_class_name", "parameters", "libraries")
     job_field = "spark_jar_task"
     attributes = (("main_class_name", "main_class_name", TEXT), ("parameters", "parameters", TEXTS))
     required = ("main_class_name",)
     main_class_name: ClassVar[str | None] = None
     parameters: ClassVar[Sequence[str] | None] = None
+    libraries: ClassVar[Sequence[str] | None] = None
+
+    @classmethod
+    def settings(cls, values: Mapping[str, object], subject: str) -> dict[str, object]:
+        """Keep ``libraries`` (jar paths for the job environment) beside the payload."""
+        return _libraries(values, subject)
 
 
 class SparkSubmit(_Workflow, builtin=True):
-    """Run ``spark-submit`` with ``parameters``."""
+    """Run ``spark-submit`` with ``parameters`` (refused when a job is assembled: jobs run on serverless)."""
 
     declaration_fields = (*_Workflow.declaration_fields, "parameters")
     job_field = "spark_submit_task"

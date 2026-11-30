@@ -12,7 +12,7 @@ from bricksmith.errors import ValidationError
 from bricksmith.graph import load_graph
 from bricksmith.plan.build import build_plan
 from bricksmith.plan.model import SKIP
-from bricksmith.tasks import Condition, ForEach, Notebook, Sql, Task
+from bricksmith.tasks import Condition, ForEach, Notebook, PythonWheel, Sql, Task
 from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
@@ -22,7 +22,7 @@ HEADER = (
     "from bricksmith.tasks import CleanRoomNotebook, Condition, Dashboard, Dbt, ForEach, Notebook, Pipeline, PowerBi\n"
     "from bricksmith.tasks import PythonScript, PythonWheel, RunJob, SparkJar, SparkSubmit, Sql, Task\n"
 )
-TOML = '[bundle]\nwheel = "dist/bricksmith-0.0.0-py3-none-any.whl"\n'
+TOML = '[bundle]\nwheel = "dist/bricksmith-0.0.0-py3-none-any.whl"\nenvironment_version = "4"\n'
 LOAD = """
 class Load(Task):
     outputs = "orders"
@@ -50,12 +50,11 @@ class Script(PythonScript):
 class Wheel(PythonWheel):
     package_name = "pkg"
     entry_point = "main"
+    libraries = ["/Volumes/main/libs/pkg.whl", "requests"]
 
 class Jar(SparkJar):
     main_class_name = "com.example.Main"
-
-class Submit(SparkSubmit):
-    parameters = ["--class", "com.example.Main", "app.jar"]
+    libraries = ["/Volumes/main/libs/app.jar"]
 
 class Query(Sql):
     warehouse_id = "w1"
@@ -165,7 +164,7 @@ def test_every_kind_is_assembled_with_its_payload_and_ordering(tmp_path: Path) -
     assert assembly.ok, assembly.diagnostics
     tasks = {t.key: t for t in assembly.resources.job("a").tasks}
     assert "main_sales_one" not in tasks
-    assert {t.kind for t in tasks.values()} == {"bricksmith", *JOB_FIELDS}
+    assert {t.kind for t in tasks.values()} == {"bricksmith", *JOB_FIELDS} - {"spark_submit"}
     assert [(d.key, d.outcome) for d in tasks["main_sales_nb"].depends_on] == [("main_sales_gate", "true")]
     assert [(d.key, d.outcome) for d in tasks["main_sales_script"].depends_on] == [("main_sales_gate", "false")]
     assert [d.key for d in tasks["main_sales_gate"].depends_on] == ["main_sales_load"]
@@ -185,7 +184,7 @@ def test_the_emitted_job_tasks_are_native_bundle_tasks(tmp_path: Path) -> None:
     for task in data["tasks"]:
         assert native[task["task_key"]].as_dict() == task
     fields = {key for task in data["tasks"] for key in task if key.endswith("_task")}
-    assert fields == {"python_wheel_task", *JOB_FIELDS.values()}
+    assert fields == {"python_wheel_task", *JOB_FIELDS.values()} - {"spark_submit_task"}
     each = native["main_sales_each"].for_each_task
     assert each.task.notebook_task.notebook_path == "src/one.py"
     run_job = next(t for t in data["tasks"] if t["task_key"] == "main_sales_other")
@@ -264,3 +263,42 @@ def test_a_local_run_skips_workflow_tasks(tmp_path: Path) -> None:
     assert entries["main.sales.load"].action != SKIP
     with pytest.raises(ValidationError, match="runs only in a deployed job"):
         Notebook.run(type("Nb", (Notebook,), {"path": "p"})(), None)  # pyright: ignore[reportArgumentType]
+
+
+def test_libraries_join_the_serverless_environment(tmp_path: Path) -> None:
+    job = build_resources(project(tmp_path, EVERY_KIND, ALL)).resources.job("a")
+    spec = job_dict(job)["environments"][0]["spec"]
+    assert spec["dependencies"] == ["dist/bricksmith-0.0.0-py3-none-any.whl", "/Volumes/main/libs/pkg.whl", "requests"]
+    assert spec["java_dependencies"] == ["/Volumes/main/libs/app.jar"]
+    wheel = next(t for t in job.tasks if t.kind == "python_wheel")
+    assert wheel.libraries == ("/Volumes/main/libs/pkg.whl", "requests")
+    assert "libraries" not in wheel.payload
+
+
+def test_an_environment_without_jars_emits_no_java_dependencies(tmp_path: Path) -> None:
+    flow = "class Gate(Condition):\n    left = '1'\n    right = '1'\n"
+    job = build_resources(project(tmp_path, flow, '[jobs.a]\nselect = ["main.sales.*"]\n')).resources.job("a")
+    assert "java_dependencies" not in job_dict(job)["environments"][0]["spec"]
+
+
+def test_libraries_must_be_a_list_of_text() -> None:
+    with pytest.raises(ValidationError, match="list of text"):
+        type("Bad", (PythonWheel,), {"package_name": "p", "entry_point": "e", "libraries": "x.whl"})
+
+
+def test_spark_submit_is_refused_on_serverless(tmp_path: Path) -> None:
+    flow = "class Submit(SparkSubmit):\n    parameters = ['--class', 'com.example.Main', 'app.jar']\n"
+    root = project(tmp_path, flow, '[jobs.a]\nselect = ["main.sales.*"]\n')
+    assembly = build_resources(root)
+    assert "unsupported_serverless_task" in {item.code for item in assembly.errors}
+
+
+def test_a_jar_task_needs_a_recent_environment_version(tmp_path: Path) -> None:
+    flow = "class Jar(SparkJar):\n    main_class_name = 'com.example.Main'\n"
+    root = project(tmp_path, flow, '[jobs.a]\nselect = ["main.sales.*"]\n')
+    (root / "bricksmith.toml").write_text(
+        TOML.replace('"4"', '"3"') + '[jobs.a]\nselect = ["main.sales.*"]\n', encoding="utf-8"
+    )
+    assert "unsupported_option" in codes(root)
+    (root / "bricksmith.toml").write_text(TOML + '[jobs.a]\nselect = ["main.sales.*"]\n', encoding="utf-8")
+    assert codes(root) == set()

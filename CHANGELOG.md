@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `PythonWheel` and `SparkJar` tasks take a `libraries` attribute that adds your own wheel, pip requirement or jar to the
+  job's serverless environment (`dependencies` and `java_dependencies`), so a task no longer fails at run time for a
+  missing library. `SparkSubmit` cannot run on serverless compute, so the bundle build now refuses it with
+  `unsupported_serverless_task`, and a `SparkJar` task needs `environment_version` 4 or later (`unsupported_option`).
 - Governance applies the `masks` and `row_filter` a `Table` declares instead of reporting them as unavailable. A value is a
   function or `function(col, col)`; the planner renders `ALTER COLUMN ... SET MASK` (with `USING COLUMNS`) and
   `SET ROW FILTER ... ON (...)`, compares them with the function read from `information_schema.column_masks` and

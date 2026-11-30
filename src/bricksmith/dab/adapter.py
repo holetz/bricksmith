@@ -69,21 +69,23 @@ def _pause(paused: bool) -> str:  # noqa: FBT001 - a plain flag from the model
     return "PAUSED" if paused else "UNPAUSED"
 
 
+def _environment_spec(job: JobResource) -> dict[str, Any]:
+    spec: dict[str, Any] = {
+        "environment_version": job.environment.version,
+        "dependencies": list(job.environment.dependencies),
+    }
+    if job.environment.java_dependencies:
+        spec["java_dependencies"] = list(job.environment.java_dependencies)
+    return spec
+
+
 def job_dict(job: JobResource) -> dict[str, Any]:
     """Return the dictionary form of a job (the shape ``Job.from_dict`` reads)."""
     data: dict[str, Any] = {
         "name": job.name,
         "max_concurrent_runs": job.max_concurrent_runs,
         "tasks": [_task(task) for task in job.tasks],
-        "environments": [
-            {
-                "environment_key": ENVIRONMENT_KEY,
-                "spec": {
-                    "environment_version": job.environment.version,
-                    "dependencies": list(job.environment.dependencies),
-                },
-            }
-        ],
+        "environments": [{"environment_key": ENVIRONMENT_KEY, "spec": _environment_spec(job)}],
     }
     if job.timeout_seconds:
         data["timeout_seconds"] = job.timeout_seconds
