@@ -129,6 +129,21 @@ class Operations:
             self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
         )
 
+    def latest_finished(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return one row per dataset (or the one given) with its latest ``finished_at``.
+
+        One grouped statement instead of reading the run history; the alerts overlay needs only these timestamps.
+        """
+        clauses = ["`finished_at` IS NOT NULL", "`finished_at` <> ''"]
+        if dataset:
+            clauses.append("`dataset` = :dataset")
+        where = " AND ".join(clauses)
+        statement = (
+            f"SELECT `dataset`, MAX(`finished_at`) AS `finished_at` FROM {self._t(RUNS)} "  # noqa: S608 - validated names
+            f"WHERE {where} GROUP BY `dataset`"
+        )
+        return self.sql.run(statement, {"dataset": dataset} if dataset else {})
+
     def version(self) -> str:
         """Return the data version a cache keys on: the latest finished run (serving rows when on) and latest decisions.
 

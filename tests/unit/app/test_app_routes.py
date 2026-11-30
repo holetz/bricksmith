@@ -231,3 +231,12 @@ def test_a_statement_refused_for_missing_privileges_is_403_and_other_failures_st
     )
     reply = TestClient(app, base_url=f"http://{HOST}").get("/api/stability/status")
     assert reply.status_code == 403 and "grants" in reply.json()["error"]
+
+
+def test_the_alerts_read_never_scans_the_run_history() -> None:
+    client, sql, _, _ = _client()
+    for path in ("/api/stability/alerts?name=orders", "/api/model/alerts", "/api/stability/alerts"):
+        assert client.get(path).status_code == 200
+    statements = [statement for statement, _ in sql.calls]
+    assert not any("LIMIT 1000" in statement for statement in statements)
+    assert sum("MAX(`finished_at`)" in statement and "GROUP BY" in statement for statement in statements) == 3
