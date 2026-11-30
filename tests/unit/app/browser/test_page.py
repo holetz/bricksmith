@@ -213,22 +213,22 @@ def test_settings_preview_propose_and_a_second_person_approves(session: Session,
     page = session.page
     _detail(session, harness, "settings")
     form = page.locator("[data-test=settings-form]")
+    form.locator("[data-test=editor-advanced]").click()
     form.locator("[name=kind]").select_option("rule")
     form.locator("[name=key]").fill("amount-psi")
     form.locator("[name=body]").fill(RULE)
     form.locator("[name=reason]").fill("review")
     form.get_by_role("button", name="Preview").click()
-    expect(page.locator("[data-test=settings-preview]")).to_contain_text("direction:")
+    expect(page.locator("[data-test=settings-preview]")).to_contain_text("Direction:")
     form.get_by_role("button", name="Propose").click()
-    expect(page.locator("[data-test=settings-pending] tbody tr")).to_have_count(1)
+    expect(page.locator("[data-test=proposal-card]")).to_have_count(1)
     proposed = session.sent("/api/settings/propose")[0]
     assert proposed["monitor"] == "stability" and proposed["name"] == "orders" and proposed["seen"] == ""
     assert proposed["kind"] == "rule" and proposed["key"] == "amount-psi" and proposed["reason"] == "review"
     session.context.set_extra_http_headers({"x-forwarded-email": "bo@example.com"})  # not the author
-    page.locator("[data-test=settings-pending] tbody tr").click()
-    decide = page.locator("[data-test=settings-decide-form]")
-    decide.locator("[name=reason]").fill("fine")
-    decide.get_by_role("button", name="Decide").click()
+    card = page.locator("[data-test=proposal-card]")
+    card.locator("[data-test=card-reason]").fill("fine")
+    card.get_by_role("button", name="Approve").click()
     expect(page.locator("[data-test=settings-pending]")).to_have_text("No proposal waits.")
     [approved] = session.sent("/api/settings/approve")
     assert approved["decision"] == "approve" and approved["reason"] == "fine" and approved["change_id"]
@@ -239,16 +239,17 @@ def test_the_author_cannot_approve_their_own_proposal(session: Session, harness:
     page = session.page
     _detail(session, harness, "settings")
     form = page.locator("[data-test=settings-form]")
+    form.locator("[data-test=editor-advanced]").click()
     form.locator("[name=key]").fill("amount-psi")
     form.locator("[name=body]").fill(RULE)
     form.locator("[name=reason]").fill("review")
     form.get_by_role("button", name="Propose").click()
-    page.locator("[data-test=settings-pending] tbody tr").click()
-    decide = page.locator("[data-test=settings-decide-form]")
-    decide.locator("[name=reason]").fill("me")
-    decide.get_by_role("button", name="Decide").click()
-    expect(page.locator("[data-test=notice]")).to_be_visible()
-    assert page.locator("[data-test=notice]").inner_text() != ""
+    card = page.locator("[data-test=proposal-card]")
+    expect(card).to_have_count(1)
+    card.locator("[data-test=card-reason]").fill("me")
+    card.get_by_role("button", name="Approve").click()
+    expect(card.locator("[data-test=card-error]")).to_be_visible()
+    assert card.locator("[data-test=card-error]").inner_text() != ""
 
 
 def test_a_model_replays_its_alerts_and_reruns_the_job(session: Session, harness: Harness) -> None:

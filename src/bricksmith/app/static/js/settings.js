@@ -1,53 +1,104 @@
-// The Settings tab: parameters kept as data — in effect, waiting for approval, a form to change one and the history.
-import { html, useState, useRef } from "./lib.js";
-import { Block, Table, useSubmit } from "./ui.js";
+// The Settings tab: parameters kept as data — in effect, a guided form to change one with a readable preview drawn on the
+// series chart, proposals waiting for approval as cards and the history as a timeline.
+import { html, useState } from "./lib.js";
+import { Block, Table, Badge } from "./ui.js";
 import { api } from "./api.js";
-import { label } from "./format.js";
+import { label, show } from "./format.js";
+import { EditorFields, valuesOf, bodyOf, fieldOf, KEYED } from "./settings-form.js";
+import { Preview } from "./settings-preview.js";
 
 const shown = (row) => ({ ...row, body: JSON.stringify(row.body) });
+const FRESH = { kind: "", key: "", edits: {}, advanced: false, raw: "", reason: "", effective_from: "" };
 
-// What a change would do: the value in effect, the direction, the diff and the alerts it opens or closes.
-function describe(assessed) {
-  const lines = ["direction: " + assessed.direction + (assessed.direction === "relax" ? " (needs an approver)" : "")];
-  if (assessed.current) lines.push("in effect: " + JSON.stringify(assessed.current.body));
-  assessed.diff.forEach((d) => lines.push(JSON.stringify(d)));
-  const preview = assessed.preview;
-  if (!preview.supported) lines.push(preview.note);
-  else lines.push("colors changed: " + preview.changes.length + ", alerts opened: " + preview.opened.length
-    + ", closed: " + preview.closed.length);
-  return lines.join("\n");
+function Card({ row, mine, decide, error }) {
+  const [reason, setReason] = useState("");
+  const go = (decision) => (event) => { event.preventDefault(); decide(row, decision, reason); };
+  return html`<article class="proposal" data-test="proposal-card" data-change=${row.change_id}>
+    <header><${Badge} value=${row.direction || "pending"} /><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong>
+      <span class="subtle">${row.change_id}</span></header>
+    <code>${JSON.stringify(row.body)}</code>
+    <p class="subtle">By ${row.author}${row.effective_from ? ", from " + show("effective_from", row.effective_from) : ""}: ${row.reason}</p>
+    ${mine ? html`<p class="hint" data-test="own-proposal">You proposed this: another approver must decide it.</p>` : null}
+    <form class="form" onSubmit=${(e) => e.preventDefault()}>
+      <label class="field wide"><span>${label("reason")}</span><input placeholder="reason" value=${reason}
+        onInput=${(e) => setReason(e.target.value)} data-test="card-reason" /></label>
+      <button type="button" class="btn primary" onClick=${go("approve")} data-test="card-approve">Approve</button>
+      <button type="button" class="btn" onClick=${go("reject")} data-test="card-reject">Reject</button>
+    </form>
+    ${error ? html`<p class="field-error" role="alert" data-test="card-error">${error}</p>` : null}
+  </article>`;
 }
 
-export function SettingsTab({ kind, name, resource, reload, onError }) {
+export function SettingsTab({ kind, name, resource, reload, onError, series, theme }) {
   const settings = resource.data;
-  const [preview, setPreview] = useState("");
-  const [changeId, setChangeId] = useState("");
-  const seen = useRef("");
+  const [state, setState] = useState(FRESH);
+  const [assessed, setAssessed] = useState(null);
+  const [errors, setErrors] = useState({});
+  const [saved, setSaved] = useState("");
+  const [cardErrors, setCardErrors] = useState({});
+  const [mine, setMine] = useState(() => new Set());
+  const [seen, setSeen] = useState("");
 
-  const [decide, decideVersion] = useSubmit({
-    onError, after: reload, send: (body) => api("/api/settings/" + body.decision, body),
-  });
-  const change = async (event) => {
-    event.preventDefault();
-    const form = event.currentTarget;
-    const go = event.submitter ? event.submitter.value : "preview";
-    const body = Object.fromEntries([...new FormData(form)].filter(([, v]) => v));
-    body.monitor = kind;
-    body.name = name;
+  const form = settings ? { ...state, kind: state.kind || settings.kinds[0] } : state;
+  const keyed = Boolean(KEYED[form.kind]);
+  const key = keyed ? form.key.trim() : "";
+  const current = settings ? settings.effective.find((r) => r.kind === form.kind && (r.key || "") === key) || null : null;
+  const values = { ...valuesOf(form.kind, current && current.body), ...form.edits };
+  const built = () => bodyOf(form.kind, key, values, current && current.body);
+
+  const change = (patch) => {
+    const next = { ...form, ...patch };
+    if (patch.advanced === true) next.raw = JSON.stringify(built(), null, 2);
+    if (patch.advanced === false) {
+      try { next.edits = valuesOf(form.kind, JSON.parse(form.raw)); } catch { /* the raw text is not JSON: keep the fields */ }
+    }
+    setState(next);
+    setErrors({});
+  };
+
+  const decide = async (row, decision, reason) => {
     try {
       onError("");
+      setCardErrors((old) => ({ ...old, [row.change_id]: "" }));
+      await api("/api/settings/" + decision, { change_id: row.change_id, reason, decision });
+    } catch (error) {
+      setCardErrors((old) => ({ ...old, [row.change_id]: error.message }));
+      if (error.status !== 409) return;
+    }
+    await reload();
+  };
+
+  const submit = async (event) => {
+    event.preventDefault();
+    const go = event.submitter ? event.submitter.value : "preview";
+    let parsed;
+    try {
+      parsed = form.advanced ? JSON.parse(form.raw) : built();
+    } catch {
+      setErrors({ body: "the value is not valid JSON" });
+      return;
+    }
+    const body = { monitor: kind, name, kind: form.kind, key, body: JSON.stringify(parsed), reason: form.reason };
+    if (form.effective_from) body.effective_from = form.effective_from;
+    try {
+      onError("");
+      setErrors({});
       if (go === "preview") {
-        const assessed = await api("/api/settings/preview", body);
-        seen.current = assessed.seen;
-        setPreview(describe(assessed));
+        const reply = await api("/api/settings/preview", body);
+        setSeen(reply.seen);
+        setSaved("");
+        setAssessed({ reply, kind: form.kind, key, body: parsed });
         return;
       }
-      const done = await api("/api/settings/propose", { ...body, seen: seen.current });
-      setPreview("saved " + done.change.change_id + " as " + done.change.state);
-      form.reset();
-      seen.current = "";
+      const done = await api("/api/settings/propose", { ...body, seen });
+      setSaved("Saved " + done.change.change_id + " as " + done.change.state);
+      setMine((old) => new Set(old).add(done.change.change_id));
+      setAssessed(null);
+      setSeen("");
+      setState({ ...FRESH, kind: form.kind });
     } catch (error) {
-      if (error.status === 409) setPreview("a newer change exists: preview again");
+      if (error.status === 409) setSaved("A newer change exists: preview again.");
+      else if (error.status === 400) setErrors({ [fieldOf(form.kind, error.message)]: error.message });
       onError(error.message);
     }
     await reload();
@@ -61,31 +112,28 @@ export function SettingsTab({ kind, name, resource, reload, onError }) {
     <${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective.map(shown)}
       testid="settings-effective" empty="Nothing set: the defaults apply." />
     <h4>Proposals waiting for approval</h4>
-    <${Table} columns=${["change_id", "kind", "key", "body", "direction", "author", "reason"]}
-      rows=${settings.pending.map(shown)} onPick=${(row) => setChangeId(row.change_id)} testid="settings-pending"
-      empty="No proposal waits." />
-    <form class="form" key=${decideVersion} onSubmit=${decide} data-test="settings-decide-form">
-      <label class="field wide"><span>${label("change_id")}</span><input name="change_id" placeholder="change id (or pick a proposal)"
-        value=${changeId} onInput=${(e) => setChangeId(e.target.value)} required /></label>
-      <label class="field wide"><span>${label("reason")}</span><input name="reason" placeholder="reason" required /></label>
-      <label class="field"><span>Decision</span><select name="decision"><option value="approve">approve</option>
-        <option value="reject">reject</option></select></label>
-      <button class="btn primary">Decide</button>
-    </form>
+    ${settings.pending.length ? html`<div class="proposals" data-test="settings-pending">${settings.pending.map((row) => html`<${Card}
+      key=${row.change_id} row=${row} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
+      : html`<div class="empty" data-test="settings-pending">No proposal waits.</div>`}
     <h4>Change a parameter</h4>
-    <form class="form" onSubmit=${change} data-test="settings-form">
-      <label class="field"><span>${label("kind")}</span><select name="kind">
-        ${settings.kinds.map((v) => html`<option value=${v}>${v}</option>`)}</select></label>
-      <label class="field"><span>${label("key")}</span><input name="key" placeholder="key (rule id or metric)" /></label>
-      <label class="field wide"><span>${label("body")}</span><textarea name="body" rows="4" placeholder="value as JSON" required></textarea></label>
-      <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" /></label>
-      <label class="field wide"><span>${label("reason")}</span><input name="reason" placeholder="reason" required /></label>
+    <form class="form editor" onSubmit=${submit} data-test="settings-form">
+      <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} errors=${errors} values=${values}
+        keys=${settings.effective.filter((r) => r.kind === form.kind && r.key).map((r) => r.key)} />
+      <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" value=${form.effective_from}
+        onInput=${(e) => change({ effective_from: e.target.value })} /></label>
+      <label class="field wide"><span>${label("reason")}</span><input name="reason" placeholder="reason" value=${form.reason}
+        onInput=${(e) => change({ reason: e.target.value })} required /></label>
       <button class="btn" name="go" value="preview">Preview</button>
       <button class="btn primary" name="go" value="propose">Propose</button>
     </form>
-    <pre class="preview" data-test="settings-preview">${preview}</pre>
+    ${saved ? html`<p class="hint" role="status" data-test="settings-saved">${saved}</p>` : null}
+    ${assessed ? html`<${Preview} assessed=${assessed.reply} kind=${assessed.kind} setting=${assessed.key} body=${assessed.body}
+      series=${series || []} theme=${theme} />` : null}
     <h4>History</h4>
-    <${Table} columns=${["created_at", "change_id", "state", "kind", "key", "body", "author", "reason"]}
-      rows=${settings.history.map(shown)} testid="settings-history" empty="No change yet." />` : null}
+    ${settings.history.length ? html`<ol class="timeline history" data-test="settings-history">${settings.history.map((row) => html`<li>
+      <time datetime=${row.created_at} title=${row.created_at}>${show("created_at", row.created_at)}</time>
+      <${Badge} value=${row.state} /> <strong>${row.kind}${row.key ? " · " + row.key : ""}</strong> <code>${JSON.stringify(row.body)}</code>
+      <span class="reason">${row.author}: ${row.reason}</span></li>`)}</ol>`
+      : html`<div class="empty" data-test="settings-history">No change yet.</div>`}` : null}
   </${Block}>`;
 }

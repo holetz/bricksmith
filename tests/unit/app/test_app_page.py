@@ -21,7 +21,7 @@ MODULES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
 VIEWS = (
     *("alerts", "api", "charts/core", "charts/filters", "charts/heatmap", "charts/periods", "charts/series-chart"),
     *("detail", "format", "keys", "lib", "main", "marks", "overview", "panel", "queue", "replay", "runs", "series"),
-    *("settings", "ui"),
+    *("settings-form", "settings-preview", "settings", "ui"),
 )
 
 
@@ -80,7 +80,7 @@ def test_the_page_covers_the_overview_the_detail_and_every_write() -> None:
     for route in ("/api/overview", "/api/policy", '"series"', '"alerts"', '"runs"', '"marks"', "/api/settings",
                   '"/action"', "/actions", "/api/stability/mark", "/api/stability/unmark", "/api/stability/reprocess",
                   "/api/model/replay", "/api/model/rerun", "/api/settings/preview", "/api/settings/propose",
-                  '"/api/settings/" + body.decision'):  # fmt: skip
+                  '"/api/settings/" + decision'):  # fmt: skip
         assert route.strip('"') in source, route
     for field in ("ignore_until", "ignore_max_days", "snooze_max_days", "resolutions", "seen", "targets", "decision",
                   "trend_lower", "trend_upper", "row.pending", "error.status === 409", "status === 404"):  # fmt: skip

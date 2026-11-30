@@ -169,6 +169,14 @@ of the stored results under both values (the colors that change and the alerts i
 tightens, `proposed` when it relaxes. An `approver` who is not the author approves or rejects a proposal
 (`POST /api/settings/approve`, `/reject`); the author approving their own proposal is refused `403`. Like decisions, a
 change over a newer one than the preview saw, or the approval of a proposal a newer change superseded, is refused `409`.
+The Settings tab is a guided editor. Pick a kind and a key: the form fields (limits as number inputs, a rule's metric
+and column, persistence counts, owner and criticality, notify on or off) start from the value in effect, and the
+**Advanced (JSON)** toggle shows and edits the same value as raw JSON. A refusal from the server's parser shows next to
+the field it names. **Preview** reads as the value in effect against the proposed one, a diff, the direction (a relax
+says it needs an approver), the colors changed and the alerts opened and closed as lists, and draws the series chart
+with the proposed green and red limits as dotted lines and a ring around the points whose light would change. Proposals
+waiting for approval are cards with **Approve** and **Reject**; the server's refusal of the author (`403`) shows on the
+card. The history is a timeline.
 Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
 Without `--settings-table` the panel is hidden and the routes answer `404`. See
 [decision 0025](../decisions/0025-monitoring-parameters-as-data.md).

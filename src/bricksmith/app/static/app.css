@@ -247,6 +247,25 @@ td.code { font-family: var(--mono); overflow-wrap: anywhere; }
 .preview { background: var(--surface-2); padding: var(--space-3); border-radius: var(--radius-sm); white-space: pre-wrap; min-height: 1.4em; font-family: var(--mono); font-size: var(--text-sm); }
 .stack { display: grid; gap: var(--space-4); }
 
+/* Settings editor */
+.editor .fields { display: flex; flex-wrap: wrap; gap: var(--space-3); flex: 1 1 100%; }
+.editor .current { flex: 1 1 100%; margin: 0; color: var(--muted); font-size: var(--text-sm); }
+.field-error { color: var(--red-fg); font-size: var(--text-sm); }
+.field [aria-invalid="true"] { border-color: var(--red); }
+.preview h5 { margin: var(--space-3) 0 var(--space-1); }
+.preview { font-family: inherit; white-space: normal; }
+.preview .compare, .preview .effects { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+.preview .compare > div, .preview .effects > div { flex: 1 1 14rem; }
+.preview .direction.relax { color: var(--yellow-fg, var(--text)); }
+.preview .diff { border-collapse: collapse; }
+.preview .diff th, .preview .diff td { text-align: left; padding: var(--space-1) var(--space-3); border-bottom: 1px solid var(--border); }
+.proposals { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: var(--space-4); }
+.proposal { border: 1px solid var(--border); border-radius: var(--radius); padding: var(--space-3); display: grid; gap: var(--space-2); min-width: 0; }
+.proposal header { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.proposal code { overflow-wrap: anywhere; }
+.history { list-style: none; padding-left: 0; border-left: 2px solid var(--border); }
+.history li { padding-left: var(--space-3); }
+
 /* Alert triage: queue, side panel, sticky action bar, shortcut help */
 .triage { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); align-items: start; }
 .triage.with-panel { grid-template-columns: minmax(0, 1fr) minmax(18rem, 26rem); }

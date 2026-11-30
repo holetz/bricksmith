@@ -236,12 +236,16 @@ def test_keyboard_moves_selects_and_decides_on_the_selection(session: Session, h
     expect(bar.locator("[name=action]")).to_have_value("snooze")
     expect(bar.locator("[name=reason]")).to_be_focused()
     page.keyboard.type("keyboard")
+    expect(bar.locator("[name=reason]")).to_have_value("keyboard")
+    # the pending badge lasts only until the answer arrives: hold the answer so the assertion cannot miss it
+    page.route("**/api/stability/actions", lambda route: (page.wait_for_timeout(800), route.continue_()))
     page.keyboard.press("Enter")
     expect(page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(2)
     [sent] = session.sent("/api/stability/actions")
     assert sent["decision"] == {"action": "snooze", "valid_until": "2026-02-02", "reason": "keyboard"}
     assert [t["alert_id"] for t in sent["targets"]] == [MEAN, AGE_PSI]
     assert all(t["name"] == "orders" and t["seen"] == "" for t in sent["targets"])
+    page.unroute_all(behavior="wait")  # let the held answer finish before the page closes
 
 
 def test_keyboard_decides_on_the_focused_alert_with_the_single_body(session: Session, harness: Harness) -> None:
