@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
+  `stability_serving` and `stability_serving_sync`, and `ModelMonitor` accepts `monitoring_serving` and
+  `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates
+  its dashboard views after the run, like `stability_views`, so the monitoring app's overview no longer fails with
+  `TABLE_OR_VIEW_NOT_FOUND` on a missing view until someone runs the printed DDL by hand.
 - `bricksmith.tasks` no longer exports `make_declaration` or the mutable `BUILTIN_BASES` registry; they remain importable from `bricksmith.tasks.declaration` and `bricksmith.tasks.base` for internal use. The public surface is the task bases, `TaskDeclaration`, `TaskReads`, `READ_METHODS` and `variant_key`.
 - Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
   the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
