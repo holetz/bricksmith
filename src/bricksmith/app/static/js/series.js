@@ -2,12 +2,12 @@
 // limits, trend band and marks; several segments, metrics or versions draw one line each.
 import { html, useState, useMemo } from "./lib.js";
 import { Block } from "./ui.js";
-import { Chart } from "./charts/core.js";
+import { ChartFrame } from "./charts/core.js";
 import { MultiSelect } from "./charts/filters.js";
-import { seriesOption } from "./charts/series-chart.js";
-import { periodsModel, periodsOption, periodsOf } from "./charts/periods.js";
-import { heatmapModel, heatmapOption, OVERALL } from "./charts/heatmap.js";
-import { label } from "./format.js";
+import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
+import { periodsModel, periodsOption, periodsOf, periodsRows, PERIODS_COLUMNS } from "./charts/periods.js";
+import { heatmapModel, heatmapOption, heatmapRows, HEATMAP_COLUMNS, OVERALL } from "./charts/heatmap.js";
+import { label, periodOf } from "./format.js";
 
 const distinct = (points, field) => [...new Set(points.map((p) => p[field] ?? "").filter((v) => v !== ""))].sort(
   (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
@@ -19,7 +19,7 @@ const keep = (picked, options, fallback) => {
   return live.length ? live : fallback;
 };
 
-export function SeriesTab({ resource, theme }) {
+export function SeriesTab({ resource, theme, onOpenAlerts }) {
   const [filter, setFilter] = useState({});
   const [view, setView] = useState("series");
   const [rowsBy, setRowsBy] = useState("column");
@@ -63,6 +63,8 @@ export function SeriesTab({ resource, theme }) {
   const model = useMemo(() => heatmapModel(
     points.filter((p) => p.metric === chosen.metric[0] && (rowsBy === "column" || !chosen.column || p.column === chosen.column)),
     rowsBy), [points, chosen.metric[0], chosen.column, rowsBy]);
+  const heatRows = useMemo(() => heatmapRows(model), [model]);
+  const tableRows = useMemo(() => seriesRows(entries), [entries]);
   const buildHeat = useMemo(() => (t) => heatmapOption(model, t), [model]);
   const scoped = useMemo(() => points.filter((p) => (!chosen.column || p.column === chosen.column) && p.metric === chosen.metric[0]),
     [points, chosen.column, chosen.metric[0]]);
@@ -73,6 +75,18 @@ export function SeriesTab({ resource, theme }) {
   };
   const compare = useMemo(() => periodsModel(scoped, picked.first, picked.second), [scoped, picked.first, picked.second]);
   const buildPeriods = useMemo(() => (t) => periodsOption(compare, t), [compare]);
+  const periodRows = useMemo(() => periodsRows(compare), [compare]);
+  // A click on a point of the series chart selects the alerts of that series and period in the Alerts tab.
+  const openAlerts = ({ data }) => {
+    const point = data && data.point;
+    if (!point || !onOpenAlerts) return;
+    const period = periodOf(point);
+    const segment = point.segment || "";
+    onOpenAlerts({
+      alert_id: point.alert_id || "", column: point.column || "", metric: point.metric || "", segment, period,
+      text: [point.column, point.metric, segment, period].filter(Boolean).join(" · "),
+    });
+  };
   // A cell opens the series of its row: the same filters, narrowed to that column or segment.
   const openCell = ({ data }) => {
     const point = data && (data.cell ? data.cell.point : data.point);
@@ -95,17 +109,20 @@ export function SeriesTab({ resource, theme }) {
     ${view === "heatmap" ? html`<div class="filters"><label class="field"><span>Rows by</span>
       <select value=${rowsBy} onChange=${(e) => setRowsBy(e.target.value)} data-test="heatmap-rows">
         <option value="column">Column</option><option value="segment">Segment</option></select></label></div>
-      ${model.cells.length ? html`<${Chart} build=${buildHeat} theme=${theme} onPick=${openCell} testid="heatmap" tall=${true}
+      ${model.cells.length ? html`<${ChartFrame} build=${buildHeat} theme=${theme} onPick=${openCell} testid="heatmap" tall=${true}
+        columns=${HEATMAP_COLUMNS} rows=${heatRows} filename="heatmap"
         summary=${`Heatmap of the ${label(chosen.metric[0] || "metric")} light: ${model.rows.length} rows by ${model.periods.length} periods`} />`
         : html`<div class="empty">No point matches these filters.</div>`}`
     : view === "periods" ? html`<div class="filters">${["first", "second"].map((which) => html`<label class="field">
       <span>${which === "first" ? "Compare" : "With"}</span><select value=${picked[which]} data-test=${"periods-" + which}
         onChange=${(e) => setPair({ ...picked, [which]: e.target.value })}>
         ${allPeriods.map((v) => html`<option value=${v}>${v}</option>`)}</select></label>`)}</div>
-      ${compare.rows.length ? html`<${Chart} build=${buildPeriods} theme=${theme} onPick=${openCell} testid="periods" tall=${true}
+      ${compare.rows.length ? html`<${ChartFrame} build=${buildPeriods} theme=${theme} onPick=${openCell} testid="periods" tall=${true}
+        columns=${PERIODS_COLUMNS} rows=${periodRows} filename="period-comparison"
         summary=${`${label(chosen.metric[0] || "metric")} of ${picked.first} against ${picked.second} across ${compare.rows.length} segments`} />`
         : html`<div class="empty">No point matches these filters.</div>`}`
-    : entries.length ? html`<${Chart} build=${build} theme=${theme} tall=${true}
+    : entries.length ? html`<${ChartFrame} build=${build} theme=${theme} tall=${true} onPick=${openAlerts}
+      columns=${SERIES_COLUMNS} rows=${tableRows} filename="series"
       summary=${`Series chart of ${chosen.column} ${entries.map((e) => e.name).join(", ")}: ${entries[0].points.length} periods`} />`
       : html`<div class="empty">No point matches these filters.</div>`}
   </${Block}>`;

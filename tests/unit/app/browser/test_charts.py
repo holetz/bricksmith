@@ -219,3 +219,64 @@ def test_the_period_comparison_shows_two_periods_across_segments_with_the_differ
     session.page.mouse.move(box["x"] + where["x"], box["y"] + where["y"] + 40, steps=4)
     expect(session.page.locator(f"{PERIODS} div").filter(has_text="Difference").last).to_contain_text("Difference: +")
     assert session.console == []
+
+
+def test_a_click_on_a_red_point_opens_the_alerts_of_that_series_and_period(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    _click_chart(session, CHART, "(c) => c.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, ['2026-01', 0.31])")
+    expect(page.locator("[data-test=panel-alerts]")).to_be_visible()
+    assert page.url.endswith("#/stability/orders/alerts")
+    expect(page.locator("[data-test=alerts-scope]")).to_contain_text("amount · psi · 2026-01")
+    rows = page.locator("[data-test=alerts-table] tbody tr")
+    expect(rows).to_have_count(1)
+    expect(rows.first).to_contain_text("orders|amount|psi|2026-01")
+    page.get_by_role("button", name="Show all alerts").click()
+    expect(rows).to_have_count(2)
+    session.shot("alerts-after-click")
+
+
+def test_a_point_without_an_alert_shows_an_empty_queue_for_its_period(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    _click_chart(session, CHART, "(c) => c.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, ['2025-07', 0.08])")
+    expect(page.locator("[data-test=alerts-scope]")).to_contain_text("2025-07")
+    expect(page.locator("[data-test=alerts-table]")).to_have_text("No open alert.")
+
+
+def test_every_chart_exports_a_png_and_a_csv_of_its_data(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    with page.expect_download() as png:
+        page.locator("[data-test=export-png]").click()
+    assert png.value.suggested_filename == "series.png"
+    with open(png.value.path(), "rb") as file:  # noqa: PTH123
+        assert file.read(8) == b"\x89PNG\r\n\x1a\n"
+    with page.expect_download() as csv:
+        page.locator("[data-test=export-csv]").click()
+    assert csv.value.suggested_filename == "series.csv"
+    with open(csv.value.path(), encoding="utf-8") as file:  # noqa: PTH123
+        lines = file.read().splitlines()
+    assert lines[0].startswith("Series,Time period,Column,Metric,Segment,Value,Green limit,Red limit")
+    assert len(lines) == 13 and lines[-1].startswith("Psi,2026-01,amount,psi,,0.31,0.1,0.25")
+    page.locator("[data-test=view-heatmap]").click()
+    with page.expect_download() as heat:
+        page.locator("[data-test=export-csv]").click()
+    assert heat.value.suggested_filename == "heatmap.csv"
+    assert session.console == []
+
+
+def test_each_chart_can_be_viewed_as_a_table_with_the_same_data(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    page.locator("[data-test=chart-table-toggle]").click()
+    table = page.locator("[data-test=chart-table]")
+    expect(table.locator("tbody tr")).to_have_count(12)
+    expect(page.locator(CHART)).to_be_hidden()
+    expect(table.locator("tbody tr").last).to_contain_text("0.31")
+    page.locator("[data-test=chart-table-toggle]").click()
+    expect(page.locator(f"{CHART} canvas")).to_be_visible()
+    page.locator("[data-test=view-periods]").click()
+    page.locator("[data-test=chart-table-toggle]").click()
+    expect(page.locator("[data-test=chart-table] tbody tr")).to_have_count(3)
+    assert session.console == []

@@ -1,6 +1,8 @@
 // The chart base: design-system tokens read from the page, and one ECharts instance per chart that is created on
 // mount, resized with its container and disposed on unmount.
-import { html, useEffect, useRef } from "../lib.js";
+import { html, useEffect, useRef, useState } from "../lib.js";
+import { Table } from "../ui.js";
+import { label } from "../format.js";
 
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -17,7 +19,7 @@ export function tokens() {
 export const LIGHTS = { red: "▲ Red", yellow: "◆ Yellow", green: "● Green" };
 
 // A chart on its own canvas. `build(tokens)` returns the option; `onPick(params)` receives a click on a drawn item.
-export function Chart({ build, onPick, summary, theme, testid, tall }) {
+export function Chart({ build, onPick, summary, theme, testid, tall, instance }) {
   const host = useRef(null);
   const chart = useRef(null);
   const pick = useRef(onPick);
@@ -25,12 +27,13 @@ export function Chart({ build, onPick, summary, theme, testid, tall }) {
   useEffect(() => {
     const echarts = window.echarts;
     if (!host.current || !echarts) return undefined;
-    const instance = echarts.init(host.current, null, { renderer: "canvas" });
-    chart.current = instance;
-    instance.on("click", (params) => { if (pick.current) pick.current(params); });
-    const observer = new ResizeObserver(() => instance.resize());
+    const created = echarts.init(host.current, null, { renderer: "canvas" });
+    chart.current = created;
+    if (instance) instance.current = created;
+    created.on("click", (params) => { if (pick.current) pick.current(params); });
+    const observer = new ResizeObserver(() => created.resize());
     observer.observe(host.current);
-    return () => { observer.disconnect(); instance.dispose(); chart.current = null; };
+    return () => { observer.disconnect(); created.dispose(); chart.current = null; if (instance) instance.current = null; };
   }, []);
   useEffect(() => {
     // A microtask: the page applies the theme attribute in a parent effect that runs after this one in the same flush.
@@ -40,4 +43,57 @@ export function Chart({ build, onPick, summary, theme, testid, tall }) {
   }, [build, theme]);
   return html`<div ref=${host} class=${tall ? "chart tall" : "chart"} data-test=${testid || "chart"} role="img"
     aria-label=${summary}></div>`;
+}
+
+const download = (name, blob) => {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+
+// A spreadsheet reads a cell that starts with = + - or @ as a formula: text like that gets a leading quote.
+const cell = (value) => {
+  const text = value === null || value === undefined ? "" : String(value);
+  const safe = typeof value === "string" && /^[=+\-@\t\r]/.test(text) ? "'" + text : text;
+  return /[",\n\r]/.test(safe) ? '"' + safe.replace(/"/g, '""') + '"' : safe;
+};
+export const toCsv = (columns, rows) =>
+  [columns.map((c) => cell(label(c))), ...rows.map((row) => columns.map((c) => cell(row[c])))].map((r) => r.join(",")).join("\r\n") + "\r\n";
+
+const toBlob = (dataUrl) => {
+  const bytes = atob(dataUrl.split(",")[1]);
+  return new Blob([Uint8Array.from(bytes, (c) => c.charCodeAt(0))], { type: "image/png" });
+};
+
+// A chart with its tools: export the picture as PNG, export its data as CSV and view the same data as a table.
+export function ChartFrame({ columns, rows, filename, ...chart }) {
+  const instance = useRef(null);
+  const [asTable, setAsTable] = useState(false);
+  const png = () => {
+    if (instance.current) download(filename + ".png", toBlob(instance.current.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: css("--surface") })));
+  };
+  const csv = () => download(filename + ".csv", new Blob([toCsv(columns, rows)], { type: "text/csv" }));
+  return html`<div class="chart-tools">
+      <button type="button" class="btn" aria-pressed=${asTable} onClick=${() => setAsTable(!asTable)} data-test="chart-table-toggle">
+        ${asTable ? "View as chart" : "View as table"}</button>
+      <button type="button" class="btn" onClick=${png} data-test="export-png">Export PNG</button>
+      <button type="button" class="btn" onClick=${csv} data-test="export-csv">Export CSV</button>
+    </div>
+    <div hidden=${asTable}><${Chart} ...${chart} instance=${instance} /></div>
+    ${asTable ? html`<${Table} columns=${columns} rows=${rows} testid="chart-table" empty="No data." />` : null}`;
+}
+
+// Whether an alert is one of the alerts of a clicked point or cell: the same id, else the same column, metric,
+// segment and period, read from the alert's own fields or, failing that, from the parts of its id.
+export function matchesAlert(alert, scope) {
+  if (scope.alert_id) return alert.alert_id === scope.alert_id;
+  const parts = String(alert.alert_id || "").split("|");
+  const same = (field, wanted) => !wanted || (alert[field] !== undefined ? alert[field] === wanted : parts.includes(wanted));
+  return same("column", scope.column) && same("metric", scope.metric) && same("segment", scope.segment)
+    && ((alert.last_period ?? alert.period) !== undefined ? (alert.last_period ?? alert.period) === scope.period : parts.includes(scope.period));
 }
