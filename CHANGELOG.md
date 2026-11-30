@@ -70,3 +70,6 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   ([decision 0024](docs/decisions/0024-class-based-tasks.md)).
 - Tables declare their layout (`partition_by` or `cluster_by`), description, keys, checks, properties and
   governance, and `SliceTable` processes periods (`period`, `lag`, `--period`, `--today`).
+- A stability or model monitor whose declared settings table does not exist yet runs with its declared config
+  instead of failing the check: a missing table reads as no rows, the same rule the app's reader uses, while any other
+  read failure (permission, malformed table) still refuses naming the table.

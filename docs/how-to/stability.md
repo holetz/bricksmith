@@ -663,8 +663,8 @@ alert that opens sooner or closes later, more notifications, a higher criticalit
 from its `effective_from`. Anything else **relaxes**, including a first value with nothing in effect to compare with:
 it is stored `proposed` and changes nothing until somebody other than its author appends an `approved` row (or a
 `rejected` one closes it). The run folds the `applied` and `approved` rows, the latest per `(kind, key)` in effect on
-the run's date (UTC). Nothing is updated in place, so the table is its own audit trail. A declared table that cannot
-be read fails the check naming it.
+the run's date (UTC). Nothing is updated in place, so the table is its own audit trail. A declared table that does not exist yet reads as no rows (the app creates it on the first change); one
+that cannot be read for any other reason fails the check naming it.
 
 Start the app with `--settings-table catalog.schema.monitoring_settings` to read and change it; the table is created
 on the first change. See [changing parameters from the app](monitoring-app.md#changing-parameters-from-the-app) and

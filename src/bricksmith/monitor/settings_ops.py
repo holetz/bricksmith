@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.errors import MonitorError
-from bricksmith.monitor.settings import SETTINGS_COLUMNS, SETTINGS_SCHEMA
+from bricksmith.monitor.settings import SETTINGS_COLUMNS, SETTINGS_SCHEMA, table_missing
 from bricksmith.monitor.stability.sql import write_row
 
 if TYPE_CHECKING:
@@ -45,8 +45,7 @@ def create_statement(table: str) -> str:
 
 def _missing(error: MonitorError) -> bool:
     """Tell whether a statement failed because the table does not exist yet."""
-    text = error.message.upper()
-    return "TABLE_OR_VIEW_NOT_FOUND" in text or "CANNOT BE FOUND" in text
+    return table_missing(error.message)
 
 
 class SettingsOperations:
