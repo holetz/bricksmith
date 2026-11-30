@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import re
 import time
 from typing import TYPE_CHECKING, Any
 
@@ -36,8 +37,9 @@ class _Warehouse:
         self.calls.append((statement, dict(params or {})))
         if statement.startswith("INSERT"):
             return []
-        if statement.startswith("SELECT MAX("):
-            return [{"latest": next(v for k, v in self.latest.items() if f"_{k} " in f"{statement} ")}]
+        if statement.startswith("SELECT (SELECT MAX("):  # the one-statement probe: a scalar subquery per table
+            tables = re.findall(r"FROM (\S+)\) AS `(p\d)`", statement)
+            return [{a: next(v for k, v in self.latest.items() if f"_{k}" == t[-len(k) - 1 :]) for t, a in tables}]
         if "_datasets" in statement:
             return [{"dataset": "orders", "owner": self.owner}, {"dataset": "items", "owner": self.owner}]
         if "model_monitoring_model_status" in statement:
@@ -46,7 +48,7 @@ class _Warehouse:
 
     def selects(self) -> int:
         """The data reads so far (the version probes are not counted)."""
-        return sum(1 for s, _ in self.calls if s.startswith("SELECT") and not s.startswith("SELECT MAX("))
+        return sum(1 for s, _ in self.calls if s.startswith("SELECT") and not s.startswith("SELECT (SELECT MAX("))
 
 
 def _client(**cache: Any) -> tuple[TestClient, dict[str, _Warehouse], list[str | None], ReadCache]:  # noqa: ANN401

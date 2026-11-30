@@ -63,9 +63,8 @@ _RESOLUTIONS = {"stability": RESOLUTIONS, "model": ()}
 #: The reads a decision and a mark can change, which a write drops (with the overview, which holds the status rows).
 _DECISION_READS = ("alerts", "actions", "status")
 _MARK_READS = ("marks", "series", "status")
-#: How many targets one bulk decision may carry, and how many runs the overlay reads to find the latest finished one.
+#: How many targets one bulk decision may carry.
 MAX_BULK = 200
-_RUNS_SCANNED = 1000
 
 type OpsFor = Callable[[str | None], Mapping[str, Operations]]
 
@@ -270,7 +269,7 @@ class Workspace:
                 raise Refused(400, "limit must be a number")
             return {name: ops.runs(entity, limit=int(limit))}
         if name == "alerts":
-            runs = ops.runs(entity, limit=_RUNS_SCANNED)
+            runs = ops.latest_finished(entity)
             alerts = overlay(ops.alerts(entity), ops.actions(entity), runs, _ENTITY[kind], self.clock())
             return {name: alerts}
         if name == "replay":

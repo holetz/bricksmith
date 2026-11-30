@@ -80,10 +80,12 @@ def app_command(  # noqa: PLR0913 - one keyword per app option
     lakebase_instance: str = "",
     lakebase_schema: str = "",
     lakebase_sync: Sequence[str] = (),
+    serving: bool = False,
 ) -> list[str]:
     """Return the app's command: ``bricksmith app --on-behalf-of`` with its options (values may be ``${...}``).
 
-    A ``lakebase_instance`` adds ``--serving`` and the accelerator's options; the database resource sets ``PGHOST``,
+    ``serving`` adds ``--serving`` (the app reads the small serving tables the runs write) with no Lakebase needed; a
+    ``lakebase_instance`` turns it on too and adds the accelerator's options. The database resource sets ``PGHOST``,
     ``PGPORT`` and ``PGDATABASE``, which the command reads.
     """
     command = ["bricksmith", "app", "--on-behalf-of", "--warehouse", warehouse_id, "--scope", scope]
@@ -99,13 +101,20 @@ def app_command(  # noqa: PLR0913 - one keyword per app option
         command += ["--stability-prefix", stability_prefix]
     if model_prefix:
         command += ["--model-prefix", model_prefix]
+    if serving or lakebase_instance:
+        command.append("--serving")
     if lakebase_instance:
-        command += ["--serving", "--lakebase-instance", lakebase_instance]
-        if lakebase_schema:
-            command += ["--lakebase-schema", lakebase_schema]
-        for name in lakebase_sync:
-            command += ["--lakebase-sync", name]
+        command += _lakebase_options(lakebase_instance, lakebase_schema, lakebase_sync)
     return command
+
+
+def _lakebase_options(instance: str, schema: str, sync: Sequence[str]) -> list[str]:
+    options = ["--lakebase-instance", instance]
+    if schema:
+        options += ["--lakebase-schema", schema]
+    for name in sync:
+        options += ["--lakebase-sync", name]
+    return options
 
 
 def synced_table_names(
@@ -210,6 +219,7 @@ def monitoring_app(  # noqa: PLR0913 - one keyword per app setting
     lakebase_database: str = DEFAULT_DATABASE,
     lakebase_schema: str = "",
     lakebase_sync: Sequence[str] = (),
+    serving: bool = False,
 ) -> Resources:
     """Return the bundle resources holding the monitoring app, bound to a warehouse and optionally a job.
 
@@ -221,6 +231,9 @@ def monitoring_app(  # noqa: PLR0913 - one keyword per app setting
     ``lakebase_instance`` (a Provisioned instance name, may be ``${resources.database_instances.<key>.name}``) binds
     the app to ``lakebase_database`` with ``CAN_CONNECT_AND_CREATE``, adds the ``postgres`` scope and turns on the
     accelerator over ``lakebase_schema``; ``lakebase_sync`` names the synced tables whose sync each write starts.
+
+    ``serving=True`` passes ``--serving`` alone: the app reads status and alerts from the serving tables the monitors'
+    runs write (declare ``serving: true`` there), straight from the warehouse and without Lakebase.
     """
     _require()
     from databricks.bundles.apps import App  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
@@ -264,6 +277,7 @@ def monitoring_app(  # noqa: PLR0913 - one keyword per app setting
         lakebase_instance=lakebase_instance,
         lakebase_schema=lakebase_schema,
         lakebase_sync=lakebase_sync,
+        serving=serving,
     )
     data: dict[str, Any] = {
         "name": name,
