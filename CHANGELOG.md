@@ -11,6 +11,8 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   job's serverless environment (`dependencies` and `java_dependencies`), so a task no longer fails at run time for a
   missing library. `SparkSubmit` cannot run on serverless compute, so the bundle build now refuses it with
   `unsupported_serverless_task`, and a `SparkJar` task needs `environment_version` 4 or later (`unsupported_option`).
+- A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
+  (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
   `stability_serving` and `stability_serving_sync`, and `ModelMonitor` accepts `monitoring_serving` and
   `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates

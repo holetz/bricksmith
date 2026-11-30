@@ -109,6 +109,7 @@ class PlanSpendMonthly(SliceTable):
   belongs to the period that contains it, and the period is identified by its last day.
 - `period_column` is the column that holds the period end. It defaults to the `partition_by` column when there is
   exactly one; a clustered or plain table names it. A partitioned period table is partitioned by that column alone.
+  The column must be declared as `date` in `schema`; a `string` or `timestamp` column is refused at declaration.
 - `lag` (default 1) is how many periods back a run without `--period` goes from today: on 2026-11-28 a
   `month_end` task with `lag = 1` writes 2026-10-31 (the last completed month), and `lag = 0` writes the current
   month, 2026-11-30.
