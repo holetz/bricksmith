@@ -545,3 +545,25 @@ def test_cli_plan_apply_replay_and_entrypoint(
         run_entrypoint(["--project", str(execution_project), "--task", tid("agg"), "--json"], table_io=io)
         == EXIT_VALIDATION
     )
+
+
+@pytest.mark.parametrize("code", [EXIT_OK, 5])
+def test_the_wheel_entry_point_ends_the_process_with_the_run_exit_code(
+    monkeypatch: pytest.MonkeyPatch, code: int
+) -> None:
+    """A python_wheel_task ignores a returned code, so a failed run must raise SystemExit to fail the job task."""
+    from bricksmith.runner import entrypoint  # noqa: PLC0415 - patched in this test only
+
+    monkeypatch.setattr(entrypoint, "run_entrypoint", lambda: code)
+    with pytest.raises(SystemExit) as raised:
+        entrypoint.main()
+    assert raised.value.code == code
+
+
+def test_the_bricksmith_run_script_targets_the_exiting_entry_point() -> None:
+    import tomllib  # noqa: PLC0415 - read only here
+    from pathlib import Path  # noqa: PLC0415 - the TYPE_CHECKING import is not available at runtime
+
+    pyproject = Path(__file__).resolve().parents[3] / "pyproject.toml"
+    scripts = tomllib.loads(pyproject.read_text(encoding="utf-8"))["project"]["scripts"]
+    assert scripts["bricksmith-run"] == "bricksmith.runner.entrypoint:main"
