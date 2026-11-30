@@ -7,6 +7,8 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
+  (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
   `stability_serving` and `stability_serving_sync`, and `ModelMonitor` accepts `monitoring_serving` and
   `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates
