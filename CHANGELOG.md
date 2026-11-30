@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Governance applies the `masks` and `row_filter` a `Table` declares instead of reporting them as unavailable. A value is a
+  function or `function(col, col)`; the planner renders `ALTER COLUMN ... SET MASK` (with `USING COLUMNS`) and
+  `SET ROW FILTER ... ON (...)`, compares them with the function read from `information_schema.column_masks` and
+  `row_filters`, and replaces a different one. Undeclared masks and filters stay external and are never dropped; views,
+  schemas and catalogs keep the control `unavailable`.
 - A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
   (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
