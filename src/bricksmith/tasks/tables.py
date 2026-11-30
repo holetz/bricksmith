@@ -367,6 +367,10 @@ class SliceTable(Table, builtin=True):
         if isinstance(schema, dict) and column not in schema:
             msg = f"period_column {column!r} is not in schema"
             raise _fail(declaration.name, msg)
+        column_type = column_types(declaration.options).get(column)
+        if column_type is not None and column_type.strip().lower() != "date":
+            msg = f"period_column {column!r} must be declared as date in schema, got {column_type!r}"
+            raise _fail(declaration.name, msg)
         options = {k: v for k, v in declaration.options.items() if k not in (*_PERIOD_FIELDS, "partitions")}
         return replace(declaration, options={**options, "period": period})
 

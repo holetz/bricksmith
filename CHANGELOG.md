@@ -11,6 +11,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   (`SystemExit`), because a `python_wheel_task` ignores a returned value and the run used to end SUCCESS. A monitor
   check that errors under the default `gate.on_error: warn` still does not fail the task; use `on_error: fail`. Redeploy
   the bundle to pick up the new entry point.
+- Static discovery follows `super().build(ctx)` and `super().run(ctx)` to the next project class in the linearization,
+  so literal reads inherited from a parent task class are inferred and need not be redeclared with `reads`.
+- A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
+  (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
   `stability_serving` and `stability_serving_sync`, and `ModelMonitor` accepts `monitoring_serving` and
   `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates
