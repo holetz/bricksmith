@@ -126,8 +126,11 @@ run report show the resolved period of each task.
 
 `View`, `MaterializedView` and `SqlFunction` are recreated on every run from the SQL text `build`
 returns; a function adds `params` (the SQL parameter list) and `returns`. `MetricView` has no `build`:
-its body is rendered from `source`, `dimensions`, `measures`, `filter` and `joins`. Declare the source's
-producer in `reads`, since discovery cannot see a dependency inside SQL text.
+its body is rendered from `source`, `dimensions`, `measures`, `filter` and `joins`. A literal `source` (a
+table, view or query) needs its producer in `reads`, since discovery cannot see a dependency inside SQL text.
+To source the view from another task's output, use `source_output = "orders"` (and `{"name", "output", "on"}`
+for a join): the output is added to the task's reads and the run replaces it with the physical name of the
+current environment, so catalog and schema mappings apply. Declare `source` or `source_output`, not both.
 
 ```python
 from bricksmith.tasks import MetricView, SqlFunction, View
@@ -154,6 +157,11 @@ class Revenue(MetricView):
     filter = "status <> 'void'"
     dimensions = {"day": "order_date", "region": {"expr": "region", "comment": "Billing region"}}
     measures = {"revenue": "SUM(amount)", "orders": "COUNT(1)"}
+
+
+class RevenueByOrder(MetricView):
+    source_output = "orders"  # the producer of `orders`, resolved per environment; no `reads` needed
+    measures = {"revenue": "SUM(amount)"}
 ```
 
 ## SCD2

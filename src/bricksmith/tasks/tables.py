@@ -514,20 +514,68 @@ class SqlFunction(_SqlObject, builtin=True):
 class MetricView(_SqlObject, builtin=True):
     """A metric view whose body is rendered from typed attributes; it has no ``build``.
 
-    ``source`` is a table, view or query; ``dimensions`` and ``measures`` map a name to a SQL
-    expression or to ``{"expr", "comment"}``; ``filter`` is a SQL boolean expression and ``joins``
-    a list of ``{"name", "source", "on"}``. Declare the source's producer in ``reads``.
+    ``source`` is a literal table, view or query; ``source_output`` instead names a task output
+    (resolved to its physical name for the run, and added to the task's reads). ``dimensions`` and
+    ``measures`` map a name to a SQL expression or to ``{"expr", "comment"}``; ``filter`` is a SQL
+    boolean expression and ``joins`` a list of ``{"name", "source", "on"}`` or, for a task output,
+    ``{"name", "output", "on"}``. A literal source's producer is declared in ``reads``.
     """
 
-    declaration_fields = (*FIELDS, "source", "dimensions", "measures", "filter", "joins")
+    declaration_fields = (*FIELDS, "source", "source_output", "dimensions", "measures", "filter", "joins")
     write_strategy = "metric_view"
     source: ClassVar[str | None] = None
+    source_output: ClassVar[str | None] = None
     dimensions: ClassVar[Mapping[str, str | Mapping[str, str]] | None] = None
     measures: ClassVar[Mapping[str, str | Mapping[str, str]] | None] = None
     filter: ClassVar[str | None] = None
     joins: ClassVar[Sequence[Mapping[str, str]]] = ()
 
+    @classmethod
+    def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
+        """Translate output references into sources and reads, then validate as any SQL object."""
+        merged = dict(values)
+        subject = str(values.get("name") or default_name)
+        outputs: list[str] = []
+        output = merged.get("source_output")
+        if output is not None:
+            if merged.get("source") is not None:
+                msg = "declare source or source_output, not both"
+                raise _fail(subject, msg)
+            if not isinstance(output, str) or not output.strip():
+                msg = f"source_output must be non-empty text, got {output!r}"
+                raise _fail(subject, msg)
+            merged["source"] = output
+            outputs.append(output)
+        joins = merged.get("joins") or ()
+        if isinstance(joins, (list, tuple)):
+            translated: list[object] = []
+            for join in joins:
+                if isinstance(join, dict) and "output" in join and "source" not in join:
+                    reference = join["output"]
+                    if not isinstance(reference, str) or not reference.strip():
+                        msg = f"join output must be non-empty text, got {reference!r}"
+                        raise _fail(subject, msg)
+                    outputs.append(reference)
+                    join = {("source" if key == "output" else key): value for key, value in join.items()}  # noqa: PLW2901
+                translated.append(join)
+            merged["joins"] = translated
+        if outputs:
+            raw = merged.get("reads") or ()
+            current = [raw] if isinstance(raw, str) else list(cast("Sequence[str]", raw))
+            merged["reads"] = [*current, *(name for name in outputs if name not in current)]
+        merged.pop("source_output", None)
+        return super().declare(default_name, merged)
+
     def run(self, ctx: TaskContext) -> object:
-        """Write the metric view; storage renders its body from the declared attributes."""
-        ctx.write(ctx.entry.targets[0].name, None)
-        return None
+        """Write the metric view; storage renders its body, with output references resolved to physical names."""
+        data: dict[str, object] | None = None
+        resolved: dict[str, object] = {}
+        if self.source_output:
+            resolved["source"] = ctx.resolve(self.source_output)
+        joins = {str(j["name"]): ctx.resolve(str(j["output"])) for j in self.joins if "output" in j}
+        if joins:
+            resolved["joins"] = joins
+        if resolved:
+            data = resolved
+        ctx.write(ctx.entry.targets[0].name, data)
+        return data
