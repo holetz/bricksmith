@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `PythonWheel` and `SparkJar` tasks take a `libraries` attribute that adds your own wheel, pip requirement or jar to the
+  job's serverless environment (`dependencies` and `java_dependencies`), so a task no longer fails at run time for a
+  missing library. `SparkSubmit` cannot run on serverless compute, so the bundle build now refuses it with
+  `unsupported_serverless_task`, and a `SparkJar` task needs `environment_version` 4 or later (`unsupported_option`).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
   `stability_serving` and `stability_serving_sync`, and `ModelMonitor` accepts `monitoring_serving` and
   `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates
