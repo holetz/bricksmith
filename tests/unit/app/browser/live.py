@@ -63,6 +63,7 @@ class LiveHarness:
             sys.executable, "-c", "from bricksmith.cli.main import main; raise SystemExit(main())",
             "--profile", self.profile, "app",
             "--warehouse", self.warehouse, "--scope", self.scope, "--serving",
+            "--settings-table", f"{self.scope}.monitoring_settings",
             "--port", str(self.port), "--author", "live@example.com",
         ]  # fmt: skip
 
