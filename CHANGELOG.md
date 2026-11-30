@@ -13,6 +13,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   most 200; keyboard shortcuts (`j`/`k`, `x`, `i`/`s`/`c`/`a`, `/`, `?`); and a side panel with the alert's decision
   timeline and its series. A decision shows as pending at once, rolls back on an error, shows the newer row on a `409`,
   and refreshes only the alerts, actions and status. No route or decision kind changes.
+- The monitoring app's Series tab draws rich ECharts views from the series it already reads: axes by period, points
+  coloured by light, the green and red limits as dashed lines, the trend band, labelled mark pins, tooltips, zoom with a
+  range slider and a legend that toggles each element. Searchable multi-selects compare several segments, metrics or
+  model versions; a heatmap shows the light of each column or segment in each period and a click opens that series; a
+  period comparison shows two periods across segments with the difference; and a click on a point opens the Alerts tab
+  narrowed to that series and period. Every chart exports a PNG and a CSV and has a table view. No server read changed.
 - The monitoring app's page is rebuilt as Preact components with an Apache ECharts chart, vendored as pinned files (no
   JavaScript build step, nothing loaded from another origin): status cards over a sortable overview, a tabbed detail
   whose state lives in the URL hash, parallel loading with skeletons, a periodic refresh, light and dark themes, readable

@@ -3,7 +3,7 @@ type: how-to
 title: "Monitoring workspace app"
 description: "How to run the monitoring workspace app locally or as a Databricks App, decide on alerts, change parameters, cache reads and add the optional Lakebase accelerator."
 resource: "src/bricksmith/app/**"
-timestamp: "2026-11-29T18:00:00-03:00"
+timestamp: "2026-11-30T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -32,6 +32,24 @@ Settings or Replay where they apply) live in the URL hash, so a link opens the s
 blocks of a detail load in parallel behind skeletons, the page refreshes every 60 seconds (`/?refresh=<seconds>` changes
 it) and pauses while the tab is hidden, timestamps show in your browser's time zone with the ISO value as the tooltip,
 and the theme follows your system with a toggle.
+
+### The charts
+
+The Series tab draws everything from the series the page already reads; it adds no query. Three views share one set of
+filters (a column, and searchable multi-selects for metrics, segments and, for a model, versions):
+
+- **Series:** a time axis by period, the value line with each point coloured by its light (a pin labels each mark), the
+  green and red limits as dashed lines and the trend band as a shaded area. A tooltip shows the period, value, limits,
+  light, mark and the decision taken; the slider and the mouse wheel zoom; the legend toggles each element. Ticking
+  several segments, metrics or versions draws one line each, so you can compare them.
+- **Heatmap:** the light of each column (or, for one column, each segment) in each period for the chosen metric; a cell
+  holds the worst light of the points it covers, and a click on it opens that series.
+- **Period comparison:** two periods side by side for the chosen column and metric across segments, with the difference.
+
+A click on a point of the series chart opens the Alerts tab narrowed to the alerts of that series and period (a chip
+says so, and "Show all alerts" clears it). Every chart can be viewed as a table with the same data, and exported as a
+PNG picture or as a CSV file of the table. Colours come from the page's theme, so both themes apply; a chart is a
+summary for the eye and the table view is its accessible twin.
 
 Refresh a vendored library with `uv run python scripts/vendor_app_assets.py --bump <package>=<version>`; the browser
 tests (`uv run pytest tests/unit/app/browser`, which need `playwright install chromium`) drive the page offline over

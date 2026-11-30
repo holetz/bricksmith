@@ -46,17 +46,53 @@ class Probe:
             self._now -= 1
 
 
-def _series(entity: str, entity_column: str, period_column: str, value: float) -> list[dict[str, Any]]:
-    rows = []
-    for index, period in enumerate(PERIODS):
-        point = value + 0.02 * index + (0.18 if index == len(PERIODS) - 2 else 0.0)
-        light = "red" if index == len(PERIODS) - 2 else "yellow" if index == len(PERIODS) - 3 else "green"
-        rows.append({
-            entity_column: entity, period_column: period, "column": "amount", "metric": "psi", "segment": "",
-            "value": round(point, 3), "trend_lower": round(value - 0.05, 3), "trend_upper": round(value + 0.35, 3),
-            "light": light, "mark": "accepted" if index == 2 else "",
-        })  # fmt: skip
-    return rows
+LIMITS = {"psi": (0.1, 0.25), "median": (1.2, 1.6), "auc": (0.75, 0.7)}  # metric -> (green, red) limit
+BASES = {"psi": 0.06, "median": 0.9, "auc": 0.82}
+SLOPES = {"psi": 0.004, "median": 0.01, "auc": -0.003}
+SPIKES = {  # (column, metric, segment, period index) -> value
+    ("amount", "psi", "", 11): 0.31, ("amount", "median", "", 10): 1.3, ("country", "psi", "store", 11): 0.18,
+    ("", "auc", "", 11): 0.62,
+}  # fmt: skip
+ALERT_IDS = {("amount", "psi", "", 11): "orders|amount|psi|2026-01", ("", "auc", "", 11): "churn|3|auc|2026-01"}
+
+
+def _point(who: tuple[str, str, str], key: tuple[str, str, str, str], index: int) -> dict[str, Any]:
+    """One period of one column, metric, segment and version: value, limits, trend band, mark and light."""
+    name, entity_column, period_column = who
+    column, metric, segment, version = key
+    green, red = LIMITS[metric]
+    base = BASES[metric] + SLOPES[metric] * index + 0.01 * len(segment) * BASES[metric]
+    spiked = version in ("", "3")
+    value = SPIKES.get((column, metric, segment, index), base) if spiked else base * 1.01
+    falling = metric == "auc"
+    high = value < green if falling else value > green
+    worst = value < red if falling else value > red
+    row = {
+        entity_column: name, period_column: PERIODS[index], "metric": metric, "segment": segment,
+        "value": round(value, 3), "green_limit": green, "red_limit": red,
+        "trend_lower": round(BASES[metric] - 0.05, 3), "trend_upper": round(BASES[metric] + 0.35, 3),
+        "light": "red" if worst else "yellow" if high else "green",
+        "mark": "accepted" if index == 2 and not segment else "",
+        "alert_id": ALERT_IDS.get((column, metric, segment, index), "") if spiked else "",
+    }  # fmt: skip
+    if column:
+        row["column"] = column
+    if version:
+        row["model_version"] = version
+    return row
+
+
+def _series(who: tuple[str, str, str], dims: tuple[tuple[str, ...], ...]) -> list[dict[str, Any]]:
+    """Return twelve periods for every combination of ``dims`` (columns, metrics, segments, versions)."""
+    columns, metrics, segments, versions = dims
+    return [
+        _point(who, (column, metric, segment, version), index)
+        for version in versions
+        for column in columns
+        for metric in metrics
+        for segment in segments
+        for index in range(len(PERIODS))
+    ]
 
 
 class Fake:
@@ -162,9 +198,11 @@ class FakeStability(Fake):
         ]  # fmt: skip
 
     def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
-        """Return twelve periods of one series, with a trend band and one mark."""
+        """Return twelve periods of each column, metric and segment, with a trend band and one mark."""
         self.probe.read("series")
-        return _series(name, "dataset", "period", 0.1)
+        return _series(
+            (name, "dataset", "period"), (("amount", "country"), ("psi", "median"), ("", "web", "store"), ("",))
+        )
 
     def marks(self, name: str | None = None, as_of: str | None = None) -> list[dict[str, Any]]:
         """Return the marks in force."""
@@ -207,9 +245,9 @@ class FakeModel(Fake):
         super().__init__(probe, "model", status, alerts)
 
     def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
-        """Return twelve periods of one score series."""
+        """Return twelve periods of each metric and version."""
         self.probe.read("series")
-        return _series(name, "model", "monitoring_period", 0.7)
+        return _series((name, "model", "monitoring_period"), (("",), ("auc", "psi"), ("",), ("2", "3")))
 
     def replay(self, name: str, *, as_of: str = "", **_: Any) -> list[dict[str, Any]]:  # noqa: ANN401
         """Return the alerts a run would rebuild."""
