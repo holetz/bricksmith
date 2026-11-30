@@ -27,7 +27,15 @@ from bricksmith.monitor.model.engine import (
     run_record,
 )
 from bricksmith.monitor.model.serving import serving_statements
-from bricksmith.monitor.model.tables import KINDS, RUNS, merge_rows, table_name, to_frame, write_options
+from bricksmith.monitor.model.tables import (
+    KINDS,
+    RUNS,
+    merge_rows,
+    table_name,
+    to_frame,
+    view_statements,
+    write_options,
+)
 from bricksmith.monitor.retry import pause_before_retry
 from bricksmith.monitor.settings import apply_model, load_settings, utc_today
 
@@ -193,6 +201,25 @@ def input_version(spark: Any, physical: str) -> str:  # noqa: ANN401 - session
     return str(rows[0]["version"]) if rows else ""
 
 
+def create_views(spark: Any, declaration: Declaration) -> list[str]:  # noqa: ANN401 - a Spark session
+    """Create the dashboard views of a declaration with ``views`` on; return the errors of the views that failed.
+
+    The statements are ``CREATE OR REPLACE VIEW``, so a rerun is idempotent. A failure is returned, never raised: the
+    rows and the run record are already stored and a dashboard view cannot fail the check.
+    """
+    config = declaration.config
+    if not config.views or spark is None:
+        return []
+    scope = config.scope or declaration.physical.rsplit(".", 1)[0]
+    failed: list[str] = []
+    for statement in view_statements(scope, config.prefix):
+        try:
+            spark.sql(statement)
+        except Exception as error:  # noqa: BLE001 - a view is a convenience, never a reason to fail the check
+            failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
+    return failed
+
+
 def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[str]:  # noqa: ANN401 - a Spark session
     """Replace the serving tables of a declaration with ``serving`` on; return the errors of the statements that failed.
 
@@ -248,7 +275,10 @@ def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outco
     for kind in KINDS:  # the run record is the last kind: readers trust only finished runs
         _write(store, kind, result.tables[kind])
     outcome = result.outcome.to_dict()
-    errors = create_serving(spark, declaration, run_id)  # after the run record: the views trust finished runs only
+    view_errors = create_views(spark, declaration)  # after the run record: the views trust finished runs only
+    if view_errors:
+        outcome["message"] = f"{outcome['message']} (views not created: {'; '.join(view_errors)})"
+    errors = create_serving(spark, declaration, run_id)
     if errors:
         outcome["message"] = f"{outcome['message']} (serving not written: {'; '.join(errors)})"
     elif spark is not None and (synced := sync_serving(declaration)):
@@ -300,6 +330,7 @@ def summary_line(outcome: Mapping[str, Any]) -> str:
 __all__ = [
     "Declaration",
     "create_serving",
+    "create_views",
     "declarations",
     "input_version",
     "model_monitoring_targets",

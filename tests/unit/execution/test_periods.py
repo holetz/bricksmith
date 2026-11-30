@@ -187,6 +187,14 @@ def test_period_declaration_rules() -> None:
         ({"cluster_by": ("closing",), "period": "day", "period_column": "missing"}, "not in schema"),
         ({"partition_by": "closing", "period_column": "closing"}, "period_column needs period"),
         (
+            {"schema": {"id": "bigint", "closing": "string"}, "partition_by": "closing", "period": "day"},
+            "must be declared as date in schema, got 'string'",
+        ),
+        (
+            {"schema": {"id": "bigint", "closing": {"type": "timestamp"}}, "partition_by": "closing", "period": "day"},
+            "must be declared as date in schema, got 'timestamp'",
+        ),
+        (
             {"partition_by": "closing", "period": "day", "partitions": ({"closing": "2026-01-01"},)},
             "do not also declare partitions",
         ),
