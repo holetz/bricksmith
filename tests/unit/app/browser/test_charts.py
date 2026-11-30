@@ -13,6 +13,7 @@ if TYPE_CHECKING:
 
 CHART = "[data-test=chart]"
 OPTION = "(sel) => echarts.getInstanceByDom(document.querySelector(sel)).getOption()"
+INSTANCE_OF = "echarts.getInstanceByDom(document.querySelector(sel))"
 INSTANCE = "const c = echarts.getInstanceByDom(document.querySelector(sel));"
 
 
@@ -21,14 +22,28 @@ def _run(session: Session, body: str, selector: str = CHART) -> Any:  # noqa: AN
     return session.page.evaluate(f"(sel) => {{ {INSTANCE} {body} }}", selector)
 
 
+def _wait(session: Session, condition: str) -> None:
+    """Wait until ``condition`` holds over the chart's option (``series``, ``yAxis``...)."""
+    session.page.wait_for_function(
+        f"(sel) => {{ const o = {INSTANCE_OF}.getOption(); return o.{condition}; }}",
+        arg=CHART,
+    )
+
+
+def _pick(session: Session, name: str, value: str, off: str = "") -> None:
+    """Tick ``value`` in a multi-select filter, then untick ``off``."""
+    box = session.page.locator(f"[data-test=filter-{name}]")
+    box.get_by_label(value, exact=True).check()
+    if off:
+        box.get_by_label(off, exact=True).uncheck()
+
+
 def _open(session: Session, harness: Harness, tab: str = "series", entity: str = "stability/orders") -> None:
     session.page.goto(f"{harness.url}/#/{entity}/{tab}")
     expect(session.page.locator(f"[data-test=panel-{tab}]")).to_be_visible()
     if tab == "series" and entity == "stability/orders":
-        session.page.locator("[data-test=filter-metric]").select_option("psi")
-        session.page.wait_for_function(
-            f"echarts.getInstanceByDom(document.querySelector('{CHART}')).getOption().yAxis[0].name === 'Psi'"
-        )
+        _pick(session, "metric", "psi", off="mean")
+        _wait(session, "yAxis[0].name === 'Psi'")
 
 
 def _option(session: Session, selector: str = CHART) -> dict[str, Any]:
@@ -66,7 +81,7 @@ def test_the_series_chart_draws_axes_limits_band_and_a_red_point(session: Sessio
     assert len(option["dataZoom"]) == 2  # inside and slider
     assert option["legend"][0]["data"][0] == "Psi"
     label = session.page.locator(CHART).get_attribute("aria-label") or ""
-    assert "amount psi" in label
+    assert "amount Psi" in label
     session.shot("series-light")
     assert session.console == []
 
@@ -101,3 +116,41 @@ def test_the_legend_toggles_the_limits(session: Session, harness: Harness) -> No
     _run(session, "c.dispatchAction({ type: 'legendToggleSelect', name: 'Red limit' });")
     shown = _run(session, "return c.getModel().getComponent('legend').isSelected('Red limit');")
     assert shown is False
+
+
+def test_several_segments_draw_one_line_each(session: Session, harness: Harness) -> None:
+    _open(session, harness)
+    _pick(session, "segment", "web", off="(overall)")
+    _pick(session, "segment", "store")
+    _wait(session, "series.length === 2")
+    option = _option(session)
+    assert sorted(s["name"] for s in option["series"]) == ["store", "web"]  # no band and no limits for a comparison
+    assert sorted(option["legend"][0]["data"]) == ["store", "web"]
+    assert all(len(s["data"]) == 12 for s in option["series"])
+    session.shot("series-segments")
+
+
+def test_several_metrics_of_one_column_are_compared_with_a_search_to_narrow_the_options(
+    session: Session, harness: Harness
+) -> None:
+    _open(session, harness)
+    _pick(session, "metric", "mean")
+    _wait(session, "series.length === 2")
+    assert sorted(s["name"] for s in _option(session)["series"]) == ["Mean", "Psi"]
+    box = session.page.locator("[data-test=filter-segment]")
+    box.get_by_role("searchbox").fill("we")
+    expect(box.get_by_label("web", exact=True)).to_be_visible()
+    expect(box.get_by_label("store", exact=True)).to_have_count(0)
+    box.get_by_role("searchbox").fill("zzz")
+    expect(box).to_contain_text("No match.")
+
+
+def test_a_model_draws_one_line_per_version(session: Session, harness: Harness) -> None:
+    _open(session, harness, entity="model/churn")
+    box = session.page.locator("[data-test=filter-version]")
+    expect(box.get_by_label("v3", exact=True)).to_be_checked()  # the latest version is the default
+    assert _option(session)["yAxis"][0]["name"] == "Auc"
+    box.get_by_label("v2", exact=True).check()
+    _wait(session, "series.length === 2")
+    assert sorted(s["name"] for s in _option(session)["series"]) == ["v2", "v3"]
+    assert session.console == []

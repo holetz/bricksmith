@@ -1,38 +1,71 @@
-// The Series tab: the filters and the rich series chart (Apache ECharts, vendored).
+// The Series tab: filters and the rich series chart (Apache ECharts, vendored). One selection draws the full view with
+// limits, trend band and marks; several segments, metrics or versions draw one line each.
 import { html, useState, useMemo } from "./lib.js";
 import { Block } from "./ui.js";
 import { Chart } from "./charts/core.js";
+import { MultiSelect } from "./charts/filters.js";
 import { seriesOption } from "./charts/series-chart.js";
 import { label } from "./format.js";
 
-const distinct = (points, field) => [...new Set(points.map((p) => p[field]).filter((v) => v))].sort();
+const distinct = (points, field) => [...new Set(points.map((p) => p[field] ?? "").filter((v) => v !== ""))].sort(
+  (a, b) => String(a).localeCompare(String(b), undefined, { numeric: true }));
+const OVERALL = "(overall)";
+
+// The selection of one filter: what the analyst chose that still exists, else the default.
+const keep = (picked, options, fallback) => {
+  const live = (picked || []).filter((v) => options.some((o) => o.value === v));
+  return live.length ? live : fallback;
+};
 
 export function SeriesTab({ resource, theme }) {
-  const [filter, setFilter] = useState({ column: "", metric: "", segment: "" });
+  const [filter, setFilter] = useState({});
   const points = resource.data || [];
-  const options = useMemo(() => ({
-    column: distinct(points, "column"), metric: distinct(points, "metric"), segment: distinct(points, "segment"),
-  }), [points]);
+  const options = useMemo(() => {
+    const segments = distinct(points, "segment").map((v) => ({ value: v, text: v }));
+    if (points.some((p) => !p.segment)) segments.unshift({ value: "", text: OVERALL });
+    const plain = (field) => distinct(points, field).map((v) => ({ value: v, text: v }));
+    return {
+      column: plain("column"), metric: plain("metric"), segment: segments,
+      version: plain("model_version").map((o) => ({ ...o, text: "v" + o.value })),
+    };
+  }, [points]);
   const chosen = {
-    column: options.column.includes(filter.column) ? filter.column : options.column[0] || "",
-    metric: options.metric.includes(filter.metric) ? filter.metric : options.metric[0] || "",
-    segment: options.segment.includes(filter.segment) ? filter.segment : "",
+    column: options.column.some((o) => o.value === filter.column) ? filter.column : options.column[0]?.value || "",
+    metric: keep(filter.metric, options.metric, options.metric.slice(0, 1).map((o) => o.value)),
+    segment: keep(filter.segment, options.segment, options.segment.slice(0, 1).map((o) => o.value)),
+    version: keep(filter.version, options.version, options.version.slice(-1).map((o) => o.value)),
   };
-  const shown = points.filter((p) =>
-    (!chosen.column || p.column === chosen.column) && (!chosen.metric || p.metric === chosen.metric)
-    && (p.segment || "") === chosen.segment);
-  const select = (name, all) => html`<label class="field"><span>${label(name)}</span>
-    <select value=${chosen[name]} onChange=${(e) => setFilter({ ...chosen, [name]: e.target.value })} data-test=${"filter-" + name}>
-      ${all ? html`<option value="">(all)</option>` : null}
-      ${options[name].map((v) => html`<option value=${v}>${v}</option>`)}
+  const set = (name) => (value) => setFilter({ ...filter, [name]: value });
+
+  const entries = useMemo(() => {
+    const out = [];
+    const versions = options.version.length ? chosen.version : [""];
+    for (const metric of chosen.metric) for (const segment of chosen.segment) for (const version of versions) {
+      const mine = points.filter((p) => (!chosen.column || p.column === chosen.column) && p.metric === metric
+        && (p.segment || "") === segment && (!version || p.model_version === version));
+      if (!mine.length) continue;
+      const parts = [];
+      if (chosen.metric.length > 1) parts.push(label(metric));
+      if (chosen.segment.length > 1) parts.push(segment || OVERALL);
+      if (versions.length > 1) parts.push("v" + version);
+      out.push({ name: parts.join(" · ") || label(metric), points: mine });
+    }
+    return out;
+  }, [points, chosen.column, chosen.metric.join("|"), chosen.segment.join("|"), chosen.version.join("|")]);
+  const metric = chosen.metric.length === 1 ? chosen.metric[0] : "";
+  const build = useMemo(() => (t) => seriesOption(entries, metric, t), [entries, metric]);
+
+  const columns = html`<label class="field"><span>${label("column")}</span>
+    <select value=${chosen.column} onChange=${(e) => set("column")(e.target.value)} data-test="filter-column">
+      ${options.column.map((o) => html`<option value=${o.value}>${o.text}</option>`)}
     </select></label>`;
-  const entries = useMemo(() => [{ name: label(chosen.metric || "value"), points: shown }],
-    [shown.length, chosen.column, chosen.metric, chosen.segment, resource.data]);
-  const build = useMemo(() => (t) => seriesOption(entries, chosen.metric, t), [entries]);
+  const multi = (name, title) => html`<${MultiSelect} name=${name} title=${title} options=${options[name]}
+    selected=${chosen[name]} onChange=${set(name)} />`;
   return html`<${Block} title="Series" resource=${resource} testid="series">
-    <div class="filters">${select("column")}${select("metric")}${select("segment", true)}</div>
-    ${shown.length ? html`<${Chart} build=${build} theme=${theme} tall=${true}
-      summary=${`Series of ${chosen.column} ${chosen.metric}: ${shown.length} periods with limits, trend band and marks`} />`
+    <div class="filters">${options.column.length ? columns : null}${multi("metric", "Metrics")}${multi("segment", "Segments")}
+      ${options.version.length > 1 ? multi("version", "Versions") : null}</div>
+    ${entries.length ? html`<${Chart} build=${build} theme=${theme} tall=${true}
+      summary=${`Series chart of ${chosen.column} ${entries.map((e) => e.name).join(", ")}: ${entries[0].points.length} periods`} />`
       : html`<div class="empty">No point matches these filters.</div>`}
   </${Block}>`;
 }
