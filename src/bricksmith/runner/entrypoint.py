@@ -55,9 +55,12 @@ def main() -> None:
 
     A Databricks ``python_wheel_task`` calls the entry-point function and ignores what it returns, so a
     failed or blocked task would leave the job task (and the run) successful; raising ``SystemExit``
-    makes a non-zero code fail it.
+    makes a non-zero code fail it. A zero code returns normally: the job runtime reports even
+    ``SystemExit(0)`` as a failed task.
     """
-    raise SystemExit(run_entrypoint())
+    code = run_entrypoint()
+    if code != 0:
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":

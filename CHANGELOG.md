@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `bricksmith-run` returns normally when the run succeeds: raising `SystemExit(0)` made a Databricks job task report
+  every successful run as failed. A non-zero code still ends the process with that code. The model monitor's serving
+  alerts table no longer carries `run_id` twice (its own and the serving stamp's), which made its creation fail.
+- The browser harness has a live mode (skipped unless `BRICKSMITH_LIVE_PROFILE`, `BRICKSMITH_LIVE_WAREHOUSE` and
+  `BRICKSMITH_LIVE_SCOPE` are set) that starts the real app with the explicit Free Edition profile and drives it in
+  Chromium, writing screenshots and timings to `$BRICKSMITH_SHOTS`.
 - The monitoring app's Settings tab is a guided editor: a form per settings kind (limit thresholds as number inputs, a
   rule's metric and column, persistence counts, owner and criticality, notify on or off) that starts from the value in
   effect, with the raw JSON one toggle away and the parser's refusal shown next to the field. A preview reads as the

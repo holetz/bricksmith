@@ -66,7 +66,9 @@ def test_the_contract_names_four_tables_with_the_audit_columns_last() -> None:
     assert tuple(SERVING_COLUMNS) == KINDS
     for columns in SERVING_COLUMNS.values():
         assert columns[-3:] == AUDIT_COLUMNS
-    assert SERVING_COLUMNS["serving_alerts"][:-3] == tuple(SCHEMAS[ALERTS])
+    assert SERVING_COLUMNS["serving_alerts"][:-3] == tuple(c for c in SCHEMAS[ALERTS] if c != "run_id")
+    for columns in SERVING_COLUMNS.values():
+        assert len(set(columns)) == len(columns), "a serving table cannot repeat a column name"
 
 
 def test_only_the_views_the_tables_read_are_created_then_the_four_tables_stamped() -> None:

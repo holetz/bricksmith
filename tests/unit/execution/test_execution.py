@@ -32,6 +32,7 @@ from bricksmith.runner import (
     RunReport,
     TaskContext,
     apply_plan,
+    entrypoint,
     replay_plan,
     run_entrypoint,
     run_plan,
@@ -547,13 +548,17 @@ def test_cli_plan_apply_replay_and_entrypoint(
     )
 
 
-@pytest.mark.parametrize("code", [EXIT_OK, 5])
+def test_the_wheel_entry_point_returns_normally_on_success(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The job runtime fails a task on SystemExit(0), so a successful run must not raise."""
+    monkeypatch.setattr(entrypoint, "run_entrypoint", lambda: EXIT_OK)
+    entrypoint.main()
+
+
+@pytest.mark.parametrize("code", [5])
 def test_the_wheel_entry_point_ends_the_process_with_the_run_exit_code(
     monkeypatch: pytest.MonkeyPatch, code: int
 ) -> None:
     """A python_wheel_task ignores a returned code, so a failed run must raise SystemExit to fail the job task."""
-    from bricksmith.runner import entrypoint  # noqa: PLC0415 - patched in this test only
-
     monkeypatch.setattr(entrypoint, "run_entrypoint", lambda: code)
     with pytest.raises(SystemExit) as raised:
         entrypoint.main()
