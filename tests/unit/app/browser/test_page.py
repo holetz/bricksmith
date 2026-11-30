@@ -1,0 +1,269 @@
+"""The monitoring page in a real browser, offline: navigation, parallel loading, themes and every write path."""
+# ruff: noqa: PT018 - dense assertions over a page's visible state
+
+from __future__ import annotations
+
+import json
+from typing import TYPE_CHECKING
+
+from playwright.sync_api import expect
+
+from tests.unit.app.browser.harness import wait_for
+
+if TYPE_CHECKING:
+    from tests.unit.app.browser.conftest import Session
+    from tests.unit.app.browser.harness import Harness
+
+RULE = json.dumps({"id": "amount-psi", "metric": "psi", "column": "amount", "limits": {"green": 0.1, "red": 0.2}})
+
+
+def _open(session: Session, harness: Harness, hash_: str = "") -> None:
+    session.page.goto(harness.url + hash_)
+    session.page.wait_for_selector("[data-test=status-card], [data-test=detail]")
+
+
+def _detail(session: Session, harness: Harness, tab: str, entity: str = "stability/orders") -> None:
+    _open(session, harness, f"/#/{entity}/{tab}")
+    expect(session.page.locator(f"[data-test=panel-{tab}]")).to_be_visible()
+
+
+def test_the_overview_shows_a_labelled_card_per_dataset_and_model_version(session: Session, harness: Harness) -> None:
+    _open(session, harness)
+    cards = session.page.locator("[data-test=status-card]")
+    expect(cards).to_have_count(4)
+    orders = cards.filter(has_text="orders")
+    expect(orders.locator(".badge")).to_have_text("▲Red")
+    expect(orders.locator(".badge")).to_have_attribute("data-status", "red")
+    expect(cards.filter(has_text="customers").locator(".badge")).to_have_text("●Green")
+    expect(cards.filter(has_text="v2")).to_have_count(1)
+    headers = session.page.locator("[data-test=entities] th").all_inner_texts()
+    assert "Open alerts" in headers and "Last run" in headers and not any("_" in h for h in headers)
+    session.shot("overview-light")
+    assert session.console == []
+
+
+def test_a_card_opens_the_detail_tabs_follow_the_url_and_back_returns(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    page.locator("[data-test=status-card]").filter(has_text="orders").click()
+    expect(page.locator("[data-test=detail-title]")).to_have_text("orders")
+    assert page.url.endswith("#/stability/orders")
+    expect(page.locator("[data-test=chart] canvas")).to_be_visible()
+    session.shot("detail-light")
+    page.get_by_role("tab", name="Runs").click()
+    assert page.url.endswith("#/stability/orders/runs")
+    expect(page.locator("[data-test=panel-runs]")).to_be_visible()
+    page.reload()
+    expect(page.locator("[data-test=panel-runs]")).to_be_visible()  # a link opens the same view
+    expect(page.get_by_role("tab", name="Runs")).to_have_attribute("aria-selected", "true")
+    page.go_back()
+    expect(page.locator("[data-test=panel-series]")).to_be_visible()
+    page.go_back()
+    expect(page.locator("[data-test=entities]")).to_be_visible()
+    assert "#/" not in page.url
+    assert session.console == []  # no console error and no CSP violation, ECharts included
+
+
+def test_the_blocks_of_a_detail_load_in_parallel_each_behind_a_skeleton(session: Session, harness: Harness) -> None:
+    harness.probe.delay = 0.5
+    _open(session, harness, "/#/stability/orders")
+    expect(session.page.locator("[data-test=series] .skeleton")).to_be_visible()
+    expect(session.page.locator("[data-test=chart] canvas")).to_be_visible()
+    assert harness.probe.peak >= 3
+    assert {"series", "alerts", "runs", "marks"} <= set(harness.probe.reads)
+
+
+def test_a_block_that_fails_shows_its_own_error_and_the_rest_still_render(session: Session, harness: Harness) -> None:
+    def broken(*_args: object, **_kwargs: object) -> list:
+        msg = "the marks table is unavailable"
+        raise RuntimeError(msg)
+
+    harness.stability.marks = broken  # type: ignore[method-assign]
+    _detail(session, harness, "alerts")
+    expect(session.page.locator("[data-test=alerts-table]")).to_be_visible()
+    session.page.get_by_role("tab", name="Marks").click()
+    expect(session.page.locator("[data-test=marks] .block-error")).to_be_visible()
+
+
+def test_dark_theme_toggles_and_is_remembered(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    light = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    page.locator("[data-test=theme]").click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") != light
+    session.shot("overview-dark")
+    page.reload()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    _detail(session, harness, "series")
+    expect(page.locator("[data-test=chart] canvas")).to_be_visible()
+    session.shot("detail-dark")
+    assert session.console == []
+
+
+def test_dates_are_local_with_the_iso_value_in_the_tooltip(session: Session, harness: Harness) -> None:
+    _detail(session, harness, "runs")
+    stamp = session.page.locator("[data-test=runs-table] time").first
+    iso = stamp.get_attribute("title")
+    assert iso == "2026-01-31T06:00:00+00:00" and stamp.inner_text() != iso and "T" not in stamp.inner_text()
+    headers = session.page.locator("[data-test=runs-table] th").all_inner_texts()
+    assert headers[0] == "Started" and "Latest period" in headers
+
+
+def test_the_page_refreshes_on_its_own_and_pauses_while_hidden(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness, "/?refresh=1")
+
+    def statuses() -> int:
+        return harness.probe.reads.count("status")
+
+    first = statuses()
+    assert wait_for(lambda: statuses() > first, 4)
+    page.evaluate("Object.defineProperty(document, 'hidden', { get: () => true, configurable: true })")
+    page.wait_for_timeout(400)  # a refresh already under way finishes
+    paused = statuses()
+    page.wait_for_timeout(2300)
+    assert statuses() == paused
+    page.evaluate("Object.defineProperty(document, 'hidden', { get: () => false, configurable: true })")
+    assert wait_for(lambda: statuses() > paused, 4)
+
+
+def test_a_decision_posts_its_window_and_the_alert_turns_pending(session: Session, harness: Harness) -> None:
+    page = session.page
+    _detail(session, harness, "alerts")
+    row = page.locator("[data-test=alerts-table] tbody tr").first
+    row.click()
+    form = page.locator("[data-test=decision-form]")
+    expect(form.locator("[name=alert_id]")).to_have_value("orders|amount|psi|2026-01")
+    expect(form.locator("[name=valid_until]")).to_have_value("2026-02-08")  # the policy's default window
+    form.locator("[name=reason]").fill("known promotion")
+    form.get_by_role("button", name="Save decision").click()
+    expect(page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(1)
+    assert session.sent("/api/stability/action") == [
+        {"alert_id": "orders|amount|psi|2026-01", "action": "ignore", "valid_until": "2026-02-08",
+         "reason": "known promotion", "name": "orders", "seen": ""},
+    ]  # fmt: skip
+    assert harness.stability.decisions[0]["action"] == "risk_accepted"
+    form.locator("[name=action]").select_option("closed")
+    expect(form.locator("[name=valid_until]")).to_be_disabled()
+    expect(form.locator("[name=resolution]")).to_be_visible()
+    session.shot("alerts")
+
+
+def test_ticked_alerts_get_one_bulk_decision(session: Session, harness: Harness) -> None:
+    page = session.page
+    _detail(session, harness, "alerts")
+    expect(page.locator("[data-test=alerts-table] tbody tr")).to_have_count(2)
+    for box in page.locator("[data-test=alerts-table] input[type=checkbox]").all():
+        box.check()
+    form = page.locator("[data-test=decision-form]")
+    form.locator("[name=action]").select_option("snooze")
+    expect(form.locator("[name=valid_until]")).to_have_value("2026-02-02")  # the policy's snooze default
+    form.locator("[name=reason]").fill("batch")
+    form.get_by_role("button", name="Save decision").click()
+    expect(page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(2)
+    [sent] = session.sent("/api/stability/actions")
+    assert sent["decision"]["action"] == "snooze" and sent["decision"]["reason"] == "batch"
+    assert [t["alert_id"] for t in sent["targets"]] == [
+        "orders|amount|psi|2026-01", "orders|amount|mean|2025-12",
+    ] and all(t["name"] == "orders" and t["seen"] == "" for t in sent["targets"])  # fmt: skip
+
+
+def test_a_refused_decision_is_reported_and_the_form_keeps_its_input(session: Session, harness: Harness) -> None:
+    _detail(session, harness, "alerts")
+    form = session.page.locator("[data-test=decision-form]")
+    form.get_by_role("button", name="Save decision").click()
+    form.locator("[name=reason]").fill("no id")
+    form.get_by_role("button", name="Save decision").click()
+    expect(session.page.locator("[data-test=notice]")).to_contain_text("pick an alert")
+
+
+def test_marks_and_unmarks_post_their_bodies(session: Session, harness: Harness) -> None:
+    page = session.page
+    _detail(session, harness, "marks")
+    form = page.locator("[data-test=mark-form]")
+    form.locator("[name=period]").fill("2025-05")
+    form.locator("[name=mark]").select_option("excluded")
+    form.locator("[name=reason]").fill("outage")
+    form.get_by_role("button", name="Save mark").click()
+    expect(page.locator("[data-test=marks-table] tbody tr")).to_have_count(2)
+    form.locator("[name=period]").fill("2025-05")
+    form.locator("[name=mark]").select_option("unmark")
+    form.locator("[name=reason]").fill("back to normal")
+    form.get_by_role("button", name="Save mark").click()
+    expect(page.locator("[data-test=marks-table] tbody tr")).to_have_count(1)
+    assert session.sent("/api/stability/mark")[0] == {
+        "period": "2025-05", "mark": "excluded", "reason": "outage", "name": "orders", "seen": "",
+    }  # fmt: skip
+    [unmark] = session.sent("/api/stability/unmark")
+    assert unmark["period"] == "2025-05" and "mark" not in unmark and unmark["seen"].startswith("m")
+
+
+def test_reprocess_starts_the_job_with_the_periods(session: Session, harness: Harness) -> None:
+    _detail(session, harness, "marks")
+    form = session.page.locator("[data-test=reprocess-form]")
+    form.locator("[name=periods]").fill("2026-01,2026-02..2026-03")
+    form.get_by_role("button", name="Run job").click()
+    assert wait_for(lambda: any(kind == "reprocess" for kind, _ in harness.stability.calls))
+    assert session.sent("/api/stability/reprocess") == [{"periods": "2026-01,2026-02..2026-03"}]
+
+
+def test_settings_preview_propose_and_a_second_person_approves(session: Session, harness: Harness) -> None:
+    page = session.page
+    _detail(session, harness, "settings")
+    form = page.locator("[data-test=settings-form]")
+    form.locator("[name=kind]").select_option("rule")
+    form.locator("[name=key]").fill("amount-psi")
+    form.locator("[name=body]").fill(RULE)
+    form.locator("[name=reason]").fill("review")
+    form.get_by_role("button", name="Preview").click()
+    expect(page.locator("[data-test=settings-preview]")).to_contain_text("direction:")
+    form.get_by_role("button", name="Propose").click()
+    expect(page.locator("[data-test=settings-pending] tbody tr")).to_have_count(1)
+    proposed = session.sent("/api/settings/propose")[0]
+    assert proposed["monitor"] == "stability" and proposed["name"] == "orders" and proposed["seen"] == ""
+    assert proposed["kind"] == "rule" and proposed["key"] == "amount-psi" and proposed["reason"] == "review"
+    session.context.set_extra_http_headers({"x-forwarded-email": "bo@example.com"})  # not the author
+    page.locator("[data-test=settings-pending] tbody tr").click()
+    decide = page.locator("[data-test=settings-decide-form]")
+    decide.locator("[name=reason]").fill("fine")
+    decide.get_by_role("button", name="Decide").click()
+    expect(page.locator("[data-test=settings-pending]")).to_have_text("No proposal waits.")
+    [approved] = session.sent("/api/settings/approve")
+    assert approved["decision"] == "approve" and approved["reason"] == "fine" and approved["change_id"]
+    expect(page.locator("[data-test=settings-effective] tbody tr")).to_have_count(1)
+
+
+def test_the_author_cannot_approve_their_own_proposal(session: Session, harness: Harness) -> None:
+    page = session.page
+    _detail(session, harness, "settings")
+    form = page.locator("[data-test=settings-form]")
+    form.locator("[name=key]").fill("amount-psi")
+    form.locator("[name=body]").fill(RULE)
+    form.locator("[name=reason]").fill("review")
+    form.get_by_role("button", name="Propose").click()
+    page.locator("[data-test=settings-pending] tbody tr").click()
+    decide = page.locator("[data-test=settings-decide-form]")
+    decide.locator("[name=reason]").fill("me")
+    decide.get_by_role("button", name="Decide").click()
+    expect(page.locator("[data-test=notice]")).to_be_visible()
+    assert page.locator("[data-test=notice]").inner_text() != ""
+
+
+def test_a_model_replays_its_alerts_and_reruns_the_job(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    page.locator("[data-test=status-card]").filter(has_text="v3").click()
+    expect(page.locator("[data-test=detail-title]")).to_have_text("churn")
+    tabs = page.locator("[role=tab]").all_inner_texts()
+    assert any(t.startswith("Alerts") for t in tabs) and "Replay" in tabs and "Marks" not in tabs
+    page.get_by_role("tab", name="Replay").click()
+    form = page.locator("[data-test=replay-form]")
+    form.locator("[name=as_of]").fill("2026-01-15")
+    form.get_by_role("button", name="Preview").click()
+    expect(page.locator("[data-test=replay-table] tbody tr")).to_have_count(1)
+    expect(page.locator("[data-test=replay-table]")).to_contain_text("as of 2026-01-15")
+    page.locator("[data-test=rerun-form]").get_by_role("button").click()
+    expect(page.locator("[data-test=notice]")).to_have_text("started run 9 of job 42")
+    assert [kind for kind, _ in harness.model.calls] == ["rerun"]
+    assert session.console == []

@@ -1,0 +1,47 @@
+{
+  "note": "Pinned interface libraries; refresh with scripts/vendor_app_assets.py (decision 0028). htm/preact/standalone bundles Preact (MIT); its licence text is taken from the preact package.",
+  "files": [
+    {
+      "file": "htm-preact-standalone.module.js",
+      "package": "htm",
+      "version": "3.1.1",
+      "member": "preact/standalone.module.js",
+      "sha256": "72284e8e9079c87817145df1110f74e8a2aa040b2fc384922e18dfcb46fc1fd7"
+    },
+    {
+      "file": "htm.LICENSE",
+      "package": "htm",
+      "version": "3.1.1",
+      "member": "LICENSE",
+      "sha256": "740725f7252e750af735d0028cc534970772f513331e9f68150fede8fb3ce00f"
+    },
+    {
+      "file": "preact.LICENSE",
+      "package": "preact",
+      "version": "10.29.8",
+      "member": "LICENSE",
+      "sha256": "1fe6958409c8c257a70c587a18b6f7f412b179b456630790d30b2ec9a8e4b7d4"
+    },
+    {
+      "file": "echarts.min.js",
+      "package": "echarts",
+      "version": "6.1.0",
+      "member": "dist/echarts.min.js",
+      "sha256": "b66b25aeb4df84e33199dc21694014d336d222cbd9deb0e5a7c14bd6aa0d0fd0"
+    },
+    {
+      "file": "echarts.LICENSE",
+      "package": "echarts",
+      "version": "6.1.0",
+      "member": "LICENSE",
+      "sha256": "634293835b43a6dd2094fa39182a3d9a6b9ca43b7fdb9ac354e8037af2a3093a"
+    },
+    {
+      "file": "echarts.NOTICE",
+      "package": "echarts",
+      "version": "6.1.0",
+      "member": "NOTICE",
+      "sha256": "d491d358344f842685c1b1585970999db65fe30ecf7ef3867af8814f4016c016"
+    }
+  ]
+}

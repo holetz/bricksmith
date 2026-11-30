@@ -1,0 +1,271 @@
+"""The offline browser harness: the app on a free local port over in-memory fake operations of both monitors.
+
+Nothing here reaches a workspace. The fakes implement the monitors' operations with synthetic data, record the writes
+they receive and count the reads in flight, so a test can assert that the page loaded its blocks in parallel.
+"""
+
+# ruff: noqa: ARG002 - the fakes keep the signatures of the operations they stand for
+
+from __future__ import annotations
+
+import socket
+import threading
+import time
+from typing import TYPE_CHECKING, Any
+
+import uvicorn
+
+from bricksmith.app.server import create_app
+from bricksmith.monitor.actions import RESOLUTIONS, action_row
+from bricksmith.monitor.settings_ops import SettingsOperations
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+NOW = "2026-02-01T00:00:00+00:00"
+PERIODS = [f"2025-{month:02d}" for month in range(2, 13)] + ["2026-01"]
+READ_DELAY = 0.12
+
+
+class Probe:
+    """Count the reads in flight: ``peak`` is the most that overlapped, ``reads`` the paths served."""
+
+    def __init__(self, delay: float = READ_DELAY) -> None:
+        """Start with nothing in flight; every read sleeps ``delay`` seconds so overlapping is measurable."""
+        self.delay, self.peak, self.reads = delay, 0, []
+        self._now, self._lock = 0, threading.Lock()
+
+    def read(self, name: str) -> None:
+        """Account one read: enter, wait, leave."""
+        with self._lock:
+            self._now += 1
+            self.peak = max(self.peak, self._now)
+            self.reads.append(name)
+        time.sleep(self.delay)
+        with self._lock:
+            self._now -= 1
+
+
+def _series(entity: str, entity_column: str, period_column: str, value: float) -> list[dict[str, Any]]:
+    rows = []
+    for index, period in enumerate(PERIODS):
+        point = value + 0.02 * index + (0.18 if index == len(PERIODS) - 2 else 0.0)
+        light = "red" if index == len(PERIODS) - 2 else "yellow" if index == len(PERIODS) - 3 else "green"
+        rows.append({
+            entity_column: entity, period_column: period, "column": "amount", "metric": "psi", "segment": "",
+            "value": round(point, 3), "trend_lower": round(value - 0.05, 3), "trend_upper": round(value + 0.35, 3),
+            "light": light, "mark": "accepted" if index == 2 else "",
+        })  # fmt: skip
+    return rows
+
+
+class Fake:
+    """One monitor's operations over memory; ``extras`` adds the methods only one monitor offers."""
+
+    def __init__(self, probe: Probe, entity: str, status: list[dict[str, Any]], alerts: list[dict[str, Any]]) -> None:
+        """Hold the status rows and open alerts; decisions land in ``decisions``, calls in ``calls``."""
+        self.probe, self.entity, self._status, self._alerts = probe, entity, status, alerts
+        self.decisions: list[dict[str, Any]] = []
+        self.calls: list[tuple[str, dict[str, Any]]] = []
+        self.version_counter = 0
+
+    def version(self) -> str:
+        """Return a data version that changes with every write."""
+        return f"v{len(self.decisions)}-{len(self.calls)}"
+
+    def status(self) -> list[dict[str, Any]]:
+        """Return the status rows."""
+        self.probe.read("status")
+        return [dict(r) for r in self._status]
+
+    def alerts(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return the open alerts of ``name``."""
+        self.probe.read("alerts")
+        return [dict(a) for a in self._alerts if not name or a[self.entity] == name]
+
+    def actions(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return the decisions written, newest first."""
+        self.probe.read("actions")
+        return [dict(d) for d in reversed(self.decisions) if not name or d[self.entity] == name]
+
+    def runs(self, name: str | None = None, /, limit: int = 20) -> list[dict[str, Any]]:
+        """Return two finished runs of ``name``."""
+        self.probe.read("runs")
+        return [
+            {self.entity: name or "", "started_at": f"2026-01-{day}T06:00:00+00:00",
+             "finished_at": f"2026-01-{day}T06:09:00+00:00",
+             "status": "success", "gate": "passed", "latest_period": "2026-01", "red": 1, "yellow": 2, "message": ""}
+            for day in ("31", "30")
+        ][:limit]  # fmt: skip
+
+    def latest_finished(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return one row per entity with its latest ``finished_at`` (the alerts overlay's only run input)."""
+        self.probe.read("runs")
+        return [{self.entity: name or "", "finished_at": "2026-01-31T06:09:00+00:00"}]
+
+    def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
+        """Return the series of ``name`` (overridden per monitor)."""
+        raise NotImplementedError
+
+    def decide(self, name: str, /, *, alert_id: str, action: str, reason: str, author: str, **extra: str) -> dict:
+        """Record a decision as the real operations would store it."""
+        row = action_row(
+            entity=self.entity, name=name, alert_id=alert_id, action=action, reason=reason, author=author,
+            created_at=NOW, resolutions=RESOLUTIONS if self.entity == "dataset" else (), **extra,
+        )  # fmt: skip
+        self.decisions.append(row)
+        self.calls.append(("decide", row))
+        return row
+
+
+class FakeStability(Fake):
+    """The stability monitor: datasets, marks and the reprocess job."""
+
+    def __init__(self, probe: Probe) -> None:
+        """Two datasets: ``orders`` with two open alerts, ``customers`` healthy."""
+        status = [
+            {"dataset": "orders", "status": "red", "latest_period": "2026-01", "open_alerts": 2, "red": 2, "yellow": 1,
+             "last_run_at": "2026-01-31T06:09:00+00:00"},
+            {"dataset": "customers", "status": "green", "latest_period": "2026-01", "open_alerts": 0, "red": 0,
+             "yellow": 0, "last_run_at": "2026-01-31T06:11:00+00:00"},
+        ]  # fmt: skip
+        alerts = [
+            {"alert_id": "orders|amount|psi|2026-01", "dataset": "orders", "severity": "red", "state": "open",
+             "message": "amount drifted: psi 0.31 over the limit 0.25", "valid_until": ""},
+            {"alert_id": "orders|amount|mean|2025-12", "dataset": "orders", "severity": "yellow", "state": "open",
+             "message": "amount mean moved 8%", "valid_until": ""},
+        ]  # fmt: skip
+        super().__init__(probe, "dataset", status, alerts)
+        self.marks_held: list[dict[str, Any]] = [
+            {"mark_id": "m1", "dataset": "orders", "period": "2025-04", "mark": "accepted", "reason": "known promotion",
+             "author": "seed@example.org", "valid_until": "", "segment": "", "column": "", "metric": ""},
+        ]  # fmt: skip
+
+    def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
+        """Return twelve periods of one series, with a trend band and one mark."""
+        self.probe.read("series")
+        return _series(name, "dataset", "period", 0.1)
+
+    def marks(self, name: str | None = None, as_of: str | None = None) -> list[dict[str, Any]]:
+        """Return the marks in force."""
+        self.probe.read("marks")
+        return [dict(m) for m in self.marks_held if not name or m["dataset"] == name]
+
+    def mark(self, *, unmark: bool = False, mark: str = "", **fields: str) -> dict[str, Any]:
+        """Hold a mark, or drop the one of the selector."""
+        key = (fields.get("period"), fields.get("segment", ""), fields.get("column", ""), fields.get("metric", ""))
+        self.marks_held = [m for m in self.marks_held if (m["period"], m["segment"], m["column"], m["metric"]) != key]
+        row = {"mark_id": f"m{len(self.calls) + 2}", "mark": mark, "segment": "", "column": "", "metric": "", **fields}
+        if not unmark:
+            self.marks_held.append(row)
+        self.calls.append(("unmark" if unmark else "mark", row))
+        return row
+
+    def reprocess(self, job_id: str | int, periods: str) -> dict[str, Any]:
+        """Pretend to start the reprocess job."""
+        self.calls.append(("reprocess", {"job_id": job_id, "periods": periods}))
+        return {"run_id": 7, "job_id": job_id, "periods": periods}
+
+
+class FakeModel(Fake):
+    """The model monitor: versions, replay and rerun."""
+
+    def __init__(self, probe: Probe) -> None:
+        """Two versions of ``churn``: v3 red, v2 green."""
+        status = [
+            {"model": "churn", "model_version": "3", "monitoring_period": "2026-01", "light": "red", "red": 1,
+             "yellow": 1, "errors": 0},
+            {"model": "churn", "model_version": "3", "monitoring_period": "2025-12", "light": "green", "red": 0,
+             "yellow": 0, "errors": 0},
+            {"model": "churn", "model_version": "2", "monitoring_period": "2026-01", "light": "green", "red": 0,
+             "yellow": 0, "errors": 0},
+        ]  # fmt: skip
+        alerts = [
+            {"alert_id": "churn|3|auc|2026-01", "model": "churn", "severity": "red", "state": "open",
+             "message": "auc fell below 0.70", "valid_until": ""},
+        ]  # fmt: skip
+        super().__init__(probe, "model", status, alerts)
+
+    def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
+        """Return twelve periods of one score series."""
+        self.probe.read("series")
+        return _series(name, "model", "monitoring_period", 0.7)
+
+    def replay(self, name: str, *, as_of: str = "", **_: Any) -> list[dict[str, Any]]:  # noqa: ANN401
+        """Return the alerts a run would rebuild."""
+        self.probe.read("replay")
+        return [{"alert_id": "churn|3|auc|2026-01", "severity": "red", "state": "open", "action": "", "valid_until": "",
+                 "message": f"as of {as_of or 'today'}"}]  # fmt: skip
+
+    def rerun(self, job_id: str | int) -> dict[str, Any]:
+        """Pretend to start the project's job."""
+        self.calls.append(("rerun", {"job_id": job_id}))
+        return {"run_id": 9, "job_id": job_id}
+
+
+class FakeSettings(SettingsOperations):
+    """The settings table in memory: rows in, rows out."""
+
+    def __init__(self) -> None:
+        """Start empty."""
+        super().__init__(None, "main.mon.settings")  # pyright: ignore[reportArgumentType] - never queried
+        self.table: list[dict[str, Any]] = []
+
+    def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
+        """Return the rows of one monitor and entity, oldest first."""
+        return [
+            dict(r)
+            for r in self.table
+            if (not monitor or r["monitor"] == monitor) and (not entity or r["entity"] == entity)
+        ]
+
+    def append(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        """Append one row."""
+        self.table.append(dict(row))
+        return dict(row)
+
+
+class Harness:
+    """The app served on a free local port, with the fakes behind it."""
+
+    def __init__(self, *, delay: float = READ_DELAY, job: str | None = "42") -> None:
+        """Build the fakes and the app, bound to a free port."""
+        self.probe = Probe(delay)
+        self.stability, self.model, self.settings = FakeStability(self.probe), FakeModel(self.probe), FakeSettings()
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+        ops = {"stability": self.stability, "model": self.model}
+        self.app = create_app(
+            lambda _token: ops, allowed_hosts=hosts, job_id=job, clock=lambda: NOW,
+            settings_for=lambda _token: self.settings,
+        )  # fmt: skip
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
+        self._thread = threading.Thread(target=self.server.run, daemon=True)
+
+    def start(self) -> Harness:
+        """Serve in a thread and wait until the server accepts connections."""
+        self._thread.start()
+        for _ in range(200):
+            if self.server.started:
+                return self
+            time.sleep(0.05)
+        msg = "the app did not start"
+        raise RuntimeError(msg)
+
+    def stop(self) -> None:
+        """Stop serving."""
+        self.server.should_exit = True
+        self._thread.join(timeout=10)
+
+
+def wait_for(check: Callable[[], bool], seconds: float = 5.0) -> bool:
+    """Poll ``check`` until it holds or the time is up."""
+    end = time.monotonic() + seconds
+    while time.monotonic() < end:
+        if check():
+            return True
+        time.sleep(0.05)
+    return check()

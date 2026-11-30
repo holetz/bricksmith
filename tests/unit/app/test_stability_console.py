@@ -85,9 +85,9 @@ def _body(reply: tuple[int, str, bytes]) -> Any:  # noqa: ANN401
 def test_the_page_and_the_reads() -> None:
     console, sql, _, _ = _console()
     status, kind, page = console.handle("GET", "/", {"host": HOST})
-    script = STATIC.joinpath("app.js").read_text()
+    script = "".join(m.read_text() for m in STATIC.joinpath("js").iterdir() if m.name.endswith(".js"))
     assert status == 200 and kind.startswith("text/html") and page.decode() == STATIC.joinpath("index.html").read_text()
-    assert "textContent" in script and "innerHTML" not in script  # the page never writes markup from data
+    assert "dangerouslySetInnerHTML" not in script and "innerHTML" not in script  # never markup from data
     assert _body(console.handle("GET", "/api/stability/status", {"host": HOST}))["status"][0]["dataset"] == "orders"
     assert console.handle("GET", "/api/stability/series?name=orders&metric=psi", {"host": HOST})[0] == 200
     assert sql.calls[-1][1] == {"dataset": "orders", "metric": "psi"}
