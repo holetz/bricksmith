@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.lakebase import sync_after_serving
+from bricksmith.monitor.retry import pause_before_retry
 from bricksmith.monitor.settings import apply_stability, load_settings, utc_today
 from bricksmith.monitor.stability.config import NotifyPolicy, StabilityConfig, parse_declarations
 from bricksmith.monitor.stability.engine import (
@@ -196,10 +197,10 @@ def _write(ctx: TaskContext, store: _IOStore, kind: str, rows: Sequence[Mapping[
                     data = merge_rows(kind, store.memory(physical), rows)
                 ctx.write(physical, data, operation="merge")
             except Exception as error:
-                concurrent = "concurrent" in type(error).__name__.lower() or "CONCURRENT" in str(error).upper()
-                if not concurrent or attempt == ATTEMPTS:
+                pause = pause_before_retry(error, attempt)
+                if pause is None or attempt == ATTEMPTS:
                     raise
-                time.sleep(attempt)
+                time.sleep(pause)
             else:
                 return
 

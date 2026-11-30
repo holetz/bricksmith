@@ -11,6 +11,9 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   (`postgres://app:2024#Winter@db/app`): `scheme://user:digits…@host` is a credential whenever an `@` follows in the
   token. A port URL with an address in its path (`http://host:8080/u/bob@x.com`) is now masked too, a deliberate
   fail-closed trade-off; `/@handle` paths and `host:port` with no `@` stay unchanged.
+- Two monitored tasks of one job no longer fail when they race to create a shared monitoring table: a write that finds
+  the table already created (`TABLE_OR_VIEW_ALREADY_EXISTS`, `DELTA_TABLE_ALREADY_EXISTS`) is retried and lands as a
+  merge, in both the stability and the model monitoring hooks.
 - The monitoring workspace app has its own how-to page, [Monitoring workspace app](docs/how-to/monitoring-app.md): local
   and Databricks App runs, the `uv` install route, identity and roles, deciding and writing back, parameters as data,
   caching, serving tables and the optional Lakebase accelerator. Two decisions record the choices: storage tiers and
