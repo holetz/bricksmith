@@ -10,6 +10,7 @@ from bricksmith.evolution.errors import MigrationBlockedError, MigrationVerifica
 from bricksmith.evolution.model import TableSchema, schema_from_spark
 from bricksmith.evolution.planner import EvolutionPolicy, MigrationPlan, fingerprint, plan_migration
 from bricksmith.storage.plan import CHECK
+from bricksmith.storage.spec import ForeignKey
 from bricksmith.storage.sql import quote
 
 if TYPE_CHECKING:
@@ -49,13 +50,56 @@ def _keys(spark: Any, target: str) -> tuple[tuple[str, ...] | None, str | None]:
     return tuple(r["col"] for r in rows), str(rows[0]["name"])
 
 
+def _foreign_keys(spark: Any, target: str) -> dict[str, ForeignKey]:  # noqa: ANN401 - Spark session
+    """Return the live foreign keys of ``target``, each column paired with its referenced column."""
+    parts = target.split(".")
+    if len(parts) != 3:  # noqa: PLR2004 - catalog.schema.table
+        return {}
+    catalog, schema, table = parts
+    info = f"{quote(catalog)}.information_schema"
+    try:
+        rows = spark.sql(
+            f"SELECT rc.constraint_name AS name, k.column_name AS col, r.table_catalog AS ref_catalog, "
+            f"r.table_schema AS ref_schema, r.table_name AS ref_table, r.column_name AS ref_col "
+            f"FROM {info}.referential_constraints rc "
+            f"JOIN {info}.key_column_usage k ON k.constraint_catalog = rc.constraint_catalog "
+            f"AND k.constraint_schema = rc.constraint_schema AND k.constraint_name = rc.constraint_name "
+            f"JOIN {info}.key_column_usage r ON r.constraint_catalog = rc.unique_constraint_catalog "
+            f"AND r.constraint_schema = rc.unique_constraint_schema AND r.constraint_name = rc.unique_constraint_name "
+            f"AND r.ordinal_position = k.position_in_unique_constraint "
+            f"WHERE k.table_schema = '{schema}' AND k.table_name = '{table}' "
+            f"ORDER BY rc.constraint_name, k.ordinal_position"
+        ).collect()
+    except Exception:  # noqa: BLE001 - keys are informational and not always available
+        return {}
+    grouped: dict[str, list[Any]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["name"]), []).append(row)
+    return {
+        name: ForeignKey(
+            name,
+            tuple(str(r["col"]) for r in found),
+            ".".join(str(found[0][part]) for part in ("ref_catalog", "ref_schema", "ref_table")),
+            tuple(str(r["ref_col"]) for r in found),
+        )
+        for name, found in grouped.items()
+    }
+
+
 def read_live(spark: Any, target: str) -> TableSchema:  # noqa: ANN401 - Spark session
-    """Read the live schema, comment, properties, checks and primary key of ``target`` (read-only)."""
+    """Read the live schema, comment, properties, checks, primary key and foreign keys of ``target`` (read-only)."""
     schema = spark.table(target).schema.jsonValue()
     props = {r["key"]: r["value"] for r in spark.sql(f"SHOW TBLPROPERTIES {quote(target)}").collect()}
     comment = spark.sql(f"DESCRIBE DETAIL {quote(target)}").collect()[0]["description"]
     key, name = _keys(spark, target)
-    return schema_from_spark(schema, properties=props, comment=comment, primary_key=key, key_name=name)
+    return schema_from_spark(
+        schema,
+        properties=props,
+        comment=comment,
+        primary_key=key,
+        key_name=name,
+        foreign_keys=_foreign_keys(spark, target),
+    )
 
 
 def apply_plan(spark: Any, plan: MigrationPlan, *, reporter: Callable[[str], None] | None = None) -> bool:  # noqa: ANN401

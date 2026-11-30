@@ -139,6 +139,8 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
     }
     operations = declared_operations(node)
     options = _slice_options(node, period)
+    if "foreign_keys" in options:
+        options["foreign_keys"] = graph.foreign_keys(node.id)
     return PlanEntry(
         task_id=node.id,
         action=action,

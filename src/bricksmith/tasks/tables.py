@@ -26,6 +26,7 @@ TABLE_FIELDS = (
     "schema",
     "comment",
     "primary_key",
+    "foreign_keys",
     "checks",
     "properties",
     "on_empty",
@@ -124,6 +125,28 @@ def _named_columns(options: Mapping[str, object]) -> dict[str, list[str]]:
     return named
 
 
+def _foreign_key_references(values: Mapping[str, object]) -> list[str]:
+    """Return the task outputs the declared foreign keys reference, in order; storage reports a malformed entry."""
+    raw = values.get("foreign_keys")
+    entries = cast("dict[object, object]", raw).values() if isinstance(raw, dict) else ()
+    found: list[str] = []
+    for key in entries:
+        reference = cast("dict[str, object]", key).get("references") if isinstance(key, dict) else None
+        if isinstance(reference, str) and reference.strip() and reference not in found:
+            found.append(reference)
+    return found
+
+
+def _with_foreign_key_reads(values: Mapping[str, object]) -> Mapping[str, object]:
+    """Add every output a foreign key references to ``reads``, so the referenced table is produced first."""
+    references = _foreign_key_references(values)
+    if not references:
+        return values
+    raw = values.get("reads") or ()
+    current = [raw] if isinstance(raw, str) else [str(item) for item in cast("Sequence[object]", raw)]
+    return {**values, "reads": [*current, *(name for name in references if name not in current)]}
+
+
 def _validate_policies(options: Mapping[str, object]) -> None:
     from bricksmith.evolution.maintenance import parse_maintenance  # noqa: PLC0415 - keep the tasks import light
     from bricksmith.evolution.planner import parse_policy  # noqa: PLC0415 - keep the tasks import light
@@ -141,7 +164,9 @@ class Table(Task, builtin=True):
 
     Abstract: derive from a strategy base. ``schema`` maps each column to a type string or to
     ``{"type", "nullable", "comment", "tags"}``. ``comment``, ``primary_key``, ``checks`` and
-    ``properties`` describe the table; ``on_empty``, ``input_checks``, ``target_checks``,
+    ``properties`` describe the table; ``foreign_keys`` maps a constraint name to ``{"columns",
+    "references", "ref_columns"}``, where ``references`` names another task's output (read first)
+    and ``ref_columns`` defaults to that table's primary key; ``on_empty``, ``input_checks``, ``target_checks``,
     ``evolution`` and ``maintenance`` are the write policies. The layout is ``partition_by`` or
     ``cluster_by`` (a column list or ``"auto"``), never both. ``owner`` (a logical principal),
     ``tags``, ``grants`` (principal to privileges) and the columns' ``tags`` are governance controls;
@@ -157,6 +182,7 @@ class Table(Task, builtin=True):
     schema: ClassVar[Mapping[str, ColumnSpec] | None] = None
     comment: ClassVar[str | None] = None
     primary_key: ClassVar[str | Sequence[str]] = ()
+    foreign_keys: ClassVar[Mapping[str, Mapping[str, object]] | None] = None
     checks: ClassVar[Mapping[str, str] | None] = None
     properties: ClassVar[Mapping[str, str] | None] = None
     on_empty: ClassVar[str] = "fail"
@@ -182,6 +208,7 @@ class Table(Task, builtin=True):
                 "MergeTable, AppendTable or Scd2Table"
             )
             raise _fail(str(subject), msg)
+        values = _with_foreign_key_reads(values)
         columns = _check_schema(values, str(subject))
         options = write_options(cls, values)
         generated = [str(values[item]) for item in cls.generated_fields]
@@ -190,6 +217,10 @@ class Table(Task, builtin=True):
             msg = f"schema lists the generated {cls.write_strategy} columns {clash}; declare only the built columns"
             raise _fail(str(subject), msg)
         declaration = _declare(cls, default_name, values, options)
+        own = sorted(set(_foreign_key_references(values)) & set(declaration.outputs))
+        if own:
+            msg = f"a foreign key references another task's table, not this task's own output {own}"
+            raise _fail(declaration.name, msg)
         for item, named in _named_columns(declaration.options).items():
             unknown = sorted(set(named) - set(columns))
             if unknown:

@@ -47,24 +47,80 @@ class Column:
 
 
 @dataclass(frozen=True)
+class ForeignKey:
+    """One foreign key: its ``columns`` reference ``ref_columns`` of the table ``references``.
+
+    ``references`` is a task output in a declaration and a physical table once planned; empty
+    ``ref_columns`` stand for the referenced table's primary key.
+    """
+
+    name: str
+    columns: tuple[str, ...]
+    references: str
+    ref_columns: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form (the ``foreign_keys`` entry without its name)."""
+        out: dict[str, object] = {"columns": list(self.columns), "references": self.references}
+        if self.ref_columns:
+            out["ref_columns"] = list(self.ref_columns)
+        return out
+
+
+_FOREIGN_KEY_KEYS = frozenset({"columns", "references", "ref_columns"})
+
+
+def parse_foreign_keys(raw: object) -> tuple[ForeignKey, ...]:
+    """Validate ``foreign_keys``: constraint name to ``{"columns", "references", "ref_columns"}``, sorted by name."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, dict):
+        msg = "foreign_keys must map a constraint name to {columns, references, ref_columns}"
+        raise _fail(msg)
+    entries: dict[object, object] = raw
+    keys: list[ForeignKey] = []
+    for name, entry in sorted(entries.items(), key=lambda item: str(item[0])):
+        label = f"foreign key {name!r}"
+        _identifier(name, "foreign key name")
+        if not isinstance(entry, dict) or not set(entry) <= _FOREIGN_KEY_KEYS or "columns" not in entry:
+            msg = f"{label} must be a mapping with columns, references and an optional ref_columns"
+            raise _fail(msg)
+        body: dict[str, object] = entry
+        columns = _columns(body, "columns")
+        ref_columns = _columns(body, "ref_columns")
+        if not columns:
+            msg = f"{label} needs at least one column"
+            raise _fail(msg)
+        if ref_columns and len(ref_columns) != len(columns):
+            msg = f"{label} lists {len(columns)} column(s) but {len(ref_columns)} ref_columns"
+            raise _fail(msg)
+        keys.append(ForeignKey(str(name), columns, _text(body.get("references"), f"{label} references"), ref_columns))
+    return tuple(keys)
+
+
+@dataclass(frozen=True)
 class TableDefinition:
-    """What a table is created with: columns, description, primary key, checks and properties."""
+    """What a table is created with: columns, description, primary key, checks, properties and foreign keys."""
 
     columns: tuple[Column, ...]
     comment: str = ""
     primary_key: tuple[str, ...] = ()
     checks: tuple[tuple[str, str], ...] = ()
     properties: tuple[tuple[str, str], ...] = ()
+    foreign_keys: tuple[ForeignKey, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form."""
-        return {
+        """Return the serializable form; ``foreign_keys`` appear only when declared."""
+        out: dict[str, object] = {
             "checks": dict(self.checks),
             "columns": [c.to_dict() for c in self.columns],
             "comment": self.comment,
             "primary_key": list(self.primary_key),
             "properties": dict(self.properties),
         }
+        if self.foreign_keys:
+            out["foreign_keys"] = {key.name: key.to_dict() for key in self.foreign_keys}
+        return out
 
 
 @dataclass(frozen=True)
@@ -357,8 +413,20 @@ def _definition(options: Mapping[str, object]) -> TableDefinition | None:
     if not isinstance(comment, str):
         msg = "comment must be text"
         raise _fail(msg)
+    foreign_keys = parse_foreign_keys(options.get("foreign_keys"))
+    names = {c.name for c in columns}
+    for key in foreign_keys:
+        unknown = sorted(set(key.columns) - names)
+        if unknown:
+            msg = f"foreign key {key.name!r} names columns that are not in schema: {unknown}"
+            raise _fail(msg)
     return TableDefinition(
-        columns, comment, _columns(options, "primary_key"), _pairs(options, "checks"), _pairs(options, "properties")
+        columns,
+        comment,
+        _columns(options, "primary_key"),
+        _pairs(options, "checks"),
+        _pairs(options, "properties"),
+        foreign_keys,
     )
 
 

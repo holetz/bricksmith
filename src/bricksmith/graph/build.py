@@ -7,7 +7,7 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from bricksmith.graph.model import AFTER, Edge, Output, TaskGraph, TaskNode
+from bricksmith.graph.model import AFTER, Edge, Output, TaskGraph, TaskNode, resolve_foreign_keys
 from bricksmith.tasks.declaration import DATA, EXTERNAL, PLACEHOLDER, VariantValue, variant_key
 from bricksmith.tasks.diagnostics import ERROR, EXEMPT, WARNING, Diagnostic
 from bricksmith.tasks.discovery import DECLARED, Discovery, ReadSite, TaskDefinition, discover
@@ -168,6 +168,14 @@ class _Builder:
                 Edge(node.id, site.reference, site.kind, site.provenance, target, producer, site.path, site.line)
             )
 
+    def foreign_keys(self, outputs: tuple[Output, ...]) -> None:
+        """Report every foreign key whose referenced table does not declare the referenced primary key."""
+        physical = {output.name: output.physical for output in outputs}
+        for task_id in sorted(self.nodes):
+            node = self.nodes[task_id]
+            for name, problem in resolve_foreign_keys(node, self.edges, self.nodes, physical)[1]:
+                self.report("invalid_foreign_key", f"{task_id} -> {name}", f"foreign key {name}: {problem}", node)
+
     def _cyclic(self, kinds: tuple[str, ...]) -> list[list[str]]:
         graph: dict[str, set[str]] = {task_id: set() for task_id in self.nodes}
         for edge in self.edges:
@@ -280,6 +288,7 @@ def build_graph(
             builder.add(definition, variant)
     outputs = builder.outputs()
     builder.connect()
+    builder.foreign_keys(outputs)
     builder.cycles()
     found = sorted({*discovery.diagnostics, *builder.diagnostics})
     current = today or datetime.now(tz=UTC).date()

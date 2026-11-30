@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from bricksmith.storage.spec import Column, MetricViewSpec, TableDefinition, WriteSpec
+    from bricksmith.storage.spec import Column, ForeignKey, MetricViewSpec, TableDefinition, WriteSpec
 
 METRIC_VIEW_VERSION = "1.1"
 
@@ -104,11 +104,20 @@ def _column_ddl(column: Column, *, key: bool = False) -> str:
     return ddl + (f" COMMENT {literal(column.comment)}" if column.comment else "")
 
 
+def foreign_key_clause(key: ForeignKey) -> str:
+    """Return ``CONSTRAINT name FOREIGN KEY (...) REFERENCES table (...)``; no ref columns means its primary key."""
+    referenced = f" ({column_list(key.ref_columns)})" if key.ref_columns else ""
+    return (
+        f"CONSTRAINT {quote(key.name)} FOREIGN KEY ({column_list(key.columns)}) "
+        f"REFERENCES {quote(key.references)}{referenced}"
+    )
+
+
 def create_table_sql(target: str, definition: TableDefinition, spec: WriteSpec) -> tuple[str, ...]:
     """Return the statements that make ``target`` from its full declaration, in order.
 
     One ``CREATE TABLE`` with the columns and their comments (primary key columns ``NOT NULL``, as
-    Unity Catalog requires), the primary key constraint, the layout, the table comment and the
+    Unity Catalog requires), the primary key and foreign key constraints, the layout, the table comment and the
     properties; then one ``ALTER TABLE ... ADD CONSTRAINT ... CHECK`` per check, the way Delta adds them.
     """
     key = set(definition.primary_key)
@@ -116,6 +125,7 @@ def create_table_sql(target: str, definition: TableDefinition, spec: WriteSpec) 
     if definition.primary_key:
         name = f"pk_{target.rpartition('.')[2]}"
         parts.append(f"CONSTRAINT {quote(name)} PRIMARY KEY ({column_list(definition.primary_key)})")
+    parts.extend(foreign_key_clause(key) for key in definition.foreign_keys)
     sql = f"CREATE TABLE {quote(target)} ({', '.join(parts)}){layout_clause(spec)}"
     if definition.comment:
         sql += f" COMMENT {literal(definition.comment)}"
