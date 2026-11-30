@@ -5,6 +5,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
@@ -280,3 +281,35 @@ def test_each_chart_can_be_viewed_as_a_table_with_the_same_data(session: Session
     page.locator("[data-test=chart-table-toggle]").click()
     expect(page.locator("[data-test=chart-table] tbody tr")).to_have_count(3)
     assert session.console == []
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_every_chart_renders_in_both_themes_with_its_tokens_and_no_console_error(
+    session: Session, harness: Harness, theme: str
+) -> None:
+    page = session.page
+    page.add_init_script(f"localStorage.setItem('theme', '{theme}')")
+    _open(session, harness)
+    expect(page.locator("html")).to_have_attribute("data-theme", theme)
+    token = page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--red').trim()")
+    colours = [d["itemStyle"]["color"] for d in _series_named(_option(session), "Psi")["data"]]
+    assert token in colours  # the red point takes the theme's own red
+    session.shot(f"series-{theme}")
+    for view, selector in (("heatmap", HEAT), ("periods", PERIODS)):
+        page.locator(f"[data-test=view-{view}]").click()
+        _option(session, selector)
+        session.shot(f"{view}-{theme}")
+    page.locator("[data-test=chart-table-toggle]").click()
+    session.shot(f"table-{theme}")
+    page.get_by_role("tab", name="Alerts").click()
+    session.shot(f"alerts-{theme}")
+    assert session.console == []
+
+
+def test_the_chart_redraws_when_the_theme_is_toggled(session: Session, harness: Harness) -> None:
+    page = session.page
+    _open(session, harness)
+    before = _series_named(_option(session), "Psi")["lineStyle"]["color"]
+    page.locator("[data-test=theme]").click()
+    expect(page.locator("html")).to_have_attribute("data-theme", "dark")
+    _wait(session, f"series.find((s) => s.name === 'Psi').lineStyle.color !== '{before}'")
