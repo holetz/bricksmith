@@ -1,0 +1,94 @@
+// The series chart: axes, the value line with points coloured by light, limits as dashed lines, the trend band as a
+// shaded area, marks as labelled pins, tooltips, zoom with a range slider and a legend that toggles each element.
+import { label, periodOf, finite } from "../format.js";
+
+const num = (v) => (finite(v) ? Number(v) : null);
+const SAMPLE_ABOVE = 500;
+
+const line = (name, color, data, extra) => ({
+  name, type: "line", data, symbol: "none", silent: true, lineStyle: { color, type: "dashed", width: 1.5 },
+  itemStyle: { color }, sampling: data.length > SAMPLE_ABOVE ? "lttb" : undefined, ...extra,
+});
+
+// `entries` is `[{ name, points }]`: one entry draws the rich view (limits, band, marks); several draw one line each.
+export function seriesOption(entries, metric, t) {
+  const lightColor = (p) => t[p.light || p.status] || t.muted;
+  const periods = [...new Set(entries.flatMap((e) => e.points.map(periodOf)))].sort();
+  const at = (e) => { const by = new Map(e.points.map((p) => [periodOf(p), p])); return periods.map((x) => by.get(x)); };
+  const rich = entries.length === 1;
+  const series = [];
+  const legend = [];
+  const cells = entries.map(at);
+  if (rich) {
+    const [cell] = cells;
+    const get = (field) => cell.map((p) => (p ? num(p[field]) : null));
+    const lower = get("trend_lower");
+    const upper = get("trend_upper");
+    if (lower.some((v, i) => v !== null && upper[i] !== null)) {
+      series.push({ name: "Band floor", type: "line", stack: "band", symbol: "none", silent: true, lineStyle: { opacity: 0 }, data: lower, tooltip: { show: false } });
+      series.push({ name: "Trend band", type: "line", stack: "band", symbol: "none", silent: true, lineStyle: { opacity: 0 },
+        areaStyle: { color: t.band }, data: lower.map((v, i) => (v !== null && upper[i] !== null ? upper[i] - v : null)) });
+      legend.push("Trend band");
+    }
+    const green = get("green_limit");
+    const red = get("red_limit");
+    if (green.some((v) => v !== null)) { series.push(line("Green limit", t.green, green)); legend.push("Green limit"); }
+    if (red.some((v) => v !== null)) { series.push(line("Red limit", t.red, red)); legend.push("Red limit"); }
+  }
+  entries.forEach((entry, index) => {
+    const color = rich ? t.text : t.series[index % t.series.length];
+    const data = cells[index].map((p) => (p ? {
+      value: num(p.value), point: p,
+      itemStyle: rich ? { color: lightColor(p), borderColor: p.mark ? t.text : "transparent", borderWidth: p.mark ? 2 : 0 } : undefined,
+      symbolSize: rich ? (p.mark || p.light === "red" ? 13 : 8) : 6,
+    } : { value: null }));
+    const marks = rich ? cells[index].map((p, i) => (p && p.mark && num(p.value) !== null
+      ? { name: p.mark, coord: [periods[i], num(p.value)], value: p.mark } : null)).filter(Boolean) : [];
+    series.push({
+      name: entry.name, type: "line", data, symbol: "circle", connectNulls: false,
+      lineStyle: { color, width: 2 }, itemStyle: { color },
+      sampling: data.length > SAMPLE_ABOVE ? "lttb" : undefined,
+      markPoint: marks.length ? { symbol: "pin", symbolSize: 40, itemStyle: { color: t.accent }, label: { color: "#fff", formatter: "{c}", fontSize: 10 }, data: marks } : undefined,
+    });
+    legend.unshift(entry.name);
+  });
+  return {
+    animation: false,
+    color: t.series,
+    legend: { data: legend, top: 0, textStyle: { color: t.text }, inactiveColor: t.muted },
+    grid: { left: 64, right: 24, top: 40, bottom: 84 },
+    tooltip: {
+      trigger: "axis",
+      formatter: (params) => {
+        const echarts = window.echarts;
+        const esc = (v) => echarts.format.encodeHTML(String(v));
+        const rows = [`<b>${esc(params[0].axisValue)}</b>`];
+        params.filter((p) => p.data && p.data.point).forEach((p) => {
+          const pt = p.data.point;
+          rows.push(`${esc(p.seriesName)}: <b>${esc(p.value)}</b>`);
+          if (rich) {
+            if (finite(pt.green_limit)) rows.push(`Green limit: ${esc(pt.green_limit)}`);
+            if (finite(pt.red_limit)) rows.push(`Red limit: ${esc(pt.red_limit)}`);
+            if (pt.light || pt.status) rows.push(`Light: ${esc(pt.light || pt.status)}`);
+            if (pt.mark) rows.push(`Mark: ${esc(pt.mark)}`);
+            if (pt.action) rows.push(`Action: ${esc(pt.action)}`);
+          }
+        });
+        return rows.join("<br/>");
+      },
+    },
+    xAxis: { type: "category", data: periods, name: "Period", nameLocation: "middle", nameGap: 30,
+      axisLabel: { color: t.muted }, axisLine: { lineStyle: { color: t.border } }, nameTextStyle: { color: t.muted } },
+    yAxis: { type: "value", scale: true, name: label(metric || "value"), nameTextStyle: { color: t.muted },
+      axisLabel: { color: t.muted }, splitLine: { lineStyle: { color: t.border } } },
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 10, borderColor: t.border, textStyle: { color: t.muted } }],
+    series,
+  };
+}
+
+// The rows a series view shows as a table and exports as CSV.
+export const SERIES_COLUMNS = ["series", "time_period", "column", "metric", "segment", "value", "green_limit", "red_limit",
+  "trend_lower", "trend_upper", "light", "mark", "action"];
+export function seriesRows(entries) {
+  return entries.flatMap((e) => e.points.map((p) => ({ ...p, series: e.name, time_period: periodOf(p), light: p.light || p.status || "" })));
+}

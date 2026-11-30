@@ -39,6 +39,12 @@
   --pending-bg: #e6e9f2;
   --pending-fg: #3b4560;
   --band: #cfe0ff;
+  --series-1: #0072b2;
+  --series-2: #d55e00;
+  --series-3: #009e73;
+  --series-4: #cc79a7;
+  --series-5: #56b4e9;
+  --series-6: #8a6d00;
 }
 
 :root[data-theme="dark"] {
@@ -65,6 +71,12 @@
   --pending-bg: #28304a;
   --pending-fg: #b9c3de;
   --band: #26365e;
+  --series-1: #56b4e9;
+  --series-2: #ff9d4a;
+  --series-3: #3fd0a0;
+  --series-4: #f08fc0;
+  --series-5: #8fb8ff;
+  --series-6: #f2c94c;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -92,6 +104,12 @@
     --pending-bg: #28304a;
     --pending-fg: #b9c3de;
     --band: #26365e;
+  --series-1: #56b4e9;
+  --series-2: #ff9d4a;
+  --series-3: #3fd0a0;
+  --series-4: #f08fc0;
+  --series-5: #8fb8ff;
+  --series-6: #f2c94c;
   }
 }
 
@@ -215,6 +233,16 @@ td.code { font-family: var(--mono); overflow-wrap: anywhere; }
 
 /* Chart and preview */
 .chart { width: 100%; height: 22rem; }
+.chart[hidden] { display: none; }
+.chart.tall { height: 26rem; }
+.views { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-bottom: var(--space-3); }
+.views .btn[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+.chart-tools { display: flex; flex-wrap: wrap; gap: var(--space-2); justify-content: flex-end; margin-bottom: var(--space-2); }
+.multi { display: grid; gap: var(--space-1); min-width: 11rem; }
+.multi > span { color: var(--muted); font-size: var(--text-sm); }
+.multi .options { max-height: 7.5rem; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-1) var(--space-2); background: var(--surface); }
+.multi label { display: flex; gap: var(--space-2); align-items: center; font-size: var(--text-sm); }
+.scope-chip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin-bottom: var(--space-3); padding: var(--space-2) var(--space-3); background: var(--surface-2); border-radius: var(--radius-sm); font-size: var(--text-sm); }
 .filters { display: flex; flex-wrap: wrap; gap: var(--space-3); margin-bottom: var(--space-3); }
 .preview { background: var(--surface-2); padding: var(--space-3); border-radius: var(--radius-sm); white-space: pre-wrap; min-height: 1.4em; font-family: var(--mono); font-size: var(--text-sm); }
 .stack { display: grid; gap: var(--space-4); }
