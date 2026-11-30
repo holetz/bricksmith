@@ -12,6 +12,8 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `SET ROW FILTER ... ON (...)`, compares them with the function read from `information_schema.column_masks` and
   `row_filters`, and replaces a different one. Undeclared masks and filters stay external and are never dropped; views,
   schemas and catalogs keep the control `unavailable`.
+- Static discovery follows `super().build(ctx)` and `super().run(ctx)` to the next project class in the linearization,
+  so literal reads inherited from a parent task class are inferred and need not be redeclared with `reads`.
 - A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
   (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
 - Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
