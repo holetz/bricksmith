@@ -27,7 +27,8 @@ _INCIDENT_COLUMNS = (
 SERVING_COLUMNS: dict[str, tuple[str, ...]] = contract(
     {
         STATUS: _STATUS_COLUMNS,
-        ALERTS: tuple(SCHEMAS[ALERTS_TABLE]),
+        # the alert's own run_id is the serving stamp's run_id: a table cannot carry the name twice
+        ALERTS: tuple(c for c in SCHEMAS[ALERTS_TABLE] if c != "run_id"),
         SERIES_INDEX: _SERIES_COLUMNS,
         INCIDENTS: _INCIDENT_COLUMNS,
     }
