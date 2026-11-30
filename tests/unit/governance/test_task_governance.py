@@ -1,4 +1,4 @@
-"""A Table's owner, tags, grants and column tags are governance controls; masks and row filters are not applied."""
+"""A Table's owner, tags, grants and column tags are governance controls; masks and row filters are applied."""
 
 from __future__ import annotations
 
@@ -22,7 +22,6 @@ from bricksmith.governance import (
     read_resource,
 )
 from bricksmith.governance.config import task_resource, task_resources, with_task_resources
-from bricksmith.governance.model import NO_MUTATION_ADAPTER
 from bricksmith.graph import load_graph
 from bricksmith.tasks import MergeTable
 
@@ -78,7 +77,7 @@ def test_table_attributes_become_desired_controls() -> None:
     }
 
 
-def test_the_plan_applies_tags_and_grants_and_reports_masks_and_filters_as_not_applied() -> None:
+def test_the_plan_applies_tags_grants_masks_and_filters() -> None:
     config = with_task_resources(CONFIG, [task_resource(T, Orders.declaration.options)])
     desired = desired_state(config, environment="free", today=TODAY)
     plan = plan_governance(desired, {T: LiveResource(tags={"domain": "sales"})})
@@ -87,12 +86,15 @@ def test_the_plan_applies_tags_and_grants_and_reports_masks_and_filters_as_not_a
         "ALTER TABLE `main`.`sales`.`orders` ALTER COLUMN `email` SET TAGS ('pii' = 'email')",
         "GRANT MODIFY ON TABLE `main`.`sales`.`orders` TO `group-a`",
         "GRANT SELECT ON TABLE `main`.`sales`.`orders` TO `group-a`",
+        "ALTER TABLE `main`.`sales`.`orders` ALTER COLUMN `email` SET MASK `main`.`sec`.`mask_email`",
+        "ALTER TABLE `main`.`sales`.`orders` SET ROW FILTER `main`.`sec`.`region_filter` ON ()",
     ]
-    assert dict(plan.unavailable) == {
-        "mask:main.sales.orders:email": NO_MUTATION_ADAPTER,
-        "row_filter:main.sales.orders:row_filter": NO_MUTATION_ADAPTER,
-    }
+    assert plan.unavailable == ()
     live = LiveResource(
+        masks=("email",),
+        mask_values={"email": "main.sec.mask_email"},
+        row_filters=("x",),
+        row_filter_value="main.sec.region_filter",
         tags={"domain": "sales", "owner": "stewards"},
         column_tags={"email:pii": "email", "id:system.x": "y", "id:legacy": "1"},
         grants=frozenset({("group-a", "SELECT"), ("group-a", "MODIFY")}),
@@ -162,4 +164,5 @@ def test_the_governance_commands_take_a_project(tmp_path: Path, capsys: pytest.C
     assert main([*args, *options]) == EXIT_OK
     plan = json.loads(capsys.readouterr().out)
     assert {o["control"] for o in plan["operations"]} >= {f"column_tag:{physical}:email:pii", f"tag:{physical}:domain"}
-    assert [u["control"] for u in plan["unavailable"]] == [f"mask:{physical}:email"]
+    assert {o["control"] for o in plan["operations"]} >= {f"mask:{physical}:email"}
+    assert plan["unavailable"] == []

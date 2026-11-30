@@ -10,7 +10,6 @@ from bricksmith.governance.model import (
     APPLIED,
     DESIRED,
     MASK,
-    NO_MUTATION_ADAPTER,
     ROW_FILTER,
     STATES,
     TAG,
@@ -32,7 +31,7 @@ DEFAULT_SEVERITY: dict[str, str] = {
 }
 MASKING_NOTE = (
     "Tags and grants are metadata and access control; they are not column masking or row filtering. "
-    f"Masks and row filters: {NO_MUTATION_ADAPTER}."
+    "Declared masks and row filters are applied to tables; whether they are effective is not verified."
 )
 
 
@@ -65,9 +64,7 @@ def governance_report(audit: GovernanceAudit) -> dict[str, Any]:
                 "external": [e.to_dict() for e in audit.external if e.resource == resource.name],
                 "enforcement": {
                     "classification": "metadata-only" if resource.classification != UNCLASSIFIED else "none",
-                    "masking": "mask or row filter detected live (read-only; effectiveness not verified)"
-                    if detected
-                    else "none",
+                    "masking": "mask or row filter present live (effectiveness not verified)" if detected else "none",
                     "effective_masking": False,
                 },
                 "has_external": resource.name in outside,

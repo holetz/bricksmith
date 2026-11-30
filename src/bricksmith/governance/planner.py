@@ -13,9 +13,9 @@ from bricksmith.governance.model import (
     DESIRED,
     GRANT,
     MASK,
-    NO_MUTATION_ADAPTER,
     PROPERTY,
     ROW_FILTER,
+    TABLES_ONLY,
     TAG,
     UNAVAILABLE,
     VERIFIED,
@@ -23,14 +23,14 @@ from bricksmith.governance.model import (
     DesiredState,
     LiveResource,
 )
-from bricksmith.governance.statements import render
+from bricksmith.governance.statements import normalise_function, render
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
 _SECTION = {TAG: "tags", COLUMN_TAG: "column_tags", GRANT: "grants", COMMENT: "comment", PROPERTY: "properties",
             MASK: "masks", ROW_FILTER: "row_filters"}  # fmt: skip
-_ORDER = {TAG: 0, COLUMN_TAG: 1, GRANT: 2, COMMENT: 3, PROPERTY: 4}
+_ORDER = {TAG: 0, COLUMN_TAG: 1, GRANT: 2, COMMENT: 3, PROPERTY: 4, MASK: 5, ROW_FILTER: 6}
 _SYSTEM_TAG_PREFIX = "system."
 
 
@@ -63,6 +63,12 @@ class External:
         return {"id": self.id, "kind": self.kind, "resource": self.resource, "key": self.key, "value": self.value}
 
 
+def _live_function(control: Control, live: LiveResource) -> str | None:
+    if control.kind == MASK:
+        return live.mask_values.get(control.key) if control.key in live.masks else None
+    return (live.row_filter_value or None) if live.row_filters else None
+
+
 def _live_value(control: Control, live: LiveResource) -> str | None:
     if control.kind == TAG:
         return live.tags.get(control.key)
@@ -72,15 +78,23 @@ def _live_value(control: Control, live: LiveResource) -> str | None:
         return live.comment
     if control.kind == PROPERTY:
         return live.properties.get(control.key)
+    if control.kind in (MASK, ROW_FILTER):
+        return _live_function(control, live)
     principal, _, privilege = control.key.rpartition(":")
     return privilege if (principal, privilege) in live.grants else None
 
 
-def _diff_one(control: Control, live: LiveResource | None) -> ControlDiff:
+def _same(control: Control, current: str) -> bool:
+    if control.kind == GRANT:
+        return True
     if control.kind in (MASK, ROW_FILTER):
-        seen = live is not None and bool(live.masks if control.kind == MASK else live.row_filters)
-        note = "; a live control exists (read-only, not managed here)" if seen else ""
-        return ControlDiff(control, UNAVAILABLE, None, NO_MUTATION_ADAPTER + note)
+        return normalise_function(current) == normalise_function(control.value)
+    return current == control.value
+
+
+def _diff_one(control: Control, live: LiveResource | None, kind: str) -> ControlDiff:
+    if control.kind in (MASK, ROW_FILTER) and kind != "table":
+        return ControlDiff(control, UNAVAILABLE, None, TABLES_ONLY)
     if live is None or not live.exists:
         return ControlDiff(control, UNAVAILABLE, None, "resource not found on the platform")
     blocked = live.unreadable.get(_SECTION[control.kind])
@@ -89,9 +103,7 @@ def _diff_one(control: Control, live: LiveResource | None) -> ControlDiff:
     current = _live_value(control, live)
     if current is None or (control.kind == COMMENT and current == "" and control.value != ""):
         return ControlDiff(control, "missing")
-    if control.kind != GRANT and current != control.value:
-        return ControlDiff(control, "different", current)
-    return ControlDiff(control, "ok", current)
+    return ControlDiff(control, "ok" if _same(control, current) else "different", current)
 
 
 def _externals(desired: DesiredState, live: Mapping[str, LiveResource]) -> tuple[External, ...]:
@@ -117,7 +129,8 @@ def _externals(desired: DesiredState, live: Mapping[str, LiveResource]) -> tuple
             if f"{GRANT}:{resource.name}:{p}:{a}" not in wanted
         ]
         found += [External(resource.name, MASK, m) for m in state.masks if f"{MASK}:{resource.name}:{m}" not in wanted]
-        found += [External(resource.name, ROW_FILTER, f) for f in state.row_filters]
+        if state.row_filters and f"{ROW_FILTER}:{resource.name}:{ROW_FILTER}" not in wanted:
+            found += [External(resource.name, ROW_FILTER, f) for f in state.row_filters]
     return tuple(sorted(found, key=lambda e: e.id))
 
 
@@ -131,7 +144,8 @@ class Comparison:
 
 def compare(desired: DesiredState, live: Mapping[str, LiveResource]) -> Comparison:
     """Compare every desired control with the live state of its resource."""
-    diffs = tuple(_diff_one(c, live.get(c.resource)) for c in desired.controls)
+    kinds = {r.name: r.kind for r in desired.resources}
+    diffs = tuple(_diff_one(c, live.get(c.resource), kinds[c.resource]) for c in desired.controls)
     return Comparison(diffs, _externals(desired, live))
 
 

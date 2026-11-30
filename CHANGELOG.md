@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Governance applies the `masks` and `row_filter` a `Table` declares instead of reporting them as unavailable. A value is a
+  function or `function(col, col)`; the planner renders `ALTER COLUMN ... SET MASK` (with `USING COLUMNS`) and
+  `SET ROW FILTER ... ON (...)`, compares them with the function read from `information_schema.column_masks` and
+  `row_filters`, and replaces a different one. Undeclared masks and filters stay external and are never dropped; views,
+  schemas and catalogs keep the control `unavailable`.
 - A failed or blocked task now fails its Databricks job task: `bricksmith-run` ends the process with the run's exit code
   (`SystemExit`), because a `python_wheel_task` ignores a returned value and the run used to end SUCCESS. A monitor
   check that errors under the default `gate.on_error: warn` still does not fail the task; use `on_error: fail`. Redeploy

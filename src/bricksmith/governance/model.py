@@ -21,7 +21,7 @@ VERIFIED = "verified"
 UNAVAILABLE = "unavailable"
 STATES = (DESIRED, APPLIED, VERIFIED, UNAVAILABLE)
 
-NO_MUTATION_ADAPTER = "no mutation adapter for column masks and row filters in this release"
+TABLES_ONLY = "column masks and row filters apply to tables only"
 
 
 @dataclass(frozen=True)
@@ -76,7 +76,8 @@ class DesiredState:
 class LiveResource:
     """What the platform reports for one resource; ``unreadable`` maps a section to a redacted reason.
 
-    ``column_tags`` maps ``column:tag`` to the tag value.
+    ``column_tags`` maps ``column:tag`` to the tag value; ``mask_values`` maps a masked column to its
+    normalised ``function(columns)`` and ``row_filter_value`` is the filter's, empty when none.
     """
 
     exists: bool = True
@@ -87,6 +88,8 @@ class LiveResource:
     properties: dict[str, str] = field(default_factory=dict)
     masks: tuple[str, ...] = ()
     row_filters: tuple[str, ...] = ()
+    mask_values: dict[str, str] = field(default_factory=dict)
+    row_filter_value: str = ""
     unreadable: dict[str, str] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
@@ -100,6 +103,8 @@ class LiveResource:
             "properties": dict(sorted(self.properties.items())),
             "masks": list(self.masks),
             "row_filters": list(self.row_filters),
+            "mask_values": dict(sorted(self.mask_values.items())),
+            "row_filter_value": self.row_filter_value,
             "unreadable": dict(sorted(self.unreadable.items())),
         }
 
@@ -115,5 +120,7 @@ class LiveResource:
             properties=dict(data.get("properties", {})),
             masks=tuple(data.get("masks", ())),
             row_filters=tuple(data.get("row_filters", ())),
+            mask_values=dict(data.get("mask_values", {})),
+            row_filter_value=str(data.get("row_filter_value", "")),
             unreadable=dict(data.get("unreadable", {})),
         )

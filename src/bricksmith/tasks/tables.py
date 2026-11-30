@@ -145,7 +145,7 @@ class Table(Task, builtin=True):
     ``evolution`` and ``maintenance`` are the write policies. The layout is ``partition_by`` or
     ``cluster_by`` (a column list or ``"auto"``), never both. ``owner`` (a logical principal),
     ``tags``, ``grants`` (principal to privileges) and the columns' ``tags`` are governance controls;
-    declared ``masks`` (column to function) and ``row_filter`` are reported as not applied.
+    declared ``masks`` (column to function) and ``row_filter`` are applied to the table.
     """
 
     declaration_fields: ClassVar[tuple[str, ...]] = (*FIELDS, *TABLE_FIELDS)

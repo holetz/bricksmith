@@ -26,7 +26,9 @@ from bricksmith.governance import (
     parse_config,
     plan_governance,
     read_live,
+    read_resource,
 )
+from bricksmith.governance.model import ResolvedResource
 
 TODAY = dt.date(2026, 10, 13)
 A = "c.s.orders"
@@ -67,7 +69,9 @@ def converged() -> dict[str, LiveResource]:
     tags = {c.key: c.value for c in d.controls if c.kind == "tag" and c.resource == A}
     grants = frozenset(("group-a", "SELECT") for c in d.controls if c.kind == "grant")
     return {
-        A: LiveResource(tags=tags, grants=grants, comment="orders"),
+        A: LiveResource(
+            tags=tags, grants=grants, comment="orders", masks=("email",), mask_values={"email": "mask_email"}
+        ),
         "c.s.loose": LiveResource(),
     }
 
@@ -100,8 +104,8 @@ def test_four_states_are_distinct() -> None:
     states = {c.control.id: c.state for c in audit.controls}
     assert states[f"tag:{A}:domain"] == "applied"  # applied, not visible live
     assert states[f"tag:{A}:sensitivity"] == "verified"
-    assert states[f"mask:{A}:email"] == "unavailable"
-    assert {c.state for c in audit_governance(desired(), live).controls} == {"desired", "verified", "unavailable"}
+    assert states[f"mask:{A}:email"] == "verified"
+    assert {c.state for c in audit_governance(desired(), live).controls} == {"desired", "verified"}
     refused = audit_governance(desired(), live, refused={f"tag:{A}:domain": "denied"})
     assert next(c for c in refused.controls if c.control.key == "domain").state == "unavailable"
 
@@ -119,7 +123,13 @@ def test_external_controls_reported_never_deleted() -> None:
     live = converged()
     live[A].tags["stray"] = "1"
     live[A].tags["system.internal"] = "x"
-    tweak(live, grants=live[A].grants | {("someone-else", "MODIFY")}, row_filters=("flt",), masks=("email",))
+    tweak(
+        live,
+        grants=live[A].grants | {("someone-else", "MODIFY")},
+        row_filters=("flt",),
+        masks=("email",),
+        mask_values={"email": "`mask_email`"},
+    )
     plan = plan_governance(desired(), live)
     kinds = {e.id for e in plan.external}
     assert {f"tag:{A}:stray", f"grant:{A}:someone-else:MODIFY", f"row_filter:{A}:flt"} <= kinds
@@ -131,27 +141,77 @@ def test_external_controls_reported_never_deleted() -> None:
 
 
 def test_classification_never_reported_as_masking() -> None:
-    audit = audit_governance(desired(), converged())
-    report = governance_report(audit)
+    live = converged()
+    tweak(live, masks=(), mask_values={})
+    report = governance_report(audit_governance(desired(), live))
     entry = next(r for r in report["resources"] if r["name"] == A)
     assert entry["enforcement"]["classification"] == "metadata-only"
     assert entry["enforcement"]["effective_masking"] is False
     assert entry["enforcement"]["masking"] == "none"
     assert "not column masking" in report["note"]
     mask = next(c for c in entry["controls"] if c["kind"] == "mask")
-    assert mask["state"] == "unavailable"
-    assert "no mutation adapter" in mask["reason"]
+    assert mask["state"] == "desired"
 
 
-def test_detected_mask_is_read_only_and_not_effective() -> None:
+def test_a_matching_live_mask_is_verified_but_not_called_effective() -> None:
     live = converged()
-    tweak(live, masks=("email",))
+    tweak(live, masks=("email",), mask_values={"email": "mask_email"})
     resources = governance_report(audit_governance(desired(), live))["resources"]
     entry = next(r for r in resources if r["name"] == A)
-    assert "read-only" in entry["enforcement"]["masking"]
+    assert "present live" in entry["enforcement"]["masking"]
     assert entry["enforcement"]["effective_masking"] is False
     mask = next(c for c in entry["controls"] if c["kind"] == "mask")
-    assert mask["state"] == "unavailable"
+    assert mask["state"] == "verified"
+
+
+def test_a_missing_or_different_mask_is_planned_and_applied() -> None:
+    statement = "ALTER TABLE `c`.`s`.`orders` ALTER COLUMN `email` SET MASK `mask_email`"
+    live = converged()
+    tweak(live, masks=(), mask_values={})
+    assert [o.sql for o in plan_governance(desired(), live).operations] == [statement]
+    tweak(live, masks=("email",), mask_values={"email": "c.s.other"})
+    plan = plan_governance(desired(), live)
+    assert [o.sql for o in plan.operations] == [statement]
+    run = FakeSql()
+    assert apply_plan(run, plan).applied == (f"mask:{A}:email",)
+    assert run.sql == [statement]
+
+
+def test_masks_and_filters_render_with_columns_and_skip_non_tables() -> None:
+    raw = {"version": 1, "resource": [
+        {"object": A, "managed": True, "masks": {"email": "c.sec.m(email, region)"},
+         "row_filter": "`c`.`sec`.`f`(region)"},
+        {"object": "c.s.v", "kind": "view", "managed": True, "row_filter": "c.sec.f"}]}  # fmt: skip
+    plan = plan_governance(desired(raw), {A: LiveResource(), "c.s.v": LiveResource()})
+    assert [o.sql for o in plan.operations] == [
+        "ALTER TABLE `c`.`s`.`orders` ALTER COLUMN `email` SET MASK `c`.`sec`.`m` USING COLUMNS (`email`, `region`)",
+        "ALTER TABLE `c`.`s`.`orders` SET ROW FILTER `c`.`sec`.`f` ON (`region`)",
+    ]
+    assert [c for c, _ in plan.unavailable] == ["row_filter:c.s.v:row_filter"]
+    assert "tables only" in plan.unavailable[0][1]
+    live = LiveResource(
+        masks=("email",),
+        mask_values={"email": "c.sec.m(email,region)"},
+        row_filters=("x",),
+        row_filter_value="c.sec.f(region)",
+    )
+    assert plan_governance(desired(raw), {A: live, "c.s.v": LiveResource()}).is_noop
+    assert LiveResource.from_dict(live.to_dict()) == live
+
+
+def test_the_adapter_reads_mask_and_filter_functions() -> None:
+    def run(sql: str) -> list[dict[str, Any]]:
+        if "column_masks" in sql:
+            return [{"column_name": "email", "mask_catalog": "c", "mask_schema": "sec", "mask_name": "m",
+                     "using_column_names": ["email", "region"]}]  # fmt: skip
+        if "row_filters" in sql:
+            return [{"filter_catalog": "c", "filter_schema": "sec", "filter_name": "f", "target_columns": "region"}]
+        return [{"comment": None}] if "information_schema.tables" in sql else []
+
+    live = read_resource(run, ResolvedResource(A, "table", managed=True, classification="unclassified"))
+    assert live.masks == ("email",)
+    assert live.mask_values == {"email": "c.sec.m(email,region)"}
+    assert live.row_filter_value == "c.sec.f(region)"
 
 
 def test_unclassified_visible_in_coverage_and_findings() -> None:
