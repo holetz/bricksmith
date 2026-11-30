@@ -73,6 +73,24 @@ class Fake:
         """Return a data version that changes with every write."""
         return f"v{len(self.decisions)}-{len(self.calls)}"
 
+    def add_alert(self, name: str, alert_id: str, **fields: str) -> dict[str, Any]:
+        """Open one more alert of ``name`` (a test's own queue shape); ``fields`` override the defaults."""
+        row = {
+            "alert_id": alert_id, self.entity: name, "severity": "yellow", "state": "open", "message": alert_id,
+            "valid_until": "", "column": "", "metric": "", "segment": "", **fields,
+        }  # fmt: skip
+        self._alerts.append(row)
+        return row
+
+    def seed(self, name: str, count: int) -> None:
+        """Open ``count`` numbered alerts of ``name``, spread over two columns and metrics."""
+        for number in range(count):
+            column, metric = ("amount", "psi") if number % 2 else ("age", "mean")
+            self.add_alert(
+                name, f"{name}|{column}|{metric}|bulk-{number:03d}", column=column, metric=metric,
+                message=f"bulk alert {number:03d}",
+            )  # fmt: skip
+
     def status(self) -> list[dict[str, Any]]:
         """Return the status rows."""
         self.probe.read("status")
@@ -131,9 +149,11 @@ class FakeStability(Fake):
         ]  # fmt: skip
         alerts = [
             {"alert_id": "orders|amount|psi|2026-01", "dataset": "orders", "severity": "red", "state": "open",
-             "message": "amount drifted: psi 0.31 over the limit 0.25", "valid_until": ""},
+             "message": "amount drifted: psi 0.31 over the limit 0.25", "valid_until": "", "column": "amount",
+             "metric": "psi", "segment": ""},
             {"alert_id": "orders|amount|mean|2025-12", "dataset": "orders", "severity": "yellow", "state": "open",
-             "message": "amount mean moved 8%", "valid_until": ""},
+             "message": "amount mean moved 8%", "valid_until": "", "column": "amount", "metric": "mean",
+             "segment": ""},
         ]  # fmt: skip
         super().__init__(probe, "dataset", status, alerts)
         self.marks_held: list[dict[str, Any]] = [

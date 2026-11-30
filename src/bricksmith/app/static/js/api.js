@@ -8,6 +8,7 @@ export async function api(path, body) {
   if (!reply.ok) {
     const error = new Error(data.error || String(reply.status));
     error.status = reply.status;
+    error.newer = data.newer || null; // a 409 carries the newer decision the user had not seen
     throw error;
   }
   return data;
