@@ -380,7 +380,7 @@ def task_resource(name: str, options: Mapping[str, object]) -> ResourceDecl:
 
     ``owner`` is a logical principal, ``tags`` a mapping, ``grants`` maps a logical principal to its
     privileges, and the ``schema`` columns may carry ``tags``. Masks and a row filter are declared
-    controls that are reported, not applied.
+    controls applied to the table.
     """
     where = name
     owner, row_filter = options.get("owner", ""), options.get("row_filter", "")
