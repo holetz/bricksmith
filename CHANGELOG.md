@@ -9,6 +9,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
 
 - A `SliceTable` with `period` now refuses, at declaration, a `period_column` that is not declared as `date` in `schema`
   (a `string` or `timestamp` column made the `REPLACE WHERE` slice fail late or replace the wrong rows).
+- Class-based monitor tasks can turn on the serving tables and the Lakebase sync: `StabilityMonitor` accepts
+  `stability_serving` and `stability_serving_sync`, and `ModelMonitor` accepts `monitoring_serving` and
+  `monitoring_serving_sync`. The model monitor also gains a `views` option (`monitoring_views` on a class) that creates
+  its dashboard views after the run, like `stability_views`, so the monitoring app's overview no longer fails with
+  `TABLE_OR_VIEW_NOT_FOUND` on a missing view until someone runs the printed DDL by hand.
 - Log and error redaction masks a URL password that starts with digits and holds an unencoded `#`, `?` or `/`
   (`postgres://app:2024#Winter@db/app`): `scheme://user:digits…@host` is a credential whenever an `@` follows in the
   token. A port URL with an address in its path (`http://host:8080/u/bob@x.com`) is now masked too, a deliberate

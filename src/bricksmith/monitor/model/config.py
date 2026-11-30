@@ -93,7 +93,7 @@ KEYS = frozenset({
     "sample", "references", "features", "feature_binning", "critical_fields", "metrics", "label_lag", "limits",
     "gate", "min_rows", "max_periods", "score_bins", "calibration_bins", "scope", "prefix", "epsilon", "trend",
     "trend_metrics", "persistence", "control_min_points", "lags", "rules", "credit",
-    "psi_limits", "min_rows_per_bin", "psi_smoothing", "settings", "serving", "serving_sync",
+    "psi_limits", "min_rows_per_bin", "psi_smoothing", "settings", "serving", "serving_sync", "views",
 })  # fmt: skip
 
 
@@ -272,6 +272,7 @@ class ModelMonitorConfig:
     settings_table: str = ""
     serving: bool = False
     serving_sync: tuple[str, ...] = ()
+    views: bool = False
 
     @property
     def credit_options(self) -> Credit:
@@ -366,6 +367,8 @@ class ModelMonitorConfig:
             data["serving"] = True
         if self.serving_sync:
             data["serving_sync"] = list(self.serving_sync)
+        if self.views:
+            data["views"] = True
         return data
 
     def _base_dict(self) -> dict[str, Any]:
@@ -679,6 +682,13 @@ def _serving(value: object) -> bool:
     return bool(value)
 
 
+def _views(value: object) -> bool:
+    if value is not None and not isinstance(value, bool):
+        msg = f"views must be true or false, got {value!r}"
+        raise _fail(msg)
+    return bool(value)
+
+
 def _serving_sync(value: object, *, serving: bool) -> tuple[str, ...]:
     try:
         names = synced_names(value)
@@ -759,6 +769,7 @@ def parse_config(data: object, root: Path | str | None = None) -> ModelMonitorCo
             settings_table=table_of(data.get("settings"), "model_monitoring"),
             serving=_serving(data.get("serving")),
             serving_sync=_serving_sync(data.get("serving_sync"), serving=_serving(data.get("serving"))),
+            views=_views(data.get("views")),
         )
     except (TypeError, ValueError) as error:
         msg = f"invalid value: {error}"
