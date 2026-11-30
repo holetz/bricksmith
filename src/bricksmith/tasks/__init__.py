@@ -1,11 +1,10 @@
 """Task declaration API. Discovery lives in ``bricksmith.tasks.discovery`` and is loaded on demand."""
 
-from bricksmith.tasks.base import BUILTIN_BASES, Task
+from bricksmith.tasks.base import Task
 from bricksmith.tasks.declaration import (
     READ_METHODS,
     TaskDeclaration,
     TaskReads,
-    make_declaration,
     variant_key,
 )
 from bricksmith.tasks.models import Evaluate, ModelDataset, Predict, Train
@@ -42,7 +41,6 @@ from bricksmith.tasks.workflow import (
 )
 
 __all__ = [
-    "BUILTIN_BASES",
     "READ_METHODS",
     "AppendTable",
     "CleanRoomNotebook",
@@ -79,6 +77,5 @@ __all__ = [
     "TaskReads",
     "Train",
     "View",
-    "make_declaration",
     "variant_key",
 ]
