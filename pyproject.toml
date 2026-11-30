@@ -59,6 +59,7 @@ dev = [
   "pytest-random-order>=1.2.0",
   "ruff",
   "uvicorn",
+  "playwright>=1.65.2",
 ]
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [
