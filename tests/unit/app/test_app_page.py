@@ -7,6 +7,7 @@ import re
 import shutil
 import subprocess
 from importlib.resources import files
+from pathlib import Path
 
 import pytest
 from starlette.testclient import TestClient
@@ -15,9 +16,12 @@ from bricksmith.app.server import create_app
 
 HOST = "localhost:8765"
 STATIC = files("bricksmith.app") / "static"
-MODULES = sorted(p.name for p in STATIC.joinpath("js").iterdir() if p.name.endswith(".js"))
-VIEWS = ("alerts", "api", "detail", "format", "lib", "main", "marks", "overview", "replay", "runs", "series",
-         "settings", "ui")  # fmt: skip
+JS = Path(str(STATIC.joinpath("js")))
+MODULES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
+VIEWS = (
+    *("alerts", "api", "charts/core", "charts/filters", "charts/heatmap", "charts/periods", "charts/series-chart"),
+    *("detail", "format", "lib", "main", "marks", "overview", "replay", "runs", "series", "settings", "ui"),
+)
 
 
 def _client() -> TestClient:
@@ -49,7 +53,7 @@ def test_the_page_and_its_assets_are_served_from_the_package() -> None:
     assert client.get("/", headers={"host": "evil.example"}).status_code == 403
 
 
-def test_the_page_is_one_module_per_view() -> None:
+def test_the_page_is_one_module_per_view_and_chart() -> None:
     assert tuple(n.removesuffix(".js") for n in MODULES) == VIEWS
 
 
