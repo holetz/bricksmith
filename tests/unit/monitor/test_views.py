@@ -21,6 +21,8 @@ class _Catalog:
     def __init__(self, failures: int = 0, fail_on: str = "", message: str = MISSING) -> None:
         self.properties: dict[str, str] = {}
         self.writes: list[str] = []
+        self.missing_reads: list[str] = []
+        self.catalog = SimpleNamespace(tableExists=lambda name: name in self.properties)
         self.failures = failures
         self.fail_on = fail_on
         self.message = message
@@ -30,6 +32,7 @@ class _Catalog:
         if words[0] == "SHOW":
             name = words[-1]
             if name not in self.properties:
+                self.missing_reads.append(name)
                 raise RuntimeError(MISSING)
             rows = [{"key": PROPERTY, "value": self.properties[name]}]
             return SimpleNamespace(collect=lambda: rows)
@@ -59,6 +62,7 @@ def test_a_second_task_of_the_scope_replaces_no_view() -> None:
     declaration = _declaration(views=True, serving=True)
     assert create_views(spark, declaration) == []
     assert len(spark.writes) == len(view_statements(SCOPE))
+    assert spark.missing_reads == []
     spark.writes.clear()
     assert create_views(spark, declaration) == []
     assert create_serving(spark, declaration, "run-2") == []

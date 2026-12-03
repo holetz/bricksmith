@@ -43,6 +43,9 @@ def stamped(statement: str, value: str) -> str:
 
 def _is_current(spark: Any, name: str, value: str) -> bool:  # noqa: ANN401 - a Spark session
     try:
+        catalog = getattr(spark, "catalog", None)
+        if catalog is not None and not catalog.tableExists(name):
+            return False  # reading the properties of a missing view makes the Spark client log an error
         rows = spark.sql(f"SHOW TBLPROPERTIES {name}").collect()
         return any(row["key"] == PROPERTY and row["value"] == value for row in rows)
     except Exception:  # noqa: BLE001 - a view that cannot be inspected is written again
