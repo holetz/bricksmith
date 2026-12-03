@@ -28,7 +28,9 @@ def _run(session: Session, body: str, selector: str = CHART) -> Any:  # noqa: AN
 def _wait(session: Session, condition: str, selector: str = CHART) -> None:
     """Wait until ``condition`` holds over the chart's option (``series``, ``yAxis``...)."""
     session.page.wait_for_function(
-        f"(sel) => {{ const o = {INSTANCE_OF}.getOption(); return o.{condition}; }}",
+        # a view just switched to has its element before its chart: keep waiting until the instance exists
+        f"(sel) => {{ const c = document.querySelector(sel) && {INSTANCE_OF};"
+        f" return !!c && c.getOption().{condition}; }}",
         arg=selector,
     )
 

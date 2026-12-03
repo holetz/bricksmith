@@ -239,6 +239,9 @@ def test_keyboard_moves_selects_and_decides_on_the_selection(session: Session, h
     expect(bar.locator("[name=reason]")).to_have_value("keyboard")
     # the pending badge lasts only until the answer arrives: hold the answer so the assertion cannot miss it
     page.route("**/api/stability/actions", lambda route: (page.wait_for_timeout(800), route.continue_()))
+    # the end date follows the action one render later; an Enter before it submits an out-of-range date, which the
+    # browser refuses without a request
+    expect(bar.locator("[name=valid_until]")).to_have_value("2026-02-02")
     page.keyboard.press("Enter")
     expect(page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(2)
     [sent] = session.sent("/api/stability/actions")
