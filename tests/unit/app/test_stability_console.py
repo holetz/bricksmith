@@ -85,8 +85,8 @@ def _body(reply: tuple[int, str, bytes]) -> Any:  # noqa: ANN401
 def test_the_page_and_the_reads() -> None:
     console, sql, _, _ = _console()
     status, kind, page = console.handle("GET", "/", {"host": HOST})
-    script = "".join(m.read_text() for m in STATIC.joinpath("js").iterdir() if m.name.endswith(".js"))
-    assert status == 200 and kind.startswith("text/html") and page.decode() == STATIC.joinpath("index.html").read_text()
+    script = "".join(m.read_text(encoding="utf-8") for m in STATIC.joinpath("js").iterdir() if m.name.endswith(".js"))
+    assert status == 200 and kind.startswith("text/html") and page == STATIC.joinpath("index.html").read_bytes()
     assert "dangerouslySetInnerHTML" not in script and "innerHTML" not in script  # never markup from data
     assert _body(console.handle("GET", "/api/stability/status", {"host": HOST}))["status"][0]["dataset"] == "orders"
     assert console.handle("GET", "/api/stability/series?name=orders&metric=psi", {"host": HOST})[0] == 200
@@ -202,8 +202,9 @@ def test_a_real_request_round_trip(served: tuple[str, _Sql]) -> None:
     with urllib.request.urlopen(f"{url}/api/stability/status", timeout=5) as response:  # noqa: S310 - localhost
         assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
         assert json.loads(response.read())["status"][0]["dataset"] == "orders"
+    # No body: the server refuses before reading one, and on Windows the unread bytes reset the connection.
     request = urllib.request.Request(  # noqa: S310
-        f"{url}/api/stability/mark", data=b'{"name": "o"}', headers={"Content-Type": "text/plain"}, method="POST"
+        f"{url}/api/stability/mark", data=b"", headers={"Content-Type": "text/plain"}, method="POST"
     )
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(request, timeout=5)  # noqa: S310
