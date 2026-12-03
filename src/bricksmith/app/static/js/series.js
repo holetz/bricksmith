@@ -18,6 +18,12 @@ const keep = (picked, options, fallback) => {
   const live = (picked || []).filter((v) => options.some((o) => o.value === v));
   return live.length ? live : fallback;
 };
+// The options that have a point among ``points``, else all of them: a default must draw something when anything can.
+const withPoints = (options, points, field) => {
+  const live = options.filter((o) => points.some((p) => (p[field] ?? "") === o.value));
+  return (live.length ? live : options).map((o) => o.value);
+};
+const only = (points, field, values) => points.filter((p) => values.includes(p[field] ?? ""));
 
 export function SeriesTab({ resource, theme, onOpenAlerts }) {
   const [filter, setFilter] = useState({});
@@ -34,11 +40,16 @@ export function SeriesTab({ resource, theme, onOpenAlerts }) {
       version: plain("model_version").map((o) => ({ ...o, text: "v" + o.value })),
     };
   }, [points]);
+  // Each default is taken from the points left by the choices before it, so the first screen has a series to draw.
+  const column = options.column.some((o) => o.value === filter.column) ? filter.column : options.column[0]?.value || "";
+  const inColumn = points.filter((p) => !column || p.column === column);
+  const metrics = keep(filter.metric, options.metric, withPoints(options.metric, inColumn, "metric").slice(0, 1));
+  const inMetric = only(inColumn, "metric", metrics);
+  const segments = keep(filter.segment, options.segment, withPoints(options.segment, inMetric, "segment").slice(0, 1));
+  const inSegment = only(inMetric, "segment", segments);
   const chosen = {
-    column: options.column.some((o) => o.value === filter.column) ? filter.column : options.column[0]?.value || "",
-    metric: keep(filter.metric, options.metric, options.metric.slice(0, 1).map((o) => o.value)),
-    segment: keep(filter.segment, options.segment, options.segment.slice(0, 1).map((o) => o.value)),
-    version: keep(filter.version, options.version, options.version.slice(-1).map((o) => o.value)),
+    column, metric: metrics, segment: segments,
+    version: keep(filter.version, options.version, withPoints(options.version, inSegment, "model_version").slice(-1)),
   };
   const set = (name) => (value) => setFilter({ ...filter, [name]: value });
 
