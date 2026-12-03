@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Windows checkouts: `.gitattributes` keeps the monitoring app's static assets byte for byte as committed (a wheel
+  built with `core.autocrlf` no longer ships vendored libraries that fail their manifest), and a project's `lib`-like
+  folder without `__init__.py` is no longer hidden at run time by an installed directory of the same name (pywin32's
+  `win32/lib`). An existing checkout picks up the attributes once those files are checked out again.
 - `bricksmith-run` returns normally when the run succeeds: raising `SystemExit(0)` made a Databricks job task report
   every successful run as failed. A non-zero code still ends the process with that code. The model monitor's serving
   alerts table no longer carries `run_id` twice (its own and the serving stamp's), which made its creation fail.

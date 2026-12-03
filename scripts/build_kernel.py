@@ -34,10 +34,10 @@ def main(argv: list[str] | None = None) -> int:
     if result.returncode != 0:
         return result.returncode
     if not BUILT.is_file():
-        sys.exit(f"sbt finished but {BUILT.relative_to(ROOT)} is missing")
+        sys.exit(f"sbt finished but {BUILT.relative_to(ROOT).as_posix()} is missing")
     PACKAGED.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(BUILT, PACKAGED)
-    print(f"kernel JAR: {PACKAGED.relative_to(ROOT)} ({PACKAGED.stat().st_size} bytes)")
+    print(f"kernel JAR: {PACKAGED.relative_to(ROOT).as_posix()} ({PACKAGED.stat().st_size} bytes)")
     return 0
 
 
