@@ -7,6 +7,9 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Parallel stability and model monitoring tasks that share a scope no longer replace dashboard views each other reads: a
+  run leaves a view that already carries the current definition (view property `bricksmith.definition`) untouched, and
+  retries a view or serving statement that meets a view mid-replacement.
 - `bricksmith-run` returns normally when the run succeeds: raising `SystemExit(0)` made a Databricks job task report
   every successful run as failed. A non-zero code still ends the process with that code. The model monitor's serving
   alerts table no longer carries `run_id` twice (its own and the serving stamp's), which made its creation fail.
