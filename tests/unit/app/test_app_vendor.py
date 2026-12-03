@@ -16,6 +16,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 STATIC = files("bricksmith.app") / "static"
+REPO = vendor.VENDOR.parents[4]
 
 
 def test_the_vendored_files_match_the_manifest() -> None:
@@ -25,6 +26,17 @@ def test_the_vendored_files_match_the_manifest() -> None:
     assert {"htm-preact-standalone.module.js", "echarts.min.js", "htm.LICENSE", "preact.LICENSE",
             "echarts.LICENSE"} <= names  # fmt: skip
     assert all(len(entry["sha256"]) == 64 and entry["version"] for entry in manifest["files"])
+
+
+def test_a_checkout_never_converts_the_bytes_of_the_shipped_assets() -> None:
+    git = shutil.which("git")
+    if git is None or not (REPO / ".git").exists():
+        pytest.skip("needs a git checkout")
+    paths = ["src/bricksmith/app/static/vendor/echarts.min.js", "src/bricksmith/app/static/index.html"]
+    command = [git, "check-attr", "text", "eol", "--", *paths]
+    found = subprocess.run(command, cwd=REPO, capture_output=True, text=True, check=True).stdout.splitlines()
+    assert f"{paths[0]}: text: unset" in found
+    assert f"{paths[1]}: eol: lf" in found
 
 
 def test_a_changed_or_missing_vendored_file_is_reported(tmp_path: Path) -> None:
@@ -43,9 +55,9 @@ def test_the_refresh_script_checks_without_the_network(capsys: pytest.CaptureFix
 
 
 def test_the_vendored_libraries_keep_their_licences() -> None:
-    assert "Apache License" in STATIC.joinpath("vendor/htm.LICENSE").read_text()
-    assert "MIT License" in STATIC.joinpath("vendor/preact.LICENSE").read_text()
-    assert "Apache License" in STATIC.joinpath("vendor/echarts.LICENSE").read_text()
+    assert "Apache License" in STATIC.joinpath("vendor/htm.LICENSE").read_text(encoding="utf-8")
+    assert "MIT License" in STATIC.joinpath("vendor/preact.LICENSE").read_text(encoding="utf-8")
+    assert "Apache License" in STATIC.joinpath("vendor/echarts.LICENSE").read_text(encoding="utf-8")
 
 
 @pytest.mark.skipif(shutil.which("uv") is None, reason="uv is not installed")

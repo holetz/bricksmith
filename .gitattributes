@@ -1,0 +1,4 @@
+# The monitoring app's assets ship in the wheel and are compared byte for byte.
+src/bricksmith/app/static/** text eol=lf
+# Vendored libraries are pinned by SHA-256 in manifest.json: never convert them.
+src/bricksmith/app/static/vendor/** -text
