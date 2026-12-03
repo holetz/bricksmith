@@ -144,7 +144,7 @@ def migrate(source, target, source_namespace: dict, *, write: bool,
         by_id = {i["id"]: i for i in after}
         for spec_id in open_ids:
             try:
-                client.update(spec_id, cards.card_state(by_id[spec_id]))
+                client.update(cards.card_number(by_id[spec_id]), cards.card_state(by_id[spec_id]))
             except BackendRefusal as exc:
                 report["cardErrors"].append({"id": spec_id, "message": exc.err.get("message")})
         report["ok"] = report["ok"] and not report["cardErrors"]

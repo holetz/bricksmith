@@ -2,7 +2,10 @@
 
 The argv is fixed here: the branch must be a local ref and the remote a configured one, both
 checked before git sees them, and the refspec is spelled out (`refs/heads/<b>:refs/heads/<b>`)
-so neither can be read as an option or a force. Runs with `audit.SAFE`. The code branch is never
+so neither can be read as an option or a force. Runs with `PUBLISH`: `audit.SAFE` without its
+`core.hooksPath=/dev/null`, so the clone's own `pre-push` (the leak and identity gates) judges the
+agent's push exactly as it judges a human's, and a hook that refuses is git refusing the push
+(exit 1, nothing published). Reads keep the hooks off; publishing never does. The code branch is never
 forced: never `--force`, never `--delete`, never a refspec the caller wrote. A pushed branch is a
 sync point of the git spec store: the clone's pending store writes follow, reported under `specs`
 and never undoing the code push. That sync rewrites only the store branch, as one parentless
@@ -19,6 +22,9 @@ import os
 from quenching.common.git import _git_run
 from quenching.common.output import FINDINGS, OK, emit, refuse
 from quenching.git.audit import SAFE, _branch_ok, _commit, _run
+
+_HOOKS_OFF = SAFE.index("core.hooksPath=/dev/null")
+PUBLISH = SAFE[:_HOOKS_OFF - 1] + SAFE[_HOOKS_OFF + 1:]
 
 
 def remote_probe(cwd: str, remote: str) -> bool | None:
@@ -74,7 +80,7 @@ def cmd_push(args) -> int:
     if gate:
         return refuse(gate, args.json)
     ref = f"refs/heads/{args.branch}"
-    code, _out, err = _git_run(cwd, *SAFE, "push", "--set-upstream", "--porcelain", "--",
+    code, _out, err = _git_run(cwd, *PUBLISH, "push", "--set-upstream", "--porcelain", "--",
                                args.remote, f"{ref}:{ref}")
     if code != 0:
         emit(args.json, {"ok": False, "remote": args.remote, "branch": args.branch,

@@ -8,7 +8,7 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Bash(python3:*), Ba
 the open (`plans`) phase.
 
 It reads every spec in the open front, proposes ONE ordered list, and — on a single confirmation —
-writes each spec's `priority` record.
+writes each spec's `priority` record, with the class of service and the cost of delay it drafted.
 
 **This is the only command that ranks.** `specs_read(verb="next")` consumes what this writes; with no
 `priority` anywhere its ordering falls back to age alone.
@@ -54,6 +54,14 @@ priority:
 The record is `writeOnce: false`: a later sweep re-ranks, and each write restamps `date`. Only this
 command writes it.
 
+**The service it drafts beside it** (spec 758): the `classOfService` key (`expedite` · `fixed-date`
+· `standard` · `intangible`) and the `costOfDelay` record — `business`, `time`, `risk` on
+`1 2 3 5 8 13 20`, an optional relative `size` (`xs`..`xl`), never hours. Both are proposed only
+where `## Problem` or the human gives grounds — a deadline, a blocked customer, a risk named —
+and left absent otherwise: `specs_read(verb="rank")` reads an absent class as `standard` and an
+absent component as `missing`. A `fixed-date` proposal names its due (the spec's milestone, or a
+`due` the human states).
+
 **`complexity` answers a different question than `level`.** Propose it against the criterion
 [spec-driven.md](.agents/quenching/references/specs-develop/spec-driven.md) §The scale
 states: how much a human needs to be part of the process, from `low` (the LLM can carry it with
@@ -67,6 +75,7 @@ Resolve the open front through `.agents/quenching/bin/cq specs`. A store refusal
 ```text
 specs_read(verb="list", phase="plans")   # every spec in plans/: folder, derived stage, and its records
 specs_read(verb="section", spec=<id>, headings="Problem")   # per spec being ranked, for the reason column
+specs_read(verb="rank")   # the class, effective due, WSJF and missing components of every open spec
 ```
 `specs_read(verb="list", phase="plans")` carries the `records` for exactly the front this sweep ranks, so the
 current `priority` of every spec in scope arrives in that one call — **never open a spec to read
@@ -82,7 +91,7 @@ command owns.
 §The spec table, in its proposal form — the shared columns carrying each spec's **current** state,
 then the four this command adds:
 
-| Spec | Summary | Stage | Tasks | Priority | Complexity | Proposed `level` | Proposed `criticality` | Proposed `complexity` | Reason |
+| Spec | Summary | Stage | Tasks | Priority | Complexity | Class · WSJF | Proposed `level` | Proposed `criticality` | Proposed `complexity` | Proposed class · cost of delay | Reason |
 
 Rules for the table:
 - **Every spec in scope gets a row** — including "stays unranked, because …".
@@ -96,6 +105,9 @@ Rules for the table:
   the reason column says which of the two it is ("floored at `medium`, no `## Proposal` yet" reads
   differently from "`medium` — the pattern is proven in the tree"). `low` appears only where the
   reason names the grounds that earned it.
+- `Class · WSJF` quotes `rank`'s row as it stands; the proposed class and cost of delay read
+  `—` where the sweep has no grounds, and an expedite or a fixed-date proposal carries its grounds
+  in the reason column.
 - Anything the sweep noticed but does not rank — a near-duplicate pair, a stub going nowhere, a
   ranking whose grounds have expired — is listed **below** the table as an observation naming the
   command **and the exact argument** that would act on it, runnable as printed. Never as a row.
@@ -120,7 +132,13 @@ specs_write(verb="record", spec=<id1>, name="priority", fields={"level": "<n1>",
 specs_write(verb="record", spec=<id2>, name="priority", fields={"level": "<n2>", "criticality": "<word2>", "complexity": "<word2>", "date": "<today>"})
 ...
 ```
-One fully-formed call per approved row — all four fields on every call, since `complexity` is
+Then, for each approved row that proposed them, the class and the cost of delay — the record
+merges, so a component not named survives:
+```text
+specs_write(verb="service", spec=<id1>, value="<class>")
+specs_write(verb="record", spec=<id1>, name="costOfDelay", fields={"business": "<n>", "time": "<n>", "risk": "<n>", "date": "<today>"})
+```
+One fully-formed `priority` call per approved row — all four fields on every call, since `complexity` is
 floored at `medium`, never omitted. The tool merges: a field not named survives, and the spec's
 `id`, `title`, `date`, `verification` and its other records are never in reach of this write. The
 record's own `date` is a different key from the spec's capture `date:`.
@@ -174,8 +192,9 @@ spec the approved ranking put first — the first thing the `priority` this just
 - Never write a ranked row without a `complexity`, and never guess one below `medium`. `low` is a
   claim that the work can run almost unattended, so it is written only where the reason names what
   earned it.
-- Never write a field outside the `priority` record. This command ranks; it does not develop,
-  execute, or conclude.
+- Never write outside the `priority` record, the `classOfService` key and the `costOfDelay`
+  record, and never a class or a cost of delay the sweep had no grounds for. This command ranks;
+  it does not develop, execute, or conclude.
 - Never edit a spec's frontmatter directly; `specs_write(verb="record")` is the writer.
 - Never remove a spec, move a spec, tick a checkbox, or resolve a `## Discoveries` line.
 - Never infer completion or abandonment, and never treat staleness as evidence of either.

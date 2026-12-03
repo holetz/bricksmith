@@ -38,7 +38,9 @@ from quenching.common.leak import guard_store_write, patterns, scan_text, store_
 from quenching.specs.backends.base import (BackendRefusal, SpecBackend, artifact_owner,
                                            check_artifact)
 from quenching.specs.backends.lean_cache import LeanCache, lean_key
+from quenching.specs import activity
 from quenching.specs.parse import PHASES, derive_info, derive_labels, resolve_one
+from quenching.specs.parse.fields import set_frontmatter_record
 
 
 STORE_BRANCH = "quenching"
@@ -198,17 +200,21 @@ class GitBackend(SpecBackend):
         # means "no card", and a client object is used as given (tests, migration).
         self._card_client = card
         self.last_sync: dict | None = None
+        self._writer_id: str | None = None
+        self._actor_memo: tuple[str | None, dict] | None = None
 
     # -- the card -------------------------------------------------------------- #
     def card(self):
         """The configured card client, or None when this repository keeps no card."""
-        if self._card_client is _UNSET:
-            if self.read_only:
-                self._card_client = None
-            else:
-                from quenching.specs import cards          # deferred: cards imports the trackers
-                self._card_client = cards.resolve_card_client(self.repo_root)
-        return self._card_client
+        if self._card_client is not _UNSET:
+            return self._card_client                # injected (tests, migration): used as given
+        if self.read_only:
+            return None
+        # Resolved from the configuration on EVERY call and never memoized: this backend lives
+        # as long as the process (`_STORES`), and a client kept from the first call would keep
+        # writing cards after the branch's `card.provider` was set to `none` (spec 2277).
+        from quenching.specs import cards          # deferred: cards imports the trackers
+        return cards.resolve_card_client(self.repo_root)
 
     def read_card(self, number: int) -> dict:
         """`{title, body, closed}` of an existing tracker item, for `new --card <n>`."""
@@ -246,7 +252,7 @@ class GitBackend(SpecBackend):
             cause = unresolved
             if client is not None:
                 try:
-                    client.update(int(new["id"]), cards.card_state(new, rows))
+                    client.update(cards.card_number(new), cards.card_state(new, rows))
                 except BackendRefusal as exc:
                     cause = exc.err
             if cause:
@@ -396,6 +402,23 @@ class GitBackend(SpecBackend):
         except OSError:
             pass
 
+    # A long-lived reader (the portal) sets this False and fetches on its own thread, so no
+    # read ever waits on the network.
+    fetch_on_read = True
+
+    def index_signature(self) -> tuple[str | None, str | None]:
+        """`(tip, pending)` as the refs stand, read without the network: it changes exactly when
+        a read would see a different set of specs."""
+        self._tip_memo = None
+        return self._heads()
+
+    def refresh_remote(self) -> None:
+        """One fetch of the store branch, for a background caller; a refusal is swallowed."""
+        try:
+            self._fetch(resolve=False)
+        except BackendRefusal:
+            pass
+
     def _fetched_fresh(self) -> bool:
         return self._fetched_at is not None and time.monotonic() - self._fetched_at <= FETCH_TTL_S
 
@@ -413,7 +436,7 @@ class GitBackend(SpecBackend):
         if memo is not None and time.monotonic() - memo[0] <= TIP_MEMO_S:
             return memo[1], memo[2]
         if not (self._fetched_fresh() or os.environ.get(NO_FETCH_ENV, "") not in ("", "0")
-                or self._cache_fresh()):
+                or self._cache_fresh() or not self.fetch_on_read):
             self._fetch(resolve=False)
         self._seen_pending = None
         tip = self._local_tip()
@@ -483,6 +506,12 @@ class GitBackend(SpecBackend):
         for path in sorted(touched):
             if path.startswith(ARTIFACTS_DIR + "/") and _path_owner(path) is None:
                 changes[path] = _Blob(local[path]) if path in local else None
+        # The activity feed is append-only and partitioned per writer: the local file wins as is
+        # while the remote left it alone, and is merged by event id when it did not.
+        for path in sorted(p for p in touched if activity.is_event_path(p) and p in local):
+            merged = self._merged_events(before.get(path), local[path], remote.get(path))
+            if merged is not None:
+                changes[path] = merged
         if COUNTER_PATH in touched and COUNTER_PATH in local:
             mine, theirs = local[COUNTER_PATH], remote.get(COUNTER_PATH)
             texts = self._texts([b for b in (mine, theirs) if b])
@@ -686,12 +715,31 @@ class GitBackend(SpecBackend):
                 raise
             created_card = True
         try:
-            locator = self._create(phase, text, spec_id, push)
+            try:
+                locator = self._create(phase, text, spec_id, push)
+            except BackendRefusal as exc:
+                if not created_card or exc.err.get("code") != "sp-git-id-taken":
+                    raise
+                # The tracker's number is already a spec (a legacy archived one): the counter
+                # gives the spec its next free id and the `card` record keeps the number.
+                number = int(spec_id)
+                text = set_frontmatter_record(text, "card", {"number": number})
+                locator = self._create(phase, text, None, push)
+                moved_id = int(locator.rsplit("/", 1)[1][:-3])
+                moved = derive_info({"id": moved_id, "phase": phase}, text)
+                try:
+                    client.update(number, cards.card_state(moved))
+                except BackendRefusal as card_exc:
+                    raise cards.card_refusal(moved["id"], "pointed at its spec", card_exc.err)
+                return locator
         except BackendRefusal as exc:
-            if created_card:
-                exc.err["message"] = (f"{exc.err.get('message', '')}; the card #{spec_id} was "
-                                      "already created and is now an orphan to close by hand")
+            if created_card and exc.err.get("code") != "sp-card-failed":
+                closed = client.close_orphan(int(spec_id))
+                tail = ("was already created and was closed as not planned" if closed else
+                        "was already created and is now an orphan to close by hand")
+                exc.err["message"] = f"{exc.err.get('message', '')}; the card #{spec_id} {tail}"
                 exc.err["orphanCard"] = int(spec_id)
+                exc.err["orphanClosed"] = bool(closed)
             raise
         if adopting:
             adopted = derive_info({"id": int(spec_id), "phase": phase}, text)
@@ -894,7 +942,10 @@ class GitBackend(SpecBackend):
     def _store(self, apply, message, sync: bool = True, drop: tuple = (),
                collapse: bool = False) -> dict[str, str]:
         """The one write path: `sync=False` moves only the local pending ref, `sync=True`
-        sends the store to the remote."""
+        sends the store to the remote. Every `apply` records the activity events of what it
+        changes in the same commit (`_recording`)."""
+        if apply is not None:
+            apply = self._recording(apply)
         heads = getattr(self, "_tip_memo", None)
         if not (sync and self._memo_own):       # a sync starts from the heads our own write left
             self._tip_memo = None
@@ -918,6 +969,170 @@ class GitBackend(SpecBackend):
             else:
                 self._tip_memo = None
                 self._memo_own = False
+
+    # -- the activity feed ------------------------------------------------------ #
+    def _recording(self, apply):
+        """`apply` plus the events of the spec documents it changes, appended to this writer's
+        file of the day. The time and the ids are fixed once per call, outside `apply`, so a
+        compare-and-swap retry re-applies the same events over the new view."""
+        moment = activity.now_utc()
+        at = activity.stamp(moment)
+        prefix = moment.strftime("%Y%m%dT%H%M%S%fZ")
+
+        def recorded(snapshot):
+            changes, extra = apply(snapshot)
+            if not changes:
+                return changes, extra
+            events = self._events_for(snapshot, changes, at, prefix)
+            if not events:
+                return changes, extra
+            path = activity.event_path(at, self._writer())
+            held = changes.get(path)
+            if held is None:
+                held = snapshot[path][1] if path in snapshot else ""
+            if held and not held.endswith("\n"):
+                held += "\n"
+            return {**changes, path: held + activity.render_lines(events)}, extra
+        return recorded
+
+    def _events_for(self, snapshot: "_Tree", changes: dict, at: str, prefix: str) -> list[dict]:
+        ids = sorted({sid for p in changes if (sid := _spec_id(p)) is not None})
+        if not ids:
+            return []
+        index = self._index(snapshot)
+        override = activity.current_override()
+        events: list[dict] = []
+        for spec_id in ids:
+            before_phase, before_path = index.get(spec_id, (None, None))
+            before = snapshot[before_path][1] if before_path else None
+            after_phase = after = None
+            for phase in ("plans", "archive"):          # an open copy wins, as in `_index`
+                path = self._path(phase, spec_id)
+                value = changes[path] if path in changes else \
+                    (snapshot.blobs.get(path) and _Blob(snapshot.blobs[path]))
+                if value:
+                    after_phase = phase
+                    after = self._texts([value])[value] if isinstance(value, _Blob) else value
+                    break
+            for kind, fields, scope in activity.diff_events(before, after, before_phase,
+                                                             after_phase):
+                events.append(activity.make_event(
+                    event_id=f"{prefix}-{self._writer()}-{len(events):02d}", at=at, kind=kind,
+                    spec=spec_id, actor=self._event_actor(), fields=fields, scope=scope,
+                    override=override))
+        return events
+
+    def _writer(self) -> str:
+        """This clone's writer token: the host and the object directory, hashed."""
+        if self._writer_id is None:
+            import socket                   # only a write needs it; kept off the import budget
+            self._writer_id = activity.writer_token(
+                f"{socket.gethostname()}\0{self._objects_dir()}")
+        return self._writer_id
+
+    def _event_actor(self) -> dict:
+        """`match_actor` over the directory (the branch's `specs.people`, else the repository
+        file's) with the identity `_guard_identity` already read — once per instance and
+        `QUENCHING_ACTOR` value. Only the person id and `via` reach an event."""
+        from quenching.specs.directory import ACTOR_ENV, match_actor, read_directory
+        override = os.environ.get(ACTOR_ENV)
+        if self._actor_memo is not None and self._actor_memo[0] == override:
+            return self._actor_memo[1]
+        specs = None
+        text = self._config_text()
+        try:
+            loaded = json.loads(text) if text else None
+            specs = loaded.get("specs") if isinstance(loaded, dict) else None
+        except ValueError:
+            specs = None
+        if not (isinstance(specs, dict) and "people" in specs):
+            from quenching.common.config import repository_document
+            obj, _info, _err = repository_document(self.repo_root)
+            specs = obj.get("specs") if isinstance(obj, dict) else None
+        people_raw = specs.get("people") if isinstance(specs, dict) else None
+        people = read_directory({"people": people_raw or []})[0]
+        if "GIT_AUTHOR_IDENT" not in self._idents:
+            code, out, _ = self._git("var", "GIT_AUTHOR_IDENT")
+            self._idents["GIT_AUTHOR_IDENT"] = (code, out.decode("utf-8", "replace"))
+        code, ident = self._idents["GIT_AUTHOR_IDENT"]
+        name = ident.partition("<")[0].strip() if code == 0 else ""
+        email = identity.ident_email(ident) if code == 0 else ""
+        found = match_actor(people, override=override, name=name or None, email=email or None)
+        self._actor_memo = (override, found)
+        return found
+
+    def _merged_events(self, base: str | None, mine: str, theirs: str | None) -> "_Blob | None":
+        """The event file a replay carries: the local blob while the remote did not touch the
+        file, else the remote file plus the local lines it lacks. None when the result is the
+        remote's own file."""
+        if theirs == base:
+            return _Blob(mine)
+        texts = self._texts([b for b in (base, mine, theirs) if b])
+        merged = activity.union_lines(texts.get(base, "") if base else "", texts[mine],
+                                      texts.get(theirs, "") if theirs else "")
+        if merged == (texts.get(theirs, "") if theirs else ""):
+            return None
+        if merged == texts[mine]:
+            return _Blob(mine)
+        self._algo(mine)
+        blob = self._put("blob", merged.encode("utf-8"))
+        self._blob_text[blob] = merged
+        return _Blob(blob)
+
+    def _blob_id(self, value: str, sample: str | None) -> str:
+        """The id git gives `value` (a text, or a `_Blob` already in the store), unwritten."""
+        if isinstance(value, _Blob):
+            return str(value)
+        data = value.encode("utf-8")
+        return hashlib.new(self._algo(sample), f"blob {len(data)}".encode() + b"\0" + data
+                           ).hexdigest()
+
+    def _prune_events(self, changes: dict, base: dict[str, str], drop: tuple = ()) -> dict:
+        """`changes` against `base` (path -> blob) with the event lines this commit adds kept
+        only for the specs whose document it really changes: a write put back to its base text,
+        or a spec `drop` discards, leaves no event behind, so the store's "nothing to send"
+        still holds."""
+        paths = [p for p in changes if activity.is_event_path(p) and changes[p] is not None]
+        if not paths:
+            return changes
+        sample = next(iter(base.values()), None)
+        net = {sid for p, v in changes.items() if (sid := _spec_id(p)) is not None
+               and (None if v is None else self._blob_id(v, sample)) != base.get(p)}
+        net -= {int(d) for d in drop}
+        out = dict(changes)
+        for path in paths:
+            value = out[path]
+            text = self._texts([value])[value] if isinstance(value, _Blob) else value
+            rows = activity.parse_lines(text)[0]
+            if all(row.get("spec") in net for row in rows):
+                continue
+            held = base.get(path)
+            base_text = self._texts([held])[held] if held else ""
+            kept = activity.keep_lines(base_text, text, net)
+            if kept == base_text:
+                out.pop(path)
+            elif kept != text:
+                out[path] = kept
+        return out
+
+    def list_events(self, since: str | None = None,
+                    until: str | None = None) -> tuple[list[dict], int]:
+        """`(events, skipped)` of the days `since..until` (`YYYY-MM-DD`, inclusive, None open),
+        read from the remote tip with the pending writes laid over it, ordered by `(at, id)`.
+        Only the blobs of the asked days are loaded, in one batch."""
+        snapshot = self._view()
+        paths = sorted(p for p in snapshot
+                       if (day := activity.path_day(p)) is not None
+                       and (since is None or day >= since) and (until is None or day <= until))
+        texts = self._texts([snapshot.blobs[p] for p in paths])
+        events: list[dict] = []
+        skipped = 0
+        for path in paths:
+            rows, bad = activity.parse_lines(texts[snapshot.blobs[path]])
+            events.extend(rows)
+            skipped += bad
+        events.sort(key=lambda e: (e["at"], e["id"]))
+        return events, skipped
 
     def _store_local(self, apply, message) -> dict[str, str]:
         """Apply `apply(view) -> (changes, _)` and replace the pending commit by a local
@@ -961,7 +1176,11 @@ class GitBackend(SpecBackend):
                     raise blocked_write_refusal(stale, replay["conflicts"])
                 base, parent = pending, self._parent(pending)
             else:
-                base, parent, changes = tip, tip, {**replay["changes"], **changes}
+                base, parent = tip, tip
+                changes = self._prune_events({**replay["changes"], **changes},
+                                             self._snapshot(tip).blobs)
+                if not changes and pending is None:
+                    return {}
             subject = message() if callable(message) else message
             # An empty pending commit holds no unsent write: its operations and date are over.
             live = pending if pending and not self._empty(pending) else None
@@ -1068,7 +1287,8 @@ class GitBackend(SpecBackend):
             if replay["conflicts"]:
                 raise conflict_refusal(replay["conflicts"])
             changes = apply(_Tree(self, replay["view"]))[0] if apply else {}
-            changes = {**replay["changes"], **changes}
+            changes = self._prune_events({**replay["changes"], **changes},
+                                         self._snapshot(tip).blobs, drop)
             collapsible = bool(collapse and tip and self._parent(tip))
             if not changes and not collapsible:
                 self._close(pending, tip, tip)
@@ -1214,7 +1434,8 @@ class GitBackend(SpecBackend):
         # Standalone artifacts carry no document to conflict with, so they are rescued on
         # their own: a write that landed while the sync ran is re-based onto the pushed commit.
         for path in sorted(set(base) | set(local) | set(sent_tree)):
-            if not path.startswith(ARTIFACTS_DIR + "/") or _path_owner(path) is not None:
+            if not (path.startswith(ARTIFACTS_DIR + "/") or activity.is_event_path(path)) \
+                    or _path_owner(path) is not None:
                 continue
             if local.get(path) != sent_tree.get(path) and \
                     (base.get(path) != local.get(path) or path in sent_changed):

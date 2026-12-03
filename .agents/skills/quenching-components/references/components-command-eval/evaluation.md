@@ -41,6 +41,7 @@ the timestamp in; never read the clock inside a case.
 ```json
 {
   "skill": "communications-teams-create",
+  "target": {"kind": "skill", "path": ".agents/skills/communications-teams-create"},
   "cases": [
     {
       "id": "happy-path",
@@ -74,6 +75,8 @@ the timestamp in; never read the clock inside a case.
   }
 }
 ```
+
+`target.kind` is `skill`, `rule`, `hook`, `agent` or `agents-md-line`; a non-skill target keeps the same two-arm contract, and `skill` stays the name the artifacts directory mirrors.
 
 Every field is required. `branch` names which path through the workflow the case exercises.
 
@@ -129,12 +132,14 @@ of order, is a `fail`.
 ## Running the two arms
 
 <!-- rules -->
-Each case runs **twice**, in isolated `Task` subagents:
+Each case runs **twice**, each arm in a **separate process** (`claude -p`):
 
 | Arm | Setup |
 | --- | --- |
-| `with` | the subagent is given the skill and told it is available |
-| `without` | the same prompt, with no reference to the skill and no path to its body |
+| `with` | the settings enable the component (skill, rule, hook, agent or `AGENTS.md` line) |
+| `without` | the same prompt and settings with the component omitted, and no path to its body |
+
+When a run can only dispatch `Task` subagents, they inherit the session's plugin registry and the `without` arm is not isolated: the run is **downgraded**, the report carries `ARMS: task-subagent — downgraded: <reason>`, and no number is reported as if the isolation held. A process-isolated run reports `ARMS: separate-process`. See `docs/standards/automation/skill-evaluation.md` §Two arms or no claim.
 
 Both arms are pinned to the **session model**. Never `haiku` for either: a delta between arms on
 different models measures the models. The arms are independent, so dispatch them concurrently.

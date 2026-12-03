@@ -5,10 +5,9 @@ import os
 from pathlib import Path
 
 from quenching.common.git import _git, _git_run, origin_head_branch
-from quenching.common.config import load_config
+from quenching.common.config import infer_release_branch, load_config
 from quenching.common.modules import distribution_findings, load_manifest
 from quenching.specs.commands.output import Emitter
-from quenching.specs.config import infer_base_branch
 from quenching.specs.release import (
     SEMVER_RE, bump_release_artifacts, dirty_paths, regenerate_copies, repo_release_artifacts,
 )
@@ -52,11 +51,11 @@ def cmd_release(args, root: str, out: Emitter) -> int:
     # publishes from the branch the repository publishes to, so committing the bump from
     # any other checkout would tag a number the primary branch never received. The repo
     # above came from `os.getcwd()`; this guards which branch that checkout is on. The
-    # primary branch resolves the same chain `infer_base_branch` declares: `origin/HEAD`,
-    # else `init.defaultBranch`, else `main`.
+    # primary is `shared.git.releaseBranch`, else `origin/HEAD`, `init.defaultBranch`,
+    # `main` — never the integration branch a spec is cut from.
     cfg = load_config(root)
     init_default = _git(repo, "config", "init.defaultBranch").strip() or None
-    primary = infer_base_branch(cfg, origin_head_branch(repo), init_default)
+    primary = infer_release_branch(cfg, origin_head_branch(repo), init_default)
     current = _git(repo, "rev-parse", "--abbrev-ref", "HEAD").strip()
     if current != primary:
         return out.emit_err(args.json, {"code": "sp-release-wrong-branch", "exit": 2,

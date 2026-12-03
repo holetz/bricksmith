@@ -131,6 +131,9 @@ PILLARS: dict[str, Pillar] = {
     "portal": Pillar(
         "quenching.portal", False,
         "the project registry and the central portal over it — add, remove, list, serve"),
+    "app": Pillar(
+        "quenching.app", False,
+        "the quenching-desktop app — open it on a project"),
     "mcp": Pillar(
         "quenching.mcp.cli", True,
         "the quenching MCP server over stdio — the catalogued verbs as tools, the references as resources"),

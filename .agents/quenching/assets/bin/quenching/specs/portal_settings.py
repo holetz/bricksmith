@@ -1,10 +1,24 @@
-"""`GET /api/settings` — the configuration tab's read-only payload.
+"""`GET /api/settings` and `POST /api/settings` — the configuration page.
 
-The tab shows the SAME carrier `cq config schema --values` prints (`config.schema_payload`), so
-the terminal, the OpenCode page and the portal never drift. It reads the registry and the
-layers' effective values and writes nothing: the portal's POST surface does not know this route.
+The read shows the SAME carrier `cq config schema --values` prints (`config.schema_payload`), so
+the terminal, the OpenCode page and the portal never drift; it writes nothing.
+
+The write (decision D4 of epic 732) runs `cq config set|unset` in process, so the registry's
+validation, the scope rule and the layer files are the CLI's own. Only the `project` and `local`
+layers are open. Without `confirm: true` it answers the preview (`dryRun`: the previous value, the
+new one and the file) and writes nothing; with it, the key is written.
 """
 from __future__ import annotations
+
+import contextlib
+import io
+import json
+from argparse import Namespace
+
+LAYERS = ("project", "local")
+ACTIONS = ("set", "unset")
+# A refusal the human can fix by changing the request is a 400; the rest is a state conflict.
+BAD_REQUEST = ("cq-config-key-unknown", "cq-config-value-invalid", "cq-config-scope-project")
 
 
 def settings_payload(root: str, query: dict) -> tuple[int, dict]:
@@ -17,3 +31,40 @@ def settings_payload(root: str, query: dict) -> tuple[int, dict]:
     if refusal:
         return 404, {"ok": False, **refusal}
     return 200, payload
+
+
+def write_payload(root: str, data: dict, stdio_lock) -> tuple[int, dict]:
+    """`(status, body)` for `POST /api/settings` `{key, layer, action, value, confirm}`."""
+    from quenching.config import cmd_set  # lazy, like the read
+
+    key, layer = data.get("key"), data.get("layer")
+    action = data.get("action", "set")
+    if not isinstance(key, str) or not key:
+        return 400, {"ok": False, "code": "sp-settings-bad-input", "message": "`key` is required"}
+    if layer not in LAYERS:
+        return 400, {"ok": False, "code": "sp-settings-bad-layer",
+                     "message": f"`layer` must be one of: {', '.join(LAYERS)}"}
+    if action not in ACTIONS:
+        return 400, {"ok": False, "code": "sp-settings-bad-input",
+                     "message": f"`action` must be one of: {', '.join(ACTIONS)}"}
+    if action == "set" and "value" not in data:
+        return 400, {"ok": False, "code": "sp-settings-bad-input",
+                     "message": "`value` is required to set a key"}
+    args = Namespace(cmd=action, key=key, layer=layer, root=root, json=True,
+                     value=json.dumps(data.get("value"), ensure_ascii=False),
+                     dry_run=data.get("confirm") is not True)
+    out, errs = io.StringIO(), io.StringIO()
+    with stdio_lock:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(errs):
+            rc = cmd_set(args)
+    try:
+        result = json.loads(out.getvalue())
+    except ValueError:
+        result = {"ok": False, "code": "sp-settings-output",
+                  "message": (errs.getvalue() or out.getvalue()).strip()
+                  or "the write produced no result"}
+    if rc != 0 or not result.get("ok"):
+        result["ok"] = False
+        result.setdefault("code", "sp-settings-refused")
+        return (400 if result["code"] in BAD_REQUEST else 409), result
+    return 200, result

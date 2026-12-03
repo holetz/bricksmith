@@ -16,6 +16,7 @@ import json
 import os
 import subprocess
 
+from quenching.common.config import GitFlowRefusal
 from quenching.specs import claims
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import BackendRefusal
@@ -33,8 +34,14 @@ def _release_slot(root: str, branch: dict, remote: str) -> dict | None:
     held = [s for s in slots.survey(root)["slots"] if s["branch"] == branch.get("work")]
     if not held:
         return None
-    ns = argparse.Namespace(json=True, path=held[0]["path"], branch=None,
-                            base=branch.get("base"), remote=remote)
+    return _release_path(root, held[0]["path"], branch.get("base"), remote)
+
+
+def _release_path(root: str, path: str, base: str | None, remote: str) -> dict:
+    """`slots.release` on one slot path, run from `root`, its JSON read back."""
+    from quenching.git import slots
+
+    ns = argparse.Namespace(json=True, path=path, branch=None, base=base, remote=remote)
     buf, cwd = io.StringIO(), os.getcwd()
     try:
         os.chdir(root)
@@ -46,8 +53,54 @@ def _release_slot(root: str, branch: dict, remote: str) -> dict | None:
         got = json.loads(buf.getvalue())
     except ValueError:
         got = {"released": False, "message": buf.getvalue().strip()}
-    return {"path": held[0]["path"], "released": bool(got.get("released")),
+    return {"path": path, "released": bool(got.get("released")),
             "message": got.get("message", "")}
+
+
+def _release_archived_holders(backend, root: str, remote: str, write: bool) -> dict:
+    """`{released}`: one row per held slot whose holder spec is already in `archive` — the spec
+    archived before this run, so no row of the archive loop gave its slot back. Only a slot that
+    `slots.reclaim_evidence` (the evidence `cq git stale` uses) finds eligible is released;
+    `would-release` without `--write`, `kept` with the blockers otherwise."""
+    from quenching.common.config import load_config
+    from quenching.git import slots
+    from quenching.git.ignored import declared_regenerable
+
+    held = [s for s in slots.survey(root)["slots"]
+            if s["state"] == "held" and os.path.isdir(s["path"])]
+    ids = sorted({h["spec"] for s in held if (h := s["holder"]) and h["spec"].isdigit()})
+    if not ids:
+        return {"released": []}
+    try:
+        infos = backend.read_specs(ids)
+    except Exception:  # an unreadable holder is never taken for archived
+        return {"released": []}
+    rules = declared_regenerable(load_config(root))
+    rows = []
+    for slot in held:
+        info = infos.get((slot["holder"] or {}).get("spec") or "")
+        if not info or info.get("phase") != "archive":
+            continue
+        base = ((info.get("frontmatter") or {}).get("branch") or {}).get("base")
+        if not base:
+            try:
+                base = slots._default_base(root, remote)
+            except GitFlowRefusal as exc:
+                rows.append({"path": slot["path"], "slot": slot["n"], "spec": str(info["id"]),
+                             "action": "kept", "blockers": [exc.err["message"]]})
+                continue
+        evidence = slots.reclaim_evidence(root, slot, remote, base, rules, "archive")
+        row = {"path": slot["path"], "slot": slot["n"], "spec": str(info["id"]),
+               "action": "would-release", "blockers": evidence["blockers"]}
+        if evidence["blockers"]:
+            row["action"] = "kept"
+        elif write:
+            got = _release_path(root, slot["path"], base, remote)
+            row["action"] = "released" if got["released"] else "kept"
+            if not got["released"]:
+                row["blockers"] = [got["message"] or "release refused"]
+        rows.append(row)
+    return {"released": rows}
 
 
 def _terminal(info: dict | None) -> bool:
@@ -124,8 +177,9 @@ def cmd_reconcile(args, root: str, out: Emitter) -> int:
                 row.update(action="needs-human", why=result["message"])
         rows.append(row)
     leases = _release_terminal_claims(backend, root, remote, bool(args.write))
+    archived_slots = _release_archived_holders(backend, root, remote, bool(args.write))
     payload = {"ok": True, "remote": remote, "write": bool(args.write),
-               "count": len(rows), "specs": rows, "claims": leases}
+               "count": len(rows), "specs": rows, "claims": leases, "slots": archived_slots}
     human = (f"reconcile — {len(rows)} merged spec(s) not archived" if rows else
              "reconcile — nothing merged is left unarchived")
     for row in rows:
@@ -134,5 +188,8 @@ def cmd_reconcile(args, root: str, out: Emitter) -> int:
     for lease in leases["released"]:
         human += f"\n  {lease['action']:<13} claim {lease['spec']}" + \
             (f"  ({lease['why']})" if lease["why"] else "")
+    for slot in archived_slots["released"]:
+        human += f"\n  {slot['action']:<13} slot {slot['slot']} of {slot['spec']}" + \
+            (f"  ({', '.join(slot['blockers'])})" if slot["blockers"] else "")
     out.emit(args.json, payload, human)
     return 0

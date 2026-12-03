@@ -26,6 +26,21 @@ def spec_records(fm: dict, schema: dict | None = None) -> dict:
     return {k: (fm.get(k) or None) for k in record_keys(schema)}
 
 
+# Specs approved before this date ran the step 6 that wrote no `swept` record (spec 663).
+SWEPT_SINCE = "2026-11-30"
+
+
+def sweep_owed(fm: dict) -> bool:
+    """True when archiving this spec as `done` needs the `swept` record it lacks: an
+    autonomous conclude (`approved.by: orchestrator-forced`) approved on or after
+    `SWEPT_SINCE`. `promote` refuses on it and `status` reports it, from this one condition."""
+    approved = fm.get("approved")
+    if fm.get("swept") or not isinstance(approved, dict):
+        return False
+    return (approved.get("by") == "orchestrator-forced"
+            and str(approved.get("date") or "") >= SWEPT_SINCE)
+
+
 def derive_labels(info: dict, schema: dict | None = None) -> list[str]:
     """The `spec:` labels this document projects onto its tracker issue / work item —
     read from the schema's `label:` map and nothing else.

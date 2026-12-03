@@ -34,7 +34,7 @@
             "name": "deny-claude-coauthor",
             "event": "PreToolUse",
             "matcher": "Bash|PowerShell|bash|powershell",
-            "timeout": 5
+            "timeout": 30
           },
           {
             "name": "adopt-worktree",
@@ -49,6 +49,7 @@
           "git",
           "session",
           "portal",
+          "app",
           "config",
           "mcp",
           "deploy"
@@ -93,7 +94,7 @@
             "name": "warn-git-add-all",
             "event": "PreToolUse",
             "matcher": "Bash|PowerShell|bash|powershell",
-            "timeout": 5
+            "timeout": 30
           }
         ]
       },

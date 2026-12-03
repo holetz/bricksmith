@@ -44,7 +44,7 @@ edit.
 | `delivery-provider-policy` | Provider or provider-equivalent syntax and the unsupported or ambiguous choice | The target owner's provider decision, then the corresponding delivery alignment. |
 | `delivery-environment-policy` | Environment names, gates or promotion targets whose intended policy is not statically inferable | The target owner's environment and promotion decision. |
 | `delivery-publish-scope` | Release or publish path and the scope it would expose | The target owner's reviewed release and publication decision. |
-| `delivery-permission-policy` | Workflow or job permissions that require a security risk decision | The read-only security audit and the target owner's reviewed permission change. |
+| `delivery-permission-policy` | Workflow or job permissions above `read`/`none` (`write`, `write-all`, or a level static reading cannot prove read-only); a block of only `read`, `none`, `read-all` or `{}` is not a finding | The read-only security audit and the target owner's reviewed permission change. |
 
 Permission observations are handed to the security pillar; the delivery front does not weaken,
 grant or otherwise choose permissions while reporting pipeline shape.

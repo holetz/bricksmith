@@ -149,6 +149,17 @@ def check_provider_policy(inventory: DeliveryInventory) -> list[Finding]:
     return []
 
 
+_READ_ONLY_LEVELS = frozenset({"read", "none"})
+_READ_ONLY_INLINE = frozenset({"read-all", "{}"})
+
+
+def _elevated_permissions(grants: tuple[str, ...]) -> tuple[str, ...]:
+    """Return the grants above read; a level static reading cannot prove read-only counts."""
+    return tuple(grant for grant in grants
+                 if grant not in _READ_ONLY_INLINE
+                 and grant.partition(":")[2] not in _READ_ONLY_LEVELS)
+
+
 def check_judgement_policy(inventory: DeliveryInventory) -> list[Finding]:
     findings: list[Finding] = []
     for workflow in inventory.workflows:
@@ -159,10 +170,11 @@ def check_judgement_policy(inventory: DeliveryInventory) -> list[Finding]:
                     f"job `{job.name}` declares environment `{job.environment}`",
                     workflow.path,
                 ))
-            if job.permissions:
+            if elevated := _elevated_permissions(job.permission_grants):
                 findings.append(_finding(
                     "delivery-permission-policy",
-                    f"job `{job.name}` declares permissions requiring security review",
+                    f"job `{job.name}` declares permissions above read "
+                    f"({', '.join(elevated)}) requiring security review",
                     workflow.path,
                 ))
             if job.release and any(
@@ -173,10 +185,11 @@ def check_judgement_policy(inventory: DeliveryInventory) -> list[Finding]:
                     f"release job `{job.name}` exposes a publish command whose scope is owner-decided",
                     workflow.path,
                 ))
-        if workflow.permissions:
+        if elevated := _elevated_permissions(workflow.permission_grants):
             findings.append(_finding(
                 "delivery-permission-policy",
-                "workflow permissions require the read-only security audit",
+                f"workflow permissions above read ({', '.join(elevated)}) "
+                "require the read-only security audit",
                 workflow.path,
             ))
     return findings

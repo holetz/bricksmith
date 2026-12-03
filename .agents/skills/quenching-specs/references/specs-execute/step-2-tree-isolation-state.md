@@ -15,6 +15,7 @@ the tree, the isolation ref, the spec's own state, and the environment probe bel
 specs_write(verb="reconcile", write=true)   # archives merged specs carrying ## Outcome
 specs_read(verb="status", spec=<id>)
 specs_read(verb="config")
+git_read(verb="base")   # `base`, `flow`, `releaseBranch` — exit 2 is a declared flow that cannot resolve
 ```
 
 ```bash
@@ -22,13 +23,16 @@ git status --porcelain
 git branch --list "plan/<id>-<handle>"
 git branch --show-current
 git worktree list
-git symbolic-ref refs/remotes/origin/HEAD 2>/dev/null
 # and the hook probe of 2b, in this same turn
 ```
 
-`git status --porcelain` non-empty → **refuse to start**, per
+`git status --porcelain` non-empty → first compare every path with the next open task's `files:`
+(`specs_read(verb="next")`) plus the deploy's mirrors and manifest: all inside → **adopt the diff
+as that task's interrupted attempt** and go on, per
 [execution.md](.agents/quenching/references/specs-execute/execution.md)
-§The precondition. Offer to commit or stash; do not override this precondition inside execution.
+§The precondition (the `decision:` line, the task's `verify:`, no WIP commit, no question). One path
+outside → **refuse to start**, per the same section. Offer to commit or stash; do not override this
+precondition inside execution.
 
 **Reserve the build before any isolation** — only the build reserves; `create`, `develop`,
 `triage` and `status` never do (`/docs/standards/workflows/spec-claims.md` where the repo keeps it):
@@ -60,9 +64,11 @@ alive. Two outcomes end the question here:
 **A ref that merely exists is not isolation.** Anything short of being **on** the ref falls through
 to the branches below.
 
-**Resolve the base branch next**, stopping at the first that answers: the spec's own `branch.base`
-record, when one already exists; else `git symbolic-ref refs/remotes/origin/HEAD` (already read
-above); else `git config init.defaultBranch`, and then `main`.
+**Resolve the base branch next**: the spec's own `branch.base` record, when one already exists;
+else the `base` that `git_read(verb="base")` returned above — the declared
+`shared.git.integrationBranch`, else `origin/HEAD → init.defaultBranch → main`. Its exit 2
+(`git-flow-collision`, `git-flow-branch-missing`) stops the build before any cut, with the
+payload's `remedy`.
 
 **Not on the base → adopt the current branch, and skip the cut.** `git branch --show-current`
 disagreeing with the resolved base means the human already answered the isolation question at
@@ -128,7 +134,7 @@ and write nothing, until the cause is classified. Reproduce the failure in the b
 the regression belongs to the task that caused it, not to the conclude gate, and nothing is fixed
 here. Nothing checked yet → run the baseline once, before any code: the first task's `verify:` (the narrowest `## Validation` command when it has none), skipping a command that spends billed sessions and saying so in the report. A red there is the base's by construction (clean tree, setup already run): route **5i** directly, no `.quenching/red` worktree — unless it only names code this task itself will create, which is the task's own RED.
 
-**Done when:** the tree is clean, the build is reserved (or stopped `held-by:`, or reported
+**Done when:** the tree is clean or its diff was adopted as the next task's interrupted attempt, the build is reserved (or stopped `held-by:`, or reported
 unreserved on exit 2), the worktree (or the requested branch) has been taken or found
 already held, any unresolved hook has been reported, and a resume's last checked task still
 verifies.

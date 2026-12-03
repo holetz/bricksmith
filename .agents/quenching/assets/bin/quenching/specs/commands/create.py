@@ -13,6 +13,7 @@ from quenching.specs.commands.fields import record_field_value_error
 from quenching.specs.commands.granular import refuse_mojibake
 from quenching.specs.commands.output import Emitter, display_locator
 from quenching.specs.commands.push import card_failures, card_warnings
+from quenching.specs.commands.scope import check_value
 from quenching.specs.config import (azure_workitemtype_retirement, load_config,
                                     resolve_subject, resolve_type_key)
 from quenching.specs.parse import derive_info
@@ -75,6 +76,24 @@ def cmd_new(args, root: str, out: Emitter) -> int:
             return out.emit_err(args.json, retirement)
         if retirement:
             print(f"note: {retirement['message']}", file=sys.stderr)
+
+    # Who answers and where (spec 752): an explicit `--team`/`--area` is checked against the
+    # directory and the areas before anything is written; the subject's `team` is inherited.
+    scope_keys: list[tuple[str, str]] = []
+    if subject:
+        scope_keys.append(("subject", args.subject
+                           or (cfg.get("azurePlacement") or {}).get("defaultSubject")))
+    for field in ("team", "area"):
+        value = (getattr(args, field, None) or "").strip()
+        if value:
+            _, refusal = check_value(field, value, cfg, root)
+            if refusal:
+                out.emit(args.json, {"ok": False, "field": field, **refusal},
+                         f"error: {refusal['message']}")
+                return 2
+            scope_keys.append((field, value))
+        elif field == "team" and subject and subject.get("team"):
+            scope_keys.append(("team", subject["team"]))
 
     schema = load_schema()
 
@@ -158,6 +177,9 @@ def cmd_new(args, root: str, out: Emitter) -> int:
     if type_key:
         close = body.index("\n---\n")
         body = body[:close] + f"\nworkItemType: {type_key}" + body[close:]
+    for key, value in scope_keys:
+        close = body.index("\n---\n")
+        body = body[:close] + f"\n{key}: {value}" + body[close:]
     if complexity_record:
         body = set_frontmatter_record(body, "priority", complexity_record)
     if blocks:

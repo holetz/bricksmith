@@ -24,6 +24,10 @@ LABEL = "email-not-allowed"
 STAGED_REMEDY = "set an allowed identity: git config user.email <an allowed address>"
 PUSH_REMEDY = ("re-sign the commit: git commit --amend --reset-author (or rebase the older "
                "commits) with an allowed user.email")
+# A spec's build lease (`specs/claims.py`) is a parentless commit signed with this synthetic
+# identity, never the owner's; it is exempt only on its way to the claims namespace.
+CLAIM_REFS = "refs/quenching/claims/"
+LEASE_EMAIL = "quenching@localhost"
 
 
 class AllowlistInvalid(Exception):
@@ -78,19 +82,23 @@ def staged_findings(root: str, patterns: list[str]) -> list[Finding]:
 
 def push_findings(root: str, hook_input: str, patterns: list[str],
                   remote: str | None = None) -> list[Finding]:
-    """The author and committer of every commit the `pre-push` stdin lines publish."""
+    """The author and committer of every commit the `pre-push` stdin lines publish; the lease
+    identity is exempt only on a line whose remote ref is in the claims namespace."""
     findings: list[Finding] = []
-    seen: set[str] = set()
+    seen: set[tuple[str, bool]] = set()
     for line in hook_input.splitlines():
         fields = line.split()
         if len(fields) != 4:
             continue
+        lease = fields[2].startswith(CLAIM_REFS)
         for sha in _commits_to_push(root, fields[1], fields[3], remote):
-            if sha in seen:
+            if (sha, lease) in seen:
                 continue
-            seen.add(sha)
+            seen.add((sha, lease))
             author, committer = _git(root, "show", "-s", "--format=%ae%n%ce", sha).splitlines()[:2]
             for role, email in (("author", author), ("committer", committer)):
+                if lease and email.strip().lower() == LEASE_EMAIL:
+                    continue
                 if not allowed(email, patterns):
                     findings.append(_finding(f"commit {sha[:12]} ({role})", email))
     return findings

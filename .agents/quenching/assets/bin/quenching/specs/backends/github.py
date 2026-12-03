@@ -25,6 +25,7 @@ from quenching.specs.backends.hybrid import (GH_BODY_MAX, GH_PART_MAX, hybrid_jo
                                              hybrid_wrap_part)
 from quenching.specs import store
 from quenching.specs.config import load_config
+from quenching.specs.iterations import github_milestone_numbers, native_milestone
 from quenching.specs.parse import (PHASES, carry_forward_fields, declared_tags,
                                    derive_info, derive_labels, reconcile_label_set,
                                    strip_frontmatter_keys)
@@ -531,7 +532,7 @@ SPEC_LABEL_META = {
     "spec:approved":     ("0e8a16", "approved is recorded — the record's `by:` says whose word it was"),
     "spec:built":        ("5319e7", "the derived stage — task or Handoff work is under way"),
     "spec:reviewed":     ("fbca04", "a human read the whole branch diff"),
-    "spec:merged":       ("1d76db", "the branch merged into the integration branch"),
+    "spec:merged":       ("1d76db", "the branch merged into its base"),
 }
 
 
@@ -619,8 +620,13 @@ class GitHubBackend(SpecBackend):
     name = "github"
 
     def __init__(self, repo: str, cwd: str, types: dict[str, str] | None = None,
-                 open_issues: int | None = None) -> None:
+                 open_issues: int | None = None,
+                 milestones: dict[str, int] | None = None) -> None:
         self.repo = repo
+        # `{milestone id: milestone number}` of `specs.milestones[].handles.github` (spec 753):
+        # a spec's `milestone:` that maps here rides every write's PATCH. Affirmation only — an
+        # unmapped or absent key sends nothing, so a milestone set on the issue by hand stays.
+        self.milestones = milestones or {}
         self.cwd = cwd
         # How many issues the repository has open, learned for free by the same
         # `gh repo view --json` that resolved the name — `None` when the name came from the
@@ -944,7 +950,8 @@ class GitHubBackend(SpecBackend):
         # re-diffs against the live relations.
         if deps_changed:
             self._sync_dependencies(number, wanted)
-        self._store(number, text, had_parts, labels, native_fields)
+        self._store(number, text, had_parts, labels, native_fields,
+                    native_milestone(new_info["frontmatter"], self.milestones))
         # AFTER `_store`: a label `_store`'s own PATCH just created does not exist yet
         # before that call, and fixing a nonexistent label's color 404s. Gated on an
         # actual SET change — `set(...)`, not `!=` on the lists — so the no-milestone-
@@ -959,7 +966,8 @@ class GitHubBackend(SpecBackend):
 
     def _store(self, number: int, text: str, had_parts: int,
                labels: list[str] | None = None,
-               native_fields: dict | None = None) -> None:
+               native_fields: dict | None = None,
+               milestone: int | None = None) -> None:
         """The whole write, given an issue number already in hand.
 
         `labels`/`assignees`, when given, ride in this SAME PATCH — one call updates title,
@@ -982,6 +990,8 @@ class GitHubBackend(SpecBackend):
         if native_fields is not None and "assignee" in native_fields:
             payload["assignees"] = [native_fields["assignee"]] \
                 if native_fields["assignee"] else []
+        if milestone is not None:
+            payload["milestone"] = milestone
         self._write_api(f"updating issue #{number}", "PATCH",
                         f"repos/{self.repo}/issues/{number}", payload)
         self._sync_parts(number, chunks, had_parts)
@@ -1226,6 +1236,7 @@ def open_github_backend(root: str) -> tuple[SpecBackend | None, dict]:
     repo, open_issues, err = resolve_github_repo(cwd)
     if err:
         return None, err
-    types = {k: v["github"] for k, v in load_config(root)["workItemTypes"].items()
-             if v.get("github")}
-    return GitHubBackend(repo, cwd, types=types, open_issues=open_issues), {}
+    cfg = load_config(root)
+    types = {k: v["github"] for k, v in cfg["workItemTypes"].items() if v.get("github")}
+    return GitHubBackend(repo, cwd, types=types, open_issues=open_issues,
+                         milestones=github_milestone_numbers(cfg["milestones"])), {}

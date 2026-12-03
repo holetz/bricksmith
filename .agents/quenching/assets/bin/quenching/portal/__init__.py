@@ -29,6 +29,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("list", help="print the registered projects")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
+    sp = sub.add_parser("recent", help="print the projects by recent use, or mark one as used")
+    sp.add_argument("--touch", metavar="NAME", help="mark this registered project as just used")
+    sp.add_argument("--json", action="store_true", help="machine-readable output")
+
+    sp = sub.add_parser("info", help="print the running server's port, token and URL")
+    sp.add_argument("--json", action="store_true", help="machine-readable output")
+
+    sp = sub.add_parser("bench", help="measure the cold index, the project switch and the memory "
+                                      "each project's index holds")
+    sp.add_argument("--project", metavar="NAME", help="measure only this registered project")
+    sp.add_argument("--json", action="store_true", help="machine-readable output")
+
     sp = sub.add_parser("serve", help="one loopback portal over every registered project")
     sp.add_argument("--port", type=int, default=0, help="port (default: a free one)")
     sp.add_argument("--host", default="127.0.0.1", help="loopback address only")
@@ -43,6 +55,9 @@ def build_parser() -> argparse.ArgumentParser:
                          "(sonnet, Read/Grep/Glob only) in a worktree, polled (off by default)")
     sp.add_argument("--chat-budget-usd", type=float, default=None, dest="chat_budget_usd",
                     help="the dollar ceiling of one chat question (default: 0.50)")
+    sp.add_argument("--warm", type=int, default=None, metavar="N",
+                    help="keep the index of the N most recently used projects in memory and "
+                         "release the others (default: measured by `cq portal bench`; 0 = off)")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
     return p
 
@@ -58,10 +73,13 @@ def main(argv: list[str]) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     if not args.cmd:
-        parser.error("choose add, remove, list or serve")
+        parser.error("choose add, remove, list, recent, info, bench or serve")
     if args.cmd == "serve":
         from quenching.portal.serve import cmd_serve
         return cmd_serve(args)
+    if args.cmd == "bench":
+        from quenching.portal.bench import cmd_bench
+        return cmd_bench(args)
     as_json = bool(getattr(args, "json", False))
     try:
         if args.cmd == "add":
@@ -80,6 +98,17 @@ def main(argv: list[str]) -> int:
                 emit(as_json, _payload(**result),
                      f"{'added' if result['added'] else 'already registered'}: "
                      f"{project['name']} — {project['path']}")
+        elif args.cmd == "info":
+            found = registry.read_discovery()
+            if found is None:
+                return refuse({"code": "portal-not-running", "exit": 2,
+                               "message": "no `cq portal serve` answers on the recorded port"},
+                              as_json)
+            emit(as_json, _payload(**{k: v for k, v in found.items() if k != "schemaVersion"}),
+                 f"{found['url']}  (pid {found.get('pid')})")
+        elif args.cmd == "recent":
+            names = registry.touch(args.touch) if args.touch else registry.recents()
+            emit(as_json, _payload(recent=names), "\n".join(names) or "no recent projects")
         elif args.cmd == "remove":
             result = registry.remove(args.target)
             emit(as_json, _payload(**result), f"removed: {result['removed']['name']}")

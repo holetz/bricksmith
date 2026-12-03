@@ -1,8 +1,12 @@
 # /quenching-specs conclude — step 6: Sweep the flow itself, and capture what it owes
 
-**Resuming.** No record — offered once per conclude; the specs it captured are their own
-evidence: read the front for the captured ids and report them; re-sweep only when this run revealed
-a new defect.
+**Resuming.** The `swept` record present → the sweep ran: report its `captured` ids; re-sweep only
+when this run revealed a new defect.
+**The record, every run.** The sweep ends with ONE stamp, zero candidates included:
+`specs_write(verb="record", spec=<id>, name="swept", fields={"captured": "<ids, comma-separated, or none>", "declined": "<count>", "date": "<today>"})`,
+each declined candidate also one `specs_write(verb="discover", text="declined: <candidate> — <reason>")` line. A `done`
+archive of an `orchestrator-forced` spec without it refuses `sp-unswept`; a defect left as a plain
+Discovery is no substitute for its spec.
 **Under `autonomous`.** `done` and `abandoned`: every evidenced candidate is captured unasked with
 `specs_write(verb="create")`, one spec per candidate, its `## Problem` carrying the inputs; none is
 developed, and the ids are named in the report.

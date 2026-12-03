@@ -34,7 +34,7 @@ canonical document on read, and refusal on unsupported selection — is owned by
 | Path | How it is reached | Who answers | `approved.by` |
 | --- | --- | --- | --- |
 | Simple | the criterion closes from evidence alone | the session, which only reports what it will do | the session's own stamp, `by: session` |
-| Complex | decisions remain that evidence does not answer or that are costly to undo | the human, one batched round at a time; then the session decides alone | `human` |
+| Complex | decisions remain that evidence does not answer or that are costly to undo | the human, one batched round at a time; then the session decides alone | `human-in-context` — the go read from the conversation; `human` only when the client confirmed it |
 | Autonomous | the human **declared** autonomy, over a simple or a complex spec | the session, to the end, returning only the conclusion | `orchestrator-forced` |
 
 Autonomy is never inferred, and it covers only what the human declared: widening a grant or lowering a bar still goes to the human, and merge and deploy need declared autonomy.
@@ -119,7 +119,7 @@ else.**
 | `verification` | **optional** | `create` / `develop` | `per-task` · `per-section` · `end-of-plan` — when `verify:` runs. Absent means the default (`per-section`), applied on read; written after capture with `specs_write(verb="verification")`, **never** by editing the frontmatter |
 | `priority` | once ranked | `triage` | `{level, criticality, complexity, date}` — a human's ranking against every other spec. `complexity` alone is also written at capture, by `create` — the one field of this record a second command may write (`assets/specs/schema.json`'s `complexity.writtenBy: [triage, create, develop]`) |
 | `refined` | once interrogated | `develop` | `{mode, date}` — that a real interrogation happened, and which operation ran it |
-| `approved` | once approved | `develop`, or `execute` inline | `{date, by}` — **that this spec may be built, and on whose authority**: `by: human` is a person's word, `by: orchestrator-forced` a declared-autonomy run's, and `by: session` the simple path's own stamp (`by: low-gear`, its historical value, stays valid and is never rewritten); absent reads as `human` |
+| `approved` | once approved | `develop`, or `execute` inline | `{date, by}` — **that this spec may be built, and on whose authority**: `by: human` is a person's word the client confirmed, `by: human-in-context` a person's go the session read in the conversation, `by: orchestrator-forced` a declared-autonomy run's, and `by: session` the simple path's own stamp (`by: low-gear`, its historical value, stays valid and is never rewritten); absent reads as `human` |
 | `branch` | once building | `execute` | `{base, work}` — after a merge, git cannot say what the base was |
 | `pr` | once opened | `conclude` | `{number, url, date}` — a PR opened but not yet merged, distinct from `merge.pr`, which is stamped only once the merge already happened. Restamped if the PR is recreated |
 | `reviewed` | once reviewed | `conclude` | `{date}` — that a human read the whole branch diff |

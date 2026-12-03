@@ -15,6 +15,7 @@ from quenching.common.config import detect_provider
 from quenching.common.tools import spawn_argv
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, front_fields
+from quenching.specs.contract import CONTRACTS, envelope
 from quenching.specs.members import origin_url, own_repo, read_members
 from quenching.specs.parse.edit import upsert_section
 from quenching.specs.parse.epics import (derive_epic, group_titles, local_key, member_key,
@@ -367,7 +368,9 @@ def cmd_epic_status(args, root: str, out: Emitter) -> int:
     obj = {"ok": True, **front_fields(root), "id": info["id"],
            "title": info["frontmatter"].get("title", ""), "phase": info["phase"], **view}
     if args.json:
-        print(json.dumps(obj, indent=2, ensure_ascii=False))
+        name = getattr(args, "contract", None)
+        print(json.dumps(envelope(obj, "epic", name) if name in CONTRACTS else obj, indent=2,
+                         ensure_ascii=False))
         return 0
     p = obj["progress"]
     print(f"spec {info['id']} ({obj['level']}) — {obj['title']}: {p['done']}/{p['total']} "

@@ -78,17 +78,19 @@ Preserve it verbatim; never classify it MOVE or DEDUPE.
 
 ## 5. Pointer-honesty checklist (the step-8 verify gate)
 
-The validator won't check harness files, so this skill does:
+The bundle validator exempts harness files; `components_read(verb="doctor")` proves the three mechanical
+items below (`sk-harness-broken-link`, `sk-harness-missing-path`, `sk-harness-over-budget`) and this
+skill does the rest by judgment:
 
-- **Every link resolves** — each `[..](..)` target exists on disk (the file, the anchor).
+- **Every link resolves** — each `[..](..)` target exists on disk (the file, the anchor); the doctor proves the file, the anchor is yours.
 - **Each pointer's one-liner matches its target** — the bullet describes what the doc really
   holds; no stale or aspirational description.
 - **No moved fact is paraphrased inline** — a MOVED unit leaves the harness file entirely; only a
   citing pointer remains.
 - **Only KEEP residue + pointers + the trailing harness comment remain** — no orphaned knowledge.
 - **No frontmatter** — a harness file never carries frontmatter or a `type`.
-- **Size budget** — root ≤ ~60 lines, subfolder ≤ ~20 (the exemplar is 18). Over budget ⇒ more
-  knowledge still needs to move.
+- **Size budget** — root ≤ ~60 lines, subfolder ≤ ~20 (the exemplar is 18); the doctor warns past
+  it. Over budget ⇒ more knowledge still needs to move.
 
 ## 6. Nesting rules
 

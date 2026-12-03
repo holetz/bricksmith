@@ -214,7 +214,7 @@ it informs the calculation and never replaces it. Absent reads as `high`.
 | Calculation | Track | Who answers | Stamp |
 | --- | --- | --- | --- |
 | no decision depends on the human | **simple** | the session composes everything from evidence and **announces** what it will do before it does | `approved --set by=session` |
-| at least one decision depends on the human | **complex** | the session asks **in batches**, one round at a time, then decides | `approved --set by=human` |
+| at least one decision depends on the human | **complex** | the session asks **in batches**, one round at a time, then decides | `approved --set by=human-in-context` |
 | `autonomous` declared | **declared autonomy** | the session, from evidence, asking nobody | `approved --set by=orchestrator-forced` |
 
 **Batches.** A round carries the questions whose answers do not change one another, each with the
@@ -582,7 +582,7 @@ text:
 
 | Recommendation | When | What choosing it does |
 | --- | --- | --- |
-| **Approve** | no signal fired | `specs_write(verb="record", spec=<id>, name="approved")`, which writes the date and `by=human`, never by editing the provider document directly |
+| **Approve** | no signal fired | `specs_write(verb="record", spec=<id>, name="approved", by="human-in-context")`, which writes the date and that `by`, never by editing the provider document directly; the human's choice on this sheet IS the go, so the server is not asked to confirm it again |
 | **Refine** | a scope or critique signal fired, and refine has not run this pass | the choice IS the OK to refine with the lens the signal names, restamping `complexity` if the depth grew, and the pass re-enters at refine |
 | **Refine with the premortem** | the spec is irreversible | same mechanics, premortem lens |
 | **Stop here** | — | nothing stamped, and the report says what is open |
@@ -707,8 +707,10 @@ from evidence, and **that drafting IS the interrogation** — the record says wh
 never who answered. What the record can never survive is a pass that ran nothing and stamped anyway.
 `mode: refine` is unreachable on declared autonomy by construction, since it never refines.
 
-**`approved` carries a second field, and it is never omitted.** `by: human` for a person's word on
-the closing screen, `by: session` for the stamp the simple track makes on the session's own
+**`approved` carries a second field, and it is never omitted.** `by: human-in-context` for a person's
+go given in this conversation — the closing screen's Approve, `execute`'s inline yes — and read by the
+session, `by: human` only for a go the client itself confirmed (the MCP elicitation, the CLI or the
+portal run by the person), `by: session` for the stamp the simple track makes on the session's own
 calculation (§Approval), `by: orchestrator-forced` for the stamp a declared-autonomy pass makes under
 an `--autonomous` conductor, and `by: low-gear` only as the historical value on older specs. A
 record written with no `by:` reads as `human` — that is the only thing that could have written it

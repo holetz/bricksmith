@@ -46,8 +46,9 @@ surfaced as a choice, and never assumed to be the answer because it was the only
 
 1. **Measure the diff.** `git diff <base>...HEAD --stat`, where `<base>` resolves the same chain
    [isolation.md](.agents/quenching/references/git/isolation.md) §Recording the isolation
-   already uses: the branch's own `branch.base` record if one exists, else `origin/HEAD`, else
-   `init.defaultBranch`, else `main`.
+   already uses: the branch's own `branch.base` record if one exists, else the `base`
+   `git_read(verb="base")` resolves (the declared `shared.git.integrationBranch`, else
+   `origin/HEAD`, else `init.defaultBranch`, else `main`).
 2. **Always ask — never a size threshold.** Show the measurement and ask, on a
    decision sheet, whether to materialize a minimal spec from this diff before concluding:
    `specs_write(verb="create")`, with a title and `## Problem` drafted from the diff summary. No diff size skips

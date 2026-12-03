@@ -279,8 +279,10 @@ moment the branch was created. **For a branch it adopts, `base` is inferred**, i
 stopping at the first that answers:
 
 1. the spec's own `branch.base` record, when one already exists;
-2. `git symbolic-ref refs/remotes/origin/HEAD` — the default the remote declares;
-3. `git config init.defaultBranch`, and then `main`.
+2. the `base` that `git_read(verb="base")` resolves — the declared `shared.git.integrationBranch`,
+   else `git symbolic-ref refs/remotes/origin/HEAD` (the default the remote declares), else
+   `git config init.defaultBranch`, and then `main`. Its exit 2 (`git-flow-collision`,
+   `git-flow-branch-missing`) stops the adopt with the payload's `remedy`.
 
 **Show the inference on the same line as the confirmation, before stamping** —
 `base: main — inferred; this branch was not cut by this command` — because the record is
@@ -292,6 +294,12 @@ The record is `writeOnce: true`, and `specs_write(verb="record")` enforces it: a
 naming the value already held. A later run **reads** it rather than rewriting it, and a current
 branch that disagrees with `work` is a finding to report, never a value to correct. Never edit the
 frontmatter to get past that refusal — the refusal is the rule, working.
+
+**A rebuilt branch has one audited route, and only on an authorized rebuild** (the human's
+decision, or the epic's recorded policy): `specs_write(verb="record", spec=<id>, name="branch",
+fields={"work": "<rebuilt branch>"}, supersede="<reason>")`. It moves `work`, keeps the previous
+head in `supersedes` and the reason in `reason`, and refuses on any other record, with no record
+yet, or with the same head; `supersedes` and `reason` are never set by hand.
 
 **The record is not the signal.** A human may cut `plan/<id>-<handle>` by hand and stamp nothing, and a
 record outlives the branch it names. Anything asking "is this spec in flight?" asks git for a live

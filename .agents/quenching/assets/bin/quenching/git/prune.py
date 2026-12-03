@@ -124,7 +124,10 @@ def cmd_prune(args) -> int:
     freed_lock = False
     if kind == "worktree":
         from quenching.git import slots as slot_pool
-        if slot_pool.free_slot(cwd, target) is not None:
+        slot = slot_pool.free_slot(cwd, target)
+        # A free slot that carries no lock has nothing to unlock, and a failed removal must
+        # not lock it afterwards: only a lock this verb lifted is put back.
+        if slot is not None and slot["locked"] is not None:
             if not slot_pool.unlock_free(cwd, target):
                 return refuse({"code": "git-prune-unlock-failed",
                                "message": f"the free slot {target} could not be unlocked for "

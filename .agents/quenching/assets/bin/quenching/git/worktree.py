@@ -268,8 +268,12 @@ def _declared_regenerable(config: dict) -> list[str]:
 
     The projection links directories only, so an entry that is a pattern (`*.py[cod]`) is
     returned as is and skipped by the caller: whether it matches a file or a directory is a
-    question only the filesystem answers, and this verb never copies a file."""
-    return _declared_relative(namespace(config, "shared").get("regenerablePaths"))
+    question only the filesystem answers, and this verb never copies a file. A leading `/` is
+    the gitignore anchor at the root (`/data/`), so it is projected as the root path `data`."""
+    values = namespace(config, "shared").get("regenerablePaths")
+    if isinstance(values, list):
+        values = [v.strip().lstrip("/\\") if isinstance(v, str) else v for v in values]
+    return _declared_relative(values)
 
 
 def _project_regenerable(worktree: str, primary: str, config: dict) -> list[dict]:

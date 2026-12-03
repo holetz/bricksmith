@@ -75,7 +75,7 @@ migrations, breaking changes, autonomy limits. Leave out the ones you can settle
 default. Ask them on decision sheets ([questions.md](.agents/quenching/references/specs-develop/questions.md) §The four shared mechanics §1), no cap: independent ones on one sheet, recommendation first, each dependent one on the next sheet, shaped by the last. Then present the backlog as ordered waves with dependencies, and ask which
 part to approve: all, some waves, or chosen items. **Ask the epic's autonomy policy** in the same
 rounds, recommendation first: develop the members to `ready` now with the human present (each one
-reaches `approved by=human`), or authorize forced execution (`/quenching-specs orchestrate
+reaches `approved by=human-in-context`), or authorize forced execution (`/quenching-specs orchestrate
 --autonomous`, each approval stamped `by=orchestrator-forced`). Only the second choice records
 the canonical policy text "forced execution, push, PR and merge of every member"; the first records
 "human present; no forced execution, no push, no merge", which the orchestrator never reads as a merge authorization. Record each decision and default in the map's

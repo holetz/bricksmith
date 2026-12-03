@@ -25,6 +25,7 @@ EXCEPTIONS: dict[tuple[str, ...], str] = {
     ("specs", "mcp"): "the specs-only mount of the server itself",
     ("specs", "serve"): "long-running local portal",
     ("portal", "serve"): "long-running central portal",
+    ("app", "open"): "launches a desktop window for the operator; no agent grant needs it",
     ("specs", "migrate"): "one-time store migration the operator runs; may create remote work items",
     ("specs", "export"): "writes a directory of files outside the store, for the operator",
     ("specs", "delegate"): "creates a GitHub cloud-agent task: the human's delegation, and the "

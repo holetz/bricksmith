@@ -14,7 +14,7 @@ SECURITY
 * A random per-run token is required on every `/api/` call and for the page, carried by the
   `qtoken` cookie (`HttpOnly; SameSite=Strict; Path=/`) or the `X-Quenching-Token` header; it is
   never accepted in a URL. The URL the portal prints and `--open` passes holds only a one-use
-  nonce, which `GET /?nonce=` trades for the cookie (303 to `/`). Static assets need nothing.
+  nonce, which `GET /?nonce=` trades for the cookie (a 200 whose page refreshes to `/`). Static assets need nothing.
 * `Host` must name the bound loopback address (DNS rebinding); `Origin`, when sent, must be this
   server, and every POST must send it (CSRF from another tab).
 * Writes need `application/json` and are refused SERVER-SIDE
@@ -28,12 +28,19 @@ SECURITY
   `claude -p` (`quenching.specs.chat`) in a worktree of this project, one job at a time, and
   `GET /api/chat/<job>` polls its projected events. It writes nothing to the store, so it is
   outside `writes_enabled`, but it keeps every other POST gate (token, Origin, JSON, size).
+* `POST /api/settings` (decision D4 of epic 732) runs `cq config set|unset` over this root on the
+  `project` or `local` layer only; without `confirm: true` it is a preview that writes nothing
+  (`portal_settings.write_payload`).
+* `POST /api/deploy` (decision D4 of epic 732) runs `cq deploy --write` over this root only for
+  the plan whose `planId` the page confirmed, one deploy at a time per process, and never with
+  `--force`, `--allow-regress`, `--prune-legacy` or `--remove` (`portal_modules.deploy_payload`).
 """
 from __future__ import annotations
 
 import contextlib
 import hashlib
 import hmac
+import html
 import io
 import ipaddress
 import json
@@ -46,7 +53,7 @@ import time
 from argparse import Namespace
 from http.cookies import CookieError, SimpleCookie
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 from quenching.common.dates import today
 from quenching.common.lent import borrow
@@ -55,9 +62,11 @@ from quenching.specs import chat as chat_mod
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import BackendRefusal, SpecBackend, transport_read_only
 from quenching.specs.commands.create import cmd_new
+from quenching.specs.contract import CONTRACTS, envelope
 from quenching.specs.commands.fields import cmd_record
 from quenching.specs.commands.granular import cmd_section
 from quenching.specs.commands.next import _priority_rank
+from quenching.specs import roles
 from quenching.specs.commands.output import Emitter
 from quenching.specs.commands.push import cmd_push
 from quenching.specs.commands.task import cmd_discover
@@ -69,14 +78,15 @@ from quenching.specs.parse.fields import set_frontmatter_record
 from quenching.specs.parse.records import spec_records
 from quenching.specs.parse.sections import ready_report, section_state
 from quenching.specs.portal_docs import docs_payload
-from quenching.specs.portal_modules import modules_payload, plan_payload
-from quenching.specs.portal_settings import settings_payload
+from quenching.specs.portal_modules import deploy_payload, modules_payload, plan_payload
+from quenching.specs.portal_settings import settings_payload, write_payload
 from quenching.specs.parse.tasks import task_progress
 from quenching.specs.schema import canonical_headings
 
 TOKEN_HEADER = "X-Quenching-Token"
 COOKIE_NAME = "qtoken"
 TTL_SECONDS = 5.0
+FETCH_REFRESH_S = 30.0  # the background fetch period; reads never wait on the remote
 MAX_BODY = 1_000_000
 STAGE_ORDER = ["captured", "ready", "approved", "executing", "blocked", "review",
                "archived"]
@@ -93,7 +103,7 @@ def static_dir() -> Path | None:
     here = Path(__file__).resolve()
     for candidate in ([Path(env)] if env else []) + [here.parents[3] / "portal",
                                                     here.parents[4] / "portal"]:
-        if (candidate / "index.html").is_file():
+        if (candidate / "ui" / "index.html").is_file():
             return candidate
     return None
 
@@ -230,8 +240,17 @@ class Portal:
                 return _error(405, "sp-portal-method", "static files are read-only")
             if path in ("/", "/index.html") and not self.check_token(headers):
                 if method == "GET" and self.redeem_nonce((query.get("nonce") or [None])[0]):
-                    return 303, {"Location": "/", "Set-Cookie": self.cookie(),
-                                 "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}, b""
+                    project = (query.get("p") or [None])[0]
+                    where = "/?" + urlencode({"p": project}) if project else "/"
+                    # 200 + meta refresh, not a 303: WebKitGTK drops the Strict cookie on the
+                    # request that follows a redirect of a script-started navigation.
+                    page = ('<!doctype html><meta charset="utf-8">'
+                            f'<meta http-equiv="refresh" content="0; url={html.escape(where)}">')
+                    return 200, {"Content-Type": "text/html; charset=utf-8",
+                                 "Set-Cookie": self.cookie(),
+                                 "Content-Security-Policy": "default-src 'none'",
+                                 "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+                                 "Referrer-Policy": "no-referrer"}, page.encode("utf-8")
                 return _error(401, "sp-portal-token", f"open the URL `{self.serve_cmd}` printed")
             return self._static(path)
         except BackendRefusal as e:
@@ -245,7 +264,7 @@ class Portal:
         root = static_dir()
         if root is None:
             return _error(500, "sp-portal-assets", "the portal assets are not installed")
-        name = "index.html" if path in ("/", "") else path.lstrip("/")
+        name = "ui/index.html" if path in ("/", "", "/index.html", "/ui", "/ui/") else path.lstrip("/")
         file = (root / name).resolve()
         if root.resolve() not in file.parents or not file.is_file():
             return _error(404, "sp-portal-not-found", f"no such asset: {path}")
@@ -298,22 +317,28 @@ class Portal:
         if route == "modules":
             return _json(*modules_payload(self.root))
         if route == "deploy-plan":
-            return _json(*plan_payload(self.root))
+            return _json(*plan_payload(self.root, (query.get("modules") or [None])[0]))
         if route == "docs":
             return _json(*docs_payload(self.root))
         if route == "sessions" and self.sessions is not None:
             return _validated(headers, self._sessions(), volatile="generatedAt")
         if route.startswith("chat/") and self.chat is not None:
             return self._chat_poll(route.split("/", 1)[1], query)
+        if route == "activity":
+            return self._activity(query, headers)
         with self.lock:
             snap = self._snapshot(fresh)
             if isinstance(snap, tuple):
                 return snap
             if route == "specs":
-                return _validated(headers, {
-                    "ok": True, "fetchedAt": snap["at"], "ttlSeconds": TTL_SECONDS,
-                    "count": len(snap["rows"]), "specs": snap["rows"], "stages": STAGE_ORDER,
-                    "pending": self._pending()})
+                obj = {"ok": True, "fetchedAt": snap["at"], "ttlSeconds": TTL_SECONDS,
+                       "count": len(snap["rows"]), "specs": snap["rows"], "stages": STAGE_ORDER,
+                       "pending": self._pending()}
+                name = (query.get("contract") or [None])[0]
+                if name is not None and name not in CONTRACTS:
+                    return _error(400, "sp-portal-unknown-contract",
+                                  f"unknown contract: {name}; known: {', '.join(CONTRACTS)}")
+                return _validated(headers, envelope(obj, "specList", name) if name else obj)
             if route.startswith("specs/"):
                 return self._detail(snap, route.split("/", 1)[1])
             if route == "search":
@@ -326,6 +351,28 @@ class Portal:
                 return _validated(headers, {"ok": True, "fetchedAt": snap["at"],
                                             **self._schedule(snap)})
         return _error(404, "sp-portal-not-found", f"no such route: /api/{route}")
+
+    def _activity(self, query: dict, headers: dict):
+        """`GET /api/activity` — the feed `cq specs activity` reads, with the same filters as
+        query parameters (`since`, `until`, `spec`, `actor`, `team`, `area`, `kind`, `limit`)."""
+        from quenching.specs.activity import DEFAULT_SINCE, activity_payload
+        arg = {k: (query.get(k) or [None])[0]
+               for k in ("since", "until", "spec", "actor", "team", "area", "kind", "limit",
+                         "contract")}
+        name = arg.pop("contract")
+        if name is not None and name not in CONTRACTS:
+            return _error(400, "sp-portal-unknown-contract",
+                          f"unknown contract: {name}; known: {', '.join(CONTRACTS)}")
+        raw_limit = arg.pop("limit")
+        if raw_limit is not None and not raw_limit.isdigit():
+            return _error(400, "sp-portal-bad-query", "`limit` takes a non-negative integer")
+        obj, err = activity_payload(self.root, **{**arg, "since": arg["since"] or DEFAULT_SINCE,
+                                                  "limit": int(raw_limit) if raw_limit else None})
+        if err:
+            return _error(400 if err.get("code") == "sp-activity-bad-date" else 409,
+                          err.get("code", "sp-activity"), err.get("message", ""))
+        return _validated(headers, envelope(obj, "activity", name) if name else obj,
+                          volatile="since")
 
     def _pending(self) -> dict:
         """The unsent local writes the header advertises, without reading the remote."""
@@ -346,6 +393,52 @@ class Portal:
         return {"count": len(state["specs"]) + len(artifacts), "specs": state["specs"],
                 "artifacts": artifacts, "since": state["since"], "supported": True}
 
+    def _signature(self, backend):
+        """The refs' state as the backend reports it without the network, or None when the
+        backend keeps no such signature (then the TTL alone decides)."""
+        sig = getattr(backend, "index_signature", None)
+        if sig is None:
+            return None
+        try:
+            return sig()
+        except BackendRefusal:
+            return None
+
+    def change_token(self):
+        """The refs' signature, no network: what `GET /api/events` compares between ticks. None
+        when the backend keeps no signature or cannot be opened."""
+        with self.lock:
+            backend, err = open_backend(self.root)
+            return None if err else self._signature(backend)
+
+    def warm(self) -> bool:
+        """Open the index now, so the next read is a cache hit: `_snapshot(False)` costs one
+        signature comparison when the refs did not move. True when the index is in memory."""
+        with self.lock:
+            return isinstance(self._snapshot(False), dict)
+
+    def cool(self) -> bool:
+        """Release the in-memory index; the next read rebuilds it. True when one was held."""
+        with self.lock:
+            held, self._cache = self._cache is not None, None
+            return held
+
+    def _start_refresher(self, backend) -> None:
+        """Move the remote fetch off the read path: the backend stops fetching on read and one
+        daemon thread per backend fetches every `FETCH_REFRESH_S`."""
+        if getattr(backend, "refresh_remote", None) is None or getattr(
+                backend, "_portal_refresher", None):
+            return
+        backend.fetch_on_read = False
+
+        def loop():
+            while True:
+                backend.refresh_remote()
+                time.sleep(FETCH_REFRESH_S)
+        thread = threading.Thread(target=loop, name="portal-fetch", daemon=True)
+        backend._portal_refresher = thread
+        thread.start()
+
     def _snapshot(self, fresh: bool):
         now = time.time()
         if not fresh and self._cache and now - self._cache["at"] < TTL_SECONDS:
@@ -354,18 +447,27 @@ class Portal:
         if err:
             return _json(_status_for(err), {"ok": False, **{k: v for k, v in err.items()
                                                             if k != "exit"}})
+        self._start_refresher(backend)
+        signature = self._signature(backend)
+        if (not fresh and self._cache and signature is not None
+                and self._cache.get("signature") == signature):
+            # The index is keyed by the ref tips: unchanged tips mean unchanged specs.
+            self._cache["at"] = now
+            return self._cache
         from quenching.specs.parse import derive_info
+        listed = backend.list_specs()
+        batch = backend.read_specs([s["id"] for s in listed])
         infos = []
-        for s in backend.list_specs():
-            info, rerr = backend.read_spec(s["id"])
-            infos.append(info if info and not rerr else derive_info(s, ""))
+        for s in listed:
+            info = batch.get(str(s["id"]))
+            infos.append(info if info else derive_info(s, ""))
         rows = [self._row(i) for i in infos]
         plans = sorted((r for r in rows if r["phase"] == "plans"),
                        key=lambda r: (_priority_rank(r["priority"])[0], r["date"], str(r["id"])))
         for rank, r in enumerate(plans, 1):
             r["rank"] = rank
         self._cache = {"at": now, "rows": rows, "infos": {str(i["id"]): i for i in infos},
-                       "backend": backend.name}
+                       "backend": backend.name, "signature": signature}
         return self._cache
 
     @staticmethod
@@ -588,10 +690,22 @@ class Portal:
     # ── writes ───────────────────────────────────────────────────────────────────────────
     def _post(self, route: str, data: dict):
         handlers = {"capture": self._capture, "section": self._section, "approve": self._approve,
-                    "reorder": self._reorder, "discovery": self._discovery, "push": self._push}
+                    "reorder": self._reorder, "discovery": self._discovery, "push": self._push,
+                    "deploy": self._deploy, "settings": self._settings}
         handler = handlers.get(route)
         if handler is None:
             return _error(404, "sp-portal-not-found", f"no such route: /api/{route}")
+        warning = None
+        if route in roles.PORTAL_ACTIONS:
+            # The role policy (spec 756): a person clicking, never an agent run; no override here.
+            warning, refusal = roles.guard_action(roles.PORTAL_ACTIONS[route], self.root,
+                                                  agent=False)
+            if refusal:
+                return _json(403, {"ok": False, **{k: v for k, v in refusal.items()
+                                                   if k != "exit"}})
+        if route == "deploy":
+            # Outside the project lock: a deploy writes no spec, and the board keeps reading.
+            return handler(data)
         with self.lock:
             try:
                 result = handler(data)
@@ -599,7 +713,7 @@ class Portal:
                 self._cache = None
         if isinstance(result, tuple):
             return result
-        return _json(200, {"ok": True, **result})
+        return _json(200, {"ok": True, **result, **({"roles": warning} if warning else {})})
 
     def _verb(self, fn, args: dict, stdin: str = ""):
         """Run one CLI verb in-process and parse its `--json` payload. Returns the payload dict
@@ -673,6 +787,16 @@ class Portal:
         """Publish every pending write in one gesture, the same verb the CLI runs. `--drop`
         stays on the terminal: a stale write surfaces as a 409 instead of discarding work."""
         return self._verb(cmd_push, {"drop": None})
+
+    def _settings(self, data: dict):
+        """Decision D4 of epic 732: `cq config set|unset` on the project or local layer; a
+        preview unless the page sent `confirm: true`."""
+        return _json(*write_payload(self.root, data, _STDIO_LOCK))
+
+    def _deploy(self, data: dict):
+        """Decision D4 of epic 732: write the deploy plan the human confirmed by its `planId`,
+        one deploy at a time; a refusal of the deploy is a 409 carrying its code."""
+        return _json(*deploy_payload(self.root, data, _STDIO_LOCK))
 
     def _approve(self, data: dict):
         """A human clicked: stamp `approved: {by: human}` through the CLI's own `record` verb.

@@ -14,7 +14,8 @@ import argparse
 import os
 import sys
 
-from quenching.common.output import REFUSAL, NoAbbrevParser
+from quenching.common.config import GitFlowRefusal
+from quenching.common.output import REFUSAL, NoAbbrevParser, emit_err
 from quenching.common.version import VERSION
 from quenching.git.audit import cmd_audit
 from quenching.git.base import cmd_base
@@ -104,8 +105,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="add/retire: the remote whose base is fetched (default: origin); a remote "
                          "that does not exist falls back to the local base")
     sp.add_argument("--spec", metavar="ID",
-                    help="add: stamp this spec's `branch` record (base, work) once the worktree "
-                         "is cut; refused before any write when the spec does not own --branch")
+                    help="acquire/add: stamp this spec's `branch` record (base, work) once the "
+                         "worktree is taken; refused before any write when the spec does not own --branch")
     sp.add_argument("--wait", action="store_true",
                     help="acquire: at the limit, retry every shared.worktreeSlots.pollSeconds "
                          "until a slot frees or the wait times out (then needs-human)")
@@ -148,6 +149,9 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--path", action="append", default=[], metavar="PATH",
                     help="limit to this path; repeat for each")
     sp.add_argument("--max-count", type=int, default=50, metavar="N", help="log: commits shown")
+    sp.add_argument("--name-only", action="store_true",
+                    help="diff and log: list the changed paths (payload `paths`); a revision git "
+                         "refuses answers ok: false")
     sp.add_argument("--json", action="store_true", help="machine-readable output")
 
     sp = sub.add_parser("push", help="push one local branch to one remote under its own name, "
@@ -294,4 +298,7 @@ def main(argv: list[str]) -> int:
             print(f"cq git: --root {root!r} is not a directory", file=sys.stderr)
             return REFUSAL
         os.chdir(root)
-    return DISPATCH[args.cmd](args)
+    try:
+        return DISPATCH[args.cmd](args)
+    except GitFlowRefusal as exc:
+        return emit_err(getattr(args, "json", False), exc.err)

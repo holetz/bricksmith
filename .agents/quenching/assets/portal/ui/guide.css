@@ -1,0 +1,30 @@
+/* Página Guia (#/guide): só variáveis declaradas em ui.css. */
+.gd { overflow-y: auto; max-width: 900px; }
+.gd-toc { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-4) 0; }
+.gd-toc a { background: var(--chip-bg); color: var(--chip-ink); border-radius: var(--radius-pill); padding: var(--space-1) var(--space-4); text-decoration: none; }
+.gd-sec { margin: var(--space-6) 0; padding-bottom: var(--space-4); border-bottom: 1px solid var(--line); }
+.gd-sec h3 { margin: 0 0 var(--space-3); font-size: var(--step-1); }
+.gd-on { outline: 3px solid var(--focus); outline-offset: 4px; border-radius: var(--radius-1); }
+.gd-sec dl { margin: 0; display: grid; gap: var(--space-3); }
+.gd-screen { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-2); padding: var(--space-3) var(--space-4); }
+.gd-screen dt { font-weight: 600; }
+.gd-screen dd { margin: var(--space-1) 0 0; color: var(--muted); }
+.gd kbd { font-family: var(--font-mono); background: var(--surface-2); border: 1px solid var(--control-line); border-radius: var(--radius-0); padding: 0 var(--space-2); }
+.gd-flow { width: 100%; height: auto; }
+.gd-box { stroke: var(--line); fill: var(--surface-2); }
+.gd-box.stage-captured { fill: var(--stage-captured-bg); }
+.gd-box.stage-ready { fill: var(--stage-ready-bg); }
+.gd-box.stage-approved { fill: var(--stage-approved-bg); }
+.gd-box.stage-executing { fill: var(--stage-executing-bg); }
+.gd-box.stage-review { fill: var(--stage-review-bg); }
+.gd-box.stage-archived { fill: var(--stage-captured-bg); }
+.gd-box.stage-blocked { fill: var(--stage-blocked-bg); }
+.gd-label { fill: var(--ink); font-size: var(--step--1); }
+.gd-label.gd-inv { fill: var(--stage-blocked-ink); }
+.gd-arrow { stroke: var(--control-line); stroke-width: 2; fill: none; }
+.gd-cmds { list-style: none; padding: 0; margin: var(--space-3) 0 0; display: grid; gap: var(--space-2); max-height: 480px; overflow-y: auto; }
+.gd-cmd { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-1); padding: var(--space-3); }
+.gd-cmd p { margin: var(--space-1) 0 0; }
+.gd .chip { border-radius: var(--radius-pill); padding: 0 var(--space-3); font-size: var(--step--1); background: var(--chip-bg); color: var(--chip-ink); }
+.gd input[type="search"] { width: 100%; }
+.help { position: fixed; right: var(--space-5); bottom: var(--space-5); width: 32px; height: 32px; border-radius: var(--radius-pill); display: grid; place-items: center; background: var(--accent); color: var(--accent-ink); text-decoration: none; font-weight: 700; }

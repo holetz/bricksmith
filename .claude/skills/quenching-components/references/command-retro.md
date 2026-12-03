@@ -87,11 +87,22 @@ Every **counted** claim carries its number and the quoted turn behind it. Anythi
 did not count is offered as an observation in plain words, never dressed as a figure.
 **Done when:** each finding carries either a count with its quoted turn, or no number at all.
 
-### 6. Hand each finding to the command that closes it
-End every finding with the `/quenching-components command-new` invocation that would fix the body, phrased so it can
-be run as-is. Where a finding is about the target repo's contracts rather than the command's
-wording, name `/quenching-knowledge add` instead.
-**Done when:** each finding names the one command that closes it.
+### 6. Classify each finding by the layer that caused it, and hand it to that layer's owner
+Name ONE layer per finding — the one whose fix closes the failure — and end the finding with the
+command that owns it, phrased so it can be run as-is:
+
+| Layer that caused the failure | Owner |
+| --- | --- |
+| Vague task or spec | `/quenching-specs develop` |
+| Missing context or a contract of the target repo | `/quenching-knowledge add` |
+| Environment or toolchain | the toolchain (`/quenching-align`) |
+| Verification: no proof, or a weak `verify:` line | the proof, or the task's `verify:` line (`/quenching-specs develop`) |
+| State lost between sessions | `/quenching-specs handoff` |
+| The command body itself (wording, order, a missing gate) | `/quenching-components command-new` |
+
+A finding that fits two layers is filed under the one that closes it; a human correction is never
+sent to the command body when an upstream layer caused it.
+**Done when:** each finding names its layer and the one command that closes it.
 
 ### 7. Self-check
 Confirm the report matches what ran: the transcript and command analysed are named, the

@@ -197,6 +197,27 @@ def _values_after(lines: list[str], key: str) -> tuple[str, ...]:
     return ()
 
 
+def _permission_grants(lines: list[str]) -> tuple[str, ...]:
+    """Return the first `permissions` block as `scope:level` pairs, or its inline value."""
+    for index, line in enumerate(lines):
+        found = _key_value(line, "permissions")
+        if found is None:
+            continue
+        indent, inline = found
+        if inline:
+            return (inline.strip(" '\""),)
+        grants: list[str] = []
+        for child in lines[index + 1:]:
+            child_indent = len(child) - len(child.lstrip())
+            if child.strip() and child_indent <= indent:
+                break
+            if (match := _MAPPING.match(child)):
+                level = _strip_comment(match.group(2) or "").strip(" '\"")
+                grants.append(f"{match.group(1)}:{level}")
+        return tuple(sorted(set(grants)))
+    return ()
+
+
 def _job(lines: list[str], name: str, kind: str) -> Job:
     actions = tuple(sorted(set(match.group(1) for line in lines
                                 if (match := re.search(r"\buses:\s*([^\s#]+)", line)))))
@@ -259,6 +280,7 @@ def _job(lines: list[str], name: str, kind: str) -> Job:
     if kind == "azure-pipelines":
         needs = tuple(sorted(set(needs) | set(_values_after(lines, "dependsOn"))))
     permissions = _values_after(lines, "permissions")
+    permission_grants = _permission_grants(lines)
     release = bool(re.search(r"(?i)(release|publish|deploy)", name)
                    or any(re.search(r"(?i)(gh\s+release|npm\s+publish|twine\s+upload|docker\s+push|publish)", value)
                           for value in commands)
@@ -294,6 +316,7 @@ def _job(lines: list[str], name: str, kind: str) -> Job:
         release=release,
         environment=environment,
         permissions=permissions,
+        permission_grants=permission_grants,
         active=active,
     )
 
@@ -366,6 +389,7 @@ def _workflow(root: Path, relative: str, provider: str, kind: str) -> Workflow:
         stages=_list_values(lines, "stages"),
         job_details=tuple(_job(block, name, kind) for name, block in job_blocks),
         permissions=_values_after(lines, "permissions"),
+        permission_grants=_permission_grants(lines),
     )
 
 

@@ -87,6 +87,12 @@ class SpecBackend:
     def remove_artifact(self, spec_id: str | int | None, name: str) -> str:
         raise BackendRefusal(artifact_unsupported(self.name))
 
+    # -- the activity feed (only the git store records one) -------------------- #
+    def list_events(self, since: str | None = None,
+                    until: str | None = None) -> tuple[list[dict], int]:
+        """`(events, skipped)` of the management activity feed between two `YYYY-MM-DD` days."""
+        raise BackendRefusal(activity_unsupported(self.name))
+
     # There is no `reconcile_labels` hook here, and the absence is deliberate. One existed
     # briefly — a no-op on the base class, meant for an external backend to override — and
     # nothing ever called it or overrode it, because the reconciliation belongs INSIDE
@@ -146,6 +152,12 @@ def artifact_unsupported(backend: str) -> dict:
     return {"code": "sp-artifact-unsupported", "exit": 2,
             "message": f"the '{backend}' backend holds no spec artifacts; only the git store "
                        "does, and nothing was written"}
+
+
+def activity_unsupported(backend: str) -> dict:
+    return {"code": "sp-activity-unsupported", "exit": 2,
+            "message": f"the '{backend}' backend records no activity feed; only the git store "
+                       "does (`specs/events/` on the `quenching` branch)"}
 
 
 def check_artifact(name: str, text: str) -> None:
