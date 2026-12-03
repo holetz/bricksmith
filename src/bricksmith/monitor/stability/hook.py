@@ -40,6 +40,7 @@ from bricksmith.monitor.stability.tables import (
     view_statements,
     write_options,
 )
+from bricksmith.monitor.views import execute_statement
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping, Sequence
@@ -219,8 +220,9 @@ def delta_version(spark: Any, physical: str) -> int | None:  # noqa: ANN401 - a 
 def create_views(spark: Any, declaration: Declaration) -> list[str]:  # noqa: ANN401 - a Spark session
     """Create the dashboard views of a declaration with ``views`` on; return the errors of the views that failed.
 
-    The statements are ``CREATE OR REPLACE VIEW``, so a rerun is idempotent. A failure is returned, never raised: the
-    rows are already stored and a dashboard view cannot fail the check.
+    The statements are ``CREATE OR REPLACE VIEW``, and a view that already carries the current definition is left
+    untouched, so tasks sharing the scope do not replace views each other reads. A failure is returned, never raised:
+    the rows are already stored and a dashboard view cannot fail the check.
     """
     config = declaration.config
     if not config.views or spark is None:
@@ -229,7 +231,7 @@ def create_views(spark: Any, declaration: Declaration) -> list[str]:  # noqa: AN
     failed: list[str] = []
     for statement in view_statements(scope, config.prefix):
         try:
-            spark.sql(statement)
+            execute_statement(spark, statement, SCHEMAS)
         except Exception as error:  # noqa: BLE001 - a view is a convenience, never a reason to fail the check
             failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
     return failed
@@ -254,7 +256,7 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
         return [str(error)]
     for statement in statements:
         try:
-            spark.sql(statement)
+            execute_statement(spark, statement, SCHEMAS)
         except Exception as error:  # noqa: BLE001 - serving is a read accelerator, never a reason to fail the check
             failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
     return failed
