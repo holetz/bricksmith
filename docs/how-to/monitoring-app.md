@@ -36,7 +36,9 @@ and the theme follows your system with a toggle.
 ### The charts
 
 The Series tab draws everything from the series the page already reads; it adds no query. Three views share one set of
-filters (a column, and searchable multi-selects for metrics, segments and, for a model, versions):
+filters (a column, and searchable multi-selects for metrics, segments and, for a model, versions). A filter you have
+not picked defaults to a value that has points under the filters before it (the first column, then the first metric and
+segment, then the latest version), so the tab opens on a drawn series:
 
 - **Series:** a time axis by period, the value line with each point coloured by its light (a pin labels each mark), the
   green and red limits as dashed lines and the trend band as a shaded area. A tooltip shows the period, value, limits,

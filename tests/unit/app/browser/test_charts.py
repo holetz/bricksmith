@@ -9,6 +9,8 @@ import pytest
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from tests.unit.app.browser.conftest import Session
     from tests.unit.app.browser.harness import Harness
 
@@ -154,6 +156,45 @@ def test_a_model_draws_one_line_per_version(session: Session, harness: Harness) 
     box.get_by_label("v2", exact=True).check()
     _wait(session, "series.length === 2")
     assert sorted(s["name"] for s in _option(session)["series"]) == ["v2", "v3"]
+    assert session.console == []
+
+
+@pytest.mark.parametrize(
+    ("entity", "missing", "axis", "ticked"),
+    [
+        # median sorts first but has no point for amount; psi has none for the overall segment either
+        (
+            "stability/orders",
+            lambda r: r["column"] == "amount" and (r["metric"] == "median" or r["segment"] == ""),
+            "Psi",
+            {"metric": "psi", "segment": "store"},
+        ),
+        # the latest version has no point of the first metric
+        (
+            "model/churn",
+            lambda r: r["metric"] == "auc" and r["model_version"] == "3",
+            "Auc",
+            {"metric": "auc", "version": "v2"},
+        ),
+    ],
+)
+def test_the_series_tab_opens_on_a_series_that_has_points(  # noqa: PLR0913, PLR0917 - two fixtures and the case
+    session: Session,
+    harness: Harness,
+    monkeypatch: pytest.MonkeyPatch,
+    entity: str,
+    missing: Callable[[dict[str, Any]], bool],
+    axis: str,
+    ticked: dict[str, str],
+) -> None:
+    ops = harness.stability if entity.startswith("stability") else harness.model
+    served = ops.series
+    monkeypatch.setattr(ops, "series", lambda name, **f: [r for r in served(name, **f) if not missing(r)])
+    session.page.goto(f"{harness.url}/#/{entity}/series")
+    expect(session.page.locator("[data-test=panel-series]")).to_be_visible()
+    assert _option(session)["yAxis"][0]["name"] == axis
+    for name, value in ticked.items():
+        expect(session.page.locator(f"[data-test=filter-{name}]").get_by_label(value, exact=True)).to_be_checked()
     assert session.console == []
 
 
