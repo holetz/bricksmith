@@ -33,7 +33,8 @@ if TYPE_CHECKING:
     from bricksmith.dab.spec import BundleSettings
     from bricksmith.graph import TaskGraph, TaskNode
 
-#: The wheel's console script that runs ``bricksmith.runner.entrypoint:run_entrypoint``.
+#: The wheel's console script that runs ``bricksmith.runner.entrypoint:main``, which raises ``SystemExit``
+#: with the run's non-zero exit code so a failed run fails its job task.
 ENTRY_POINT = "bricksmith-run"
 PACKAGE = "bricksmith"
 PROJECT_ROOT_REF = "${workspace.file_path}"
