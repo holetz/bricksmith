@@ -16,8 +16,8 @@ of [execution-delegation.md](.agents/quenching/references/specs-execute/executio
 §Delegating an executor, at every level.
 
 - **`approved` unset** → ask for it inline, in one question showing what the spec commits to, and
-  on a yes stamp it `by=human` (`specs_write(verb="record", spec=<id>, name="approved")`, which writes the date
-  and `by=human`). **Never refuse over it.** A no ends the run cleanly. **Under `autonomous`, `approved`
+  on a yes stamp it `by=human-in-context` (`specs_write(verb="record", spec=<id>, name="approved", by="human-in-context")`,
+  which writes the date and that `by`): the yes is the go, so the stamp never asks it again. **Never refuse over it.** A no ends the run cleanly. **Under `autonomous`, `approved`
   unset is a real block**: never ask, never stamp — return `STATE: blocked` with `NOTE: needs-human:
   approval is develop's`.
 - **`next` reports `write_section`** → the ready gate is not met. Name the missing or malformed

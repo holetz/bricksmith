@@ -11,13 +11,19 @@ import os
 from quenching.common.config import load_config
 from quenching.common.io import write_text
 from quenching.specs import claims
+from quenching.specs.areas import resolve_person, scope_matches, spec_scope
 from quenching.specs.backends import open_backend
+from quenching.specs.config import load_config as load_specs_config
+from quenching.specs.contract import CONTRACTS, envelope
+from quenching.specs.directory import resolve_actor
+from quenching.specs.iterations import CURRENT, current_iterations, plan_matches, spec_plan
+from quenching.specs.service import spec_service
 from quenching.specs.commands.epic import cmd_epic_status, composition_view, pr_states
 from quenching.specs.commands.output import Emitter, display_locator, front_fields, read_one
 from quenching.specs.members import read_members
 from quenching.specs.parse import PHASES, derive_info, spec_handle
 from quenching.specs.parse.epics import (derive_composition, has_links, parse_items)
-from quenching.specs.parse.records import spec_records
+from quenching.specs.parse.records import spec_records, sweep_owed
 from quenching.specs.parse.sections import (gate_report, ready_report, section_state,
                                             stray_headings)
 from quenching.specs.parse.spec import LEGACY_PHASES, PHASE_DIRS
@@ -39,6 +45,12 @@ def epic_meta(row_id, fm: dict) -> dict:
 DEFAULT_PAGE = 50
 
 
+def _contracted(obj: dict, kind: str, args) -> dict:
+    """The payload under the contract `--contract` names, or unchanged when none is asked."""
+    name = getattr(args, "contract", None)
+    return envelope(obj, kind, name) if name in CONTRACTS else obj
+
+
 def _window(items: list, args) -> tuple[list, dict]:
     """The `--limit`/`--offset` slice and the paging keys the MCP's `specs_list` reports
     (`returned`, `offset`, `nextOffset`); no flag given → every item and no keys."""
@@ -52,15 +64,78 @@ def _window(items: list, args) -> tuple[list, dict]:
                     "nextOffset": end if end < len(items) else None}
 
 
+SCOPE_FILTERS = ("team", "area", "owner", "assignee")
+SCOPE_ROW = ("team", "teamVia", "area", "areaVia", "owner", "assignees")
+
+
+def scope_filters(args, root: str, cfg: dict) -> dict:
+    """The `--team/--area/--owner/--assignee` the caller gave, a person as its directory id
+    (`@me` is the resolved actor); empty when none narrows. `next --front` shares it."""
+    given = {k: getattr(args, k, None) for k in SCOPE_FILTERS}
+    given = {k: v.strip() for k, v in given.items() if isinstance(v, str) and v.strip()}
+    if not given:
+        return {}
+    people = cfg.get("people") or []
+    actor = resolve_actor(root, cfg)["actor"] if "@me" in given.values() else None
+    for key in ("owner", "assignee"):
+        if key in given:
+            given[key] = resolve_person(given[key], people, actor) or "@me"
+    return given
+
+
+def scope_row(scope: dict) -> dict:
+    return {k: scope[k] for k in SCOPE_ROW}
+
+
+PLAN_FILTERS = ("iteration", "milestone")
+
+
+def plan_filters(args, cfg: dict) -> dict:
+    """The `--iteration/--milestone` the caller gave, as `plan_matches` keywords; empty when none
+    narrows. `@current` carries the ids of every iteration current today."""
+    given = {k: getattr(args, k, None) for k in PLAN_FILTERS}
+    given = {k: v.strip() for k, v in given.items() if isinstance(v, str) and v.strip()}
+    if given.get("iteration") == CURRENT:
+        given["current_ids"] = {i["id"] for i in current_iterations(cfg.get("iterations") or [],
+                                                                   any_team=True)}
+    return given
+
+
+def _matches(info: dict, cfg: dict, flt: dict, pflt: dict) -> bool:
+    return scope_matches(spec_scope(info, cfg), **flt) and plan_matches(spec_plan(info, cfg),
+                                                                        **pflt)
+
+
+def plan_row(info: dict) -> dict:
+    fm = info.get("frontmatter") or {}
+    return {k: (str(fm[k]).strip() or None) if fm.get(k) else None for k in PLAN_FILTERS}
+
+
+def service_row(info: dict, cfg: dict) -> dict:
+    """The class of service and the effective due a listing row carries (spec 758)."""
+    service = spec_service(info, cfg)
+    return {k: service[k] for k in ("classOfService", "due", "dueVia")}
+
+
 def cmd_list(args, root: str, out: Emitter) -> int:
     backend, err = open_backend(root)
     if err:
         return out.emit_err(args.json, err)
     phase = getattr(args, "phase", None)
+    cfg = load_specs_config(root)
+    flt = scope_filters(args, root, cfg)
+    pflt = plan_filters(args, cfg)
     # `--json` is lean unless `--full` asks for the document-derived shape: the full front is
     # megabytes, and the MCP's `specs_list` is already lean.
     if getattr(args, "lean", False) or (args.json and not getattr(args, "full", False)):
         listed = backend.list_specs(phase, lean=True)
+        infos: dict = {}
+        if flt or pflt:
+            # The native index carries no frontmatter: a scope or plan filter reads the documents.
+            batch = backend.read_specs([s["id"] for s in listed])
+            for s in listed:
+                infos[s["id"]] = batch.get(str(s["id"])) or derive_info(s, "")
+            listed = [s for s in listed if _matches(infos[s["id"]], cfg, flt, pflt)]
         total = len(listed)
         listed, page = _window(listed, args)
         snap = claims.snapshot(root) if listed else None
@@ -70,13 +145,16 @@ def cmd_list(args, root: str, out: Emitter) -> int:
             "records": s.get("records", []),
             "claim": claims.reading(snap, s["id"], s["phase"] == "archive"),
             **epic_meta(s["id"], {"epic": s.get("epic"), "workItemType": s.get("workItemType")}),
+            **({**scope_row(spec_scope(infos[s["id"]], cfg)), **plan_row(infos[s["id"]]),
+                **service_row(infos[s["id"]], cfg)}
+               if infos else {}),
         } for s in listed]
         unavailable = ["date", "stage", "outcome", "verification",
                        "ready", "sections", "tasks", "unreadable"]
         obj = {"ok": True, **front_fields(root), "lean": True, "count": total,
                "specs": rows, "unavailable": unavailable, **page}
         if args.json:
-            print(json.dumps(obj, indent=2, ensure_ascii=False))
+            print(json.dumps(_contracted(obj, "specList", args), indent=2, ensure_ascii=False))
             return 0
         print(f"specs — {backend.name} lean front ({len(rows)})")
         for row in rows:
@@ -86,11 +164,17 @@ def cmd_list(args, root: str, out: Emitter) -> int:
         print(f"  unavailable: {', '.join(unavailable)}")
         return 0
     specs = backend.list_specs(phase)
+    if flt or pflt:
+        # Filtered before the page is cut, so `count` and `nextOffset` describe the scope.
+        batch = backend.read_specs([s["id"] for s in specs])
+        specs = [s for s in specs if _matches(batch.get(str(s["id"])) or derive_info(s, ""),
+                                              cfg, flt, pflt)]
     total = len(specs)
     specs, page = _window(specs, args)
     rows = []
     # ONE batched read for the whole front: `read_spec` per spec re-lists the store each time.
-    batch = backend.read_specs([s["id"] for s in specs])
+    if not (flt or pflt):
+        batch = backend.read_specs([s["id"] for s in specs])
     for s in specs:
         # ASKED OF THE BACKEND, never of the path. This was the last command reading
         # `read_text(s["path"])` directly, which worked only because the files backend's
@@ -123,10 +207,13 @@ def cmd_list(args, root: str, out: Emitter) -> int:
             "tasks": {"checked": checked, "blocked": blocked, "total": total},
             "path": display_locator(s["path"], root),
             **epic_meta(s["id"], info["frontmatter"]),
+            **scope_row(spec_scope(info, cfg)),
+            **plan_row(info),
+            **service_row(info, cfg),
         })
     if args.json:
-        print(json.dumps({"ok": True, **front_fields(root), "count": total, "specs": rows, **page},
-                         indent=2, ensure_ascii=False))
+        obj = {"ok": True, **front_fields(root), "count": total, "specs": rows, **page}
+        print(json.dumps(_contracted(obj, "specList", args), indent=2, ensure_ascii=False))
         return 0
     if not rows:
         print(f"no specs on the {backend.name} front")
@@ -145,8 +232,9 @@ def cmd_list(args, root: str, out: Emitter) -> int:
             blk = f" · {r['tasks']['blocked']} blocked" if r["tasks"]["blocked"] else ""
             oc = f" · {r['outcome']}" if r["outcome"] else ""
             un = f" · {r['unreadable']} (nothing derived)" if r["unreadable"] else ""
+            team = f" · {r['team']}" if r["team"] else ""
             print(f"    {r['date']}  {str(r['id']):<8} {r['title'][:44]:<44} "
-                  f"[{r['stage']}]{prog}{blk}{oc}{un}")
+                  f"[{r['stage']}]{prog}{blk}{oc}{team}{un}")
     return 0
 
 
@@ -209,11 +297,16 @@ def cmd_status(args, root: str, out: Emitter) -> int:
     if gates and dest == "archive":
         gates["openTasks"] = [{"id": t["id"], "text": t["text"], "state": t["state"]}
                               for t in info["tasks"] if not t["checked"]]
-        gates["ok"] = gates["ok"] and not gates["openTasks"]
+        gates["unswept"] = sweep_owed(info["frontmatter"])
+        gates["ok"] = gates["ok"] and not gates["openTasks"] and not gates["unswept"]
     ready = ready_report(info) if info["phase"] == "plans" else None
     sections = [{"heading": h, "state": section_state(info["sections"], h)}
                 for h in canonical_headings()]
     records = spec_records(info["frontmatter"])
+    specs_cfg = load_specs_config(root)
+    scope = spec_scope(info, specs_cfg)
+    plan = spec_plan(info, specs_cfg)
+    service = spec_service(info, specs_cfg)
     obj = {
         "ok": True, "id": info["id"], "title": info["frontmatter"].get("title", ""),
         # The one line that answers "what is this spec" without opening it.
@@ -234,6 +327,12 @@ def cmd_status(args, root: str, out: Emitter) -> int:
                   "commits": [{"id": t["id"], "commit": t["commit"]}
                               for t in info["tasks"] if t["commit"]]},
         "promote": gates,
+        # Who answers for it and where it sits — declared, or derived (spec 752).
+        **scope_row(scope), "areaCandidates": scope["areaCandidates"],
+        # Which iteration it is committed to and which milestone it delivers (spec 753).
+        **plan,
+        # The class of service, the effective due and the WSJF drafted from them (spec 758).
+        "service": service,
         "path": display_locator(info["path"], root),
         "pending": _pending(backend),
         # The reservation another machine may hold; `--no-fetch` promises no network, so none.
@@ -246,12 +345,40 @@ def cmd_status(args, root: str, out: Emitter) -> int:
         obj["level"] = comp.pop("level")
         obj["composition"] = comp
     if args.json:
-        print(json.dumps(out.announced(obj), indent=2, ensure_ascii=False))
+        print(json.dumps(_contracted(out.announced(obj), "specStatus", args), indent=2,
+                         ensure_ascii=False))
         return 0
     print(out.receipt_line(), end="")
     print(f"{info['id']} — {obj['title']}")
     print(f"  {obj['path']}  [{info['stage']}]  "
           f"verification: {info['verification']}")
+    held_scope = [f"{k} {scope[k]}" + (f" ({scope[k + 'Via']})" if scope.get(k + "Via") else "")
+                  for k in ("team", "area", "owner") if scope[k]]
+    if scope["assignees"]:
+        held_scope.append(f"assignees {', '.join(scope['assignees'])}")
+    if held_scope:
+        print(f"  scope: {' · '.join(held_scope)}")
+    elif scope["areaCandidates"]:
+        print(f"  scope: area undecided between {', '.join(scope['areaCandidates'])}")
+    held_plan = []
+    if plan["iteration"]:
+        held_plan.append(f"iteration {plan['iteration']}" + (
+            f" ({plan['iterationStart']}..{plan['iterationEnd']}, {plan['iterationState']})"
+            if plan["iterationStart"] else ""))
+    if plan["milestone"]:
+        held_plan.append(f"milestone {plan['milestone']}"
+                         + (f" (due {plan['milestoneDue']})" if plan["milestoneDue"] else ""))
+    if held_plan:
+        print(f"  plan: {' · '.join(held_plan)}")
+    if service["classVia"] == "declared" or service["due"] or service["costOfDelay"]:
+        held = [service["classOfService"]]
+        if service["due"]:
+            held.append(f"due {service['due']} ({service['dueVia']}"
+                        + (f", {service['dueState']}" if service["dueState"] else "") + ")")
+        if service["wsjf"] is not None:
+            held.append(f"WSJF {service['wsjf']} = {service['costOfDelay']}/"
+                        f"{service['jobSize']} ({service['jobSizeVia']})")
+        print(f"  service: {' · '.join(held)}")
     if total:
         print(f"  tasks: {checked}/{total} complete" +
               (f" · {blocked} blocked" if blocked else ""))
@@ -310,6 +437,8 @@ def cmd_status(args, root: str, out: Emitter) -> int:
             if gates.get("openTasks"):
                 print(f"  promote → {dest}/: {len(gates['openTasks'])} of {total} tasks still "
                       f"open — `--outcome done` refuses, `--outcome abandoned` does not")
+            if gates.get("unswept"):
+                print(f"  promote → {dest}/: no `swept` record — `--outcome done` refuses")
     return 0
 
 

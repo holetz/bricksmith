@@ -10,6 +10,7 @@ import datetime
 import json
 import os
 import pathlib
+import socket
 import subprocess
 
 from quenching.common.io import read_text, write_text
@@ -120,6 +121,50 @@ def list_projects() -> list[dict]:
     return [dict(p) for p in load()["projects"]]
 
 
+RECENT_SCHEMA = 1
+RECENT_LIMIT = 20
+
+
+def recent_path() -> pathlib.Path:
+    return registry_path().with_name("recent.json")
+
+
+def _read_recent() -> list[dict]:
+    text = read_text(str(recent_path()))
+    try:
+        data = json.loads(text) if text is not None else None
+    except ValueError:
+        data = None
+    if not isinstance(data, dict) or data.get("schemaVersion") != RECENT_SCHEMA:
+        return []
+    return [e for e in data.get("recent") or []
+            if isinstance(e, dict) and isinstance(e.get("name"), str)]
+
+
+def recents() -> list[str]:
+    """The registered projects' names, most recently used first. A name no longer registered is
+    dropped; an absent or unreadable `recent.json` is an empty list, never an error."""
+    registered = {p.get("name") for p in load()["projects"]}
+    return [e["name"] for e in _read_recent() if e["name"] in registered]
+
+
+def touch(name: str) -> list[str]:
+    """Mark a registered project as just used: it moves to the front, the list keeps the newest
+    `RECENT_LIMIT`, and the file is replaced atomically."""
+    if not any(p.get("name") == name for p in load()["projects"]):
+        raise PortalRefusal("portal-project-not-found", f"no registered project named {name!r}")
+    entries = [e for e in _read_recent() if e["name"] != name]
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    entries.insert(0, {"name": name, "at": now})
+    path = recent_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    write_text(str(tmp), json.dumps({"schemaVersion": RECENT_SCHEMA,
+                                     "recent": entries[:RECENT_LIMIT]}, indent=2) + "\n")
+    os.replace(tmp, path)
+    return recents()
+
+
 def _orca_repos(orca_dir: str) -> tuple[list[tuple[str, str | None]], int]:
     found: list[tuple[str, str | None]] = []
     files = sorted(pathlib.Path(orca_dir).glob("profiles/*/orca-data.json"))
@@ -161,3 +206,62 @@ def import_orca(orca_dir: str | None = None) -> dict:
     data["orcaImport"] = {"date": datetime.date.today().isoformat()}
     save(data)
     return {"added": added, "unchanged": kept, "skipped": skipped}
+
+
+DISCOVERY_SCHEMA = 1
+
+
+def discovery_path() -> pathlib.Path:
+    return registry_path().with_name("portal.json")
+
+
+def write_discovery(info: dict) -> None:
+    """`portal.json`, mode 0600, replaced atomically: the port and token the app and `cq app open`
+    read. Written by `cq portal serve` once bound."""
+    path = discovery_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as stream:
+        stream.write(json.dumps({"schemaVersion": DISCOVERY_SCHEMA, **info}, indent=2) + "\n")
+    os.replace(tmp, path)
+
+
+def remove_discovery(pid: int) -> bool:
+    """Remove the file only when it is this process's own."""
+    current = _read_discovery_file()
+    if not current or current.get("pid") != pid:
+        return False
+    try:
+        discovery_path().unlink()
+    except OSError:
+        return False
+    return True
+
+
+def _read_discovery_file() -> dict | None:
+    text = read_text(str(discovery_path()))
+    if text is None:
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("schemaVersion") != DISCOVERY_SCHEMA:
+        return None
+    return data
+
+
+def read_discovery(timeout: float = 0.5) -> dict | None:
+    """The discovery file when its port answers; None when absent, unreadable or stale. The probe is
+    a TCP connect, not a signal to the pid: portable, and harmless on every platform."""
+    data = _read_discovery_file()
+    if not data or not isinstance(data.get("port"), int):
+        return None
+    host = data.get("host") if isinstance(data.get("host"), str) else "127.0.0.1"
+    try:
+        with socket.create_connection((host, data["port"]), timeout=timeout):
+            pass
+    except OSError:
+        return None
+    return data

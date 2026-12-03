@@ -12,6 +12,8 @@ repo's OKF `knowledge/` bundle: this file decides **what crosses**; the insert m
 | a **decision** (rationale + considered alternatives, usually in `## Design`) not yet captured as a standard | yes | `standards/<subject>/<concept>.md` (`type: standard`; `authority: current` if the spec proved it, else `background`) — there is no separate ADR home |
 | **generic understanding** gained (domain insight, mental model, a learning from implementation) | yes | `concepts/<subject>/<slug>.md` (`type: concept`) |
 | a **repo-specific term** the spec coined or clarified | yes | an entry in `glossary.md` (`homes.md` §Enriching the glossary) |
+| a **recurring finding** — the same finding code or review correction already recorded in archived specs | yes | **promover a check**: propose a gate check (`scripts/verify_repo.sh`, `quenching/assets/checks/`) or a hook (`/quenching-components hook-new`) as the owner, built by a fresh spec via `/quenching-specs create` — never prose in `standards/` alone |
+| a **recurring finding** — the same finding code or review correction already recorded in archived specs | yes | **promover a check**: propose a gate check (`scripts/verify_repo.sh`, `quenching/assets/checks/`) or a hook (`/quenching-components hook-new`) as the owner, built by a fresh spec via `/quenching-specs create` — never prose in `standards/` alone |
 | a **follow-up** the spec surfaced but did not pursue | yes | a fresh spec in `specs/plans/` via `/quenching-specs create` — outside the `knowledge/` bundle, and never stamped with an OKF `type:` |
 | `## Proposal` / `## Design` / `## Tasks` as documents | no | they are the archive's history; copying them into `knowledge/` duplicates a source of truth |
 | task checklists, progress notes, transient debugging chatter | no | transient by nature |
@@ -64,7 +66,11 @@ Runs **after** `## Outcome` is written, as the command's distillation step:
 
 1. **Harvest candidates.** Read the spec's sections (`## Problem`, `## Proposal`,
    `## Design`, `## Discoveries`, `## Outcome`) and the conversation's own context, and check what
-   `knowledge/` already received — during execution, and at the emergent moment above. List each
+   `knowledge/` already received — during execution, and at the emergent moment above. For each
+   `## Discoveries` line and each branch-review finding, search the `## Discoveries` and
+   `## Outcome` of the archived specs for the same finding code or correction: a second occurrence makes it a
+   **recurring finding**, listed as *promover a check* with its owner command, because a rule in
+   prose binds only an agent that reads it and the same rule as a check fails on its own. List each
    **remaining** candidate as *one line*: what it is → proposed home + `type` + path (per the table
    above). Expect **zero to a few** — a spec that captured its rules as it went, and taught nothing
    else durable, is normal; say so and skip to done.

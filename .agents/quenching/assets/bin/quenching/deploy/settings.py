@@ -24,6 +24,21 @@ PYTHON = ("python3",)  # the prefix when the repository declares no `shared.mcp.
 ATTRIBUTION = {"commit": "", "pr": ""}
 DISPATCH = "dispatch"  # the body every entry runs; the declared bodies are its arguments
 _SAFE = re.compile(r"[A-Za-z0-9_-]+")
+# A body the repository declares in `shared.dispatch.bodies`: a path relative to its root, in
+# characters bash, PowerShell and cmd all pass unchanged.
+_PROJECT = re.compile(r"[A-Za-z0-9_.][A-Za-z0-9_./-]*\.py")
+# The dispatcher's own deadline sits this far below the harness timeout, so it exits first.
+DEADLINE_MARGIN = 5
+
+
+def project_body(path: str) -> bool:
+    """`path` is a body the repository may declare: relative, inside the root, shell-neutral."""
+    return bool(_PROJECT.fullmatch(path)) and ".." not in path.split("/")
+
+
+def deadline_for(timeout: int) -> int:
+    """The dispatcher's deadline for an entry the harness kills at `timeout` seconds."""
+    return max(1, int(timeout) - DEADLINE_MARGIN)
 
 
 class SettingsRefusal(ValueError):
@@ -43,16 +58,19 @@ def _word(part: str) -> str:
     return f'"{part}"' if any(c.isspace() for c in part) else part
 
 
-def dispatch_command(names: list[str], prefix: list[str] | tuple[str, ...] = PYTHON) -> str:
+def dispatch_command(names: list[str], prefix: list[str] | tuple[str, ...] = PYTHON,
+                     deadline: int | None = None) -> str:
     """The one line bash, PowerShell and cmd all read the same way: the project root from
     `CLAUDE_PROJECT_DIR`, then `COPILOT_PROJECT_DIR`, then the first ancestor of the working
     directory carrying `.git`; `{}` when the dispatcher is not installed, else the dispatcher run
     as `__main__` with the body names as its arguments — every body of one matcher in one
     interpreter. The walk stops at the worktree root, so a `.agents` above the project never
-    answers for it, and an event keeps the same answer from any directory of the project."""
+    answers for it, and an event keeps the same answer from any directory of the project.
+    `deadline` becomes `--deadline=<s>`, the dispatcher's own exit before the harness timeout."""
     for name in names:
-        if not _SAFE.fullmatch(name) or name == DISPATCH:
-            raise ValueError(f"hook name {name!r} must match [A-Za-z0-9_-]+ and not be {DISPATCH!r}")
+        if not (_SAFE.fullmatch(name) or project_body(name)) or name == DISPATCH:
+            raise ValueError(f"hook name {name!r} must match [A-Za-z0-9_-]+ or be a relative "
+                             f"`.py` path inside the repository, and not be {DISPATCH!r}")
     code = ("import os,runpy,sys;"
             "r=os.path.abspath(os.environ.get('CLAUDE_PROJECT_DIR') or "
             "os.environ.get('COPILOT_PROJECT_DIR') or os.getcwd());"
@@ -64,20 +82,26 @@ def dispatch_command(names: list[str], prefix: list[str] | tuple[str, ...] = PYT
             "p=next((os.path.join(x,m) for x in c if os.path.isfile(os.path.join(x,m))),'');"
             "p or (print('{}'),sys.exit(0));"
             "runpy.run_path(p,run_name='__main__')")
-    return " ".join(_word(part) for part in prefix) + f' -I -c "{code}" ' + " ".join(names)
+    head = [f"--deadline={deadline}"] if deadline is not None else []
+    return " ".join(_word(part) for part in prefix) + f' -I -c "{code}" ' + " ".join([*head, *names])
 
 
 def desired_entries(declared: list[dict], prefix: list[str] | tuple[str, ...] = PYTHON) -> list[dict]:
     """The wanted entries, from `owned.hooks` declarations: ONE per `(event, matcher)`, running the
-    dispatcher over every body declared there, in declaration order, with the widest timeout."""
+    dispatcher over every body declared there, in declaration order, with the widest timeout and
+    the dispatcher's deadline under it. A repository body (`shared.dispatch.bodies`, named by its
+    path) joins the quenching entry of its pair."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for hook in declared:
         groups.setdefault((hook["event"], hook["matcher"]), []).append(hook)
-    return [{"name": DISPATCH, "event": event, "matcher": matcher,
-             "hooks": [h["name"] for h in hooks],
-             "timeout": max(h["timeout"] for h in hooks),
-             "command": dispatch_command([h["name"] for h in hooks], prefix)}
-            for (event, matcher), hooks in groups.items()]
+    out = []
+    for (event, matcher), hooks in groups.items():
+        timeout = max(h["timeout"] for h in hooks)
+        out.append({"name": DISPATCH, "event": event, "matcher": matcher,
+                    "hooks": [h["name"] for h in hooks], "timeout": timeout,
+                    "command": dispatch_command([h["name"] for h in hooks], prefix,
+                                                deadline_for(timeout))})
+    return out
 
 
 def _own_name(hook) -> str | None:

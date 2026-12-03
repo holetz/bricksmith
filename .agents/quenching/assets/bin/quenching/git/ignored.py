@@ -42,46 +42,66 @@ def _is_link(path: str) -> bool:
     return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
+def _declared_rule(value: str) -> str | None:
+    """One declared entry in canonical form, its leading and trailing slash kept, or None.
+
+    A leading `/` is the gitignore anchor, not an absolute path; an entry carrying `..`, a drive
+    or nothing but slashes is dropped."""
+    value = value.strip()
+    body = value.replace("\\", "/").strip("/")
+    if not body or ".." in body.split("/") or os.path.isabs(body) or os.path.splitdrive(body)[0]:
+        return None
+    lead = "/" if value.startswith(("/", "\\")) else ""
+    trail = "/" if value.endswith(("/", "\\")) else ""
+    return lead + os.path.normpath(body) + trail
+
+
 def declared_regenerable(config: dict) -> list[str]:
-    """The built-in list followed by `shared.regenerablePaths`, each entry relative and without `..`.
+    """The built-in list followed by `shared.regenerablePaths`, each entry repo-relative.
 
     A declaration adds to the defaults; an absent, malformed or empty list never removes one."""
     values = namespace(config, "shared").get("regenerablePaths")
     rules = list(DEFAULT_REGENERABLE)
     if not isinstance(values, list):
         return rules
-    return rules + [
-        os.path.normpath(v.strip()) + ("/" if v.strip().endswith("/") else "")
-        for v in values if isinstance(v, str) and v.strip()
-        and not os.path.isabs(v.strip()) and ".." not in v.strip().split("/")
-    ]
+    declared = (_declared_rule(v) for v in values if isinstance(v, str) and v.strip())
+    return rules + [rule for rule in declared if rule]
 
 
 def _parts(path: str) -> list[str]:
-    return posixpath.normpath(path.replace("\\", "/").rstrip("/")).split("/")
+    return posixpath.normpath(path.replace("\\", "/").strip("/")).split("/")
 
 
 def is_regenerable(entry: str, rules: list[str]) -> bool:
-    """Whether an ignored entry is covered by one of `rules`.
+    """Whether an ignored entry is covered by one of `rules`, with gitignore's slash semantics.
 
-    An entry without a slash names a component at any depth and a `*` in it matches with
-    `fnmatch` (`*.egg-info`, `*.py[cod]`); an entry with a slash, inner or trailing, is anchored
-    at the repository root — literal, itself or anything under it.
+    A leading or inner slash anchors the rule at the repository root, literal — itself or
+    anything under it (`/data/`, `output/data`). Without one the rule names a component at any
+    depth, and a `*` in it matches with `fnmatch` (`*.egg-info`, `*.py[cod]`). A trailing slash
+    only restricts the rule to directories: a non-final component of the entry, or its final one
+    when the entry itself ends in `/` (git reports a directory that way), so `.databricks/`
+    covers `databricks/.databricks/` and never a file named `.databricks`.
 
     Both sides are compared in `/` form: git reports `/` on every platform, while a walked path
     and a `normpath`-ed declaration carry `\\` on Windows."""
     parts = _parts(entry)
+    entry_is_dir = entry.replace("\\", "/").endswith("/")
     for rule in rules:
         rule = rule.replace("\\", "/")
-        if "/" in rule:
-            anchored = _parts(rule)
-            if parts[:len(anchored)] == anchored:
+        body = rule.strip("/")
+        dironly = rule.endswith("/")
+        if rule.startswith("/") or "/" in body:
+            anchored = _parts(body)
+            if parts[:len(anchored)] == anchored and (
+                    not dironly or len(parts) > len(anchored) or entry_is_dir):
                 return True
-        elif "*" in rule:
-            if any(fnmatch.fnmatch(part, rule) for part in parts):
+            continue
+        last = len(parts) - 1
+        for index, part in enumerate(parts):
+            if dironly and index == last and not entry_is_dir:
+                continue
+            if fnmatch.fnmatch(part, body) if "*" in body else part == body:
                 return True
-        elif rule in parts:
-            return True
     return False
 
 
@@ -118,7 +138,9 @@ def classify(path: str, entries: list[str], rules: list[str]) -> tuple[list[str]
                 # No file to lose: the directory is regenerable when every empty leaf it holds is
                 # (`.quenching/` holding only an emptied `.quenching/coverage`); an empty unknown
                 # directory is still a leaf nobody declared.
-                leaves = [os.path.relpath(root, path) for root, dirs, _names in walked if not dirs]
+                # Each leaf is a directory, so it carries the trailing `/` a `dir/` rule needs.
+                leaves = [os.path.relpath(root, path) + "/" for root, dirs, _names in walked
+                          if not dirs]
                 covered = bool(leaves) and all(is_regenerable(leaf, rules) for leaf in leaves)
                 (regenerable if covered else unrecognized).append(entry)
             for name in files:

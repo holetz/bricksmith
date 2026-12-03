@@ -202,8 +202,12 @@ def _parse_value(raw: str):
 
 
 def cmd_set(args) -> int:
-    """Write one key into one layer, validated against the registry; nothing else moves."""
+    """Write one key into one layer, validated against the registry; nothing else moves.
+
+    `args.dry_run` (set by the portal's preview, never by the parser) computes the same payload
+    and writes nothing, not even `.git/info/exclude`."""
     unset = args.cmd == "unset"
+    dry_run = bool(getattr(args, "dry_run", False))
     spec = REGISTRY.get(args.key)
     if spec is None:
         return refuse({"code": "cq-config-key-unknown", "key": args.key,
@@ -236,7 +240,7 @@ def cmd_set(args) -> int:
         previous = set_leaf(document, args.key, value)
         changed = previous != value
     excluded = None
-    if changed:
+    if changed and not dry_run:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         write_text(path, json.dumps(document, indent=2, ensure_ascii=False) + "\n")
         if args.layer == "local":
@@ -244,6 +248,8 @@ def cmd_set(args) -> int:
     payload = {"ok": True, "key": args.key, "layer": args.layer, "path": posix_path(path),
                "action": "unset" if unset else "set", "changed": changed,
                "previous": previous, "value": value, "excluded": excluded}
+    if dry_run:
+        payload["dryRun"] = True
     verb = "removed from" if unset else "set in"
     human = (f"{args.key} {verb} the {args.layer} layer ({path})" if changed
              else f"{args.key}: nothing to change in the {args.layer} layer")

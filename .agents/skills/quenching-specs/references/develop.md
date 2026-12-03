@@ -45,7 +45,7 @@ on recommendations inside a question; step 7 carries the explicit-none rule and 
   — the session calculates it. It enumerates the decisions the execution needs and classifies each
   as resolved by evidence, dependent on the human, or very costly to undo. None depends on the
   human: simple track, the session composes everything, announces what it will do and stamps
-  `by=session`. Some do: complex track, questions in batches, then `by=human`. A conductor running
+  `by=session`. Some do: complex track, questions in batches, then `by=human-in-context`. A conductor running
   `--autonomous` declares **autonomy**: the same composition, no questions and no refine, stamp
   `by=orchestrator-forced`; it writes nothing to `priority`, so `complexity` on disk stays what it
   was.
@@ -147,8 +147,9 @@ Run it from [step 8](.agents/skills/quenching-specs/references/specs-develop/ste
 - Never create a heading you are not filling in the same edit.
 - **Never fabricate a record, and never misattribute one.** `refined` is stamped only after a stage
   really ran — drafting from evidence counts, a pass that ran neither compose nor refine does not.
-  `approved` is stamped only with a truthful `by:`: `human` when a person answered the closing
-  screen, `session` when the calculation left no decision to a human and this pass stamped on its
+  `approved` is stamped only with a truthful `by:`: `human-in-context` when a person answered the
+  closing screen in this conversation (never inferred from silence or from a sub-agent's report),
+  `human` only when the client itself confirmed it, `session` when the calculation left no decision to a human and this pass stamped on its
   own authority after `ready` was proved, `orchestrator-forced` when a conductor declared
   `autonomous` and this pass stamped after `ready` was proved. `low-gear` is the historical value of
   older specs and is never written. No other path writes it.

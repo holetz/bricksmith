@@ -85,6 +85,82 @@ def _worktree_setup(target: Path) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
+DISPATCH_EVENTS = ("PreToolUse", "SessionStart")
+DISPATCH_MIN_TIMEOUT = claude_settings.DEADLINE_MARGIN + 1
+DISPATCH_DEFAULT_TIMEOUT = 30  # a repository body's timeout when neither it nor the block names one
+
+
+def _dispatch_refusal(message: str, **extra) -> dict:
+    return {"code": "ct-deploy-dispatch", "message": message, **extra,
+            "remedy": "declare `shared.dispatch` as {timeout: <seconds ≥ "
+                      f"{DISPATCH_MIN_TIMEOUT}>, bodies: [{{path: <relative .py inside the "
+                      "repository>, event: PreToolUse|SessionStart, matcher: <string>, "
+                      "timeout?: <seconds>}]}, or remove the key"}
+
+
+def _timeout(value) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= DISPATCH_MIN_TIMEOUT
+
+
+def _dispatch_option(target: Path) -> tuple[dict | None, list[str], dict | None]:
+    """`shared.dispatch` from the repository layer: the PreToolUse timeout and the repository's
+    own hook bodies, validated before anything is written; `(value, warnings, refusal)`.
+
+    Read through `repository_document`, never the merged envelope: the generated
+    `.claude/settings.json` belongs to the repository, not to the machine. A body whose path
+    leaves the repository refuses; a body whose file is missing only warns, and the dispatcher
+    skips it."""
+    document, _info, refusal = repository_document(str(target))
+    if refusal:
+        return None, [], refusal
+    shared = (document or {}).get("shared")
+    raw = shared.get("dispatch") if isinstance(shared, dict) else None
+    if raw is None:
+        return None, [], None
+    if not isinstance(raw, dict):
+        return None, [], _dispatch_refusal("`shared.dispatch` must be an object")
+    unknown = sorted(set(raw) - {"timeout", "bodies"})
+    if unknown:
+        return None, [], _dispatch_refusal(
+            f"`shared.dispatch` has unknown key(s): {', '.join(unknown)}", keys=unknown)
+    timeout = raw.get("timeout")
+    if timeout is not None and not _timeout(timeout):
+        return None, [], _dispatch_refusal(
+            f"`shared.dispatch.timeout` must be an integer ≥ {DISPATCH_MIN_TIMEOUT}",
+            timeout=timeout)
+    bodies, warnings = [], []
+    raw_bodies = raw.get("bodies", [])
+    if not isinstance(raw_bodies, list):
+        return None, [], _dispatch_refusal("`shared.dispatch.bodies` must be a list")
+    for index, body in enumerate(raw_bodies):
+        where = f"`shared.dispatch.bodies[{index}]`"
+        if not isinstance(body, dict) or set(body) - {"path", "event", "matcher", "timeout"}:
+            return None, [], _dispatch_refusal(
+                f"{where} must be an object with `path`, `event`, `matcher` and an optional "
+                "`timeout`")
+        path, event, matcher = body.get("path"), body.get("event"), body.get("matcher")
+        if not isinstance(path, str) or not claude_settings.project_body(path):
+            return None, [], _dispatch_refusal(
+                f"{where}.path must be a `.py` path relative to the repository root, of letters, "
+                "digits, `_`, `.`, `-` and `/`, with no `..` segment", path=path)
+        if event not in DISPATCH_EVENTS:
+            return None, [], _dispatch_refusal(
+                f"{where}.event must be one of {', '.join(DISPATCH_EVENTS)}", event=event)
+        if not isinstance(matcher, str) or not matcher:
+            return None, [], _dispatch_refusal(f"{where}.matcher must be a non-empty string")
+        body_timeout = body.get("timeout", timeout or DISPATCH_DEFAULT_TIMEOUT)
+        if not _timeout(body_timeout):
+            return None, [], _dispatch_refusal(
+                f"{where}.timeout must be an integer ≥ {DISPATCH_MIN_TIMEOUT}",
+                timeout=body_timeout)
+        if not (target / path).is_file():
+            warnings.append(f"shared.dispatch: {path} is not a file in the repository; the "
+                            "dispatcher skips it until it exists")
+        bodies.append({"name": path, "event": event, "matcher": matcher,
+                       "timeout": body_timeout})
+    return {"timeout": timeout, "bodies": bodies}, warnings, None
+
+
 def _identity_hooks_warnings(target: Path) -> list[str]:
     """A declared email allowlist with the shipped hooks inactive in this clone. Deploy writes no
     git configuration: activating the hooks stays a per-machine choice."""
@@ -825,6 +901,9 @@ def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, d
     projections, projection_refusal = _projections_option(target)
     if projection_refusal:
         return projection_refusal, None
+    dispatch, dispatch_warnings, dispatch_refusal = _dispatch_option(target)
+    if dispatch_refusal:
+        return dispatch_refusal, None
     workspace_declared, workspace_error = workspace_settings.declared(str(target))
     if workspace_error:
         return {
@@ -875,7 +954,8 @@ def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, d
                                        runtime, profiles, mcp=mcp, python=python,
                                        hooks_python=hooks_python, projections=projections,
                                        workspace=workspace_declared,
-                                       worktree_setup=_worktree_setup(target))
+                                       worktree_setup=_worktree_setup(target),
+                                       dispatch=dispatch)
     except (OSError, ValueError) as exc:
         return {"code": "ct-deploy-source", "message": str(exc),
                 "remedy": "run deploy from a complete quenching checkout or wheel"}, None
@@ -892,7 +972,7 @@ def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, d
         # What the deploy wrote into the user's `opencode.json`, so a later run takes it out.
         built["manifest"]["opencodeConfig"] = built["mcpMerge"]["opencode"]
     result = plan(target, built, previous, workspace=workspace_declared)
-    result["warnings"] = [*result.get("warnings", []), *mcp_warnings,
+    result["warnings"] = [*result.get("warnings", []), *mcp_warnings, *dispatch_warnings,
                           *_identity_hooks_warnings(target)]
     regress = None if deploy_tree.self_hosted(target) else regression(
         deploy_tree.source_root(), previous)

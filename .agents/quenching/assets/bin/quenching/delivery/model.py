@@ -42,6 +42,7 @@ class Job:
     release: bool = False
     environment: str | None = None
     permissions: tuple[str, ...] = ()
+    permission_grants: tuple[str, ...] = ()
     active: bool = True
 
     def as_dict(self) -> dict[str, Any]:
@@ -57,6 +58,7 @@ class Job:
             "release": self.release,
             "environment": self.environment,
             "permissions": list(self.permissions),
+            "permissionGrants": list(self.permission_grants),
             "active": self.active,
         }
 
@@ -74,6 +76,7 @@ class Workflow:
     stages: tuple[str, ...] = ()
     job_details: tuple[Job, ...] = ()
     permissions: tuple[str, ...] = ()
+    permission_grants: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {
@@ -86,6 +89,7 @@ class Workflow:
             "stages": list(self.stages),
             "jobDetails": [job.as_dict() for job in self.job_details],
             "permissions": list(self.permissions),
+            "permissionGrants": list(self.permission_grants),
         }
 
 

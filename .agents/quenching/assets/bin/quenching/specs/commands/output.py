@@ -1,6 +1,8 @@
 """The specs pillar's output layer and its single resolution entry point."""
 from __future__ import annotations
 
+import sys
+
 from quenching.specs.config import load_config
 from quenching.common.output import emit as _emit
 from quenching.specs.backends.base import SpecBackend
@@ -37,7 +39,12 @@ def display_locator(locator: str, root: str) -> str:
 
 
 class Emitter:
-    """The output adapter shared by the specs commands."""
+    """The output adapter shared by the specs commands.
+
+    `roles` is the role guard's warning for this invocation (spec 756), or None: a successful
+    payload carries it as `roles`, the text output as one line on stderr."""
+
+    roles: dict | None = None
 
     def announced(self, obj: dict) -> dict:
         return obj
@@ -46,6 +53,12 @@ class Emitter:
         return ""
 
     def emit(self, as_json: bool, obj: dict, human: str) -> None:
+        if self.roles and obj.get("ok") is not False:
+            if as_json:
+                obj = {**obj, "roles": self.roles}
+            else:
+                from quenching.specs.roles import role_line
+                print(role_line(self.roles), file=sys.stderr)
         _emit(as_json, obj, human)
 
     def emit_err(self, as_json: bool, err: dict) -> int:

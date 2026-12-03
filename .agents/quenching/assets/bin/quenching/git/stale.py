@@ -16,7 +16,7 @@ from quenching.common.output import emit
 from quenching.common.paths import native_path
 from quenching.common.tools import spawn_argv
 from quenching.git.audit import _reflog
-from quenching.git.base import resolve_base
+from quenching.git.base import branch_flow
 from quenching.git.ignored import classify, declared_regenerable, ignored_entries
 from quenching.git.slots import has_own_work
 from quenching.session.worktrees import worktree_branch as _worktree_branch
@@ -68,26 +68,53 @@ def _gone_branches(cwd: str, protected: set[str]) -> set[str]:
     return gone
 
 
+def _remote_base(cwd: str, base: str, remote: str) -> tuple[str | None, str]:
+    """The fetched `<remote>/<base>` the second oracle measures against, and its state: `ok`,
+    `unresolved` (the remote is configured but the tracking ref is absent, so nothing is provably
+    merged into it) or `no-remote` (no such remote: the local base alone decides, as in
+    `worktree retire`). Never fetches."""
+    if remote not in _git(cwd, "remote").split():
+        return None, "no-remote"
+    ref = f"refs/remotes/{remote}/{base}"
+    if not _git(cwd, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").strip():
+        return None, "unresolved"
+    return f"{remote}/{base}", "ok"
+
+
+def _merged_into(cwd: str, namespace: str, target: str) -> set[str]:
+    out = _git(cwd, "for-each-ref", "--format=%(refname:short)", namespace, "--merged", target)
+    return {r for r in out.splitlines() if r}
+
+
 def _merged_remote_branches(cwd: str, base: str, protected: set[str],
-                            remote: str = "origin", chain: set[str] | None = None) -> list[dict]:
-    """Report fetched remote branches already reachable from ``base`` that carried work of their
-    own: the tip is off the base's first-parent chain, or the local branch of the same name has
-    commits of its own (a local fast-forward pushed through the base). A remote-tracking reflog
-    starts at a ref that already held the tip, so it proves nothing here.
+                            remote: str = "origin", chain: set[str] | None = None,
+                            remote_base: str | None = None,
+                            remote_state: str | None = None) -> list[dict]:
+    """Report fetched remote branches already reachable from ``base`` AND from `<remote>/<base>`
+    that carried work of their own: the tip is off the base's first-parent chain, or the local
+    branch of the same name has commits of its own (a local fast-forward pushed through the
+    base). A remote-tracking reflog starts at a ref that already held the tip, so it proves
+    nothing here. Without a fetched `<remote>/<base>` nothing is provably merged on the server,
+    and nothing is listed.
 
     This is deliberately a read of remote-tracking refs. It does not fetch, prune local refs, or
     claim that the server has not changed since the last fetch; cleanup owns the later, confirmed
     delete of a selected server branch.
     """
+    if remote_state is None:
+        remote_base, remote_state = _remote_base(cwd, base, remote)
+    if remote_state != "ok":
+        return []
     if chain is None:
         chain = _first_parent_chain(cwd, base)
     prefix = f"{remote}/"
+    on_server = _merged_into(cwd, f"refs/remotes/{remote}", remote_base)
     out = _git(cwd, "for-each-ref", "--format=%(refname:short)|%(objectname)",
                f"refs/remotes/{remote}", "--merged", base)
     branches = []
     for line in out.splitlines():
         ref, _, tip = line.partition("|")
-        if not ref.startswith(prefix):
+        if not ref.startswith(prefix) or ref not in on_server:
             continue
         branch = ref[len(prefix):]
         if not branch or branch == "HEAD" or branch in protected:
@@ -417,18 +444,26 @@ def _groups(entries: list[dict]) -> list[dict]:
 
 def stale_report(cwd: str, remote: str = "origin") -> dict:
     """The report `cq git stale` prints, and the one `cq git prune` re-reads before it acts."""
-    base, _is_default = resolve_base(cwd, host_default=False)
+    flow = branch_flow(cwd)
+    base = flow["base"]
     current = _git(cwd, "branch", "--show-current").strip()
-    # `base` is permanent by convention, not "safe to delete just because its tip is an
-    # ancestor of base". `current` is excluded because you cannot delete the branch you are
+    # `base` and the primary are permanent by convention, not "safe to delete just because the
+    # tip is an ancestor of base" — under the integration flow the primary is behind the base
+    # between promotes, so it always reads as merged. `current` is excluded because you cannot delete the branch you are
     # standing on; cleanup (task 4.6) re-checks that at delete time regardless, this list is
     # a report, not a promise nothing else changed since.
-    protected = {base, current}
+    protected = {base, flow["releaseBranch"], current}
 
     # `merged` is an ancestor of the base that carried work of its own; `gone` only adds to it,
     # because `prune` deletes with `branch -d`, which refuses a branch the base does not hold.
     chain = _first_parent_chain(cwd, base)
     ancestors = _merged_branches(cwd, base, protected)
+    # The second oracle: a branch is offered only when the fetched `<remote>/<base>` holds it
+    # too, so nothing is deleted that is not provably merged on the server (spec 1721). A local
+    # base behind the remote keeps the branch with `local-base-behind` instead of hiding it.
+    remote_base, remote_state = _remote_base(cwd, base, remote)
+    on_server = (_merged_branches(cwd, remote_base, protected) if remote_state == "ok"
+                 else set())
     gone = _gone_branches(cwd, protected)
     # Guidance first: a branch that must stay is listed with the reason, never offered for
     # deletion. `open-pr` needs the host (`gh` or `az`); when it is unreachable the report says so.
@@ -444,9 +479,13 @@ def stale_report(cwd: str, remote: str = "origin") -> dict:
         if b in checked_out:
             why.add("worktree")
         if b not in ancestors:
-            why.add("unmerged-commits")
+            why.add("local-base-behind" if b in on_server else "unmerged-commits")
         elif not _has_own_commits(cwd, b, chain):
             why.add("no-own-commits")
+        elif remote_state == "unresolved":
+            why.add("remote-base-unresolved")
+        elif remote_state == "ok" and b not in on_server:
+            why.add("not-in-remote-base")
         else:
             found.add("merged")
         if why:
@@ -455,8 +494,10 @@ def stale_report(cwd: str, remote: str = "origin") -> dict:
             reasons[b] = found
     branches = [{"branch": b, "reasons": sorted(r)} for b, r in sorted(reasons.items())]
     kept_branches = [{"branch": b, "reasons": sorted(r)} for b, r in sorted(kept.items())]
-    remote_branches = _merged_remote_branches(cwd, base, protected, remote, chain)
-    report = {"ok": True, "base": base, "remote": remote, "staleBranches": branches,
+    remote_branches = _merged_remote_branches(cwd, base, protected, remote, chain,
+                                              remote_base, remote_state)
+    report = {"ok": True, "base": base, "remote": remote, "remoteBase": remote_base,
+              "remoteBaseState": remote_state, "staleBranches": branches,
               "keptBranches": kept_branches,
               "prLookup": "ok" if open_prs is not None else "unavailable",
               "remoteBranches": remote_branches, "orphanWorktrees": _orphan_worktrees(cwd),
@@ -491,7 +532,8 @@ def cmd_stale(args) -> int:
     remote_branches, worktrees = report["remoteBranches"], report["orphanWorktrees"]
     unregistered_worktrees = report[UNREGISTERED_WORKTREES_KEY]
 
-    lines = [f"base: {base}"]
+    lines = [f"base: {base}",
+             f"remote base: {report['remoteBase'] or '-'} ({report['remoteBaseState']})"]
     lines.append("stale branches:" if branches else "stale branches: none")
     for b in branches:
         lines.append(f"  {b['branch']} ({', '.join(b['reasons'])})")

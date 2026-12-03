@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from quenching.common.config import repository_document
 from quenching.config.schema import unknown_leaves
+from quenching.specs.backends import open_backend
 from quenching.specs.backends.azure import open_azure_backend
 from quenching.specs.backends.base import BackendRefusal
 from quenching.specs.backends.github import (GH_LISTING_SUSPECT_REMEDY, listing_is_suspect,
@@ -20,6 +21,70 @@ from quenching.specs.config import (BACKENDS, CONFIG_FILE, CONFIG_KEYS,
                                     LEGACY_CONFIG_FILE,
                                     UNPROVED_BACKENDS, azure_workitemtype_retirement,
                                     load_config)
+from quenching.specs.parse import derive_info
+from quenching.specs.service import spec_service
+
+
+def _iteration_line(item: dict) -> str:
+    window = f", {item['start']}..{item['end']}" if item.get("start") and item.get("end") else ""
+    return f"{item['id']} ({item.get('team') or 'shared'}{window})"
+
+
+def _policy_line(policy: dict) -> str:
+    return ", ".join(f"{cls} " + ", ".join(f"{k} {v}" for k, v in knobs.items())
+                     for cls, knobs in policy.items())
+
+
+def _service_findings(root: str, cfg: dict) -> list[dict]:
+    """The open front against its class-of-service policy (spec 758): expedite past its WIP
+    limit, a due already gone, a fixed-date inside its lead, a fixed-date with no due."""
+    backend, err = open_backend(root)
+    if err:
+        return []
+    try:
+        specs = backend.list_specs("plans")
+        batch = backend.read_specs([s["id"] for s in specs])
+    except BackendRefusal as refusal:
+        return [_finding(refusal.err["code"], "warn", refusal.err["message"],
+                         remedy="the open front could not be read, so no due date or class "
+                                "of service was checked")]
+    policy = cfg["classesOfService"]
+    findings, expedite = [], []
+    for s in specs:
+        service = spec_service(batch.get(str(s["id"])) or derive_info(s, ""), cfg)
+        sid, cls, due = s["id"], service["classOfService"], service["due"]
+        origin = f" (via milestone {service['dueMilestone']})" \
+            if service["dueVia"] == "milestone" else ""
+        if cls == "expedite":
+            expedite.append(sid)
+        if service["dueState"] == "late":
+            findings.append(_finding("sp-due-late", "warn",
+                                     f"spec {sid} ({cls}) is past its due {due}{origin} by "
+                                     f"{-service['daysToDue']}d", path=str(sid), due=due,
+                                     remedy="deliver it, renegotiate the date (`cq specs due`) "
+                                            "or close it"))
+        elif cls == "fixed-date" and service["dueState"] == "near":
+            findings.append(_finding("sp-due-near", "warn",
+                                     f"fixed-date spec {sid} is due {due}{origin}, in "
+                                     f"{service['daysToDue']}d — inside the "
+                                     f"{policy['fixed-date']['leadDays']}d lead", path=str(sid),
+                                     due=due, remedy="pull it now: `cq specs rank` puts it "
+                                                     "right after the expedite ones"))
+        if cls == "fixed-date" and not due:
+            findings.append(_finding("sp-fixed-date-no-due", "warn",
+                                     f"spec {sid} is fixed-date with no due", path=str(sid),
+                                     remedy=f"`cq specs due {sid} <YYYY-MM-DD>`, or a milestone "
+                                            f"with a due"))
+    limit = policy["expedite"]["wipLimit"]
+    if len(expedite) > limit:
+        findings.append(_finding("sp-expedite-wip-exceeded", "warn",
+                                 f"{len(expedite)} expedite specs are open, over the WIP limit "
+                                 f"of {limit}: {', '.join(str(i) for i in expedite)}",
+                                 specs=expedite, limit=limit,
+                                 remedy="finish or reclassify one (`cq specs service <id> "
+                                        "standard`), or raise "
+                                        "`specs.classesOfService.expedite.wipLimit`"))
+    return findings
 
 
 def cmd_config(args, root: str, out: Emitter) -> int:
@@ -36,11 +101,32 @@ def cmd_config(args, root: str, out: Emitter) -> int:
              "  hooks: " + (", ".join(f"{event}: {len(entries)}" for event, entries in cfg["hooks"].items())
                             if cfg["hooks"] else "(none declared)"),
              "  profiles: " + (", ".join(cfg["profiles"]["installed"])
-                               if cfg["profiles"] else "(none declared)")]
+                               if cfg["profiles"] else "(none declared)"),
+             "  people: " + (", ".join(p["id"] for p in cfg.get("people", []))
+                             if cfg.get("people") else "(none declared)"),
+             "  teams: " + (", ".join(t["id"] for t in cfg.get("teams", []))
+                            if cfg.get("teams") else "(none declared)"),
+             "  areas: " + (", ".join(f"{a['id']} ({a.get('team') or 'no team'})"
+                                      for a in cfg.get("areas", []))
+                            if cfg.get("areas") else "(none declared)"),
+             "  iterations: " + (", ".join(_iteration_line(i) for i in cfg["iterations"])
+                                 if cfg.get("iterations") else "(none declared)"),
+             "  milestones: " + (", ".join(m["id"] + (f" (due {m['due']})" if m.get("due") else "")
+                                           for m in cfg["milestones"])
+                                 if cfg.get("milestones") else "(none declared)"),
+             "  classesOfService: " + _policy_line(cfg["classesOfService"]),
+             "  flow: " + ", ".join(f"{k} {v}" for k, v in cfg["flow"].items()),
+             "  rolePolicy: " + _role_line(cfg["rolePolicy"])]
     if cfg["legacyPath"]:
         lines.append(f"  legacy config still on disk, unread: {cfg['legacyPath']}")
     out.emit(args.json, {"ok": True, **front_fields(root), **cfg}, "\n".join(lines))
     return 0
+
+
+def _role_line(policy: dict) -> str:
+    """`mode M · agents A · action roles, …` — the role policy on one line."""
+    actions = ", ".join(f"{a} {'/'.join(r) or '—'}" for a, r in policy["actions"].items())
+    return f"mode {policy['mode']} · agents {policy['agents']} · {actions}"
 
 
 def cmd_doctor(args, root: str, out: Emitter) -> int:
@@ -72,6 +158,17 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
                                  path=CONFIG_FILE, key=key,
                                  remedy="compare it with the keys `cq config schema` lists, "
                                         "or remove it"))
+    # The directory of people and teams (`quenching.specs.directory`) and the areas
+    # (`quenching.specs.areas`), the iterations and milestones (`quenching.specs.iterations`):
+    # the read kept what it could and named the rest; every issue is a `warn`, the remedy is an
+    # edit of the file.
+    for issue in (cfg.get("directoryIssues", []) + cfg.get("areaIssues", [])
+                  + cfg.get("planIssues", []) + cfg.get("serviceIssues", [])
+                  + cfg.get("flowIssues", []) + cfg.get("roleIssues", [])):
+        extra = {k: v for k, v in issue.items() if k not in ("code", "message")}
+        findings.append(_finding(issue["code"], "warn", issue["message"], path=CONFIG_FILE,
+                                 remedy=f"fix `specs.{issue['key']}` in the store branch's "
+                                        f"quenching.json (or {CONFIG_FILE})", **extra))
     if cfg["unknownBackend"]:
         findings.append(_finding("sp-config-unknown-backend", "warn",
                                  f"{CONFIG_FILE} declares backend `{cfg['unknownBackend']}`, "
@@ -230,6 +327,7 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
                                              listing_suspect_message(gh.repo, gh.open_issues),
                                              openIssues=gh.open_issues,
                                              remedy=GH_LISTING_SUSPECT_REMEDY))
+    findings.extend(_service_findings(root, cfg))
     return _emit_doctor(args, root, findings)
 
 

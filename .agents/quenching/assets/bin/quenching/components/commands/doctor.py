@@ -26,6 +26,7 @@ import re
 from quenching.common.io import read_text
 from quenching.common.output import finding, report_findings
 from quenching.components.commands.lint import lint_dangling
+from quenching.components.harness import harness_findings
 from quenching.components.hooks import hook_ladder_findings
 from quenching.components.surface import (COMMANDS_DIR, SKILL_FILE, SURFACE_MISSING,
                                           agent_definitions, claude_side, load_surface,
@@ -84,6 +85,7 @@ def _doctor_findings(surface: dict) -> list[dict]:
                                           {"command": c["command"], "path": c["relpath"]}))
 
     findings.extend(_wider_findings(surface["root"]))
+    findings.extend(harness_findings(surface["root"]))
     return findings
 
 

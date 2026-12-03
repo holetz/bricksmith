@@ -1,7 +1,9 @@
 """`next` — THE single next action, and the ranking behind `--front`.
 
-The ranking lives here and nowhere else: four lexicographic factors, plus a live `plan/<id>-<handle>`
-ref that outranks all four in both directions.
+The build ranking lives here and nowhere else: four lexicographic factors, plus a live
+`plan/<id>-<handle>` ref that outranks all four in both directions. The DEMAND order — class of
+service, due and WSJF (spec 758) — is `cq specs rank`'s (`quenching.specs.service.rank_key`); it
+reads the same `priority.level` as a tie-break and never reorders what this returns.
 
 `--spec` has three live consumers — `/quenching-specs execute`, the gate bank of
 `/quenching-specs develop`, and the conclude text tests. `--front` was kept
@@ -19,7 +21,10 @@ from quenching.common.git import _git
 from quenching.specs.backends import open_backend
 from quenching.specs import claims
 from quenching.specs.backends.base import SpecBackend
+from quenching.specs.areas import scope_matches, spec_scope
 from quenching.specs.commands.epic import cmd_next_epic, pr_states
+from quenching.specs.commands.read import scope_filters
+from quenching.specs.config import load_config
 from quenching.specs.commands.output import Emitter, display_locator, front_fields, read_one
 from quenching.specs.commands import promote
 from quenching.specs.members import read_members
@@ -323,8 +328,13 @@ def _next_front(args, root: str, out: Emitter) -> int:
     backend, err = open_backend(root)
     if err:
         return out.emit_err(args.json, err)
+    cfg = load_config(root)
+    flt = scope_filters(args, root, cfg)
     cands = [_candidate(backend, s, schema, heads, current, root)
              for s in backend.list_specs("plans")]
+    if flt:
+        # The front of one scope (spec 752): the same rule `list --team/--area/...` applies.
+        cands = [c for c in cands if scope_matches(spec_scope(c["_info"], cfg), **flt)]
     cands.sort(key=_order_key(getattr(args, "order", "rank")))
     ranked = []
     merged_not_archived = []
@@ -366,6 +376,7 @@ def _next_front(args, root: str, out: Emitter) -> int:
            "mergedNotArchived": merged_not_archived,
            "claimsAvailable": claim_snap["available"],
            "claimedExcluded": claimed_excluded,
+           **({"scope": flt} if flt else {}),
            "candidates": ranked}
     if args.json:
         print(json.dumps(obj, indent=2, ensure_ascii=False))

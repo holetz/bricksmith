@@ -2,7 +2,7 @@
 allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Bash(python3:*), Bash(py:*), Read, Grep, Glob, Write, Edit, Task, AskUserQuestion
 ---
 
-# /quenching-components command-eval — measure whether a skill teaches anything
+# /quenching-components command-eval — measure whether a component changes the outcome
 
 ## Resolving the tool
 
@@ -10,15 +10,15 @@ Resolve `.agents/quenching/bin/cq components` per
 [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
 §Resolving the tool.
 
-**Input**: optionally a skill name. If omitted, infer from context; if more than one is plausible,
+**Input**: optionally a target: a skill name, or a non-skill component — a rule under `.agents/rules/`, a hook, an agent, or one line of `AGENTS.md`. If omitted, infer from context; if more than one is plausible,
 put a decision sheet ([specs-develop/questions.md](.agents/quenching/references/specs-develop/questions.md) §1) and end the turn.
 
 ## Workflow
 
-### 1. Select the skill and check its floor
-Resolve the skill folder. Run `components_read(verb="lint", path=<skill-folder>)`: an **error** means the skill
+### 1. Select the target and check its floor
+Resolve the target. A non-skill target (rule, hook, agent, `AGENTS.md` line) has no skill folder and no `lint` floor: record its `{kind, path}` as the `target` of `evals.json` and skip `lint`. For a skill, resolve the skill folder and run `components_read(verb="lint", path=<skill-folder>)`: an **error** means the skill
 does not load as intended — report it and stop. Record a **warn** and continue.
-**Done when:** one skill is named back to the user and `lint` has run.
+**Done when:** one target is named back to the user and, for a skill, `lint` has run.
 
 ### 2. Read the command as its own specification
 Read the command file and every reference it points to. The description's promise —
@@ -34,9 +34,9 @@ should-not-trigger prompts step 7 needs.
 **Done when:** every branch has a case and every case has at least one observable assertion.
 
 ### 4. Present ONE plan → gate on the OK
-Show: the skill, the case list with each case's branch and assertions, the arm count
+Show: the target, the case list with each case's branch and assertions, the arm count
 (cases × 2), and the trigger prompts. State the cost plainly — this is the one skill on the front
-that spawns subagents per run, and the human is authorizing that spend.
+that spawns a process or subagent per arm, and the human is authorizing that spend.
 **Done when:** the user has answered; declined → nothing written, run ends.
 
 ### 5. Write the case set, then run both arms
@@ -44,8 +44,7 @@ Write `evals.json` beside the skill it measures — `.agents/evals/<name>/` in a
 (the skill name, never the generated `.claude/skills/` bridge), `.agents/quenching/assets/evals/<path>/`
 in this plugin, `<path>` mirroring the command path
 ([components-command-eval/evaluation.md](.agents/skills/quenching-components/references/components-command-eval/evaluation.md)
-§Where the artifacts live). Then, per case, dispatch **two** `Task` subagents — one told the
-skill is available, one given the same prompt with no reference to it. Pin both to the session
+§Where the artifacts live). Then, per case, run **two** arms — `with` (the component present) and `without` (the component removed from that arm's environment, and no reference to it in the prompt). The honest `without` is a **separate process**: a fresh `claude -p` whose settings omit the component, the `with` arm running the same settings with it enabled. When the run can only dispatch `Task` subagents, which inherit the session's plugin registry, it **downgrades its claim** and says so in the report. Pin both arms to the session
 model; **never `haiku`**. Record each arm's
 output, token count, and duration.
 
@@ -68,7 +67,7 @@ behind it, and apply on its own OK — then re-run `components_read(verb="lint")
 **Done when:** the rates are reported and the edit is applied or declined.
 
 ### 8. Report
-The skill; cases run; pass rate with and without, and the delta; tokens and duration for each arm;
+The target; the `ARMS:` line (`ARMS: separate-process`, or `ARMS: task-subagent — downgraded: <reason>` when the without arm could not be a separate process); cases run; pass rate with and without, and the delta; tokens and duration for each arm;
 every assertion graded `unknown` and why; the trigger hit rates; and the artifacts written. Say
 plainly when the delta is **zero**.
 **Done when:** the delta is stated in the report as a number.

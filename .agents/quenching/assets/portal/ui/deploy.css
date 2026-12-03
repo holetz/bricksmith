@@ -1,0 +1,14 @@
+/* Página Módulos (#/modules): só variáveis declaradas em ui.css. */
+.dep { overflow-y: auto; max-width: 900px; }
+.dep .chip { border-radius: var(--radius-pill); padding: 0 var(--space-3); font-size: var(--step--1); background: var(--chip-bg); color: var(--chip-ink); }
+.dep .chip.dep-ok { color: var(--ok); }
+.dep .chip.dep-warn { color: var(--warn); }
+.dep-bad, .dep .chip.dep-bad { color: var(--bad); }
+.dep-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.dep-row { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-2); padding: var(--space-3); display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; }
+.dep-row p { flex-basis: 100%; margin: 0; }
+.dep-actions { display: flex; gap: var(--space-3); margin: var(--space-4) 0; }
+.dep-actions .primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: var(--radius-2); padding: 0 var(--space-4); }
+.dep-actions .primary:disabled { opacity: 0.5; }
+.dep-changes, .dep-notes { font-family: var(--font-mono); font-size: var(--step--1); max-height: 360px; overflow-y: auto; }
+.dep-conflicts { color: var(--bad); }

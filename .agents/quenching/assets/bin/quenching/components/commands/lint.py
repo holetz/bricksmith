@@ -19,7 +19,7 @@ from quenching.common.frontmatter import parse_frontmatter
 from quenching.components.cq_calls import check_cq_calls, extract_calls
 from quenching.components.hooks import hook_ladder_findings
 from quenching.components import mcp_citations
-from quenching.components.surface import (COMMANDS_DIR, REFERENCES_DIR, SKILL_FILE,
+from quenching.components.surface import (AGENTS_DIR, COMMANDS_DIR, REFERENCES_DIR, SKILL_FILE,
                                           SURFACE_MISSING,
                                           _quoted_phrases, agent_definitions,
                                           body_after_frontmatter, discover_commands,
@@ -1168,10 +1168,13 @@ def resolve_lint_targets(path_arg: str | None, root: str) -> tuple[str, list[dic
 
 def surface_root_of(base: str, root: str) -> str:
     """The surface root that judges `base`: `base` itself when it holds `commands/`, else the
-    nearest ancestor whose `commands/` contains it, else the cwd surface `root`."""
+    nearest ancestor whose `commands/` contains it, else the cwd surface `root`. A generic
+    surface (`skills/` and no `commands/`, as the source of quenching) is its own root too."""
     probe = os.path.abspath(base)
     if os.path.basename(probe) == COMMANDS_DIR:
         return os.path.dirname(probe)
+    if os.path.isdir(entry_points_dir(probe)):
+        return probe
     while True:
         commands = os.path.join(probe, COMMANDS_DIR)
         if os.path.isdir(commands) and (probe == os.path.abspath(base)
@@ -1183,7 +1186,20 @@ def surface_root_of(base: str, root: str) -> str:
         probe = parent
 
 
+def source_behind(root: str) -> str | None:
+    """The source of quenching beside a deployed `.agents/` surface, else `None`: in the repo that
+    builds quenching, a bare lint reads what was changed, never the copy the deploy left behind."""
+    if os.path.basename(os.path.normpath(root)) != AGENTS_DIR:
+        return None
+    source = os.path.join(os.path.dirname(os.path.abspath(root)), "quenching")
+    return source if plugin_prefix(source) == "quenching" else None
+
+
 def cmd_lint(args, root: str) -> int:
+    deployed = None if args.path else root
+    source = source_behind(root) if deployed else None
+    if source:
+        root = source
     base, commands, references = resolve_lint_targets(args.path, root)
     if not commands and not os.path.isfile(os.path.abspath(args.path or base)) \
             and agent_definitions(base):
@@ -1255,6 +1271,7 @@ def cmd_lint(args, root: str) -> int:
 
     header = f"components lint — {base} ({plural(len(commands), 'command')}"
     header += f", {plural(len(references), 'reference')})" if references else ")"
-    return report_findings(args.json, header,
-                           {"root": base, "commandCount": len(commands),
-                            "referenceCount": len(references)}, findings, "command")
+    summary = {"root": base, "commandCount": len(commands), "referenceCount": len(references)}
+    if source:
+        summary["deployed"] = deployed
+    return report_findings(args.json, header, summary, findings, "command")

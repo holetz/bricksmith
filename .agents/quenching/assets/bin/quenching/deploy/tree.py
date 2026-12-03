@@ -481,7 +481,8 @@ def build_tree(source: Path, target: Path, modules: list[str], harnesses: list[s
                hooks_python: list[str] | None = None,
                projections: list[str] | None = None,
                workspace: bool = False,
-               worktree_setup: str | None = None) -> dict:
+               worktree_setup: str | None = None,
+               dispatch: dict | None = None) -> dict:
     manifest = load_modules(source)
     selected = _selected_modules(manifest, modules)
     if not selected:
@@ -537,8 +538,15 @@ def build_tree(source: Path, target: Path, modules: list[str], harnesses: list[s
     # The hooks the selected modules declare, installed in `.claude/settings.json` by `cli`; Claude
     # Code and the GitHub Copilot harness both read that file, so the bodies travel with `claude`.
     hooks = _declared_hooks(selected) if "claude" in harnesses else []
+    # `shared.dispatch`: the PreToolUse timeout the target declared, and its own bodies, which
+    # join the dispatcher entry of their pair and stay where the repository keeps them.
+    dispatch = dispatch or {}
+    if hooks and dispatch.get("timeout"):
+        hooks = [{**hook, "timeout": dispatch["timeout"]} if hook["event"] == "PreToolUse" else hook
+                 for hook in hooks]
+    project = list(dispatch.get("bodies") or []) if "claude" in harnesses else []
     # Every entry runs the dispatcher, which runs the bodies; both travel.
-    if hooks:
+    if hooks or project:
         _add_tree(tree, source, f"assets/hooks/{claude_settings.DISPATCH}.py")
         sweep.append(PAYLOAD + "/assets/hooks")
     for hook in hooks:
@@ -744,10 +752,10 @@ def build_tree(source: Path, target: Path, modules: list[str], harnesses: list[s
         # The hooks' own prefix: never `uv` (`mcpfiles.direct_prefix`), recorded so it does not flap.
         prefix = list(hooks_python or python or claude_settings.PYTHON)
         # A registered `.mcp.json` server is approved by name, so it starts without a prompt.
-        settings = {"hooks": claude_settings.desired_entries(hooks, prefix),
+        settings = {"hooks": claude_settings.desired_entries([*hooks, *project], prefix),
                     "attribution": dict(claude_settings.ATTRIBUTION),
                     "mcpjson": bool(mcp)}
-        document["claudeSettings"] = {"hooks": [hook["name"] for hook in hooks],
+        document["claudeSettings"] = {"hooks": [hook["name"] for hook in [*hooks, *project]],
                                       "attribution": sorted(claude_settings.ATTRIBUTION),
                                       "command": prefix, "mcpjson": bool(mcp),
                                       "permissions": []}

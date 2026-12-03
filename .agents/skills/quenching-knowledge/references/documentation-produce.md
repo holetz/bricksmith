@@ -53,9 +53,14 @@ existing site layer. Present the ordered stages, files each stage may write, man
 denominator, round cap, build fallback, delivery destination and source-gap policy. **Done when:**
 the user gives one OK or the run stops with no stage invoked.
 
-When `--desde <ref>` is present, validate the ref with `git rev-parse`, read the prior plan and pass
-the resulting changed-source set to plan, write and review. An invalid ref or missing prior plan
-falls back to the complete run and is recorded in the report; the full run remains the default.
+When `--desde <ref>` is present, resolve the ref and the changed-source set in one call —
+`git_read(verb="history_diff", revs=["<ref>"], name_only=true)`, already inside `Bash(cq:*)`; this
+flow runs no raw `git` — read the prior plan, and pass the payload's `paths` to plan, write and
+review. Only `ok: false` from that call is an invalid ref; it, or a missing prior plan, falls back to
+the complete run and the report names the cause (`fallback: ref-invalid: <git's message>` or
+`fallback: no-prior-plan`). A call that was denied or could not run is never an invalid ref: stop
+at this step and name the denial, never degrade to the full run in silence. The full run remains
+the default.
 
 ### 2. Establish the site layer
 

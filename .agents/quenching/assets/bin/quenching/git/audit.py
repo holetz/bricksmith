@@ -436,6 +436,41 @@ SURFACE = re.compile(r"^\.github/(?:workflows|actions)/|" + SETTINGS_AT + r"|(^|
                      r"|(^|/)(?:\.gitlab-ci|bitbucket-pipelines)\.ya?ml$"
                      r"|^(?!" + DOCS_TEMPLATE + r"$)(?:.*/)?azure-pipelines[^/]*\.ya?ml$"   # the one template the plugin distributes is not this repo's CI
                      r"|(^|/)\.(?:circleci|buildkite)/")
+PROSE_KEYS = frozenset(("description", "version", "keywords", "author", "license", "homepage",
+                        "repository", "category"))   # a manifest value no host executes, proved by its exact path
+MARKETPLACE_PROSE = frozenset(("owner",))
+
+
+def _prose_only(old, new, marketplace: bool) -> bool:
+    """True when two parsed manifests differ ONLY in the value of a prose key at an exact path: the
+    top level, `plugins[i]` (by index, so a reorder is a change) and, for a marketplace, `owner` and
+    `metadata.description`/`metadata.version`. A key added or removed, any other key, any other
+    shape: False, and the caller reads the diff by line as before."""
+    def same(a, b, prose, nested=None) -> bool:
+        if not (isinstance(a, dict) and isinstance(b, dict)) or a.keys() != b.keys():
+            return False
+        for key in a:
+            if key in prose:
+                continue
+            if nested and key in nested:
+                if not nested[key](a[key], b[key]):
+                    return False
+            elif a[key] != b[key]:
+                return False
+        return True
+
+    def plugins(a, b) -> bool:
+        return (isinstance(a, list) and isinstance(b, list) and len(a) == len(b)
+                and all(same(x, y, PROSE_KEYS) for x, y in zip(a, b)))
+
+    def metadata(a, b) -> bool:
+        return same(a, b, frozenset(("description", "version")))
+
+    if not marketplace:
+        return same(old, new, PROSE_KEYS)
+    return same(old, new, PROSE_KEYS | MARKETPLACE_PROSE, {"plugins": plugins, "metadata": metadata})
+
+
 GRANT_KEYS = ("tools", "allowed-tools")
 DENY_KEYS = ("disallowedTools",)
 DOCS = re.compile(r"^docs/")
@@ -873,6 +908,10 @@ def _grants(cwd: str, base: str, tip: str, changed: list[str], env: dict[str, st
     `+`/`-` line read (`(no line read)`), a changed block it cannot read whole (`(unparsed frontmatter)`), and a sensitive
     file deleted (`(deleted)`), and every symlink the branch adds or repoints, at any path
     (`(symlink)`), its target never read. Unchanged never appears, nor a narrowing that removes no surface line.
+    A plugin or marketplace manifest is the one surface read as JSON: an edit that changes only the value of a
+    prose key at an exact path (`PROSE_KEYS`, `plugins[i]` by index, a marketplace's `owner` and
+    `metadata.description`/`metadata.version`) adds nothing; any other difference, or JSON that does not
+    parse on either side, is read by line as above.
     Two relocations are not a widening, and only on proof: a path in `generated` (a byte-for-byte copy of
     its source that exists at the tip) adds nothing the source does not hold, and the source is audited
     itself when it changed; and a `tools:` entry that is exactly the namespace rewrite
@@ -955,6 +994,12 @@ def _grants(cwd: str, base: str, tip: str, changed: list[str], env: dict[str, st
                     removed = []
                 if removed:
                     found.append({"path": path, "kind": kind, "added": removed})
+        if surface and old is not None and (manifest := MANIFEST.search(path)):
+            try:
+                if _prose_only(json.loads(old), json.loads(new), manifest.group(1) == "marketplace"):
+                    continue   # only prose values changed, by exact path: nothing a host executes
+            except ValueError:
+                pass           # unparseable on either side: the line reading below, as before
         if surface:
             # `--text`: a `-diff`/`binary` attribute (the base's or the branch's) would print no line
             code, out, err = _patch(cwd, f"{base}...{tip}", path, env, cache, changed)

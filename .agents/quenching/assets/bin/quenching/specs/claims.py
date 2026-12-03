@@ -19,15 +19,17 @@ import secrets
 
 from quenching.common.config import load_config, namespace
 from quenching.common.git import _git_run
+from quenching.common.identity import CLAIM_REFS, LEASE_EMAIL
 from quenching.config.autonomy import coerce as coerce_autonomy
 
-CLAIMS = "refs/quenching/claims/"
+CLAIMS = CLAIM_REFS
 REMOTE_CLAIMS = "refs/quenching/remote-claims/"
 LEASE_FILE = "lease.json"
 SKEW = datetime.timedelta(minutes=2)
-# The lease travels to the remote: its commit never carries the user's identity.
-IDENTITY = {"GIT_AUTHOR_NAME": "quenching", "GIT_AUTHOR_EMAIL": "quenching@localhost",
-            "GIT_COMMITTER_NAME": "quenching", "GIT_COMMITTER_EMAIL": "quenching@localhost"}
+# The lease travels to the remote: its commit never carries the user's identity. The allowlist
+# exempts this one address on the claims namespace (`common/identity.py`).
+IDENTITY = {"GIT_AUTHOR_NAME": "quenching", "GIT_AUTHOR_EMAIL": LEASE_EMAIL,
+            "GIT_COMMITTER_NAME": "quenching", "GIT_COMMITTER_EMAIL": LEASE_EMAIL}
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
 
 

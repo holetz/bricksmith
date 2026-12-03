@@ -20,7 +20,9 @@ Close according to the track — §Approval owns the screen:
   argue for, as option A (recommended), carrying the signal in its own text: approve, refine (with
   the lens the signal names), or stop. Choosing refine IS the OK to restamp `complexity` if the depth
   grew; apply both and re-enter at step 3. A pass where refine already ran recommends approving and
-  names what the argument settled — never the refine the human already took.
+  names what the argument settled — never the refine the human already took. The human choosing
+  approve stamps `specs_write(verb="record", spec=<id>, name="approved", by="human-in-context")`:
+  the choice on the sheet is the go, so the stamp never asks it a second time.
 
 **A refine re-enters the pass; it never restarts it.** What compose already wrote stays written —
 the refine buys the argument the first pass did not have, over the artifact it drafted.
@@ -45,7 +47,7 @@ blocks:
    to the close's recommendation**; the track and what it changed about who answered; how many
    questions were asked and answered, and how many answers the pass gave from evidence with an
    assumption named; **what refine overturned**, if anything; **an `approved` stamped
-   `by: session`, `by: human` or `by: orchestrator-forced` on its own line**; the sections edited;
+   `by: session`, `by: human-in-context` or `by: orchestrator-forced` on its own line**; the sections edited;
    whether surface refinement ran and, when it did, its group's task count; the records stamped; the routed offers and
    whether each was taken; the stage before and after, and whether it landed where the pass expected.
 2. **Parked into `## Discoveries`** — optional, and every line **quoted**.

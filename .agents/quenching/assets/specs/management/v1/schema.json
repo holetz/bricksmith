@@ -1,0 +1,622 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "management/v1",
+  "title": "quenching management contract",
+  "description": "The versioned shape of the management payloads `cq --json`, the MCP tools and the portal API serve alike. Additive within v1: every entity is open (`additionalProperties: true`), so a consumer tolerates unknown keys; removing or renaming a field, or making an optional one required, is `management/v2`.",
+  "x-version": "1.8.0",
+  "type": "object",
+  "required": ["schema", "version", "kind"],
+  "properties": {
+    "schema": {"const": "management/v1"},
+    "version": {"type": "string", "description": "the contract's semver, from `x-version`"},
+    "kind": {"type": "string", "description": "which payload follows: `specList` (cq specs list), `specStatus` (cq specs status), `personList` (cq specs people), `teamList` (cq specs teams), `actor` (cq specs whoami), `activity` (cq specs activity), `areaList` (cq specs areas), `rankList` (cq specs rank), `flow` (cq specs flow), `forecast` (cq specs forecast), `capacity` (cq specs capacity), `chatContext` (cq specs context); later members add kinds within v1"}
+  },
+  "additionalProperties": true,
+  "$defs": {
+    "id": {"type": ["string", "integer"]},
+    "date": {"type": ["string", "null"], "description": "ISO date (YYYY-MM-DD) or null"},
+    "specList": {
+      "type": "object",
+      "required": ["schema", "version", "kind", "ok", "count", "specs"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "specList"},
+        "ok": {"type": "boolean"},
+        "backend": {"type": ["string", "null"]},
+        "root": {"type": ["string", "null"]},
+        "lean": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}},
+        "unavailable": {"type": "array", "items": {"type": "string"}},
+        "returned": {"type": "integer"},
+        "offset": {"type": "integer"},
+        "nextOffset": {"type": ["integer", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "specRow": {
+      "type": "object",
+      "description": "One spec on a listing. Lean rows (MCP, `list --json`), full rows (`list --json --full`) and portal rows (`/api/specs`) share the three required keys; the CLI and MCP rows also carry `path`.",
+      "required": ["id", "title", "phase"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"type": "string"},
+        "phase": {"type": "string"},
+        "path": {"type": "string"},
+        "folder": {"type": "string"},
+        "legacy": {"type": "boolean"},
+        "state": {"type": ["string", "null"]},
+        "stage": {"type": ["string", "null"]},
+        "date": {"$ref": "#/$defs/date"},
+        "outcome": {"type": ["string", "null"]},
+        "records": {"type": ["object", "array"]},
+        "tasks": {"$ref": "#/$defs/taskCount"},
+        "claim": {"type": ["object", "null"]},
+        "epic": {"type": ["string", "integer", "null"]},
+        "workItemType": {"type": ["string", "null"]},
+        "unreadable": {"type": ["string", "null"]},
+        "team": {"type": ["string", "null"], "description": "team id (spec 752)"},
+        "teamVia": {"type": ["string", "null"], "description": "where `team` comes from: declared, area or subject (spec 752)"},
+        "area": {"type": ["string", "null"], "description": "area id (spec 752)"},
+        "areaVia": {"type": ["string", "null"], "description": "where `area` comes from: declared or inferred (spec 752)"},
+        "owner": {"type": ["string", "null"], "description": "person id (spec 752)"},
+        "assignees": {"type": "array", "items": {"type": "string"}, "description": "person ids (spec 752)"},
+        "iteration": {"type": ["string", "null"], "description": "iteration id (spec 753)"},
+        "milestone": {"type": ["string", "null"], "description": "milestone id (spec 753)"},
+        "classOfService": {"enum": ["expedite", "fixed-date", "standard", "intangible", null], "description": "spec 758"},
+        "due": {"$ref": "#/$defs/date"},
+        "dueVia": {"type": ["string", "null"], "description": "where the effective `due` comes from: declared or milestone (spec 758)"},
+        "service": {"$ref": "#/$defs/service"}
+      },
+      "additionalProperties": true
+    },
+    "taskCount": {
+      "type": "object",
+      "required": ["checked", "blocked", "total"],
+      "properties": {
+        "checked": {"type": "integer"},
+        "blocked": {"type": "integer"},
+        "total": {"type": "integer"}
+      },
+      "additionalProperties": true
+    },
+    "specStatus": {
+      "type": "object",
+      "required": ["schema", "version", "kind", "ok", "id", "title", "phase", "stage", "records",
+                   "sections", "tasks", "path"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "specStatus"},
+        "ok": {"type": "boolean"},
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"type": "string"},
+        "phase": {"type": "string"},
+        "folder": {"type": "string"},
+        "stage": {"type": "string"},
+        "date": {"$ref": "#/$defs/date"},
+        "verification": {"type": "string"},
+        "records": {"type": "object"},
+        "ready": {"type": ["object", "null"]},
+        "sections": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["heading", "state"],
+            "properties": {
+              "heading": {"type": "string"},
+              "state": {"enum": ["filled", "empty", "absent"]}
+            },
+            "additionalProperties": true
+          }
+        },
+        "tasks": {"$ref": "#/$defs/taskCount"},
+        "promote": {"type": ["object", "null"]},
+        "path": {"type": "string"},
+        "claim": {"type": ["object", "null"]},
+        "level": {"type": "string"},
+        "composition": {"type": "object"},
+        "team": {"type": ["string", "null"], "description": "team id (spec 752)"},
+        "teamVia": {"type": ["string", "null"], "description": "where `team` comes from: declared, area or subject (spec 752)"},
+        "area": {"type": ["string", "null"], "description": "area id (spec 752)"},
+        "areaVia": {"type": ["string", "null"], "description": "where `area` comes from: declared or inferred (spec 752)"},
+        "areaCandidates": {"type": "array", "items": {"type": "string"}, "description": "the areas tied when none was inferred (spec 752)"},
+        "iteration": {"type": ["string", "null"], "description": "iteration id (spec 753)"},
+        "iterationStart": {"$ref": "#/$defs/date"},
+        "iterationEnd": {"$ref": "#/$defs/date"},
+        "iterationState": {"type": ["string", "null"], "description": "future, current, past or undated on the day read (spec 753)"},
+        "iterationTeam": {"type": ["string", "null"], "description": "the iteration's team (spec 753)"},
+        "milestone": {"type": ["string", "null"], "description": "milestone id (spec 753)"},
+        "milestoneDue": {"$ref": "#/$defs/date"},
+        "owner": {"type": ["string", "null"], "description": "person id (spec 752)"},
+        "assignees": {"type": "array", "items": {"type": "string"}, "description": "person ids (spec 752)"},
+        "service": {"$ref": "#/$defs/service"}
+      },
+      "additionalProperties": true
+    },
+    "epic": {
+      "type": "object",
+      "description": "A composite spec (story, feature or epic) and its members.",
+      "required": ["id", "title"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "title": {"type": "string"},
+        "level": {"type": "string"},
+        "progress": {"type": "object"},
+        "members": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+      },
+      "additionalProperties": true
+    },
+    "personList": {
+      "type": "object",
+      "description": "The directory's people (`cq specs people`, spec 751).",
+      "required": ["schema", "version", "kind", "ok", "count", "people"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "personList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "people": {"type": "array", "items": {"$ref": "#/$defs/person"}}
+      },
+      "additionalProperties": true
+    },
+    "areaList": {
+      "type": "object",
+      "description": "The store's areas (`cq specs areas`, spec 752); with `path`, only the area(s) owning it.",
+      "required": ["schema", "version", "kind", "ok", "count", "areas"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "areaList"},
+        "ok": {"type": "boolean"},
+        "path": {"type": "string"},
+        "count": {"type": "integer"},
+        "areas": {"type": "array", "items": {"$ref": "#/$defs/area"}}
+      },
+      "additionalProperties": true
+    },
+    "iterationList": {
+      "type": "object",
+      "description": "The store's iterations with their derived state (`cq specs iterations`, spec 753).",
+      "required": ["schema", "version", "kind", "ok", "count", "iterations"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "iterationList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "iterations": {"type": "array", "items": {"$ref": "#/$defs/iteration"}}
+      },
+      "additionalProperties": true
+    },
+    "iterationDetail": {
+      "type": "object",
+      "description": "One iteration and the specs committed to it (`cq specs iterations <id>`, spec 753).",
+      "required": ["schema", "version", "kind", "ok", "iteration", "count", "specs"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "iterationDetail"},
+        "ok": {"type": "boolean"},
+        "iteration": {"$ref": "#/$defs/iteration"},
+        "count": {"type": "integer"},
+        "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}}
+      },
+      "additionalProperties": true
+    },
+    "milestoneList": {
+      "type": "object",
+      "description": "The store's milestones with their derived state (`cq specs milestones`, spec 753).",
+      "required": ["schema", "version", "kind", "ok", "count", "milestones"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "milestoneList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "milestones": {"type": "array", "items": {"$ref": "#/$defs/milestone"}}
+      },
+      "additionalProperties": true
+    },
+    "milestoneDetail": {
+      "type": "object",
+      "description": "One milestone and the specs that deliver it (`cq specs milestones <id>`, spec 753).",
+      "required": ["schema", "version", "kind", "ok", "milestone", "count", "specs"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "milestoneDetail"},
+        "ok": {"type": "boolean"},
+        "milestone": {"$ref": "#/$defs/milestone"},
+        "count": {"type": "integer"},
+        "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}}
+      },
+      "additionalProperties": true
+    },
+    "service": {
+      "type": "object",
+      "description": "A spec's class of service, its effective due and the WSJF drafted from its relative cost of delay, every component shown (spec 758). States are open text.",
+      "properties": {
+        "classOfService": {"type": "string", "description": "expedite, fixed-date, standard or intangible; standard when none is declared"},
+        "classVia": {"type": "string", "description": "declared or default"},
+        "due": {"$ref": "#/$defs/date"},
+        "dueVia": {"type": ["string", "null"], "description": "declared or milestone"},
+        "dueMilestone": {"type": ["string", "null"], "description": "the milestone id the due comes from"},
+        "dueState": {"type": ["string", "null"], "description": "open, near (within the fixed-date lead) or late on the day read"},
+        "daysToDue": {"type": ["integer", "null"], "description": "days from the day read to the due; negative when late"},
+        "business": {"type": ["integer", "null"], "description": "relative business value"},
+        "time": {"type": ["integer", "null"], "description": "relative time criticality"},
+        "risk": {"type": ["integer", "null"], "description": "relative risk reduction or opportunity enablement"},
+        "costOfDelay": {"type": ["integer", "null"], "description": "business + time + risk; null while one is missing"},
+        "size": {"type": ["string", "null"], "description": "the relative t-shirt size declared, if any"},
+        "jobSize": {"type": "integer", "description": "the WSJF divisor, relative"},
+        "jobSizeVia": {"type": "string", "description": "size, complexity or default"},
+        "wsjf": {"type": ["number", "null"], "description": "costOfDelay / jobSize, two decimals"},
+        "missing": {"type": "array", "items": {"type": "string"}, "description": "the cost-of-delay components not declared"},
+        "ageDays": {"type": ["integer", "null"], "description": "days since the spec was captured"}
+      },
+      "additionalProperties": true
+    },
+    "rankList": {
+      "type": "object",
+      "description": "The open front in class-of-service order (`cq specs rank`, spec 758): each row carries `rank`, `tier` (0 expedite, 1 fixed-date near or late, 2 by WSJF, 3 intangible), `reason` and `service`.",
+      "required": ["schema", "version", "kind", "ok", "count", "specs"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "rankList"},
+        "ok": {"type": "boolean"},
+        "day": {"$ref": "#/$defs/date"},
+        "policy": {"type": "object", "description": "the classes-of-service policy in force"},
+        "count": {"type": "integer"},
+        "returned": {"type": "integer", "description": "with `--limit`: how many rows came; `count` stays the total"},
+        "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}}
+      },
+      "additionalProperties": true
+    },
+    "percentiles": {
+      "type": "object",
+      "description": "Values at the 50th, 85th and 95th percentile, keyed `\"50\"`, `\"85\"`, `\"95\"` (spec 754): days, a count or `{days, date}`, per the block that carries them. Absent wherever the block's `status` is `insufficient-history`.",
+      "properties": {"50": {}, "85": {}, "95": {}},
+      "additionalProperties": true
+    },
+    "flowHistory": {
+      "type": "object",
+      "description": "The throughput window (spec 754): the departures (specs archived `done`) of `days` days from `since` to `until`; `source` events, records or events+records; `status` ok, or insufficient-history below `minSamples`.",
+      "properties": {
+        "status": {"type": "string"},
+        "since": {"type": ["string", "null"]},
+        "until": {"$ref": "#/$defs/date"},
+        "days": {"type": "integer"},
+        "departures": {"type": "integer"},
+        "minSamples": {"type": "integer"},
+        "source": {"type": ["string", "null"]},
+        "abandoned": {"type": "integer"},
+        "undated": {"type": "integer"},
+        "perDay": {"type": "number"}
+      },
+      "additionalProperties": true
+    },
+    "flow": {
+      "type": "object",
+      "description": "Flow metrics (`cq specs flow`, spec 754): `throughput` of the window, `sle` (cycle-time percentiles from `policy.cycleStart` to the archive) and `aging` (each open spec in progress with its `ageDays` and `flag`: over-sle, near-sle, ok or insufficient-history). States are open text.",
+      "required": ["schema", "version", "kind", "ok", "history"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "flow"},
+        "ok": {"type": "boolean"},
+        "day": {"$ref": "#/$defs/date"},
+        "policy": {"type": "object", "description": "`specs.flow` in force"},
+        "feed": {"type": "string"},
+        "history": {"$ref": "#/$defs/flowHistory"},
+        "throughput": {
+          "type": "object",
+          "properties": {
+            "status": {"type": "string"},
+            "perWeek": {"type": "array", "items": {"type": "integer"}},
+            "weekPercentiles": {"$ref": "#/$defs/percentiles"}
+          },
+          "additionalProperties": true
+        },
+        "sle": {
+          "type": "object",
+          "properties": {
+            "status": {"type": "string"},
+            "cycleStart": {"type": "string"},
+            "percentiles": {"$ref": "#/$defs/percentiles"},
+            "sleDays": {"type": "integer"}
+          },
+          "additionalProperties": true
+        },
+        "aging": {
+          "type": "object",
+          "properties": {
+            "count": {"type": "integer"},
+            "specs": {"type": "array", "items": {"type": "object", "properties": {"id": {"$ref": "#/$defs/id"}, "ageDays": {"type": "integer"}, "flag": {"type": "string"}}, "additionalProperties": true}}
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "forecast": {
+      "type": "object",
+      "description": "The Monte Carlo over the history's daily throughput (`cq specs forecast`, spec 754). `target.kind` is items, epic, milestone (when: `forecast.percentiles` of `{days, date}`, `suggestedDue` the p85 date, and with a due `probabilityByDue` and `risk` on-track, at-risk, off-track or late), date or iteration (how many: `forecast.percentiles` of counts, at least that many at that confidence), or dues (`forecast.specs`, each open spec with a due at its place in the rank queue). `forecast.status` is ok, done or insufficient-history; states are open text.",
+      "required": ["schema", "version", "kind", "ok", "target", "forecast"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "forecast"},
+        "ok": {"type": "boolean"},
+        "day": {"$ref": "#/$defs/date"},
+        "policy": {"type": "object", "description": "`specs.flow` in force"},
+        "history": {"$ref": "#/$defs/flowHistory"},
+        "target": {
+          "type": "object",
+          "properties": {
+            "kind": {"type": "string"},
+            "id": {"$ref": "#/$defs/id"},
+            "items": {"type": "integer"},
+            "due": {"type": ["string", "null"]},
+            "until": {"$ref": "#/$defs/date"}
+          },
+          "additionalProperties": true
+        },
+        "forecast": {
+          "type": "object",
+          "properties": {
+            "status": {"type": "string"},
+            "percentiles": {"$ref": "#/$defs/percentiles"},
+            "suggestedDue": {"type": ["string", "null"]},
+            "probabilityByDue": {"type": "number"},
+            "risk": {"type": "string"},
+            "specs": {"type": "array", "items": {"type": "object", "properties": {"id": {"$ref": "#/$defs/id"}, "position": {"type": "integer"}, "probabilityByDue": {"type": "number"}, "risk": {"type": "string"}}, "additionalProperties": true}}
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
+    "capacity": {
+      "type": "object",
+      "description": "The load check of iterations (`cq specs capacity`, spec 754), in items and relative size, never hours: each entry carries `load` {count, open, done, jobSize, openJobSize}, the `planned` specs, the team's `history` per past iteration and `perIteration` percentiles, and for a current or future iteration `probabilityFits` with `verdict` fits, tight, over or insufficient-history (`past` for one already over) and, with three past iterations, `sizeVerdict`. States are open text.",
+      "required": ["schema", "version", "kind", "ok", "count", "iterations"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "capacity"},
+        "ok": {"type": "boolean"},
+        "day": {"$ref": "#/$defs/date"},
+        "policy": {"type": "object", "description": "`specs.flow` in force"},
+        "count": {"type": "integer"},
+        "iterations": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "iteration": {"type": "string"},
+              "team": {"type": ["string", "null"]},
+              "state": {"type": "string"},
+              "load": {"type": "object", "properties": {"count": {"type": "integer"}, "open": {"type": "integer"}, "jobSize": {"type": "integer"}}, "additionalProperties": true},
+              "planned": {"type": "array", "items": {"type": "object", "properties": {"id": {"$ref": "#/$defs/id"}, "jobSize": {"type": "integer"}}, "additionalProperties": true}},
+              "probabilityFits": {"type": "number"},
+              "verdict": {"type": "string"},
+              "teamHistory": {"$ref": "#/$defs/flowHistory"}
+            },
+            "additionalProperties": true
+          }
+        }
+      },
+      "additionalProperties": true
+    },
+    "teamList": {
+      "type": "object",
+      "description": "The directory's teams (`cq specs teams`, spec 751).",
+      "required": ["schema", "version", "kind", "ok", "count", "teams"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "teamList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "teams": {"type": "array", "items": {"$ref": "#/$defs/team"}}
+      },
+      "additionalProperties": true
+    },
+    "activity": {
+      "type": "object",
+      "description": "The management activity feed (`cq specs activity`, spec 755): the events between `since` and `until`, oldest first; `skipped` counts the stored lines that were not events.",
+      "required": ["schema", "version", "kind", "ok", "count", "events"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "activity"},
+        "ok": {"type": "boolean"},
+        "since": {"type": ["string", "null"]},
+        "until": {"type": ["string", "null"]},
+        "count": {"type": "integer"},
+        "skipped": {"type": "integer"},
+        "events": {"type": "array", "items": {"$ref": "#/$defs/event"}}
+      },
+      "additionalProperties": true
+    },
+    "actor": {
+      "type": "object",
+      "description": "Who acts (`cq specs whoami`, spec 751): `actor` is a `person` or null; `via` names the step that matched (`env`, `github-noreply`, `git-name`); `ambiguous` lists the ids two matches left undecided.",
+      "required": ["schema", "version", "kind", "ok", "actor", "via", "ambiguous"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "actor"},
+        "ok": {"type": "boolean"},
+        "actor": {"type": ["object", "null"]},
+        "via": {"type": ["string", "null"]},
+        "ambiguous": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "chatContext": {
+      "type": "object",
+      "description": "The chat context (`cq specs context`, spec 757): one bounded snapshot an AI chat talks about the project from — the actor with its roles and the actions it may take, the teams, the current iterations, the top of the `rank` demand, the risks (dues at risk from the forecast, expedite WIP against its limit, aging WIP against the SLE), a summary of the recent activity, the capacity verdict of each current iteration and the tools a chat may call. Every list sits in a section beside `count`, its total before any cut; `budget` says the token ceiling, what the payload used and which sections the cut shortened (`truncated`: `{section, kept, dropped}`; `over` when even the empty lists did not fit). Ids, titles, names and derived fields only: no email, no section body. States are open text.",
+      "required": ["schema", "version", "kind", "ok", "actor", "demand", "risks", "budget"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "chatContext"},
+        "ok": {"type": "boolean"},
+        "day": {"$ref": "#/$defs/date"},
+        "scope": {"type": "object", "description": "the `team`, `area` and `person` the read was narrowed to"},
+        "actor": {
+          "type": "object",
+          "properties": {
+            "id": {"type": ["string", "null"]},
+            "name": {"type": ["string", "null"]},
+            "roles": {"type": "array", "items": {"type": "string"}},
+            "agent": {"type": "boolean"},
+            "mode": {"type": "string"},
+            "may": {"type": "array", "items": {"type": "string"}},
+            "mayNot": {"type": "array", "items": {"type": "string"}}
+          },
+          "additionalProperties": true
+        },
+        "teams": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+        "iterations": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+        "demand": {
+          "type": "object",
+          "properties": {
+            "count": {"type": "integer"},
+            "items": {"type": "array", "items": {"type": "object", "required": ["rank", "id"], "properties": {"rank": {"type": "integer"}, "tier": {"type": "integer"}, "id": {"$ref": "#/$defs/id"}, "title": {"type": "string"}, "reason": {"type": "string"}}, "additionalProperties": true}}
+          },
+          "additionalProperties": true
+        },
+        "risks": {
+          "type": "object",
+          "properties": {
+            "dues": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+            "expedite": {"type": "object", "properties": {"count": {"type": "integer"}, "limit": {"type": "integer"}, "over": {"type": "boolean"}, "items": {"type": "array", "items": {"$ref": "#/$defs/id"}}}, "additionalProperties": true},
+            "aging": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true}
+          },
+          "additionalProperties": true
+        },
+        "activity": {"type": "object", "properties": {"status": {"type": ["string", "null"]}, "count": {"type": "integer"}, "byKind": {"type": "object"}, "byActor": {"type": "object"}, "recent": {"type": "array"}}, "additionalProperties": true},
+        "capacity": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+        "tools": {"type": "object", "properties": {"read": {"type": "array", "items": {"type": "string"}}, "write": {"type": "array", "items": {"type": "string"}}, "confirm": {"type": "string"}}, "additionalProperties": true},
+        "budget": {"type": "object", "required": ["tokens", "used", "truncated"], "properties": {"tokens": {"type": "integer"}, "used": {"type": "integer"}, "truncated": {"type": "array", "items": {"type": "object", "properties": {"section": {"type": "string"}, "kept": {"type": "integer"}, "dropped": {"type": "integer"}}, "additionalProperties": true}}, "over": {"type": "boolean"}}, "additionalProperties": true}
+      },
+      "additionalProperties": true
+    },
+    "rolePolicy": {
+      "type": "object",
+      "description": "The role policy over the write verbs (`cq specs roles`, spec 756): `mode` (enforce, warn, off) and `agents` (allow, enforce) as open text, whether the directory holds anyone, the current actor with its roles and whether this is an agent run, and per action the roles it admits, the verbs it covers and whether the actor may take it (`why` names the warning of an allow that is not plain). A guard against mistakes, not access control.",
+      "required": ["schema", "version", "kind", "ok", "mode", "agents", "actor", "actions"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "rolePolicy"},
+        "ok": {"type": "boolean"},
+        "mode": {"type": "string"},
+        "agents": {"type": "string"},
+        "directory": {"type": "boolean"},
+        "actor": {"type": "object", "properties": {"id": {"type": ["string", "null"]}, "via": {"type": ["string", "null"]}, "roles": {"type": "array", "items": {"type": "string"}}, "ambiguous": {"type": "array", "items": {"type": "string"}}, "agent": {"type": "boolean"}}, "additionalProperties": true},
+        "count": {"type": "integer"},
+        "actions": {"type": "array", "items": {"type": "object", "required": ["action", "roles", "allowed"], "properties": {"action": {"type": "string"}, "roles": {"type": "array", "items": {"type": "string"}}, "verbs": {"type": "array", "items": {"type": "string"}}, "allowed": {"type": "boolean"}, "why": {"type": ["string", "null"]}}, "additionalProperties": true}},
+        "issues": {"type": "array", "items": {"type": "object"}}
+      },
+      "additionalProperties": true
+    },
+    "person": {
+      "type": "object",
+      "description": "A person of the store's directory (spec 751). Never an e-mail address.",
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "handles": {
+          "type": "object",
+          "properties": {
+            "github": {"type": "string"},
+            "azure": {"type": "string"}
+          },
+          "additionalProperties": true
+        },
+        "roles": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "team": {
+      "type": "object",
+      "description": "A team of the store's directory (spec 751).",
+      "required": ["id", "name"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "members": {"type": "array", "items": {"type": "string"}},
+        "areas": {"type": "array", "items": {"type": "string"}},
+        "scale": {"type": "string"}
+      },
+      "additionalProperties": true
+    },
+    "area": {
+      "type": "object",
+      "description": "A monorepo area: path globs owned by a team (spec 752).",
+      "required": ["id", "globs"],
+      "properties": {
+        "id": {"type": "string"},
+        "globs": {"type": "array", "items": {"type": "string"}},
+        "team": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "iteration": {
+      "type": "object",
+      "description": "A team's iteration (spec 753).",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "team": {"type": ["string", "null"]},
+        "start": {"$ref": "#/$defs/date"},
+        "end": {"$ref": "#/$defs/date"},
+        "state": {"type": "string", "description": "derived on the day read: future, current, past or undated (spec 753)"},
+        "handles": {"type": "object", "description": "per backend; `azure` is an iteration path (spec 753)"}
+      },
+      "additionalProperties": true
+    },
+    "milestone": {
+      "type": "object",
+      "description": "A milestone (spec 753).",
+      "required": ["id"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "due": {"$ref": "#/$defs/date"},
+        "team": {"type": ["string", "null"]},
+        "state": {"type": "string", "description": "derived on the day read: open, past or undated (spec 753)"},
+        "handles": {"type": "object", "description": "per backend; `github` is a milestone number (spec 753)"}
+      },
+      "additionalProperties": true
+    },
+    "event": {
+      "type": "object",
+      "description": "One entry of the append-only management activity feed (spec 755).",
+      "required": ["id", "at", "kind"],
+      "properties": {
+        "id": {"type": "string"},
+        "at": {"type": "string", "description": "ISO 8601 timestamp"},
+        "kind": {"type": "string", "description": "the verb: `create`, `section`, `record`, `field`, `link`, `archive`, `restore`, `remove`; later members add verbs within v1"},
+        "spec": {"$ref": "#/$defs/id"},
+        "actor": {"type": ["string", "null"], "description": "person id, when resolved"},
+        "via": {"type": ["string", "null"], "description": "the step that resolved the actor (`env`, `github-noreply`, `git-name`)"},
+        "fields": {"type": "array", "items": {"type": "string"}, "description": "the frontmatter keys or headings that changed — names, never values or bodies"},
+        "team": {"type": ["string", "null"], "description": "the spec's declared team"},
+        "area": {"type": ["string", "null"], "description": "the spec's declared area"},
+        "override": {"type": "object", "description": "the role override the write declared (spec 756): `role` and the one-line `reason`", "properties": {"role": {"type": "string"}, "reason": {"type": "string"}}, "additionalProperties": true},
+        "data": {"type": "object"}
+      },
+      "additionalProperties": true
+    }
+  }
+}

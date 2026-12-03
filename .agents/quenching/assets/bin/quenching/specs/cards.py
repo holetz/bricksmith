@@ -95,6 +95,14 @@ def card_state(info: dict, members: list[dict] | None = None) -> dict:
                       "total": len(rows)}}
 
 
+def card_number(info: dict) -> int:
+    """The tracker number of a spec's card: its `card.number` record when the store gave the spec
+    another id (the card's number was already a spec), the spec id otherwise."""
+    rec = (info.get("frontmatter") or {}).get("card")
+    number = str(rec.get("number") or "").strip() if isinstance(rec, dict) else ""
+    return int(number) if number.isdigit() else int(info["id"])
+
+
 def spec_path(phase: str, spec_id) -> str:
     return f"specs/{'archive/' if phase == 'archive' else ''}{spec_id}.md" \
         if spec_id else f"specs/{'archive/' if phase == 'archive' else ''}<id>.md"
@@ -147,6 +155,10 @@ class CardClient:
         """`{title, body}` of an existing card, refusing anything that is not a plain item."""
         raise NotImplementedError
 
+    def close_orphan(self, number: int) -> bool:
+        """Best effort: close a card whose spec was never written. True when it was closed."""
+        return False
+
 
 class GitHubCard(CardClient):
     provider = "github"
@@ -158,7 +170,7 @@ class GitHubCard(CardClient):
     def _link(self, state: dict, number: int | None) -> tuple[str, str]:
         base = f"https://github.com/{self.repo}"
         if number:
-            path = spec_path(state["phase"], number)
+            path = spec_path(state["phase"], state.get("id") or number)
             return f"{base}/blob/{STORE_BRANCH}/{path}", path
         return f"{base}/tree/{STORE_BRANCH}/specs", "specs/<this card's number>.md"
 
@@ -186,6 +198,15 @@ class GitHubCard(CardClient):
             raise BackendRefusal({"code": "sp-gh-bad-response", "exit": 2,
                                   "message": "GitHub created the card but returned no number"})
         return number
+
+    def close_orphan(self, number: int) -> bool:
+        try:
+            self._api(f"closing orphan card #{number}", "-X", "PATCH",
+                      f"repos/{self.repo}/issues/{number}", "--input", "-",
+                      stdin=json.dumps({"state": "closed", "state_reason": "not_planned"}))
+        except BackendRefusal:
+            return False
+        return True
 
     def update(self, number: int, state: dict) -> None:
         link, text = self._link(state, number)
@@ -266,7 +287,8 @@ class AzureCard(CardClient):
         return argv
 
     def _body(self, state: dict, number: int | None) -> str:
-        path = spec_path(state["phase"], number) if number else "specs/<this item's id>.md"
+        path = (spec_path(state["phase"], state.get("id") or number) if number
+                else "specs/<this item's id>.md")
         return render_card_body(state, None, f"branch {STORE_BRANCH}, {path}", fmt="html")
 
     def _relations(self, number: int) -> list[dict]:

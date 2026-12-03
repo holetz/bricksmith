@@ -225,19 +225,74 @@ def detect_provider(root: str) -> tuple[str | None, str | None]:
     return None, host
 
 
-def infer_base_branch(cfg: dict, origin_head: str | None, init_default: str | None) -> str:
-    """Resolve the unstamped base branch from already-collected git facts.
+class GitFlowRefusal(Exception):
+    """A declared branch flow that cannot resolve, carried to the CLI boundary as an exit-2
+    refusal already built (`err`), the shape `BackendRefusal` uses."""
 
-    The branch chain is shared by the git and specs fronts. Keeping it here lets git consume
-    the common envelope without importing the specs adapter just for this pure decision.
-    ``cfg`` remains in the signature for callers that pass the full configuration envelope;
-    no configuration key participates in the fallback chain.
+    def __init__(self, err: dict) -> None:
+        super().__init__(err["message"])
+        self.err = err
+
+
+def declared_flow(cfg: dict) -> tuple[str | None, str | None]:
+    """`(integrationBranch, releaseBranch)` declared under `shared.git`, each `None` when absent."""
+    shared = cfg.get("shared") if isinstance(cfg, dict) else None
+    block = shared.get("git") if isinstance(shared, dict) else None
+    if not isinstance(block, dict):
+        return None, None
+
+    def pick(key: str) -> str | None:
+        value = block.get(key)
+        return value.strip() if isinstance(value, str) and value.strip() else None
+
+    return pick("integrationBranch"), pick("releaseBranch")
+
+
+def _branch_chain(origin_head: str | None, init_default: str | None) -> str:
+    return origin_head or init_default or "main"
+
+
+def resolve_flow(cfg: dict, origin_head: str | None, init_default: str | None,
+                 integration_exists: bool | None = None) -> dict:
+    """The base a spec is cut from and the primary a release lands on, from git facts already read.
+
+    Trunk (no `shared.git.integrationBranch`): base and primary are one branch,
+    `releaseBranch` when declared, else `origin/HEAD -> init.defaultBranch -> main`.
+    Integration: the base is the declared integration branch and the primary is `releaseBranch`,
+    else the same chain. A primary equal to the integration branch, or an integration branch
+    `origin` does not carry (`integration_exists is False`), raises `GitFlowRefusal`;
+    `None` means the caller could not tell and refuses nothing.
     """
-    if origin_head:
-        return origin_head
-    if init_default:
-        return init_default
-    return "main"
+    integration, release = declared_flow(cfg)
+    primary = release or _branch_chain(origin_head, init_default)
+    if not integration:
+        return {"flow": "trunk", "base": primary, "releaseBranch": primary}
+    if primary == integration:
+        raise GitFlowRefusal({
+            "code": "git-flow-collision", "exit": 2, "base": integration, "releaseBranch": primary,
+            "message": f"shared.git.integrationBranch and the primary branch are both "
+                       f"`{integration}`; the integration flow needs two branches",
+            "remedy": "declare shared.git.releaseBranch as the branch releases land on, "
+                      "different from the integration branch"})
+    if integration_exists is False:
+        raise GitFlowRefusal({
+            "code": "git-flow-branch-missing", "exit": 2, "base": integration,
+            "releaseBranch": primary,
+            "message": f"shared.git.integrationBranch is `{integration}`, which origin does not carry",
+            "remedy": f"create it from the primary (`git push origin "
+                      f"origin/{primary}:refs/heads/{integration}`) or `git fetch origin` "
+                      f"when it already exists"})
+    return {"flow": "integration", "base": integration, "releaseBranch": primary}
+
+
+def infer_base_branch(cfg: dict, origin_head: str | None, init_default: str | None) -> str:
+    """The base branch of an unstamped spec: `resolve_flow`'s `base`, without the existence check."""
+    return resolve_flow(cfg, origin_head, init_default)["base"]
+
+
+def infer_release_branch(cfg: dict, origin_head: str | None, init_default: str | None) -> str:
+    """The primary branch a release lands on: `resolve_flow`'s `releaseBranch`."""
+    return resolve_flow(cfg, origin_head, init_default)["releaseBranch"]
 
 
 def _migration_refusal(path: str, obj: dict, legacy_keys: list[str]) -> dict | None:

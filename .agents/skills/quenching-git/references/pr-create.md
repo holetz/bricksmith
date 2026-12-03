@@ -31,7 +31,11 @@ git_read(verb="pr_probe")   # the provider's read-only probe: exit 0 route, exit
 Confirm the selected remote's host matches the configured provider. A missing/mismatched origin,
 `NO-ROUTE`, or a probe exiting 1 (`no-route`, `unauthenticated`) → say plainly there is no PR route
 here and stop.
-`git_read(verb="base")` supplies the base and `isDefault`. **Done when:** the provider route, the base
+`git_read(verb="base")` supplies the base and `isDefault`: the integration branch when
+`shared.git.integrationBranch` is declared (`flow: integration`), else the primary. With a spec id,
+the spec's own `branch.base` record wins over it — write-once, so a spec cut before a flow change
+still targets the branch it was cut from; a PR into `releaseBranch` from anything but the
+integration branch is `/quenching-git promote`'s, never this flow's. **Done when:** the provider route, the base
 branch, and which layer governs `prTitle` and `prBody` are all resolved.
 
 ### 2. Resolve title, body and the provider link

@@ -21,6 +21,10 @@ CODEX = ".codex/config.toml"
 OPENCODE = "opencode.json"
 FILES = (CLAUDE, CODEX, OPENCODE)
 FALLBACK = ("python3",)
+# The machine's own interpreter: an absolute path, read by the harness when it starts the
+# `.mcp.json` server, so the tracked file stays the same on every machine.
+ENV = "QUENCHING_PYTHON"
+_EXPANSION = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^}]*))?\}")
 # The prefixes tried in order on this machine; no version is pinned, only a floor (`pyproject.toml`).
 CANDIDATES = (("python3",), ("python",), ("py", "-3"))
 _PROBE = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
@@ -88,10 +92,12 @@ def unrunnable_warning(prefix: list[str] | tuple[str, ...]) -> str | None:
              else f"; none of {', '.join('`' + ' '.join(c) + '`' for c in CANDIDATES)} runs either")
     example = json.dumps(list(working)) if working else '["<path to python>"]'
     return (f"{why}{found}, so the MCP server and the hooks it calls fail to start; the deploy "
-            f"keeps `{shown}` so machines do not flap: declare `shared.mcp.command` (e.g. "
-            f"{example}) in the repository config `.agents/quenching.json`, or put a real "
-            f"`{prefix[0]}` on the PATH (on Windows: turn off its App execution alias under "
-            f"Settings > Apps > Advanced app settings)")
+            f"keeps `{shown}` so machines do not flap: set `{ENV}` on this machine to the "
+            f"absolute path of a Python that runs (the `.mcp.json` server reads it; "
+            f"`.quenching/bootstrap/bootstrap.py --write` finds one and sets it), declare "
+            f"`shared.mcp.command` (e.g. {example}) in the repository config "
+            f"`.agents/quenching.json`, or put a real `{prefix[0]}` on the PATH (on Windows: turn "
+            f"off its App execution alias under Settings > Apps > Advanced app settings)")
 
 
 def _through_uv(prefix: list[str] | tuple[str, ...]) -> bool:
@@ -417,6 +423,21 @@ def toml_remove(text: str | None) -> str:
     return "\n".join(lines) + "\n" if lines else ""
 
 
+def claude_command(argv: list[str]) -> str:
+    """The `.mcp.json` `command`: `${QUENCHING_PYTHON:-<prefix>}` when the prefix is one word, so a
+    machine whose `<prefix>` does not run names its own interpreter without touching the tracked
+    file — Claude Code and the Copilot CLI both expand the form in `command`. A prefix of several
+    words (`py -3`) stays literal: an absolute path in the variable would not take its `-3`."""
+    single = len(argv) > 1 and argv[1].endswith("/assets/bin/cq")
+    return "${" + ENV + ":-" + argv[0] + "}" if single and "$" not in argv[0] else argv[0]
+
+
+def expand_command(value: str, env: dict) -> str:
+    """`value` with `${VAR}` and `${VAR:-default}` expanded, an unset or empty variable taking the
+    default as bash's `:-` does — what a caller that starts the registered server itself needs."""
+    return _EXPANSION.sub(lambda m: env.get(m.group(1)) or (m.group(2) or ""), value)
+
+
 def merged(rel: str, text: str | None, argv: list[str], extras: dict | None = None) -> str | None:
     """The file with the quenching entry written, or None when it is not safe to touch. `extras`
     (`opencode.json` only) is `{subagentDepth, externalDirectory}`."""
@@ -425,7 +446,8 @@ def merged(rel: str, text: str | None, argv: list[str], extras: dict | None = No
     if rel == OPENCODE:
         entry = {"type": "local", "command": list(argv), "enabled": True}
         return _json_merge(text, "mcp", entry, schema=True, extras=extras)
-    return _json_merge(text, "mcpServers", {"command": argv[0], "args": list(argv[1:])}, False)
+    return _json_merge(text, "mcpServers", {"type": "stdio", "command": claude_command(argv),
+                                            "args": list(argv[1:])}, False)
 
 
 def removed(rel: str, text: str | None, extras: dict | None = None) -> str | None:

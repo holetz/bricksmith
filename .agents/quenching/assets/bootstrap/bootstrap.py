@@ -7,6 +7,9 @@ Generated into `.quenching/bootstrap/` by `cq deploy`; run it by hand. Nothing h
                             manual, 2 error
     bootstrap.py --write    list every write outside the repository, back up each file it changes
                             into .quenching/bootstrap/backups/<date-time>/, then apply
+    --desktop               opt in to the quenching desktop app: download the installer of this
+                            deploy's version from its GitHub release, check its SHA-256, install
+                            it per user (Windows: NSIS; Linux: an AppImage in ~/.local/bin)
 
 Idempotent: a second `--write` with everything done writes nothing. A JSON file carrying comments
 is never rewritten; its item is `manual` and prints the exact snippet to paste.
@@ -14,6 +17,7 @@ is never rewritten; its item is `manual` and prints the exact snippet to paste.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 import re
@@ -21,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.request
 from pathlib import Path
 
 CONFIG = json.loads(r"""__CONFIG__""")
@@ -33,6 +38,7 @@ CLAUDE_PLUGINS = ("quenching-hud", "quenching-cache")
 VSCODE_EXTENSIONS = ("GitHub.copilot", "GitHub.copilot-chat")
 OPENCODE_NAMES = ("opencode.json", "opencode.jsonc", "config.json")
 VITRINE = "integrations/opencode-vitrine"
+DESKTOP_RELEASES = "https://github.com/holetz/quenching/releases/download"
 
 REPO = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"
@@ -198,6 +204,135 @@ def plan_launcher(backup: Path) -> list[dict]:
                           "no shell profile",
                           snippet=f'export PATH="{directory}:$PATH"   # in your shell profile'))
     return out
+
+
+# ---- Python for the MCP server ----------------------------------------------------------------
+
+PYTHON_ENV = "QUENCHING_PYTHON"
+_PROBE = "import sys; print(sys.executable) if sys.version_info >= (3, 11) else sys.exit(1)"
+_DEFAULT = re.compile(r"^\$\{" + PYTHON_ENV + r":-(.*)\}$")
+
+
+def _which(name: str) -> str | None:
+    return shutil.which(name)
+
+
+def _run(argv: list[str]) -> str | None:
+    """The stripped stdout of `argv`, or None when it does not start or exits non-zero."""
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=15)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return done.stdout.strip() if done.returncode == 0 else None
+
+
+def store_alias(path: str | None) -> bool:
+    """`path` is the Microsoft Store alias under WindowsApps, which never runs a real Python."""
+    return bool(path) and "windowsapps" in path.replace("\\", "/").lower().split("/")
+
+
+def python_runs(argv: list[str]) -> str | None:
+    """The real interpreter behind `argv` when it runs a Python 3.11 or later; never the alias."""
+    found = argv[0] if re.search(r"[\\/]", argv[0]) else _which(argv[0])  # a path, else a name
+    if not found or store_alias(found):
+        return None
+    executable = _run([*argv, "-c", _PROBE])
+    return executable if executable and not store_alias(executable) else None
+
+
+def find_python() -> str | None:
+    """The absolute path of a Python that really runs here: what `uv python find` returns, then
+    `py -3`, then `python`, then `python3` — never the WindowsApps alias."""
+    if _which("uv"):
+        found = _run(["uv", "python", "find"])
+        real = python_runs([found]) if found else None
+        if real:
+            return real
+    for argv in (["py", "-3"], ["python"], ["python3"]):
+        found = python_runs(argv)
+        if found:
+            return found
+    return None
+
+
+def registered_prefix() -> tuple[list[str], bool]:
+    """`(prefix, reads_variable)`: the interpreter argv the repository's `.mcp.json` starts the
+    server with, and whether its `command` is `${QUENCHING_PYTHON:-<prefix>}`. A literal command
+    (`py -3`, which the deploy never wraps) is `command` plus the `args` before the `cq` path, and
+    the variable changes nothing there. No registered entry reads as the deploy's own default."""
+    document, _strict, _error = read_document(REPO / ".mcp.json")
+    servers = document.get("mcpServers") if isinstance(document, dict) else None
+    entry = servers.get("quenching") if isinstance(servers, dict) else None
+    command = entry.get("command") if isinstance(entry, dict) else None
+    if not isinstance(command, str) or not command.strip():
+        return ["python3"], True
+    match = _DEFAULT.match(command)
+    if match:
+        return [match.group(1)], True
+    args = entry.get("args") if isinstance(entry.get("args"), list) else []
+    prefix = [command]
+    for arg in args:
+        if not isinstance(arg, str) or arg.replace("\\", "/").endswith("assets/bin/cq"):
+            break
+        prefix.append(arg)
+    return prefix, False
+
+
+def _user_variable() -> str | None:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_READ) as key:
+        try:
+            return winreg.QueryValueEx(key, PYTHON_ENV)[0]
+        except FileNotFoundError:
+            return None
+
+
+def _set_user_variable(value: str) -> None:
+    import winreg
+    with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment", 0, winreg.KEY_SET_VALUE) as key:
+        winreg.SetValueEx(key, PYTHON_ENV, 0, winreg.REG_SZ, value)
+    try:  # new processes started from Explorer read the change without a new sign-in
+        import ctypes
+        ctypes.windll.user32.SendMessageTimeoutW(0xFFFF, 0x001A, 0, "Environment", 0x0002, 5000,
+                                                 None)
+    except (OSError, AttributeError):
+        pass
+
+
+def plan_python() -> list[dict]:
+    """`QUENCHING_PYTHON`, the interpreter the `.mcp.json` server starts on this machine: needed
+    only where the registered prefix does not run (on Windows, `python3` is often the Store alias
+    or uv's extensionless script); `--write` sets it on Windows, elsewhere the line is printed."""
+    prefix, reads_variable = registered_prefix()
+    shown = " ".join(prefix)
+    if not reads_variable:
+        ignored = (f"the registered `.mcp.json` names `{shown}` literally and does not read "
+                   f"{PYTHON_ENV}, so this script neither proposes nor sets it")
+        if python_runs(prefix):
+            return [action("python", "ok", f"`{shown}` runs; {ignored}")]
+        return [action("python", "manual", f"`{shown}` does not run here (the MCP server fails to "
+                       f"start); {ignored}: declare a one-word `shared.mcp.command` in "
+                       "`.agents/quenching.json` and redeploy, or install a Python that "
+                       f"`{shown}` reaches")]
+    current = _user_variable() if WINDOWS else None
+    current = current if current is not None else os.environ.get(PYTHON_ENV)
+    if current is not None and current.strip() and python_runs([current]):
+        return [action("python", "ok", f"{PYTHON_ENV}={current} runs")]
+    if current is None and python_runs(prefix):
+        return [action("python", "ok", f"`{shown}` runs; {PYTHON_ENV} is not needed")]
+    why = (f"{PYTHON_ENV} is set but empty" if current is not None and not current.strip()
+           else f"{PYTHON_ENV}={current} does not run a Python 3.11 or later" if current is not None
+           else f"`{shown}` does not run here (the MCP server fails to start)")
+    found = find_python()
+    if not found:
+        return [action("python", "manual", f"{why}; no Python 3.11 or later was found (tried "
+                       "`uv python find`, `py -3`, `python`, `python3`): install one, then rerun")]
+    if WINDOWS:
+        return [action("python", "todo", f"{why}; set {PYTHON_ENV}={found} for this user "
+                       f"(HKCU\\Environment\\{PYTHON_ENV}); open a new session to see it",
+                       [f"HKCU\\Environment\\{PYTHON_ENV}"], lambda: _set_user_variable(found))]
+    return [action("python", "manual", f"{why}; {found} runs: this script edits no shell profile",
+                   snippet=f'export {PYTHON_ENV}="{found}"   # in your shell profile')]
 
 
 # ---- OpenCode -------------------------------------------------------------------------------
@@ -384,17 +519,81 @@ def plan_vscode() -> list[dict]:
     return out
 
 
+# ---- desktop app (opt-in) -------------------------------------------------------------------
+
+def desktop_target() -> Path:
+    """Where the per-user install puts the app: the NSIS default, or the AppImage this script places."""
+    if WINDOWS:
+        local = os.environ.get("LOCALAPPDATA") or home() / "AppData" / "Local"
+        return Path(local) / "quenching" / "quenching-desktop.exe"
+    return home() / ".local" / "bin" / "quenching.AppImage"
+
+
+def desktop_asset(version: str) -> str:
+    return f"quenching_{version}_x64-setup.exe" if WINDOWS else f"quenching_{version}_amd64.AppImage"
+
+
+def _fetch(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=120) as response:
+        return response.read()
+
+
+def _install_desktop(version: str, asset: str) -> None:
+    base = f"{os.environ.get('QUENCHING_DESKTOP_RELEASES', DESKTOP_RELEASES).rstrip('/')}/{version}"
+    listed = {}
+    for line in _fetch(f"{base}/SHA256SUMS").decode("utf-8").splitlines():
+        digest, _, name = line.partition("  ")
+        if name:
+            listed[name.strip()] = digest
+    if asset not in listed:
+        raise RuntimeError(f"the {version} release lists no {asset} in its SHA256SUMS")
+    data = _fetch(f"{base}/{asset}")
+    if hashlib.sha256(data).hexdigest() != listed[asset]:
+        raise RuntimeError(f"{asset} does not match its SHA-256; nothing was installed")
+    if WINDOWS:
+        installer = REPO / ".quenching" / "bootstrap" / "downloads" / asset
+        installer.parent.mkdir(parents=True, exist_ok=True)
+        installer.write_bytes(data)
+        subprocess.run([str(installer), "/S"], check=True)
+        return
+    target = desktop_target()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    partial = target.with_name(target.name + ".part")
+    partial.write_bytes(data)
+    os.chmod(partial, 0o755)
+    os.replace(partial, target)
+
+
+def plan_desktop() -> list[dict]:
+    target = desktop_target()
+    if target.is_file():
+        return [action("desktop-app", "ok", f"{target} is installed")]
+    if not WINDOWS and shutil.which("quenching-desktop"):
+        return [action("desktop-app", "ok", "quenching-desktop is installed by the package manager")]
+    if not (WINDOWS or sys.platform.startswith("linux")):
+        return [action("desktop-app", "manual", "the desktop app is built for Linux and Windows only")]
+    version = CONFIG.get("version", "")
+    asset = desktop_asset(version)
+    how = "run it with /S (per user, no administrator)" if WINDOWS else f"place it at {target}"
+    return [action("desktop-app", "todo", f"download {asset} from the {version} release, check its "
+                   f"SHA-256 and {how}", [target], lambda: _install_desktop(version, asset))]
+
+
 # ---- driver ---------------------------------------------------------------------------------
 
-def build_plan(backup: Path, checkout: str | None = None) -> list[dict]:
+def build_plan(backup: Path, checkout: str | None = None, desktop: bool = False) -> list[dict]:
     harnesses = CONFIG.get("harnesses", [])
     out = plan_launcher(backup)
+    if "claude" in harnesses:
+        out += plan_python()
     if "opencode" in harnesses:
         out += plan_opencode_depth() + plan_opencode_plugin(checkout)
     if "claude" in harnesses:
         out += plan_claude_plugins()
     if CONFIG.get("vscode"):
         out += plan_vscode()
+    if desktop:
+        out += plan_desktop()
     return out
 
 
@@ -422,16 +621,20 @@ def main(argv: list[str]) -> int:
     mode.add_argument("--write", action="store_true", help="list, back up and apply")
     parser.add_argument("--quenching-checkout", default=None,
                         help="a quenching checkout, for the OpenCode vitrine path")
+    parser.add_argument("--desktop", action="store_true",
+                        help="also install the quenching desktop app, per user (opt-in)")
     args = parser.parse_args(argv)
     stamp = time.strftime("%Y%m%dT%H%M%S")
     backup = REPO / ".quenching" / "bootstrap" / "backups" / stamp
     try:
-        actions = build_plan(backup, args.quenching_checkout)
+        actions = build_plan(backup, args.quenching_checkout, args.desktop)
     except OSError as exc:
         print(f"bootstrap: {exc}", file=sys.stderr)
         return 2
     print(f"quenching bootstrap {CONFIG.get('version', '')} — {REPO}")
     report(actions)
+    if not args.desktop:
+        print("  optional: the quenching desktop app (the portal in the tray); rerun with --desktop")
     todo = [a for a in actions if a["state"] == "todo"]
     if not args.write:
         return 1 if any(a["state"] in ("todo", "manual") for a in actions) else 0
@@ -464,7 +667,7 @@ def main(argv: list[str]) -> int:
             print(f"  failed {item['item']}: {exc}", file=sys.stderr)
     if failed:
         return 2
-    remaining = [a for a in build_plan(backup, args.quenching_checkout) if a["state"] in ("todo", "manual")]
+    remaining = [a for a in build_plan(backup, args.quenching_checkout, args.desktop) if a["state"] in ("todo", "manual")]
     return 1 if remaining else 0
 
 

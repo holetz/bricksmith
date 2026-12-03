@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>Quenching</title>
+<link rel="stylesheet" href="/ui/ui.css">
+<link rel="stylesheet" href="/ui/deploy.css">
+<link rel="stylesheet" href="/ui/write.css">
+<link rel="stylesheet" href="/ui/guide.css">
+<link rel="stylesheet" href="/ui/settings.css">
+<link rel="stylesheet" href="/ui/switcher.css">
+</head>
+<body>
+<a class="skip" href="#main">Ir para o conteúdo</a>
+<div class="app">
+<aside class="side">
+  <div class="side-scroll">
+    <h1 class="brand"><a href="#/board"><span class="mark" aria-hidden="true">Q</span> Quenching</a></h1>
+    <p class="project-name" id="project-name"></p>
+    <button type="button" class="switch-open" id="switcher-open" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K"><span class="switch-label" data-icon="search">Trocar de projeto</span> <kbd>Ctrl K</kbd></button>
+    <nav class="menu" aria-label="Visões" id="menu">
+      <div class="menu-group" role="group" aria-labelledby="menu-specs">
+        <p class="menu-title" id="menu-specs">Specs</p>
+        <a href="#/board" data-view="board" data-icon="board">Quadro</a>
+        <a href="#/list" data-view="list" data-icon="list">Ranking</a>
+        <a href="#/human" data-view="human" data-icon="human">Decidir <span id="human-count" class="count" aria-label="esperando você">0</span></a>
+        <a href="#/epics" data-view="epics" data-icon="epics">Épicos</a>
+        <a href="#/gantt" data-view="gantt" data-icon="gantt">Gantt</a>
+      </div>
+      <div class="menu-group" role="group" aria-labelledby="menu-actions">
+        <p class="menu-title" id="menu-actions">Ações</p>
+        <a href="#/capture" data-view="capture" data-icon="plus">Capturar</a>
+        <a href="#/reorder" data-view="reorder" data-icon="reorder">Reordenar</a>
+        <a href="#/push" data-view="push" data-icon="push">Enviar</a>
+      </div>
+      <div class="menu-group" role="group" aria-labelledby="menu-agents">
+        <p class="menu-title" id="menu-agents">Agentes</p>
+        <a href="#/sessions" data-view="sessions" data-icon="sessions">Sessões</a>
+        <a href="#/chat" data-view="chat" data-icon="chat">Chat</a>
+      </div>
+    </nav>
+  </div>
+  <footer class="side-foot">
+    <nav class="menu" aria-label="Sistema" id="menu-foot">
+      <a href="#/modules" data-view="modules" data-icon="modules">Módulos</a>
+      <a href="#/settings" data-view="settings" data-icon="settings">Configuração</a>
+      <a href="#/guide" data-view="guide" data-icon="docs">Guia</a>
+    </nav>
+    <p class="conn" id="conn" role="status"><i class="dot"></i><span id="conn-text">conectando</span></p>
+  </footer>
+</aside>
+<main id="main" tabindex="-1"></main>
+<a class="help" id="help" href="#/guide" aria-label="Ajuda desta tela" title="Ajuda desta tela (?)">?</a>
+</div>
+<script src="/ui/icons.js"></script>
+<script src="/ui/vlist.js"></script>
+<script src="/ui/deploy.js"></script>
+<script src="/ui/settings.js"></script>
+<script src="/ui/write.js"></script>
+<script src="/ui/detail.js"></script>
+<script src="/ui/sessions.js"></script>
+<script src="/ui/guide.js"></script>
+<script src="/ui/ui.js"></script>
+<script src="/ui/switcher.js"></script>
+</body>
+</html>

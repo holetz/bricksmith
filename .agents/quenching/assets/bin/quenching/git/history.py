@@ -29,19 +29,27 @@ def cmd_history(args) -> int:
     if args.kind == "log" and not revs:
         return refuse({"code": "git-history-arity", "message": "log takes at least one revision"},
                       args.json)
+    name_only = getattr(args, "name_only", False)
+    if name_only and args.kind == "show":
+        return refuse({"code": "git-history-name-only",
+                       "message": "--name-only reads a diff or a log, never show"}, args.json)
     errors: list[dict] = []
     env = _inert_env(cwd, errors)
     if args.kind == "log":
-        argv = ["log", *_PLAIN, f"--max-count={args.max_count}", "--stat", *revs]
+        shape = ["--format=", "--name-only"] if name_only else ["--stat"]
+        argv = ["log", *_PLAIN, f"--max-count={args.max_count}", *shape, *revs]
     elif args.kind == "show":
         argv = ["show", *_PLAIN, "--stat", "--patch", *revs]
     else:
-        argv = ["diff", *_PLAIN, *revs]
+        argv = ["diff", *_PLAIN, *(["--name-only"] if name_only else []), *revs]
     argv += ["--", *args.path]
     code, out, err = _git_run(cwd, *SAFE, *argv, env=env)
     if code != 0:
         emit(args.json, {"ok": False, "code": code, "message": err.strip()},
              f"error: {err.strip()}")
         return FINDINGS
-    emit(args.json, {"ok": True, "kind": args.kind, "output": out}, out.rstrip("\n"))
+    payload = {"ok": True, "kind": args.kind, "output": out}
+    if name_only:
+        payload["paths"] = sorted({line for line in out.splitlines() if line.strip()})
+    emit(args.json, payload, out.rstrip("\n"))
     return 0

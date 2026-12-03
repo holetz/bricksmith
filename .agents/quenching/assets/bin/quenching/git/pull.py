@@ -186,6 +186,15 @@ def _view(url: str) -> tuple[str, str]:
         return "", ""
 
 
+def _base_ref(url: str) -> str | None:
+    """The PR's base branch as gh reports it; `None` when gh cannot say."""
+    _, out, _ = _gh("pr", "view", url, "--json", "baseRefName")
+    try:
+        return str(json.loads(out)["baseRefName"]) or None
+    except (json.JSONDecodeError, KeyError, TypeError):
+        return None
+
+
 def _is_merged(url: str) -> bool:
     """True only when gh reports the PR `MERGED`; anything unreadable is not merged."""
     _, out, _ = _gh("pr", "view", url, "--json", "state")
@@ -241,9 +250,11 @@ def _merged(args, payload: dict, human: str) -> int:
     return OK
 
 
-def ci_refusal(args, payload: dict, state: str, head: str | None = None
-               ) -> tuple[str | None, str | None] | None:
-    """Judge the checks against `shared.ci.enforce` (project layer, default `required`).
+def ci_refusal(args, payload: dict, state: str, head: str | None = None,
+               base: str | None = None) -> tuple[str | None, str | None] | None:
+    """Judge the checks against `shared.ci.enforce` (project layer, default `required`), or
+    `integrationEnforce` when `base` — the PR's base as the provider reports it, never the
+    config — is the integration branch (`ci.exigence`).
 
     `state` is `green`, `none` or `pending`; anything else (red, skipped, unreadable) is refused
     under every value. `None` accepts — and a relaxed accept records `ciRelaxed` in `payload`;
@@ -251,20 +262,22 @@ def ci_refusal(args, payload: dict, state: str, head: str | None = None
     proof is the record `verify_repo.sh` wrote for `head`, never a flag the caller declares."""
     from quenching.config import ci
 
-    mode, warnings = ci.read(os.getcwd())
-    gate_exit = ci.proven_exit(os.getcwd(), head)
+    mode, warnings, scopes = ci.exigence(os.getcwd(), base)
+    gate_exit = ci.proven_exit(os.getcwd(), head, scopes)
     accepted, reason = ci.judge(mode, state, gate_exit)
     if warnings:
         payload["ciWarnings"] = warnings
     if accepted:
         if state != "green":
             payload["ciRelaxed"] = {"enforce": mode, "checks": state, "gateExit": gate_exit}
+            if "affected" in scopes:
+                payload["ciRelaxed"]["integrationBase"] = base
             if state == "none":
                 payload["noChecksAccepted"] = True
         return None
     message = None
     if reason == "gate-proof-required":
-        message = ci.proof_message(mode, state)
+        message = ci.proof_message(mode, state, scopes)
     elif reason == "no-checks" and getattr(args, "allow_no_checks", False):
         message = ("--allow-no-checks no longer relaxes the exigence: declare shared.ci.enforce "
                    "in the project layer (.agents/quenching.json)")
@@ -302,7 +315,9 @@ def _merge(args) -> int:
                    and (c.get("bucket") not in GREEN or state == "skipped"))
     payload = {"ok": False, "url": args.url, "number": int(match.group(1)), "checks": state,
                "notGreen": names}
-    refusal = ci_refusal(args, payload, state, head)
+    # The base decides only what a non-green state may do; a green PR costs no extra read.
+    base = _base_ref(args.url) if state != "green" else None
+    refusal = ci_refusal(args, payload, state, head, base)
     if refusal is not None:
         payload["reason"] = refusal[0] or {"red": "failed", "pending": "pending",
                                            "none": "no-checks", "skipped": "skipped-required"}.get(

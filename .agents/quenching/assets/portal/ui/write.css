@@ -1,0 +1,26 @@
+/* Páginas de escrita (#/capture, #/reorder, #/push, #/sessions, #/chat, ações do detalhe): só variáveis declaradas em ui.css. */
+.wr { overflow-y: auto; max-width: 900px; }
+.wr-form { display: grid; gap: var(--space-2); }
+.wr-form input, .wr-form textarea, .wr-form select, .wr-act textarea, .wr-act input, .wr-act select { font: inherit; color: var(--ink); background: var(--surface); border: 1px solid var(--control-line); border-radius: var(--radius-2); padding: var(--space-2) var(--space-3); }
+.wr-actions { display: flex; gap: var(--space-3); margin: var(--space-4) 0; }
+.wr .primary, .wr-act .primary { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: var(--radius-2); padding: 0 var(--space-4); cursor: pointer; }
+.wr .primary:disabled, .wr-act .primary:disabled { opacity: 0.5; cursor: default; }
+.wr-notice { color: var(--muted); font-size: var(--step--1); }
+.wr-off { color: var(--bad); }
+.wr-rank { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-2); }
+.wr-row { display: flex; gap: var(--space-2); align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-2); padding: var(--space-2) var(--space-3); }
+.wr-title { flex: 1; }
+.wr-pending { font-family: var(--font-mono); font-size: var(--step--1); }
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--radius-2); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-4); }
+.panel.waiting { border-color: var(--warn); }
+.lane { border-top: 1px solid var(--line); padding: var(--space-3) 0; }
+.lane.hot { color: var(--warn); }
+.radar { display: flex; align-items: flex-end; gap: 1px; height: 32px; }
+.radar i { flex: 1; background: var(--line); min-height: 2px; }
+.radar i.on { background: var(--accent); }
+.question { margin: var(--space-2) 0; padding-left: var(--space-3); border-left: 3px solid var(--warn); color: var(--muted); }
+.wr-waiting { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
+.chat-events { list-style: none; padding: 0; display: grid; gap: var(--space-2); }
+.chat-tool { color: var(--muted); font-size: var(--step--1); }
+.chat-result.bad, .chat-result .bad { color: var(--bad); }
+.chat-text { white-space: pre-wrap; }

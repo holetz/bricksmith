@@ -16,7 +16,10 @@ git_read(verb="stale", remote=<remote>, full=true)
 `full=true` is required: without it the report omits `worktrees`, `heldSlots`, `manifest` and `groups`, and carries only their `counts`.
 The report contains local `staleBranches` (removable), `keptBranches` (staying, with reasons), fetched `remoteBranches` from `<remote>`, registered
 `orphanWorktrees`, assessed `worktrees`, the `manifest` and its `groups`, and unregistered `unregisteredWorktrees` siblings with their path, branch and
-size. Each assessed worktree and its `manifest` entry carries
+size. A branch is removable only when merged into both the base and the fetched `remoteBase`
+(`<remote>/<base>`); otherwise it is kept with `local-base-behind` (merged on the server only: the
+local base needs updating), `not-in-remote-base` or `remote-base-unresolved` (`remoteBaseState`).
+Each assessed worktree and its `manifest` entry carries
 `ignored: {regenerable: [...], unrecognized: [...]}`. An otherwise eligible worktree with only
 regenerable ignored content is `candidate` and `recommended: true`; unrecognized ignored content
 makes it `preserved`, with blocker `ignored-content-unrecognized` and the exact paths listed. A

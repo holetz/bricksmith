@@ -181,6 +181,38 @@ def cmd_field(args, root: str, out: Emitter) -> int:
     return 0
 
 
+def _supersede_refusal(args, current, reason: str) -> dict | None:
+    """Why `record branch --supersede <reason>` may not move `work`, or `None` when it may.
+
+    The one audited exception to `branch:`'s write-once: a rebuilt branch (the human's decision,
+    or an epic's policy) records its new head with the previous one and the why beside it. Every
+    other record, and a plain `--set` over a present `branch`, keep refusing."""
+    if args.name != "branch":
+        return {"code": "sp-record-supersede-not-branch",
+                "message": f"--supersede moves only `branch.work`; `{args.name}:` has no "
+                           f"supersede route"}
+    if not reason.strip():
+        return {"code": "sp-record-supersede-reason",
+                "message": "--supersede needs the reason the branch was rebuilt"}
+    bad = scalar_break(reason)
+    if bad:
+        return {"code": "sp-bad-scalar", "field": "reason",
+                "message": f"`branch.reason` carries no line break or control character — "
+                           f"got {bad}"}
+    if not isinstance(current, dict) or not str(current.get("work") or "").strip():
+        return {"code": "sp-record-supersede-nothing",
+                "message": "`branch:` is not recorded yet — stamp it with a plain --set; "
+                           "there is nothing to supersede"}
+    new = [p.partition("=")[2].strip() for p in (args.set or [])
+           if p.partition("=")[0].strip() == "work"]
+    old = str(current["work"]).strip()
+    if not new or not new[-1] or new[-1] == old:
+        return {"code": "sp-record-supersede-same", "current": old,
+                "message": f"--supersede needs --set work=<the rebuilt branch>, different from "
+                           f"{old}"}
+    return None
+
+
 def cmd_record(args, root: str, out: Emitter) -> int:
     """Read or merge ONE frontmatter record, through the backend.
 
@@ -214,6 +246,14 @@ def cmd_record(args, root: str, out: Emitter) -> int:
         return out.emit_err(args.json, err)
     current = info["frontmatter"].get(args.name) or None
 
+    supersede = getattr(args, "supersede", None)
+    if supersede is not None:
+        refusal = _supersede_refusal(args, current, supersede)
+        if refusal:
+            out.emit(args.json, {"ok": False, "record": args.name, **refusal},
+                     f"refused: {refusal['message']}")
+            return 2
+
     if not args.set:
         if args.json:
             print(json.dumps({"ok": current is not None, "id": info["id"],
@@ -232,7 +272,7 @@ def cmd_record(args, root: str, out: Emitter) -> int:
                          f"{rspec.get('writtenBy', 'another command')}"},
                  f"refused: `{args.name}:` is not written through this command")
         return 2
-    if rspec.get("writeOnce") and current:
+    if rspec.get("writeOnce") and current and supersede is None:
         out.emit(args.json,
                  {"ok": False, "code": "sp-record-write-once", "record": args.name,
                   "current": current,
@@ -253,6 +293,12 @@ def cmd_record(args, root: str, out: Emitter) -> int:
                       "message": f"expected `field=value` with field one of "
                              f"{', '.join(fields)} — got '{pair}'"},
                      f"error: expected `field=value` for `{args.name}:` — got '{pair}'")
+            return 2
+        if args.name == "branch" and k in ("supersedes", "reason"):
+            message = f"`branch.{k}` is written only by --supersede <reason>"
+            out.emit(args.json, {"ok": False, "code": "sp-record-supersede-only",
+                                 "record": args.name, "field": k, "message": message},
+                     f"refused: {message}")
             return 2
         bad = scalar_break(v)
         if bad:
@@ -296,6 +342,9 @@ def cmd_record(args, root: str, out: Emitter) -> int:
             return 2
         if verdict and verdict[-1] not in RUN_VERDICTS:
             merged.pop("by", None)
+    if supersede is not None:
+        merged["supersedes"] = str(current.get("work", "")).strip()
+        merged["reason"] = supersede.strip()
     if args.name == "approved" and "date" in fields:
         merged.setdefault("date", datetime.date.today().isoformat())
     # The schema's field order, so a record reads the same however it was assembled and a

@@ -11,11 +11,17 @@
 
   "frontmatter": {
     "required": ["title", "date"],
-    "optional": ["verification", "priority", "refined", "approved", "branch", "pr", "reviewed", "merge", "buildCost", "run", "outcome", "workItemType", "epic", "dependsOn", "tags", "assignee", "start", "target", "end"],
+    "optional": ["verification", "card", "priority", "refined", "approved", "branch", "pr", "reviewed", "merge", "buildCost", "run", "swept", "outcome", "workItemType", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "classOfService", "due", "costOfDelay"],
     "verification": ["per-task", "per-section", "end-of-plan"],
     "outcome": ["done", "abandoned"],
 
     "records": {
+      "card": {
+        "fields": ["number"],
+        "writtenBy": "create",
+        "writeOnce": true,
+        "why": "the tracker card a git-store spec projects onto, when its number is not the spec id: the card is created first and its number is the id, but a number the store already holds (a legacy archived spec) cannot be the id, so the spec takes the counter's next free id and the card number is kept here. Absent, the card number is the spec id. No derivation recovers it: the tracker never wrote the spec id anywhere the store reads."
+      },
       "priority": {
         "fields": ["level", "criticality", "complexity", "date"],
         "writtenBy": "triage",
@@ -37,17 +43,17 @@
       },
       "approved": {
         "fields": ["date", "by"],
-        "by": { "levels": ["human", "session", "low-gear", "orchestrator-forced"] },
+        "by": { "levels": ["human", "human-in-context", "session", "low-gear", "orchestrator-forced"] },
         "writtenBy": "develop, or execute inline",
         "writeOnce": true,
         "label": "spec:approved",
-        "why": "that this spec may be built, and on whose authority. `by: human` is the fact no derivation reproduces \u2014 a person read what the spec commits to and said go; it is what the retired backlog/ -> ready/ git mv carried, and an agent can satisfy every section itself, so section completeness can never stand in for it. `by: low-gear` is a DIFFERENT fact, and the field exists to keep the two apart: under the `low` level of the scale the human authorised the MODE rather than this spec, and the pass stamps on that authority with the review relocated to the spec\u0027s own URL in the backend rather than removed. `by: session` is the simple path: the session itself stamps once the trust criterion closes from evidence alone, and `low-gear` stays valid as the historical value of the retired gear. `by: orchestrator-forced` is a THIRD fact: the human invoked an autonomous orchestration (`--autonomous`) and the conductor forced the `low` gear on a spec that was never read by a person; `develop` is the only command that stamps it, at the point it stamps `low-gear`, so the orchestrator itself still writes nothing. An absent `by:` reads as `human` \u2014 nothing else could write this record before the field existed, so no spec needs backfilling. Neither value is ever inferred from the sections, which is why the record outlived the folder it replaced. The `spec:approved` label is projected from the record\u0027s PRESENCE and does not branch on `by:`: the label says the spec carries the record, the field says whose word it is."
+        "why": "that this spec may be built, and on whose authority. `by: human` is the fact no derivation reproduces \u2014 a person read what the spec commits to and said go; it is what the retired backlog/ -> ready/ git mv carried, and an agent can satisfy every section itself, so section completeness can never stand in for it. `by: low-gear` is a DIFFERENT fact, and the field exists to keep the two apart: under the `low` level of the scale the human authorised the MODE rather than this spec, and the pass stamps on that authority with the review relocated to the spec\u0027s own URL in the backend rather than removed. `by: session` is the simple path: the session itself stamps once the trust criterion closes from evidence alone, and `low-gear` stays valid as the historical value of the retired gear. `by: orchestrator-forced` is a THIRD fact: the human invoked an autonomous orchestration (`--autonomous`) and the conductor forced the `low` gear on a spec that was never read by a person; `develop` is the only command that stamps it, at the point it stamps `low-gear`, so the orchestrator itself still writes nothing. `by: human-in-context` is a person\u0027s go the session read in the conversation (the go on develop\u0027s closing sheet, the yes of execute\u0027s inline question) and stamped without the client\u0027s confirmation: it is a human\u0027s word like `human`, and the value says it was read, never confirmed, so a reader who needs the confirmed fact filters on `human` alone. An absent `by:` reads as `human` \u2014 nothing else could write this record before the field existed, so no spec needs backfilling. Neither value is ever inferred from the sections, which is why the record outlived the folder it replaced. The `spec:approved` label is projected from the record\u0027s PRESENCE and does not branch on `by:`: the label says the spec carries the record, the field says whose word it is."
       },
       "branch": {
-        "fields": ["base", "work"],
+        "fields": ["base", "work", "supersedes", "reason"],
         "writtenBy": "execute, or git:branch",
         "writeOnce": true,
-        "why": "after a merge, git cannot say what the base was"
+        "why": "after a merge, git cannot say what the base was. `supersedes` and `reason` are written only by `record branch --supersede <reason>`, the one audited route for a rebuilt branch: it moves `work` and keeps the previous head and the why beside it"
       },
       "pr": {
         "fields": ["number", "url", "date"],
@@ -87,6 +93,22 @@
         "writtenBy": "spec-runner",
         "writeOnce": false,
         "why": "the board shows how the last orchestrated step of a spec ended without the orchestrator holding a write grant (spec 1774, decision A): the spec-runner stamps this one short record at the end of its step. NOTE and TOKENS of the return format stay out of the store. Each step rewrites every field, so the record always describes the latest step. `verifier=pass|fail` is refused unless the same call carries `by=verifier` (`sp-run-verdict-unattested`): the verdict is the `verifier` agent's, never the runner's own."
+      },
+      "swept": {
+        "fields": ["captured", "declined", "date"],
+        "writtenBy": "conclude",
+        "writeOnce": false,
+        "why": "the proof that conclude's step 6 sweep ran (spec 663): an autonomous conclude once left three automation defects as loose Discoveries and archived the spec, and nothing could see it. captured is the comma-separated ids of the specs the sweep created, or none; declined is how many candidates it turned down, each with its reason on a `declined:` line of ## Discoveries. `promote --to archive --outcome done` refuses `sp-unswept` (not waived by --force) a spec approved by orchestrator-forced on or after 2026-11-30 that carries no swept; an empty sweep is `captured=none`, `declined=0`."
+      },
+      "costOfDelay": {
+        "fields": ["business", "time", "risk", "size", "date"],
+        "writtenBy": "triage",
+        "writeOnce": false,
+        "business": { "levels": ["1", "2", "3", "5", "8", "13", "20"] },
+        "time": { "levels": ["1", "2", "3", "5", "8", "13", "20"] },
+        "risk": { "levels": ["1", "2", "3", "5", "8", "13", "20"] },
+        "size": { "levels": ["xs", "s", "m", "l", "xl"] },
+        "why": "the relative cost of delay a human judged (spec 758): business value, time criticality and risk reduction or opportunity enablement on a modified Fibonacci scale, and an optional relative t-shirt size — never hours. `cq specs rank` derives the WSJF from it at read time; nothing derived is stored."
       },
       "outcome": {
         "valuesFrom": "frontmatter.outcome",

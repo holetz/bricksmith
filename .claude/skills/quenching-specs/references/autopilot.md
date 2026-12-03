@@ -197,6 +197,10 @@ this round's decisions, and `validate` raises no `sp-link-*` finding.
 of the spec-orchestrator's protocol, cited and not restated — steps 3 (delegation briefs), 4
 (acceptance only on a spec-verifier PASS, one `autonomous` runner spawn per member that develops, executes and concludes, the spec-verifier once before the publish, publish after the PASS,
 one re-spawn) and 5 (retry, idempotency) of `quenching/agents/spec-orchestrator.md`.
+The order is verify once, sync at the merge: the verifier runs once on the head the runner
+returned, and on a `merge-state` from `pr_merge` the runner goes back with `conclude` to merge the
+base in (step 7), then the merge follows on green CI without a new verifier, unless the return
+declares no clean merge.
 Each prompt is ≤ 1,500 characters, and it OPENS with the fixed text every prompt of that type
 shares — the word `autonomous`, the base, the model passed explicitly and the sentence "No git
 stash, checkout or reset; work only in your worktree." — and CLOSES with the variables: the spec
