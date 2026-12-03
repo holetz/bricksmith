@@ -141,8 +141,9 @@ def test_a_real_request_round_trip(served: str) -> None:
     with urllib.request.urlopen(f"{served}/api/overview", timeout=5) as response:  # noqa: S310
         assert response.headers["Cache-Control"] == "no-store"
         assert json.loads(response.read())["monitors"]["stability"][0]["dataset"] == "orders"
+    # No body: the server refuses before reading one, and on Windows the unread bytes reset the connection.
     request = urllib.request.Request(  # noqa: S310
-        f"{served}/api/stability/mark", data=b'{"name": "o"}', headers={"Content-Type": "text/plain"}, method="POST"
+        f"{served}/api/stability/mark", data=b"", headers={"Content-Type": "text/plain"}, method="POST"
     )
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(request, timeout=5)  # noqa: S310
