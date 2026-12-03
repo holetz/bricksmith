@@ -45,6 +45,30 @@ class _ProjectFinder(importlib.abc.MetaPathFinder):
             self.found.add(fullname)
         return spec
 
+    def find_over_namespace(self, fullname: str) -> importlib.machinery.ModuleSpec | None:
+        """Return the spec of a project folder that ``sys.path`` would resolve to a namespace folder, else ``None``.
+
+        A directory without ``__init__.py`` that another ``sys.path`` entry happens to hold (pywin32 exposes
+        ``win32/lib`` on Windows) is no installed package, yet ``PathFinder`` answers with it before the last-place
+        finder is asked. A project regular package or module wins over it; two namespace folders are merged, the
+        project's first.
+        """
+        if self.root is None:
+            return None
+        project = importlib.machinery.PathFinder.find_spec(fullname, [self.root])
+        if project is None:
+            return None
+        other = importlib.machinery.PathFinder.find_spec(fullname)
+        if other is None or other.loader is not None:
+            return None
+        self.found.add(fullname)
+        if project.loader is not None:
+            return project
+        merged = importlib.machinery.ModuleSpec(fullname, None, is_package=True)
+        locations = [*(project.submodule_search_locations or ()), *(other.submodule_search_locations or ())]
+        merged.submodule_search_locations = list(dict.fromkeys(locations))
+        return merged
+
     def use(self, root: Path) -> None:
         """Resolve from ``root`` from now on; modules found under an earlier root are unloaded."""
         if self.root != str(root):
@@ -55,9 +79,26 @@ class _ProjectFinder(importlib.abc.MetaPathFinder):
             self.root = str(root)
         if self not in sys.meta_path:
             sys.meta_path.append(self)
+        if _NAMESPACES not in sys.meta_path:
+            sys.meta_path.insert(sys.meta_path.index(importlib.machinery.PathFinder), _NAMESPACES)
+
+
+class _NamespaceFinder(importlib.abc.MetaPathFinder):
+    """Sit just before ``PathFinder`` and answer only for a project folder hidden by a namespace folder."""
+
+    def __init__(self, project: _ProjectFinder) -> None:
+        self.project = project
+
+    def find_spec(
+        self, fullname: str, path: Sequence[str] | None, target: types.ModuleType | None = None
+    ) -> importlib.machinery.ModuleSpec | None:
+        """Return the project's spec for such a top-level folder, else ``None``."""
+        del target
+        return None if path is not None else self.project.find_over_namespace(fullname)
 
 
 _FINDER = _ProjectFinder()
+_NAMESPACES = _NamespaceFinder(_FINDER)
 
 
 def _package(name: str, directory: Path) -> None:

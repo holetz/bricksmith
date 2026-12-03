@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import importlib
 import sys
 import textwrap
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
+
+import pytest
 
 from bricksmith.graph import load_graph
 from bricksmith.runner.loader import load_task_class
@@ -61,6 +64,21 @@ def test_an_absolute_project_import_loads_as_discovery_resolves_it(tmp_path: Pat
     assert sys.modules["lib.shared"].__file__ == str(root.resolve() / "lib/shared.py")
     other = project(tmp_path / "other", files(protected=False))
     assert not load_task_class(other, node.path, node.cls).declaration.protected
+
+
+@pytest.mark.parametrize("marker", [None, "lib/__init__.py"], ids=["namespace", "regular"])
+def test_an_installed_namespace_folder_never_hides_a_project_folder(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, marker: str | None
+) -> None:
+    elsewhere = project(tmp_path / "installed", {"lib/vendored.py": "VALUE = 2\n"})
+    monkeypatch.syspath_prepend(str(elsewhere))
+    extra = {marker: ""} if marker else {}
+    root = project(tmp_path / "project", {**files(protected=True), **extra})
+    node = load_graph(root).task("main.s.orders")
+    assert load_task_class(root, node.path, node.cls).declaration.protected
+    assert sys.modules["lib.shared"].__file__ == str(root.resolve() / "lib/shared.py")
+    if marker is None:  # two namespace folders keep both importable
+        assert importlib.import_module("lib.vendored").VALUE == 2
 
 
 def test_a_project_folder_never_shadows_an_installed_module(tmp_path: Path) -> None:
