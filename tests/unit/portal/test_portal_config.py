@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bricksmith.errors import ConfigError
-from bricksmith.portal.config import PortalConfig, load, with_flags
+from bricksmith.portal.config import PortalConfig, from_data, load, with_flags
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -32,7 +32,20 @@ def test_the_table_is_read(tmp_path: Path) -> None:
     assert config == PortalConfig("free", "abc", ("about", "queue"), 30)
     assert config.payload() == {
         "profile": "free", "warehouse": "abc", "panels": ["about", "queue"], "refresh_seconds": 30,
+        "notifications": True,
     }  # fmt: skip
+
+
+def test_notifications_default_on_and_can_be_switched_off(tmp_path: Path) -> None:
+    assert load(tmp_path).notifications is True
+    assert load(_write(tmp_path, "[portal]\nnotifications = false\n")).notifications is False
+    with pytest.raises(ConfigError, match="notifications must be true or false"):
+        load(_write(tmp_path, '[portal]\nnotifications = "no"\n'))
+
+
+def test_from_data_reads_a_parsed_document() -> None:
+    assert from_data({"portal": {"refresh_seconds": 20}}).refresh_seconds == 20
+    assert from_data({}) == PortalConfig()
 
 
 @pytest.mark.parametrize(
