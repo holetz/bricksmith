@@ -17,6 +17,7 @@ from bricksmith.ai.base import (
     Usage,
     collect,
 )
+from bricksmith.ai.claude_cli import ClaudeSubscriptionProvider
 from bricksmith.ai.databricks import DatabricksGatewayProvider
 from bricksmith.ai.openai_compat import OpenAICompatibleProvider
 
@@ -28,6 +29,7 @@ __all__ = [
     "AIRefusedError",
     "AITimeoutError",
     "ChatProvider",
+    "ClaudeSubscriptionProvider",
     "Completion",
     "DatabricksGatewayProvider",
     "Message",
