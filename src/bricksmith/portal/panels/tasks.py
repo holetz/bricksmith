@@ -1,0 +1,382 @@
+"""The ``tasks`` panel: the project's specs as a board, one spec, one epic and what waits for a decision.
+
+Everything comes from a :class:`bricksmith.portal.work.WorkSource`: the project's quenching launcher when it has one,
+else the read-only store branch. The panel never parses the store itself and never holds the truth: a write is one CLI
+verb the store accepts or refuses. A drag on the board changes rank only; the stage stays derived. A rank write carries
+the board ``version`` it was made on, and a board that moved since answers ``409``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import subprocess
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, NoReturn
+
+from bricksmith.app.guards import Refused
+from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from bricksmith.portal.panel import PortalContext, Read
+    from bricksmith.portal.work import SpecSummary, WorkSource
+
+#: The derived stages of an open spec, in board order; any other stage gets a column after these.
+STAGES = ("captured", "proposed", "designed", "ready", "approved", "executing", "blocked")
+#: The spec sections in the order the spec view shows them; any other heading follows.
+SECTIONS = (
+    "Problem", "Proposal", "Out of Scope", "Impact", "Validation", "Design", "Alternatives Considered",
+    "Open Decisions", "Risks", "Tasks", "Handoff", "Discoveries", "Outcome",
+)  # fmt: skip
+CQ = "cq specs"
+MAX_TITLE = 200
+MAX_TEXT = 20_000
+STORE_BRANCH = "quenching"
+
+
+def _store_sha(project: Path) -> str:
+    """Return the sha of the store branch (local, else ``origin``), or ``""`` when there is none."""
+    for ref in (f"refs/heads/{STORE_BRANCH}", f"refs/remotes/origin/{STORE_BRANCH}"):
+        try:
+            done = subprocess.run(  # noqa: S603 - fixed git argv, no shell
+                ["git", "-C", str(project), "rev-parse", "--verify", "--quiet", ref],  # noqa: S607
+                capture_output=True, text=True, timeout=10, check=False,
+            )  # fmt: skip
+        except (OSError, subprocess.SubprocessError):
+            return ""
+        if done.returncode == 0:
+            return done.stdout.strip()
+    return ""
+
+
+def _version(specs: list[SpecSummary]) -> str:
+    """Return a short hash of the open specs' ``(id, rank)`` pairs: what a rank write must still find."""
+    pairs = sorted((s.id, s.rank if s.rank is not None else -1) for s in specs)
+    return hashlib.sha256(repr(pairs).encode()).hexdigest()[:16]
+
+
+def _text(body: Mapping[str, Any], name: str, limit: int) -> str:
+    value = body.get(name)
+    text = value.strip() if isinstance(value, str) else ""
+    if not text:
+        raise Refused(422, f"{name} is required")
+    if len(text) > limit:
+        raise Refused(422, f"{name} is longer than {limit} characters")
+    return text
+
+
+def _refuse(error: Exception) -> NoReturn:
+    """Turn a work-source error into the HTTP refusal the screen shows."""
+    from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+
+    if isinstance(error, WorkConflictError):
+        raise Refused(409, f"the store changed since you loaded it ({error.code}); reload and try again") from error
+    if isinstance(error, WorkError):
+        status = 403 if error.code == "work-read-only" else 422
+        raise Refused(status, f"{error.code}: {error.message}" if error.message else error.code) from error
+    raise error
+
+
+def _bullets(body: str) -> list[str]:
+    return [line[2:].strip() for line in body.splitlines() if line.startswith("- ") and line[2:].strip()]
+
+
+def _record(records: Mapping[str, Any], name: str) -> Mapping[str, Any]:
+    value = records.get(name)
+    return value if isinstance(value, dict) else {}
+
+
+def _http(value: object) -> str:
+    text = str(value or "")
+    return text if text.startswith(("https://", "http://")) else ""
+
+
+class Tasks(Panel):
+    """The project's specs: board, spec, epic and decide views over a work source."""
+
+    id = "tasks"
+    title = "Tasks"
+    section = "work"
+    order = 10
+    screen = Path(__file__).parent.parent / "static" / "screens" / "tasks.js"
+    source = "quenching spec store"
+    cli = f"{CQ} rank --json"
+
+    def __init__(self, source: WorkSource | None = None) -> None:
+        """Use ``source`` (tests), or open the project's own work source on first use."""
+        self._source = source
+        self._opened: dict[Path, WorkSource] = {}
+
+    # -- plumbing -----------------------------------------------------------------------
+
+    def work(self, ctx: PortalContext) -> WorkSource:
+        """Return the work source of the context's project, opened once."""
+        if self._source is not None:
+            return self._source
+        if ctx.project not in self._opened:
+            from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+
+            self._opened[ctx.project] = open_work_source(ctx.project)
+        return self._opened[ctx.project]
+
+    def available(self, ctx: PortalContext) -> str | None:
+        """Return why no work source can open: neither a launcher nor a store branch."""
+        if self._source is not None:
+            return None
+        from bricksmith.portal.work import resolve_launcher  # noqa: PLC0415 - loaded where used
+
+        if resolve_launcher(ctx.project) is not None or _store_sha(ctx.project):
+            return None
+        return f"no quenching launcher (.agents/quenching/bin/cq) and no {STORE_BRANCH} store branch in this project"
+
+    def version(self, ctx: PortalContext) -> str:
+        """Return the store branch's sha, so the read cache refreshes when the store moves."""
+        return _store_sha(ctx.project)
+
+    def _rights(self, ctx: PortalContext) -> dict[str, Any]:
+        from bricksmith.portal.work import GitStoreSource  # noqa: PLC0415 - loaded where used
+
+        fallback = isinstance(self.work(ctx), GitStoreSource)
+        writable = not ctx.extras.get("read_only") and not fallback and ctx.role != "viewer"
+        return {
+            "writable": writable,
+            "can_approve": writable and ctx.role in (None, "approver"),
+            "store": "store branch (read-only)" if fallback else "quenching launcher",
+        }
+
+    def _open(self, ctx: PortalContext) -> list[SpecSummary]:
+        return [s for s in self.work(ctx).specs() if s.phase == "plans"]
+
+    def _waiting(self, ctx: PortalContext) -> list[dict[str, Any]]:
+        titles = {s.id: s.title for s in self._open(ctx)}
+        return [
+            {"spec": w.spec, "title": titles.get(w.spec, ""), "kind": w.kind, "reason": w.reason}
+            for w in self.work(ctx).waiting()
+        ]
+
+    # -- summary and inbox --------------------------------------------------------------
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        """Count the open specs and what waits for a person."""
+        waiting = self._waiting(ctx)
+        specs = [s for s in self._open(ctx) if not s.is_epic]
+        text = f"{len(specs)} open · {len(waiting)} waiting for a decision"
+        return Summary("attention" if waiting else "ok", len(waiting), text, self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        """List the approvals and decisions waiting, each opening its spec."""
+        return [
+            InboxItem(
+                self.id,
+                f"{w['kind']}-{w['spec']}",
+                f"#{w['spec']} {w['title']}: {w['reason']}".strip(),
+                href=f"#/tasks/spec:{w['spec']}",
+                kind=w["kind"],
+            )
+            for w in self._waiting(ctx)
+        ]
+
+    # -- reads --------------------------------------------------------------------------
+
+    def reads(self) -> Mapping[str, Read]:
+        """Return the board, one spec, the epics, one epic and the decisions waiting."""
+        return {"board": self.board, "spec": self.spec, "epics": self.epics, "epic": self.epic, "decide": self.decide}
+
+    def board(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the open specs as stage columns in rank order, filtered by ``epic``, ``tag`` and ``q``."""
+        work = self.work(ctx)
+        everything = self._open(ctx)
+        specs = [s for s in everything if not s.is_epic]
+        epic, tag, text = query.get("epic", ""), query.get("tag", ""), query.get("q", "").strip().lower()
+        waiting_on: dict[str, tuple[str, ...]] = {}
+        if epic:
+            try:
+                members = work.epic(epic).members
+            except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+                _refuse(error)
+            waiting_on = {m.spec: m.waiting_on for m in members if m.spec}
+            specs = [s for s in specs if s.id in waiting_on]
+        if tag:
+            specs = [s for s in specs if tag in s.tags]
+        if text:
+            specs = [s for s in specs if text in s.title.lower() or text in (s.id, f"#{s.id}")]
+        stages = list(STAGES) + sorted({s.stage or "unknown" for s in specs} - set(STAGES))
+        ordered = sorted(specs, key=lambda s: (s.rank is None, s.rank or 0, s.id))
+        columns = [
+            {"stage": stage, "cards": [self._card(s, waiting_on) for s in ordered if (s.stage or "unknown") == stage]}
+            for stage in stages
+        ]
+        return {
+            "columns": columns,
+            "total": len([s for s in everything if not s.is_epic]),
+            "shown": len(specs),
+            "epics": [{"id": s.id, "title": s.title} for s in everything if s.is_epic],
+            "tags": sorted({t for s in everything for t in s.tags}),
+            "filters": {"epic": epic, "tag": tag, "q": query.get("q", "")},
+            "version": _version(everything),
+            "cli": f"{CQ} rank --json",
+            **self._rights(ctx),
+        }
+
+    @staticmethod
+    def _card(spec: SpecSummary, waiting_on: Mapping[str, tuple[str, ...]]) -> dict[str, Any]:
+        after = list(waiting_on.get(spec.id, ()))
+        return {
+            "id": spec.id, "title": spec.title, "stage": spec.stage or "unknown", "rank": spec.rank,
+            "complexity": spec.complexity, "epic": spec.epic, "assignee": spec.assignee, "tags": list(spec.tags),
+            "claimed": spec.claim, "blocked": spec.stage == "blocked" or bool(after), "waiting_on": after,
+            "approved": "spec:approved" in spec.records,
+        }  # fmt: skip
+
+    def spec(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return one spec: sections with their markdown, tasks, discoveries, decisions, records and links."""
+        spec_id = query.get("id", "").lstrip("#")
+        if not spec_id:
+            raise Refused(422, "id is required")
+        try:
+            detail = self.work(ctx).spec(spec_id)
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        order = [h for h in SECTIONS if h in detail.sections or h in detail.bodies]
+        order += [h for h in [*detail.sections, *detail.bodies] if h not in order and h not in SECTIONS]
+        found = detail.bodies.get("Discoveries", "")
+        records = dict(detail.record_values)
+        branch, pr = _record(records, "branch"), _record(records, "pr")
+        summary = detail.summary
+        return {
+            "id": summary.id, "title": summary.title, "stage": summary.stage, "phase": summary.phase,
+            "complexity": summary.complexity, "assignee": summary.assignee, "claimed": summary.claim,
+            "tags": list(summary.tags), "ready": detail.ready, "missing": list(detail.missing),
+            "approved": detail.approved,
+            "sections": [
+                {"heading": h, "state": detail.sections.get(h, "filled"), "body": detail.bodies.get(h, "")}
+                for h in dict.fromkeys(order) if h != "Discoveries"
+            ],
+            "tasks": [{"checked": t.checked, "text": t.text} for t in detail.tasks],
+            "discoveries": [d for d in _bullets(found) if not d.startswith("decision:")],
+            "decisions": [d.removeprefix("decision:").strip() for d in _bullets(found) if d.startswith("decision:")],
+            "records": records,
+            "links": {
+                "branch": str(branch.get("work") or ""), "base": str(branch.get("base") or ""),
+                "pr": _http(pr.get("url")), "pr_number": str(pr.get("number") or ""),
+            },
+            "cli": f"{CQ} show {summary.id} --json",
+            **self._rights(ctx),
+        }  # fmt: skip
+
+    def epics(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the specs that compose others."""
+        found = self.work(ctx).epics()
+        return {
+            "epics": [{"id": e.id, "title": e.title, "stage": e.stage, "phase": e.phase} for e in found],
+            "cli": f"{CQ} list --json",
+        }
+
+    def epic(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return one epic: waves, members with stage and progress, ``after`` edges and blocked members."""
+        epic_id = query.get("id", "").lstrip("#")
+        if not epic_id:
+            raise Refused(422, "id is required")
+        try:
+            found = self.work(ctx).epic(epic_id)
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        members = [
+            {
+                "label": m.label,
+                "title": m.title,
+                "spec": m.spec,
+                "group": m.group,
+                "status": m.status,
+                "stage": m.stage,
+                "after": list(m.after),
+                "waiting_on": list(m.waiting_on),
+                "blocked": m.stage == "blocked" or bool(m.waiting_on),
+                "done": m.status == "done",
+            }
+            for m in found.members
+        ]
+        progress = found.progress
+        return {
+            "id": found.summary.id, "title": found.summary.title, "stage": found.summary.stage,
+            "waves": list(found.groups), "members": members,
+            "edges": [{"from": a, "to": m["label"]} for m in members for a in m["after"]],
+            "progress": {"done": progress.done, "total": progress.total, "blocked": progress.blocked,
+                         "ready": progress.ready},
+            "critical_path": list(found.critical_path),
+            "cli": f"{CQ} status {found.summary.id} --json",
+        }  # fmt: skip
+
+    def decide(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return what waits for a person, each with the actions it allows."""
+        items = [
+            {**w, "actions": ["approve", "note"] if w["kind"] == "approval" else ["note"]} for w in self._waiting(ctx)
+        ]
+        return {"items": items, "cli": f"{CQ} rank --json", **self._rights(ctx)}
+
+    # -- writes -------------------------------------------------------------------------
+
+    def writes(self) -> Mapping[str, Action]:
+        """Rank, capture and note need an operator; approve needs an approver."""
+        return {
+            "rank": Action(self.rank),
+            "capture": Action(self.capture),
+            "note": Action(self.note),
+            "approve": Action(self.approve, role="approver"),
+        }
+
+    def _writable(self, ctx: PortalContext) -> WorkSource:
+        rights = self._rights(ctx)
+        if not rights["writable"]:
+            raise Refused(403, f"writes are unavailable here ({rights['store']})")
+        return self.work(ctx)
+
+    def rank(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Move ``spec`` before or after another, refusing with 409 when the board moved since ``version``."""
+        work = self._writable(ctx)
+        spec_id = _text(body, "spec", 40)
+        before, after = body.get("before"), body.get("after")
+        if (before is None) == (after is None):
+            raise Refused(422, "give exactly one of before or after")
+        if _version(self._open(ctx)) != body.get("version"):
+            raise Refused(409, "the board changed since you loaded it; it was reloaded, try the move again")
+        try:
+            done = work.rank(spec_id, before=None if before is None else str(before),
+                             after=None if after is None else str(after))  # fmt: skip
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        return {"ok": done.ok, "spec": done.spec_id, "detail": dict(done.detail)}
+
+    def capture(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Create a spec holding only its title and problem."""
+        work = self._writable(ctx)
+        title, problem = _text(body, "title", MAX_TITLE), _text(body, "problem", MAX_TEXT)
+        try:
+            done = work.capture(" ".join(title.split()), problem)
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        return {"ok": done.ok, "spec": done.spec_id}
+
+    def note(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Append one discovery line to ``spec``."""
+        work = self._writable(ctx)
+        spec_id, text = _text(body, "spec", 40), _text(body, "text", MAX_TEXT)
+        try:
+            done = work.note(spec_id, " ".join(text.split()))
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        return {"ok": done.ok, "spec": done.spec_id}
+
+    def approve(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Stamp the human approval of ``spec`` (the store refuses one that is not ready)."""
+        work = self._writable(ctx)
+        spec_id = _text(body, "spec", 40)
+        try:
+            done = work.approve(spec_id)
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        return {"ok": done.ok, "spec": done.spec_id}
+
+
+PANEL = Tasks()

@@ -25,7 +25,10 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.panel import PortalContext
 
-BUILTINS: tuple[str, ...] = ("bricksmith.portal.panels.about",)
+BUILTINS: tuple[str, ...] = (
+    "bricksmith.portal.panels.about",
+    "bricksmith.portal.panels.tasks",
+)
 ENTRY_POINTS = "bricksmith.portal.panels"
 LOG = logging.getLogger("bricksmith.portal")
 

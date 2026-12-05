@@ -26,6 +26,8 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 TOKEN = "b" * 40
+#: The shell tests reason about the ``about`` built-in only; other built-ins have their own browser tests.
+ABOUT_ONLY = ("bricksmith.portal.panels.about",)
 QUEUE_SCREEN = """
 import { html, useResource, ResourceView } from "/static/js/kit.js";
 export default function Queue({ panel, view, tick }) {
@@ -93,7 +95,7 @@ class Harness:
         screen.write_text(QUEUE_SCREEN, encoding="utf-8")
         project = root / "demo-project"
         project.mkdir()
-        registry = Registry.load(plugins=[Point(Queue(screen)), Point(Warehouse())])
+        registry = Registry.load(builtins=ABOUT_ONLY, plugins=[Point(Queue(screen)), Point(Warehouse())])
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
