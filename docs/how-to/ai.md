@@ -73,7 +73,7 @@ from bricksmith.ai.config import load_ai_config, make_provider
 
 provider = make_provider(load_ai_config().select("gateway"))
 for event in provider.stream([Message("user", "Hello")], max_tokens=200):
-    print(event)          # TextDelta(...) pieces, then one Usage(...)
+    print(event)  # TextDelta(...) pieces, then one Usage(...)
 ```
 
 `complete(...)` returns a `Completion` with `text`, `usage` and the raw `tool_calls` an OpenAI-compatible endpoint
