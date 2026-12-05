@@ -106,6 +106,38 @@ refresh_seconds = 60          # at least 5
 A missing file or table gives the defaults; an unknown key is refused. The flags `--profile`, `--warehouse`, `--panel`
 and `--refresh-seconds` override the table.
 
+## Stability and model monitoring panels
+
+Two built-in panels bring the [monitoring app](monitoring-app.md) into the portal without forking it: **Stability**
+(section Engineering, one card per dataset) and **Model monitoring** (section Data, one card per model version). Each
+opens the app's own pages: the overview, then a detail with the Series, Alerts, Runs, Marks (stability), Parameters and
+Replay (model) tabs, at `#/stability/<name>~<tab>` and `#/model-monitoring/<name>~<tab>`. The portal mounts the same
+routes the app serves, at `/api/monitoring`, so every behavior of the app (the acceptance window, bulk decisions, the
+conflict on a stale write, the roles of viewer, operator and approver) is the same here; a decision, a mark or a
+parameter proposal is the same append-only row, signed by the portal user, never by a field of the request.
+`--read-only` refuses every one of them.
+
+Both panels are `unknown` with the reason until the project says where its monitoring tables are:
+
+```toml
+[portal]
+profile = "my-dev-profile"        # locally an explicit profile; on behalf of the user the caller's token is used
+warehouse = "<warehouse-id>"
+
+[portal.monitoring]
+scope = "<catalog>.<schema>"      # required: where the monitoring tables live
+stability_prefix = "stability_"   # defaults shown
+model_prefix = "model_monitoring_"
+serving = false                   # true: read the serving tables the runs write
+settings_table = "<catalog>.<schema>.monitoring_settings"  # turns on the parameters tab
+job = "<job-id>"                  # the job the reprocess and rerun actions start
+```
+
+Each panel's summary is `critical` when a dataset or model is red or a critical alert is open, `attention` when one is
+yellow (or a model reports errors) or a limit proposal waits for an approver, and `ok` otherwise; its text carries the
+counts. The inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that
+settles it. Lakebase acceleration stays with `bricksmith app`.
+
 ## Add a panel
 
 Subclass `bricksmith.portal.panel.Panel`, set its attributes and override what it answers:
@@ -165,6 +197,11 @@ export default function Reviews({ panel, view, tick }) {
     ${(d) => html`<ul>${d.rows.map((r) => html`<li>${r}</li>`)}</ul>`}<//>`;
 }
 ```
+
+A panel whose API is an existing ASGI application overrides `mount(portal)` and returns `(path, app)`: the server
+mounts it behind the same session, guards and `--read-only` refusal (once per path, so two panels may share it). The
+context carries the caller's own token on behalf of the user, and a `[portal.<name>]` sub-table of `bricksmith.toml`
+is kept as `ctx.config.tables["<name>"]` for the panel to validate.
 
 The shell adds the panel's title, state, source and CLI command around every screen. The page follows the
 [vendored, no-build rules](../decisions/0028-vendored-no-build-interface-libraries.md): no inline script or style, data

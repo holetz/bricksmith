@@ -18,6 +18,7 @@ FastAPI is imported inside :func:`create_portal`, so the module imports without 
 
 import getpass
 import json
+import logging
 import traceback
 from datetime import UTC, datetime
 from pathlib import Path
@@ -25,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, Identity, audit, require
 from bricksmith.app.cache import Key, ReadCache
-from bricksmith.app.guards import Guards, Refused
+from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.portal.panel import SECTIONS, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
@@ -36,12 +37,16 @@ if TYPE_CHECKING:
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
 
+    from bricksmith.app.guards import ASGIApp, Receive, Scope, Send
     from bricksmith.portal.config import PortalConfig
 
 TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
 EMAIL_HEADER = "x-forwarded-email"
 STATIC = Path(__file__).parent / "static"
 VENDOR = Path(__file__).parent.parent / "app" / "static" / "vendor"
+#: The monitoring app's page modules, which the monitoring screens import as they are.
+APP_STATIC = Path(__file__).parent.parent / "app" / "static"
+LOG = logging.getLogger("bricksmith.portal")
 
 
 def _json(payload: object, status: int = 200) -> "Response":
@@ -79,6 +84,8 @@ class Portal:
         self.registry, self.project, self.config = registry, project, config
         self.on_behalf_of, self.access, self.read_only, self.cache = on_behalf_of, access or Access(), read_only, cache
         self.local = Identity(self.access.local_author or _local_user())
+        #: What panels that mount an application share between them (one cache, one factory), by key.
+        self.shared: dict[str, Any] = {}
 
     def caller(self, request: "Request", role: str = "viewer") -> PortalContext:
         """Authorize the request for ``role`` and return the panels' context for this caller."""
@@ -91,8 +98,14 @@ class Portal:
             who = self.local
         request.state.identity = who
         require(who, role)
+        token = request.headers.get(TOKEN_HEADER) if self.on_behalf_of else None
         return PortalContext(
-            self.project, self.config, identity=who.email, role=who.role, extras={"read_only": self.read_only}
+            self.project,
+            self.config,
+            identity=who.email,
+            role=who.role,
+            token=token,
+            extras={"read_only": self.read_only},
         )
 
     def panels(self, request: "Request") -> dict[str, Any]:
@@ -217,9 +230,40 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
 
     _pages(app, portal)
     _api(app, portal)
+    _mounts(app, portal)
     app.mount("/static/vendor", StaticFiles(directory=VENDOR, check_dir=False), name="vendor")
+    app.mount("/static/app", StaticFiles(directory=APP_STATIC, check_dir=False), name="app")
     app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
     return app
+
+
+class _ReadOnly:
+    """Refuse every change a mounted application would receive while the portal is read-only."""
+
+    def __init__(self, app: "ASGIApp", portal: Portal) -> None:
+        self.app, self.portal = app, portal
+
+    async def __call__(self, scope: "Scope", receive: "Receive", send: "Send") -> None:
+        if scope["type"] == "http" and self.portal.read_only and scope["method"] not in ("GET", "HEAD", "OPTIONS"):
+            audit(None, f"{scope['method']} {scope['path']}", "403")
+            await reply(send, 403, {"error": "the portal is read-only"})
+            return
+        await self.app(scope, receive, send)
+
+
+def _mounts(app: "FastAPI", portal: Portal) -> None:
+    """Mount the application each panel asks for (once per path); a panel that fails to mount is skipped."""
+    taken: set[str] = set()
+    for panel in portal.registry.panels:
+        try:
+            found = panel.mount(portal)
+        except Exception as error:  # noqa: BLE001 - one panel's failure never breaks the portal
+            LOG.warning("panel %s failed to mount: %s", panel.id, error)
+            continue
+        if found is None or found[0] in taken:
+            continue
+        taken.add(found[0])
+        app.mount(found[0], _ReadOnly(found[1], portal))
 
 
 def _pages(app: "FastAPI", portal: Portal) -> None:

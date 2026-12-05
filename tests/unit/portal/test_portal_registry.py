@@ -14,8 +14,8 @@ from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
 if TYPE_CHECKING:
     from pathlib import Path
 
-#: The built-ins these tests reason about; other built-in panels are covered by their own tests.
-ABOUT_ONLY = ("bricksmith.portal.panels.about",)
+#: The built-ins these tests are about; other panels registered by sibling specs must not change their lists.
+ONLY_ABOUT = ("bricksmith.portal.panels.about",)
 
 
 class Point:
@@ -71,7 +71,7 @@ def ctx(tmp_path: Path) -> PortalContext:
 def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext) -> None:
     assert "bricksmith.portal.panels.about" in BUILTINS
     assert "about" in [p.id for p in Registry.load(plugins=[]).panels]
-    registry = Registry.load(builtins=ABOUT_ONLY, plugins=[])
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[])
     assert [p.id for p in registry.panels] == ["about"]
     summary = registry.summary(ABOUT, ctx)
     assert summary.state == "ok"
@@ -86,7 +86,7 @@ def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext)
 def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -> None:
     module = type("Module", (), {"PANEL": Missing()})
     registry = Registry.load(
-        builtins=ABOUT_ONLY, plugins=[Point("queue", Waiting), Point("warehouse", module), Point("f", Failing())]
+        builtins=ONLY_ABOUT, plugins=[Point("queue", Waiting), Point("warehouse", module), Point("f", Failing())]
     )
     assert [p.id for p in registry.panels] == ["about", "queue", "failing", "warehouse"]
     assert registry.get("queue") is not None
@@ -95,7 +95,7 @@ def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -
 
 def test_load_failures_bad_panels_and_duplicates_become_unknown_placeholders(ctx: PortalContext) -> None:
     registry = Registry.load(
-        builtins=ABOUT_ONLY,
+        builtins=ONLY_ABOUT,
         plugins=[Point("raises", ImportError("no module")), Point("odd", object()), Point("again", ABOUT)],
     )
     broken = {p.id: p for p in registry.panels if isinstance(p, Broken)}
@@ -120,7 +120,7 @@ def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(ctx: Port
 
 def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: PortalContext) -> None:
     registry = Registry.load(
-        builtins=ABOUT_ONLY, plugins=[Point("q", Waiting()), Point("w", Missing()), Point("f", Failing())]
+        builtins=ONLY_ABOUT, plugins=[Point("q", Waiting()), Point("w", Missing()), Point("f", Failing())]
     )
     aggregate = registry.aggregate(ctx)
     assert aggregate["state"] == "attention"
@@ -134,5 +134,5 @@ def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: Portal
 
 
 def test_enabled_keeps_only_the_named_panels() -> None:
-    registry = Registry.load(plugins=[Point("q", Waiting())], enabled=["queue"])
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point("q", Waiting())], enabled=["queue"])
     assert [p.id for p in registry.panels] == ["queue"]

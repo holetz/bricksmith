@@ -137,7 +137,8 @@ def test_without_json_a_failure_is_the_cli_error(tmp_path: Path, capsys: pytest.
 def test_panels_prints_every_summary_without_a_server(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["portal", "panels", "--project", str(tmp_path), "--panel", "about", "--json"]) == 0
     payload = json.loads(capsys.readouterr().out)
-    assert payload["state"] == "ok"
-    assert [p["id"] for p in payload["panels"]] == ["about"]
+    assert {p["id"]: p["state"] for p in payload["panels"]}["about"] == "ok"
+    assert main(["portal", "panels", "--project", str(tmp_path), "--panel", "about", "--json"]) == 0
+    assert [p["id"] for p in json.loads(capsys.readouterr().out)["panels"]] == ["about"]
     assert main(["portal", "panels", "--project", str(tmp_path), "--panel", "nothing"]) == 0
     assert capsys.readouterr().out.startswith(f"ok · 0 waiting · {tmp_path.name}")

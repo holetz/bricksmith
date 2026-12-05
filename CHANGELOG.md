@@ -19,6 +19,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   one-use link and a strict cookie (or a bearer token); `serve --json` prints one handshake line for a desktop parent;
   `--on-behalf-of` runs it as a Databricks App. `portal panels` prints every summary without a server, and the
   `[portal]` table of `bricksmith.toml` sets the profile, warehouse, panels and refresh.
+- The portal gains the **Stability** and **Model monitoring** panels: the monitoring app's own pages (overview, series,
+  alerts, runs, marks, parameters and replay) over its routes, now mountable as `register_routes` and served by the
+  portal at `/api/monitoring` with the same roles, append-only writes and `--read-only` refusal. Each summary counts
+  critical and attention entities and its inbox lists critical alerts and limit proposals awaiting approval;
+  `[portal.monitoring]` in `bricksmith.toml` names the scope, prefixes, settings table and job. A panel may now mount an
+  ASGI application (`Panel.mount`) and keep a `[portal.<name>]` table.
 - The portal's built-in **Tasks** panel steers the spec store: a board of open specs by stage in rank order (filters by
   epic, tag and text; drag or arrow moves behind a confirm, rank only, a stale board refused with 409), a spec view with
   its sections as safe markdown, tasks, discoveries, decisions, branch and pull request, the epics with their waves and

@@ -27,6 +27,8 @@ if TYPE_CHECKING:
 
 BUILTINS: tuple[str, ...] = (
     "bricksmith.portal.panels.about",
+    "bricksmith.portal.panels.stability",
+    "bricksmith.portal.panels.model_monitoring",
     "bricksmith.portal.panels.tasks",
 )
 ENTRY_POINTS = "bricksmith.portal.panels"

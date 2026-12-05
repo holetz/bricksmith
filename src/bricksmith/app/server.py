@@ -453,30 +453,44 @@ def create_app(  # noqa: PLR0913 - one keyword per setting of the app
     def page() -> FileResponse:
         return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
 
-    @app.get("/api/overview")
+    register_routes(app, work, settings_for)
+    app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
+    return app
+
+
+def register_routes(
+    app: "FastAPI", work: Workspace, settings_for: "SettingsFor | None" = None, prefix: str = "/api"
+) -> None:
+    """Add the monitoring API (reads, writes and the settings routes) to ``app`` under ``prefix``.
+
+    The standalone app serves it at ``/api``; the portal mounts a sub-application carrying it at an empty prefix under
+    ``/api/monitoring``. Authorization, audit and the guards belong to the app that serves the routes.
+    """
+    from fastapi import Request  # noqa: PLC0415 - the app extra, loaded where used
+    from fastapi.responses import Response  # noqa: PLC0415
+
+    @app.get(f"{prefix}/overview")
     def overview(request: Request) -> Response:
         return _conditional(request, _answer(request, lambda: work.overview(request)), work)
 
-    @app.get("/api/cache")
+    @app.get(f"{prefix}/cache")
     def cache_read(request: Request) -> Response:
         return _answer(request, lambda: work.cache_payload(request))
 
-    @app.get("/api/lakebase")
+    @app.get(f"{prefix}/lakebase")
     def lakebase_read(request: Request) -> Response:
         return _answer(request, lambda: work.lakebase_payload(request))
 
-    @app.get("/api/policy")
+    @app.get(f"{prefix}/policy")
     def policy_read(request: Request) -> Response:
         return _answer(request, lambda: work.policy_payload(request))
 
-    @app.get("/api/{kind}/{name}")
+    @app.get(f"{prefix}/{{kind}}/{{name}}")
     def read(request: Request, kind: str, name: str) -> Response:
         return _conditional(request, _answer(request, lambda: work.read(request, kind, name)), work)
 
-    _writes(app, work)
-    register(app, SettingsDesk(work, settings_for), _answer, _change)
-    app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
-    return app
+    _writes(app, work, prefix)
+    register(app, SettingsDesk(work, settings_for), _answer, _change, prefix)
 
 
 async def _change(request: "Request", act: "Callable[[dict[str, str]], object]") -> "Response":
@@ -498,34 +512,34 @@ async def _change_raw(request: "Request", act: "Callable[[bytes], object]") -> "
     return await run_in_threadpool(_answer, request, lambda: act(body))
 
 
-def _writes(app: "FastAPI", work: Workspace) -> None:
+def _writes(app: "FastAPI", work: Workspace, prefix: str = "/api") -> None:
     """Register the write routes."""
     from fastapi import Request  # noqa: PLC0415 - the app extra; the routes' annotation, read by FastAPI
     from fastapi.responses import Response  # noqa: PLC0415
 
-    @app.post("/api/stability/mark")
+    @app.post(f"{prefix}/stability/mark")
     async def mark(request: Request) -> Response:
         return await _change(request, lambda d: work.mark(request, d, unmark=False))
 
-    @app.post("/api/stability/unmark")
+    @app.post(f"{prefix}/stability/unmark")
     async def unmark(request: Request) -> Response:
         return await _change(request, lambda d: work.mark(request, d, unmark=True))
 
-    @app.post("/api/stability/reprocess")
+    @app.post(f"{prefix}/stability/reprocess")
     async def reprocess(request: Request) -> Response:
         return await _change(request, lambda d: work.reprocess(request, d))
 
-    @app.post("/api/model/rerun")
+    @app.post(f"{prefix}/model/rerun")
     async def rerun(request: Request) -> Response:
         return await _change(request, lambda d: work.rerun(request, d))
 
-    @app.post("/api/{kind}/action")
+    @app.post(f"{prefix}/{{kind}}/action")
     async def action(request: Request, kind: str) -> Response:
         return await _change(request, lambda d: work.decide(request, kind, d))
 
-    @app.post("/api/{kind}/actions")
+    @app.post(f"{prefix}/{{kind}}/actions")
     async def actions(request: Request, kind: str) -> Response:
         return await _change_raw(request, lambda body: work.decide_many(request, kind, body))
 
 
-__all__ = ["EMAIL_HEADER", "MONITORS", "TOKEN_HEADER", "Workspace", "create_app"]
+__all__ = ["EMAIL_HEADER", "MONITORS", "TOKEN_HEADER", "Workspace", "create_app", "register_routes"]
