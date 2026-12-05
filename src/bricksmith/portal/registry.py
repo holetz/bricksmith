@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.portal.panel import SECTIONS, Panel, Summary, check, heaviest, weight
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
     from bricksmith.portal.panel import PortalContext
 
@@ -29,6 +29,7 @@ BUILTINS: tuple[str, ...] = (
     "bricksmith.portal.panels.about",
     "bricksmith.portal.panels.stability",
     "bricksmith.portal.panels.model_monitoring",
+    "bricksmith.portal.panels.tasks",
 )
 ENTRY_POINTS = "bricksmith.portal.panels"
 LOG = logging.getLogger("bricksmith.portal")
@@ -159,6 +160,16 @@ class Registry:
         if reason:
             raise Unavailable(reason)
         return fn(ctx, query)
+
+    def write(self, panel: Panel, name: str, ctx: PortalContext, body: Mapping[str, Any]) -> Any:  # noqa: ANN401
+        """Run one named write; raise :class:`KeyError` for an unknown write and :class:`Unavailable` when it cannot."""
+        action = panel.writes().get(name)
+        if action is None:
+            raise KeyError(name)
+        reason = panel.available(ctx)
+        if reason:
+            raise Unavailable(reason)
+        return action.run(ctx, body)
 
 
 __all__ = ["BUILTINS", "ENTRY_POINTS", "Broken", "Registry", "Unavailable"]

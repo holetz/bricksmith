@@ -122,12 +122,43 @@ def test_spec_detail_reads_status_and_show(fake_cq: FakeCq, tmp_path: Path) -> N
             ],
         },
     )
+    fake_cq.reply("section 7 Problem", {"ok": True, "sections": [{"heading": "Problem", "body": "\nThe *why*.\n"}]})
     detail = source(fake_cq, tmp_path).spec("7")
     assert detail.ready
     assert detail.approved
     assert detail.sections == {"Problem": "filled"}
     assert [t.checked for t in detail.tasks] == [True, False]
     assert detail.summary.records == ("approved",)
+    assert detail.bodies == {"Problem": "The *why*."}
+    assert detail.record_values == {"approved": {"by": "human"}}
+
+
+def test_spec_detail_leaves_bodies_out_when_the_section_read_fails(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply(
+        "status 7",
+        {
+            **ENVELOPE, "id": 7, "title": "Child", "owner": "bo", "claim": "ci-host",
+            "records": {"priority": {"complexity": "low"}},
+            "sections": [{"heading": "Problem", "state": "filled"}, {"heading": "Risks", "state": "absent"}],
+        },
+    )  # fmt: skip
+    fake_cq.reply("show 7", {"ok": True, "tasks": []})
+    fake_cq.reply("section 7 Problem", {"ok": False, "code": "sp-usage"}, code=2)
+    detail = source(fake_cq, tmp_path).spec("7")
+    assert detail.bodies == {}
+    assert (detail.summary.complexity, detail.summary.assignee, detail.summary.claim) == ("low", "bo", "ci-host")
+
+
+def test_list_rows_carry_complexity_from_the_ranking_and_people_and_tags_when_present(
+    fake_cq: FakeCq, tmp_path: Path
+) -> None:
+    rows = {**LIST, "specs": [{**LIST["specs"][1], "assignees": ["cy", "di"], "tags": "portal, ui"}]}
+    fake_cq.reply("list --lean", rows)
+    fake_cq.reply(
+        "rank", {**RANK, "specs": [{"rank": 1, "id": 7, "stage": "executing", "priority": {"complexity": "high"}}]}
+    )
+    (child,) = source(fake_cq, tmp_path).specs()
+    assert (child.complexity, child.assignee, child.tags) == ("high", "cy", ("portal", "ui"))
 
 
 def test_epic_composition(fake_cq: FakeCq, tmp_path: Path) -> None:

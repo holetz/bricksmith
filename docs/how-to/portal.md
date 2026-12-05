@@ -64,6 +64,35 @@ With `--on-behalf-of` the portal authorizes the caller the platform proxy forwar
 maps workspace groups to `viewer`, `operator` and `approver`, and the port comes from `DATABRICKS_APP_PORT`. There is
 no nonce link in this mode.
 
+## Steer the specs from the Tasks panel
+
+The built-in **Tasks** panel (section Work) reads the project's quenching spec store. It goes through the project's own
+launcher (`.agents/quenching/bin/cq`, or `QUENCHING_CQ`) when one exists. Otherwise it reads the `quenching` store
+branch, and then it cannot write. With neither, the panel is `unknown` and says why. Its summary counts the specs
+waiting for a person, and its inbox lists them.
+
+| View | Route | What it shows |
+| --- | --- | --- |
+| Board | `#/tasks` | open specs in columns by derived stage, in rank order; cards carry id, title, complexity, epic, assignee, tags and the blocked and claimed markers, each in words |
+| Spec | `#/tasks/spec:<id>` | the sections rendered as markdown, tasks with their checks, discoveries, decisions, records, branch and pull request links |
+| Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | the waves, each member's stage and progress, the `after` edges drawn, and blocked members marked |
+| Decide | `#/tasks/decide` | everything waiting on a person: approvals and decisions |
+
+Every view shows the `cq specs …` command that answers the same question. The board filters by epic, tag and text.
+
+Writes go through the store's own CLI verbs, and the store accepts or refuses them:
+
+- **Rank**: drag a card within its column, or use its ↑ and ↓ buttons, then confirm. This changes rank only, never
+  the stage. If the board changed since you loaded it, the move is refused (409), the conflict is shown and the board
+  reloads.
+- **New spec**: the capture dialog creates a spec that holds its title and problem.
+- **Note**: adds a discovery line to a spec.
+- **Approve**: available on a ready spec, and needs the `approver` role.
+
+Rank, new spec and note need `operator`. Under `--read-only`, for a viewer, or over the store branch, the write controls
+are hidden and the server refuses the writes. Writes stay pending in the store exactly as the CLI leaves them; the
+portal never pushes them.
+
 ## Configure it in `bricksmith.toml`
 
 ```toml
@@ -177,7 +206,11 @@ reviews = "my_package.portal:Reviews"
 
 The states are `ok`, `unknown`, `running`, `attention` and `critical`; the overview shows the heaviest. The sections
 are `overview`, `work`, `engineering`, `data`, `ai` and `support`. A read is served at
-`GET /api/panels/<id>/<name>` with the query string as its second argument. A panel that fails to load, breaks the
+`GET /api/panels/<id>/<name>` with the query string as its second argument. A panel may also declare writes:
+`writes()` returns `{name: Action(run, role="operator")}` (or `role="approver"`), served at
+`POST /api/panels/<id>/<name>` with the JSON object body as `run`'s second argument. A write refuses by raising
+`bricksmith.app.guards.Refused(status, message)`. The server refuses every write under `--read-only` and drops the
+panel's cached reads after a write succeeds. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.
 
 The screen module is served at `/screens/<id>.js`. Its default export is a component that receives `panel`, `view` and
