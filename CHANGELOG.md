@@ -180,6 +180,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `load_resources`) emits a Databricks App running `bricksmith app --on-behalf-of`, bound to a SQL warehouse (`CAN_USE`)
   and optionally the reprocess job (`CAN_MANAGE_RUN`), with the `sql` user API scope. The `bundle` extra now needs
   `databricks-bundles` 1.28 or later.
+- The portal gains the **Agent sessions** panel (work): Claude Code sessions (transcripts and live state under
+  `~/.claude`) and OpenCode sessions (its local SQLite database, read-only) of the project's checkout and git
+  worktrees, matched by working directory, with title, branch and spec, state, last activity, subagents, tokens and
+  cost when known, a link to OpenCode web and a copyable resume command. Unreadable sources are skipped and counted;
+  `[portal.sessions]` sets `claude_home`, `opencode_db`, `opencode_url` and `active_seconds`.
 - Tasks are classes: subclass a bricksmith base (`Task`, the `Table` strategies, `View`, `MaterializedView`,
   `MetricView`, `SqlFunction`, `FeatureTable`, `ModelDataset`, `Train`, `Evaluate`, `Predict`, the monitor mixins
   and the Databricks workflow task types) and declare it with literal class attributes. The `@task` decorator and

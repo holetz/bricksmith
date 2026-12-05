@@ -1,0 +1,92 @@
+"""The ``sessions`` panel (work): Claude Code and OpenCode sessions of the project's checkout and its worktrees.
+
+Read-only: the screen lists sessions and copies resume commands; nothing here starts, resumes or stops a session.
+Optional ``[portal.sessions]``: ``claude_home``, ``opencode_db``, ``opencode_url`` (adds an "open in OpenCode web"
+link) and ``active_seconds`` (how long an OpenCode session stays ``active`` after its last update).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.errors import ConfigError
+from bricksmith.portal.agent_sessions import Scan, scan
+from bricksmith.portal.agent_sessions.claude import Claude
+from bricksmith.portal.agent_sessions.opencode import ACTIVE_SECONDS, OpenCode
+from bricksmith.portal.agent_sessions.scan import roots
+from bricksmith.portal.panel import Panel, Summary
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from bricksmith.portal.agent_sessions import Source
+    from bricksmith.portal.panel import PortalContext, Read
+
+TABLE = "sessions"
+_KEYS = ("claude_home", "opencode_db", "opencode_url", "active_seconds")
+
+
+def sources(ctx: PortalContext) -> list[Source]:
+    """Build the two adapters from ``[portal.sessions]``; refuse an unknown key."""
+    table = ctx.config.tables.get(TABLE, {})
+    unknown = sorted(set(table) - set(_KEYS))
+    if unknown:
+        msg = f"[portal.sessions] has unknown keys: {', '.join(unknown)} (known: {', '.join(_KEYS)})"
+        raise ConfigError(msg)
+    active = table.get("active_seconds", ACTIVE_SECONDS)
+    if not isinstance(active, int) or isinstance(active, bool) or active < 1:
+        msg = "[portal.sessions] active_seconds must be a positive integer"
+        raise ConfigError(msg)
+    claude_home = Path(table["claude_home"]).expanduser() if table.get("claude_home") else None
+    opencode_db = Path(table["opencode_db"]).expanduser() if table.get("opencode_db") else None
+    return [Claude(claude_home), OpenCode(opencode_db, str(table.get("opencode_url", "")), active)]
+
+
+def read_all(ctx: PortalContext) -> Scan:
+    """Scan every source over the project's roots."""
+    return scan(sources(ctx), roots(ctx.project))
+
+
+class Sessions(Panel):
+    """The agent sessions of the project."""
+
+    id = "sessions"
+    title = "Agent sessions"
+    section = "work"
+    order = 30
+    screen = Path(__file__).parent.parent / "static" / "screens" / "sessions.js"
+    source = "Claude Code transcripts (~/.claude/projects) and the OpenCode database"
+    cli = "claude --resume <session> / opencode --session <session>  (run in the session's directory)"
+
+    def available(self, ctx: PortalContext) -> str | None:
+        """Say why when neither harness has any storage on this machine."""
+        if not any(s.exists() for s in sources(ctx)):
+            return "no Claude Code or OpenCode session storage found on this machine"
+        return None
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        """Report ``running`` while a session is active, else ``ok``."""
+        found = read_all(ctx).sessions
+        active = sum(1 for s in found if s.state == "active")
+        text = f"{active} active of {len(found)} sessions"
+        return Summary("running" if active else "ok", text=text, source=self.source)
+
+    def reads(self) -> Mapping[str, Read]:
+        """One read, ``list``."""
+        return {"list": self.list}
+
+    @staticmethod
+    def list(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the sessions, the count per state and how many unreadable sources were skipped."""
+        found = read_all(ctx)
+        counts = {state: sum(1 for s in found.sessions if s.state == state) for state in ("active", "idle", "ended")}
+        return {
+            "sessions": [s.payload() for s in found.sessions],
+            "counts": counts,
+            "skipped": found.skipped,
+            "roots": [str(r) for r in roots(ctx.project)],
+        }
+
+
+PANEL = Sessions()
