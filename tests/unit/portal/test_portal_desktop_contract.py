@@ -77,6 +77,8 @@ def test_the_shell_parses_the_handshake_and_reads_the_summary_and_inbox(child: A
     # What state.rs reads: the aggregate state, the waiting count and each panel's id, title and state.
     assert summary["state"] in CONTRACT["states"]
     assert isinstance(summary["waiting"], int)
+    # What alerts.rs gates desktop notifications on: the effective [portal] notifications setting.
+    assert isinstance(summary["notifications"], bool)
     assert summary["panels"]
     for row in summary["panels"]:
         assert isinstance(row["id"], str)

@@ -136,9 +136,16 @@ class Portal:
         }
 
     def summary(self, request: "Request") -> dict[str, Any]:
-        """Return the aggregate the tray reads, waiting at most :attr:`Summaries.summary_wait` for any panel."""
-        aggregate = self.summaries.aggregate(self.caller(request), self.summaries.summary_wait)
-        return {**aggregate, "project": self.project.name, "at": _now()}
+        """Return the aggregate the tray reads, with the effective ``notifications`` setting it honors.
+
+        Waits at most :attr:`Summaries.summary_wait` for any panel's summary.
+        """
+        return {
+            **self.summaries.aggregate(self.caller(request), self.summaries.summary_wait),
+            "project": self.project.name,
+            "at": _now(),
+            "notifications": self.config.notifications,
+        }
 
     def inbox(self, request: "Request") -> dict[str, Any]:
         """Return every item waiting for a person."""

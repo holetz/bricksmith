@@ -13,6 +13,9 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   summary is still loading* (`"pending": true`) and the shell re-reads the list until it lands. On Free Edition the cold
   home screen went from 16.9 s to 1.4 s and warm reads answer in milliseconds. `ReadCache` keeps serving a stale entry
   to every read while its one refresh runs, and gains `peek`. See [Project portal](docs/how-to/portal.md).
+- The desktop tray honors the portal's notifications setting: `/api/summary` now carries `notifications`, and with
+  `[portal] notifications = false` the tray raises no desktop notification (an older portal without the field still
+  notifies). The one-hour mute from the menu is unchanged.
 - The portal is proven live on Free Edition: the opt-in remote test `tests/remote/test_portal.py` serves `bricksmith portal
   serve` over a temporary project and a disposable schema and job, opens every panel in Chromium and records states, timings
   and screenshots; what the workspace cannot run (Power BI, Genie conversations, populated monitoring tables) stays marked
