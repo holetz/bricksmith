@@ -26,6 +26,8 @@ tauri-plugin-single-instance = "2"
 ctrlc = { version = "3", features = ["termination"] }
 # The per-run token the shell hands the child and reads the API with.
 getrandom = "0.3"
+# Desktop notifications; on Linux (D-Bus) a click on one opens its screen.
+notify-rust = "4"
 
 # The child dies with the app: `PR_SET_PDEATHSIG` on Linux, a kill-on-close Job Object on Windows.
 [target.'cfg(unix)'.dependencies]

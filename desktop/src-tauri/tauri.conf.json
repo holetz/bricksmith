@@ -17,6 +17,18 @@
         "minWidth": 640,
         "minHeight": 480,
         "visible": false
+      },
+      {
+        "label": "summary",
+        "title": "bricksmith summary",
+        "url": "summary.html",
+        "width": 380,
+        "height": 520,
+        "resizable": true,
+        "visible": false,
+        "skipTaskbar": true,
+        "alwaysOnTop": true,
+        "center": true
       }
     ],
     "security": {
