@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import contextlib
 import os
+import subprocess
 import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -31,10 +32,35 @@ OPT_IN = "BRICKSMITH_RUN_REMOTE_TESTS"
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def primary_checkout(root: Path = ROOT) -> Path:
+    """The primary checkout of ``root``: the parent of the git common dir, or ``root`` itself when git cannot say."""
+    try:
+        done = subprocess.run(
+            ["git", "-C", str(root), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+            capture_output=True,
+            text=True,
+            check=True,
+            timeout=30,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return root
+    common = Path(done.stdout.strip())
+    return common.parent if common.name == ".git" else root
+
+
+def dotenv_path(root: Path = ROOT) -> Path | None:
+    """The ``.env`` to read: the checkout's own, else the primary checkout's, read in place and never copied."""
+    own = root / ".env"
+    if own.is_file():
+        return own
+    primary = primary_checkout(root) / ".env"
+    return primary if primary.is_file() else None
+
+
 def dotenv() -> dict[str, str]:
-    """The repository's optional ``.env``, loaded explicitly; the process environment alone may select the context."""
-    path = ROOT / ".env"
-    return load_dotenv(path) if path.is_file() else {}
+    """The optional ``.env``, loaded explicitly; the process environment alone may select the context."""
+    path = dotenv_path()
+    return load_dotenv(path) if path else {}
 
 
 def remote_enabled() -> bool:
