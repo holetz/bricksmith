@@ -17,6 +17,9 @@ from bricksmith.portal.work.models import (
     Task,
     WaitingItem,
     WriteResult,
+    complexity_of,
+    first_person,
+    tags_of,
 )
 from bricksmith.portal.work.source import WorkError
 
@@ -35,6 +38,9 @@ DEFINITION_SECTIONS = (
     "Risks",
     "Tasks",
 )
+#: Frontmatter keys that describe the spec rather than record an event; they stay out of `record_values`.
+_PLAIN_KEYS = frozenset({"title", "date", "verification", "tags", "owner", "assignees", "epic", "workItemType"})
+_COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _HEADING = re.compile(r"^## (.+?)\s*$")
 _GROUP = re.compile(r"^###\s+(\d+)\.\s*(.*?)\s*$")
@@ -104,7 +110,7 @@ def split_sections(body: str) -> dict[str, str]:
 
 def _filled(text: str) -> bool:
     """Tell whether a section has text beyond HTML guidance comments."""
-    return bool(re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL).strip())
+    return bool(_COMMENT.sub("", text).strip())
 
 
 class GitStoreSource:
@@ -217,6 +223,9 @@ class GitStoreSource:
             is_epic=front.get("workItemType") == "epic" or bool(self._members(sections)),
             records=records,
             rank=level if isinstance(level, int) else None,
+            complexity=complexity_of(front),
+            assignee=first_person(front),
+            tags=tags_of(front),
         )
         return summary, sections, tasks, front
 
@@ -273,6 +282,8 @@ class GitStoreSource:
             ready=not missing,
             missing=missing,
             approved=bool(front.get("approved")),
+            bodies={h: _COMMENT.sub("", t).strip() for h, t in sections.items() if _filled(t)},
+            record_values={k: v for k, v in front.items() if v not in (None, "", [], {}) and k not in _PLAIN_KEYS},
         )
 
     def epics(self) -> list[SpecSummary]:

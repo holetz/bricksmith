@@ -25,6 +25,17 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   critical and attention entities and its inbox lists critical alerts and limit proposals awaiting approval;
   `[portal.monitoring]` in `bricksmith.toml` names the scope, prefixes, settings table and job. A panel may now mount an
   ASGI application (`Panel.mount`) and keep a `[portal.<name>]` table.
+- The portal gains an **assistant drawer** on every screen: a streamed chat (Server-Sent Events) over the `[ai]`
+  providers with the provider and model always visible and chosen in its settings, the screen's context attached only
+  when you send (and switchable off), read-only tools over the portal's own reads, per-answer and per-conversation
+  token usage with a budget and timeout (`[portal.assistant]`), and conversations kept in the user's state directory,
+  never in the repository, and clearable. Nothing reaches a provider until you press Send.
+- The portal's built-in **Tasks** panel steers the spec store: a board of open specs by stage in rank order (filters by
+  epic, tag and text; drag or arrow moves behind a confirm, rank only, a stale board refused with 409), a spec view with
+  its sections as safe markdown, tasks, discoveries, decisions, branch and pull request, the epics with their waves and
+  `after` edges drawn, and a decide view for approvals and decisions. Capture, note, rank and approve go through the
+  store's CLI verbs and are hidden under `--read-only`. Panels can now declare writes (`Panel.writes()`, served at
+  `POST /api/panels/<id>/<name>`).
 - `bricksmith.portal.work` reads and acts on a project's quenching spec store through its `management/v1` contract:
   a `WorkSource` protocol (specs, epics with waves and `after` edges, schedule, what waits for a person, activity,
   capture, approve, rank and note), a `QuenchingCliSource` that runs the project's own launcher with `--json` under a

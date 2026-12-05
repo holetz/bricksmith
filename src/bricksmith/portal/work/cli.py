@@ -25,6 +25,9 @@ from bricksmith.portal.work.models import (
     WaitingItem,
     WriteResult,
     as_str,
+    complexity_of,
+    first_person,
+    tags_of,
 )
 
 if TYPE_CHECKING:
@@ -193,6 +196,9 @@ class QuenchingCliSource:
             records=tuple(str(r) for r in row.get("records") or ()),
             rank=ranked.get("rank"),
             claim=None if claim is None else str(claim),
+            complexity=complexity_of(ranked) or complexity_of(row),
+            assignee=first_person(row) or first_person(ranked),
+            tags=tags_of(row),
         )
 
     def _ranks(self) -> dict[str, Mapping[str, Any]]:
@@ -215,9 +221,14 @@ class QuenchingCliSource:
             phase=str(data.get("phase", "plans")),
             stage=as_str(data.get("stage")),
             records=tuple(k for k, v in records.items() if v),
+            claim=as_str(data.get("claim")),
+            complexity=complexity_of(records),
+            assignee=first_person(data),
+            tags=tags_of(data),
         )
         shown = self._read(["show", str(spec_id)], contract=False)
         ready = data.get("ready") or {}
+        headings = [str(s["heading"]) for s in data.get("sections", []) if s.get("state") == "filled"]
         return SpecDetail(
             summary=summary,
             sections={s["heading"]: s["state"] for s in data.get("sections", [])},
@@ -228,7 +239,19 @@ class QuenchingCliSource:
             ready=bool(ready.get("ok")),
             missing=tuple(str(m) for m in ready.get("missing", [])),
             approved=bool(records.get("approved")),
+            bodies=self._bodies(str(spec_id), headings),
+            record_values={k: v for k, v in records.items() if v},
         )
+
+    def _bodies(self, spec_id: str, headings: Sequence[str]) -> dict[str, str]:
+        """Read the filled sections' markdown in one call; a launcher that cannot answer leaves them out."""
+        if not headings:
+            return {}
+        try:
+            data = self._read(["section", spec_id, ",".join(headings)], contract=False)
+        except WorkError:
+            return {}
+        return {str(s["heading"]): str(s.get("body") or "").strip() for s in data.get("sections", [])}
 
     def epics(self) -> list[SpecSummary]:
         """List the specs that compose others."""

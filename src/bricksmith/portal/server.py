@@ -7,8 +7,10 @@ identity and the role. Both run under :class:`bricksmith.app.guards.Guards` and 
 app's audit logger; panel reads go through a :class:`bricksmith.app.cache.ReadCache` per identity when one is given.
 
 Routes: ``/`` (the shell), ``/api/health`` (no project data), ``/api/panels``, ``/api/summary`` (the tray's aggregate),
-``/api/inbox``, ``GET /api/panels/<id>/<read>``, ``POST /api/panels/<id>/<write>`` (reserved: refused under
-``read_only``, none exist yet) and ``/screens/<id>.js`` (each panel's screen module). The vendored libraries are the
+``/api/inbox``, ``GET /api/panels/<id>/<read>``, ``POST /api/panels/<id>/<write>`` (a panel's
+:class:`bricksmith.portal.panel.Action` on a JSON object body, at the role it declares; every write is refused under
+``read_only``, and a write that succeeds drops that panel's cached reads) and ``/screens/<id>.js`` (each panel's
+screen module). The vendored libraries are the
 monitoring app's own files (decision 0028), served under ``/static/vendor``.
 
 FastAPI is imported inside :func:`create_portal`, so the module imports without the ``portal`` extra.
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
     from fastapi.responses import Response
 
     from bricksmith.app.guards import ASGIApp, Receive, Scope, Send
+    from bricksmith.portal.assistant import Assistant
     from bricksmith.portal.config import PortalConfig
 
 TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
@@ -97,7 +100,14 @@ class Portal:
         request.state.identity = who
         require(who, role)
         token = request.headers.get(TOKEN_HEADER) if self.on_behalf_of else None
-        return PortalContext(self.project, self.config, identity=who.email, role=who.role, token=token)
+        return PortalContext(
+            self.project,
+            self.config,
+            identity=who.email,
+            role=who.role,
+            token=token,
+            extras={"read_only": self.read_only},
+        )
 
     def panels(self, request: "Request") -> dict[str, Any]:
         """Return every panel's declaration and summary, the sections and the shell's settings."""
@@ -148,12 +158,29 @@ class Portal:
             return None
         return panel.screen
 
-    def write(self, request: "Request", panel_id: str, name: str) -> Any:  # noqa: ANN401, ARG002 - reserved
-        """Refuse every write: read-only portals refuse them all, and no panel declares one yet."""
-        self.caller(request, "operator")
+    def write(self, request: "Request", panel_id: str, name: str, body: bytes) -> Any:  # noqa: ANN401 - the panel's JSON
+        """Run one panel write: read-only refuses first, then the action's own role, then the JSON object body."""
+        ctx = self.caller(request, "operator")
         if self.read_only:
             raise Refused(403, "the portal is read-only")
-        raise Refused(404, "not found")
+        panel = self.registry.get(panel_id)
+        action = None if panel is None else panel.writes().get(name)
+        if panel is None or action is None:
+            raise Refused(404, "not found")
+        require(request.state.identity, action.role)
+        try:
+            payload = json.loads(body or b"{}")
+        except ValueError:
+            payload = None
+        if not isinstance(payload, dict):
+            raise Refused(400, "a write takes a JSON object")
+        try:
+            done = self.registry.write(panel, name, ctx, payload)
+        except Unavailable as error:
+            raise Refused(503, str(error)) from None
+        if self.cache is not None:
+            self.cache.invalidate(lambda key: key.monitor == panel_id, monitors=(panel_id,))
+        return done
 
 
 def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
@@ -184,8 +211,12 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
     access: Access | None = None,
     read_only: bool = False,
     cache: ReadCache | None = None,
+    assistant: "Callable[[Portal], Assistant] | None" = None,
 ) -> "FastAPI":
-    """Return the portal app; ``session`` is the local mode's, and ``on_behalf_of`` the Databricks App mode."""
+    """Return the portal app; ``session`` is the local mode's, and ``on_behalf_of`` the Databricks App mode.
+
+    ``assistant`` builds the assistant from the portal instead of the default (providers from ``[ai]``); for tests.
+    """
     from fastapi import FastAPI  # noqa: PLC0415 - the portal extra, loaded where used
     from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
 
@@ -205,6 +236,9 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
     _pages(app, portal)
     _api(app, portal)
     _mounts(app, portal)
+    from bricksmith.portal.assistant_routes import mount  # noqa: PLC0415 - the assistant's routes, over the same guards
+
+    mount(app, portal, assistant)
     app.mount("/static/vendor", StaticFiles(directory=VENDOR, check_dir=False), name="vendor")
     app.mount("/static/app", StaticFiles(directory=APP_STATIC, check_dir=False), name="app")
     app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
@@ -290,7 +324,8 @@ def _api(app: "FastAPI", portal: Portal) -> None:
 
     @app.post("/api/panels/{panel_id}/{name}")
     async def write(request: Request, panel_id: str, name: str) -> Response:
-        return await run_in_threadpool(_answer, request, lambda: portal.write(request, panel_id, name))
+        body = await request.body()
+        return await run_in_threadpool(_answer, request, lambda: portal.write(request, panel_id, name, body))
 
 
 __all__ = ["EMAIL_HEADER", "TOKEN_HEADER", "Portal", "create_portal"]
