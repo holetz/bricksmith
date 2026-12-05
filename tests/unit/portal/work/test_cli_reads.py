@@ -1,0 +1,282 @@
+from __future__ import annotations
+
+import os
+import sys
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bricksmith.portal.work.cli import QuenchingCliSource, resolve_launcher
+from bricksmith.portal.work.source import WorkError
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    from .conftest import FakeCq
+
+ENVELOPE = {"schema": "management/v1", "version": "1.8.0", "ok": True}
+
+LIST = {
+    **ENVELOPE,
+    "kind": "specList",
+    "specs": [
+        {
+            "id": 5,
+            "title": "Epic",
+            "phase": "plans",
+            "records": ["spec:epic"],
+            "epic": None,
+            "workItemType": "epic",
+            "claim": None,
+        },
+        {
+            "id": 7,
+            "title": "Child",
+            "phase": "plans",
+            "records": ["spec:ranked"],
+            "epic": 5,
+            "workItemType": None,
+            "claim": None,
+        },
+        {"id": 8, "title": "Waiting", "phase": "plans", "records": [], "epic": 5, "workItemType": None, "claim": None},
+    ],
+}
+RANK = {
+    **ENVELOPE,
+    "kind": "rankList",
+    "specs": [
+        {"rank": 1, "id": 7, "stage": "executing"},
+        {"rank": 2, "id": 8, "stage": "ready"},
+    ],
+}
+
+
+def source(fake: FakeCq, tmp_path: Path, **kw: object) -> QuenchingCliSource:
+    return QuenchingCliSource(tmp_path, launcher=fake.launcher, **kw)  # type: ignore[arg-type]
+
+
+def test_resolve_launcher_prefers_override(tmp_path: Path) -> None:
+    assert resolve_launcher(tmp_path, {"QUENCHING_CQ": "/x/cq"}) == ["/x/cq"]
+    assert resolve_launcher(tmp_path, {}) is None
+    script = tmp_path / ".agents/quenching/bin" / ("cq.cmd" if os.name == "nt" else "cq")
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\n")
+    got = resolve_launcher(tmp_path, {})
+    assert got is not None
+    assert got[-1] == str(script)
+    if os.name != "nt":
+        assert got[0] == sys.executable  # not executable: run through the interpreter
+
+
+def test_no_launcher_is_a_work_error(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    with pytest.raises(WorkError) as err:
+        QuenchingCliSource(tmp_path, launcher=None)
+    assert err.value.code == "work-no-launcher"
+
+
+def test_specs_merge_list_and_rank(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("rank", RANK)
+    specs = {s.id: s for s in source(fake_cq, tmp_path).specs()}
+    assert specs["5"].is_epic
+    assert specs["7"].epic == "5"
+    assert specs["7"].rank == 1
+    assert specs["7"].stage == "executing"
+    assert specs["8"].stage == "ready"
+    assert [s.id for s in source(fake_cq, tmp_path).epics()] == ["5"]
+    argv = fake_cq.calls()[0]["argv"]
+    assert isinstance(argv, list)
+    assert "--contract" in argv
+    assert "management/v1" in argv
+
+
+def test_waiting_lists_ready_unapproved(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("rank", RANK)
+    waiting = source(fake_cq, tmp_path).waiting()
+    assert [(w.spec, w.kind) for w in waiting] == [("8", "approval")]
+
+
+def test_spec_detail_reads_status_and_show(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply(
+        "status 7",
+        {
+            **ENVELOPE,
+            "id": 7,
+            "title": "Child",
+            "phase": "plans",
+            "stage": "ready",
+            "records": {"approved": {"by": "human"}, "pr": None},
+            "ready": {"ok": True, "missing": []},
+            "sections": [{"heading": "Problem", "state": "filled"}],
+        },
+    )
+    fake_cq.reply(
+        "show 7",
+        {
+            "ok": True,
+            "tasks": [
+                {"id": "1.1", "state": "x", "text": "1.1 done"},
+                {"id": "1.2", "state": " ", "text": "1.2 open"},
+            ],
+        },
+    )
+    detail = source(fake_cq, tmp_path).spec("7")
+    assert detail.ready
+    assert detail.approved
+    assert detail.sections == {"Problem": "filled"}
+    assert [t.checked for t in detail.tasks] == [True, False]
+    assert detail.summary.records == ("approved",)
+
+
+def test_epic_composition(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply(
+        "status 5",
+        {
+            **ENVELOPE,
+            "id": 5,
+            "title": "Epic",
+            "stage": "designed",
+            "composition": {
+                "progress": {"done": 1, "total": 2, "blocked": 0, "ready": 1},
+                "groups": [{"group": 1, "title": "1. First"}],
+                "items": [
+                    {
+                        "label": "S1",
+                        "title": "A",
+                        "spec": "7",
+                        "group": 1,
+                        "status": "done",
+                        "after": [],
+                        "waitingOn": [],
+                        "stage": "archive",
+                    },
+                    {
+                        "label": "S2",
+                        "title": "B",
+                        "spec": "8",
+                        "group": 1,
+                        "status": "ready",
+                        "after": ["S1"],
+                        "waitingOn": ["S1"],
+                        "stage": "ready",
+                    },
+                ],
+                "criticalPath": ["S1", "S2"],
+            },
+        },
+    )
+    epic = source(fake_cq, tmp_path).epic("5")
+    assert epic.progress.done == 1
+    assert epic.progress.total == 2
+    assert epic.groups == ("1. First",)
+    assert epic.members[1].after == ("S1",)
+    assert epic.members[1].waiting_on == ("S1",)
+    assert epic.critical_path == ("S1", "S2")
+
+
+def test_epic_of_a_plain_spec_is_refused(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("status 7", {**ENVELOPE, "id": 7, "title": "x"})
+    with pytest.raises(WorkError) as err:
+        source(fake_cq, tmp_path).epic("7")
+    assert err.value.code == "work-not-epic"
+
+
+def test_schedule_and_activity(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply(
+        "schedule",
+        {
+            "ok": True,
+            "criticalPath": ["7"],
+            "nodes": [{"id": "7", "start": "2026-01-01", "target": "2026-02-01", "end": None}],
+        },
+    )
+    fake_cq.reply(
+        "activity",
+        {
+            **ENVELOPE,
+            "events": [
+                {
+                    "id": "e1",
+                    "at": "2026-01-01T00:00:00Z",
+                    "kind": "record",
+                    "spec": 7,
+                    "actor": None,
+                    "fields": ["branch"],
+                },
+            ],
+        },
+    )
+    src = source(fake_cq, tmp_path)
+    sched = src.schedule()
+    assert sched.nodes[0].critical
+    assert sched.nodes[0].start == "2026-01-01"
+    ev = src.activity()[0]
+    assert (ev.spec, ev.kind, ev.fields) == ("7", "record", ("branch",))
+    assert "--contract" not in fake_cq.calls()[0]["argv"]  # schedule has no envelope flag
+
+
+def test_unknown_envelope_version_is_refused(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("rank", {**RANK, "version": "2.0.0"})
+    fake_cq.reply("list --lean", LIST)
+    with pytest.raises(WorkError) as err:
+        source(fake_cq, tmp_path).specs()
+    assert err.value.code == "work-contract-version"
+
+
+def test_refusal_keeps_the_cli_code(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("status 9", {"ok": False, "code": "sp-not-found", "message": "no 9"}, code=2)
+    with pytest.raises(WorkError) as err:
+        source(fake_cq, tmp_path).spec("9")
+    assert err.value.code == "sp-not-found"
+    assert err.value.message == "no 9"
+
+
+def test_timeout_and_output_cap(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("rank", RANK, sleep=2)
+    with pytest.raises(WorkError) as err:
+        source(fake_cq, tmp_path, timeout=0.3).waiting()
+    assert err.value.code == "work-timeout"
+    fake_cq.reply("rank", RANK)
+    fake_cq.reply("list --lean", LIST)
+    with pytest.raises(WorkError) as err:
+        source(fake_cq, tmp_path, output_cap=10).specs()
+    assert err.value.code == "work-output-too-large"
+
+
+def test_bad_json_is_reported(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("rank", "not json")
+    fake_cq.reply("list --lean", LIST)
+    with pytest.raises(WorkError) as err:
+        source(fake_cq, tmp_path).specs()
+    assert err.value.code == "work-bad-json"
+
+
+def test_cache_hits_within_ttl_and_expires(fake_cq: FakeCq, tmp_path: Path) -> None:
+    fake_cq.reply("rank", RANK)
+    fake_cq.reply("list --lean", LIST)
+    now = [0.0]
+    src = source(fake_cq, tmp_path, ttl=5, clock=lambda: now[0])
+    src.specs()
+    src.specs()
+    assert len(fake_cq.calls()) == 2  # list + rank, once
+    now[0] = 10
+    src.specs()
+    assert len(fake_cq.calls()) == 4
+
+
+def test_cache_invalidates_when_the_store_ref_moves(
+    fake_cq: FakeCq, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake_cq.reply("rank", RANK)
+    fake_cq.reply("list --lean", LIST)
+    src = source(fake_cq, tmp_path, ttl=1000)
+    ref = ["a"]
+    monkeypatch.setattr(src, "_store_ref", lambda: ref[0])
+    src.specs()
+    src.specs()
+    assert len(fake_cq.calls()) == 2
+    ref[0] = "b"
+    src.specs()
+    assert len(fake_cq.calls()) == 4
