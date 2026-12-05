@@ -53,12 +53,13 @@ def test_the_declaration_formats_the_cli_and_lists_reads_and_screen(tmp_path: Pa
     assert described == {
         "id": "sample", "title": "Sample", "section": "data", "order": 100, "source": "memory",
         "cli": f"bricksmith portal panels --project {tmp_path}", "reads": ["info", "rows"],
-        "screen": "/screens/sample.js",
+        "writes": [], "screen": "/screens/sample.js",
     }  # fmt: skip
     base = Panel()
     assert base.available(ctx) is None
     assert base.summary(ctx).state == "ok"
     assert base.inbox(ctx) == []
+    assert base.writes() == {}
 
 
 def test_the_contract_check_names_what_is_wrong() -> None:
