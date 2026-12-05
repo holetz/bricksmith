@@ -6,6 +6,9 @@ warehouse or ``databricks-sdk`` (the ``portal`` extra) the panel is ``unknown`` 
 are the bundle's (``bundle.name`` of ``databricks.yml``, capped like the Jobs screen); the budget is the
 ``max_monthly_dbus`` and ``max_monthly_cost`` of ``[ops.budgets]``.
 
+Every statement is cancelled after :data:`STATEMENT_TIMEOUT` seconds and the panel is ``unknown`` with a short reason
+instead of keeping the warehouse busy.
+
 A read costs warehouse time, so an overview is kept for :data:`CACHE_SECONDS` per profile, warehouse, project and
 window: the tray's polling and the screen share it, and the screen's refresh button reads past it (``?fresh=1``). The
 summary is ``attention`` while month-to-date is over a declared budget or its forecast exceeds one (one inbox item),
@@ -36,6 +39,13 @@ type Factory = Callable[[str], Any]
 
 #: How long an overview is reused before the warehouse is asked again.
 CACHE_SECONDS = 300
+#: How long one billing statement may run before it is cancelled, in seconds.
+STATEMENT_TIMEOUT = 120
+
+
+def _bounded_runner(client: Any, warehouse: str) -> SqlRunner:  # noqa: ANN401 - a WorkspaceClient or a fake
+    """Return a SQL runner whose every statement is cancelled after :data:`STATEMENT_TIMEOUT` seconds."""
+    return SqlRunner(client, warehouse, timeout_seconds=STATEMENT_TIMEOUT)
 
 
 def _days(query: Mapping[str, str]) -> int:
@@ -77,7 +87,7 @@ class Costs(Panel):
         sdk: bool | None = None,
         clock: Callable[[], float] = time.monotonic,
         now: Callable[[], Any] | None = None,
-        runner: Callable[[Any, str], Any] = SqlRunner,
+        runner: Callable[[Any, str], Any] = _bounded_runner,
     ) -> None:
         """Keep how a client and a SQL runner are built; ``sdk``, ``clock`` and ``now`` are the tests' overrides."""
         self.factory, self._sdk, self._clock, self._now, self._runner = factory, sdk, clock, now, runner

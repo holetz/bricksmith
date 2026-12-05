@@ -67,6 +67,10 @@ file of the adapter payload and metadata. An empty or incomplete upload, or an i
 failure, marks the run failed and raises `model_invalid`; lookup errors omit connection details
 from the public message and retain the original exception as their cause. Inventory presence
 does not prove artifact download or Unity Catalog registration; those require remote acceptance.
+Where the listing omits uploaded files (Free Edition returns an empty list), each unlisted file is
+verified by downloading it from the run and comparing its bytes with the local file; a download that
+fails or differs still counts as not persisted. Unity Catalog registration on such a workspace stays
+unavailable, because the client-side copy lists the model directory.
 
 ## Lifecycle (CLI)
 

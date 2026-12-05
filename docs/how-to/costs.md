@@ -37,6 +37,11 @@ An overview is cached for five minutes per window so the tray's polling does not
 again** reads past the cache. The summary is `attention` while month to date is over a declared budget or the forecast
 exceeds it, and that alert is also one item of the inbox.
 
+Every statement the screen issues is bounded to 120 seconds: past that the portal cancels it on the warehouse and the
+panel is `unknown` with `billing query timed out after 120 s (cancelled); narrow the window or try again`. Pick a
+shorter window, or read again once the warehouse is warm. In your own code, `SqlRunner(client, warehouse_id,
+timeout_seconds=120)` gives any statement the same bound; without `timeout_seconds` it is unbounded, as before.
+
 ## Declare a budget
 
 ```toml
