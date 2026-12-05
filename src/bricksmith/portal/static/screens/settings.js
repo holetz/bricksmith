@@ -43,11 +43,10 @@ function changes(data, form) {
   return body;
 }
 
-function Form({ data, reload }) {
+function Form({ data, reload, notice, setNotice }) {
   linkStyle();
   const [form, setForm] = useState(() => initial(data));
   const [diff, setDiff] = useState(null);
-  const [notice, setNotice] = useState(null);
   const [busy, setBusy] = useState(false);
   const set = (key, value) => { setForm({ ...form, [key]: value }); setDiff(null); setNotice(null); };
   const togglePanel = (id) => set("panels", form.panels.includes(id) ? form.panels.filter((p) => p !== id) : [...form.panels, id]);
@@ -110,5 +109,7 @@ function Form({ data, reload }) {
 
 export default function Settings({ panel, tick }) {
   const current = useResource(`/api/panels/${encodeURIComponent(panel.id)}/current`, tick);
-  return html`<${ResourceView} resource=${current}>${(data) => html`<${Form} data=${data} reload=${current.reload} key=${data.text} />`}<//>`;
+  const [notice, setNotice] = useState(null); // kept here: a save reloads the file and remounts the form
+  return html`<${ResourceView} resource=${current}>${(data) => html`<${Form} data=${data} reload=${current.reload}
+    notice=${notice} setNotice=${setNotice} key=${data.text} />`}<//>`;
 }
