@@ -93,10 +93,12 @@ def parse_ops_config(data: Mapping[str, Any]) -> OpsConfig:
             f"; got {unknown}" if unknown else ""
         )
         raise OpsConfigError(msg)
-    budgets = Budgets(**{
-        k: _amount(v, f"ops.budgets.{k}") if k in _SPEND_KEYS else _positive(v, f"ops.budgets.{k}")
-        for k, v in raw.items()
-    })
+    ints = {k: _positive(v, f"ops.budgets.{k}") for k, v in raw.items() if k in _INT_KEYS}
+    spend = {k: _amount(v, f"ops.budgets.{k}") for k, v in raw.items() if k in _SPEND_KEYS}
+    budgets = Budgets(
+        ints.get("max_concurrency"), ints.get("max_transfer_bytes"), ints.get("max_scan_bytes"),
+        ints.get("max_maintenance_ops"), spend.get("max_monthly_dbus"), spend.get("max_monthly_cost"),
+    )  # fmt: skip
     estimates = {str(task): _estimate(v, f"ops.estimates.{task}") for task, v in dict(ops.get("estimates", {})).items()}
     try:
         inputs = tuple(InputSpec.from_dict(item) for item in ops.get("inputs", []))
