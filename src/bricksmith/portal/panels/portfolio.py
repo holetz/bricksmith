@@ -3,6 +3,7 @@
 Everything comes from a :class:`~bricksmith.portal.work.WorkSource`. The panel is read-only and invents nothing:
 a date is the schedule's own ``start``, ``target`` or ``end``, and a spec with none of them is listed apart, never
 placed on the calendar. The critical path and the slip are the schedule's, not derived here.
+"""
 
 from __future__ import annotations
 
