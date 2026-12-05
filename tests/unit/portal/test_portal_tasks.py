@@ -182,6 +182,8 @@ def test_without_a_launcher_or_store_branch_the_panel_is_unavailable(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    # A basetemp inside a checkout must not let git walk up to that checkout's own store branch.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path.parent))
     reason = Tasks().available(_ctx(tmp_path))
     assert reason is not None
     assert "no quenching launcher" in reason
