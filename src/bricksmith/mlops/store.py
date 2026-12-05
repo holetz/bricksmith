@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import re
+import tempfile
 import time
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -226,10 +227,24 @@ class ModelStore:
                     pending.append(str(entry.path))
                 else:
                     persisted.add(str(entry.path))
-        missing = expected - persisted
+        missing = {
+            path
+            for path in expected - persisted
+            if not self._downloads_as_uploaded(run_id, path, artifact_dir, artifact_path)
+        }
         if missing:
             msg = f"model artifact upload returned without persisting {len(missing)} required files"
             raise ModelError(msg)
+
+    def _downloads_as_uploaded(self, run_id: str, path: str, artifact_dir: Path, artifact_path: str) -> bool:
+        """Whether downloading ``path`` returns the local bytes, for workspaces whose listing omits uploaded files."""
+        prefix = artifact_path.rstrip("/")
+        local = artifact_dir / (path[len(prefix) :].lstrip("/") if prefix else path)
+        try:
+            with tempfile.TemporaryDirectory() as landing:
+                return Path(self.client.download_artifacts(run_id, path, landing)).read_bytes() == local.read_bytes()
+        except Exception:  # noqa: BLE001 - a download that fails is an upload that did not persist
+            return False
 
     # -- registry -------------------------------------------------------------------------------------------
     def registered(self, name: str) -> Any | None:  # noqa: ANN401
