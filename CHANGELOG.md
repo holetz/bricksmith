@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The portal is proven live on Free Edition: the opt-in remote test `tests/remote/test_portal.py` serves `bricksmith portal
+  serve` over a temporary project and a disposable schema and job, opens every panel in Chromium and records states, timings
+  and screenshots; what the workspace cannot run (Power BI, Genie conversations, populated monitoring tables) stays marked
+  unproven. See the [portal evidence](docs/project/evidence/portal-free.md).
 - The desktop tray app is now built and released from CI: the `desktop-release` workflow builds the AppImage and `.deb` on
   Linux and a per-user NSIS installer and a portable zip on Windows when a `desktop-v<version>` tag is pushed, checks the tag
   against `tauri.conf.json`, and attaches the files with `SHA256SUMS` to the release. Builds are unsigned; a signed update
