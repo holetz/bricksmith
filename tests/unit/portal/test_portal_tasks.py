@@ -73,7 +73,8 @@ class FakeWork:
             raise WorkError("sp-not-found", f"no spec {spec_id}")
         bodies = {
             "Problem": f"The **board** of `{row.title}`.\n\n- first point\n- second point\n\n{HOSTILE}",
-            "Design": "### Shape\n\nSee [the guide](https://example.invalid/guide) and [bad](javascript:alert(1)).",
+            "Design": "### Shape\n\nSee [the guide](https://example.invalid/guide) and [bad](javascript:alert(1)) and [ctl](\u0001javascript:alert(2)) and [back](\\\\evil.example/x) "
+                      "and [slash](/\\evil.example/y) and [here](#shape) and [rel](docs/a.md).",
             "Discoveries": "- found a flaky read\n- decision: keep rank-only drags — the epic says so",
         }  # fmt: skip
         return SpecDetail(
