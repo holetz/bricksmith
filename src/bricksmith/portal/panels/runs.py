@@ -1,0 +1,219 @@
+"""The ``runs`` panel: the project's run history, the current run's progress and its plan-versus-actual timeline.
+
+Runs come from two local sources, neither of which needs a workspace: the run log
+(:mod:`bricksmith.ops.runlog`, ``<project>/.bricksmith/runlog/events.jsonl``) and the neutral execution traces any other
+executor writes (:mod:`bricksmith.ops.trace`, ``<project>/.bricksmith/traces/*.json``). A run-log run becomes a trace
+with each task's expected duration taken from the last earlier run where it succeeded. A trace file that does not
+validate is listed as a problem, never fatal.
+
+The summary is ``attention`` while a task is stuck (running past twice its expected duration, at least an hour) or a
+run failed in the last 24 hours — each one an inbox item — ``running`` while the latest run runs, else ``ok``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.app.guards import Refused
+from bricksmith.errors import ValidationError
+from bricksmith.ops.runlog import DEFAULT_PATH, RunRecord, read_runs
+from bricksmith.ops.trace import Trace, critical_path, load_trace, progress
+from bricksmith.portal.panel import InboxItem, Panel, Summary
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.portal.panel import PortalContext, Read
+
+TRACES = Path(".bricksmith") / "traces"
+#: How many runs the history keeps from the run log.
+HISTORY = 30
+#: A running task is stuck past this many times its expected duration, and never before :data:`STUCK_FLOOR`.
+STUCK_FACTOR = 2.0
+STUCK_FLOOR = timedelta(hours=1)
+RECENT = timedelta(hours=24)
+
+
+@dataclass(frozen=True)
+class Entry:
+    """One run of the history, from the run log or a trace file."""
+
+    trace: Trace
+    origin: str
+    record: RunRecord | None = None
+
+    @property
+    def started(self) -> str:
+        """When the run started (ISO 8601, may be empty)."""
+        return self.trace.started
+
+    def state(self) -> str:
+        """Return the run's state: the trace's own, else derived from its tasks."""
+        if self.trace.state:
+            return self.trace.state
+        count = progress(self.trace)
+        if count["running"] or count["pending"]:
+            return "running"
+        return "failed" if count["failed"] or count["blocked"] else "succeeded"
+
+
+def _instant(when: str) -> datetime | None:
+    try:
+        moment = datetime.fromisoformat(when) if when else None
+    except ValueError:
+        return None
+    return moment.replace(tzinfo=UTC) if moment is not None and moment.tzinfo is None else moment
+
+
+def _expected(record: RunRecord, earlier: list[RunRecord]) -> dict[str, float]:
+    """Each task's seconds in the latest earlier run where it succeeded."""
+    found: dict[str, float] = {}
+    for old in earlier:
+        for tid, task in old.tasks.items():
+            if tid in record.tasks and tid not in found and task.state == "succeeded" and task.seconds is not None:
+                found[tid] = float(task.seconds)
+    return found
+
+
+class Runs(Panel):
+    """The run history from the run log and the trace files."""
+
+    id = "runs"
+    title = "Runs"
+    section = "engineering"
+    order = 20
+    screen = Path(__file__).parent.parent / "static" / "screens" / "runs.js"
+    source = f"{DEFAULT_PATH.as_posix()} and {TRACES.as_posix()}/*.json"
+    cli = "bricksmith portal panels --panel runs --project {project}"
+
+    def __init__(self, now: Callable[[], datetime] | None = None) -> None:
+        """Keep the clock (tests pin it)."""
+        self._now = now or (lambda: datetime.now(UTC))
+
+    def history(self, project: Path) -> tuple[list[Entry], list[dict[str, str]]]:
+        """Return every run, most recent first, and the trace files that did not validate."""
+        records = read_runs(project / DEFAULT_PATH, limit=HISTORY).runs
+        entries = [
+            Entry(Trace.from_run(r, _expected(r, records[n + 1 :])), "run log", r) for n, r in enumerate(records)
+        ]
+        problems: list[dict[str, str]] = []
+        folder = project / TRACES
+        for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+            try:
+                entries.append(Entry(load_trace(file), f"trace {file.name}"))
+            except ValidationError as error:
+                problems.append({"file": file.name, "error": str(error)})
+        entries.sort(key=lambda e: _instant(e.started) or datetime.min.replace(tzinfo=UTC), reverse=True)
+        return entries, problems
+
+    def stuck(self, entry: Entry) -> list[dict[str, Any]]:
+        """Return the running tasks of a running run that overran (twice the expected duration, at least an hour)."""
+        origin = _instant(entry.started)
+        if origin is None or entry.state() != "running":
+            return []
+        elapsed = (self._now() - origin).total_seconds()
+        found = []
+        for task in entry.trace.tasks:
+            if task.state != "running" or task.actual_start is None:
+                continue
+            running = elapsed - task.actual_start
+            limit = max(task.planned_seconds * STUCK_FACTOR, STUCK_FLOOR.total_seconds())
+            if running > limit:
+                found.append({"run_id": entry.trace.run_id, "task_id": task.id, "running_seconds": round(running),
+                              "expected_seconds": task.planned_seconds})  # fmt: skip
+        return found
+
+    def _recent_failures(self, entries: list[Entry]) -> list[Entry]:
+        since = self._now() - RECENT
+        return [e for e in entries if e.state() == "failed" and (_instant(e.started) or since) >= since]
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        """``attention`` for stuck tasks or recent failures, ``running`` while the latest run runs, else ``ok``."""
+        entries, _ = self.history(ctx.project)
+        if not entries:
+            return Summary("ok", 0, "no run recorded yet", self.source)
+        waiting = len(self.inbox(ctx))
+        latest = entries[0]
+        count = progress(latest.trace)
+        line = f"latest {latest.trace.run_id}: {latest.state()} · {count['done']}/{count['total']} done"
+        if waiting:
+            return Summary("attention", waiting, line, self.source)
+        if latest.state() == "running":
+            return Summary("running", 0, line, self.source)
+        return Summary("ok", 0, line, self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        """Return the runs that failed in the last 24 hours and the stuck tasks of running runs."""
+        entries, _ = self.history(ctx.project)
+        items = [
+            InboxItem(
+                "runs",
+                f"run-{e.trace.run_id}",
+                f"Run {e.trace.run_id} failed",
+                "attention",
+                f"#/runs/{e.trace.run_id}",
+                e.started,
+                "failed-run",
+            )
+            for e in self._recent_failures(entries)
+        ]
+        for entry in entries:
+            items.extend(
+                InboxItem(
+                    "runs",
+                    f"stuck-{s['run_id']}-{s['task_id']}",
+                    f"Task {s['task_id']} is stuck",
+                    "attention",
+                    f"#/runs/{s['run_id']}",
+                    entry.started,
+                    "stuck-task",
+                )
+                for s in self.stuck(entry)
+            )
+        return items
+
+    def reads(self) -> Mapping[str, Read]:
+        """Return ``runs`` (the history) and ``run`` (one run's progress, tasks, timeline and critical path)."""
+        return {"runs": self.read_runs, "run": self.read_run}
+
+    def read_runs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the history, newest first, and the trace files that did not validate."""
+        entries, problems = self.history(ctx.project)
+        return {
+            "runs": [
+                {
+                    "run_id": e.trace.run_id,
+                    "origin": e.origin,
+                    "state": e.state(),
+                    "started": e.started,
+                    "progress": progress(e.trace),
+                }
+                for e in entries
+            ],
+            "problems": problems,
+        }
+
+    def read_run(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return ``?run_id=`` (default: the latest) with its trace, progress, critical path and stuck tasks."""
+        entries, _ = self.history(ctx.project)
+        wanted = (query.get("run_id") or "").strip()
+        entry = next((e for e in entries if e.trace.run_id == wanted), None) if wanted else next(iter(entries), None)
+        if entry is None:
+            raise Refused(404, f"no run {wanted}" if wanted else "no run recorded yet")
+        origin = _instant(entry.started)
+        record = entry.record
+        details = {t.task_id: t for t in record.tasks.values()} if record else {}
+        return {
+            "run_id": entry.trace.run_id, "origin": entry.origin, "state": entry.state(), "started": entry.started,
+            "finished": record.finished if record else "",
+            "elapsed": max(0.0, (self._now() - origin).total_seconds()) if origin else None,
+            "progress": progress(entry.trace), "critical_path": critical_path(entry.trace),
+            "stuck": self.stuck(entry), "trace": entry.trace.to_dict(),
+            "blocks": {tid: list(t.blocks) for tid, t in details.items() if t.blocks},
+        }  # fmt: skip
+
+
+PANEL = Runs()
