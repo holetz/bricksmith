@@ -1,0 +1,147 @@
+name: desktop-release
+
+# Builds the desktop tray app (desktop/) for Linux and Windows. A pushed `desktop-v<version>` tag builds and
+# releases; a manual dispatch builds only and keeps the files as workflow artifacts.
+#
+# Unsigned by default. The updater manifest (latest.json) is published only when the repository variable
+# DESKTOP_UPDATER is "true" and the secret TAURI_SIGNING_PRIVATE_KEY (optionally TAURI_SIGNING_PRIVATE_KEY_PASSWORD)
+# exists; without them the bundles carry no signature and no manifest is written. The only credential used otherwise
+# is the built-in GITHUB_TOKEN.
+
+on:
+  push:
+    tags: ["desktop-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RUST_VERSION: "1.88"
+  TAURI_CLI_VERSION: "^2"
+  UPDATER: ${{ vars.DESKTOP_UPDATER == 'true' && secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag against the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python3 scripts/desktop_release.py check-version "$GITHUB_REF_NAME"
+      - name: Install the system libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+      - name: Install Rust
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-tauri
+            desktop/src-tauri/target
+          key: desktop-linux-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+      - name: Install the Tauri CLI
+        run: command -v cargo-tauri || cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+      - name: Build AppImage and deb
+        working-directory: desktop/src-tauri
+        run: |
+          if [ "$UPDATER" = "true" ]; then
+            cargo tauri build --bundles appimage,deb --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            cargo tauri build --bundles appimage,deb
+          fi
+      - name: Collect the files
+        run: |
+          mkdir -p dist
+          cp desktop/src-tauri/target/release/bundle/appimage/*.AppImage* dist/
+          cp desktop/src-tauri/target/release/bundle/deb/*.deb dist/
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: desktop-linux
+          path: dist/*
+          if-no-files-found: error
+
+  build-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check the tag against the app version
+        if: startsWith(github.ref, 'refs/tags/')
+        run: python scripts/desktop_release.py check-version "$GITHUB_REF_NAME"
+      - name: Install Rust
+        run: rustup toolchain install "$RUST_VERSION" --profile minimal && rustup default "$RUST_VERSION"
+      - uses: actions/cache@v5
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ~/.cargo/bin/cargo-tauri.exe
+            desktop/src-tauri/target
+          key: desktop-windows-${{ hashFiles('desktop/src-tauri/Cargo.lock') }}
+      - name: Install the Tauri CLI
+        run: command -v cargo-tauri || cargo install tauri-cli --version "$TAURI_CLI_VERSION" --locked
+      - name: Build the per-user installer
+        working-directory: desktop/src-tauri
+        run: |
+          if [ "$UPDATER" = "true" ]; then
+            cargo tauri build --bundles nsis --config '{"bundle":{"createUpdaterArtifacts":true}}'
+          else
+            cargo tauri build --bundles nsis
+          fi
+      - name: Collect the files and the portable zip
+        run: |
+          mkdir -p dist
+          cp desktop/src-tauri/target/release/bundle/nsis/*-setup.exe* dist/
+          version="$(python -c "import json; print(json.load(open('desktop/src-tauri/tauri.conf.json'))['version'])")"
+          python scripts/desktop_release.py portable-zip \
+            --exe desktop/src-tauri/target/release/bricksmith-desktop.exe \
+            --out "dist/bricksmith_${version}_x64-portable.zip" \
+            desktop/NOTICE desktop/README.md
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: desktop-windows
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/')
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          pattern: desktop-*
+          merge-multiple: true
+      - name: Write the updater manifest
+        if: env.UPDATER == 'true'
+        run: python3 scripts/desktop_release.py manifest dist --tag "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY"
+      - name: Write the checksums
+        run: python3 scripts/desktop_release.py checksums dist
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "bricksmith desktop ${GITHUB_REF_NAME#desktop-v}" --generate-notes --verify-tag

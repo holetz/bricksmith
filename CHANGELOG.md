@@ -12,6 +12,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   lineage, retention or document) and optional per-dataset deadlines; the library evaluates each evidence as proven,
   failing, stale or missing from a JSON outcomes ledger, and the screen shows the dimension grid, evidence with its
   source, the gaps and a "turn gap into spec" action. See the [portal guide](docs/how-to/portal.md).
+- The desktop tray app is now built and released from CI: the `desktop-release` workflow builds the AppImage and `.deb` on
+  Linux and a per-user NSIS installer and a portable zip on Windows when a `desktop-v<version>` tag is pushed, checks the tag
+  against `tauri.conf.json`, and attaches the files with `SHA256SUMS` to the release. Builds are unsigned; a signed update
+  manifest is optional behind the `DESKTOP_UPDATER` repository variable and a signing key secret. `just desktop-build` builds
+  locally. See [Desktop tray app](docs/how-to/desktop.md).
 - `bricksmith.ai` (extra `ai`): one chat provider interface over the Databricks AI Gateway or a serving endpoint (token
   from an explicit profile, refreshed per request), a Claude subscription through the logged-in Claude Code CLI run
   headless with no API key, and any OpenAI-compatible endpoint; providers come from `[ai]` in `bricksmith.toml` and
