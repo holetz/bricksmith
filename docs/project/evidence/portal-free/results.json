@@ -1,0 +1,106 @@
+{
+  "disposable_job_listed": true,
+  "panels": {
+    "about": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.07,
+      "state": "ok",
+      "text": "bricksmith 0.0.0 \u00b7 proof-project"
+    },
+    "bi": {
+      "console_errors": [],
+      "reason": "nothing declared: list dashboards in [portal.bi] dashboards or declare [portal.bi.semantic]",
+      "seconds": 0.01,
+      "state": "unknown",
+      "text": ""
+    },
+    "costs": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.18,
+      "state": "ok",
+      "text": "0.0 DBU in the last 30 days, no budget declared"
+    },
+    "genie": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 2.47,
+      "state": "ok",
+      "text": "0 triaged \u00b7 0 in the backlog"
+    },
+    "home": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 16.88,
+      "state": "ok",
+      "text": "what waits for a person, across every panel"
+    },
+    "jobs": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.63,
+      "state": "ok",
+      "text": "1 jobs, no failure in the last 24 h (bundle portal-proof)"
+    },
+    "model-monitoring": {
+      "console_errors": [],
+      "reason": "the summary failed: MonitorError: stability sql: statement failed: [TABLE_OR_VIEW_NOT_FOUND] The table or view `workspace`.`bricksmith_ci_719a8ab6`.`model_monitoring_model_status` cannot be found. Verify the spelling and correctness of the schema and catalog.\nSearch path: [`system`.`session`, `system`.`builtin`, `system`.`ai`, `workspace`.`default`].\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 136",
+      "seconds": 0.01,
+      "state": "unknown",
+      "text": ""
+    },
+    "models": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 6.7,
+      "state": "ok",
+      "text": "0 models, 0 versions: 0 red, 0 yellow"
+    },
+    "portfolio": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.24,
+      "state": "ok",
+      "text": "1 epics \u00b7 0 members at risk"
+    },
+    "quality": {
+      "console_errors": [],
+      "reason": "no dimensions declared: add a [portal.quality] table with a dimensions list",
+      "seconds": 0.01,
+      "state": "unknown",
+      "text": ""
+    },
+    "runs": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.05,
+      "state": "ok",
+      "text": "no run recorded yet"
+    },
+    "sessions": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.09,
+      "state": "ok",
+      "text": "0 active of 0 sessions"
+    },
+    "stability": {
+      "console_errors": [],
+      "reason": "the summary failed: MonitorError: stability sql: statement failed: [TABLE_OR_VIEW_NOT_FOUND] The table or view `workspace`.`bricksmith_ci_719a8ab6`.`stability_datasets` cannot be found. Verify the spelling and correctness of the schema and catalog.\nSearch path: [`system`.`session`, `system`.`builtin`, `system`.`ai`, `workspace`.`default`].\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 286",
+      "seconds": 0.01,
+      "state": "unknown",
+      "text": ""
+    },
+    "tasks": {
+      "console_errors": [],
+      "reason": "",
+      "seconds": 0.21,
+      "state": "ok",
+      "text": "1 open \u00b7 0 waiting for a decision"
+    }
+  },
+  "panels_read_seconds": 52.18,
+  "profile_selected": true,
+  "summary_seconds": 9.09
+}

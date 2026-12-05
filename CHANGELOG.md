@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The portal is proven live on Free Edition: the opt-in remote test `tests/remote/test_portal.py` serves `bricksmith portal
+  serve` over a temporary project and a disposable schema and job, opens every panel in Chromium and records states, timings
+  and screenshots; what the workspace cannot run (Power BI, Genie conversations, populated monitoring tables) stays marked
+  unproven. See the [portal evidence](docs/project/evidence/portal-free.md).
 - The portal gains a **Support** section: Help (a searchable guide of every screen with its source and CLI command, plus
   the keyboard shortcuts), Settings (the profile, warehouse, enabled panels, refresh, notifications and default AI provider
   and model of `bricksmith.toml`, previewed as a diff and saved atomically after the same validation the portal and the AI
