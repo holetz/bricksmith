@@ -62,17 +62,3 @@ def test_flags_override_the_table() -> None:
     )
     with pytest.raises(ConfigError, match="never DEFAULT"):
         with_flags(base, profile="DEFAULT")
-
-
-def test_the_assistant_table_is_read_and_refuses_what_it_does_not_know(tmp_path: Path) -> None:
-    root = _write(tmp_path, "[portal.assistant]\nmax_tokens = 256\nbudget_tokens = 9000\n")
-    assert load(root).assistant == {"max_tokens": 256, "budget_tokens": 9000}
-    assert load(tmp_path / "missing").assistant == {}
-    for text, word in (
-        ("[portal.assistant]\nmodel = 1\n", "unknown keys: model"),
-        ("[portal.assistant]\nmax_tokens = 0\n", "positive number"),
-        ('[portal.assistant]\nmax_tokens = "many"\n', "positive number"),
-        ("[portal]\nassistant = 3\n", "must be a table"),
-    ):
-        with pytest.raises(ConfigError, match=word):
-            load(_write(tmp_path, text))

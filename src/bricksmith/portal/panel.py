@@ -17,7 +17,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    from bricksmith.app.guards import ASGIApp
     from bricksmith.portal.config import PortalConfig
+    from bricksmith.portal.server import Portal
 
 #: The states of a summary, lightest first: the aggregate of many panels is the heaviest of them.
 STATES = ("ok", "unknown", "running", "attention", "critical")
@@ -88,6 +90,8 @@ class PortalContext:
     identity: str = ""
     role: str | None = None
     extras: Mapping[str, Any] = field(default_factory=dict)
+    #: The caller's own workspace token under a Databricks App (never shown, never logged); ``None`` locally.
+    token: str | None = field(default=None, repr=False)
 
 
 class Panel:
@@ -119,6 +123,14 @@ class Panel:
     def reads(self) -> Mapping[str, Read]:
         """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""
         return {}
+
+    def mount(self, portal: Portal) -> tuple[str, ASGIApp] | None:  # noqa: ARG002 - the portal a subclass reads
+        """Return ``(path, ASGI app)`` to mount behind the portal's session, guards and read-only check, or ``None``.
+
+        For a panel whose API is an existing application (the monitoring routes): the server mounts it once per path,
+        so two panels may return the same path and app. The app does its own role checks and audit.
+        """
+        return None
 
     def describe(self, ctx: PortalContext) -> dict[str, Any]:
         """Return the panel's declaration for ``/api/panels``."""

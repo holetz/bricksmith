@@ -31,7 +31,7 @@ from starlette.responses import Response, StreamingResponse
 
 from bricksmith.app.access import audit
 from bricksmith.app.guards import Refused
-from bricksmith.errors import BricksmithError
+from bricksmith.errors import BricksmithError, ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
@@ -75,7 +75,15 @@ class Limits:
 
     @classmethod
     def from_settings(cls, settings: Mapping[str, Any]) -> Limits:
-        """Return the defaults with the ``[portal.assistant]`` values applied."""
+        """Return the defaults with the ``[portal.assistant]`` values applied; refuse an unknown key or a bad value."""
+        unknown = sorted(set(settings) - {"max_tokens", "budget_tokens", "timeout_seconds"})
+        if unknown:
+            msg = f"bricksmith.toml: [portal.assistant] has unknown keys: {', '.join(unknown)}"
+            raise ConfigError(msg)
+        for key, value in settings.items():
+            if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+                msg = f"bricksmith.toml: [portal.assistant] {key} must be a positive number"
+                raise ConfigError(msg)
         return cls(
             max_tokens=int(settings.get("max_tokens", cls.max_tokens)),
             budget_tokens=int(settings.get("budget_tokens", cls.budget_tokens)),
@@ -209,7 +217,7 @@ class Assistant:
     ) -> None:
         """Bind the portal; ``make`` and ``providers`` stand for the ``[ai]`` table in tests."""
         self.portal = portal
-        self.limits = limits or Limits.from_settings(portal.config.assistant)
+        self.limits = limits or Limits.from_settings(portal.config.tables.get("assistant", {}))
         self.store_for = store_for or (lambda who: ConversationStore(state_dir(portal.project, who)))
         self._make, self._providers, self.clock = make, providers, clock
 

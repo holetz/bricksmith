@@ -10,6 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.ai.base import AIRateLimitError, Completion, Message, TextDelta, Usage, collect
+from bricksmith.errors import ConfigError
 from bricksmith.portal.assistant import Assistant, ConversationStore, Limits, parse_tool, state_dir
 from bricksmith.portal.config import PortalConfig, load
 from bricksmith.portal.panel import Panel, PortalContext, Summary
@@ -327,7 +328,15 @@ def test_the_store_prunes_the_oldest_conversations(tmp_path: Path) -> None:
     assert len(store.list()) == 50
 
 
-def test_limits_come_from_the_portal_table(tmp_path: Path) -> None:
+def test_limits_come_from_the_portal_table_and_bad_ones_are_refused(tmp_path: Path) -> None:
     (tmp_path / "bricksmith.toml").write_text("[portal.assistant]\nbudget_tokens = 99\ntimeout_seconds = 5\n")
-    limits = Limits.from_settings(load(tmp_path).assistant)
+    limits = Limits.from_settings(load(tmp_path).tables["assistant"])
     assert (limits.budget_tokens, limits.timeout_seconds, limits.max_tokens) == (99, 5.0, 1024)
+    assert Limits.from_settings({}) == Limits()
+    for bad, word in (
+        ({"model": 1}, "unknown keys: model"),
+        ({"max_tokens": 0}, "positive"),
+        ({"max_tokens": "a"}, "positive"),
+    ):
+        with pytest.raises(ConfigError, match=word):
+            Limits.from_settings(bad)

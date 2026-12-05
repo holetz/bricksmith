@@ -159,28 +159,30 @@ class SettingsDesk:
         return {"change": _shown(row)}
 
 
-def register(app: "FastAPI", desk: SettingsDesk, answer: "Callable[..., Any]", change: "Callable[..., Any]") -> None:
-    """Add the settings routes; ``answer`` and ``change`` are the server's reply and write helpers."""
+def register(
+    app: "FastAPI", desk: SettingsDesk, answer: "Callable[..., Any]", change: "Callable[..., Any]", prefix: str = "/api"
+) -> None:
+    """Add the settings routes under ``prefix``; ``answer`` and ``change`` are the server's reply and write helpers."""
     from fastapi import Request  # noqa: PLC0415 - the app extra; the routes' annotation, read by FastAPI
     from fastapi.responses import Response  # noqa: PLC0415
 
-    @app.get("/api/settings")
+    @app.get(f"{prefix}/settings")
     def settings_read(request: Request) -> Response:
         return answer(request, lambda: desk.read(request))
 
-    @app.post("/api/settings/preview")
+    @app.post(f"{prefix}/settings/preview")
     async def settings_preview(request: Request) -> Response:
         return await change(request, lambda d: desk.assess(request, d))
 
-    @app.post("/api/settings/propose")
+    @app.post(f"{prefix}/settings/propose")
     async def settings_propose(request: Request) -> Response:
         return await change(request, lambda d: desk.propose(request, d))
 
-    @app.post("/api/settings/approve")
+    @app.post(f"{prefix}/settings/approve")
     async def settings_approve(request: Request) -> Response:
         return await change(request, lambda d: desk.decide(request, d, approve=True))
 
-    @app.post("/api/settings/reject")
+    @app.post(f"{prefix}/settings/reject")
     async def settings_reject(request: Request) -> Response:
         return await change(request, lambda d: desk.decide(request, d, approve=False))
 

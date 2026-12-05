@@ -4,7 +4,9 @@ import { html, useEffect, useRef, useState } from "../lib.js";
 import { Table } from "../ui.js";
 import { label } from "../format.js";
 
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// The tokens come from the element that carries them: the page itself, or the root the portal scopes the app's CSS to.
+const css = (name) => getComputedStyle(document.querySelector("[data-monitoring-root]") || document.documentElement)
+  .getPropertyValue(name).trim();
 
 // The current theme's colours: read on every draw, so a theme switch redraws with the right ones.
 export function tokens() {

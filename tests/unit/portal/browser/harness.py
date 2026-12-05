@@ -93,7 +93,9 @@ class Harness:
         screen.write_text(QUEUE_SCREEN, encoding="utf-8")
         project = root / "demo-project"
         project.mkdir()
-        registry = Registry.load(plugins=[Point(Queue(screen)), Point(Warehouse())])
+        registry = Registry.load(
+            builtins=("bricksmith.portal.panels.about",), plugins=[Point(Queue(screen)), Point(Warehouse())]
+        )
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
