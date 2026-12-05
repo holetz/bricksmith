@@ -15,7 +15,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast
 
-from bricksmith.ai._http import OPENER
+from bricksmith._http import OPENER
 from bricksmith.errors import BricksmithError, ConfigError
 
 if TYPE_CHECKING:

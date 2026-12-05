@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from typing import TYPE_CHECKING, Any
 
+from bricksmith._http import OPENER, REDIRECT_CODES, redirect_note
 from bricksmith.portal.bi.semantic import AlreadyRunning, Model, Refresh, SemanticError
 
 if TYPE_CHECKING:
@@ -25,6 +26,7 @@ API = "https://api.powerbi.com/v1.0/myorg"
 LOGIN = "https://login.microsoftonline.com"
 SCOPE = "https://analysis.windows.net/powerbi/api/.default"
 TIMEOUT_SECONDS = 30
+_SCHEME = "https://"
 _CONFLICT = 409
 _ERROR = 400
 _EXPIRY_MARGIN = 60
@@ -32,14 +34,16 @@ _EXPIRY_MARGIN = 60
 
 def urllib_http(method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, Any]:
     """Send one request and return ``(status, parsed JSON or None)``; a transport failure is a SemanticError."""
-    if not url.startswith("https://"):
+    if not url.startswith(_SCHEME):
         msg = "the semantic model provider only talks https"
         raise SemanticError(msg)
     request = urllib.request.Request(url, data=body, headers=dict(headers), method=method)  # noqa: S310 - https only
     try:
-        with urllib.request.urlopen(request, timeout=TIMEOUT_SECONDS) as reply:  # noqa: S310 - https only
+        with OPENER.open(request, timeout=TIMEOUT_SECONDS) as reply:
             status, raw = reply.status, reply.read()
     except urllib.error.HTTPError as error:
+        if error.code in REDIRECT_CODES:
+            raise SemanticError(redirect_note(error.code, error.headers.get("Location"))) from None
         status, raw = error.code, error.read()
     except (urllib.error.URLError, TimeoutError) as error:
         msg = f"the Power BI request failed: {type(error).__name__}"

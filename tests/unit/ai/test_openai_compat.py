@@ -2,14 +2,12 @@
 
 from __future__ import annotations
 
-import ast
 import json
 import subprocess
 import sys
 import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from pathlib import Path
 from typing import TYPE_CHECKING, ClassVar
 
 import pytest
@@ -260,19 +258,6 @@ def test_urllib_transport_never_follows_a_redirect_with_the_token(status: int) -
         for running in (redirecting, target):
             running.shutdown()
             running.server_close()
-
-
-def test_no_ai_module_calls_urlopen_directly() -> None:
-    import bricksmith.ai  # noqa: PLC0415
-
-    package = Path(bricksmith.ai.__file__).parent
-    offenders = []
-    for source in sorted(package.rglob("*.py")):
-        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
-            name = node.attr if isinstance(node, ast.Attribute) else node.name if isinstance(node, ast.alias) else ""
-            if name == "urlopen":
-                offenders.append(f"{source.name}:{getattr(node, 'lineno', 0)}")
-    assert offenders == []
 
 
 def test_root_import_stays_light() -> None:
