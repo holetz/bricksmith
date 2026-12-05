@@ -1,5 +1,11 @@
+// Where the API lives. The standalone app serves it at "/api"; the portal mounts it elsewhere and calls `setApiBase`
+// once, so the page modules keep asking for "/api/<monitor>/<read>" and are reused as they are.
+let apiBase = "/api";
+export function setApiBase(base) { apiBase = base; }
+
 // The JSON API: one function for reads and writes; a refusal throws with the server's message and status.
 export async function api(path, body) {
+  if (apiBase !== "/api" && path.startsWith("/api")) path = apiBase + path.slice(4);
   const init = body
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
     : {};
