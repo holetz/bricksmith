@@ -1,0 +1,16 @@
+/* The costs screen's own rules, linked by costs.js (the portal's content security policy allows no inline style). */
+.costs table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.costs th, .costs td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); vertical-align: top; }
+.costs th { color: var(--muted); font-weight: 600; }
+.costs td.num, .costs th.num { text-align: right; font-variant-numeric: tabular-nums; }
+.costs code { font-family: var(--mono); font-size: var(--text-sm); word-break: break-all; }
+.costs .note { color: var(--muted); font-size: var(--text-sm); }
+.costs section + section { margin-top: var(--space-md); }
+.costs .kpis { display: flex; flex-wrap: wrap; gap: var(--space-md); margin: 0; }
+.costs .kpis div { min-width: 9rem; }
+.costs .kpis dt { color: var(--muted); font-size: var(--text-sm); }
+.costs .kpis dd { margin: 0; font-size: 1.4rem; font-weight: 600; font-variant-numeric: tabular-nums; }
+.costs .chart { width: 100%; height: 260px; }
+.costs .toolbar { display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; margin-bottom: var(--space-md); }
+.costs .alert { border-left: 4px solid var(--focus); padding-left: var(--space-sm); }
+.costs details pre { white-space: pre-wrap; font-family: var(--mono); font-size: var(--text-sm); overflow-wrap: anywhere; }

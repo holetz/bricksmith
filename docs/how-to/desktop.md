@@ -1,30 +1,68 @@
 ---
 type: how-to
-title: "Desktop app"
-description: "How to run the optional tray app that serves one project's portal, reads its summary into the tray icon and raises critical notifications, and how it talks to the portal."
+title: "Desktop tray app"
+description: "How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally, cut a release from CI, run it on a project, read the tray and its notifications."
 resource: "desktop/**"
-timestamp: "2026-12-05T20:00:00-03:00"
+timestamp: "2026-12-05T18:00:00-03:00"
 audience: both
 authority: current
 ---
 
-# Desktop app
+# Desktop tray app
 
-The desktop app is an optional tray app for Linux and Windows. It runs [`bricksmith portal serve`](portal.md) for one
-project as a child process, shows the portal in its window and colors a tray icon from the portal's summary. The
-portal is the product; the app only keeps it one click away and warns when something needs a person.
-[Decision 0031](../decisions/0031-desktop-tray-shell.md) explains the choices. The app's own reference, with the
-building commands, is [`desktop/README.md`](https://github.com/holetz/bricksmith/blob/main/desktop/README.md).
+The desktop app runs one project's [portal](portal.md) from the system tray. Releases are built by the
+`desktop-release` GitHub Actions workflow and attached to a GitHub release named `desktop-v<version>`. Every
+install below works for one user and needs no administrator rights.
+[Decision 0031](../decisions/0031-desktop-tray-shell.md) explains why the app is a thin shell over the portal.
 
-## Prepare the project
+The app starts `bricksmith portal serve`, so `bricksmith[portal]` must be installed for the same user and found on
+`PATH`, or named in `BRICKSMITH_CLI`.
 
-The app needs the `bricksmith` command with the `portal` extra on the path of the user who starts it:
+## Install without administrator rights
+
+| Platform | File | How |
+| --- | --- | --- |
+| Windows | `bricksmith_<version>_x64-setup.exe` | Run it. The installer is per-user (`currentUser`) and installs under your profile. |
+| Windows | `bricksmith_<version>_x64-portable.zip` | Unzip anywhere you can write and run `bricksmith-desktop.exe`. Nothing is installed. |
+| Linux | `bricksmith_<version>_amd64.AppImage` | `chmod +x` the file and run it. Nothing is installed. |
+| Linux | `bricksmith_<version>_amd64.deb` | Needs `dpkg`, which usually means administrator rights. Without them, use the AppImage. |
+
+Builds are unsigned unless the release says otherwise. Windows SmartScreen may warn on the first run of an unsigned
+installer or executable: choose **More info**, then **Run anyway**, after you check the file as shown next.
+
+## Verify a download
+
+Every release carries `SHA256SUMS`. Download it beside the files and check them.
 
 ```bash
-pip install 'bricksmith[portal]'
+sha256sum --check --ignore-missing SHA256SUMS
 ```
 
-`BRICKSMITH_CLI` names another launcher (a virtual environment's `bricksmith`, for example) and wins over `PATH`.
+On Windows PowerShell, compare `(Get-FileHash <file> -Algorithm SHA256).Hash` with the line for that file.
+
+## Build it yourself
+
+You need Rust 1.88 or newer and the Tauri CLI (`cargo install tauri-cli --locked`); on Linux also the WebKitGTK 4.1,
+GTK 3 and AppIndicator development packages listed in [`desktop/README.md`](../../desktop/README.md).
+
+```bash
+just desktop-build            # bundles for this operating system
+just desktop-build --bundles appimage
+```
+
+The bundles land in `desktop/src-tauri/target/release/bundle/`.
+
+## Cut a release
+
+Push a tag `desktop-v<version>` whose version equals `version` in `desktop/src-tauri/tauri.conf.json`; the workflow
+refuses a mismatch. It builds the AppImage and `.deb` on Linux and the NSIS installer and the portable zip on Windows,
+writes `SHA256SUMS` and creates the release. A manual run of the workflow (**Run workflow**) builds only and keeps the
+files as workflow artifacts.
+
+An update manifest (`latest.json`) is optional. It is written only when the repository variable `DESKTOP_UPDATER` is
+`true` and the secret `TAURI_SIGNING_PRIVATE_KEY` holds a Tauri signing key; the bundles are then signed too. Without
+them the release is unsigned and has no manifest. The app does not check for updates yet, so the manifest is for the
+release that adds that.
 
 ## Start it on a project
 

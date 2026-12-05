@@ -6,11 +6,12 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 
 * [Adopt the portal in an existing project](portal-adoption.md) — How a Databricks project that already runs quenching adds the portal step by step: configure bricksmith.toml, choose an AI provider, register its own panels, feed the execution trace, map its quenching configuration and migrate gradually.
 * [Agents](agents.md) — How to use the three read-only omnigent agent bundles, their minimal grants and their dry run.
-* [Desktop app](desktop.md) — How to run the optional tray app that serves one project's portal, reads its summary into the tray icon and raises critical notifications, and how it talks to the portal.
+* [Desktop tray app](desktop.md) — How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally, cut a release from CI, run it on a project and read the tray and its notifications.
 * [LLM providers](ai.md) — How to talk to a language model through the Databricks AI Gateway, a Claude subscription or an OpenAI-compatible endpoint with bricksmith ai, and how to point OpenCode at the workspace through the local proxy.
 * [Bundles and jobs](bundles-and-jobs.md) — How to define Databricks bundle resources and jobs in Python.
 * [Offline catalog](catalog.md) — How to render an offline catalog of tables, models and lineage with bricksmith catalog render.
 * [Context and command line](context-and-cli.md) — How the immutable execution context and the command line select one explicit Databricks environment.
+* [Costs in the portal](costs.md) — How to read the portal's Costs screen: DBU spend and list-price money of the project's jobs from the billing system tables, the failed runs that wasted spend, the monthly budget with forecast, and the cost of the portal's own reads.
 * [Isolated experiments](experiments.md) — How to try a change in an isolated experiment revision without touching baseline outputs.
 * [External inputs, connectors and volume artifacts](external-io.md) — How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts.
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.
