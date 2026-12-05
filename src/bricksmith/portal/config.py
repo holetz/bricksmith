@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 PROJECT_FILE = "bricksmith.toml"
 DEFAULT_REFRESH_SECONDS = 60
 MIN_REFRESH_SECONDS = 5
-_KEYS = ("profile", "warehouse", "panels", "refresh_seconds")
+_KEYS = ("profile", "warehouse", "panels", "refresh_seconds", "notifications")
 
 
 @dataclass(frozen=True)
@@ -31,6 +31,8 @@ class PortalConfig:
     warehouse: str | None = None
     panels: tuple[str, ...] | None = None
     refresh_seconds: int = DEFAULT_REFRESH_SECONDS
+    #: Whether the desktop tray raises alerts (the shell reads it; the portal only stores and validates it).
+    notifications: bool = True
     #: Sub-tables a panel owns (``[portal.monitoring]``), by name; the panel validates its own.
     tables: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -50,6 +52,7 @@ class PortalConfig:
             "warehouse": self.warehouse,
             "panels": list(self.panels) if self.panels is not None else None,
             "refresh_seconds": self.refresh_seconds,
+            "notifications": self.notifications,
         }
 
 
@@ -73,6 +76,11 @@ def load(project: Path) -> PortalConfig:
     except tomllib.TOMLDecodeError as error:
         msg = f"{path}: {error}"
         raise ConfigError(msg) from None
+    return from_data(data)
+
+
+def from_data(data: dict[str, Any]) -> PortalConfig:
+    """Read ``[portal]`` from an already parsed ``bricksmith.toml``; no table yields the defaults."""
     table = data.get("portal", {})
     if not isinstance(table, dict):
         msg = f"{PROJECT_FILE}: [portal] must be a table"
@@ -90,11 +98,16 @@ def load(project: Path) -> PortalConfig:
     if not isinstance(refresh, int) or isinstance(refresh, bool):
         msg = f"{PROJECT_FILE}: [portal] refresh_seconds must be an integer"
         raise ConfigError(msg)
+    notifications = table.get("notifications", True)
+    if not isinstance(notifications, bool):
+        msg = f"{PROJECT_FILE}: [portal] notifications must be true or false"
+        raise ConfigError(msg)
     return PortalConfig(
         profile=_text(table, "profile"),
         warehouse=_text(table, "warehouse"),
         panels=tuple(panels) if panels is not None else None,
         refresh_seconds=refresh,
+        notifications=notifications,
         tables=tables,
     )
 
@@ -120,4 +133,4 @@ def with_flags(
     return replace(config, **changes) if changes else config
 
 
-__all__ = ["DEFAULT_REFRESH_SECONDS", "PROJECT_FILE", "PortalConfig", "load", "with_flags"]
+__all__ = ["DEFAULT_REFRESH_SECONDS", "PROJECT_FILE", "PortalConfig", "from_data", "load", "with_flags"]

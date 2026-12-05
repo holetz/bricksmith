@@ -297,3 +297,18 @@ kbd { border: 1px solid var(--border); border-radius: var(--radius-sm); padding:
 .gantt .edge-head { fill: var(--muted); }
 .gantt .today line { stroke: var(--critical-fg); stroke-width: 2; stroke-dasharray: 5 3; }
 .gantt .today text { fill: var(--critical-fg); font-weight: 600; }
+
+/* ---- keyboard and accessibility polish (spec 247) ---- */
+.sr-only {
+  position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0);
+  white-space: nowrap; border: 0;
+}
+.skip-link {
+  position: absolute; left: var(--space-sm); top: -4rem; z-index: 30; padding: var(--space-sm) var(--space-md);
+  background: var(--primary); color: var(--on-primary); border-radius: var(--radius-sm); font-weight: 600;
+}
+.skip-link:focus, .skip-link:focus-visible { top: var(--space-sm); }
+.content:focus, .content:focus-visible { outline: none; }
+.btn:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible,
+summary:focus-visible, pre:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.palette input:focus-visible { outline-offset: -2px; }

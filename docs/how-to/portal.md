@@ -147,10 +147,45 @@ profile = "my-dev-profile"   # explicit; DEFAULT is refused
 warehouse = "<warehouse-id>" # what the data panels read
 panels = ["about"]            # omit to show every registered panel
 refresh_seconds = 60          # at least 5
+notifications = true          # desktop tray alerts; the tray reads it, the portal stores and validates it
 ```
 
 A missing file or table gives the defaults; an unknown key is refused. The flags `--profile`, `--warehouse`, `--panel`
 and `--refresh-seconds` override the table.
+
+## Help, Settings and States
+
+The **Support** section holds three screens that need no workspace.
+
+- **Help** lists every registered panel, project panels from the entry point group included, with what it shows, its
+  data source and the equivalent CLI command; the search box filters by any of those words. The keyboard shortcuts are
+  at the bottom of the page.
+- **Settings** reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
+  desktop notifications, the default AI provider and the default provider's model. **Preview change** shows the edit as
+  a diff and writes nothing; **Save** (role approver, refused when the portal is read-only) validates the whole file the
+  way the portal and `bricksmith ai` will load it and writes it atomically. Only the keys you changed are touched:
+  comments, other tables and key order stay yours, and a value that would not load (the `DEFAULT` profile, a refresh
+  below 5, an unknown panel or provider) is refused with the reason and nothing is written. Only names are stored, never
+  a credential, and provider definitions stay in the file. Saved settings apply the next time the portal starts; the
+  screen says so while they differ from the running ones.
+- **States** is a gallery of the shared states (the five state words, loading, empty, error, offline and unavailable)
+  rendered by the same components every screen uses; the browser tests pin it.
+
+### Keyboard shortcuts
+
+| Keys | Action |
+| --- | --- |
+| `Ctrl K` or `Cmd K` | Open the go-to palette (again to close) |
+| `/` | Open the go-to palette |
+| `?` | Open Help |
+| `Esc` | Close the palette, the assistant or a dialog; focus returns to where it was |
+| `Arrow Up`, `Arrow Down`, `Enter` | Move through and open a palette result |
+| `Tab` | First stop is **Skip to content**, which focuses the screen; the palette keeps focus inside it |
+
+Shortcuts other than `Ctrl K` are ignored while you type in a field. Opening a screen moves focus to the content and
+announces it to screen readers. Every state carries its word and symbol, never colour alone. The browser suite runs an
+accessibility check (names, labels, landmarks, headings, duplicate ids and WCAG AA contrast) over every built-in screen
+in both themes.
 
 ## Stability and model monitoring panels
 
