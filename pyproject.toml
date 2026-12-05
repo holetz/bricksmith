@@ -48,8 +48,8 @@ packages = ["src/bricksmith"]
 
 [tool.hatch.build.targets.sdist]
 # The desktop shell is a Rust crate with its own build; its ignored cargo `target/` is gigabytes, and hatch reads
-# only the root .gitignore.
-exclude = ["/desktop"]
+# only the root .gitignore. `desktop/contract.json` stays: a shipped test reads it.
+exclude = ["/desktop/src-tauri", "/desktop/ui"]
 
 [dependency-groups]
 dev = [
