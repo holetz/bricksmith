@@ -1,0 +1,65 @@
+---
+type: how-to
+title: "Costs in the portal"
+description: "How to read the portal's Costs screen: DBU spend and list-price money of the project's jobs from the billing system tables, the failed runs that wasted spend, the monthly budget with forecast, and the cost of the portal's own reads."
+resource: "src/bricksmith/portal/costs.py, src/bricksmith/portal/panels/costs.py, src/bricksmith/ops/budgets.py"
+timestamp: "2026-12-05T19:00:00-03:00"
+audience: both
+authority: current
+---
+
+# Costs in the portal
+
+The **Costs** panel (engineering section) answers "what do the project's jobs cost, which ones drive it, what did
+failed runs waste and are we on budget". It follows the [project portal](portal.md) contract: the screen shows its data
+source and the equivalent command, and every state is a word with a symbol.
+
+## What it needs
+
+- An explicit Databricks profile and a SQL warehouse: `[portal] profile` and `[portal] warehouse` in
+  `bricksmith.toml`, or `--profile` and `--warehouse`. Without either the panel is `unknown` and says which is missing.
+- `databricks-sdk` (the `portal` extra) and access to the `system.billing` and `system.lakeflow` schemas.
+- The project's jobs are the bundle's (`bundle.name` in `databricks.yml`); without a name, every job the profile sees,
+  capped at 50. Every statement is filtered to those job ids, and values travel as named parameters.
+
+## What it shows
+
+- **Spend per day** (chart and table) and **top consumers** (DBU, money, share, and what failed runs wasted).
+- **Wasted runs**: runs whose result was `FAILED`, `ERROR` or `TIMED_OUT`, with the DBU and money they burned.
+- **Budget**: month to date against the limits you declare, a linear forecast for the month and the burn-down.
+- **Cost of these reads**: the statements this portal issued and the warehouse's own DBU in the window.
+
+Money is the **list price** (`system.billing.list_prices`) of each DBU, never an invoice. A usage row without a list
+price counts its DBU and is flagged as unpriced; a second currency is shown apart and never added. Billing lags a run
+by hours, so recent figures can still grow.
+
+An overview is cached for five minutes per window so the tray's polling does not keep a warehouse running; **Read
+again** reads past the cache. The summary is `attention` while month to date is over a declared budget or the forecast
+exceeds it, and that alert is also one item of the inbox.
+
+## Declare a budget
+
+```toml
+[ops.budgets]
+max_monthly_dbus = 1200
+max_monthly_cost = 350.0   # list-price currency of the billing tables
+```
+
+Both are optional positive numbers. The forecast is month to date divided by the elapsed days (today counts), times the
+days in the month; a limit is `over` when month to date exceeds it and `forecast` when only the forecast does. These
+keys are read by the Costs screen; `bricksmith ops explain` and the runner ignore them.
+
+## Use the usage provider in a run report
+
+`SystemTablesUsageProvider` implements the `UsageProvider` protocol of [operations](operations.md): a task's usage is
+the DBU of the project's job named like the task, or nothing.
+
+```python
+from bricksmith.monitor.stability.sql import SqlRunner
+from bricksmith.portal.costs import CostSource, SystemTablesUsageProvider
+from bricksmith.ops.budgets import load_ops_config
+
+source = CostSource(SqlRunner(workspace, warehouse_id), warehouse=warehouse_id, budgets=load_ops_config(".").budgets)
+usage = SystemTablesUsageProvider(source, lambda: [(job_id, "load_orders")])
+print(usage.usage("load_orders"))  # {"value": 34.0, "unit": "DBU", "source": "system.billing.usage"}
+```

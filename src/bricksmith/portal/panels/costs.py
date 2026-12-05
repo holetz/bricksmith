@@ -1,0 +1,175 @@
+"""The ``costs`` panel (engineering): DBU spend and list-price money of the project's jobs, wasted runs and the budget.
+
+Reads go through :class:`bricksmith.portal.costs.CostSource` over the billing system tables, on the portal's one
+explicit profile and the configured SQL warehouse (``[portal] warehouse`` or ``--warehouse``); without a profile, a
+warehouse or ``databricks-sdk`` (the ``portal`` extra) the panel is ``unknown`` with the reason. The project's jobs
+are the bundle's (``bundle.name`` of ``databricks.yml``, capped like the Jobs screen); the budget is the
+``max_monthly_dbus`` and ``max_monthly_cost`` of ``[ops.budgets]``.
+
+A read costs warehouse time, so an overview is kept for :data:`CACHE_SECONDS` per profile, warehouse, project and
+window: the tray's polling and the screen share it, and the screen's refresh button reads past it (``?fresh=1``). The
+summary is ``attention`` while month-to-date is over a declared budget or its forecast exceeds one (one inbox item),
+else ``ok``.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import threading
+import time
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.monitor.stability.sql import SqlRunner
+from bricksmith.ops.budgets import load_ops_config
+from bricksmith.portal.costs import DEFAULT_DAYS, MAX_DAYS, CostSource
+from bricksmith.portal.jobsource import JOB_CAP, bundle_name
+from bricksmith.portal.panel import InboxItem, Panel, Summary
+from bricksmith.portal.panels.jobs import workspace_for
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.portal.panel import PortalContext, Read
+
+type Factory = Callable[[str], Any]
+
+#: How long an overview is reused before the warehouse is asked again.
+CACHE_SECONDS = 300
+
+
+def _days(query: Mapping[str, str]) -> int:
+    text = str(query.get("days", DEFAULT_DAYS)).strip()
+    return max(1, min(int(text), MAX_DAYS)) if text.isdigit() else DEFAULT_DAYS
+
+
+def project_jobs(workspace: Any, bundle: str | None) -> list[tuple[int, str]]:  # noqa: ANN401 - a WorkspaceClient or a fake
+    """Return the ``(job_id, name)`` of the bundle's jobs (every visible job without a bundle name), capped."""
+    found: list[tuple[int, str]] = []
+    for job in workspace.jobs.list(expand_tasks=False) or []:
+        settings = getattr(job, "settings", None)
+        deployment = getattr(settings, "deployment", None)
+        path = str(getattr(deployment, "metadata_file_path", "") or "")
+        job_id = getattr(job, "job_id", None)
+        if not isinstance(job_id, int) or (bundle and f"/.bundle/{bundle}/" not in path):
+            continue
+        found.append((job_id, str(getattr(settings, "name", "") or job_id)))
+        if len(found) >= JOB_CAP:
+            break
+    return found
+
+
+class Costs(Panel):
+    """Spend, top consumers, wasted runs and the budget of the project's jobs."""
+
+    id = "costs"
+    title = "Costs"
+    section = "engineering"
+    order = 20
+    screen = Path(__file__).parent.parent / "static" / "screens" / "costs.js"
+    source = "Databricks billing system tables"
+    cli = "databricks api post /api/2.0/sql/statements --json @costs.json"
+
+    def __init__(
+        self,
+        factory: Factory = workspace_for,
+        *,
+        sdk: bool | None = None,
+        clock: Callable[[], float] = time.monotonic,
+        now: Callable[[], Any] | None = None,
+        runner: Callable[[Any, str], Any] = SqlRunner,
+    ) -> None:
+        """Keep how a client and a SQL runner are built; ``sdk``, ``clock`` and ``now`` are the tests' overrides."""
+        self.factory, self._sdk, self._clock, self._now, self._runner = factory, sdk, clock, now, runner
+        self._clients: dict[str, Any] = {}
+        self._sources: dict[tuple[str, str], CostSource] = {}
+        self._cache: dict[tuple[str, str, str, int], tuple[float, dict[str, Any]]] = {}
+        self._lock = threading.Lock()
+
+    def available(self, ctx: PortalContext) -> str | None:
+        """Need a profile, a warehouse and the SDK."""
+        if not ctx.config.profile:
+            return "no Databricks profile: set [portal] profile in bricksmith.toml or pass --profile"
+        if not ctx.config.warehouse:
+            return "no SQL warehouse: set [portal] warehouse in bricksmith.toml or pass --warehouse"
+        sdk = self._sdk if self._sdk is not None else importlib.util.find_spec("databricks.sdk") is not None
+        if not sdk:
+            return "databricks-sdk is not installed: pip install 'bricksmith[portal]'"
+        return None
+
+    def describe(self, ctx: PortalContext) -> dict[str, Any]:
+        """Add the profile to the equivalent command."""
+        found = super().describe(ctx)
+        found["cli"] = f"{found['cli']} --profile {ctx.config.profile or '<profile>'}"
+        return found
+
+    def overview(self, ctx: PortalContext, days: int = DEFAULT_DAYS, *, fresh: bool = False) -> dict[str, Any]:
+        """Return the overview of the last ``days`` days, from the cache while it is younger than the cache window."""
+        profile, warehouse = str(ctx.config.profile), str(ctx.config.warehouse)
+        key = (profile, warehouse, str(ctx.project), days)
+        with self._lock:
+            kept = self._cache.get(key)
+            age = self._clock() - kept[0] if kept else CACHE_SECONDS
+            if kept and not fresh and age < CACHE_SECONDS:
+                return {**kept[1], "cached": True, "cache_age_seconds": int(age), "cache_seconds": CACHE_SECONDS}
+            if profile not in self._clients:
+                self._clients[profile] = self.factory(profile)
+            client = self._clients[profile]
+            if (profile, warehouse) not in self._sources:
+                runner = self._runner(client, warehouse)
+                self._sources[profile, warehouse] = CostSource(
+                    runner, warehouse=warehouse, budgets=load_ops_config(ctx.project).budgets, now=self._now
+                )
+            source = self._sources[profile, warehouse]
+            source.budgets = load_ops_config(ctx.project).budgets
+            bundle = bundle_name(ctx.project)
+            jobs = project_jobs(client, bundle)
+            found = source.overview([job_id for job_id, _ in jobs], days)
+            found.update({
+                "profile": profile, "bundle": bundle, "capped": len(jobs) >= JOB_CAP, "cap": JOB_CAP,
+                "cached": False, "cache_age_seconds": 0, "cache_seconds": CACHE_SECONDS,
+            })  # fmt: skip
+            self._cache[key] = (self._clock(), found)
+            return found
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        """``attention`` while the month is over a declared budget or forecast to exceed it, else ``ok``."""
+        found = self.overview(ctx)
+        budget, totals = found["budget"], found["totals"]
+        spent = _spent(found)
+        if budget["state"] in ("over", "forecast"):
+            return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
+        declared = "within budget" if budget["state"] == "ok" else "no budget declared"
+        failed = totals["failed_runs"]
+        wasted = f" · {failed} failed runs wasted {_amount(totals['wasted_cost'], found)}" if failed else ""
+        return Summary("ok", 0, f"{spent} in the last {found['days']} days, {declared}{wasted}", self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        """One item while the budget is over or forecast to be."""
+        budget = self.overview(ctx)["budget"]
+        if budget["state"] not in ("over", "forecast"):
+            return []
+        state = "critical" if budget["state"] == "over" else "attention"
+        return [InboxItem("costs", f"budget-{budget['month']}", budget["alerts"][0], state, "#/costs", "", "budget")]
+
+    def reads(self) -> Mapping[str, Read]:
+        """One read, ``overview`` (``?days=`` up to 92, ``?fresh=1`` to read past the cache)."""
+        return {"overview": self.read_overview}
+
+    def read_overview(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the overview of the window the query names."""
+        return self.overview(ctx, _days(query), fresh=str(query.get("fresh", "")).strip() in ("1", "true"))
+
+
+def _amount(cost: float, found: Mapping[str, Any]) -> str:
+    """Return ``cost`` with its currency code (list price), or the DBU figure when nothing is priced."""
+    return f"{cost:,.2f} {found['currency']}" if found["currency"] else "no list price"
+
+
+def _spent(found: Mapping[str, Any]) -> str:
+    totals = found["totals"]
+    money = f", {_amount(totals['cost'], found)} at list price" if found["currency"] else ""
+    return f"{totals['dbus']:,.1f} DBU{money}"
+
+
+PANEL = Costs()

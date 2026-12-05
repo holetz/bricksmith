@@ -1,0 +1,223 @@
+"""The cost source over fake SQL results: aggregation, money, wasted runs, the budget forecast and named parameters."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from bricksmith.ops.budgets import Budgets
+from bricksmith.portal.costs import (
+    CostSource,
+    SystemTablesUsageProvider,
+    budget_state,
+    daily_sql,
+    names_sql,
+    wasted_sql,
+)
+
+if TYPE_CHECKING:
+    from bricksmith.ops.report import UsageProvider
+
+NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
+
+
+class FakeSql:
+    """A runner that answers by the statement it is given and keeps every call."""
+
+    def __init__(self, daily: list[dict[str, Any]], failed: list[dict[str, Any]] | None = None) -> None:
+        self.daily = daily
+        self.failed = failed or []
+        self.calls: list[tuple[str, dict[str, object]]] = []
+        self.warehouse = [{"currency": "USD", "dbus": "2.5", "cost": "1.75"}]
+
+    def run(self, statement: str, params: dict[str, object] | None = None) -> list[dict[str, Any]]:
+        self.calls.append((statement, dict(params or {})))
+        if "system.lakeflow.job_run_timeline" in statement:
+            return self.failed
+        if "system.lakeflow.jobs" in statement:
+            return [{"job_id": "11", "name": "load_orders"}, {"job_id": "22", "name": "build_marts"}]
+        if "warehouse_id = :warehouse" in statement:
+            return self.warehouse
+        return self.daily
+
+
+def row(  # noqa: PLR0913, PLR0917 - one column each
+    day: str, job: str, dbus: str, cost: str, currency: str | None = "USD", unpriced: str = "0"
+) -> dict[str, Any]:
+    return {"day": day, "job_id": job, "currency": currency, "dbus": dbus, "cost": cost, "unpriced_dbus": unpriced}
+
+
+DAILY = [
+    row("2026-12-01", "11", "10", "7"),
+    row("2026-12-01", "22", "5", "3.5"),
+    row("2026-12-09", "11", "20", "14"),
+    row("2026-12-10", "22", "15", "10.5"),
+    row("2026-11-20", "11", "4", "2.8"),
+]
+FAILED = [
+    {"job_id": "11", "run_id": "900", "started": "2026-12-09 01:00:00", "result": "FAILED", "currency": "USD",
+     "dbus": "6", "cost": "4.2"},
+    {"job_id": "22", "run_id": "901", "started": "2026-12-08 01:00:00", "result": "TIMED_OUT", "currency": None,
+     "dbus": "0", "cost": "0"},
+]  # fmt: skip
+
+
+def source(daily: list[dict[str, Any]] | None = None, budgets: Budgets | None = None) -> tuple[CostSource, FakeSql]:
+    fake = FakeSql(DAILY if daily is None else daily, FAILED)
+    return CostSource(fake, warehouse="wh1", budgets=budgets or Budgets(), now=lambda: NOW), fake  # type: ignore[arg-type]
+
+
+def test_the_overview_adds_spend_per_day_per_job_and_the_wasted_runs() -> None:
+    cost, _ = source()
+    found = cost.overview([11, 22], days=30)
+    assert found["currency"] == "USD"
+    assert found["unit"] == "DBU"
+    assert found["totals"]["dbus"] == 54
+    assert found["totals"]["cost"] == 37.8
+    assert [d["day"] for d in found["daily"]] == ["2026-11-20", "2026-12-01", "2026-12-09", "2026-12-10"]
+    assert [(j["name"], j["dbus"], j["cost"]) for j in found["by_job"]] == [
+        ("load_orders", 34.0, 23.8), ("build_marts", 20.0, 14.0)
+    ]  # fmt: skip
+    assert found["by_job"][0]["share_percent"] == 62.963
+    assert found["by_job"][0]["wasted_cost"] == 4.2
+    assert found["by_job"][1]["wasted_cost"] == 0.0
+    assert [w["run_id"] for w in found["wasted"]] == ["900", "901"]
+    assert found["totals"]["failed_runs"] == 2
+    assert found["totals"]["wasted_cost"] == 4.2
+    assert found["totals"]["wasted_percent"] == 11.1111
+    assert found["priced"] is True
+
+
+def test_the_window_trims_the_series_but_not_the_month() -> None:
+    cost, fake = source()
+    found = cost.overview([11], days=3)
+    assert [d["day"] for d in found["daily"]] == ["2026-12-09", "2026-12-10"]
+    assert fake.calls[0][1]["since"] == "2026-12-01"  # the month starts before the 3-day window
+    assert cost.overview([11], days=500)["days"] == 92
+
+
+def test_no_value_reaches_the_statement_text_and_every_read_is_scoped_to_the_jobs() -> None:
+    cost, fake = source()
+    cost.overview([11, 22], days=30)
+    for statement, params in fake.calls:
+        assert ":since" in statement or ":warehouse" in statement or "job_id IN (:j0, :j1)" in statement
+        for value in params.values():
+            assert str(value) not in statement
+    scoped = [call for call in fake.calls if "job_id IN" in call[0]]
+    assert len(scoped) == 3
+    for statement, params in scoped:
+        assert "IN (:j0, :j1)" in statement
+        assert params["j0"] == "11"
+        assert params["j1"] == "22"
+    assert fake.calls[-1][1] == {"since": "2026-11-11", "warehouse": "wh1"}
+
+
+def test_the_text_of_each_statement_depends_only_on_the_job_count() -> None:
+    assert daily_sql(3).count(":j") == 3
+    assert names_sql(1).count(":j") == 1
+    assert wasted_sql(2).count(":j") == 4
+    assert "'; DROP" not in daily_sql(2)
+
+
+def test_no_job_reads_nothing_and_says_so() -> None:
+    cost, fake = source()
+    found = cost.overview([], days=30)
+    assert fake.calls == []
+    assert found["totals"]["dbus"] == 0
+    assert found["by_job"] == []
+    assert found["jobs"] == 0
+
+
+def test_a_second_currency_is_reported_apart_and_never_added() -> None:
+    cost, _ = source([row("2026-12-09", "11", "10", "7"), row("2026-12-09", "22", "4", "300", "BRL")])
+    found = cost.overview([11, 22], days=30)
+    assert found["currency"] == "BRL"
+    assert found["other_currencies"] == {"USD": 7.0}
+    assert found["totals"]["cost"] == 300.0
+    assert found["totals"]["dbus"] == 14.0
+
+
+def test_unpriced_usage_counts_its_dbu_and_is_flagged() -> None:
+    cost, _ = source([row("2026-12-09", "11", "10", "0", None, unpriced="10")])
+    found = cost.overview([11], days=30)
+    assert found["priced"] is False
+    assert found["unpriced_dbus"] == 10.0
+    assert found["currency"] == ""
+    assert found["by_job"][0]["share_percent"] == 100.0
+
+
+def test_the_cost_of_the_portals_own_reads_is_counted_and_shown() -> None:
+    cost, _ = source()
+    found = cost.overview([11], days=30)
+    reads = found["portal_reads"]
+    assert reads["statements"] == 4
+    assert reads["warehouse"] == "wh1"
+    assert (reads["warehouse_dbus"], reads["warehouse_cost"], reads["warehouse_currency"]) == (2.5, 1.75, "USD")
+    assert "every user" in reads["note"]
+    assert cost.overview([11], days=30)["portal_reads"]["statements"] == 8
+    assert [s["name"] for s in found["statements"]] == ["daily", "jobs", "wasted", "warehouse"]
+
+
+DAYS = {f"2026-12-{d:02d}": (10.0, 5.0) for d in range(1, 11)}
+
+
+def test_the_forecast_is_linear_over_the_elapsed_days() -> None:
+    found = budget_state(DAYS, Budgets(max_monthly_dbus=400, max_monthly_cost=100), date(2026, 12, 10))
+    dbus, cost = found["limits"]["dbus"], found["limits"]["cost"]
+    assert (dbus["month_to_date"], dbus["forecast"], dbus["state"]) == (100.0, 310.0, "ok")
+    assert (cost["month_to_date"], cost["forecast"], cost["state"]) == (50.0, 155.0, "forecast")
+    assert found["state"] == "forecast"
+    assert len(found["alerts"]) == 1
+    assert "exceeds the budget" in found["alerts"][0]
+    series = found["burn"]["dbus"]
+    assert len(series) == 31
+    assert series[0] == {"day": "2026-12-01", "actual": 390.0, "projected": None}
+    assert series[9] == {"day": "2026-12-10", "actual": 300.0, "projected": 300.0}
+    assert series[30] == {"day": "2026-12-31", "actual": None, "projected": 90.0}
+
+
+def test_over_budget_wins_and_no_budget_is_none() -> None:
+    over = budget_state(DAYS, Budgets(max_monthly_dbus=90), date(2026, 12, 10))
+    assert over["state"] == "over"
+    assert "over the budget" in over["alerts"][0]
+    assert over["limits"]["dbus"]["used_percent"] == pytest.approx(111.1111)
+    none = budget_state(DAYS, Budgets(), date(2026, 12, 10))
+    assert none["state"] == "none"
+    assert none["limits"] == {}
+    assert none["alerts"] == []
+
+
+def test_the_budget_ignores_last_months_days() -> None:
+    days = {**DAYS, "2026-11-30": (999.0, 999.0)}
+    found = budget_state(days, Budgets(max_monthly_dbus=1000), date(2026, 12, 10))
+    assert found["limits"]["dbus"]["month_to_date"] == 100.0
+
+
+def test_the_overview_carries_the_budget_of_the_declared_limits() -> None:
+    cost, _ = source(budgets=Budgets(max_monthly_cost=30))
+    found = cost.overview([11, 22], days=30)
+    assert found["budget"]["state"] == "over"
+    assert found["budget"]["limits"]["cost"]["month_to_date"] == 35.0
+
+
+def test_the_provider_reports_a_tasks_dbu_from_the_job_with_its_name_and_caches() -> None:
+    cost, fake = source()
+    provider = SystemTablesUsageProvider(cost, lambda: [(11, "load_orders"), (22, "build_marts")])
+    assert provider.usage("load_orders") == {"value": 34.0, "unit": "DBU", "source": "system.billing.usage"}
+    assert provider.usage("build_marts")["value"] == 20.0  # type: ignore[index]
+    assert provider.usage("unknown_task") is None
+    assert len(fake.calls) == 4  # one overview served all three answers
+
+
+def test_the_provider_reports_nothing_for_a_job_without_usage() -> None:
+    cost, _ = source([])
+    provider = SystemTablesUsageProvider(cost, lambda: [(11, "load_orders")])
+    assert provider.usage("load_orders") is None
+
+
+def test_the_provider_satisfies_the_usage_protocol() -> None:
+    cost, _ = source()
+    provider: UsageProvider = SystemTablesUsageProvider(cost, list)
+    assert provider.usage("x") is None
