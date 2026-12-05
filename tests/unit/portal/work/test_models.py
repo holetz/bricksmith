@@ -5,14 +5,15 @@ import dataclasses
 import pytest
 
 from bricksmith.portal.work.models import Progress, SpecSummary, as_str
-from bricksmith.portal.work.source import WorkConflict, WorkError, WorkSource
+from bricksmith.portal.work.source import WorkConflictError, WorkError, WorkSource
 
 
 def test_models_are_frozen() -> None:
     summary = SpecSummary(id="1", title="t")
     with pytest.raises(dataclasses.FrozenInstanceError):
         summary.title = "x"  # type: ignore[misc]
-    assert summary.stage is None and summary.stage_derived is False
+    assert summary.stage is None
+    assert summary.stage_derived is False
 
 
 def test_progress_defaults() -> None:
@@ -25,9 +26,10 @@ def test_as_str() -> None:
 
 
 def test_conflict_is_a_work_error() -> None:
-    err = WorkConflict("sp-stale", "moved")
+    err = WorkConflictError("sp-stale", "moved")
     assert isinstance(err, WorkError)
-    assert err.code == "sp-stale" and "moved" in str(err)
+    assert err.code == "sp-stale"
+    assert "moved" in str(err)
 
 
 def test_protocol_is_runtime_checkable() -> None:

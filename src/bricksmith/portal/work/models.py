@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 
 @dataclass(frozen=True)
@@ -45,6 +47,8 @@ class SpecDetail:
 
 @dataclass(frozen=True)
 class Progress:
+    """Done, total, blocked and ready counts of an epic."""
+
     done: int = 0
     total: int = 0
     blocked: int = 0
@@ -53,6 +57,8 @@ class Progress:
 
 @dataclass(frozen=True)
 class EpicMember:
+    """One `## Tasks` item of an epic, with its dependency edges."""
+
     label: str
     title: str
     spec: str | None = None
@@ -65,6 +71,8 @@ class EpicMember:
 
 @dataclass(frozen=True)
 class Epic:
+    """A composite spec: groups, members and progress."""
+
     summary: SpecSummary
     groups: tuple[str, ...] = ()
     members: tuple[EpicMember, ...] = ()
@@ -74,6 +82,8 @@ class Epic:
 
 @dataclass(frozen=True)
 class ScheduleNode:
+    """One spec on the derived schedule."""
+
     id: str
     start: str | None = None
     target: str | None = None
@@ -83,6 +93,8 @@ class ScheduleNode:
 
 @dataclass(frozen=True)
 class Schedule:
+    """Derived dates and the critical path."""
+
     nodes: tuple[ScheduleNode, ...] = ()
     critical_path: tuple[str, ...] = ()
 
@@ -98,6 +110,8 @@ class WaitingItem:
 
 @dataclass(frozen=True)
 class ActivityEvent:
+    """One store event."""
+
     id: str
     at: str
     kind: str
@@ -108,11 +122,13 @@ class ActivityEvent:
 
 @dataclass(frozen=True)
 class WriteResult:
+    """The outcome of a write that the store accepted."""
+
     ok: bool
     spec_id: str | None = None
     detail: Mapping[str, Any] = field(default_factory=dict)
 
 
-def as_str(value: Any) -> str | None:
+def as_str(value: object) -> str | None:
     """`None` stays `None`; everything else becomes its string form."""
     return None if value is None else str(value)
