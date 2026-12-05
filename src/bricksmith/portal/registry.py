@@ -29,6 +29,8 @@ BUILTINS: tuple[str, ...] = (
     "bricksmith.portal.panels.about",
     "bricksmith.portal.panels.stability",
     "bricksmith.portal.panels.model_monitoring",
+    "bricksmith.portal.panels.jobs",
+    "bricksmith.portal.panels.runs",
 )
 ENTRY_POINTS = "bricksmith.portal.panels"
 LOG = logging.getLogger("bricksmith.portal")
