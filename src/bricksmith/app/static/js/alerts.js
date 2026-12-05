@@ -11,7 +11,7 @@ import {
 import { useShortcuts, Help } from "./keys.js";
 import { AlertPanel } from "./panel.js";
 
-const COLUMNS = ["alert_id", "severity", "effective_state", "state", "action", "valid_until", "message"];
+const ALL_COLUMNS = ["alert_id", "severity", "effective_state", "state", "action", "valid_until", "message"];
 const ACTIONS = [["ignore", "Ignore"], ["snooze", "Snooze"], ["closed", "Close"], ["analysis", "Analysis"]];
 const KEY_ACTION = { i: "ignore", s: "snooze", c: "closed", a: "analysis" };
 const NOTHING = "pick an alert: click it, press x or tick it in the queue";
@@ -67,6 +67,9 @@ export function AlertsTab({
   const filtered = useMemo(() => applyFilters(view, filter, kind), [view, filter, kind]);
   const groups = useMemo(() => groupRows(sortRows(filtered, sort), groupBy, kind), [filtered, sort, groupBy, kind]);
   const visible = useMemo(() => visibleRows(groups, collapsed, groupBy), [groups, collapsed, groupBy]);
+
+  // A column no alert carries (the live `State`) is not drawn: an empty column reads as a defect.
+  const COLUMNS = useMemo(() => ALL_COLUMNS.filter((c) => view.some((r) => r[c] !== undefined && r[c] !== null && r[c] !== "")), [view]);
 
   const has = (id) => view.some((r) => r.alert_id === id);
   const focus = has(cursor) ? cursor : has(openId) ? openId : "";
