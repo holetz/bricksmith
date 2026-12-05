@@ -112,8 +112,8 @@ context parameter `mlflow_experiment`. It logs to that run:
   can register the run.
 
 The task writes the run id to `attrition_training_run`. It creates the run through the tracking client instead of
-`ModelStore.log_run`, because that call verifies the upload by listing artifacts, and Free Edition does not list
-them.
+`ModelStore.log_run`. `log_run` verifies the upload by listing artifacts and falls back to a byte-compared download
+where the listing omits files, as Free Edition does ([models](models.md)).
 
 ## 6. Registration and the alias
 
