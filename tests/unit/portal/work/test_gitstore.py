@@ -160,3 +160,24 @@ def test_missing_store_branch(tmp_path: Path) -> None:
     with pytest.raises(WorkError) as err:
         GitStoreSource(tmp_path).specs()
     assert err.value.code == "work-store-missing"
+
+
+def test_detail_carries_bodies_records_complexity_assignee_and_tags(
+    make_store: Callable[[dict[str, str]], Path],
+) -> None:
+    extra = (
+        "priority: {complexity: high, level: 3}\nowner: ana\ntags: [portal, ui]\n"
+        "branch: {base: main, work: plan/9-x}\npr: {number: 12, url: https://example.invalid/pull/12}\n"
+    )
+    body = "## Problem\n\n<!-- guidance -->\nThe **problem**.\n\n## Discoveries\n\n- found one\n"
+    repo = make_store({"specs/9.md": spec("Rich", extra, body)})
+    detail = GitStoreSource(repo).spec("9")
+    assert detail.bodies == {"Problem": "The **problem**.", "Discoveries": "- found one"}
+    assert detail.record_values["branch"] == {"base": "main", "work": "plan/9-x"}
+    assert detail.record_values["pr"]["url"] == "https://example.invalid/pull/12"
+    assert "title" not in detail.record_values
+    assert (detail.summary.complexity, detail.summary.assignee, detail.summary.tags) == (
+        "high",
+        "ana",
+        ("portal", "ui"),
+    )
