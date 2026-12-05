@@ -1,0 +1,162 @@
+from __future__ import annotations
+
+import subprocess
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bricksmith.portal.work.gitstore import GitStoreSource, parse_frontmatter, split_sections
+from bricksmith.portal.work.source import WorkError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+FULL = "\n".join(
+    f"## {h}\n\nbody\n"
+    for h in (
+        "Problem",
+        "Proposal",
+        "Out of Scope",
+        "Impact",
+        "Validation",
+        "Design",
+        "Alternatives Considered",
+        "Open Decisions",
+        "Risks",
+        "Handoff",
+    )
+)
+
+EPIC = """---
+title: "Epic one"
+date: 2026-01-01
+workItemType: epic
+---
+
+# Epic one
+
+## Problem
+
+p
+
+## Tasks
+
+### 1. First
+- [x] S1 Foundation — spec: #2
+- [ ] S2 Screens — spec: #3 — after: S1
+
+### 2. Second
+- [ ] S3 Polish — spec: #4 — after: S1,S2
+"""
+
+
+def spec(title: str, extra: str = "", body: str = "## Problem\n\nx\n") -> str:
+    return f"---\ntitle: {title}\ndate: 2026-01-01\n{extra}---\n\n# {title}\n\n{body}"
+
+
+@pytest.fixture
+def store(make_store: Callable[[dict[str, str]], Path]) -> GitStoreSource:
+    tasks = "## Tasks\n\n- [x] 1.1 a\n- [ ] 1.2 b\n"
+    repo = make_store(
+        {
+            "specs/1.md": EPIC,
+            "specs/3.md": spec("Captured"),
+            "specs/4.md": spec("Ready", body=FULL + "\n" + tasks),
+            "specs/5.md": spec("Approved", "approved: {date: 2026-01-02, by: human}\n", FULL + tasks),
+            "specs/archive/2.md": spec("Done", "epic: 1\noutcome: done\n"),
+            "specs/.next-id": "6\n",
+        }
+    )
+    return GitStoreSource(repo)
+
+
+def test_frontmatter_subset() -> None:
+    data = parse_frontmatter(
+        'title: "A: b"\nn: 4\nflag: true\nbranch: {base: main, work: x}\n'
+        "priority:\n  level: 2\n  complexity: low\ntags:\n  - a\n  - b\nnone:\n"
+    )
+    assert data == {
+        "title": "A: b",
+        "n": 4,
+        "flag": True,
+        "branch": {"base": "main", "work": "x"},
+        "priority": {"level": 2, "complexity": "low"},
+        "tags": ["a", "b"],
+        "none": None,
+    }
+
+
+def test_split_sections() -> None:
+    assert split_sections("intro\n## A\n\nx\n## B\ny") == {"A": "x", "B": "y"}
+
+
+def test_specs_with_derived_stages(store: GitStoreSource) -> None:
+    by_id = {s.id: s for s in store.specs()}
+    assert [s.id for s in store.specs()] == ["1", "2", "3", "4", "5"]
+    assert by_id["2"].stage == "archive"
+    assert by_id["2"].phase == "archive"
+    assert by_id["3"].stage == "captured"
+    assert by_id["4"].stage == "ready"
+    assert by_id["5"].stage == "approved"
+    assert all(s.stage_derived for s in by_id.values())
+    assert by_id["2"].epic == "1"
+
+
+def test_spec_detail(store: GitStoreSource) -> None:
+    detail = store.spec("4")
+    assert detail.ready
+    assert not detail.approved
+    assert [t.checked for t in detail.tasks] == [True, False]
+    assert store.spec("3").missing[0] == "Proposal"
+    assert store.spec("5").approved
+    with pytest.raises(WorkError) as err:
+        store.spec("99")
+    assert err.value.code == "sp-not-found"
+
+
+def test_epic_membership_from_tasks(store: GitStoreSource) -> None:
+    assert [e.id for e in store.epics()] == ["1"]
+    epic = store.epic("1")
+    assert [m.label for m in epic.members] == ["S1", "S2", "S3"]
+    s2, s3 = epic.members[1], epic.members[2]
+    assert s2.after == ("S1",)
+    assert s2.waiting_on == ()
+    assert s3.after == ("S1", "S2")
+    assert s3.waiting_on == ("S2",)
+    assert s2.group == 1
+    assert s3.group == 2
+    assert epic.members[0].status == "done"
+    assert epic.progress.done == 1
+    assert epic.progress.total == 3
+    assert epic.progress.ready == 1
+    with pytest.raises(WorkError) as err:
+        store.epic("3")
+    assert err.value.code == "work-not-epic"
+
+
+def test_waiting_schedule_activity(store: GitStoreSource) -> None:
+    assert [w.spec for w in store.waiting()] == ["4"]
+    assert store.schedule().nodes == ()
+    events = store.activity()
+    assert events
+    assert events[0].kind == "commit"
+
+
+def test_writes_are_refused(store: GitStoreSource) -> None:
+    for call in (
+        lambda: store.capture("t", "p"),
+        lambda: store.approve("4"),
+        lambda: store.rank("4", before="3"),
+        lambda: store.note("4", "x"),
+    ):
+        with pytest.raises(WorkError) as err:
+            call()
+        assert err.value.code == "work-read-only"
+
+
+def test_missing_store_branch(tmp_path: Path) -> None:
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    with pytest.raises(WorkError) as err:
+        GitStoreSource(tmp_path).specs()
+    assert err.value.code == "work-store-missing"
