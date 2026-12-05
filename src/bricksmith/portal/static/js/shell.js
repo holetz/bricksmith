@@ -173,7 +173,7 @@ function isTyping(target) {
 
 function App() {
   const route = useRoute();
-  const main = useRef(null);
+  const mainRef = useRef(null);
   const [theme, toggle] = useTheme();
   const online = useOnline();
   const [seconds, setSeconds] = useState(60);
@@ -201,7 +201,7 @@ function App() {
   }, []);
   const list = data ? data.panels : [];
   const current = list.find((p) => p.id === route.panel) || list[0];
-  const announced = useRouteFocus(route, current ? current.title : "", main);
+  const announced = useRouteFocus(route, current ? current.title : "", mainRef);
   const offline = !online || (panels.error && panels.error.offline);
 
   let main;
@@ -219,7 +219,7 @@ function App() {
 
   return html`
     <a class="skip-link" href="#main-content" data-test="skip-link"
-      onClick=${(event) => { event.preventDefault(); if (main.current) main.current.focus(); }}>Skip to content</a>
+      onClick=${(event) => { event.preventDefault(); if (mainRef.current) mainRef.current.focus(); }}>Skip to content</a>
     <div class="sr-only" role="status" aria-live="polite" data-test="announce">${announced}</div>
     <header class="top">
       <a class="brand" href="#/">${data ? data.project : "Project portal"}</a>
@@ -236,7 +236,7 @@ function App() {
     </header>
     <div class="layout">
       ${data ? html`<${Nav} panels=${list} sections=${data.sections} current=${current && current.id} />` : null}
-      <main class="content" id="main-content" tabindex="-1" ref=${main}>
+      <main class="content" id="main-content" tabindex="-1" ref=${mainRef}>
         ${data && offline ? html`<${Offline} retry=${panels.reload} />` : null}
         ${main}
       </main>
