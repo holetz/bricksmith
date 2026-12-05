@@ -9,8 +9,9 @@ has no function tools); the server runs the read with the caller's context and f
 never in the repository, and a per-conversation token budget, a per-answer ``max_tokens`` and a wall-clock timeout stop
 a runaway turn.
 
-Routes (mounted by :func:`mount`): ``GET /api/assistant``, ``POST /api/assistant/chat`` (Server-Sent Events),
-``GET /api/assistant/conversations[/<id>]`` and ``POST /api/assistant/clear``.
+Routes (mounted by :func:`bricksmith.portal.assistant_routes.mount`): ``GET /api/assistant``,
+``POST /api/assistant/chat`` (Server-Sent Events), ``GET /api/assistant/conversations[/<id>]`` and
+``POST /api/assistant/clear``.
 """
 
 from __future__ import annotations
@@ -26,17 +27,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from starlette.requests import Request  # noqa: TC002 - the routes' annotation, read by FastAPI at runtime
-from starlette.responses import Response, StreamingResponse
-
-from bricksmith.app.access import audit
 from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping
-
-    from fastapi import FastAPI
 
     from bricksmith.ai.base import ChatProvider, Message
     from bricksmith.portal.panel import PortalContext
@@ -438,68 +433,4 @@ class Turn:
         yield sse("done", {"conversation": conv["id"], "tokens": self._total(), "budget": limits.budget_tokens})
 
 
-def _history(app: FastAPI, portal: Portal, chat: Assistant) -> None:
-    """Register the providers, the conversations and the clear routes."""
-    from bricksmith.portal.server import _answer  # noqa: PLC0415 - the server's own reply helper
-
-    @app.get("/api/assistant")
-    def info(request: Request) -> Response:
-        return _answer(request, lambda: (portal.caller(request), chat.info())[1])
-
-    @app.get("/api/assistant/conversations")
-    def conversations(request: Request) -> Response:
-        return _answer(request, lambda: {"conversations": chat.store_for(portal.caller(request).identity).list()})
-
-    @app.get("/api/assistant/conversations/{conversation_id}")
-    def conversation(request: Request, conversation_id: str) -> Response:
-        def load() -> dict[str, Any]:
-            found = chat.store_for(portal.caller(request).identity).load(conversation_id)
-            if found is None:
-                raise Refused(404, "not found")
-            return found
-
-        return _answer(request, load)
-
-    @app.post("/api/assistant/clear")
-    async def clear(request: Request) -> Response:
-        def run(body: Any) -> dict[str, int]:  # noqa: ANN401 - the JSON body
-            ctx = portal.caller(request)
-            target = body.get("conversation") if isinstance(body, dict) else None
-            return {"cleared": chat.store_for(ctx.identity).clear(str(target) if target else None)}
-
-        try:
-            body = await request.json()
-        except ValueError:
-            body = {}
-        return _answer(request, lambda: run(body))
-
-
-def mount(app: FastAPI, portal: Portal, assistant: Callable[[Portal], Assistant] | None = None) -> Assistant:
-    """Register the assistant routes on ``app`` and return the assistant."""
-    from bricksmith.portal.server import _json  # noqa: PLC0415 - the server's own reply helper
-
-    chat = assistant(portal) if assistant else Assistant(portal)
-    app.state.assistant = chat
-    _history(app, portal, chat)
-
-    @app.post("/api/assistant/chat")
-    async def send(request: Request) -> Response:
-        try:
-            body = await request.json()
-            turn = chat.prepare(portal.caller(request), body if isinstance(body, dict) else {})
-        except ValueError:
-            return _json({"error": "the request is not valid JSON"}, 400)
-        except Refused as refused:
-            audit(getattr(request.state, "identity", None), "POST /api/assistant/chat", str(refused.status))
-            return _json({"error": refused.message}, refused.status)
-        audit(getattr(request.state, "identity", None), "POST /api/assistant/chat", "200")
-        return StreamingResponse(
-            turn.events(),
-            media_type="text/event-stream",
-            headers={"cache-control": "no-store", "x-accel-buffering": "no"},
-        )
-
-    return chat
-
-
-__all__ = ["Assistant", "ConversationStore", "Limits", "Turn", "mount", "parse_tool", "sse", "state_dir"]
+__all__ = ["Assistant", "ConversationStore", "Limits", "Turn", "parse_tool", "sse", "state_dir"]

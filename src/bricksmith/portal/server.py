@@ -210,7 +210,7 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
     _pages(app, portal)
     _api(app, portal)
     _mounts(app, portal)
-    from bricksmith.portal.assistant import mount  # noqa: PLC0415 - the assistant's routes, over the same guards
+    from bricksmith.portal.assistant_routes import mount  # noqa: PLC0415 - the assistant's routes, over the same guards
 
     mount(app, portal, assistant)
     app.mount("/static/vendor", StaticFiles(directory=VENDOR, check_dir=False), name="vendor")
