@@ -3,6 +3,7 @@ installed into a repository, and the release surfaces that carry the version."""
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path, PurePosixPath
 
 MANIFEST = "quenching/assets/modules.json"
@@ -27,6 +28,31 @@ def safe_path(root: Path, value: str) -> Path:
 
 
 HOOK_FIELDS = {"name", "event", "matcher", "timeout"}
+HOOK_OPTIONAL_FIELDS = {"if"}
+# The events where the harness was measured skipping the process of a handler whose `if` does
+# not match (docs/standards/automation/hooks.md); on any other the field is refused.
+IF_EVENTS = ("PreToolUse", "PostToolUse")
+# One permission rule, `Tool` or `Tool(pattern)`.
+_RULE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(?:\(.+\))?")
+_RULE_REFUSED = ("$", "`", "%", "!", '"', "\n", "\r")
+
+
+def hook_rules_refusal(rules, event: str) -> str | None:
+    """Why `rules`, a hook's `if` declaration on `event`, is refused; None when it is accepted.
+
+    The characters refused are the ones a shell expands: nothing the deploy writes into a hook
+    entry may stop the settings file from being read the same way by every harness."""
+    if event not in IF_EVENTS:
+        return f"`if` is only honored on {', '.join(IF_EVENTS)}, not on {event}"
+    if not isinstance(rules, list) or not rules:
+        return "`if` must be a nonempty list of permission rules"
+    for rule in rules:
+        if not isinstance(rule, str) or not _RULE.fullmatch(rule):
+            return f"`if` rule {rule!r} must be `Tool` or `Tool(pattern)`"
+        found = [char for char in _RULE_REFUSED if char in rule]
+        if found:
+            return f"`if` rule {rule!r} must not hold {found[0]!r}"
+    return None
 
 
 def load_manifest(root: Path) -> dict:
@@ -51,13 +77,18 @@ def load_manifest(root: Path) -> dict:
         if not isinstance(hooks, list):
             raise ValueError(f"{name}: owned.hooks must be a list")
         for hook in hooks:
-            if not isinstance(hook, dict) or set(hook) != HOOK_FIELDS:
-                raise ValueError(f"{name}: a hook declares exactly {sorted(HOOK_FIELDS)}")
+            if not isinstance(hook, dict) or set(hook) - HOOK_OPTIONAL_FIELDS != HOOK_FIELDS:
+                raise ValueError(f"{name}: a hook declares exactly {sorted(HOOK_FIELDS)}, "
+                                 f"plus the optional {sorted(HOOK_OPTIONAL_FIELDS)}")
             hook_name = hook["name"]
             if not all(isinstance(hook[k], str) and hook[k] for k in ("name", "event", "matcher")):
                 raise ValueError(f"{name}: invalid hook declaration: {hook_name}")
             if not isinstance(hook["timeout"], int) or isinstance(hook["timeout"], bool) or hook["timeout"] <= 0:
                 raise ValueError(f"{name}: hook {hook_name} needs a positive integer timeout")
+            if "if" in hook:
+                refusal = hook_rules_refusal(hook["if"], hook["event"])
+                if refusal:
+                    raise ValueError(f"{name}: hook {hook_name}: {refusal}")
             if hook_name in hook_names or hook_name in planned_hooks:
                 raise ValueError(f"duplicate hook owner: {hook_name}")
             hook_names.add(hook_name)

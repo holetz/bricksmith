@@ -1,0 +1,6 @@
+#!/bin/sh
+# Run the shipped quenching commit-msg (subject patterns and co-authorship guard).
+ROOT="$(git rev-parse --show-toplevel)"
+if [ -x "$ROOT/.agents/quenching/assets/githooks/commit-msg" ]; then
+  exec "$ROOT/.agents/quenching/assets/githooks/commit-msg" "$@"
+fi

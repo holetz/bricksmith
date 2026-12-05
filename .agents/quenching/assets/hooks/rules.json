@@ -1,0 +1,141 @@
+{
+  "constants": {
+    "agents": "claude|anthropic|copilot|openai|codex|opencode",
+    "noreply": "anthropic|openai",
+    "optOuts": [
+      "QUENCHING_ALLOW_AGENT_COAUTHOR",
+      "QUENCHING_ALLOW_CLAUDE_COAUTHOR"
+    ],
+    "planBranch": "plan/\\d+-.+",
+    "releaseExempt": "QUENCHING_RELEASE",
+    "storeBranch": "quenching",
+    "subjectLimit": 72
+  },
+  "edits": {
+    "configs": [
+      ".claude/quenching.json",
+      ".agents/quenching.json"
+    ],
+    "fork": {
+      "flags": "m",
+      "source": "^[ \\t]*context:[ \\t]*[\"']?fork[\"']?[ \\t\\r]*(?:#.*)?$"
+    },
+    "forkAllowed": [
+      "quenching/skills/quenching-specs-cycle/SKILL.md"
+    ],
+    "haiku": {
+      "flags": "i",
+      "source": "\\bmodel[\"']?[ \\t]*[:=][ \\t]*[\"'`]?(?:claude-)?haiku"
+    },
+    "importMemory": [
+      "quenching/skills/quenching-knowledge/references/import-memory.md",
+      "quenching/skills/quenching-knowledge/references/knowledge-import-memory/"
+    ],
+    "leak": {
+      "exempt": {
+        "flags": "",
+        "source": "(?:^|/)(?:tests?|fixtures?|testdata)/"
+      },
+      "patterns": {
+        "anthropic-api-key": {
+          "flags": "u",
+          "source": "\\bsk-ant-[A-Za-z0-9_-]{20,}"
+        },
+        "aws-access-key-id": {
+          "flags": "u",
+          "source": "\\b(?:AKIA|ASIA)[0-9A-Z]{16}\\b"
+        },
+        "azure-databricks-host": {
+          "flags": "iu",
+          "source": "adb-\\d{6,}\\.\\d+\\.azuredatabricks\\.net"
+        },
+        "brazilian-cnpj": {
+          "flags": "u",
+          "source": "\\b\\d{2}\\.\\d{3}\\.\\d{3}/\\d{4}-\\d{2}\\b"
+        },
+        "brazilian-cpf": {
+          "flags": "u",
+          "source": "\\b\\d{3}\\.\\d{3}\\.\\d{3}-\\d{2}\\b"
+        },
+        "classic-cluster-id": {
+          "flags": "u",
+          "source": "\\b\\d{4}-\\d{6}-[a-z0-9]{8}\\b"
+        },
+        "databricks-pat": {
+          "flags": "u",
+          "source": "\\bdapi[0-9a-f]{32}\\b"
+        },
+        "github-token": {
+          "flags": "u",
+          "source": "\\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})"
+        },
+        "gitlab-token": {
+          "flags": "u",
+          "source": "\\bglpat-[A-Za-z0-9_-]{20,}"
+        },
+        "hidden-unicode": {
+          "flags": "u",
+          "source": "[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\udb40\udc00-\udb40\udc7f]|(?!^)\ufeff"
+        },
+        "openai-project-key": {
+          "flags": "u",
+          "source": "\\bsk-proj-[A-Za-z0-9_-]{40,}"
+        },
+        "private-key": {
+          "flags": "u",
+          "source": "-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"
+        },
+        "slack-token": {
+          "flags": "u",
+          "source": "\\bxox[abposr]-[A-Za-z0-9-]{10,}"
+        }
+      }
+    },
+    "skillSources": "quenching/skills/",
+    "specsDir": ".specs/"
+  },
+  "generated": {
+    "files": [
+      ".claude/agents/quenching-spec-orchestrator.md",
+      ".claude/agents/quenching-spec-reviewer.md",
+      ".claude/agents/quenching-spec-runner.md",
+      ".claude/agents/quenching-spec-scout.md",
+      ".claude/agents/quenching-spec-verifier.md",
+      ".github/agents/quenching-spec-orchestrator.agent.md",
+      ".github/agents/quenching-spec-reviewer.agent.md",
+      ".github/agents/quenching-spec-runner.agent.md",
+      ".github/agents/quenching-spec-scout.agent.md",
+      ".github/agents/quenching-spec-verifier.agent.md",
+      ".github/workflows/copilot-setup-steps.yml",
+      ".opencode/agents/quenching-spec-orchestrator.md",
+      ".opencode/agents/quenching-spec-reviewer.md",
+      ".opencode/agents/quenching-spec-runner.md",
+      ".opencode/agents/quenching-spec-scout.md",
+      ".opencode/agents/quenching-spec-verifier.md"
+    ],
+    "prefixes": [
+      ".agents/quenching/",
+      ".agents/skills/quenching-align/",
+      ".agents/skills/quenching-components/",
+      ".agents/skills/quenching-git/",
+      ".agents/skills/quenching-knowledge/",
+      ".agents/skills/quenching-specs/",
+      ".claude/skills/quenching-align/",
+      ".claude/skills/quenching-components/",
+      ".claude/skills/quenching-git/",
+      ".claude/skills/quenching-knowledge/",
+      ".claude/skills/quenching-specs/"
+    ]
+  },
+  "git": {
+    "branchPattern": "^(plan/[0-9]+-[a-z0-9-]+|chore/[a-z0-9.-]+)$",
+    "protectBranches": true,
+    "subjectPatterns": [
+      "^plan/[0-9]+-[a-z0-9-]+: (conclude [a-z]+: |[0-9]+\\.[0-9]+(-[0-9]+\\.[0-9]+)? )\\S",
+      "^Merge (pull request #[0-9]+|remote-tracking branch|branch|origin/)",
+      "^[A-Z][^\\n]{2,}[^.]$"
+    ],
+    "worktreeGuard": true
+  },
+  "version": 1
+}

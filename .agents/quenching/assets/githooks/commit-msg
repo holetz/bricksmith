@@ -1,0 +1,15 @@
+#!/usr/bin/env sh
+# commit-msg — refuse a commit message outside `shared.git.subjectPatterns` in
+# .agents/quenching.json, a `plan/` subject naming another branch, or an agent co-authorship
+# trailer (no declaration, nothing judged).
+# Shipped by `cq deploy`; activate per clone: git config core.hooksPath .agents/quenching/assets/githooks
+set -eu
+ROOT="$(git rev-parse --show-toplevel)"
+BODY="$ROOT/.agents/quenching/assets/hooks/commit-msg.py"
+[ -f "$BODY" ] || exit 0
+status=0
+python3 -I "$BODY" "$1" || status=$?
+# 1 is the body's refusal; anything else is an interpreter that did not run it, which fails open.
+[ "$status" -ne 1 ] || exit 1
+[ "$status" -eq 0 ] || echo "commit-msg: warning: python3 exited $status; the message was not judged" >&2
+exit 0

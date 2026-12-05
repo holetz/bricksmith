@@ -35,7 +35,9 @@ MAX_REQUESTS = 100
 MARKETPLACE = "quenching"
 MARKETPLACE_SOURCE = "holetz/quenching"
 CLAUDE_PLUGINS = ("quenching-hud", "quenching-cache")
-VSCODE_EXTENSIONS = ("GitHub.copilot", "GitHub.copilot-chat")
+# GitHub.copilot is deprecated and folded into Copilot Chat; installing it drags an old
+# copilot-chat that a VS Code shipping the chat built in refuses to downgrade to.
+VSCODE_EXTENSIONS = ("GitHub.copilot-chat",)
 OPENCODE_NAMES = ("opencode.json", "opencode.jsonc", "config.json")
 VITRINE = "integrations/opencode-vitrine"
 DESKTOP_RELEASES = "https://github.com/holetz/quenching/releases/download"
@@ -474,6 +476,41 @@ def vscode_settings() -> Path:
     return Path(os.environ.get("XDG_CONFIG_HOME") or home() / ".config") / "Code" / "User" / "settings.json"
 
 
+def vscode_builtin(code: str) -> set[str]:
+    """The `publisher.name` ids VS Code ships inside its install, which `--list-extensions` omits.
+
+    `code` sits in `<install>/bin/` (Windows, Linux) or `Resources/app/bin/` (macOS); the newer
+    Windows installer nests the app under a commit-named folder. No version is read or pinned."""
+    install = Path(code).resolve().parent.parent
+    found = set()
+    for pattern in ("resources/app/extensions/*/package.json", "*/resources/app/extensions/*/package.json",
+                    "extensions/*/package.json"):
+        for manifest in install.glob(pattern):
+            try:
+                data = json.loads(manifest.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if isinstance(data, dict) and data.get("publisher") and data.get("name"):
+                found.add(f"{data['publisher']}.{data['name']}".lower())
+    return found
+
+
+# this run's refused installs, by lowercased id: "built-in" when VS Code already ships the
+# extension (the message may be localized, so this is the fallback to `vscode_builtin`), else the
+# reason; the re-plan after `--write` reads it so an optional extension never fails the bootstrap
+VSCODE_REFUSED: dict[str, str] = {}
+
+
+def install_extensions(code: str, names: list[str]) -> None:
+    for name in names:
+        done = subprocess.run([code, "--install-extension", name], capture_output=True, text=True,
+                              encoding="utf-8", errors="replace")
+        if done.returncode != 0:
+            text = f"{done.stdout}\n{done.stderr}"
+            VSCODE_REFUSED[name.lower()] = ("built-in" if "built-in extension" in text
+                                            else f"exited {done.returncode}: {text.strip()[-300:]}")
+
+
 def plan_vscode() -> list[dict]:
     out = []
     target = vscode_settings()
@@ -505,17 +542,21 @@ def plan_vscode() -> list[dict]:
         return out
     done = subprocess.run([code, "--list-extensions"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace")
-    have = {line.strip().lower() for line in done.stdout.splitlines()}
+    have = {line.strip().lower() for line in done.stdout.splitlines()} | vscode_builtin(code)
+    have |= {name for name, why in VSCODE_REFUSED.items() if why == "built-in"}
     missing = [name for name in VSCODE_EXTENSIONS if name.lower() not in have]
+    failed = [name for name in missing if name.lower() in VSCODE_REFUSED]
+    run = "; ".join(f"code --install-extension {n}" for n in missing)
     if done.returncode != 0:
         out.append(action("vscode-extensions", "manual", "`code --list-extensions` failed"))
     elif not missing:
         out.append(action("vscode-extensions", "ok", "the extensions are installed"))
+    elif failed:
+        reasons = "; ".join(f"{n} {VSCODE_REFUSED[n.lower()]}" for n in failed)
+        out.append(action("vscode-extensions", "manual", f"the install failed ({reasons}); run: {run}"))
     else:
-        commands = [[code, "--install-extension", name] for name in missing]
-        out.append(action("vscode-extensions", "todo",
-                          "run: " + "; ".join(f"code --install-extension {n}" for n in missing),
-                          [], lambda: run_all(commands)))
+        out.append(action("vscode-extensions", "todo", "run: " + run, [],
+                          lambda: install_extensions(code, missing)))
     return out
 
 

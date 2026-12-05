@@ -30,6 +30,10 @@ CANDIDATES = (("python3",), ("python",), ("py", "-3"))
 _PROBE = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
 # Conductor → orchestrator → runner → child: the chain an orchestrated run needs in OpenCode,
 # whose own default is 1.
+# The native OpenCode tool that cuts a worktree outside the slot pool. No permission key refuses it
+# (OpenCode v2.4.4), only the `quenching-guard` plugin does, so the deploy writes no deny; a
+# `denyTools` an earlier deploy recorded is still stripped.
+WORKTREE_TOOL = "worktree_create"
 SUBAGENT_DEPTH = 4
 _TABLE = re.compile(r"^\s*\[+\s*([^\]]*?)\s*\]+\s*(#.*)?$")
 
@@ -174,7 +178,9 @@ def written_extras(text: str | None, extras: dict) -> dict:
     directories = directories if isinstance(directories, dict) else {}
     bash = permission.get("bash") if isinstance(permission, dict) else None
     bash = bash if isinstance(bash, dict) else {}
+    perm = permission if isinstance(permission, dict) else {}
     return {"subagentDepth": depth if depth is not None and _depth_wanted(current, depth) else None,
+            "denyTools": [t for t in extras.get("denyTools") or [] if _writable(perm, t)],
             "externalDirectory": [p for p in extras.get("externalDirectory") or []
                                   if _writable(directories, p)],
             "bash": [p for p in extras.get("bash") or [] if _writable(bash, p)]}
@@ -194,7 +200,8 @@ def carries(text: str | None, recorded: dict | None) -> bool:
     depth = recorded.get("subagentDepth")
     patterns = recorded.get("externalDirectory") or []
     rules = recorded.get("bash") or []
-    if depth is None and not patterns and not rules:
+    denied = recorded.get("denyTools") or []
+    if depth is None and not patterns and not rules and not denied:
         return False
     experimental = document.get("experimental")
     if depth is not None and not (isinstance(experimental, dict)
@@ -202,6 +209,8 @@ def carries(text: str | None, recorded: dict | None) -> bool:
         return False
     permission = document.get("permission")
     permission = permission if isinstance(permission, dict) else {}
+    if any(permission.get(tool) != "deny" for tool in denied):
+        return False
     for key, wanted in (("external_directory", patterns), ("bash", rules)):
         held = permission.get(key)
         if any(not isinstance(held, dict) or held.get(item) != "allow" for item in wanted):
@@ -222,10 +231,14 @@ def _opencode_extras(document: dict, extras: dict) -> bool:
             experimental["subagent_depth"] = depth
     patterns = extras.get("externalDirectory") or []
     shell_rules = extras.get("bash") or []
-    if patterns or shell_rules:
+    denied = extras.get("denyTools") or []
+    if patterns or shell_rules or denied:
         permission = _object(document, "permission")
         if permission is None:
             return False
+        for tool in denied:
+            if _writable(permission, tool):
+                permission[tool] = "deny"
         if patterns:
             directories = _object(permission, "external_directory")
             if directories is None:
@@ -269,6 +282,11 @@ def _opencode_strip(document: dict, extras: dict) -> None:
             if directories.get(pattern) == "allow":
                 del directories[pattern]
         _prune(document, "permission", "external_directory")
+    if isinstance(permission, dict):
+        for tool in extras.get("denyTools") or []:
+            if permission.get(tool) == "deny":
+                del permission[tool]
+        _prune(document, "permission")
     bash = permission.get("bash") if isinstance(permission, dict) else None
     if isinstance(bash, dict):
         for pattern in extras.get("bash") or []:

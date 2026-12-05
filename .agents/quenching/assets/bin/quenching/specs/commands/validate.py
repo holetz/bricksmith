@@ -7,6 +7,7 @@ import re
 
 from quenching.common.frontmatter import frontmatter_anomalies
 from quenching.common.output import exit_for
+from quenching.common.paths import repo_path
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import SpecBackend
 from quenching.specs.commands.output import Emitter, front_fields, read_one
@@ -20,7 +21,7 @@ from quenching.specs.parse.edit import unclosed_fence_at
 from quenching.specs.parse.text import body_after_frontmatter
 from quenching.specs.parse.sections import (duplicate_headings, gate_report, parse_impact_standards, ready_report,
                                             section_spans, section_state, stray_headings)
-from quenching.specs.parse.tasks import _files_bad_annotation, operational_entries
+from quenching.specs.parse.tasks import _annotation, _files_bad_annotation, operational_entries
 from quenching.specs.schema import (MERGE_ANCHORLESS_STRATEGIES, MERGE_NO_PR_STRATEGIES,
                                     MERGE_STRATEGIES, RECORD_NONE_RE, VERIFICATION_POLICIES,
                                     canonical_headings, load_schema)
@@ -33,12 +34,58 @@ DESCOPED_RE = re.compile(r"—\s*descoped\s*:", re.IGNORECASE)
 _GENERATOR_RE = re.compile(r"generate_|regenera|espelho", re.IGNORECASE)
 
 
+# The copies `cq deploy --target . --write` rewrites from this repository's own source. A copy
+# counts only where it exists on disk (its parent, for a `(new)` entry), so a target repository —
+# no `quenching/` source — and a source path the deploy never installs raise nothing.
+_DEPLOY_MIRRORS = (
+    ("quenching/assets/", (".agents/quenching/assets/",)),
+    ("quenching/references/", (".agents/quenching/references/",)),
+    ("quenching/skills/", (".agents/skills/", ".claude/skills/")),
+)
+
+
 def _finding(code: str, severity: str, message: str, **extra) -> dict:
     return {"code": code, "severity": severity, "message": message, **extra}
 
 
+def deploy_mirror_findings(tasks: list[dict], repo: str, where: str, spec_id: str) -> list[dict]:
+    """`sp-deploy-mirror-undeclared`: an open task editing a deploy source without its mirror.
+
+    The execute chain stages only the declared `files:`, and `## Tasks` freezes at `approved`,
+    so a mirror left out costs an extra task or a conclude commit. A warning, never an error."""
+    out: list[dict] = []
+    for t in tasks:
+        if t["checked"] or t["operational"]:
+            continue
+        declared = {repo_path(f) for f in t["files"]}
+        missing: list[str] = []
+        for entry in t["files"]:
+            path = repo_path(entry)
+            new = _annotation(entry) == "new"
+            for prefix, targets in _DEPLOY_MIRRORS:
+                if not path.startswith(prefix):
+                    continue
+                for target in targets:
+                    mirror = target + path[len(prefix):]
+                    on_disk = os.path.join(repo, mirror)
+                    if mirror in declared or mirror in missing:
+                        continue
+                    if os.path.isfile(on_disk) or (new and os.path.isdir(os.path.dirname(on_disk))):
+                        missing.append(mirror)
+        if missing:
+            ident = t["id"] or t["index"]
+            out.append(_finding("sp-deploy-mirror-undeclared", "warn",
+                                f"{where}: task {ident} edits a deploy source but does not "
+                                f"declare the copy `cq deploy` rewrites: {', '.join(missing)}",
+                                spec=spec_id, path=where, task=ident, mirrors=missing,
+                                remedy="declare " + ", ".join(f"`{m}`" for m in missing) +
+                                       " in the task's `files:`"))
+    return out
+
+
 def validate_spec(backend: SpecBackend, s: dict,
-                  emitter: Emitter | None = None, sink: dict | None = None) -> list[dict]:
+                  emitter: Emitter | None = None, sink: dict | None = None,
+                  repo: str | None = None) -> list[dict]:
     """Every finding for ONE provider spec, in the v2 `sp-*` vocabulary.
 
     The phase-scoped rule is asserted against the schema's per-phase sets — the SAME sets
@@ -250,6 +297,9 @@ def validate_spec(backend: SpecBackend, s: dict,
                                 f"it writes", spec=spec_id, path=where,
                                 task=t["id"] or t["index"],
                                 remedy="declare the generator's outputs in the task's `files:`"))
+
+    if repo:
+        out.extend(deploy_mirror_findings(tasks, repo, where, spec_id))
 
     # `next` opens a task only once every `after:` label is done, so a label nothing carries or
     # a loop between tasks leaves the spec waiting forever with no line named.
@@ -495,7 +545,7 @@ def cmd_validate(args, root: str, out: Emitter) -> int:
         return 1
     read: dict[str, dict] = {}
     for s in target:
-        findings.extend(validate_spec(backend, s, out, sink=read))
+        findings.extend(validate_spec(backend, s, out, sink=read, repo=root))
     findings.extend(epic_sweep(backend, read, root))
     findings.extend(dependency_sweep(backend, read))
 

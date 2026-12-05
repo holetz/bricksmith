@@ -18,7 +18,7 @@ from quenching.common.tools import spawn_argv
 from quenching.git.audit import _reflog
 from quenching.git.base import branch_flow
 from quenching.git.ignored import classify, declared_regenerable, ignored_entries
-from quenching.git.slots import has_own_work
+from quenching.git.slots import harness_kind, has_own_work, is_outside_pool, migrate_hint
 from quenching.session.worktrees import worktree_branch as _worktree_branch
 from quenching.session.worktrees import worktree_gitdir as _worktree_gitdir
 
@@ -274,6 +274,7 @@ def _assess_worktrees(cwd: str, base: str, open_prs: set[str] | None) -> list[di
     """Assess each linked worktree whose directory exists. `eligible` is eligibility for a
     guarded removal, never evidence of inactivity: the owner confirms that separately."""
     registered = _registered_worktrees(cwd)
+    primary = registered[0]["path"] if registered else cwd
     here = os.path.realpath(_git(cwd, "rev-parse", "--show-toplevel").strip() or cwd)
     rules = declared_regenerable(load_config(cwd))
     assessed = []
@@ -318,7 +319,8 @@ def _assess_worktrees(cwd: str, base: str, open_prs: set[str] | None) -> list[di
                 blockers.append("ignored-content-unrecognized")
         assessed.append({"path": real, "branch": row["branch"], "detached": row["branch"] is None,
                          "tip": tip, "eligible": not blockers, "blockers": blockers,
-                         "ignored": ignored})
+                         "ignored": ignored, "outsidePool": is_outside_pool(primary, path),
+                         "harness": harness_kind(real)})
     return _keep_the_slot_floor(cwd, assessed)
 
 
@@ -406,6 +408,8 @@ def _manifest(cwd: str, remote: str, report: dict, worktrees: list[dict],
                     ["cq", "git", "prune", "--worktree", w["path"], "--expect-tip", w["tip"] or "",
                      "--confirm-inactive"] if ok else None, ok)
         entry["ignored"] = w["ignored"]
+        entry["outsidePool"] = w["outsidePool"]
+        entry["harness"] = w["harness"]
     for r in reclaims:
         ok, path = r["eligible"], os.path.realpath(r["path"])
         entry = add("slot", path, "local", path, r["head"], "candidate" if ok else "preserved",
@@ -550,7 +554,11 @@ def cmd_stale(args) -> int:
     lines.append("assessed worktrees:" if report["worktrees"] else "assessed worktrees: none")
     for w in report["worktrees"]:
         state = "candidate" if w["eligible"] else "kept: " + ", ".join(w["blockers"])
-        lines.append(f"  {w['path']} ({w['branch'] or 'detached'}, {state})")
+        mark = ((", outside-pool" + (f": {w['harness']}" if w["harness"] else ""))
+                if w["outsidePool"] else "")
+        lines.append(f"  {w['path']} ({w['branch'] or 'detached'}, {state}{mark})")
+        if w["harness"] == "opencode" and not w["eligible"]:
+            lines.append(f"    migrate: {migrate_hint(w['path'])}")
         for classification in ("regenerable", "unrecognized"):
             paths = w["ignored"][classification]
             if paths:

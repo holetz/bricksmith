@@ -62,7 +62,20 @@
     },
     "projections": [
       "github"
-    ]
+    ],
+    "git": {
+      "protectBranches": true,
+      "worktreeGuard": true,
+      "branchPattern": "^(plan/[0-9]+-[a-z0-9-]+|chore/[a-z0-9.-]+)$",
+      "subjectPatterns": [
+        "^plan/[0-9]+-[a-z0-9-]+: (conclude [a-z]+: |[0-9]+\\.[0-9]+(-[0-9]+\\.[0-9]+)? )\\S",
+        "^Merge (pull request #[0-9]+|remote-tracking branch|branch|origin/)",
+        "^[A-Z][^\\n]{2,}[^.]$"
+      ]
+    },
+    "workspace": {
+      "vscode": true
+    }
   },
   "ops": {
     "opsRoot": "scripts",

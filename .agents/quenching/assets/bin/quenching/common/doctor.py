@@ -602,5 +602,11 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
     client = client_access.report(resolved_root)
     report = {**report, "access": client}
     human += f"\n  {client_access.summary(client)}"
+    # Imported here: `cq specs status` imports this module and stays inside its import budget.
+    from quenching.common.opencode_guard import guard_line, guard_report
+    guard = guard_report(resolved_root)
+    if guard is not None:
+        report = {**report, "opencodeGuard": guard}
+        human += f"\n  {guard_line(guard)}"
     emit(as_json, {"ok": True, **report}, human)
     return OK

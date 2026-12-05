@@ -58,21 +58,12 @@ Durable knowledge lives in the OKF bundle at [docs/](docs/index.md), not in this
 
 Use the `quenching-knowledge` skill to add, move or normalize docs so the listings stay in sync.
 
-## Canonical specifications
+## Specifications and quenching
 
-The `quenching` git branch is the sole specification store. `.agents/quenching.json` selects
-`backend: git`. GitHub issue cards are disabled. Use `cq specs` to read and update canonical plans,
-tasks and lifecycle records; do not recreate editable planning bodies under `docs/specs` or
-`docs/epics`. See [specification workflow](docs/project/spec-workflow.md) and
-[migration provenance](docs/project/specs-migration.md). Product development remains paused
-until explicitly resumed; this metadata conversion does not restart the autopilot.
-
-## quenching
-
+- Specs live only on the `quenching` git branch (`backend: git`, no issue cards); read and update
+  them with `cq specs`, never as files on a work branch. See [spec workflow](docs/project/spec-workflow.md).
 - Configuration: [`.agents/quenching.json`](.agents/quenching.json); launcher `.agents/quenching/bin/cq`.
-- Harnesses: Claude Code, Codex and OpenCode, plus the GitHub Copilot projection
-  (`shared.projections`). `.claude/`, `.codex/config.toml`, `.mcp.json`, `opencode.json`,
-  `.github/agents/` and `.github/workflows/copilot-setup-steps.yml` are written by the deploy.
-- Skills: `.agents/skills/` (source) and `.claude/skills/` (generated copy).
-- Deployed runtime: `.agents/quenching/` (generated; do not edit).
-- Upgrade with `cq deploy --write` from a new quenching release; never edit a generated file.
+  `.agents/quenching/`, `.claude/`, `.opencode/agents/`, `.codex/`, `.mcp.json` and `.github/agents/`
+  are written by `cq deploy --write`; never edit a generated file.
+- Hooks: `main` and `quenching` are protected, commit subjects follow `shared.git.subjectPatterns`,
+  and worktrees come only from `cq git worktree acquire` (`.githooks/` chains the shipped githooks).

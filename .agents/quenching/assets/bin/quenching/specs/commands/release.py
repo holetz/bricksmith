@@ -99,14 +99,16 @@ def cmd_release(args, root: str, out: Emitter) -> int:
         return out.emit_err(args.json, {"code": "sp-release-git-failed", "exit": 2,
                                         "step": "add", "message": f"git add failed: {err}"})
     subject = f"release: {result['oldVersion']} -> {new_version}"
-    code, _, err = _git_run(repo, "commit", "-m", subject)
+    # The branch protection githooks let only a release write the primary directly.
+    env = {**os.environ, "QUENCHING_RELEASE": "1"}
+    code, _, err = _git_run(repo, "commit", "-m", subject, env=env)
     if code != 0:
         return out.emit_err(args.json, {"code": "sp-release-git-failed", "exit": 2,
                                         "step": "commit", "message": f"git commit failed: {err}"})
     # `git commit`'s own output is the summary, not a hash — report HEAD's bare hash so the
     # release command's self-check can compare it to `rev-parse <version>^{commit}`.
     commit_hash = _git(repo, "rev-parse", "HEAD").strip()
-    code, _, err = _git_run(repo, "tag", "-a", new_version, "-m", subject)
+    code, _, err = _git_run(repo, "tag", "-a", new_version, "-m", subject, env=env)
     if code != 0:
         return out.emit_err(args.json, {"code": "sp-release-git-failed", "exit": 2,
                                         "step": "tag", "message": f"git tag failed: {err}"})

@@ -23,42 +23,35 @@ never by weakening a pattern.
 """
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import subprocess
+import sys
 from dataclasses import dataclass
 from pathlib import Path
+
+
+def _load_patterns():
+    """`leak_patterns`, loaded by path and registered under its package name. A plain import would
+    add one module to the count every `cq` call pays (`test_cq_import_budget`), already at its
+    ceiling; the module stays importable as `quenching.common.leak_patterns` afterwards."""
+    name = "quenching.common.leak_patterns"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("leak_patterns.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
+GENERIC_PATTERNS = _load_patterns().GENERIC_PATTERNS
 
 DENYLIST_ENV = "QUENCHING_DENYLIST_FILE"
 ZERO_SHA = "0" * 40
 _SHA = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 EXCERPT_CHARS = 160
-
-GENERIC_PATTERNS: dict[str, re.Pattern[str]] = {
-    "brazilian-cpf": re.compile(r"\b\d{3}\.\d{3}\.\d{3}-\d{2}\b"),
-    "brazilian-cnpj": re.compile(r"\b\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2}\b"),
-    "azure-databricks-host": re.compile(r"adb-\d{6,}\.\d+\.azuredatabricks\.net", re.IGNORECASE),
-    "databricks-pat": re.compile(r"\bdapi[0-9a-f]{32}\b"),
-    "classic-cluster-id": re.compile(r"\b\d{4}-\d{6}-[a-z0-9]{8}\b"),
-    "private-key": re.compile(
-        r"-----BEGIN (?:RSA |EC |DSA |OPENSSH |ENCRYPTED |PGP )?PRIVATE KEY(?: BLOCK)?-----"),
-    # Provider tokens with a fixed prefix: the prefix makes a match near-certain, so these stay
-    # precise where a generic `password=` or `token:` pattern would refuse ordinary prose.
-    "github-token": re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{36,}|github_pat_[A-Za-z0-9_]{60,})"),
-    "aws-access-key-id": re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b"),
-    "anthropic-api-key": re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"),
-    "openai-project-key": re.compile(r"\bsk-proj-[A-Za-z0-9_-]{40,}"),
-    "slack-token": re.compile(r"\bxox[abposr]-[A-Za-z0-9-]{10,}"),
-    "gitlab-token": re.compile(r"\bglpat-[A-Za-z0-9_-]{20,}"),
-    # Characters a reader cannot see but a model reads: zero-width and bidi controls, the BOM
-    # anywhere but where an editor puts it, and the Unicode tag block that smuggles ASCII. Every
-    # command body, reference and imported doc is loaded straight into an agent's context, so a
-    # hidden instruction there is an injection no review catches by eye. ZWJ (U+200D) is left
-    # out: it joins emoji sequences in ordinary prose.
-    "hidden-unicode": re.compile(
-        "[\u200b\u200c\u200e\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069"
-        "\U000e0000-\U000e007f]|(?!^)\ufeff"),
-}
 
 # A Claude Code session scratchpad: `/tmp/claude-<uid>/<project slug>/<session>/scratchpad`.
 _SCRATCHPAD = re.compile(

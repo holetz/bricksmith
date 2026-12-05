@@ -8,8 +8,10 @@ even when no deploy manifest exists.
 The GitHub Copilot harness reads this same file, and on Windows it runs the command through
 PowerShell or cmd, not bash. So the command is one polyglot line — a Python prefix and `-I -c "…"`
 whose code holds no `$`, no backtick and no double quote — that every one of those shells hands to
-Python unchanged. Every hook declared on one `(event, matcher)` pair shares one entry: the
-dispatcher reads stdin once and runs each body, so a shell call pays one interpreter start.
+Python unchanged. The hooks declared on one `(event, matcher)` pair share one group: the bodies
+with no `if` share one handler, and each distinct `if` rule gets a handler of its own running only
+the bodies that declare it, so a call no rule matches starts no interpreter and one that matches a
+single rule starts one, whose dispatcher reads stdin once and runs each body.
 """
 from __future__ import annotations
 
@@ -87,20 +89,32 @@ def dispatch_command(names: list[str], prefix: list[str] | tuple[str, ...] = PYT
 
 
 def desired_entries(declared: list[dict], prefix: list[str] | tuple[str, ...] = PYTHON) -> list[dict]:
-    """The wanted entries, from `owned.hooks` declarations: ONE per `(event, matcher)`, running the
-    dispatcher over every body declared there, in declaration order, with the widest timeout and
-    the dispatcher's deadline under it. A repository body (`shared.dispatch.bodies`, named by its
-    path) joins the quenching entry of its pair."""
+    """The wanted handlers, from `owned.hooks` declarations. Per `(event, matcher)`: one handler
+    without `if` over the bodies that declare none, then one per distinct `if` rule over the
+    bodies that list it (a handler holds exactly one rule). Bodies keep declaration order; a
+    handler takes the widest timeout of its bodies and the dispatcher's deadline under it. A
+    repository body (`shared.dispatch.bodies`, named by its path) joins its pair the same way."""
     groups: dict[tuple[str, str], list[dict]] = {}
     for hook in declared:
         groups.setdefault((hook["event"], hook["matcher"]), []).append(hook)
     out = []
     for (event, matcher), hooks in groups.items():
-        timeout = max(h["timeout"] for h in hooks)
-        out.append({"name": DISPATCH, "event": event, "matcher": matcher,
-                    "hooks": [h["name"] for h in hooks], "timeout": timeout,
-                    "command": dispatch_command([h["name"] for h in hooks], prefix,
-                                                deadline_for(timeout))})
+        handlers: dict[str | None, list[dict]] = {}
+        unfiltered = [h for h in hooks if not h.get("if")]
+        if unfiltered:
+            handlers[None] = unfiltered
+        for hook in hooks:
+            for rule in dict.fromkeys(hook.get("if") or ()):
+                handlers.setdefault(rule, []).append(hook)
+        for rule, bodies in handlers.items():
+            names = [h["name"] for h in bodies]
+            timeout = max(h["timeout"] for h in bodies)
+            entry = {"name": DISPATCH, "event": event, "matcher": matcher, "hooks": names,
+                     "timeout": timeout,
+                     "command": dispatch_command(names, prefix, deadline_for(timeout))}
+            if rule is not None:
+                entry["if"] = rule
+            out.append(entry)
     return out
 
 
@@ -115,42 +129,60 @@ def _refuse(why: str):
     raise SettingsRefusal(why)
 
 
+def _handler(want: dict, base: dict) -> dict:
+    """`want` as a settings handler, keeping the keys the user added to the entry it replaces."""
+    hook = {key: value for key, value in base.items() if key != "if"}
+    hook.update(type="command", command=want["command"], timeout=want["timeout"])
+    if "if" in want:
+        hook["if"] = want["if"]
+    return hook
+
+
+def _own_handlers(hooks: dict) -> dict[tuple[str, str], list[dict]]:
+    """quenching's handlers already in the file, per `(event, matcher)`, in file order."""
+    found: dict[tuple[str, str], list[dict]] = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            _refuse(f"`hooks.{event}` must be a list")
+        for group in groups:
+            inner = group.get("hooks") if isinstance(group, dict) else None
+            for hook in inner if isinstance(inner, list) else ():
+                if _own_name(hook):
+                    found.setdefault((event, group.get("matcher", "")), []).append(hook)
+    return found
+
+
 def _merge_hooks(doc: dict, wanted: list[dict]) -> None:
+    """The `(event, matcher)` pair is the unit: the first handler of ours found in the file is
+    replaced by every wanted handler of the pair, so the user's ordering survives, and the other
+    handlers of ours (an older layout, a rule that left) go. A pair nothing wants any more loses
+    ours."""
     hooks = doc.get("hooks")
     if hooks is None:
         hooks = {}
     elif not isinstance(hooks, dict):
         _refuse("`hooks` must be an object")
-    pending = {(w["event"], w["matcher"], w["name"]): w for w in wanted}
-    # An entry of the old one-per-body layout names a body; the dispatcher entry that now runs it
-    # takes its place, so the user's ordering survives the convergence.
-    for w in wanted:
-        for body in w.get("hooks", ()):
-            pending.setdefault((w["event"], w["matcher"], body), w)
+    pending: dict[tuple[str, str], list[dict]] = {}
+    for want in wanted:
+        pending.setdefault((want["event"], want["matcher"]), []).append(want)
+    current = _own_handlers(hooks)
     emptied_events = []
     for event, groups in hooks.items():
-        if not isinstance(groups, list):
-            _refuse(f"`hooks.{event}` must be a list")
         kept = []
         for group in groups:
             inner = group.get("hooks") if isinstance(group, dict) else None
             if not isinstance(inner, list) or not any(_own_name(h) for h in inner):
                 kept.append(group)
                 continue
-            matcher = group.get("matcher", "")
+            pair = (event, group.get("matcher", ""))
             rest = []
             for hook in inner:
-                name = _own_name(hook)
-                if name is None:
+                if _own_name(hook) is None:
                     rest.append(hook)
                     continue
-                want = pending.pop((event, matcher, name), None)
-                if want is not None:
-                    for key in [k for k, v in pending.items() if v is want]:
-                        del pending[key]
-                    hook = {**hook, "type": "command", "command": want["command"],
-                            "timeout": want["timeout"]}
-                    rest.append(hook)
+                by_rule = {h.get("if"): h for h in current[pair]}
+                rest.extend(_handler(want, by_rule.get(want.get("if"), hook))
+                            for want in pending.pop(pair, ()))
             if rest:
                 kept.append({**group, "hooks": rest})
         if kept:
@@ -159,12 +191,9 @@ def _merge_hooks(doc: dict, wanted: list[dict]) -> None:
             emptied_events.append(event)
     for event in emptied_events:
         del hooks[event]
-    for (event, matcher, name), want in pending.items():
-        if name != want["name"]:
-            continue  # an alias of a body; the entry itself is keyed by its own name
+    for (event, matcher), wants in pending.items():
         hooks.setdefault(event, []).append(
-            {"matcher": matcher, "hooks": [{"type": "command", "command": want["command"],
-                                            "timeout": want["timeout"]}]})
+            {"matcher": matcher, "hooks": [_handler(want, {}) for want in wants]})
     if hooks:
         doc["hooks"] = hooks
     else:

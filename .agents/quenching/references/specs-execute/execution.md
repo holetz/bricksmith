@@ -166,6 +166,15 @@ result as one evidence line in the task's report: `RED: <test> fails without <fi
 
 **Run the copied test with `PYTHONDONTWRITEBYTECODE=1`** (and `-p no:cacheprovider` under pytest), so no ignored `__pycache__` or `.pytest_cache` is written and the removal below needs no `--force`.
 
+**A JS package's copied test needs its installed dependencies**, which the base worktree lacks:
+`node_modules/` is ignored, never checked out. Install them in the spec's worktree when absent
+(`npm --prefix <pkg> ci`), then link them in from the spec's worktree root with an absolute target —
+`ln -s "$PWD/<pkg>/node_modules" .quenching/red/<pkg>/node_modules`; a relative target resolves
+against the link's own directory and points at itself — and run `npm --prefix .quenching/red/<pkg> test`.
+**Delete the link before the removal** with `rm .quenching/red/<pkg>/node_modules` (no `-r`, no
+trailing slash, so nothing follows it into the installed tree): the ignore rule `node_modules/`
+matches only a directory, so the link is an untracked file and `git worktree remove` refuses it.
+
 **Remove the RED worktree before returning**, never with `--force` and only at the fixed path you created: make the tree match the base again (delete the copied test if it is new; when it overwrote a file that already exists in the base, rewrite that file with `git -C .quenching/red cat-file --filters HEAD:<file> > .quenching/red/<file>`, never checkout or restore; the filters restore checkout bytes, including EOL and configured smudge conversions), run `git worktree remove .quenching/red`, then `rmdir .quenching` if empty. A leftover worktree or empty `.quenching/` under the spec's worktree keeps `retire` from retiring it.
 
 A human resumes a blocked task by fixing the cause and un-blocking it —

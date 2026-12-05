@@ -199,7 +199,9 @@ def cmd_promote(args, root: str, out: Emitter) -> int:
         if outcome == "done" and sweep_owed(info["frontmatter"]):
             message = (f"cannot archive '{info['id']}' as done — an autonomous conclude records "
                        "its step 6 sweep in `swept` (captured ids or none, declined count); "
-                       "run the sweep and stamp it, `captured=none` when it found nothing")
+                       "run the sweep and stamp it with specs_write(verb=\"record\", "
+                       f"spec={info['id']}, name=\"swept\", fields={{captured, declined, date}}), "
+                       "`captured=none` when it found nothing")
             out.emit(args.json, {"ok": False, "code": "sp-unswept", "id": info["id"],
                                  "message": message},
                      f"refused: {message}")

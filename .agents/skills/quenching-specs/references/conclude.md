@@ -92,8 +92,8 @@ were applied, reported as already satisfied, or reported as none.
 
 Run it from [step 6](.agents/skills/quenching-specs/references/specs-conclude/step-6-sweep.md), read whole.
 
-**Done when:** every evidenced candidate is captured as its own spec or declined in the report, and
-none was developed in this run.
+**Done when:** every evidenced candidate is captured as its own spec or declined in the report,
+none was developed in this run, and the `swept` record is stamped.
 
 ### 7. Prove the gate green, then hand off
 
