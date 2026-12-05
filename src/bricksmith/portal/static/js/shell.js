@@ -4,6 +4,7 @@ import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo,
   useResource, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter,
 } from "./kit.js";
+import { Assistant } from "./assistant.js";
 
 const SECTION_TITLES = {
   overview: "Overview", work: "Work", engineering: "Engineering", data: "Data", ai: "AI", support: "Support",
@@ -152,6 +153,7 @@ function App() {
   const [seconds, setSeconds] = useState(60);
   const [tick, refresh] = useTick(seconds);
   const [palette, setPalette] = useState(false);
+  const [assistant, setAssistant] = useState(false);
   const [updated, setUpdated] = useState("");
   const panels = useResource("/api/panels", tick);
   const data = panels.data;
@@ -194,6 +196,8 @@ function App() {
       <button type="button" class="btn" onClick=${refresh} data-test="refresh">Refresh</button>
       <button type="button" class="btn" onClick=${() => setPalette(true)} data-test="open-palette"
         aria-keyshortcuts="Control+K">Go to… <kbd>Ctrl K</kbd></button>
+      <button type="button" class="btn" onClick=${() => setAssistant((open) => !open)} aria-pressed=${assistant}
+        aria-controls="assistant-drawer" data-test="assistant-open">Assistant</button>
       <button type="button" class="btn" onClick=${toggle} aria-pressed=${theme === "dark"} data-test="theme">
         ${theme === "dark" ? "Light theme" : "Dark theme"}</button>
     </header>
@@ -204,6 +208,7 @@ function App() {
         ${main}
       </main>
     </div>
+    ${assistant && data ? html`<${Assistant} panel=${current} view=${route.view} close=${() => setAssistant(false)} />` : null}
     ${palette && data ? html`<${Palette} panels=${list} close=${() => setPalette(false)} />` : null}`;
 }
 
