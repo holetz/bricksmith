@@ -174,3 +174,14 @@ def test_app_mode_takes_the_forwarded_identity_and_roles(tmp_path: Path, queue: 
 def test_a_local_portal_needs_a_session(tmp_path: Path) -> None:
     with pytest.raises(ValueError, match="needs a session"):
         create_portal(Registry([]), project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,))
+
+
+def test_the_shell_page_kit_and_about_screen_are_served(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue)
+    page = client.get("/", headers=BEARER)
+    assert page.status_code == 200
+    assert '<script type="module" src="/static/js/shell.js"></script>' in page.text
+    for path in ("/static/js/shell.js", "/static/js/kit.js", "/static/portal.css", "/screens/about.js"):
+        assert client.get(path, headers=BEARER).status_code == 200, path
+    assert "export function ScreenFooter" in client.get("/static/js/kit.js", headers=BEARER).text
+    assert "export default function About" in client.get("/screens/about.js", headers=BEARER).text
