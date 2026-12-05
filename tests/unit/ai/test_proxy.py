@@ -298,3 +298,64 @@ def test_cli_refuses_a_public_host(monkeypatch: pytest.MonkeyPatch, capsys: pyte
     monkeypatch.setattr(databricks, "sdk_config", FakeConfig)
     assert main(["ai", "proxy", "--profile", "dev", "--host", "0.0.0.0"]) == EXIT_CONFIG  # noqa: S104
     assert "loopback" in json.loads(capsys.readouterr().out)["message"]
+
+
+class Foreign(BaseHTTPRequestHandler):
+    hits: ClassVar[list[dict[str, str]]] = []
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+    def _record(self) -> None:
+        type(self).hits.append({k.lower(): v for k, v in self.headers.items()})
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_POST = _record  # noqa: N815
+    do_GET = _record  # noqa: N815
+
+
+class Redirecting(BaseHTTPRequestHandler):
+    location: ClassVar[str] = ""
+    status: ClassVar[int] = 302
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        self.send_response(type(self).status)
+        self.send_header("Location", type(self).location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+@pytest.mark.parametrize("scheme", ["http", "https"])
+def test_upstream_redirects_are_relayed_never_followed(status: int, scheme: str) -> None:
+    Foreign.hits.clear()
+    foreign = ThreadingHTTPServer(("127.0.0.1", 0), Foreign)
+    foreign.daemon_threads = True
+    threading.Thread(target=foreign.serve_forever, daemon=True).start()
+    target = f"{scheme}://127.0.0.1:{foreign.server_address[1]}/steal"
+    Redirecting.location = target
+    Redirecting.status = status
+    redirecting = ThreadingHTTPServer(("127.0.0.1", 0), Redirecting)
+    redirecting.daemon_threads = True
+    threading.Thread(target=redirecting.serve_forever, daemon=True).start()
+    server = make_proxy(
+        f"http://127.0.0.1:{redirecting.server_address[1]}/serving-endpoints",
+        lambda: {"Authorization": "Bearer workspace-secret"},
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        response = _post(server.server_address[1], "/v1/chat/completions", {"model": "m"})
+        assert response.status == status
+        assert response.getheader("Location") == target
+        response.read()
+        assert Foreign.hits == []
+    finally:
+        for running in (server, redirecting, foreign):
+            running.shutdown()
+            running.server_close()
