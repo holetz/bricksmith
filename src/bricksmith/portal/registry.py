@@ -38,6 +38,7 @@ BUILTINS: tuple[str, ...] = (
     "bricksmith.portal.panels.sessions",
     "bricksmith.portal.panels.bi",
     "bricksmith.portal.panels.genie",
+    "bricksmith.portal.panels.costs",
     "bricksmith.portal.panels.settings",
     "bricksmith.portal.panels.help",
     "bricksmith.portal.panels.states",

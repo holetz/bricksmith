@@ -70,10 +70,13 @@ Adapters are opt-in and generic (`LogAdapter`, `FileAdapter`, `WebhookAdapter`);
 max_concurrency = 4
 max_scan_bytes = 10_000_000_000
 max_maintenance_ops = 2
+max_monthly_dbus = 1200      # optional; read by the portal's Costs screen
+max_monthly_cost = 350.0     # optional, list-price currency; read by the portal's Costs screen
 
 [ops.estimates."main.sales.order_totals"]
 scan_bytes = 2_000_000_000
 ```
 
 `bricksmith ops explain --task ...` lists expensive operations and budget violations before anything runs (exit 4
-on violation). Sizes are only what you declare; tasks without one are listed as unchecked.
+on violation). Sizes are only what you declare; tasks without one are listed as unchecked. The two monthly spend
+keys are not run limits: the [Costs screen](costs.md) compares them with the billing system tables.
