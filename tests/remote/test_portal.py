@@ -289,7 +289,13 @@ def test_portal_serves_every_panel_on_the_free_workspace(
         results["disposable_job_listed"] = disposable_job["name"] in names
     finally:
         served.stop()
-        (proof_out / "results.json").write_text(json.dumps(results, indent=2, sort_keys=True), encoding="utf-8")
+        portal_proof.publish_results(
+            results,
+            proof_out / "results.json",
+            project,
+            host=remote_clients.workspace().config.host,
+            ids=[str(disposable_job["job_id"])],
+        )
     for panel_id, row in results["panels"].items():
         assert row["state"] in STATES, (panel_id, row)
         if row["state"] == "unknown":

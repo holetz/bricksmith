@@ -8,6 +8,7 @@ strings in the page and then checks the text.
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -72,6 +73,42 @@ def leaks(text: str, project: Path, host: str | None = None, ids: Sequence[str] 
     found = [item for item in banned if item and item in text]
     found.extend(EMAIL.findall(text))
     return found
+
+
+def mask_results(value: Any, project: Path, host: str | None = None, ids: Sequence[str] = ()) -> Any:  # noqa: ANN401
+    """``value`` with every string (dict keys included) rewritten through the same needles the screenshots use."""
+    pairs = replacements(project, host, ids)
+    ordered = sorted(pairs, key=lambda pair: len(pair[0]), reverse=True)
+
+    def swap(text: str) -> str:
+        for needle, neutral in ordered:
+            text = text.replace(needle, neutral)
+        return text
+
+    def walk(item: Any) -> Any:  # noqa: ANN401
+        if isinstance(item, str):
+            return swap(item)
+        if isinstance(item, dict):
+            return {swap(str(key)): walk(child) for key, child in item.items()}
+        if isinstance(item, list | tuple):
+            return [walk(child) for child in item]
+        return item
+
+    return walk(value)
+
+
+def publish_results(
+    results: Any,  # noqa: ANN401
+    path: Path,
+    project: Path,
+    host: str | None = None,
+    ids: Sequence[str] = (),
+) -> None:
+    """Mask ``results``, refuse (``AssertionError``, nothing written) when a local detail is left, then write JSON."""
+    text = json.dumps(mask_results(results, project, host, ids), indent=2, sort_keys=True)
+    found = leaks(text, project, host, ids)
+    assert not found, f"results.json still shows local details, not published: {found}"
+    path.write_text(text, encoding="utf-8")
 
 
 def mask_and_check(page: Any, project: Path, host: str | None = None, ids: Sequence[str] = ()) -> None:  # noqa: ANN401
