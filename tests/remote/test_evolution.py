@@ -11,6 +11,7 @@ from bricksmith.evolution import (
     EvolutionPolicy,
     MigrationBlockedError,
     TableSchema,
+    apply_plan,
     migrate,
     parse_maintenance,
     plan_maintenance,
@@ -18,6 +19,7 @@ from bricksmith.evolution import (
     read_live,
     run_maintenance,
 )
+from bricksmith.evolution.planner import live_clustering
 from bricksmith.storage import SparkTableIO
 
 if TYPE_CHECKING:
@@ -207,3 +209,36 @@ def test_maintenance_runs_only_when_asked(evolution_env: Env) -> None:
     ops = evolution_env.operations("maint")
     assert "OPTIMIZE" in ops
     assert evolution_env.rows("maint") == [(1, 1), (2, 2), (3, 3)]
+
+
+def test_create_with_checks_then_added_check_and_clustering_evolution(evolution_env: Env) -> None:
+    name = evolution_env.name("declared")
+    columns = [
+        {"name": "id", "type": "int", "nullable": False},
+        {"name": "amount", "type": "int"},
+    ]
+    options: dict[str, Any] = {
+        "write": "overwrite",
+        "schema": columns,
+        "checks": {"positive": "amount > 0"},
+        "cluster_by": ["id"],
+    }
+    frame = evolution_env.spark.createDataFrame([(1, 10), (2, 20)], "id INT NOT NULL, amount INT")
+    SparkTableIO(evolution_env.spark).write(name, frame, operation="overwrite", options=options)
+    live = read_live(evolution_env.spark, name)
+    assert set(live.checks) == {"positive"} and live_clustering(live) == ("id",)
+    with pytest.raises(Exception, match=r"(?i)constraint|positive"):
+        evolution_env.spark.sql(f"INSERT INTO {name} VALUES (3, -1)")
+
+    wanted = declared(columns=columns, checks={"positive": "amount > 0", "small": "amount < 1000"})
+    assert migrate(evolution_env.spark, name, wanted).applied
+    assert set(read_live(evolution_env.spark, name).checks) == {"positive", "small"}
+    with pytest.raises(Exception, match=r"(?i)constraint|small"):
+        evolution_env.spark.sql(f"INSERT INTO {name} VALUES (4, 5000)")
+
+    for layout, expected in ((["id", "amount"], ("id", "amount")), ("auto", "auto"), ([], ())):
+        plan = plan_migration(name, wanted, read_live(evolution_env.spark, name), cluster_by=layout)
+        assert [op.kind for op in plan.operations] == ["set_clustering"]
+        assert apply_plan(evolution_env.spark, plan)
+        assert live_clustering(read_live(evolution_env.spark, name)) == expected
+    assert evolution_env.rows("declared") == [(1, 10), (2, 20)]
