@@ -326,6 +326,9 @@ version = "0.0.0"
 source = { editable = "." }
 
 [package.optional-dependencies]
+ai = [
+    { name = "databricks-sdk" },
+]
 app = [
     { name = "databricks-sdk" },
     { name = "fastapi" },
@@ -386,6 +389,7 @@ requires-dist = [
     { name = "databricks-bundles", marker = "extra == 'bundle'", specifier = ">=1.28" },
     { name = "databricks-connect", marker = "extra == 'spark'" },
     { name = "databricks-feature-engineering", marker = "extra == 'features'" },
+    { name = "databricks-sdk", marker = "extra == 'ai'" },
     { name = "databricks-sdk", marker = "extra == 'app'" },
     { name = "databricks-sdk", marker = "extra == 'sdk'" },
     { name = "fastapi", marker = "extra == 'app'" },
@@ -397,7 +401,7 @@ requires-dist = [
     { name = "scikit-learn", marker = "extra == 'mlops'" },
     { name = "uvicorn", marker = "extra == 'app'" },
 ]
-provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "postgres", "app"]
+provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "postgres", "app", "ai"]
 
 [package.metadata.requires-dev]
 dev = [
