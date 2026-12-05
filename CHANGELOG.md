@@ -13,6 +13,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `bricksmith ai providers|ask|check` stream answers with usage. `bricksmith ai proxy` serves a loopback-only
   OpenAI-compatible endpoint that injects a fresh workspace token per request, and `bricksmith ai configure opencode`
   points OpenCode at it. See [LLM providers](docs/how-to/ai.md) and decision 0029.
+- `bricksmith.portal.work` reads and acts on a project's quenching spec store through its `management/v1` contract:
+  a `WorkSource` protocol (specs, epics with waves and `after` edges, schedule, what waits for a person, activity,
+  capture, approve, rank and note), a `QuenchingCliSource` that runs the project's own launcher with `--json` under a
+  timeout and output cap and keeps the CLI's refusal codes (a stale write is a conflict), and a read-only
+  `GitStoreSource` fallback over the store branch whose stages are marked as derived. A rank write changes only the
+  priority level, never the stage.
 - The monitoring app's Series tab no longer opens empty when the first column has no point for the first metric: a
   filter you have not picked defaults to a metric, segment and version that have points.
 - Windows checkouts: `.gitattributes` keeps the monitoring app's static assets byte for byte as committed (a wheel
