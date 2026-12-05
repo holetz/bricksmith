@@ -19,6 +19,7 @@ from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.portal.panel import SECTIONS, Panel, Summary, check, heaviest, weight
+from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -136,7 +137,10 @@ class Registry:
             return Summary("unknown", source=panel.source, reason=str(error))
         except Exception as error:  # noqa: BLE001 - one panel's failure is its own state, never the portal's
             traceback.print_exc()
-            return Summary("unknown", source=panel.source, reason=f"the summary failed: {_failure(error)}")
+            LOG.warning("panel %s summary failed: %s", panel.id, _failure(error))  # the full detail stays in the log
+            return Summary(
+                "unknown", source=panel.source, reason=f"the summary failed: {short_reason(error, panel.id)}"
+            )
         return found
 
     def inbox(self, ctx: PortalContext) -> list[dict[str, Any]]:

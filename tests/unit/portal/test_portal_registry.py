@@ -136,3 +136,21 @@ def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: Portal
 def test_enabled_keeps_only_the_named_panels() -> None:
     registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point("q", Waiting())], enabled=["queue"])
     assert [p.id for p in registry.panels] == ["queue"]
+
+
+def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_stays_in_the_log(
+    ctx: PortalContext, caplog: pytest.LogCaptureFixture
+) -> None:
+    class Raw(Failing):
+        def summary(self, ctx: PortalContext) -> Summary:
+            message = "[TABLE_OR_VIEW_NOT_FOUND] The table or view `a`.`b`.`c` cannot be found.\n== SQL ==\nSELECT 1"
+            raise RuntimeError(message)
+
+    registry = Registry.load(builtins=(), plugins=[Point("f", Raw())])
+    failing = registry.get("failing")
+    assert failing is not None
+    with caplog.at_level("WARNING"):
+        reason = registry.summary(failing, ctx).reason
+    assert reason.startswith("the summary failed: table or view not found: a.b.c; ")
+    assert "\n" not in reason
+    assert "== SQL ==" in caplog.text
