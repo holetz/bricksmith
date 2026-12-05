@@ -75,7 +75,8 @@ function Nav({ panels, sections, current }) {
         <a href=${link(p.id)} aria-current=${p.id === current ? "page" : undefined} data-panel=${p.id}>
           <span class="nav-title">${p.title}</span>
           <${StateBadge} state=${p.summary.state} />
-          ${p.summary.waiting ? html`<span class="count" title="waiting for a person">${p.summary.waiting}</span>` : null}
+          ${p.summary.waiting ? html`<span class="count" role="img" aria-label=${p.summary.waiting + " waiting for a person"}
+            title="waiting for a person">${p.summary.waiting}</span>` : null}
         </a></li>`)}</ul></div>`)}
   </nav>`;
 }
@@ -84,7 +85,12 @@ function Palette({ panels, close }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef(null);
-  useLayoutEffect(() => { if (input.current) input.current.focus(); }, []); // before paint: no keystroke is lost
+  // before paint: no keystroke is lost; on close the focus goes back to where it was
+  useLayoutEffect(() => {
+    const before = document.activeElement;
+    if (input.current) input.current.focus();
+    return () => { if (before && before.isConnected && typeof before.focus === "function") before.focus(); };
+  }, []);
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
     return panels.filter((p) => !q || p.title.toLowerCase().includes(q) || p.id.includes(q) || p.section.includes(q));
@@ -95,13 +101,16 @@ function Palette({ panels, close }) {
     else if (event.key === "ArrowDown") { event.preventDefault(); setIndex((i) => Math.min(i + 1, found.length - 1)); }
     else if (event.key === "ArrowUp") { event.preventDefault(); setIndex((i) => Math.max(i - 1, 0)); }
     else if (event.key === "Enter") { event.preventDefault(); go(found[index]); }
+    else if (event.key === "Tab") { event.preventDefault(); } // the input is the only stop: the dialog traps focus
   };
   return html`<div class="palette-backdrop" onClick=${(e) => { if (e.target === e.currentTarget) close(); }}>
     <div class="palette" role="dialog" aria-modal="true" aria-label="Go to a panel" data-test="palette">
       <input ref=${input} type="search" placeholder="Go to a panel…" aria-label="Go to a panel" value=${query}
+        role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
+        aria-activedescendant=${found[index] ? "palette-" + found[index].id : undefined}
         onInput=${(e) => { setQuery(e.target.value); setIndex(0); }} onKeyDown=${keys} />
-      <ul role="listbox">
-        ${found.length ? found.map((p, i) => html`<li role="option" aria-selected=${i === index} data-panel=${p.id}
+      <ul role="listbox" id="palette-list" aria-label="Panels">
+        ${found.length ? found.map((p, i) => html`<li role="option" id=${"palette-" + p.id} aria-selected=${i === index} data-panel=${p.id}
             class=${i === index ? "active" : ""} onClick=${() => go(p)} onMouseEnter=${() => setIndex(i)}>
             <span>${p.title}</span><span class="muted">${SECTION_TITLES[p.section] || p.section}</span>
             <${StateBadge} state=${p.summary.state} /></li>`)
@@ -146,8 +155,25 @@ function Screen({ panel, view, tick }) {
   </article>`;
 }
 
+// On a route change (not the first render) the focus moves to the main landmark and the new screen is announced.
+function useRouteFocus(route, title, main) {
+  const [message, setMessage] = useState("");
+  const first = useRef(true);
+  useEffect(() => {
+    if (first.current) { first.current = false; return; }
+    if (main.current) main.current.focus({ preventScroll: false });
+    setMessage(title ? `Opened ${title}` : "");
+  }, [route.panel, route.view]);
+  return message;
+}
+
+function isTyping(target) {
+  return target instanceof Element && (target.closest("input, textarea, select, [contenteditable=\"true\"]") !== null);
+}
+
 function App() {
   const route = useRoute();
+  const main = useRef(null);
   const [theme, toggle] = useTheme();
   const online = useOnline();
   const [seconds, setSeconds] = useState(60);
@@ -165,13 +191,17 @@ function App() {
   }, [data]);
   useEffect(() => {
     const keys = (event) => {
-      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette((open) => !open); }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette((open) => !open); return; }
+      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target) || document.querySelector("[data-test=palette]")) return;
+      if (event.key === "/") { event.preventDefault(); setPalette(true); }
+      else if (event.key === "?") { event.preventDefault(); location.hash = "#/help"; }
     };
     window.addEventListener("keydown", keys);
     return () => window.removeEventListener("keydown", keys);
   }, []);
   const list = data ? data.panels : [];
   const current = list.find((p) => p.id === route.panel) || list[0];
+  const announced = useRouteFocus(route, current ? current.title : "", main);
   const offline = !online || (panels.error && panels.error.offline);
 
   let main;
@@ -188,6 +218,9 @@ function App() {
   }
 
   return html`
+    <a class="skip-link" href="#main-content" data-test="skip-link"
+      onClick=${(event) => { event.preventDefault(); if (main.current) main.current.focus(); }}>Skip to content</a>
+    <div class="sr-only" role="status" aria-live="polite" data-test="announce">${announced}</div>
     <header class="top">
       <a class="brand" href="#/">${data ? data.project : "Project portal"}</a>
       <span class="spacer"></span>
@@ -195,7 +228,7 @@ function App() {
         ${offline ? "Offline" : updated ? `Updated ${updated}` : "Loading…"} · refreshes every ${seconds} s</span>
       <button type="button" class="btn" onClick=${refresh} data-test="refresh">Refresh</button>
       <button type="button" class="btn" onClick=${() => setPalette(true)} data-test="open-palette"
-        aria-keyshortcuts="Control+K">Go to… <kbd>Ctrl K</kbd></button>
+        aria-keyshortcuts="Control+K Slash">Go to… <kbd>Ctrl K</kbd></button>
       <button type="button" class="btn" onClick=${() => setAssistant((open) => !open)} aria-pressed=${assistant}
         aria-controls="assistant-drawer" data-test="assistant-open">Assistant</button>
       <button type="button" class="btn" onClick=${toggle} aria-pressed=${theme === "dark"} data-test="theme">
@@ -203,7 +236,7 @@ function App() {
     </header>
     <div class="layout">
       ${data ? html`<${Nav} panels=${list} sections=${data.sections} current=${current && current.id} />` : null}
-      <main class="content">
+      <main class="content" id="main-content" tabindex="-1" ref=${main}>
         ${data && offline ? html`<${Offline} retry=${panels.reload} />` : null}
         ${main}
       </main>
