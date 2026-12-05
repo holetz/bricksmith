@@ -121,6 +121,11 @@ presence of a setting. Validate the actual method; leave it pending when unavail
 can load it for a command; before the harness exists, CLI commands above use explicit profile
 flags. The library must not discover/load dotenv files or authenticate as an import side effect.
 
+The live portal proof (`tests/remote/test_portal.py`) writes screenshots under `BRICKSMITH_PROOF_OUT`.
+Before each shot it rewrites the temporary project path and the workspace host in the page and fails
+the test if the page text still shows a project path, the home directory, the host or an email, so
+published screenshots keep only the Free warehouse id.
+
 ## Preflight and setup proof
 
 `bricksmith env check` (module `bricksmith.preflight`) and `tests/remote` implement these behaviors.
