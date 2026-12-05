@@ -8,7 +8,7 @@ An unknown key is refused so a typo is not silently ignored. Command-line flags 
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
@@ -31,6 +31,8 @@ class PortalConfig:
     warehouse: str | None = None
     panels: tuple[str, ...] | None = None
     refresh_seconds: int = DEFAULT_REFRESH_SECONDS
+    #: Sub-tables a panel owns (``[portal.monitoring]``), by name; the panel validates its own.
+    tables: dict[str, dict[str, Any]] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Refuse the ``DEFAULT`` profile and a refresh below the minimum."""
@@ -75,7 +77,8 @@ def load(project: Path) -> PortalConfig:
     if not isinstance(table, dict):
         msg = f"{PROJECT_FILE}: [portal] must be a table"
         raise ConfigError(msg)
-    unknown = sorted(set(table) - set(_KEYS))
+    tables = {k: v for k, v in table.items() if k not in _KEYS and isinstance(v, dict)}
+    unknown = sorted(set(table) - set(_KEYS) - set(tables))
     if unknown:
         msg = f"{PROJECT_FILE}: [portal] has unknown keys: {', '.join(unknown)} (known: {', '.join(_KEYS)})"
         raise ConfigError(msg)
@@ -92,6 +95,7 @@ def load(project: Path) -> PortalConfig:
         warehouse=_text(table, "warehouse"),
         panels=tuple(panels) if panels is not None else None,
         refresh_seconds=refresh,
+        tables=tables,
     )
 
 
