@@ -31,7 +31,7 @@ from bricksmith.runner.execute import run_plan
 sink = RunLogSink.for_project(project_root)
 report = run_plan(plan, project_root=project_root, execution=context, table_io=io, events=sink)
 
-for run in read_runs(sink.path, limit=10).runs:          # most recent first
+for run in read_runs(sink.path, limit=10).runs:  # most recent first
     print(run.run_id, run.state, run.counts())
     for task in run.failures:
         print("  failed:", task.task_id, task.error["message"], "blocked:", task.blocks)
