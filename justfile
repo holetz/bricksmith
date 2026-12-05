@@ -39,3 +39,7 @@ verify-dist *args:
 # Time the feature engines per aggregate family.
 features-benchmark *args:
     uv run python scripts/features_benchmark.py {{args}}
+
+# Build the desktop tray app bundles for this OS (needs Rust and the Tauri CLI: `cargo install tauri-cli --locked`).
+desktop-build *args:
+    cd desktop/src-tauri && cargo tauri build {{args}}
