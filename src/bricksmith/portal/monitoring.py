@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -230,12 +231,29 @@ def read_status(ctx: PortalContext, kind: str) -> dict[str, Any]:
     return {"entities": entities(kind, operations(ctx, kind).status())}
 
 
+def scoped_css(text: str) -> str:
+    """Return the app's stylesheet nested under ``.mon``: its ``:root`` and ``body`` rules become the wrapper's own.
+
+    The page's content security policy forbids inline styles, so the screen links this stylesheet instead; the portal
+    shell keeps its own tokens and the app's pages keep theirs, scoped to the element that wraps them.
+    """
+    plain = re.sub(r"/\*.*?\*/", "", text, flags=re.DOTALL)
+    frames = re.findall(r"@keyframes[^{]+\{(?:[^{}]*\{[^{}]*\})*[^{}]*\}", plain)
+    for frame in frames:
+        plain = plain.replace(frame, "")
+    plain = plain.replace(':root[data-theme="dark"]', '&[data-theme="dark"]')
+    plain = plain.replace(':root:not([data-theme="light"])', '&:not([data-theme="light"])')
+    plain = re.sub(r":root\s*\{", "& {", plain)
+    plain = re.sub(r"(^|\n)body\s*\{", r"\1& {", plain, count=1)
+    return "\n".join(frames) + "\n.mon {\n" + plain + "\n}\n"
+
+
 def mount(portal: Portal) -> tuple[str, Any]:
     """Return ``(API_PATH, sub-application)`` serving the monitoring routes; one per portal."""
     if "monitoring" in portal.shared:
         return API_PATH, portal.shared["monitoring"]
     from fastapi import FastAPI  # noqa: PLC0415 - the portal extra, loaded where used
-    from fastapi.responses import JSONResponse  # noqa: PLC0415
+    from fastapi.responses import JSONResponse, Response  # noqa: PLC0415
     from starlette.exceptions import HTTPException  # noqa: PLC0415
 
     from bricksmith.app.cache import ReadCache  # noqa: PLC0415
@@ -273,6 +291,13 @@ def mount(portal: Portal) -> tuple[str, Any]:
     @app.exception_handler(HTTPException)
     async def not_found(_request: Any, error: HTTPException) -> JSONResponse:  # noqa: ANN401
         return JSONResponse({"error": str(error.detail).lower()}, error.status_code)
+
+    @app.get("/app.css")
+    def stylesheet() -> Response:
+        from bricksmith.portal.server import APP_STATIC  # noqa: PLC0415
+
+        text = scoped_css((APP_STATIC / "app.css").read_text(encoding="utf-8"))
+        return Response(text, media_type="text/css; charset=utf-8")
 
     has_table = isinstance(found, Settings) and found.settings_table is not None
     register_routes(app, work, settings_for if has_table else None, prefix="")

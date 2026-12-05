@@ -4,7 +4,9 @@ import { Badge } from "./ui.js";
 import { facets } from "./queue.js";
 import { label, show, periodOf, finite, words } from "./format.js";
 
-const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+// The tokens come from the element that carries them: the page itself, or the root the portal scopes the app's CSS to.
+const css = (name) => getComputedStyle(document.querySelector("[data-monitoring-root]") || document.documentElement)
+  .getPropertyValue(name).trim();
 
 // The points of the alert's own series (its column, metric and segment), by period.
 export function seriesOf(points, row, kind) {

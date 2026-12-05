@@ -217,3 +217,16 @@ def test_the_portal_reports_both_panels_through_its_summary_route(tmp_path: Path
     states = {p["id"]: p["state"] for p in body["panels"]}
     assert states == {"stability": "critical", "model-monitoring": "critical"}
     assert body["waiting"] == 3  # stability: an alert and a proposal; model monitoring: one alert
+
+
+def test_the_apps_stylesheet_is_scoped_to_one_element_and_linked_not_inlined(tmp_path: Path, sql: Sql) -> None:
+    css = _portal(tmp_path).get("/api/monitoring/app.css", headers=BEARER)
+    assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
+    text = css.text
+    assert text.index("@keyframes pulse") < text.index(".mon {")  # at-rules that cannot nest come first
+    assert ":root" not in text and "\nbody" not in text
+    assert '&[data-theme="dark"] {' in text and '&:not([data-theme="light"]) {' in text
+    assert "--series-1:" in text and ".app-header" in text
+    assert monitoring.scoped_css(":root { --a: 1; }\nbody { margin: 0; }\n.x { y: z; }") == (
+        "\n.mon {\n& { --a: 1; }\n& { margin: 0; }\n.x { y: z; }\n}\n"
+    )
