@@ -10,6 +10,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
+from bricksmith.ai._http import OPENER
 from bricksmith.ai.base import (
     AIAuthError,
     AIProviderError,
@@ -71,13 +72,13 @@ class _UrllibResponse:
 
 
 class UrllibTransport:
-    """The default transport: ``urllib.request`` with no third-party dependency."""
+    """The default transport: ``urllib.request`` with no third-party dependency, never following a redirect."""
 
     def post(self, url: str, headers: Mapping[str, str], body: bytes, *, timeout: float) -> HttpResponse:
         """Send the request; a socket timeout becomes ``AITimeoutError``."""
         request = urllib.request.Request(url, data=body, headers=dict(headers), method="POST")  # noqa: S310 - the URL is the configured endpoint
         try:
-            raw = urllib.request.urlopen(request, timeout=timeout)  # noqa: S310
+            raw = OPENER.open(request, timeout=timeout)
         except urllib.error.HTTPError as error:
             return _UrllibResponse(error.code, dict(error.headers.items()), error)
         except TimeoutError as error:

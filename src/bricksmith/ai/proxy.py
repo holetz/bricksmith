@@ -15,6 +15,7 @@ import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast
 
+from bricksmith.ai._http import OPENER
 from bricksmith.errors import BricksmithError, ConfigError
 
 if TYPE_CHECKING:
@@ -47,15 +48,6 @@ _DROP_REQUEST = frozenset(
     }
 )
 
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    """Never follow a redirect: re-issuing the request would carry the workspace token to the target."""
-
-    def redirect_request(self, *_args: object, **_kwargs: object) -> None:  # type: ignore[override]
-        return None
-
-
-_OPENER = urllib.request.build_opener(_NoRedirect)
 
 _DROP_RESPONSE = frozenset({"connection", "keep-alive", "transfer-encoding", "content-length"})
 
@@ -175,7 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = self.proxy.upstream + self.path[len(PREFIX) :]
         request = urllib.request.Request(url, data=body, headers=headers, method=method)  # noqa: S310 - configured upstream
         try:
-            response = _OPENER.open(request, timeout=UPSTREAM_TIMEOUT)
+            response = OPENER.open(request, timeout=UPSTREAM_TIMEOUT)
         except urllib.error.HTTPError as error:
             response = error
         except (urllib.error.URLError, TimeoutError) as error:
