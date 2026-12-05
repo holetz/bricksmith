@@ -129,6 +129,11 @@ for 30 seconds; after that the last one is served while a new one is computed in
 panel drops its summary. `bricksmith portal serve` starts computing every summary right after it starts, so the first
 page and the first tray poll usually find them ready.
 
+A panel whose summary fails is `unknown` with one short line, never the raw statement error: a missing table reads
+*table or view not found: `<name>`* (the Stability panel adds `run bricksmith monitor stability check`), and a denied
+grant, a stopped SQL warehouse and a timeout each have their own reason. Any other failure shows its type and the first
+line of its message, cut to 160 characters. The full text, with the traceback, stays in the portal's log.
+
 ## Triage Genie answers
 
 The **Genie** panel (AI section) reads the workspace's Genie spaces through the Databricks SDK with the explicit
