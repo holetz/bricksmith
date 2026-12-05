@@ -1,0 +1,322 @@
+"""The jobs source of the portal: a bundle's Databricks jobs and their runs through the Jobs API, with one profile.
+
+:class:`JobsSource` wraps a workspace client (a ``WorkspaceClient`` built from one explicit profile, or a fake). It
+lists the bundle's jobs — a job belongs to the bundle when its deployment metadata path holds ``/.bundle/<name>/``, the
+name read from ``bundle.name`` in ``databricks.yml`` (:func:`bundle_name`); without a name every job the profile sees,
+capped — with their recent runs, the failures of the last 24 hours and the next scheduled run, computed from the Quartz
+cron expression in the job's time zone (:func:`next_fire`). :meth:`JobsSource.run_now` and :meth:`JobsSource.repair`
+start a run or repair the failed tasks of one; every answer carries the equivalent ``databricks jobs`` command.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING, Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from bricksmith.errors import ValidationError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from pathlib import Path
+
+#: How many jobs are listed when no bundle name narrows them.
+JOB_CAP = 50
+#: How many recent runs each job shows.
+RUNS_PER_JOB = 5
+FAILURE_WINDOW = timedelta(hours=24)
+_RUNNING = frozenset({"PENDING", "QUEUED", "RUNNING", "TERMINATING", "BLOCKED", "WAITING_FOR_RETRY"})
+_FAILED = frozenset({"FAILED", "TIMEDOUT", "INTERNAL_ERROR", "MAXIMUM_CONCURRENT_RUNS_REACHED", "UPSTREAM_FAILED",
+                     "SUCCESS_WITH_FAILURES", "UPSTREAM_CANCELED", "DISABLED"})  # fmt: skip
+_MONTHS = {
+    m: n for n, m in enumerate(("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"), 1)
+}
+_DAYS = {d: n for n, d in enumerate(("SUN", "MON", "TUE", "WED", "THU", "FRI", "SAT"), 1)}
+_BUNDLE = re.compile(r"^bundle:\s*$")
+_NAME = re.compile(r"""^\s+name:\s*["']?([^"'#\s]+)["']?\s*(#.*)?$""")
+_QUARTZ_FIELDS = 6
+_QUARTZ_WITH_YEAR = 7
+_HORIZON_DAYS = 4 * 366
+
+
+def bundle_name(project: Path) -> str | None:
+    """Return ``bundle.name`` from ``project/databricks.yml`` (a line parser, no YAML dependency), or ``None``."""
+    path = project / "databricks.yml"
+    if not path.is_file():
+        return None
+    inside = False
+    for line in path.read_text(encoding="utf-8").splitlines():
+        if _BUNDLE.match(line):
+            inside = True
+        elif inside and line and not line[0].isspace():
+            inside = False
+        elif inside and (found := _NAME.match(line)):
+            return found.group(1)
+    return None
+
+
+def _value(word: str, names: dict[str, int]) -> int:
+    word = word.upper()
+    if word in names:
+        return names[word]
+    if any(c in word for c in "LW#"):
+        msg = f"unsupported cron value {word!r} (L, W and # are not evaluated)"
+        raise ValidationError(msg)
+    if not word.isdigit():
+        msg = f"unsupported cron value {word!r}"
+        raise ValidationError(msg)
+    return int(word)
+
+
+def _field(text: str, low: int, high: int, names: dict[str, int] | None = None) -> set[int] | None:
+    """Return the allowed values of one Quartz field (``None`` for ``*`` or ``?``)."""
+    if text in ("*", "?"):
+        return None
+    allowed: set[int] = set()
+    for part in text.split(","):
+        base, _, step_text = part.partition("/")
+        step = int(step_text) if step_text.isdigit() else 1
+        if step_text and not step_text.isdigit():
+            msg = f"unsupported cron step {part!r}"
+            raise ValidationError(msg)
+        if base == "*":
+            first, last = low, high
+        elif "-" in base:
+            a, b = base.split("-", 1)
+            first, last = _value(a, names or {}), _value(b, names or {})
+        else:
+            first = _value(base, names or {})
+            last = high if step_text else first
+        if not low <= first <= high or not low <= last <= high:
+            msg = f"cron value out of range in {part!r} ({low}-{high})"
+            raise ValidationError(msg)
+        allowed.update(range(first, last + 1, step))
+    return allowed
+
+
+@dataclass(frozen=True)
+class Quartz:
+    """A parsed Quartz cron expression: seconds, minutes, hours, day of month, month, day of week (Sunday = 1)."""
+
+    seconds: set[int] | None
+    minutes: set[int] | None
+    hours: set[int] | None
+    days: set[int] | None
+    months: set[int] | None
+    weekdays: set[int] | None
+
+    @classmethod
+    def parse(cls, expression: str) -> Quartz:
+        """Parse the six (or seven, with a year) fields; refuse what the evaluator does not support."""
+        parts = expression.split()
+        if len(parts) not in (_QUARTZ_FIELDS, _QUARTZ_WITH_YEAR):
+            msg = f"a Quartz cron expression has 6 or 7 fields, got {len(parts)}"
+            raise ValidationError(msg)
+        if len(parts) == _QUARTZ_WITH_YEAR and parts[6] != "*":
+            msg = "unsupported cron year field"
+            raise ValidationError(msg)
+        return cls(
+            _field(parts[0], 0, 59), _field(parts[1], 0, 59), _field(parts[2], 0, 23), _field(parts[3], 1, 31),
+            _field(parts[4], 1, 12, _MONTHS), _field(parts[5], 1, 7, _DAYS),
+        )  # fmt: skip
+
+    def day_matches(self, day: datetime) -> bool:
+        """Tell whether ``day`` (a local date) can fire."""
+        if self.months is not None and day.month not in self.months:
+            return False
+        weekday = (day.weekday() + 1) % 7 + 1
+        dom = self.days is None or day.day in self.days
+        dow = self.weekdays is None or weekday in self.weekdays
+        return dom and dow
+
+
+def _first(allowed: set[int] | None, low: int, high: int, at_least: int) -> int | None:
+    pool = range(low, high + 1) if allowed is None else sorted(allowed)
+    return next((v for v in pool if v >= at_least), None)
+
+
+def next_fire(expression: str, timezone: str, after: datetime) -> datetime:
+    """Return the first instant (UTC) after ``after`` when the Quartz ``expression`` fires in ``timezone``."""
+    cron = Quartz.parse(expression)
+    try:
+        zone = ZoneInfo(timezone or "UTC")
+    except (ZoneInfoNotFoundError, ValueError):
+        msg = f"unknown time zone {timezone!r}"
+        raise ValidationError(msg) from None
+    local = (after + timedelta(seconds=1)).astimezone(zone).replace(microsecond=0)
+    day = local.replace(hour=0, minute=0, second=0)
+    for _ in range(_HORIZON_DAYS):
+        if cron.day_matches(day):
+            same = day.date() == local.date()
+            found = _in_day(cron, day, (local.hour, local.minute, local.second) if same else (0, 0, 0))
+            if found is not None:
+                return found.astimezone(UTC)
+        day = (day + timedelta(days=1)).replace(hour=0, minute=0, second=0)
+    msg = f"cron {expression!r} never fires"
+    raise ValidationError(msg)
+
+
+def _in_day(cron: Quartz, day: datetime, start: tuple[int, int, int]) -> datetime | None:
+    hour = _first(cron.hours, 0, 23, start[0])
+    while hour is not None:
+        floor_minute = start[1] if hour == start[0] else 0
+        minute = _first(cron.minutes, 0, 59, floor_minute)
+        while minute is not None:
+            floor_second = start[2] if (hour, minute) == start[:2] else 0
+            second = _first(cron.seconds, 0, 59, floor_second)
+            if second is not None:
+                return day.replace(hour=hour, minute=minute, second=second)
+            minute = _first(cron.minutes, 0, 59, minute + 1)
+        hour = _first(cron.hours, 0, 23, hour + 1)
+    return None
+
+
+def _word(value: object) -> str:
+    """Return an SDK enum's value (or the string itself), upper-case; ``""`` for nothing."""
+    if value is None:
+        return ""
+    return str(getattr(value, "value", value)).upper()
+
+
+def run_state(run: object) -> str:
+    """Map a run's life cycle and result to ``running``, ``succeeded``, ``failed``, ``canceled`` or ``skipped``."""
+    state = getattr(run, "state", None)
+    life, result = _word(getattr(state, "life_cycle_state", None)), _word(getattr(state, "result_state", None))
+    if life in _RUNNING:
+        return "running"
+    if result == "SUCCESS":
+        return "succeeded"
+    if result in _FAILED or life == "INTERNAL_ERROR":
+        return "failed"
+    if result in ("CANCELED", "CANCELLED") or life == "SKIPPED":
+        return "canceled" if life != "SKIPPED" else "skipped"
+    return "failed" if result else "running"
+
+
+def _when(millis: object) -> str:
+    if not isinstance(millis, int) or isinstance(millis, bool) or millis <= 0:
+        return ""
+    return datetime.fromtimestamp(millis / 1000, UTC).isoformat(timespec="seconds")
+
+
+class JobsSource:
+    """Read a bundle's jobs and runs, and start or repair runs, through one workspace client."""
+
+    def __init__(  # noqa: PLR0913 - one keyword per setting of the source
+        self,
+        workspace: Any,  # noqa: ANN401 - a WorkspaceClient or a fake
+        *,
+        profile: str,
+        bundle: str | None = None,
+        now: Callable[[], datetime] | None = None,
+        cap: int = JOB_CAP,
+        runs_per_job: int = RUNS_PER_JOB,
+    ) -> None:
+        """Bind the client, the profile the commands name, the bundle filter and the clock."""
+        self.workspace, self.profile, self.bundle = workspace, profile, bundle
+        self._now = now or (lambda: datetime.now(UTC))
+        self.cap, self.runs_per_job = cap, runs_per_job
+
+    def _mine(self, job: object) -> bool:
+        if not self.bundle:
+            return True
+        deployment = getattr(getattr(job, "settings", None), "deployment", None)
+        path = str(getattr(deployment, "metadata_file_path", "") or "")
+        return f"/.bundle/{self.bundle}/" in path
+
+    def _schedule(self, settings: object) -> dict[str, Any] | None:
+        schedule = getattr(settings, "schedule", None)
+        expression = getattr(schedule, "quartz_cron_expression", None)
+        if schedule is None or not expression:
+            return None
+        timezone = str(getattr(schedule, "timezone_id", "") or "UTC")
+        paused = _word(getattr(schedule, "pause_status", None)) == "PAUSED"
+        info: dict[str, Any] = {"expression": expression, "timezone": timezone, "paused": paused, "next": "",
+                                "note": "paused" if paused else ""}  # fmt: skip
+        if not paused:
+            try:
+                info["next"] = next_fire(expression, timezone, self._now()).isoformat(timespec="seconds")
+            except ValidationError as error:
+                info["note"] = str(error)
+        return info
+
+    def _run(self, run: object) -> dict[str, Any]:
+        state = getattr(run, "state", None)
+        return {
+            "run_id": getattr(run, "run_id", None),
+            "job_id": getattr(run, "job_id", None),
+            "state": run_state(run),
+            "life_cycle": _word(getattr(state, "life_cycle_state", None)),
+            "result": _word(getattr(state, "result_state", None)),
+            "message": str(getattr(state, "state_message", "") or ""),
+            "started": _when(getattr(run, "start_time", None)),
+            "ended": _when(getattr(run, "end_time", None)),
+            "trigger": _word(getattr(run, "trigger", None)).lower(),
+            "url": str(getattr(run, "run_page_url", "") or ""),
+        }
+
+    def runs(self, job_id: int) -> list[dict[str, Any]]:
+        """Return the job's most recent runs, newest first."""
+        found = self.workspace.jobs.list_runs(job_id=job_id, limit=self.runs_per_job, expand_tasks=False)
+        rows = [self._run(r) for _, r in zip(range(self.runs_per_job), found or [], strict=False)]
+        return sorted(rows, key=lambda r: r["started"], reverse=True)
+
+    def jobs(self) -> dict[str, Any]:
+        """Return the bundle's jobs with their schedule, recent runs and last state, and the 24-hour failures."""
+        jobs: list[dict[str, Any]] = []
+        capped = False
+        for job in self.workspace.jobs.list(expand_tasks=False) or []:
+            if not self._mine(job):
+                continue
+            if len(jobs) >= self.cap:
+                capped = True
+                break
+            settings = getattr(job, "settings", None)
+            job_id = getattr(job, "job_id", None)
+            runs = self.runs(job_id) if isinstance(job_id, int) else []
+            jobs.append({
+                "job_id": job_id, "name": str(getattr(settings, "name", "") or job_id),
+                "schedule": self._schedule(settings), "runs": runs,
+                "last_state": runs[0]["state"] if runs else "never-run",
+                "command": self.command_run_now(job_id) if isinstance(job_id, int) else "",
+            })  # fmt: skip
+        since = (self._now() - FAILURE_WINDOW).isoformat(timespec="seconds")
+        failures = [
+            {**run, "job_name": job["name"], "repair": self.command_repair(run["run_id"])}
+            for job in jobs
+            for run in job["runs"]
+            if run["state"] == "failed" and run["started"] >= since
+        ]
+        return {
+            "profile": self.profile, "bundle": self.bundle, "capped": capped, "cap": self.cap,
+            "jobs": sorted(jobs, key=lambda j: j["name"].lower()),
+            "failures": sorted(failures, key=lambda r: r["started"], reverse=True),
+            "running": sum(r["state"] == "running" for j in jobs for r in j["runs"][:1]),
+        }  # fmt: skip
+
+    def command_run_now(self, job_id: int) -> str:
+        """Return the CLI command equivalent to :meth:`run_now`."""
+        return f"databricks jobs run-now {job_id} --profile {self.profile}"
+
+    def command_repair(self, run_id: object) -> str:
+        """Return the CLI command equivalent to :meth:`repair`."""
+        return f"databricks jobs repair-run {run_id} --rerun-all-failed-tasks --profile {self.profile}"
+
+    def run_now(self, job_id: int) -> dict[str, Any]:
+        """Start the job now (no waiting for the run) and return its run id with the equivalent command."""
+        started = self.workspace.jobs.run_now(job_id=job_id)
+        return {"job_id": job_id, "run_id": getattr(started, "run_id", None), "command": self.command_run_now(job_id)}
+
+    def repair(self, run_id: int) -> dict[str, Any]:
+        """Re-run the failed tasks of a run (no waiting) and return the repair id with the equivalent command."""
+        started = self.workspace.jobs.repair_run(run_id=run_id, rerun_all_failed_tasks=True)
+        return {
+            "run_id": run_id, "repair_id": getattr(started, "repair_id", None), "command": self.command_repair(run_id),
+        }  # fmt: skip
+
+
+__all__ = [
+    "FAILURE_WINDOW", "JOB_CAP", "RUNS_PER_JOB", "JobsSource", "Quartz", "bundle_name", "next_fire", "run_state",
+]  # fmt: skip
