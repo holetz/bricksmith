@@ -179,5 +179,7 @@ def test_summary_counts_members_at_risk(ctx: PortalContext) -> None:
 
 def test_availability_reports_a_project_without_a_store(ctx: PortalContext, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    # A basetemp inside a checkout must not let git walk up to that checkout's own store branch.
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(ctx.project.parent))
     assert panel_over(FakeWork()).available(ctx) is None
     assert "no quenching launcher" in (Portfolio().available(ctx) or "")
