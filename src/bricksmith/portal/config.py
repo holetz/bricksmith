@@ -8,7 +8,7 @@ An unknown key is refused so a typo is not silently ignored. Command-line flags 
 from __future__ import annotations
 
 import tomllib
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
@@ -20,7 +20,8 @@ if TYPE_CHECKING:
 PROJECT_FILE = "bricksmith.toml"
 DEFAULT_REFRESH_SECONDS = 60
 MIN_REFRESH_SECONDS = 5
-_KEYS = ("profile", "warehouse", "panels", "refresh_seconds")
+_KEYS = ("profile", "warehouse", "panels", "refresh_seconds", "assistant")
+_ASSISTANT_KEYS = ("max_tokens", "budget_tokens", "timeout_seconds")
 
 
 @dataclass(frozen=True)
@@ -31,6 +32,8 @@ class PortalConfig:
     warehouse: str | None = None
     panels: tuple[str, ...] | None = None
     refresh_seconds: int = DEFAULT_REFRESH_SECONDS
+    #: ``[portal.assistant]``: the drawer's caps (``max_tokens``, ``budget_tokens``, ``timeout_seconds``).
+    assistant: dict[str, float] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Refuse the ``DEFAULT`` profile and a refresh below the minimum."""
@@ -61,6 +64,25 @@ def _text(table: dict[str, Any], key: str) -> str | None:
     return value.strip()
 
 
+def _assistant(table: object) -> dict[str, float]:
+    """Return the validated ``[portal.assistant]`` caps (positive numbers); an unknown key is refused."""
+    if table is None:
+        return {}
+    if not isinstance(table, dict):
+        msg = f"{PROJECT_FILE}: [portal.assistant] must be a table"
+        raise ConfigError(msg)
+    unknown = sorted(set(table) - set(_ASSISTANT_KEYS))
+    if unknown:
+        known = ", ".join(_ASSISTANT_KEYS)
+        msg = f"{PROJECT_FILE}: [portal.assistant] has unknown keys: {', '.join(unknown)} (known: {known})"
+        raise ConfigError(msg)
+    for key, value in table.items():
+        if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0:
+            msg = f"{PROJECT_FILE}: [portal.assistant] {key} must be a positive number"
+            raise ConfigError(msg)
+    return dict(table)
+
+
 def load(project: Path) -> PortalConfig:
     """Read ``[portal]`` from ``project/bricksmith.toml``; a missing file or table yields the defaults."""
     path = project / PROJECT_FILE
@@ -88,6 +110,7 @@ def load(project: Path) -> PortalConfig:
         msg = f"{PROJECT_FILE}: [portal] refresh_seconds must be an integer"
         raise ConfigError(msg)
     return PortalConfig(
+        assistant=_assistant(table.get("assistant")),
         profile=_text(table, "profile"),
         warehouse=_text(table, "warehouse"),
         panels=tuple(panels) if panels is not None else None,
