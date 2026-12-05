@@ -1,0 +1,129 @@
+"""The registry: built-ins and entry points, navigation order, and every panel failure kept to its own state."""
+# ruff: noqa: ARG002, EM101 - the fakes keep the panel signatures and fail with a fixed message
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+
+from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
+from bricksmith.portal.panels.about import PANEL as ABOUT
+from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+class Point:
+    """A fake entry point."""
+
+    def __init__(self, name: str, value: object) -> None:
+        self.name, self.value = name, value
+
+    def load(self) -> object:
+        if isinstance(self.value, Exception):
+            raise self.value
+        return self.value
+
+
+class Waiting(Panel):
+    id, title, section, order, source = "queue", "Queue", "work", 10, "fake store"
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        return Summary("attention", 2, "two wait", self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        return [InboxItem("queue", "b", "Second", since="2026-02"), InboxItem("queue", "a", "First", "critical")]
+
+    def reads(self) -> dict:
+        return {"rows": lambda _ctx, query: {"rows": [query.get("q")]}}
+
+
+class Missing(Panel):
+    id, title, section = "warehouse", "Warehouse", "data"
+
+    def available(self, ctx: PortalContext) -> str | None:
+        return "no warehouse configured"
+
+    def reads(self) -> dict:
+        return {"rows": lambda _ctx, _query: []}
+
+
+class Failing(Panel):
+    id, title, section = "failing", "Failing", "engineering"
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        raise RuntimeError("boom")
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        raise RuntimeError("boom")
+
+
+@pytest.fixture
+def ctx(tmp_path: Path) -> PortalContext:
+    return PortalContext(tmp_path, cast("Any", None))
+
+
+def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext) -> None:
+    registry = Registry.load(plugins=[])
+    assert BUILTINS == ("bricksmith.portal.panels.about",)
+    assert [p.id for p in registry.panels] == ["about"]
+    summary = registry.summary(ABOUT, ctx)
+    assert summary.state == "ok"
+    assert ctx.project.name in summary.text
+    assert "no bricksmith.toml" in summary.text
+    (ctx.project / "bricksmith.toml").write_text("")
+    assert registry.read(ABOUT, "info", ctx, {})["configured"] is True
+    assert ABOUT.screen is not None
+    assert ABOUT.screen.name == "about.js"
+
+
+def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -> None:
+    module = type("Module", (), {"PANEL": Missing()})
+    registry = Registry.load(plugins=[Point("queue", Waiting), Point("warehouse", module), Point("f", Failing())])
+    assert [p.id for p in registry.panels] == ["about", "queue", "failing", "warehouse"]
+    assert registry.get("queue") is not None
+    assert registry.get("nothing") is None
+
+
+def test_load_failures_bad_panels_and_duplicates_become_unknown_placeholders(ctx: PortalContext) -> None:
+    registry = Registry.load(
+        plugins=[Point("raises", ImportError("no module")), Point("odd", object()), Point("again", ABOUT)]
+    )
+    broken = {p.id: p for p in registry.panels if isinstance(p, Broken)}
+    assert set(broken) == {"raises", "odd", "about-duplicate"}
+    assert "failed to load: ImportError: no module" in str(broken["raises"].available(ctx))
+    assert registry.summary(broken["odd"], ctx).state == "unknown"
+    assert "already registered" in str(registry.summary(broken["about-duplicate"], ctx).reason)
+
+
+def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(ctx: PortalContext) -> None:
+    registry = Registry.load(builtins=(), plugins=[Point("w", Missing()), Point("f", Failing())])
+    missing, failing = registry.get("warehouse"), registry.get("failing")
+    assert missing is not None
+    assert failing is not None
+    assert registry.summary(missing, ctx) == Summary("unknown", reason="no warehouse configured")
+    assert registry.summary(failing, ctx).reason == "the summary failed: RuntimeError: boom"
+    with pytest.raises(Unavailable, match="no warehouse"):
+        registry.read(missing, "rows", ctx, {})
+    with pytest.raises(KeyError):
+        registry.read(missing, "other", ctx, {})
+
+
+def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: PortalContext) -> None:
+    registry = Registry.load(plugins=[Point("q", Waiting()), Point("w", Missing()), Point("f", Failing())])
+    aggregate = registry.aggregate(ctx)
+    assert aggregate["state"] == "attention"
+    assert aggregate["waiting"] == 2
+    assert {r["id"]: r["state"] for r in aggregate["panels"]} == {
+        "about": "ok", "queue": "attention", "failing": "unknown", "warehouse": "unknown",
+    }  # fmt: skip
+    assert [i["id"] for i in registry.inbox(ctx)] == ["a", "b"]
+    assert registry.panels_payload(ctx)[1]["summary"]["waiting"] == 2
+    assert registry.read(registry.panels[1], "rows", ctx, {"q": "x"}) == {"rows": ["x"]}
+
+
+def test_enabled_keeps_only_the_named_panels() -> None:
+    registry = Registry.load(plugins=[Point("q", Waiting())], enabled=["queue"])
+    assert [p.id for p in registry.panels] == ["queue"]
