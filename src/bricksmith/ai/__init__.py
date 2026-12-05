@@ -17,6 +17,7 @@ from bricksmith.ai.base import (
     Usage,
     collect,
 )
+from bricksmith.ai.databricks import DatabricksGatewayProvider
 from bricksmith.ai.openai_compat import OpenAICompatibleProvider
 
 __all__ = [
@@ -28,6 +29,7 @@ __all__ = [
     "AITimeoutError",
     "ChatProvider",
     "Completion",
+    "DatabricksGatewayProvider",
     "Message",
     "OpenAICompatibleProvider",
     "StreamEvent",
