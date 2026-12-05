@@ -14,6 +14,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.
 * [Feature store](feature-store.md) — How to declare closing-based feature tables on tasks and build training and scoring sets by exact closing.
 * [Governance](governance.md) — How to declare, plan and apply tags, grants and metadata for managed resources.
+* [Jobs and runs in the portal](jobs-and-runs.md) — How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline.
 * [Model datasets](model-datasets.md) — How to build population, feature, label and training or prediction datasets as ordinary tasks.
 * [Model development stages](model-development.md) — How to declare named samples, labels and an exclusion cascade, and build training and scoring ABTs and predictions from one spine.
 * [Model evaluation and technical documentation](model-evaluation.md) — How to evaluate a model on every sample and closing and render its technical document from a run's persisted artifacts.

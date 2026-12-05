@@ -15,7 +15,7 @@ from bricksmith.ai.base import Completion, Message, TextDelta, Usage, collect
 from bricksmith.portal.assistant import Assistant, ConversationStore, Limits
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import Panel, PortalContext, Summary
-from bricksmith.portal.registry import Registry
+from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
 
@@ -40,6 +40,10 @@ class Point:
     def load(self) -> object:
         """Return the panel."""
         return self.value
+
+
+# The built-in jobs panel would take the fake's id first; the drawer is proven over the fake.
+FAKE_OWNS_JOBS = tuple(name for name in BUILTINS if name != "bricksmith.portal.panels.jobs")
 
 
 class Jobs(Panel):
@@ -99,7 +103,7 @@ class AssistantHarness:
         self.url = f"http://127.0.0.1:{self.port}"
         self.session = Session(TOKEN)
         self.app = create_portal(
-            Registry.load(plugins=[Point(Jobs())]),
+            Registry.load(builtins=FAKE_OWNS_JOBS, plugins=[Point(Jobs())]),
             project=project,
             config=PortalConfig(refresh_seconds=30),
             allowed_hosts=(f"127.0.0.1:{self.port}", f"localhost:{self.port}"),

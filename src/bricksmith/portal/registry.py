@@ -31,6 +31,8 @@ BUILTINS: tuple[str, ...] = (
     "bricksmith.portal.panels.model_monitoring",
     "bricksmith.portal.panels.models",
     "bricksmith.portal.panels.tasks",
+    "bricksmith.portal.panels.jobs",
+    "bricksmith.portal.panels.runs",
     "bricksmith.portal.panels.portfolio",
     "bricksmith.portal.panels.sessions",
 )
