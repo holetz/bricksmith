@@ -185,3 +185,20 @@ def test_the_shell_page_kit_and_about_screen_are_served(tmp_path: Path, queue: Q
         assert client.get(path, headers=BEARER).status_code == 200, path
     assert "export function ScreenFooter" in client.get("/static/js/kit.js", headers=BEARER).text
     assert "export default function About" in client.get("/screens/about.js", headers=BEARER).text
+
+
+def test_the_assistant_routes_ride_the_same_guards_and_the_portal_lists_no_provider_without_config(
+    tmp_path: Path,
+) -> None:
+    app = create_portal(
+        Registry.load(plugins=[Point(Queue())], builtins=()), project=tmp_path, config=PortalConfig(),
+        allowed_hosts=(HOST,), session=Session(TOKEN), read_only=True,
+    )  # fmt: skip
+    client = TestClient(app, base_url=f"http://{HOST}", headers=BEARER)
+    info = client.get("/api/assistant")
+    assert info.status_code == 200
+    assert info.json()["providers"] == []
+    assert client.get("/api/assistant", headers={"host": "evil.example"}).status_code == 403
+    assert TestClient(app, base_url=f"http://{HOST}").get("/api/assistant").status_code == 401
+    refused = client.post("/api/assistant/chat", json={"message": "hi"})
+    assert refused.status_code == 409
