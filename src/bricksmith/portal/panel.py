@@ -69,7 +69,12 @@ class Summary:
 
 @dataclass(frozen=True)
 class InboxItem:
-    """One thing waiting for a person: its panel, a stable id, a title, the state and where the shell opens it."""
+    """One thing waiting for a person: its panel, a stable id, a title, the state and where the shell opens it.
+
+    ``role`` is the least access role able to act on it (``viewer``, ``operator`` or ``approver``) and ``action`` the
+    primary action the home screen offers, ``{"label", "write", "body"}`` naming one of the panel's writes; both are
+    optional, and the write itself still enforces its own role.
+    """
 
     panel: str
     id: str
@@ -78,6 +83,8 @@ class InboxItem:
     href: str = ""
     since: str = ""
     kind: str = ""
+    role: str = "viewer"
+    action: Mapping[str, Any] = field(default_factory=dict)
 
     def payload(self) -> dict[str, Any]:
         """Return the item as JSON-able fields."""
