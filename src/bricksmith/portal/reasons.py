@@ -16,7 +16,10 @@ FIX = {"stability": "bricksmith monitor stability check"}
 
 _NAME = re.compile(r"`([^`]+(?:`\.`[^`]+)*)`|'([\w.]+)'")
 _FLAGS = re.IGNORECASE | re.DOTALL
+#: A statement the runner gave up on and cancelled (``SqlRunner`` with a timeout): the limit is in the text.
+_CANCELLED = re.compile(r"timed out after (\d+(?:\.\d+)?) s and was cancelled", re.IGNORECASE)
 _RULES: tuple[tuple[re.Pattern[str], str], ...] = (
+    (_CANCELLED, "cancelled"),
     (
         re.compile(
             r"TABLE_OR_VIEW_NOT_FOUND|table or view .*(?:cannot be found|not found)|TABLE_DOES_NOT_EXIST",
@@ -57,6 +60,11 @@ def short_reason(error: BaseException, panel: str = "") -> str:
     """Return one readable line for ``error``: a mapped reason for a common statement failure, else its first line."""
     text = str(error)
     kind = next((name for rule, name in _RULES if rule.search(text)), "")
+    if kind == "cancelled":
+        seconds = _CANCELLED.search(text)
+        limit = seconds.group(1) if seconds else ""
+        what = "billing query" if panel == "costs" else "query"
+        return f"{what} timed out after {limit} s (cancelled); narrow the window or try again"
     if kind == "table":
         name = _object(text)
         fix = FIX.get(panel)

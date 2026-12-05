@@ -27,6 +27,10 @@ class _Api:
         self.responses = list(responses)
         self.calls: list[dict[str, Any]] = []
         self.polled = 0
+        self.cancelled: list[str] = []
+
+    def cancel_execution(self, statement_id: str) -> None:
+        self.cancelled.append(statement_id)
 
     def execute_statement(self, **kwargs: Any) -> SimpleNamespace:  # noqa: ANN401
         self.calls.append(kwargs)
@@ -60,6 +64,50 @@ def test_a_running_statement_is_polled_and_a_failure_is_reported() -> None:
             SimpleNamespace(statement_execution=_Api(_response("RUNNING"), _response("RUNNING"))),
             "wh1", parameter=lambda n, v: (n, v), poll_seconds=0, max_polls=1,
         ).run("SELECT 1")  # fmt: skip
+
+
+class _Clock:
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        self.now += 40.0
+        return self.now
+
+
+def test_a_statement_past_the_timeout_is_cancelled_and_reported() -> None:
+    api = _Api(*[_response("RUNNING") for _ in range(5)])
+    runner = SqlRunner(
+        SimpleNamespace(statement_execution=api), "wh1", parameter=lambda n, v: (n, v),
+        poll_seconds=0, timeout_seconds=100, clock=_Clock(),
+    )  # fmt: skip
+    with pytest.raises(MonitorError, match=r"s1 timed out after 100 s and was cancelled"):
+        runner.run("SELECT 1")
+    assert api.cancelled == ["s1"] and api.polled == 2
+    assert api.calls[0]["wait_timeout"] == "30s"
+
+
+def test_the_first_wait_follows_a_short_timeout_and_a_failed_cancel_still_reports_the_timeout() -> None:
+    class Broken(_Api):
+        def cancel_execution(self, statement_id: str) -> None:
+            raise RuntimeError(statement_id)
+
+    api = Broken(_response("RUNNING"))
+    runner = SqlRunner(
+        SimpleNamespace(statement_execution=api), "wh1", parameter=lambda n, v: (n, v),
+        timeout_seconds=1, clock=_Clock(),
+    )  # fmt: skip
+    with pytest.raises(MonitorError, match="timed out after 1 s"):
+        runner.run("SELECT 1")
+    assert api.calls[0]["wait_timeout"] == "5s"
+
+
+def test_a_statement_that_finishes_inside_the_timeout_returns_its_rows() -> None:
+    api = _Api(_response("SUCCEEDED", [["orders", "2025-04"]]))
+    runner = SqlRunner(
+        SimpleNamespace(statement_execution=api), "wh1", parameter=lambda n, v: (n, v), timeout_seconds=120
+    )
+    assert runner.run("SELECT 1") == [{"dataset": "orders", "period": "2025-04"}] and not api.cancelled
 
 
 def test_a_blank_warehouse_and_an_unsafe_parameter_name_are_refused() -> None:
