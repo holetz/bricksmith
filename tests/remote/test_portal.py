@@ -24,6 +24,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.clients import import_extra
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
@@ -133,7 +135,8 @@ def proof_out(tmp_path: Path) -> Path:
 @pytest.fixture
 def disposable_job(remote_clients: Clients, test_schema: str) -> Iterator[dict[str, Any]]:
     """One job created by this test (named after its schema, never run); deleted and verified gone."""
-    from databricks.sdk.service import compute, jobs  # noqa: PLC0415 - the remote group's SDK
+    jobs = import_extra("databricks.sdk.service.jobs", "sdk")
+    compute = import_extra("databricks.sdk.service.compute", "sdk")
 
     workspace = remote_clients.workspace()
     name = f"bricksmith_portal_proof_{test_schema}"
