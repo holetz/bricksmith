@@ -13,6 +13,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   one-use link and a strict cookie (or a bearer token); `serve --json` prints one handshake line for a desktop parent;
   `--on-behalf-of` runs it as a Databricks App. `portal panels` prints every summary without a server, and the
   `[portal]` table of `bricksmith.toml` sets the profile, warehouse, panels and refresh.
+- The portal's built-in **Tasks** panel steers the spec store: a board of open specs by stage in rank order (filters by
+  epic, tag and text; drag or arrow moves behind a confirm, rank only, a stale board refused with 409), a spec view with
+  its sections as safe markdown, tasks, discoveries, decisions, branch and pull request, the epics with their waves and
+  `after` edges drawn, and a decide view for approvals and decisions. Capture, note, rank and approve go through the
+  store's CLI verbs and are hidden under `--read-only`. Panels can now declare writes (`Panel.writes()`, served at
+  `POST /api/panels/<id>/<name>`).
 - `bricksmith.portal.work` reads and acts on a project's quenching spec store through its `management/v1` contract:
   a `WorkSource` protocol (specs, epics with waves and `after` edges, schedule, what waits for a person, activity,
   capture, approve, rank and note), a `QuenchingCliSource` that runs the project's own launcher with `--json` under a
