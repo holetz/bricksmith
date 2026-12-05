@@ -69,6 +69,7 @@ function Form({ data, reload }) {
 
   return html`<div class="support" data-test="settings">
     ${data.problem ? html`<div class="state-view error" role="alert" data-test="file-problem"><strong>Error</strong> ${data.problem}</div>` : null}
+    ${data.restart ? html`<div class="state-view" role="status" data-test="restart">The saved settings differ from the running portal: they apply the next time it starts.</div>` : null}
     ${data.read_only ? html`<div class="state-view" role="status" data-test="read-only">The portal is read-only: settings can be read but not saved.</div>` : null}
     <form onSubmit=${(e) => { e.preventDefault(); send(false); }} aria-label="Portal settings">
       <label class="field">Databricks profile

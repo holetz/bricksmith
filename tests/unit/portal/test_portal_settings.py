@@ -57,6 +57,7 @@ def test_current_reads_the_file_and_the_choices(tmp_path: Path) -> None:
     assert data["exists"] is True
     assert data["read_only"] is True
     assert data["portal"]["profile"] == "free"
+    assert data["restart"] is False
     assert data["ai"] == {
         "default": "local",
         "providers": [{"name": "local", "kind": "openai", "model": "m1"}],
@@ -64,6 +65,11 @@ def test_current_reads_the_file_and_the_choices(tmp_path: Path) -> None:
     }
     assert "about" in {p["id"] for p in data["panels"]}
     assert "[portal]" in data["text"]
+
+
+def test_current_shows_no_restart_when_the_file_is_what_runs(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    assert Settings.current(_ctx(root, PortalConfig("free", None, None, 30)), {})["restart"] is False
 
 
 def test_current_without_a_file_and_with_a_broken_one(tmp_path: Path) -> None:

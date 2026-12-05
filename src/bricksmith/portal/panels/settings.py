@@ -100,16 +100,17 @@ class Settings(Panel):
 
     @staticmethod
     def current(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
-        """Return the file's settings, the choices, the raw text and whether the file exists."""
+        """Return the file's settings (``restart`` when they differ from what runs), the choices and the raw text."""
         from bricksmith.ai.config import AIConfig, parse_ai_config  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.config import from_data  # noqa: PLC0415
 
         path = ctx.project / PROJECT_FILE
         text = _read(path)
         try:
-            ai = parse_ai_config(tomledit.validate(text)) if text else AIConfig()
-            problem = ""
+            data = tomledit.validate(text) if text else {}
+            ai, saved, problem = parse_ai_config(data), from_data(data), ""
         except ConfigError as error:
-            ai, problem = AIConfig(), str(error)
+            ai, saved, problem = AIConfig(), ctx.config, str(error)
         default = ai.default or (next(iter(ai.providers)) if len(ai.providers) == 1 else None)
         return {
             "exists": path.is_file(),
@@ -117,7 +118,8 @@ class Settings(Panel):
             "text": text,
             "problem": problem,
             "read_only": bool(ctx.extras.get("read_only")),
-            "portal": ctx.config.payload(),
+            "portal": saved.payload(),
+            "restart": saved.payload() != ctx.config.payload(),
             "panels": _registered(),
             "ai": {
                 "default": ai.default,
