@@ -94,6 +94,10 @@ class ScheduleNode:
     target: str | None = None
     end: str | None = None
     critical: bool = False
+    title: str = ""
+    phase: str = "plans"
+    depends_on: tuple[str, ...] = ()
+    slip_days: int = 0
 
 
 @dataclass(frozen=True)

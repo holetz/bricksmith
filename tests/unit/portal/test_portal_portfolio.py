@@ -1,0 +1,183 @@
+"""The ``portfolio`` panel over a fake work source: portfolio rows, gantt bars, edges, undated specs, summary."""
+# ruff: noqa: EM101 - the fake source fails with fixed messages
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from typing import TYPE_CHECKING, Any, cast
+
+import pytest
+
+from bricksmith.app.guards import Refused
+from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panels.portfolio import PANEL, Portfolio
+from bricksmith.portal.registry import BUILTINS, Registry
+from bricksmith.portal.work import (
+    Epic,
+    EpicMember,
+    GitStoreSource,
+    Progress,
+    Schedule,
+    ScheduleNode,
+    SpecSummary,
+    WorkError,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+
+def _specs() -> list[SpecSummary]:
+    return [
+        SpecSummary("10", "Portal epic", stage="executing", is_epic=True),
+        SpecSummary("11", "Board", stage="executing", tags=("portal",)),
+        SpecSummary("12", "Spec view", stage="ready", tags=("portal", "ui")),
+        SpecSummary("13", "Epic view", stage="ready"),
+        SpecSummary("14", "Done thing", stage="archive"),
+        SpecSummary("20", "Data epic", stage="designed", is_epic=True),
+    ]
+
+
+NODES = (
+    ScheduleNode("11", start="2026-01-05", end="2026-01-20", critical=True, title="Board"),
+    ScheduleNode("12", start="2026-01-10", target="2026-02-01", title="Spec view", depends_on=("11",), slip_days=4),
+    ScheduleNode("13", target="2026-03-01", title="Epic view", depends_on=("12", "99"), critical=True),
+    ScheduleNode("14", title="Done thing", phase="archive"),
+    ScheduleNode("15", title="Loose end"),
+    ScheduleNode("16", title="Bad date", start="not-a-date"),
+)
+
+
+class FakeWork:
+    def __init__(self, *, nodes: tuple[ScheduleNode, ...] = NODES) -> None:
+        self.nodes = nodes
+
+    def specs(self) -> list[SpecSummary]:
+        return _specs()
+
+    def epics(self) -> list[SpecSummary]:
+        return [s for s in _specs() if s.is_epic]
+
+    def epic(self, spec_id: str) -> Epic:
+        if spec_id == "20":
+            raise WorkError("sp-broken", "cannot read the data epic")
+        if spec_id != "10":
+            raise WorkError("work-not-epic", f"spec {spec_id} lists no members")
+        members = (
+            EpicMember("S1", "Board", spec="11", group=1, status="open", stage="executing"),
+            EpicMember("S2", "Spec view", spec="12", group=1, status="open", stage="blocked", waiting_on=("S1",)),
+            EpicMember("S3", "Epic view", spec="13", group=2, status="open", stage="ready", after=("S1",)),
+            EpicMember("S4", "Shipped", spec="14", group=2, status="done", stage="archive"),
+        )
+        return Epic(
+            summary=_specs()[0],
+            groups=("Screens",),
+            members=members,
+            progress=Progress(done=1, total=4, blocked=1),
+        )
+
+    def schedule(self) -> Schedule:
+        return Schedule(nodes=self.nodes, critical_path=("11", "13"))
+
+    def __getattr__(self, name: str) -> Any:  # noqa: ANN401 - the panel never calls the rest
+        raise AssertionError(name)
+
+
+def panel_over(work: FakeWork) -> Portfolio:
+    return Portfolio(cast("Any", work))
+
+
+@pytest.fixture
+def ctx(tmp_path: Path) -> PortalContext:
+    return PortalContext(tmp_path, None)  # type: ignore[arg-type]
+
+
+def test_the_panel_is_registered_and_obeys_the_contract() -> None:
+    assert "bricksmith.portal.panels.portfolio" in BUILTINS
+    assert check(PANEL) is None
+    assert (PANEL.section, PANEL.screen.name) == ("work", "portfolio.js")  # type: ignore[union-attr]
+    assert "portfolio" in [p.id for p in Registry.load(plugins=[]).panels]
+
+
+def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(ctx: PortalContext) -> None:
+    data = panel_over(FakeWork()).portfolio(ctx, {})
+    row, broken = data["rows"]
+    assert row["id"] == "10"
+    assert row["waves"] == [
+        {"wave": 1, "title": "Screens", "done": 0, "blocked": 1, "total": 2},
+        {"wave": 2, "title": "Wave 2", "done": 1, "blocked": 0, "total": 2},
+    ]
+    assert row["mix"] == {"executing": 1, "blocked": 1, "ready": 1, "archive": 1}
+    reasons = {r["spec"]: r["reason"] for r in row["at_risk"]}
+    assert reasons == {"12": "blocked on S1; slipping 4 days"}
+    assert row["dates"] == {"start": "2026-01-05", "end": "2026-03-01"}
+    assert (broken["id"], broken["waves"], broken["dates"]) == ("20", [], None)
+    assert "cannot read the data epic" in broken["error"]
+    assert data["tags"] == ["portal", "ui"]
+
+
+def test_the_tag_filter_keeps_epics_and_members_with_the_tag(ctx: PortalContext) -> None:
+    rows = panel_over(FakeWork()).portfolio(ctx, {"tag": "ui"})["rows"]
+    assert [r["id"] for r in rows] == ["10"]
+    assert [m["label"] for m in rows[0]["at_risk"]] == ["S2"]
+    assert rows[0]["waves"] == [{"wave": 1, "title": "Screens", "done": 0, "blocked": 1, "total": 1}]
+    assert panel_over(FakeWork()).portfolio(ctx, {"tag": "nope"})["rows"] == []
+
+
+def test_gantt_bars_edges_critical_path_milestones_and_undated(ctx: PortalContext) -> None:
+    data = panel_over(FakeWork()).gantt(ctx, {})
+    bars = {b["id"]: b for b in data["bars"]}
+    assert set(bars) == {"11", "12", "13"}
+    assert (bars["11"]["start"], bars["11"]["end"], bars["11"]["milestone"]) == ("2026-01-05", "2026-01-20", False)
+    assert (bars["12"]["start"], bars["12"]["end"]) == ("2026-01-10", "2026-02-01")
+    assert (bars["13"]["start"], bars["13"]["end"], bars["13"]["milestone"]) == ("2026-03-01", "2026-03-01", True)
+    assert [bars[i]["critical"] for i in ("11", "12", "13")] == [True, False, True]
+    assert bars["12"]["slip_days"] == 4
+    assert data["edges"] == [{"from": "11", "to": "12"}, {"from": "12", "to": "13"}]
+    assert bars["13"]["depends_on"] == ["12"]
+    assert [u["id"] for u in data["undated"]] == ["15", "16"]
+    assert data["critical_path"] == ["11", "13"]
+    assert data["zoom"] == "week"
+    assert data["today"] == datetime.now(UTC).date().isoformat()
+    assert data["reason"] is None
+
+
+def test_gantt_narrows_by_epic_and_tag_and_validates_zoom(ctx: PortalContext) -> None:
+    panel = panel_over(FakeWork())
+    assert {b["id"] for b in panel.gantt(ctx, {"epic": "#10"})["bars"]} == {"11", "12", "13"}
+    assert {b["id"] for b in panel.gantt(ctx, {"tag": "ui"})["bars"]} == {"12"}
+    assert panel.gantt(ctx, {"tag": "ui"})["edges"] == []
+    assert panel.gantt(ctx, {"zoom": "month"})["zoom"] == "month"
+    with pytest.raises(Refused) as bad:
+        panel.gantt(ctx, {"zoom": "year"})
+    assert bad.value.status == 422
+    with pytest.raises(Refused) as missing:
+        panel.gantt(ctx, {"epic": "13"})
+    assert "work-not-epic" in str(missing.value)
+
+
+def test_a_schedule_without_dates_says_why_and_lists_everything_apart(ctx: PortalContext) -> None:
+    undated = (ScheduleNode("11", title="Board"), ScheduleNode("12", title="Spec view"))
+    data = panel_over(FakeWork(nodes=undated)).gantt(ctx, {})
+    assert data["bars"] == []
+    assert [u["id"] for u in data["undated"]] == ["11", "12"]
+    assert "start, target or end date" in data["reason"]
+    empty = panel_over(FakeWork(nodes=())).gantt(ctx, {})
+    assert "derives no schedule" in empty["reason"]
+
+
+def test_the_git_store_fallback_has_no_dates(tmp_path: Path) -> None:
+    assert GitStoreSource.schedule(None).nodes == ()  # type: ignore[arg-type]
+    assert tmp_path
+
+
+def test_summary_counts_members_at_risk(ctx: PortalContext) -> None:
+    summary = panel_over(FakeWork()).summary(ctx)
+    assert (summary.state, summary.waiting) == ("attention", 1)
+    assert "2 epics" in summary.text
+
+
+def test_availability_reports_a_project_without_a_store(ctx: PortalContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    assert panel_over(FakeWork()).available(ctx) is None
+    assert "no quenching launcher" in (Portfolio().available(ctx) or "")

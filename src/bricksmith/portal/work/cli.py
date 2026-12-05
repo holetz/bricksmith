@@ -307,6 +307,10 @@ class QuenchingCliSource:
                 target=as_str(n.get("target")),
                 end=as_str(n.get("end")),
                 critical=str(n.get("id")) in path,
+                title=str(n.get("title") or ""),
+                phase=str(n.get("phase") or "plans"),
+                depends_on=tuple(str(d) for d in n.get("dependsOn") or ()),
+                slip_days=int(n.get("slipDays") or 0),
             )
             for n in data.get("nodes", [])
         )
