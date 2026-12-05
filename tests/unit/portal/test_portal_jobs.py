@@ -100,6 +100,10 @@ def test_summary_and_inbox_report_the_failures_of_the_last_day(panel: Jobs, proj
     assert [(i.panel, i.id, i.title, i.kind, i.href) for i in items] == [
         ("jobs", "run-11", "Daily load failed", "failed-run", "#/jobs")
     ]
+    assert (items[0].role, dict(items[0].action)) == (
+        "operator",
+        {"label": "Repair", "write": "repair", "body": {"run_id": 11}},
+    )
     assert panel.built == ["free"]  # type: ignore[attr-defined]
 
 

@@ -25,6 +25,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Monitoring: references, drift, model quality and alerts](monitoring.md) — How to monitor references, drift, model quality and alerts from tables.
 * [Operations: events, reports, readiness, alerts and budgets](operations.md) — How to record run events and use reports, readiness checks, alerts and budgets.
 * [Project portal](portal.md) — How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own.
+* [BI screen: dashboards and semantic models](portal-bi.md) — How to declare the AI/BI dashboards and semantic models of a project so the portal shows source-table freshness and refresh history, and trigger a model refresh.
 * [Comparing data and checking quality](quality.md) — How to compare data and check quality with offline plans and bounded samples.
 * [Registry and naming checks](registry.md) — How to validate a column registry and naming rules offline.
 * [Planning, running and replaying tasks](running.md) — How to plan, run and replay tasks from a readable execution plan.

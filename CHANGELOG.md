@@ -214,6 +214,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
 - A stability or model monitor whose declared settings table does not exist yet runs with its declared config
   instead of failing the check: a missing table reads as no rows, the same rule the app's reader uses, while any other
   read failure (permission, malformed table) still refuses naming the table.
+- The portal gains a **BI** panel (Data section): the AI/BI (Lakeview) dashboards the project declares in `[portal.bi]`
+  with owner, last update and the freshness of their source tables (`fresh`, `stale`, `unknown`), and an optional
+  `SemanticModelRefresh` provider protocol with a Power BI REST implementation (`[portal.bi.semantic]`; the service
+  principal's secret from an environment variable or a secret scope) showing refresh history and a **Refresh now**
+  write for the operator role, where an already-running refresh (409) is a warning. A stale source or a failed refresh
+  puts the panel in `attention` and in the inbox. See [BI screen](docs/how-to/portal-bi.md).
 - `desktop/` adds an optional Tauri 2 tray app for Linux and Windows, derived from quenching-desktop (MIT, notice kept
   in `desktop/NOTICE`). It runs one project's `bricksmith portal serve --json` as a supervised child (launcher from
   `BRICKSMITH_CLI` or `PATH`, a per-run `BRICKSMITH_PORTAL_TOKEN`, restart with backoff, the child dies with the app),
@@ -222,3 +228,7 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   portal, go to screen, refresh, mute notifications for an hour, start at login, about, quit) and one deduplicated
   desktop notification per new critical item complete it. `desktop/contract.json` pins the child contract for both the
   cargo tests and a Python test over the real command. See [desktop/README.md](desktop/README.md).
+- The portal opens on a **Home** screen: a card per enabled panel (state word, waiting count, source), the latest failed
+  and stuck runs, and **My queue**, one list of every panel's inbox sorted by severity then age, with filters by panel
+  and role. An inbox item may now declare a `role` and a primary `action`; the Tasks panel offers Approve and the Jobs
+  panel Repair straight from the queue, under the same roles and `--read-only` refusal as their own screens.

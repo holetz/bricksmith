@@ -1,0 +1,13 @@
+/* The home screen's own rules, linked by home.js (the portal's content security policy allows no inline style). */
+.home section + section { margin-top: var(--space-md); }
+.home h2 { font-size: var(--text-md, 1.1rem); margin: 0 0 var(--space-sm); }
+.home .home-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
+.home .home-card { border: 1px solid var(--border); border-radius: 6px; padding: var(--space-sm); display: flex; flex-direction: column; gap: var(--space-xs); }
+.home .home-card a.title { font-weight: 600; color: var(--text); text-decoration: none; }
+.home .home-card .line, .home .home-card .source, .home .note { color: var(--muted); font-size: var(--text-sm); }
+.home .filters { margin-bottom: var(--space-sm); }
+.home .queue, .home .failures { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.home .queue li, .home .failures li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); border-bottom: 1px solid var(--border); padding: var(--space-xs) 0; }
+.home .queue .title, .home .failures .title { flex: 1; min-width: 12rem; color: var(--text); }
+.home .queue .panel-tag { color: var(--muted); font-size: var(--text-sm); }
+.home .action-error { color: var(--critical-fg); font-size: var(--text-sm); }

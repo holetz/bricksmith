@@ -45,6 +45,14 @@ def test_an_inbox_item_is_json_able() -> None:
     item = InboxItem("sample", "a1", "Approve the plan", href="#/sample/plan")
     assert item.payload()["state"] == "attention"
     assert item.payload()["href"] == "#/sample/plan"
+    assert (item.payload()["role"], item.payload()["action"]) == ("viewer", {})
+
+
+def test_an_inbox_item_may_declare_a_role_and_a_primary_action() -> None:
+    action = {"label": "Approve", "write": "approve", "body": {"spec": "7"}}
+    item = InboxItem("sample", "a1", "Approve the plan", role="approver", action=action)
+    assert item.payload()["role"] == "approver"
+    assert item.payload()["action"] == action
 
 
 def test_the_declaration_formats_the_cli_and_lists_reads_and_screen(tmp_path: Path) -> None:

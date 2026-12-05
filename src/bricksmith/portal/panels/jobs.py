@@ -102,6 +102,8 @@ class Jobs(Panel):
                 "#/jobs",
                 f["started"],
                 "failed-run",
+                "operator",
+                {"label": "Repair", "write": "repair", "body": {"run_id": f["run_id"]}},
             )
             for f in self.jobs_source(ctx).jobs()["failures"]
         ]
