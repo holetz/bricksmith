@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `bricksmith.ai` (extra `ai`): one chat provider interface over the Databricks AI Gateway or a serving endpoint (token
+  from an explicit profile, refreshed per request), a Claude subscription through the logged-in Claude Code CLI run
+  headless with no API key, and any OpenAI-compatible endpoint; providers come from `[ai]` in `bricksmith.toml` and
+  `bricksmith ai providers|ask|check` stream answers with usage. `bricksmith ai proxy` serves a loopback-only
+  OpenAI-compatible endpoint that injects a fresh workspace token per request, and `bricksmith ai configure opencode`
+  points OpenCode at it. See [LLM providers](docs/how-to/ai.md) and decision 0030.
 - `bricksmith portal` serves the project portal (`portal` extra): one no-build shell over panels, plain-Python objects
   registered as built-ins or through the `bricksmith.portal.panels` entry points, each with a summary state, an inbox
   and named reads; a panel that fails becomes `unknown` with its reason. Locally it listens on loopback behind a
