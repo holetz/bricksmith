@@ -211,3 +211,7 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   portal, go to screen, refresh, mute notifications for an hour, start at login, about, quit) and one deduplicated
   desktop notification per new critical item complete it. `desktop/contract.json` pins the child contract for both the
   cargo tests and a Python test over the real command. See [desktop/README.md](desktop/README.md).
+- The portal opens on a **Home** screen: a card per enabled panel (state word, waiting count, source), the latest failed
+  and stuck runs, and **My queue**, one list of every panel's inbox sorted by severity then age, with filters by panel
+  and role. An inbox item may now declare a `role` and a primary `action`; the Tasks panel offers Approve and the Jobs
+  panel Repair straight from the queue, under the same roles and `--read-only` refusal as their own screens.
