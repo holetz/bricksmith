@@ -1,0 +1,170 @@
+"""The session adapters over synthetic Claude Code transcripts and a synthetic OpenCode database."""
+
+from __future__ import annotations
+
+import json
+import os
+import sqlite3
+import time
+from collections.abc import Sequence  # noqa: TC003 - annotation of a fake
+from pathlib import Path  # noqa: TC003 - used at runtime by the helpers
+
+from bricksmith.portal.agent_sessions import scan
+from bricksmith.portal.agent_sessions.claude import Claude, encode
+from bricksmith.portal.agent_sessions.model import Scan, spec_of
+from bricksmith.portal.agent_sessions.opencode import OpenCode, branch_of
+
+
+def write_claude(home: Path, root: Path, sid: str, *, extra: str = "") -> None:
+    folder = home / "projects" / encode(root)
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [
+        {"type": "user", "cwd": str(root), "gitBranch": "plan/240-x", "timestamp": "2026-12-05T10:00:00Z"},
+        {"type": "assistant", "timestamp": "2026-12-05T10:05:00Z", "message": {"id": "m1", "usage": {
+            "input_tokens": 10, "output_tokens": 5, "cache_read_input_tokens": 100}}},
+        {"type": "assistant", "message": {"id": "m1", "usage": {"input_tokens": 10, "output_tokens": 5}}},
+        {"type": "assistant", "isSidechain": True, "agentId": "a1",
+         "message": {"id": "m2", "usage": {"input_tokens": 1}}},
+        {"type": "ai-title", "aiTitle": "First title"},
+        {"type": "ai-title", "aiTitle": "Last title", "unknown": {"drift": True}},
+        {"type": "cost-state", "totalCostUSD": 0.5},
+    ]  # fmt: skip
+    (folder / f"{sid}.jsonl").write_text("\n".join(json.dumps(x) for x in lines) + "\n" + extra, encoding="utf-8")
+
+
+def make_db(path: Path, rows: list[tuple]) -> None:
+    connection = sqlite3.connect(path)
+    connection.execute(
+        "create table session (id text, parent_id text, directory text, title text, cost real, tokens_input int,"
+        " tokens_output int, tokens_reasoning int, tokens_cache_read int, tokens_cache_write int,"
+        " time_updated int, time_archived int)"
+    )
+    connection.executemany("insert into session values (?,?,?,?,?,?,?,?,?,?,?,?)", rows)
+    connection.commit()
+    connection.close()
+
+
+def test_spec_of_reads_plan_and_spec_branches() -> None:
+    assert spec_of("plan/240-agent-sessions") == "240"
+    assert spec_of("spec/7") == "7"
+    assert spec_of("main") == ""
+
+
+def test_claude_reads_a_transcript(tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    root.mkdir()
+    write_claude(tmp_path / "home", root, "abc12345-0000")
+    result = Claude(tmp_path / "home").read([root])
+    (session,) = result.sessions
+    assert (session.harness, session.title, session.branch, session.spec) == (
+        "claude",
+        "Last title",
+        "plan/240-x",
+        "240",
+    )
+    assert session.tokens == 10 + 5 + 100 + 1  # the repeated message id counts once
+    assert session.cost == 0.5
+    assert session.subagents == 1
+    assert session.state == "ended"
+    assert "claude --resume abc12345-0000" in session.resume
+    assert result.skipped == 0
+
+
+def test_claude_skips_malformed_lines_and_counts_them(tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    root.mkdir()
+    write_claude(tmp_path / "home", root, "s1", extra="{not json\n[1, 2]\n")
+    result = Claude(tmp_path / "home").read([root])
+    assert len(result.sessions) == 1
+    assert result.skipped == 1
+
+
+def test_claude_live_state_from_the_sessions_directory(tmp_path: Path) -> None:
+    root, home = tmp_path / "proj", tmp_path / "home"
+    root.mkdir()
+    write_claude(home, root, "live-1")
+    write_claude(home, root, "dead-1")
+    (home / "sessions").mkdir()
+    (home / "sessions" / "a.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "live-1", "status": "busy"}))
+    (home / "sessions" / "b.json").write_text(json.dumps({"pid": 2**30, "sessionId": "dead-1", "status": "busy"}))
+    (home / "sessions" / "c.json").write_text("garbage")
+    states = {s.id: s.state for s in Claude(home).read([root]).sessions}
+    assert states == {"live-1": "active", "dead-1": "ended"}
+
+
+def test_claude_ignores_a_transcript_of_another_directory(tmp_path: Path) -> None:
+    root, other = tmp_path / "proj", tmp_path / "elsewhere"
+    root.mkdir()
+    write_claude(tmp_path / "home", root, "s1")
+    folder = tmp_path / "home" / "projects" / encode(root)
+    (folder / "s2.jsonl").write_text(json.dumps({"type": "user", "cwd": str(other)}) + "\n")
+    assert [s.id for s in Claude(tmp_path / "home").read([root]).sessions] == ["s1"]
+
+
+def test_opencode_reads_sessions_of_the_roots(tmp_path: Path) -> None:
+    root = tmp_path / "proj"
+    (root / ".git").mkdir(parents=True)
+    (root / ".git" / "HEAD").write_text("ref: refs/heads/plan/12-thing\n")
+    now = int(time.time() * 1000)
+    db = tmp_path / "oc.db"
+    make_db(db, [
+        ("s-new", None, str(root), "Fresh", 0.25, 1, 2, 3, 4, 5, now, None),
+        ("s-old", None, str(root / "sub"), "Old", 0, 0, 0, 0, 0, 0, now - 7_200_000, None),
+        ("s-done", None, str(root), "Done", 0, 0, 0, 0, 0, 0, now, now),
+        ("s-child", "s-new", str(root), "Child", 0, 0, 0, 0, 0, 0, now, None),
+        ("s-else", None, str(tmp_path / "other"), "Elsewhere", 0, 0, 0, 0, 0, 0, now, None),
+    ])  # fmt: skip
+    result = OpenCode(db, url="http://127.0.0.1:4096/", active_seconds=1800).read([root])
+    by_id = {s.id: s for s in result.sessions}
+    assert sorted(by_id) == ["s-done", "s-new", "s-old"]
+    assert by_id["s-new"].state == "active"
+    assert by_id["s-new"].subagents == 1
+    assert by_id["s-new"].tokens == 15
+    assert by_id["s-new"].cost == 0.25
+    assert by_id["s-new"].spec == "12"
+    assert by_id["s-new"].url.startswith("http://127.0.0.1:4096/")
+    assert by_id["s-new"].url.endswith("/session/s-new")
+    assert by_id["s-old"].state == "idle"
+    assert by_id["s-done"].state == "ended"
+    assert by_id["s-new"].resume.endswith("opencode --session s-new")
+
+
+def test_opencode_missing_or_unreadable_database_never_raises(tmp_path: Path) -> None:
+    assert not OpenCode(tmp_path / "none.db").exists()
+    bad = tmp_path / "bad.db"
+    bad.write_text("not a database")
+    result = OpenCode(bad).read([tmp_path])
+    assert result.sessions == []
+    assert result.skipped == 1
+
+
+def test_branch_of_follows_a_worktree_git_file(tmp_path: Path) -> None:
+    gitdir = tmp_path / "main" / ".git" / "worktrees" / "w"
+    gitdir.mkdir(parents=True)
+    (gitdir / "HEAD").write_text("ref: refs/heads/spec/9-w\n")
+    work = tmp_path / "w"
+    work.mkdir()
+    (work / ".git").write_text(f"gitdir: {gitdir}\n")
+    assert branch_of(str(work)) == "spec/9-w"
+    assert branch_of(str(tmp_path / "missing")) == ""
+
+
+class Boom:
+    name = "boom"
+
+    def exists(self) -> bool:
+        return True
+
+    def read(self, roots: Sequence[Path]) -> Scan:  # noqa: ARG002 - the protocol signature
+        raise RuntimeError
+
+
+def test_scan_merges_sources_newest_first_and_isolates_failures(tmp_path: Path) -> None:
+    root, home = tmp_path / "proj", tmp_path / "home"
+    root.mkdir()
+    write_claude(home, root, "c1")
+    db = tmp_path / "oc.db"
+    make_db(db, [("o1", None, str(root), "T", 0, 0, 0, 0, 0, 0, int(time.time() * 1000), None)])
+    result = scan([Boom(), Claude(home), OpenCode(db)], [root])
+    assert [s.id for s in result.sessions] == ["o1", "c1"]
+    assert result.skipped == 1
