@@ -14,6 +14,7 @@ scripts/setup.sh                      # once per clone: hooks, uv sync, denylist
 uv run ruff check && uv run ruff format
 uv run pyright
 uv run pytest
+scripts/verify_repo.sh                # the full gate in one command (ruff check, format --check, pyright, pytest)
 ```
 
 ## Ground rules
