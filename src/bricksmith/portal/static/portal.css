@@ -170,6 +170,31 @@ kbd { border: 1px solid var(--border); border-radius: var(--radius-sm); padding:
   .fresh { display: none; }
 }
 
+/* The assistant drawer: a right-hand panel on every screen; the provider is always in its header. */
+.assistant {
+  position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: min(26rem, 100vw); display: flex;
+  flex-direction: column; gap: var(--space-sm); padding: var(--space-md); overflow-y: auto; background: var(--surface);
+  border-left: 1px solid var(--border); box-shadow: var(--shadow);
+}
+.assistant-head { display: flex; align-items: center; gap: var(--space-sm); }
+.assistant-head h2 { font-size: var(--text-lg); }
+.assistant-settings { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm); }
+.assistant-settings label { display: block; margin-top: var(--space-sm); font-size: var(--text-sm); }
+.assistant-settings input[type="text"], .assistant-settings select, .assistant-bar select, .assistant-compose textarea {
+  width: 100%; font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: var(--space-xs) var(--space-sm);
+}
+.assistant-settings .check { display: flex; gap: var(--space-sm); align-items: center; }
+.assistant-bar { display: flex; gap: var(--space-xs); align-items: center; flex-wrap: wrap; }
+.assistant-bar select { flex: 1; min-width: 8rem; width: auto; }
+.assistant-messages { list-style: none; margin: 0; padding: 0; flex: 1; min-height: 8rem; overflow-y: auto; display: grid; gap: var(--space-sm); align-content: start; }
+.assistant-msg { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm); }
+.assistant-user { background: var(--secondary); color: var(--on-secondary); }
+.assistant-who { font-size: var(--text-sm); font-weight: 600; }
+.assistant-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.assistant-usage { margin: 0; font-size: var(--text-sm); }
+.assistant-compose { display: grid; gap: var(--space-xs); }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
 /* ---- tasks screen (spec 234): board, spec, epic and decide views ---- */
 .tabs { display: flex; gap: var(--space-xs); margin-bottom: var(--space-md); border-bottom: 1px solid var(--border); }
 .tabs a { padding: var(--space-xs) var(--space-md); color: var(--text); text-decoration: none; border-bottom: 2px solid transparent; }

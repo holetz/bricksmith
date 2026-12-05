@@ -138,6 +138,35 @@ yellow (or a model reports errors) or a limit proposal waits for an approver, an
 counts. The inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that
 settles it. Lakebase acceleration stays with `bricksmith app`.
 
+## The assistant drawer
+
+The **Assistant** button in the top bar opens a chat drawer on every screen. It answers questions about what the portal
+shows (why a job failed, what an alert means) through the providers of the `[ai]` table, so configure at least one
+first ([LLM providers](ai.md)): the Databricks AI Gateway, a Claude subscription through the local Claude Code CLI, or an
+OpenAI-compatible endpoint. Without a provider the drawer says how to add one.
+
+- **Nothing is sent until you press Send.** Opening the drawer only lists the configured providers. The provider and
+  model in use are always shown in its header; choose them under *Settings* (kept in your browser).
+- **Context.** With *Attach this screen's context* on (the default), each message carries the panel id, the view, the
+  panel's summary and the visible text of the screen, capped at 8000 characters. Switch it off to send the question alone.
+- **Read-only tools.** The assistant may ask for the portal's own reads (the same data the screens load, for the panels
+  that are available to you, with your role). It cannot change anything.
+- **Usage and caps.** Each answer shows its tokens and model, and the conversation a running total. `[portal.assistant]`
+  sets the caps: `max_tokens` per answer (default 1024), `budget_tokens` per conversation (60000) and `timeout_seconds`
+  per answer (120).
+- **Local history.** Conversations are JSON files in your state directory (`$BRICKSMITH_STATE_DIR`, else
+  `$XDG_STATE_HOME`, else `~/.local/state`) under `bricksmith/portal/`, never in the repository; *Clear this* and
+  *Clear all* delete them.
+
+```toml
+[portal.assistant]
+budget_tokens = 30000
+timeout_seconds = 60
+```
+
+The routes are `GET /api/assistant`, `POST /api/assistant/chat` (Server-Sent Events: `start`, `delta`, `tool`, `usage`,
+`error`, `done`), `GET /api/assistant/conversations[/<id>]` and `POST /api/assistant/clear`.
+
 ## Add a panel
 
 Subclass `bricksmith.portal.panel.Panel`, set its attributes and override what it answers:
