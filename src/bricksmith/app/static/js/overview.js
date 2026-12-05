@@ -25,11 +25,16 @@ export function entities(monitors) {
 const KIND = { stability: "Dataset", model: "Model" };
 
 function StatusCard({ row, open }) {
-  const title = row.version ? `${row.name} · v${row.version}` : row.name;
+  // `catalog.schema.table`: the table is the title, the scope above it a subtitle.
+  const cut = String(row.name).lastIndexOf(".");
+  const base = cut > 0 ? row.name.slice(cut + 1) : row.name;
+  const scope = cut > 0 ? row.name.slice(0, cut) : "";
+  const title = row.version ? `${base} · v${row.version}` : base;
   return html`<button type="button" class=${"status-card " + tone(row.status)} data-test="status-card"
-      aria-label=${`${KIND[row.monitor]} ${title}, status ${row.status}`} onClick=${() => open(row)}>
+      aria-label=${`${KIND[row.monitor]} ${scope ? scope + "." : ""}${title}, status ${row.status}`} onClick=${() => open(row)}>
     <span class="kind">${KIND[row.monitor]}</span>
     <span class="name">${title}</span>
+    ${scope ? html`<span class="scope" data-test="card-scope">${scope}</span>` : null}
     <${Badge} value=${row.status} />
     <span class="meta"><span>Period ${row.period || "—"}</span>
       <span>Red ${row.red ?? 0} · Yellow ${row.yellow ?? 0}</span></span>

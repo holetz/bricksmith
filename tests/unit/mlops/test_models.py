@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import string
@@ -38,7 +39,7 @@ from bricksmith.mlops.lifecycle import (
     plan_rollback,
 )
 from bricksmith.mlops.meta import FILE, ModelMetadata, check_runtime, render_card
-from bricksmith.mlops.store import _ALIAS, TAG_HISTORY, ModelStore, check_selector, registered_name
+from bricksmith.mlops.store import _ALIAS, TAG_HISTORY, ModelStore, _default_download, check_selector, registered_name
 from bricksmith.mlops.tasks import model_task, parse_model_task
 from bricksmith.mlops.training import (
     evaluate_rows,
@@ -890,3 +891,49 @@ def test_sklearn_adapter_round_trips_a_saved_model(tmp_path: Path) -> None:
     )
     (tmp_path / "meta.json").write_text(meta.to_json(), encoding="utf-8")
     assert main(["--json", "model", "card", "--file", str(tmp_path / "meta.json")]) == EXIT_OK
+
+
+@pytest.mark.parametrize("previous", [None, "databricks://other"])
+def test_artifact_download_scopes_the_explicit_tracking_uri_and_restores_it(
+    previous: str | None, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mlflow = pytest.importorskip("mlflow")
+    artifacts = pytest.importorskip("mlflow.artifacts")
+
+    if previous is None:
+        monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    else:
+        monkeypatch.setenv("MLFLOW_TRACKING_URI", previous)
+    monkeypatch.chdir(tmp_path)
+    seen: list[str] = []
+
+    def fake(**kwargs: Any) -> str:
+        # What the Unity Catalog artifact repository resolves when it builds a client without a tracking URI.
+        seen.append(mlflow.get_tracking_uri())
+        assert kwargs["tracking_uri"] == "databricks://p"
+        assert kwargs["registry_uri"] == "databricks-uc://p"
+        return str(tmp_path)
+
+    monkeypatch.setattr(artifacts, "download_artifacts", fake)
+    download = _default_download(("databricks://p", "databricks-uc://p"))
+    assert download("c.s.m", 3, tmp_path / "dest") == tmp_path
+    assert seen == ["databricks://p"]
+    assert os.environ.get("MLFLOW_TRACKING_URI") == previous
+    assert list(tmp_path.glob("mlflow.db")) == []
+
+
+def test_artifact_download_restores_the_environment_when_it_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    artifacts = pytest.importorskip("mlflow.artifacts")
+
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+
+    def boom(**_: Any) -> str:
+        msg = "down"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(artifacts, "download_artifacts", boom)
+    with pytest.raises(RuntimeError):
+        _default_download(("databricks", "databricks-uc"))("c.s.m", 1, tmp_path)
+    assert "MLFLOW_TRACKING_URI" not in os.environ

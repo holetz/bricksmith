@@ -84,6 +84,10 @@ def test_the_series_chart_draws_axes_limits_band_and_a_red_point(session: Sessio
     assert colours[-1] == red and colours.count(red) == 1  # the one red point is red
     assert value["markPoint"]["data"][0]["name"] == "accepted"  # the mark is a labelled pin
     assert len(option["dataZoom"]) == 2  # inside and slider
+    band = session.page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--band').trim()")
+    assert _series_named(option, "Trend band")["itemStyle"]["color"] == band  # the legend swatch matches the band
+    assert value["markPoint"]["data"][0]["symbolSize"][0] >= 7 * len("accepted")  # the pin fits its label
+    assert option["dataZoom"][1]["showDataShadow"]  # the range slider previews the series
     assert option["legend"][0]["data"][0] == "Psi"
     label = session.page.locator(CHART).get_attribute("aria-label") or ""
     assert "amount Psi" in label

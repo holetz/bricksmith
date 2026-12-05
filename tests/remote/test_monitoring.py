@@ -99,7 +99,8 @@ def test_monitor_tasks_persist_and_rerun_is_idempotent(
     context = dataclasses.replace(remote_context, catalogs={"demo": catalog}, schemas={"ml": test_schema})
     graph = load_graph(project, context=context)
     assert graph.ok
-    plan = build_plan(graph, roots=["demo.ml.monitor_alerts"])  # the monitor tasks and everything they read
+    # Alerts do not read the evaluations table (both derive from the stored measurements), so both are roots.
+    plan = build_plan(graph, roots=["demo.ml.monitor_evaluations", "demo.ml.monitor_alerts"])
     assert not plan.errors
 
     def run() -> None:

@@ -12,7 +12,7 @@ const css = (name) => getComputedStyle(document.querySelector("[data-monitoring-
 export function tokens() {
   return {
     text: css("--text"), muted: css("--muted"), border: css("--border"), surface: css("--surface"),
-    surface2: css("--surface-2"), accent: css("--accent"), band: css("--band"),
+    surface2: css("--surface-2"), accent: css("--accent"), accentText: css("--accent-text"), band: css("--band"),
     red: css("--red"), yellow: css("--yellow"), green: css("--green"),
     series: [1, 2, 3, 4, 5, 6].map((n) => css("--series-" + n)),
   };

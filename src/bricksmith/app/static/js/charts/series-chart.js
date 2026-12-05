@@ -29,7 +29,7 @@ export function seriesOption(entries, metric, t, overlay) {
     if (lower.some((v, i) => v !== null && upper[i] !== null)) {
       series.push({ name: "Band floor", type: "line", stack: "band", symbol: "none", silent: true, lineStyle: { opacity: 0 }, data: lower, tooltip: { show: false } });
       series.push({ name: "Trend band", type: "line", stack: "band", symbol: "none", silent: true, lineStyle: { opacity: 0 },
-        areaStyle: { color: t.band }, data: lower.map((v, i) => (v !== null && upper[i] !== null ? upper[i] - v : null)) });
+        itemStyle: { color: t.band }, areaStyle: { color: t.band, opacity: 0.55 }, data: lower.map((v, i) => (v !== null && upper[i] !== null ? upper[i] - v : null)) });
       legend.push("Trend band");
     }
     const green = get("green_limit");
@@ -64,7 +64,9 @@ export function seriesOption(entries, metric, t, overlay) {
       name: entry.name, type: "line", data, symbol: "circle", connectNulls: false,
       lineStyle: { color, width: 2 }, itemStyle: { color },
       sampling: data.length > SAMPLE_ABOVE ? "lttb" : undefined,
-      markPoint: marks.length ? { symbol: "pin", symbolSize: 40, itemStyle: { color: t.accent }, label: { color: "#fff", formatter: "{c}", fontSize: 10 }, data: marks } : undefined,
+      markPoint: marks.length ? { symbol: "roundRect", symbolOffset: [0, -24], itemStyle: { color: t.accent },
+        label: { color: t.accentText, formatter: "{c}", fontSize: 10 },
+        data: marks.map((m) => ({ ...m, symbolSize: [Math.max(40, String(m.name).length * 7 + 16), 22] })) } : undefined,
     });
     legend.unshift(entry.name);
   });
@@ -97,7 +99,9 @@ export function seriesOption(entries, metric, t, overlay) {
       axisLabel: { color: t.muted }, axisLine: { lineStyle: { color: t.border } }, nameTextStyle: { color: t.muted } },
     yAxis: { type: "value", scale: true, name: label(metric || "value"), nameTextStyle: { color: t.muted },
       axisLabel: { color: t.muted }, splitLine: { lineStyle: { color: t.border } } },
-    dataZoom: [{ type: "inside" }, { type: "slider", height: 18, bottom: 10, borderColor: t.border, textStyle: { color: t.muted } }],
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 22, bottom: 10, borderColor: t.border, textStyle: { color: t.muted }, showDataShadow: true,
+      backgroundColor: t.surface2, fillerColor: t.band, dataBackground: { lineStyle: { color: t.muted }, areaStyle: { color: t.border } },
+      selectedDataBackground: { lineStyle: { color: t.accent }, areaStyle: { color: t.band } } }],
     series,
   };
 }
