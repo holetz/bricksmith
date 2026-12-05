@@ -9,6 +9,7 @@ import pytest
 
 from bricksmith.ops.budgets import Budgets
 from bricksmith.portal.costs import (
+    WAREHOUSE_SQL,
     CostSource,
     SystemTablesUsageProvider,
     budget_state,
@@ -119,6 +120,13 @@ def test_the_text_of_each_statement_depends_only_on_the_job_count() -> None:
     assert names_sql(1).count(":j") == 1
     assert wasted_sql(2).count(":j") == 4
     assert "'; DROP" not in daily_sql(2)
+
+
+def test_every_priced_statement_ignores_prices_that_ended_before_the_window() -> None:
+    priced = [daily_sql(1), wasted_sql(1), WAREHOUSE_SQL]
+    for statement in priced:
+        assert "p.price_end_time > CAST(:since AS TIMESTAMP)" in statement
+        assert ":since" in statement
 
 
 def test_no_job_reads_nothing_and_says_so() -> None:

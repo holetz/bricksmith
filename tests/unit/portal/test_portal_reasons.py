@@ -37,6 +37,10 @@ def test_a_missing_table_of_another_panel_points_at_the_settings() -> None:
         ),
         ("Request timed out after 30s\ntrace", "the workspace did not answer in time; try again"),
         ("DEADLINE_EXCEEDED", "the workspace did not answer in time; try again"),
+        (
+            "stability sql: statement s1 timed out after 120 s and was cancelled",
+            "query timed out after 120 s (cancelled); narrow the window or try again",
+        ),
     ],
 )
 def test_each_mapped_error_has_its_short_reason(message: str, expected: str) -> None:
@@ -51,3 +55,11 @@ def test_any_other_error_is_cut_to_its_first_line_and_length() -> None:
     assert len(long) <= len("ValueError: ") + MAX_REASON
     assert short_reason(ValueError("")) == "ValueError"
     assert one_line("") == ""
+
+
+def test_a_cancelled_costs_statement_names_the_billing_query() -> None:
+    error = RuntimeError("stability sql: statement s1 timed out after 120 s and was cancelled")
+    assert (
+        short_reason(error, "costs")
+        == "billing query timed out after 120 s (cancelled); narrow the window or try again"
+    )

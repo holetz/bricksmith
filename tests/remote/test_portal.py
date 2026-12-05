@@ -25,6 +25,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.clients import import_extra
+from tests.fixtures import portal_proof
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -210,8 +211,11 @@ def _settle(served: Served, deadline_seconds: float = 300) -> tuple[dict[str, An
     return summary, round(time.monotonic() - started, 2)
 
 
-def _drive(served: Served, listed: list[dict[str, Any]], out: Path) -> dict[str, Any]:
-    """Open every panel's screen in Chromium: its state, time to a settled screen, console errors and a screenshot."""
+def _drive(served: Served, listed: list[dict[str, Any]], out: Path, project: Path, host: str | None) -> dict[str, Any]:
+    """Open every panel's screen in Chromium: its state, time to a settled screen, console errors and a screenshot.
+
+    Local details (the project path, the workspace host) are masked and the page text is checked before each shot.
+    """
     sync = pytest.importorskip("playwright.sync_api", reason="playwright is not installed (dev group)")
     found: dict[str, Any] = {}
     with sync.sync_playwright() as driver:
@@ -234,6 +238,7 @@ def _drive(served: Served, listed: list[dict[str, Any]], out: Path) -> dict[str,
             page.wait_for_selector(f"[data-test=screen][data-panel={panel_id}]", timeout=120_000)
             page.wait_for_function(SETTLED, timeout=120_000)
             elapsed = round(time.monotonic() - begin, 2)
+            portal_proof.mask_and_check(page, project, host)
             page.screenshot(path=str(out / f"{panel_id}.png"), full_page=True)
             row = entry["summary"]
             found[panel_id] = {
@@ -270,7 +275,7 @@ def test_portal_serves_every_panel_on_the_free_workspace(
         listed = [{**p, "summary": by_id[p["id"]]} for p in panels["panels"]]
         ids = [p["id"] for p in listed]
         assert {"home", "about", "tasks", "jobs"} <= set(ids), ids
-        results["panels"] = _drive(served, listed, proof_out)
+        results["panels"] = _drive(served, listed, proof_out, project, remote_clients.workspace().config.host)
         jobs_read = served.get("/api/panels/jobs/jobs")
         names = [j.get("name") for j in jobs_read.get("jobs", [])]
         results["disposable_job_listed"] = disposable_job["name"] in names
