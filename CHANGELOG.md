@@ -25,6 +25,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   critical and attention entities and its inbox lists critical alerts and limit proposals awaiting approval;
   `[portal.monitoring]` in `bricksmith.toml` names the scope, prefixes, settings table and job. A panel may now mount an
   ASGI application (`Panel.mount`) and keep a `[portal.<name>]` table.
+- The portal gains a **Portfolio** panel (Work section) with two read-only views: every open epic as a row with a progress
+  bar per wave, its stage mix, the members at risk and its dates, and a **Gantt** over the schedule's own start, target
+  and end dates with dependency edges, the critical path, a today line, week and month zoom and the specs without dates
+  listed apart. Dates are read, never invented.
 - The portal gains an **assistant drawer** on every screen: a streamed chat (Server-Sent Events) over the `[ai]`
   providers with the provider and model always visible and chosen in its settings, the screen's context attached only
   when you send (and switchable off), read-only tools over the portal's own reads, per-answer and per-conversation
@@ -172,6 +176,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `load_resources`) emits a Databricks App running `bricksmith app --on-behalf-of`, bound to a SQL warehouse (`CAN_USE`)
   and optionally the reprocess job (`CAN_MANAGE_RUN`), with the `sql` user API scope. The `bundle` extra now needs
   `databricks-bundles` 1.28 or later.
+- The portal gains the **Agent sessions** panel (work): Claude Code sessions (transcripts and live state under
+  `~/.claude`) and OpenCode sessions (its local SQLite database, read-only) of the project's checkout and git
+  worktrees, matched by working directory, with title, branch and spec, state, last activity, subagents, tokens and
+  cost when known, a link to OpenCode web and a copyable resume command. Unreadable sources are skipped and counted;
+  `[portal.sessions]` sets `claude_home`, `opencode_db`, `opencode_url` and `active_seconds`.
 - Tasks are classes: subclass a bricksmith base (`Task`, the `Table` strategies, `View`, `MaterializedView`,
   `MetricView`, `SqlFunction`, `FeatureTable`, `ModelDataset`, `Train`, `Evaluate`, `Predict`, the monitor mixins
   and the Databricks workflow task types) and declare it with literal class attributes. The `@task` decorator and
