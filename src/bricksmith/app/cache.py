@@ -168,6 +168,12 @@ class ReadCache:
 
         return self._single(("read", key), build), MISS
 
+    def peek(self, key: Key) -> tuple[bool, Any]:
+        """Return ``(found, value)`` for what is held under ``key``, whatever its version or age; never computes."""
+        with self._lock:
+            entry = self._entries.get(key)
+            return (False, None) if entry is None else (True, entry.value)
+
     def _single(self, flight_key: Hashable, work: Callable[[], Any]) -> Any:  # noqa: ANN401 - the work's value
         """Run ``work`` once per ``flight_key`` at a time: concurrent callers wait for its value or its exception."""
         with self._lock:
