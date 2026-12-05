@@ -42,7 +42,8 @@ _WASTED = 50
 _PRICED = """FROM system.billing.usage u
 LEFT JOIN system.billing.list_prices p
   ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_start_time >= p.price_start_time
-  AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time)"""
+  AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time)
+  AND (p.price_end_time IS NULL OR p.price_end_time > CAST(:since AS TIMESTAMP))"""
 _MONEY = "SUM(CASE WHEN p.pricing.default IS NULL THEN 0 ELSE u.usage_quantity * p.pricing.default END)"
 _UNPRICED = "SUM(CASE WHEN p.pricing.default IS NULL THEN u.usage_quantity ELSE 0 END)"
 

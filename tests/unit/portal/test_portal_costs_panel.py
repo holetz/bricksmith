@@ -10,9 +10,10 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
+from bricksmith.monitor.errors import MonitorError
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
-from bricksmith.portal.panels.costs import CACHE_SECONDS, PANEL, Costs, project_jobs
+from bricksmith.portal.panels.costs import CACHE_SECONDS, PANEL, STATEMENT_TIMEOUT, Costs, _bounded_runner, project_jobs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
@@ -223,3 +224,32 @@ def test_a_panel_without_a_warehouse_is_unknown_with_the_reason(project: Path, p
     [row] = [r for r in rows if r["id"] == "costs"]
     assert row["summary"]["state"] == "unknown"
     assert "no SQL warehouse" in row["summary"]["reason"]
+
+
+def test_the_default_runner_bounds_every_statement() -> None:
+    runner = _bounded_runner(SimpleNamespace(), "wh1")
+    assert runner._timeout == STATEMENT_TIMEOUT == 120  # noqa: SLF001
+
+
+def test_an_expired_statement_makes_the_panel_unknown_with_a_short_reason(project: Path, clock: Clock) -> None:
+    class Expired:
+        def run(self, *_: object, **__: object) -> list[dict[str, Any]]:
+            msg = "stability sql: statement s1 timed out after 120 s and was cancelled"
+            raise MonitorError(msg)
+
+    panel = Costs(
+        lambda _p: SimpleNamespace(jobs=Jobs()), sdk=True, clock=clock, now=lambda: NOW,
+        runner=lambda _client, _warehouse: Expired(),
+    )  # fmt: skip
+    registry = Registry.load(builtins=(), plugins=[Point(panel)])
+    app = create_portal(
+        registry, project=project, config=PortalConfig(profile="free", warehouse="wh1"), allowed_hosts=(HOST,),
+        session=Session(TOKEN), access=Access(local_author="ana@example.com"),
+    )  # fmt: skip
+    with TestClient(app, base_url=f"http://{HOST}") as found:
+        rows: list[Any] = found.get("/api/panels", headers=BEARER).json()["panels"]
+    [row] = [r for r in rows if r["id"] == "costs"]
+    assert row["summary"]["state"] == "unknown"
+    assert row["summary"]["reason"] == (
+        "the summary failed: billing query timed out after 120 s (cancelled); narrow the window or try again"
+    )
