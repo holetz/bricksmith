@@ -7,6 +7,14 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The portal gains a **Support** section: Help (a searchable guide of every screen with its source and CLI command, plus
+  the keyboard shortcuts), Settings (the profile, warehouse, enabled panels, refresh, notifications and default AI provider
+  and model of `bricksmith.toml`, previewed as a diff and saved atomically after the same validation the portal and the AI
+  client apply, keeping comments and other tables; role approver) and a States gallery of the shared states. `[portal]`
+  gains `notifications`. The shell adds a skip link, focus on the content and a screen-reader announcement on every route
+  change, a focus-trapping palette that returns focus, and the `/` and `?` shortcuts; an in-repo accessibility check
+  (names, labels, landmarks, headings, ids, WCAG AA contrast) runs over every built-in screen in both themes. See
+  [Project portal](docs/how-to/portal.md).
 - The desktop tray app is now built and released from CI: the `desktop-release` workflow builds the AppImage and `.deb` on
   Linux and a per-user NSIS installer and a portable zip on Windows when a `desktop-v<version>` tag is pushed, checks the tag
   against `tauri.conf.json`, and attaches the files with `SHA256SUMS` to the release. Builds are unsigned; a signed update
