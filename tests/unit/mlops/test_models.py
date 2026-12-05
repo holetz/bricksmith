@@ -111,7 +111,7 @@ class FakeTracking:
         if not source.is_file():
             msg = f"no artifact at {path}"
             raise FileNotFoundError(msg)
-        return shutil.copy(source, Path(dst_path) / source.name)
+        return str(shutil.copy(source, Path(dst_path) / source.name))
 
     def set_terminated(self, run_id: str, status: str) -> None:
         self.runs[run_id].info.status = status
