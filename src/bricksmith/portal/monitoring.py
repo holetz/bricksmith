@@ -1,0 +1,280 @@
+"""The monitoring panels' shared work: settings, the monitors' operations, the mounted API, the summary and the inbox.
+
+The monitoring app (:mod:`bricksmith.app`) already serves stability and model monitoring; the portal reuses it
+instead of forking it. :func:`mount` returns the app's routes as a sub-application for ``/api/monitoring`` (the same
+``register_routes`` the standalone app serves at ``/api``), built over the portal's access rules, so decisions, marks
+and parameter proposals stay append-only rows signed by the caller with the roles of decision 0027. The screens call
+that API; ``summary()`` and ``inbox()`` of the two panels read the same operations through :func:`status` and
+:func:`waiting`.
+
+Settings come from ``[portal.monitoring]`` (``scope``, ``stability_prefix``, ``model_prefix``, ``serving``,
+``settings_table``, ``job``) beside ``[portal]`` ``profile`` and ``warehouse``. A missing key is a reason the panels
+report as ``unknown``; nothing here talks to a workspace until a panel is asked something.
+
+FastAPI loads inside :func:`mount`; the module imports without the ``portal`` extra.
+"""
+
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+from dataclasses import dataclass
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.portal.panel import InboxItem, Summary
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from bricksmith.monitor.operations import Operations
+    from bricksmith.portal.config import PortalConfig
+    from bricksmith.portal.panel import PortalContext
+    from bricksmith.portal.server import Portal
+
+TABLE = "monitoring"
+API_PATH = "/api/monitoring"
+KEYS = ("scope", "stability_prefix", "model_prefix", "serving", "settings_table", "job")
+SOURCE = {"stability": "stability monitoring tables", "model": "model monitoring tables"}
+ENTITY = {"stability": "dataset", "model": "model"}
+RED = ("red", "critical")
+YELLOW = ("yellow", "warning")
+OPEN = ("", "open")
+_BAD = ("critical", "red")  # an alert of this severity waits for a person
+
+
+class Misconfigured(RuntimeError):  # noqa: N818 - carries the reason the panels report as ``unknown``
+    """The monitoring settings are missing or wrong."""
+
+
+@dataclass(frozen=True)
+class Settings:
+    """The ``[portal.monitoring]`` table, checked."""
+
+    scope: str
+    stability_prefix: str = "stability_"
+    model_prefix: str = "model_monitoring_"
+    serving: bool = False
+    settings_table: str | None = None
+    job: str | None = None
+
+
+def settings_of(config: PortalConfig) -> Settings | str:
+    """Return the checked settings, or the reason the monitoring panels cannot work in this project."""
+    table = config.tables.get(TABLE, {})
+    unknown = sorted(set(table) - set(KEYS))
+    if unknown:
+        return f"[portal.monitoring] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})"
+    if not config.warehouse:
+        return "no warehouse: set [portal] warehouse (or --warehouse)"
+    scope = table.get("scope")
+    if not isinstance(scope, str) or not scope.strip():
+        return "no scope: set [portal.monitoring] scope to the catalog.schema of the monitoring tables"
+    for key in ("stability_prefix", "model_prefix", "settings_table", "job"):
+        if key in table and not (isinstance(table[key], str) and table[key].strip()):
+            return f"[portal.monitoring] {key} must be a non-empty string"
+    if "serving" in table and not isinstance(table["serving"], bool):
+        return "[portal.monitoring] serving must be true or false"
+    return Settings(
+        scope.strip(), table.get("stability_prefix", "stability_"), table.get("model_prefix", "model_monitoring_"),
+        table.get("serving", False), table.get("settings_table"), table.get("job"),
+    )  # fmt: skip
+
+
+def unavailable(config: PortalConfig, *, on_behalf_of_ok: bool = False) -> str | None:
+    """Return why the panels cannot work (``None`` when they can); locally a profile is also required."""
+    found = settings_of(config)
+    if isinstance(found, str):
+        return found
+    if not config.profile and not on_behalf_of_ok:
+        return "no profile: set [portal] profile to an explicit Databricks profile"
+    return None
+
+
+_LOCAL: dict[tuple[Any, ...], Any] = {}
+
+
+def build_ops(config: PortalConfig, settings: Settings, token: str | None) -> Mapping[str, Operations]:
+    """Build both monitors' operations: the explicit profile locally, the caller's own token on behalf of the user."""
+    from bricksmith.app.cli import monitors_for  # noqa: PLC0415 - heavy integration, loaded where used
+
+    key = ("ops", config.profile, config.warehouse, settings, token and hashlib.sha256(token.encode()).hexdigest())
+    if key not in _LOCAL:
+        _LOCAL[key] = monitors_for(_args(config, settings, token))(token)
+    return _LOCAL[key]
+
+
+def build_settings(config: PortalConfig, settings: Settings, token: str | None) -> Any:  # noqa: ANN401 - SettingsOperations
+    """Build the settings table's operations, or ``None`` without ``settings_table``."""
+    if settings.settings_table is None:
+        return None
+    from bricksmith.app.cli import settings_for  # noqa: PLC0415 - heavy integration, loaded where used
+
+    key = ("settings", config.profile, config.warehouse, settings, token and hashlib.sha256(token.encode()).hexdigest())
+    if key not in _LOCAL:
+        found = settings_for(_args(config, settings, token))
+        _LOCAL[key] = found(token) if found else None
+    return _LOCAL[key]
+
+
+def _args(config: PortalConfig, settings: Settings, token: str | None) -> argparse.Namespace:
+    """Return the options the app's factories read, from the portal's settings."""
+    return argparse.Namespace(
+        monitor=None, warehouse=config.warehouse, scope=settings.scope, stability_prefix=settings.stability_prefix,
+        model_prefix=settings.model_prefix, serving=settings.serving, settings_table=settings.settings_table,
+        on_behalf_of=token is not None, env=None, env_file=None, profile=config.profile, target=None,
+    )  # fmt: skip
+
+
+def _need(ctx: PortalContext) -> Settings:
+    found = settings_of(ctx.config)
+    if isinstance(found, str):
+        raise Misconfigured(found)
+    return found
+
+
+def operations(ctx: PortalContext, kind: str) -> Operations:
+    """Return the operations of one monitor for the caller of ``ctx``."""
+    monitors = build_ops(ctx.config, _need(ctx), ctx.token)
+    if kind not in monitors:
+        msg = f"monitor not configured: {kind}"
+        raise RuntimeError(msg)
+    return monitors[kind]
+
+
+def entities(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Return one row per dataset, or per model version (its latest period), with a ``state`` word for the portal."""
+    if kind == "stability":
+        shown = [
+            {"name": r.get("dataset"), "status": r.get("status"), "open_alerts": r.get("open_alerts")} for r in rows
+        ]
+    else:
+        latest: dict[tuple[Any, Any], dict[str, Any]] = {}
+        for r in rows:
+            key = (r.get("model"), r.get("model_version"))
+            seen = latest.get(key)
+            if seen is None or str(r.get("monitoring_period")) > str(seen.get("monitoring_period")):
+                latest[key] = r
+        shown = [{"name": r.get("model"), "status": r.get("light"), "errors": r.get("errors")} for r in latest.values()]
+    for row in shown:
+        word = str(row["status"] or "").lower()
+        errors = row.get("errors")
+        failing = isinstance(errors, int | float) and errors > 0
+        row["state"] = "critical" if word in RED else "attention" if word in YELLOW or failing else "ok"
+    return shown
+
+
+def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
+    """Return what waits for a person: critical open alerts and limit proposals awaiting an approver."""
+    from bricksmith.monitor.settings import pending  # noqa: PLC0415 - kept off the import path of the root
+
+    items: list[InboxItem] = []
+    name = ENTITY[kind]
+    for alert in operations(ctx, kind).alerts():
+        severity, state = str(alert.get("severity") or "").lower(), str(alert.get("state") or "").lower()
+        if severity not in _BAD or state not in OPEN:
+            continue
+        entity, ident = str(alert.get(name) or ""), str(alert.get("alert_id") or "")
+        title = f"{entity}: {alert.get('message') or ident}"
+        since = str(alert.get("updated_at") or alert.get("created_at") or alert.get("opened_period") or "")
+        items.append(
+            InboxItem(
+                panel,
+                f"alert:{entity}:{ident}",
+                title,
+                "critical",
+                f"#/{panel}/{_view(entity, 'alerts')}",
+                since,
+                "alert",
+            )
+        )
+    table = build_settings(ctx.config, _need(ctx), ctx.token)
+    if table is not None:
+        for row in pending(table.rows(), kind):
+            entity, change = str(row.get("entity") or ""), str(row.get("change_id") or "")
+            title = f"{entity}: limit proposal {row.get('kind')} {row.get('key') or ''}".strip()
+            href = f"#/{panel}/{_view(entity, 'settings')}"
+            items.append(
+                InboxItem(
+                    panel, f"proposal:{change}", title, "attention", href, str(row.get("created_at") or ""), "proposal"
+                )
+            )
+    return items
+
+
+def _view(name: str, tab: str) -> str:
+    """Return the shell's view of a detail: the name and the tab joined by ``~`` (not valid in an identifier)."""
+    from urllib.parse import quote  # noqa: PLC0415
+
+    return f"{quote(name, safe='')}~{tab}"
+
+
+def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
+    """Return the summary: critical on a red entity or a critical alert, attention on a yellow one or a proposal."""
+    rows = entities(kind, operations(ctx, kind).status())
+    items = waiting(ctx, kind, panel)
+    red = sum(r["state"] == "critical" for r in rows)
+    yellow = sum(r["state"] == "attention" for r in rows)
+    proposals = sum(i.kind == "proposal" for i in items)
+    alerts = sum(i.kind == "alert" for i in items)
+    state = "critical" if red or alerts else "attention" if yellow or proposals else "ok"
+    noun = "datasets" if kind == "stability" else "models"
+    text = f"{len(rows)} {noun}: {red} red, {yellow} yellow"
+    text += f", {alerts} critical alert{'' if alerts == 1 else 's'}" if alerts else ""
+    text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
+    return Summary(state, len(items), text, source)
+
+
+def read_status(ctx: PortalContext, kind: str) -> dict[str, Any]:
+    """Return the entities with their state words (the panel's ``status`` read)."""
+    return {"entities": entities(kind, operations(ctx, kind).status())}
+
+
+def mount(portal: Portal) -> tuple[str, Any]:
+    """Return ``(API_PATH, sub-application)`` serving the monitoring routes; one per portal."""
+    if "monitoring" in portal.shared:
+        return API_PATH, portal.shared["monitoring"]
+    from fastapi import FastAPI  # noqa: PLC0415 - the portal extra, loaded where used
+    from fastapi.responses import JSONResponse  # noqa: PLC0415
+    from starlette.exceptions import HTTPException  # noqa: PLC0415
+
+    from bricksmith.app.cache import ReadCache  # noqa: PLC0415
+    from bricksmith.app.server import Workspace, register_routes  # noqa: PLC0415
+
+    config = portal.config
+    on_behalf_of = portal.on_behalf_of
+
+    def _settings() -> Settings:
+        found = settings_of(config)
+        if isinstance(found, str):
+            raise Misconfigured(found)
+        return found
+
+    def ops_for(token: str | None) -> Mapping[str, Operations]:
+        return build_ops(config, _settings(), token)
+
+    def settings_for(token: str | None) -> Any:  # noqa: ANN401 - SettingsOperations
+        found = build_settings(config, _settings(), token)
+        if found is None:
+            msg = "no settings table is configured: set [portal.monitoring] settings_table"
+            raise RuntimeError(msg)
+        return found
+
+    access = portal.access
+    if not on_behalf_of and not access.local_author:
+        access = copy.copy(access)
+        access.local_author = portal.local.email  # a local write is signed with the user the portal runs as
+    found = settings_of(config)
+    job = found.job if isinstance(found, Settings) else None
+    work = Workspace(ops_for, job_id=job, on_behalf_of=on_behalf_of, access=access, cache=ReadCache())
+    app = FastAPI(title="Monitoring API", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.workspace = work
+
+    @app.exception_handler(HTTPException)
+    async def not_found(_request: Any, error: HTTPException) -> JSONResponse:  # noqa: ANN401
+        return JSONResponse({"error": str(error.detail).lower()}, error.status_code)
+
+    has_table = isinstance(found, Settings) and found.settings_table is not None
+    register_routes(app, work, settings_for if has_table else None, prefix="")
+    portal.shared["monitoring"] = app
+    return API_PATH, app

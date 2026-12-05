@@ -23,6 +23,10 @@ TOKEN = "k" * 40
 BEARER = {"authorization": f"Bearer {TOKEN}"}
 
 
+#: The built-ins these tests are about; other panels registered by sibling specs must not change their lists.
+ONLY_ABOUT = ("bricksmith.portal.panels.about",)
+
+
 class Point:
     def __init__(self, value: object) -> None:
         self.name, self.value = "point", value
@@ -71,7 +75,7 @@ def queue() -> Queue:
 
 
 def _local(tmp_path: Path, queue: Queue, **options: Any) -> TestClient:  # noqa: ANN401
-    registry = Registry.load(plugins=[Point(queue), Point(Missing())])
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(queue), Point(Missing())])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(refresh_seconds=30), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"), **options,

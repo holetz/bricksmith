@@ -69,7 +69,7 @@ class Failing(Panel):
 
 
 def _client(tmp_path: Path, panels: list[Panel], **options: Any) -> TestClient:  # noqa: ANN401
-    registry = Registry.load(plugins=[Point(p) for p in panels])
+    registry = Registry.load(builtins=(), plugins=[Point(p) for p in panels])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN),
         access=Access(local_author="ana"), **options,
@@ -102,7 +102,7 @@ def test_the_context_carries_the_callers_token_on_behalf_of_the_user_only(tmp_pa
     panel = Mounter()
     local = _client(tmp_path, [panel])
     assert local.get("/api/panels/mounter/who", headers=BEARER).json() == {"token": None}
-    registry = Registry.load(plugins=[Point(panel)])
+    registry = Registry.load(builtins=(), plugins=[Point(panel)])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=("app.example",), on_behalf_of=True
     )

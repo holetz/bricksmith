@@ -1,0 +1,219 @@
+"""The stability and model-monitoring panels over fake warehouses: availability, summary, inbox and the mounted API."""
+# ruff: noqa: PT018, ARG001, ARG002 - dense assertions and fakes that keep the signatures they stand for
+
+from __future__ import annotations
+
+import logging
+from typing import TYPE_CHECKING, Any
+
+import pytest
+from starlette.testclient import TestClient
+
+from bricksmith.app.access import Access
+from bricksmith.monitor.model.ops import ModelOperations
+from bricksmith.monitor.stability.ops import Operations
+from bricksmith.portal import monitoring
+from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panel import PortalContext
+from bricksmith.portal.panels.model_monitoring import PANEL as MODELS
+from bricksmith.portal.panels.stability import PANEL as STABILITY
+from bricksmith.portal.registry import BUILTINS, Registry
+from bricksmith.portal.server import create_portal
+from bricksmith.portal.session import Session
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
+    from pathlib import Path
+
+HOST = "127.0.0.1:9000"
+TOKEN = "t" * 40
+BEARER = {"authorization": f"Bearer {TOKEN}"}
+JSON = {**BEARER, "content-type": "application/json"}
+NOW = "2026-02-01T00:00:00+00:00"
+TABLES = {"monitoring": {"scope": "main.mon", "settings_table": "main.mon.settings"}}
+CONFIG = PortalConfig(profile="free", warehouse="wh1", tables=TABLES)
+
+
+class Sql:
+    """A warehouse answering by table name; every statement is recorded."""
+
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, dict[str, object]]] = []
+
+    def run(self, statement: str, params: Any = None) -> list[dict[str, Any]]:  # noqa: ANN401
+        self.calls.append((statement, dict(params or {})))
+        if not statement.startswith("SELECT"):
+            return []
+        if "stability_datasets" in statement:
+            return [
+                {"dataset": "orders", "status": "red", "open_alerts": 2},
+                {"dataset": "customers", "status": "yellow", "open_alerts": 1},
+                {"dataset": "ledger", "status": "green", "open_alerts": 0},
+            ]
+        if "stability_open_alerts" in statement:
+            return [
+                {"dataset": "orders", "alert_id": "a1", "severity": "critical", "state": "open", "message": "psi high"},
+                {"dataset": "orders", "alert_id": "a2", "severity": "warning", "state": "open"},
+                {"dataset": "customers", "alert_id": "a3", "severity": "critical", "state": "accepted"},
+            ]
+        if "model_status" in statement:
+            return [
+                {"model": "churn", "model_version": "3", "monitoring_period": "2026-01", "light": "green", "errors": 0},
+                {
+                    "model": "churn",
+                    "model_version": "3",
+                    "monitoring_period": "2026-02",
+                    "light": "yellow",
+                    "errors": 0,
+                },
+                {"model": "fraud", "model_version": "1", "monitoring_period": "2026-02", "light": "green", "errors": 2},
+            ]
+        if "model_monitoring_open_alerts" in statement:
+            return [{"model": "churn", "alert_id": "m1", "severity": "critical", "state": "", "message": "auc low"}]
+        return []
+
+
+class Settings:
+    """A settings table holding one proposal awaiting an approver."""
+
+    def __init__(self) -> None:
+        self.appended: list[dict[str, Any]] = []
+
+    def rows(self, monitor: str | None = None, entity: str | None = None) -> list[dict[str, Any]]:
+        every = [
+            {"change_id": "c1", "monitor": "stability", "entity": "orders", "kind": "limits", "key": "psi",
+             "state": "proposed", "created_at": NOW, "author": "bo", "body": "{}"},
+            {"change_id": "c2", "monitor": "model", "entity": "churn", "kind": "limits", "key": "auc",
+             "state": "applied", "created_at": NOW, "author": "bo", "body": "{}"},
+        ]  # fmt: skip
+        return [r for r in every if (not monitor or r["monitor"] == monitor) and (not entity or r["entity"] == entity)]
+
+    def append(self, row: dict[str, Any]) -> None:
+        self.appended.append(row)
+
+
+@pytest.fixture
+def sql(monkeypatch: pytest.MonkeyPatch) -> Sql:
+    """Put the fake warehouse behind both monitors (the real operations over fake SQL) and the settings table."""
+    fake, table = Sql(), Settings()
+
+    def ops(config: PortalConfig, settings: monitoring.Settings, token: str | None) -> Mapping[str, Any]:
+        return {
+            "stability": Operations(fake, settings.scope, now=lambda: NOW),
+            "model": ModelOperations(fake, settings.scope, now=lambda: NOW),
+        }
+
+    monkeypatch.setattr(monitoring, "build_ops", ops)
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: table)
+    return fake
+
+
+def _ctx(tmp_path: Path, config: PortalConfig = CONFIG) -> PortalContext:
+    return PortalContext(tmp_path, config, identity="ana", role=None)
+
+
+def test_the_panels_are_built_in_and_say_what_is_missing(tmp_path: Path) -> None:
+    assert "bricksmith.portal.panels.stability" in BUILTINS and "bricksmith.portal.panels.model_monitoring" in BUILTINS
+    assert (STABILITY.section, MODELS.section) == ("engineering", "data")
+    assert STABILITY.available(_ctx(tmp_path)) is None
+    assert "no warehouse" in str(STABILITY.available(_ctx(tmp_path, PortalConfig(profile="free", tables=TABLES))))
+    assert "no scope" in str(MODELS.available(_ctx(tmp_path, PortalConfig(profile="free", warehouse="w"))))
+    assert "no profile" in str(MODELS.available(_ctx(tmp_path, PortalConfig(warehouse="w", tables=TABLES))))
+    bad = PortalConfig(profile="free", warehouse="w", tables={"monitoring": {"scope": "a.b", "oops": 1}})
+    assert "unknown keys: oops" in str(STABILITY.available(_ctx(tmp_path, bad)))
+    registry = Registry.load(enabled=["stability", "model-monitoring"])
+    summary = registry.summary(STABILITY, _ctx(tmp_path, PortalConfig()))
+    assert summary.state == "unknown" and "no warehouse" in summary.reason
+
+
+def test_stability_summary_is_critical_with_the_counts_and_the_inbox_lists_what_waits(tmp_path: Path, sql: Sql) -> None:
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert summary.state == "critical"
+    assert summary.waiting == 2
+    assert summary.text == "3 datasets: 1 red, 1 yellow, 1 critical alert, 1 proposal waiting"
+    assert summary.source == "stability monitoring tables"
+    items = {i.id: i for i in STABILITY.inbox(_ctx(tmp_path))}
+    assert set(items) == {"alert:orders:a1", "proposal:c1"}  # the warning and the accepted alert wait for no one
+    assert items["alert:orders:a1"].state == "critical" and items["alert:orders:a1"].title == "orders: psi high"
+    assert items["alert:orders:a1"].href == "#/stability/orders~alerts"
+    assert items["proposal:c1"].state == "attention" and items["proposal:c1"].href == "#/stability/orders~settings"
+    assert STABILITY.reads()["status"](_ctx(tmp_path), {})["entities"][0] == {
+        "name": "orders", "status": "red", "open_alerts": 2, "state": "critical",
+    }  # fmt: skip
+
+
+def test_model_summary_takes_the_latest_period_of_each_version(tmp_path: Path, sql: Sql) -> None:
+    summary = MODELS.summary(_ctx(tmp_path))
+    assert summary.state == "critical"  # the lights are yellow, but one critical alert is open
+    assert summary.text == "2 models: 0 red, 2 yellow, 1 critical alert"
+    rows = {r["name"]: r["state"] for r in MODELS.reads()["status"](_ctx(tmp_path), {})["entities"]}
+    assert rows == {"churn": "attention", "fraud": "attention"}  # churn v3's latest period is yellow, fraud has errors
+
+
+def test_a_healthy_estate_is_ok_and_waits_for_no_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Quiet:
+        def status(self) -> list[dict[str, Any]]:
+            return [{"dataset": "ledger", "status": "green"}]
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            return []
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Quiet()})
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert (summary.state, summary.waiting, summary.text) == ("ok", 0, "1 datasets: 0 red, 0 yellow")
+
+
+def _portal(tmp_path: Path, **options: Any) -> TestClient:  # noqa: ANN401
+    registry = Registry.load(enabled=["stability", "model-monitoring"])
+    app = create_portal(
+        registry, project=tmp_path, config=CONFIG, allowed_hosts=(HOST,), session=Session(TOKEN),
+        access=Access(local_author="ana"), **options,
+    )  # fmt: skip
+    return TestClient(app, base_url=f"http://{HOST}")
+
+
+def test_the_mounted_api_serves_the_apps_reads_and_appends_the_apps_rows(
+    tmp_path: Path, sql: Sql, caplog: pytest.LogCaptureFixture
+) -> None:
+    client = _portal(tmp_path)
+    assert client.get("/api/monitoring/overview").status_code == 401  # behind the session
+    assert (
+        client.get("/api/monitoring/overview", headers=BEARER).json()["monitors"]["stability"][0]["dataset"] == "orders"
+    )
+    assert client.get("/api/monitoring/model/status", headers=BEARER).status_code == 200
+    assert client.get("/api/monitoring/policy", headers=BEARER).json()["policy"]["resolutions"]["model"] == []
+    assert client.get("/api/monitoring/settings?monitor=stability&name=orders", headers=BEARER).status_code == 200
+    decision = {"name": "orders", "alert_id": "a1", "action": "closed", "resolution": "false_positive", "reason": "ok"}
+    with caplog.at_level(logging.INFO, logger="bricksmith.app.audit"):
+        reply = client.post("/api/monitoring/stability/action", headers=JSON, json={**decision, "author": "mallory"})
+    assert reply.status_code == 200
+    assert reply.json()["action"]["author"] == "ana"  # signed with the identity, never the body
+    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
+    assert "route=POST /api/monitoring/stability/action outcome=200" in caplog.text
+    assert client.get("/api/monitoring/stability/nope", headers=BEARER).json() == {"error": "not found"}
+
+
+def test_read_only_refuses_the_decision_before_it_reaches_the_warehouse(tmp_path: Path, sql: Sql) -> None:
+    client = _portal(tmp_path, read_only=True)
+    body = {"name": "orders", "alert_id": "a1", "action": "closed", "reason": "ok"}
+    assert client.post("/api/monitoring/stability/action", headers=JSON, json=body).status_code == 403
+    assert not [c for c in sql.calls if c[0].startswith("INSERT")]
+
+
+def test_without_a_settings_table_the_parameter_routes_answer_404(tmp_path: Path, sql: Sql) -> None:
+    config = PortalConfig(profile="free", warehouse="w", tables={"monitoring": {"scope": "main.mon"}})
+    registry = Registry.load(enabled=["stability"])
+    app = create_portal(
+        registry, project=tmp_path, config=config, allowed_hosts=(HOST,), session=Session(TOKEN),
+        access=Access(local_author="ana"),
+    )  # fmt: skip
+    client = TestClient(app, base_url=f"http://{HOST}")
+    assert client.get("/api/monitoring/settings?monitor=stability&name=orders", headers=BEARER).status_code == 404
+
+
+def test_the_portal_reports_both_panels_through_its_summary_route(tmp_path: Path, sql: Sql) -> None:
+    body = _portal(tmp_path).get("/api/summary", headers=BEARER).json()
+    states = {p["id"]: p["state"] for p in body["panels"]}
+    assert states == {"stability": "critical", "model-monitoring": "critical"}
+    assert body["waiting"] == 3  # stability: an alert and a proposal; model monitoring: one alert
