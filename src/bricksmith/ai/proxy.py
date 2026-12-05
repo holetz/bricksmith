@@ -8,7 +8,9 @@ chunk, so server-sent event streams flow as they arrive. Standard library only.
 from __future__ import annotations
 
 import json
+import re
 import urllib.error
+import urllib.parse
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import TYPE_CHECKING, cast
@@ -22,7 +24,10 @@ LOOPBACK_HOSTS: frozenset[str] = frozenset({"127.0.0.1", "::1", "localhost"})
 PREFIX = "/v1"
 CHUNK = 65536
 UPSTREAM_TIMEOUT = 600.0
+HTTP_BAD_REQUEST = 400
+HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
+HTTP_UNSUPPORTED_MEDIA = 415
 HTTP_BAD_GATEWAY = 502
 # Credentials the client sent are discarded; hop-by-hop headers are never forwarded.
 _DROP_REQUEST = frozenset(
@@ -42,6 +47,43 @@ _DROP_REQUEST = frozenset(
     }
 )
 _DROP_RESPONSE = frozenset({"connection", "keep-alive", "transfer-encoding", "content-length"})
+
+
+# A percent-encoded dot, separator or control character could smuggle a dot segment past the checks.
+_UNSAFE_ESCAPE = re.compile(r"%(?:2[eEfF]|5[cC]|[01][0-9a-fA-F]|7[fF])")
+
+
+def _host_is_loopback(value: str | None, port: int) -> bool:
+    """Return whether a ``Host`` header names a loopback host with the bound ``port`` (DNS-rebinding defence)."""
+    if not value:
+        return False
+    try:
+        parts = urllib.parse.urlsplit(f"//{value}")
+        bound = parts.port
+    except ValueError:
+        return False
+    return parts.hostname in LOOPBACK_HOSTS and bound == port
+
+
+def _origin_is_loopback(value: str) -> bool:
+    """Return whether an ``Origin`` header is an http(s) origin on a loopback host."""
+    try:
+        parts = urllib.parse.urlsplit(value)
+        host = parts.hostname
+    except ValueError:
+        return False
+    return parts.scheme in {"http", "https"} and host in LOOPBACK_HOSTS
+
+
+def _path_is_clean(target: str) -> bool:
+    """Return whether the request path has no dot segments, backslashes, encoded separators or empty inner segments."""
+    path = target.split("?", 1)[0]
+    if "\\" in target or "#" in target or _UNSAFE_ESCAPE.search(path):
+        return False
+    segments = path.split("/")[1:]
+    if segments and segments[-1] == "":
+        segments = segments[:-1]
+    return all(segment not in {"", ".", ".."} for segment in segments)
 
 
 def check_loopback(host: str) -> str:
@@ -84,9 +126,29 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _forward(self, method: str) -> None:
+    def _refusal(self, method: str) -> tuple[int, str, str] | None:
+        """Return ``(status, code, message)`` for a request that must never carry the workspace token."""
         if not (self.path == PREFIX or self.path.startswith((PREFIX + "/", PREFIX + "?"))):
-            self._json_error(HTTP_NOT_FOUND, "not_found", f"only {PREFIX}/... is proxied")
+            return HTTP_NOT_FOUND, "not_found", f"only {PREFIX}/... is proxied"
+        if not _host_is_loopback(self.headers.get("Host"), int(self.proxy.server_address[1])):
+            return HTTP_FORBIDDEN, "bad_host", "the Host header must be a loopback address with the proxy port"
+        origin = self.headers.get("Origin")
+        if origin is not None and not _origin_is_loopback(origin):
+            return HTTP_FORBIDDEN, "bad_origin", "requests from a foreign origin are refused"
+        if not _path_is_clean(self.path):
+            return HTTP_BAD_REQUEST, "bad_path", "dot segments, backslashes and encoded separators are refused"
+        if method == "POST":
+            media = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+            if media != "application/json":
+                return HTTP_UNSUPPORTED_MEDIA, "unsupported_media_type", "a POST must be application/json"
+        return None
+
+    def _forward(self, method: str) -> None:
+        refusal = self._refusal(method)
+        if refusal is not None:
+            status, code, message = refusal
+            self.close_connection = True
+            self._json_error(status, code, message)
             return
         length = int(self.headers.get("Content-Length") or 0)
         body = self.rfile.read(length) if length else None
