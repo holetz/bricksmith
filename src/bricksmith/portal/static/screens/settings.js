@@ -1,0 +1,113 @@
+// The "settings" screen: the portal and AI settings of bricksmith.toml, a readable preview of the change as a diff and a
+// validated save. Only changed fields are sent; the server validates, edits only those keys and writes atomically.
+import { html, useResource, ResourceView, useState, api } from "/static/js/kit.js";
+
+function linkStyle() {
+  if (document.getElementById("support-screen-css")) return;
+  const link = document.createElement("link");
+  link.id = "support-screen-css";
+  link.rel = "stylesheet";
+  link.href = "/static/screens/support.css";
+  document.head.appendChild(link);
+}
+
+const blank = (v) => (v === null || v === undefined ? "" : String(v));
+const orNull = (v) => (v.trim() === "" ? null : v.trim());
+
+function initial(data) {
+  const all = data.panels.map((p) => p.id);
+  const chosen = data.portal.panels;
+  return {
+    profile: blank(data.portal.profile),
+    warehouse: blank(data.portal.warehouse),
+    refresh_seconds: String(data.portal.refresh_seconds),
+    notifications: data.portal.notifications,
+    panels: chosen === null ? all : chosen,
+    ai_default: blank(data.ai.default),
+    ai_model: blank(data.ai.model),
+  };
+}
+
+// The body of a save: only what differs from the loaded values; "every panel checked" is no `panels` key at all.
+function changes(data, form) {
+  const was = initial(data);
+  const all = data.panels.map((p) => p.id);
+  const body = {};
+  for (const key of ["profile", "warehouse", "ai_default", "ai_model"]) {
+    if (form[key] !== was[key]) body[key] = orNull(form[key]);
+  }
+  if (form.refresh_seconds !== was.refresh_seconds) body.refresh_seconds = Number(form.refresh_seconds);
+  if (form.notifications !== was.notifications) body.notifications = form.notifications;
+  const same = form.panels.length === was.panels.length && form.panels.every((p) => was.panels.includes(p));
+  if (!same) body.panels = form.panels.length === all.length ? null : form.panels;
+  return body;
+}
+
+function Form({ data, reload }) {
+  linkStyle();
+  const [form, setForm] = useState(() => initial(data));
+  const [diff, setDiff] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const set = (key, value) => { setForm({ ...form, [key]: value }); setDiff(null); setNotice(null); };
+  const togglePanel = (id) => set("panels", form.panels.includes(id) ? form.panels.filter((p) => p !== id) : [...form.panels, id]);
+  const body = changes(data, form);
+  const dirty = Object.keys(body).length > 0;
+
+  const send = async (dry) => {
+    setBusy(true);
+    setNotice(null);
+    try {
+      const done = await api("/api/panels/settings/save", { method: "POST", body: { ...body, dry_run: dry } });
+      if (dry) setDiff(done.diff);
+      else { setNotice({ ok: true, text: done.changed ? "Saved to bricksmith.toml." : "Nothing changed." }); setDiff(null); reload(); }
+    } catch (error) {
+      setNotice({ ok: false, text: error.message });
+    }
+    setBusy(false);
+  };
+
+  return html`<div class="support" data-test="settings">
+    ${data.problem ? html`<div class="state-view error" role="alert" data-test="file-problem"><strong>Error</strong> ${data.problem}</div>` : null}
+    ${data.read_only ? html`<div class="state-view" role="status" data-test="read-only">The portal is read-only: settings can be read but not saved.</div>` : null}
+    <form onSubmit=${(e) => { e.preventDefault(); send(false); }} aria-label="Portal settings">
+      <label class="field">Databricks profile
+        <input type="text" name="profile" value=${form.profile} onInput=${(e) => set("profile", e.target.value)} />
+        <span class="hint">An explicit profile name, never DEFAULT. Only the name is stored.</span></label>
+      <label class="field">Warehouse id
+        <input type="text" name="warehouse" value=${form.warehouse} onInput=${(e) => set("warehouse", e.target.value)} /></label>
+      <label class="field">Refresh interval (seconds)
+        <input type="number" name="refresh_seconds" min="5" value=${form.refresh_seconds} onInput=${(e) => set("refresh_seconds", e.target.value)} />
+        <span class="hint">At least 5.</span></label>
+      <label class="check"><input type="checkbox" name="notifications" checked=${form.notifications}
+        onChange=${(e) => set("notifications", e.target.checked)} /> Desktop notifications for alerts</label>
+      <fieldset><legend>Enabled panels</legend>
+        ${data.panels.map((p) => html`<label class="check"><input type="checkbox" name="panel" value=${p.id}
+          checked=${form.panels.includes(p.id)} onChange=${() => togglePanel(p.id)} /> ${p.title}</label>`)}</fieldset>
+      <label class="field">AI provider
+        <select name="ai_default" value=${form.ai_default} onChange=${(e) => set("ai_default", e.target.value)}>
+          <option value="">(not set)</option>
+          ${data.ai.providers.map((p) => html`<option value=${p.name} selected=${form.ai_default === p.name}>${p.name} (${p.kind})</option>`)}
+        </select></label>
+      <label class="field">AI model
+        <input type="text" name="ai_model" value=${form.ai_model} onInput=${(e) => set("ai_model", e.target.value)} />
+        <span class="hint">The model of the selected provider.</span></label>
+      <div class="actions">
+        <button type="button" class="btn" data-test="preview" disabled=${!dirty || busy} onClick=${() => send(true)}>Preview change</button>
+        <button type="submit" class="btn primary" data-test="save" disabled=${!dirty || busy || data.read_only}>Save</button>
+      </div>
+    </form>
+    ${notice ? html`<div class=${"notice " + (notice.ok ? "notice-ok" : "notice-error")} role=${notice.ok ? "status" : "alert"}
+      data-test="notice">${notice.ok ? "✓" : "✕"} ${notice.text}</div>` : null}
+    ${diff !== null ? html`<section><h2>Preview</h2>${diff ? html`<pre data-test="diff" tabindex="0" aria-label="Change to bricksmith.toml">${diff}</pre>`
+      : html`<p data-test="no-change">No change to write.</p>`}</section>` : null}
+    <section><h2>Current file</h2>
+      ${data.exists ? html`<pre data-test="file" tabindex="0" aria-label="Current bricksmith.toml">${data.text}</pre>`
+        : html`<p class="muted" data-test="no-file">There is no bricksmith.toml yet; a save creates it.</p>`}</section>
+  </div>`;
+}
+
+export default function Settings({ panel, tick }) {
+  const current = useResource(`/api/panels/${encodeURIComponent(panel.id)}/current`, tick);
+  return html`<${ResourceView} resource=${current}>${(data) => html`<${Form} data=${data} reload=${current.reload} key=${data.text} />`}<//>`;
+}

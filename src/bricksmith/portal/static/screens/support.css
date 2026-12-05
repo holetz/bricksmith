@@ -1,0 +1,27 @@
+/* The help, settings and states screens' own rules, linked by their screens (the content security policy allows no inline style). */
+.support section + section { margin-top: var(--space-md); }
+.support h2 { font-size: var(--text-md); margin: 0 0 var(--space-sm); }
+.support .search { display: flex; flex-direction: column; gap: 2px; max-width: 28rem; margin-bottom: var(--space-md); font-size: var(--text-sm); }
+.support input[type="text"], .support input[type="search"], .support input[type="number"], .support select {
+  font: var(--text-md) var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: var(--space-xs) var(--space-sm);
+}
+.support .entries { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); }
+.support .entry { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); display: grid; gap: var(--space-xs); }
+.support .entry h3 { font-size: var(--text-md); }
+.support .entry .meta { color: var(--muted); font-size: var(--text-sm); }
+.support table { border-collapse: collapse; width: 100%; max-width: 40rem; }
+.support th, .support td { text-align: left; border-bottom: 1px solid var(--border); padding: var(--space-xs) var(--space-sm); }
+.support caption { text-align: left; font-weight: 600; padding-bottom: var(--space-xs); }
+.support form { display: grid; gap: var(--space-md); max-width: 36rem; }
+.support .field { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
+.support .field .hint { color: var(--muted); }
+.support .check { display: flex; align-items: center; gap: var(--space-sm); }
+.support fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
+.support fieldset legend { font-weight: 600; padding: 0 var(--space-xs); }
+.support .actions { display: flex; gap: var(--space-sm); }
+.support pre { background: var(--surface-2); border-radius: var(--radius-sm); padding: var(--space-sm); overflow-x: auto; margin: 0; font-family: var(--mono); font-size: var(--text-sm); }
+.support .gallery { display: grid; gap: var(--space-md); }
+.support .gallery .sample { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
+.support .gallery .sample h3 { font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--space-xs); }
+.support .badges { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
