@@ -4,16 +4,16 @@ from __future__ import annotations
 
 import json
 import os
-import stat
 import subprocess
 import sys
+import tempfile
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-    from pathlib import Path
+    from collections.abc import Callable, Iterator
 
 FAKE_CQ = """#!{python}
 import json, os, sys
@@ -46,7 +46,7 @@ class FakeCq:
         self.dir.mkdir()
         self.script = self.dir / "cq"
         self.script.write_text(FAKE_CQ.format(python=sys.executable))
-        self.script.chmod(self.script.stat().st_mode | stat.S_IXUSR)
+        self.launcher = [sys.executable, str(self.script)]  # never exec the fresh file: ETXTBSY
         self.responses: dict[str, dict[str, object]] = {}
         self.save()
         os.environ["FAKE_CQ_DIR"] = str(self.dir)
@@ -63,6 +63,13 @@ class FakeCq:
         if not path.exists():
             return []
         return [json.loads(line) for line in path.read_text().splitlines()]
+
+
+@pytest.fixture
+def tmp_path() -> Iterator[Path]:
+    """A private directory outside pytest's shared base temp, which a concurrent session may prune."""
+    with tempfile.TemporaryDirectory(prefix="bricksmith-work-") as name:
+        yield Path(name)
 
 
 @pytest.fixture

@@ -92,6 +92,7 @@ class QuenchingCliSource:
         self.ttl = ttl
         self._clock = clock
         self._cache: dict[tuple[str, ...], tuple[float, str | None, Any]] = {}
+        self._stderr = ""
 
     # -- plumbing -----------------------------------------------------------------------
 
@@ -129,6 +130,7 @@ class QuenchingCliSource:
             _fail("work-launcher-failed", str(exc), cause=exc)
         if len(done.stdout) > self.output_cap:
             _fail("work-output-too-large", f"more than {self.output_cap} bytes")
+        self._stderr = done.stderr.strip()[-300:]
         try:
             payload = json.loads(done.stdout) if done.stdout.strip() else None
         except ValueError as exc:
@@ -154,7 +156,7 @@ class QuenchingCliSource:
             return hit[2]
         code, payload = self._run(full)
         if payload is None or (isinstance(payload, dict) and payload.get("ok") is False):
-            raise self._refusal(code, payload)
+            raise self._refusal(code, payload or {"message": self._stderr})
         self._check_envelope(payload)
         self._cache[key] = (self._clock(), ref, payload)
         return payload

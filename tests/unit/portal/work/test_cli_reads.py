@@ -52,7 +52,7 @@ RANK = {
 
 
 def source(fake: FakeCq, tmp_path: Path, **kw: object) -> QuenchingCliSource:
-    return QuenchingCliSource(tmp_path, launcher=[str(fake.script)], **kw)  # type: ignore[arg-type]
+    return QuenchingCliSource(tmp_path, launcher=fake.launcher, **kw)  # type: ignore[arg-type]
 
 
 def test_resolve_launcher_prefers_override(tmp_path: Path) -> None:

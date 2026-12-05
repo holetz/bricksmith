@@ -16,7 +16,7 @@ ENVELOPE = {"schema": "management/v1", "version": "1.8.0", "ok": True}
 
 
 def source(fake: FakeCq, tmp_path: Path) -> QuenchingCliSource:
-    return QuenchingCliSource(tmp_path, launcher=[str(fake.script)], ttl=1000)
+    return QuenchingCliSource(tmp_path, launcher=fake.launcher, ttl=1000)
 
 
 def specs_args(fake: FakeCq) -> list[list[str]]:
