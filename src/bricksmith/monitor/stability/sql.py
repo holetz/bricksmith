@@ -7,6 +7,7 @@ profile through :mod:`bricksmith.clients`) and returns rows as dictionaries.
 
 from __future__ import annotations
 
+import contextlib
 import re
 import time
 from typing import TYPE_CHECKING, Any
@@ -36,7 +37,7 @@ def _sdk_parameter(name: str, value: str | None) -> Any:  # noqa: ANN401 - an SD
 class SqlRunner:
     """Execute statements on one warehouse; ``parameter`` builds one named parameter (injectable for tests)."""
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - the statement bounds are keyword-only knobs
         self,
         workspace: Any,  # noqa: ANN401 - a WorkspaceClient or a fake
         warehouse_id: str,
@@ -44,8 +45,14 @@ class SqlRunner:
         parameter: Callable[[str, str | None], Any] = _sdk_parameter,
         poll_seconds: float = 1.0,
         max_polls: int = 600,
+        timeout_seconds: float | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
-        """Bind the workspace client and the warehouse; a blank warehouse id is refused."""
+        """Bind the workspace client and the warehouse; a blank warehouse id is refused.
+
+        ``timeout_seconds`` bounds one statement: past it the statement is cancelled and the call raises; ``None``
+        keeps the polling limit as the only bound. ``clock`` is the deadline's monotonic clock (a test's override).
+        """
         if not warehouse_id.strip():
             msg = "stability operations need a warehouse id (--warehouse)"
             raise MonitorError(msg)
@@ -54,16 +61,33 @@ class SqlRunner:
         self._parameter = parameter
         self._poll = poll_seconds
         self._max_polls = max_polls
+        self._timeout = timeout_seconds
+        self._clock = clock
+
+    def _first_wait(self) -> str:
+        """Return the first ``wait_timeout``: 30 s, capped by the timeout and never below the API's 5 s minimum."""
+        if self._timeout is None:
+            return "30s"
+        return f"{max(5, min(30, int(self._timeout)))}s"
 
     def run(self, statement: str, params: Parameters | None = None) -> list[dict[str, Any]]:
         """Execute ``statement`` with named ``params``; return its rows (empty for a write)."""
         items = [self._parameter(_checked(k), None if v is None else str(v)) for k, v in (params or {}).items()]
         api = self.workspace.statement_execution
+        started = self._clock()
         response = api.execute_statement(
-            statement=statement, warehouse_id=self.warehouse_id, parameters=items, wait_timeout="30s"
+            statement=statement, warehouse_id=self.warehouse_id, parameters=items, wait_timeout=self._first_wait()
         )
         polls = 0
         while _state(response) in ("PENDING", "RUNNING"):
+            if self._timeout is not None and self._clock() - started >= self._timeout:
+                with contextlib.suppress(Exception):
+                    api.cancel_execution(response.statement_id)
+                msg = (
+                    f"stability sql: statement {response.statement_id} timed out after "
+                    f"{self._timeout:g} s and was cancelled"
+                )
+                raise MonitorError(msg)
             polls += 1
             if polls > self._max_polls:
                 msg = f"stability sql: statement {response.statement_id} did not finish"
