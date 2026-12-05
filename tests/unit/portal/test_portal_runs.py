@@ -1,0 +1,198 @@
+"""The ``runs`` panel over a synthetic run log and trace files: history, progress, timeline data, summary and inbox."""
+
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
+
+import pytest
+from starlette.testclient import TestClient
+
+from bricksmith.app.access import Access
+from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, RunEvents
+from bricksmith.ops.runlog import RunLogSink
+from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panels.runs import PANEL, TRACES, Runs
+from bricksmith.portal.registry import Registry
+from bricksmith.portal.server import create_portal
+from bricksmith.portal.session import Session
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+HOST = "127.0.0.1:9000"
+TOKEN = "k" * 40
+BEARER = {"authorization": f"Bearer {TOKEN}"}
+START = datetime(2026, 3, 4, 8, 0, tzinfo=UTC)
+
+
+class Point:
+    def __init__(self, value: object) -> None:
+        self.name, self.value = "runs", value
+
+    def load(self) -> object:
+        return self.value
+
+
+def _events(sink: RunLogSink, run_id: str, start: datetime, steps: list[tuple[int, str, dict]]) -> None:
+    """Emit ``steps`` (seconds after ``start``, kind, values) for one run."""
+    times = iter([start + timedelta(seconds=s) for s, _, _ in steps])
+    events = RunEvents(sink, "fp", run_id=run_id, clock=lambda: next(times))
+    for _, kind, values in steps:
+        events.emit(kind, **values)
+
+
+def write_log(project: Path) -> None:
+    """Three runs: an old success (the expected durations), a failure, and a running one with a stuck task."""
+    sink = RunLogSink.for_project(project)
+    _events(sink, "r1", START - timedelta(days=2), [
+        (0, RUN_STARTED, {"fields": {"tasks": 3}}),
+        (0, TASK_STARTED, {"task_id": "load", "attempt": 1}),
+        (100, TASK_FINISHED, {"task_id": "load", "attempt": 1, "state": "succeeded", "seconds": 100.0}),
+        (100, TASK_STARTED, {"task_id": "clean", "attempt": 1}),
+        (400, TASK_FINISHED, {"task_id": "clean", "attempt": 1, "state": "succeeded", "seconds": 300.0}),
+        (400, RUN_FINISHED, {"state": "succeeded"}),
+    ])  # fmt: skip
+    _events(sink, "r2", START - timedelta(hours=1), [
+        (0, RUN_STARTED, {"fields": {"tasks": 3}}),
+        (0, TASK_STARTED, {"task_id": "load", "attempt": 1}),
+        (90, TASK_FINISHED, {"task_id": "load", "attempt": 1, "state": "succeeded", "seconds": 90.0}),
+        (95, TASK_STARTED, {"task_id": "clean", "attempt": 1}),
+        (120, TASK_FINISHED, {"task_id": "clean", "attempt": 1, "state": "failed", "seconds": 25.0,
+                              "error": ValueError("bad rows")}),
+        (120, TASK_FINISHED, {"task_id": "report", "state": "blocked", "fields": {"blocked_by": ["clean"]}}),
+        (121, RUN_FINISHED, {"state": "failed"}),
+    ])  # fmt: skip
+    _events(sink, "r3", START, [
+        (0, RUN_STARTED, {"fields": {"tasks": 2}}),
+        (0, TASK_STARTED, {"task_id": "load", "attempt": 1}),
+        (80, TASK_FINISHED, {"task_id": "load", "attempt": 1, "state": "succeeded", "seconds": 80.0}),
+        (80, TASK_STARTED, {"task_id": "clean", "attempt": 1}),
+    ])  # fmt: skip
+
+
+TRACE = {
+    "run_id": "q7", "source": "project queue", "started": "2026-03-04T07:30:00+00:00",
+    "tasks": [
+        {"id": "a", "lane": "ingest", "planned_seconds": 60, "actual_start": 0, "actual_end": 50, "state": "succeeded"},
+        {"id": "b", "lane": "model", "depends_on": ["a"], "planned_start": 60, "planned_seconds": 120,
+         "actual_start": 55, "actual_end": 200, "state": "succeeded"},
+    ],
+}  # fmt: skip
+
+
+@pytest.fixture
+def project(tmp_path: Path) -> Path:
+    write_log(tmp_path)
+    (tmp_path / TRACES).mkdir(parents=True)
+    (tmp_path / TRACES / "q7.json").write_text(json.dumps(TRACE), encoding="utf-8")
+    (tmp_path / TRACES / "broken.json").write_text('{"run_id": "x", "tasks": [{"id": "a", "state": "?"}]}', "utf-8")
+    return tmp_path
+
+
+def _ctx(project: Path) -> PortalContext:
+    return PortalContext(project, PortalConfig(), identity="ana@example.com", role="viewer")
+
+
+def _at(hours: float) -> Runs:
+    return Runs(now=lambda: START + timedelta(hours=hours))
+
+
+def test_the_module_panel_keeps_the_contract() -> None:
+    assert check(PANEL) is None
+    assert (PANEL.id, PANEL.section) == ("runs", "engineering")
+    assert PANEL.screen is not None
+    assert PANEL.screen.is_file()
+
+
+def test_history_merges_the_run_log_and_the_traces_and_lists_bad_files(project: Path) -> None:
+    found = _at(0.5).read_runs(_ctx(project), {})
+    assert [(r["run_id"], r["origin"], r["state"]) for r in found["runs"]] == [
+        ("r3", "run log", "running"), ("q7", "trace q7.json", "succeeded"), ("r2", "run log", "failed"),
+        ("r1", "run log", "succeeded"),
+    ]  # fmt: skip
+    assert found["runs"][2]["progress"] == {"total": 3, "done": 3, "failed": 1, "blocked": 1, "running": 0,
+                                            "pending": 0}  # fmt: skip
+    assert found["problems"][0]["file"] == "broken.json"
+    assert "state must be one of" in found["problems"][0]["error"]
+
+
+def test_a_run_has_its_trace_with_expected_durations_critical_path_and_blocks(project: Path) -> None:
+    run = _at(0.5).read_run(_ctx(project), {"run_id": "r2"})
+    tasks = {t["id"]: t for t in run["trace"]["tasks"]}
+    assert (tasks["load"]["planned_seconds"], tasks["load"]["actual_end"]) == (100.0, 90.0)
+    assert (tasks["clean"]["planned_start"], tasks["clean"]["planned_seconds"]) == (0.0, 300.0)
+    assert tasks["clean"]["error"] == "bad rows"
+    assert tasks["report"]["depends_on"] == ["clean"]
+    assert run["critical_path"] == ["clean", "report"]
+    assert run["blocks"] == {"clean": ["report"]}
+    assert (run["state"], run["origin"], run["stuck"]) == ("failed", "run log", [])
+    assert run["finished"].startswith("2026-03-04T07:02:01")
+    assert run["elapsed"] == 121.0  # a finished run's duration, never the time since it started
+
+
+def test_the_default_run_is_the_latest_and_an_unknown_one_is_404(project: Path) -> None:
+    from bricksmith.app.guards import Refused  # noqa: PLC0415
+
+    assert _at(0.5).read_run(_ctx(project), {})["run_id"] == "r3"
+    with pytest.raises(Refused, match="no run nothing"):
+        _at(0.5).read_run(_ctx(project), {"run_id": "nothing"})
+
+
+def test_summary_and_inbox_name_failed_runs_and_stuck_tasks(project: Path) -> None:
+    early = _at(0.5)
+    assert early.read_run(_ctx(project), {})["stuck"] == []
+    summary = early.summary(_ctx(project))
+    assert (summary.state, summary.waiting) == ("attention", 1)
+    assert summary.text == "latest r3: running · 1/2 done"
+    late = _at(3)
+    stuck = late.read_run(_ctx(project), {})["stuck"]
+    assert stuck == [{"run_id": "r3", "task_id": "clean", "running_seconds": 10720, "expected_seconds": 300.0}]
+    items = late.inbox(_ctx(project))
+    assert [(i.id, i.kind, i.href) for i in items] == [
+        ("run-r2", "failed-run", "#/runs/r2"), ("stuck-r3-clean", "stuck-task", "#/runs/r3"),
+    ]  # fmt: skip
+    much_later = _at(30)
+    assert [i.id for i in much_later.inbox(_ctx(project))] == ["stuck-r3-clean"]
+
+
+def test_without_runs_the_panel_is_ok_and_says_so(tmp_path: Path) -> None:
+    summary = Runs().summary(_ctx(tmp_path))
+    assert (summary.state, summary.text) == ("ok", "no run recorded yet")
+    assert Runs().read_runs(_ctx(tmp_path), {}) == {"runs": [], "problems": []}
+
+
+def test_a_finished_latest_run_is_ok_or_running(tmp_path: Path) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _events(sink, "only", START, [(0, RUN_STARTED, {}), (0, TASK_STARTED, {"task_id": "a", "attempt": 1})])
+    assert _at(0.1).summary(_ctx(tmp_path)).state == "running"
+    _events(sink, "only", START, [(5, TASK_FINISHED, {"task_id": "a", "state": "succeeded", "seconds": 5.0}),
+                                  (5, RUN_FINISHED, {"state": "succeeded"})])  # fmt: skip
+    assert _at(0.1).summary(_ctx(tmp_path)).state == "ok"
+
+
+@pytest.fixture
+def client(project: Path) -> Iterator[TestClient]:
+    registry = Registry.load(builtins=(), plugins=[Point(_at(0.5))])
+    app = create_portal(
+        registry, project=project, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN),
+        access=Access(local_author="ana@example.com"),
+    )  # fmt: skip
+    with TestClient(app, base_url=f"http://{HOST}") as found:
+        yield found
+
+
+def test_the_routes_serve_the_history_one_run_and_the_screen(client: TestClient) -> None:
+    assert [r["run_id"] for r in client.get("/api/panels/runs/runs", headers=BEARER).json()["runs"]][:2] == ["r3", "q7"]
+    run = client.get("/api/panels/runs/run?run_id=q7", headers=BEARER).json()
+    assert (run["critical_path"], run["origin"], run["elapsed"]) == (["a", "b"], "trace q7.json", 200.0)
+    assert client.get("/api/panels/runs/run", headers=BEARER).json()["elapsed"] == 1800.0  # running: since start
+    missing = client.get("/api/panels/runs/run?run_id=zz", headers=BEARER)
+    assert (missing.status_code, missing.json()["error"]) == (404, "no run zz")
+    assert "export default function RunsScreen" in client.get("/screens/runs.js", headers=BEARER).text
+    listed = client.get("/api/panels", headers=BEARER).json()["panels"][0]
+    assert listed["cli"].startswith("bricksmith portal panels --panel runs --project ")
+    assert listed["source"] == ".bricksmith/runlog/events.jsonl and .bricksmith/traces/*.json"

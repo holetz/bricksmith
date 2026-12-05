@@ -35,6 +35,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   bar per wave, its stage mix, the members at risk and its dates, and a **Gantt** over the schedule's own start, target
   and end dates with dependency edges, the critical path, a today line, week and month zoom and the specs without dates
   listed apart. Dates are read, never invented.
+- The portal gains a **Models** panel (Data section): the Unity Catalog registered models of the scopes in
+  `[portal.models]` with their aliases, version counts, latest version and model-monitoring state, and a model view with
+  each version's state, aliases and the review events and alias history `bricksmith model` records as tags. It is
+  read-only over the registry; **Open review** captures a spec through the quenching launcher and changes nothing else.
 - The portal gains an **assistant drawer** on every screen: a streamed chat (Server-Sent Events) over the `[ai]`
   providers with the provider and model always visible and chosen in its settings, the screen's context attached only
   when you send (and switchable off), read-only tools over the portal's own reads, per-answer and per-conversation
@@ -46,6 +50,14 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `after` edges drawn, and a decide view for approvals and decisions. Capture, note, rank and approve go through the
   store's CLI verbs and are hidden under `--read-only`. Panels can now declare writes (`Panel.writes()`, served at
   `POST /api/panels/<id>/<name>`).
+- The portal gains the **Jobs** and **Runs** panels. Jobs lists the bundle's Databricks jobs (from `databricks.yml`,
+  one explicit profile) with their recent runs, schedules and the next run computed from the Quartz expression, and the
+  failures of the last 24 hours; Run now and Repair are operator writes behind a confirmation that shows the exact
+  `databricks jobs` command, hidden under `--read-only`. Runs reads the local run history with no workspace: progress,
+  stuck tasks, a plan-versus-actual timeline with the critical path, and a task table filtered by state and text.
+  `bricksmith.ops.runlog` adds `RunLogSink` (an event sink appending to `.bricksmith/runlog/events.jsonl`, with an
+  optional Delta mirror) and `read_runs`; `bricksmith.ops.trace` defines the neutral execution trace any executor can
+  write to `.bricksmith/traces/`. See [Jobs and runs in the portal](docs/how-to/jobs-and-runs.md).
 - `bricksmith.portal.work` reads and acts on a project's quenching spec store through its `management/v1` contract:
   a `WorkSource` protocol (specs, epics with waves and `after` edges, schedule, what waits for a person, activity,
   capture, approve, rank and note), a `QuenchingCliSource` that runs the project's own launcher with `--json` under a
