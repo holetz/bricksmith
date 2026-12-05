@@ -1,0 +1,103 @@
+"""The Quality screen in Chromium over a synthetic declaration: the grid, the evidence, a gap turned into a spec."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import socket
+import threading
+from typing import TYPE_CHECKING, Any
+
+import pytest
+import uvicorn
+
+from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panels.quality import Quality
+from bricksmith.portal.registry import Registry
+from bricksmith.portal.server import create_portal
+from bricksmith.portal.session import Session
+from tests.unit.portal.browser.harness import TOKEN, Harness
+from tests.unit.portal.test_portal_models import FakeWork
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from pathlib import Path
+
+    from tests.unit.portal.browser.conftest import Page
+
+TABLE: dict[str, Any] = {
+    "dimensions": ["completeness", "timeliness", "traceability"],
+    "ledger": "ledger.json",
+    "deadlines": {"sales": "2026-12-01"},
+    "evidence": [
+        {"id": "c1", "dimension": "completeness", "kind": "check", "ref": "no_nulls", "dataset": "sales"},
+        {"id": "t1", "dimension": "timeliness", "kind": "freshness", "ref": "sales_fresh", "max_age_days": 2},
+        {"id": "d1", "dimension": "timeliness", "kind": "document", "ref": "docs/sla.md"},
+    ],
+}
+
+
+class Point:
+    name = "quality"
+
+    def __init__(self, panel: Quality) -> None:
+        self.panel = panel
+
+    def load(self) -> Quality:
+        return self.panel
+
+
+class QualityHarness(Harness):
+    """The portal with only the quality panel, over a synthetic project and an in-memory work source."""
+
+    def __init__(self, root: Path) -> None:
+        self.work = FakeWork()
+        project = root / "demo-project"
+        (project / "docs").mkdir(parents=True)
+        (project / "docs" / "sla.md").write_text("sla")
+        (project / "ledger.json").write_text(json.dumps([{"ref": "sales_fresh", "status": "fail", "at": "2026-12-04"}]))
+        work: Any = self.work
+        panel = Quality(lambda _ctx: work, lambda: dt.date(2026, 12, 5))
+        registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.session = Session(TOKEN)
+        hosts = (f"127.0.0.1:{self.port}", f"localhost:{self.port}")
+        config = PortalConfig(refresh_seconds=600, tables={"quality": TABLE})
+        self.app = create_portal(registry, project=project, config=config, allowed_hosts=hosts, session=self.session)
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
+        self._thread = threading.Thread(target=self.server.run, daemon=True)
+
+
+@pytest.fixture
+def portal(tmp_path: Path) -> Iterator[QualityHarness]:
+    started = QualityHarness(tmp_path).start()
+    yield started  # type: ignore[misc]
+    started.stop()
+
+
+def test_grid_evidence_and_a_gap_turned_into_a_spec(page: Page) -> None:
+    page.sign_in("#/quality")
+    page.page.wait_for_selector("[data-test=grid-row]")
+    rows = {
+        r.get_attribute("data-name"): r.get_attribute("data-state")
+        for r in page.page.locator("[data-test=grid-row]").all()
+    }
+    assert rows == {"completeness": "missing", "timeliness": "failing", "traceability": "uncovered"}
+    assert (
+        "failing" in page.page.locator("[data-test=grid-row][data-name=timeliness]").inner_text()
+    )  # a word, not color
+    assert page.page.locator("[data-test=evidence][data-id=c1] [data-test=overdue]").count() == 1
+    assert page.page.locator("[data-test=evidence][data-id=d1] [data-test=source]").inner_text() == "docs/sla.md"
+    page.shot("quality-grid")
+
+    page.page.locator("[data-test=gap][data-id=c1] [data-test=gap-spec]").click()
+    page.page.wait_for_selector("[data-test=gap-note]:has-text('spec #301')")
+    portal: Any = page.portal
+    assert portal.work.calls[0][0] == "Close the completeness gap: no_nulls"
+    page.page.locator("[data-test=gap][data-kind=uncovered] [data-test=gap-spec]").click()
+    page.page.wait_for_selector("[data-test=gap][data-kind=uncovered] [data-test=gap-note]:has-text('spec #301')")
+    assert portal.work.calls[1][0] == "Cover the traceability quality dimension"
+    assert page.console == []
