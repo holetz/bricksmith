@@ -1,15 +1,19 @@
 """Mask local details out of a portal page before it is screenshotted, and refuse a page that still leaks one.
 
 The live proof serves a temporary project, so the footer, the Help guide and the Settings file view print its
-absolute path (which can carry a home directory), and a panel can print the workspace host. Published evidence may
-keep only the Free warehouse id, so the screenshot step rewrites those strings in the page and then checks the text.
+absolute path (which can carry a home directory), a panel can print the workspace host, and the jobs screen prints
+the disposable job's id. Published evidence may keep only the Free warehouse id, so the screenshot step rewrites those
+strings in the page and then checks the text.
 """
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 #: Replaces every text node, form value and label attribute that holds one of ``needles``.
 MASK_JS = """
@@ -41,6 +45,8 @@ READ_JS = """
 }
 """
 EMAIL = re.compile(r"[\w.+-]+@[\w-]+\.[\w.-]+")
+#: What a masked workspace object id (a job id) reads as on a published screenshot.
+NEUTRAL_ID = "1234567890"
 
 
 def forms(path: Path) -> list[str]:
@@ -48,18 +54,19 @@ def forms(path: Path) -> list[str]:
     return sorted({str(path), str(path.resolve())}, key=len, reverse=True)
 
 
-def replacements(project: Path, host: str | None = None) -> list[list[str]]:
-    """The ``[needle, neutral]`` pairs: the project path, then the workspace host when one is known."""
+def replacements(project: Path, host: str | None = None, ids: Sequence[str] = ()) -> list[list[str]]:
+    """The ``[needle, neutral]`` pairs: the project path, the workspace host when one is known, then each object id."""
     pairs = [[form, "/project"] for form in forms(project)]
     if host:
         pairs.append([host.removeprefix("https://").removeprefix("http://").rstrip("/"), "workspace.example"])
         pairs.append([host.rstrip("/"), "https://workspace.example"])
+    pairs.extend([item, NEUTRAL_ID] for item in ids if item)
     return pairs
 
 
-def leaks(text: str, project: Path, host: str | None = None) -> list[str]:
-    """The local details still present in ``text``: the project path, the home directory, the host, an email."""
-    banned = [*forms(project), str(Path.home())]
+def leaks(text: str, project: Path, host: str | None = None, ids: Sequence[str] = ()) -> list[str]:
+    """The local details still present in ``text``: the project path, the home directory, the host, an id, an email."""
+    banned = [*forms(project), str(Path.home()), *ids]
     if host:
         banned.append(host.removeprefix("https://").removeprefix("http://").rstrip("/"))
     found = [item for item in banned if item and item in text]
@@ -67,8 +74,8 @@ def leaks(text: str, project: Path, host: str | None = None) -> list[str]:
     return found
 
 
-def mask_and_check(page: Any, project: Path, host: str | None = None) -> None:  # noqa: ANN401
+def mask_and_check(page: Any, project: Path, host: str | None = None, ids: Sequence[str] = ()) -> None:  # noqa: ANN401
     """Rewrite the local details in ``page`` and raise ``AssertionError`` when any is left."""
-    page.evaluate(MASK_JS, {"replacements": replacements(project, host)})
-    found = leaks(page.evaluate(READ_JS), project, host)
+    page.evaluate(MASK_JS, {"replacements": replacements(project, host, ids)})
+    found = leaks(page.evaluate(READ_JS), project, host, ids)
     assert not found, f"the page still shows local details before the screenshot: {found}"

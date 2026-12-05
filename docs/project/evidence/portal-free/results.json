@@ -4,7 +4,7 @@
     "about": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.09,
+      "seconds": 0.08,
       "state": "ok",
       "text": "bricksmith 0.0.0 \u00b7 proof-project"
     },
@@ -25,34 +25,34 @@
     "genie": {
       "console_errors": [],
       "reason": "",
-      "seconds": 3.38,
+      "seconds": 2.35,
       "state": "ok",
       "text": "0 triaged \u00b7 0 in the backlog"
     },
     "help": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.06,
+      "seconds": 0.03,
       "state": "ok",
       "text": "screens, commands and keyboard shortcuts"
     },
     "home": {
       "console_errors": [],
       "reason": "",
-      "seconds": 1.41,
+      "seconds": 1.48,
       "state": "ok",
       "text": "what waits for a person, across every panel"
     },
     "jobs": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.44,
+      "seconds": 0.47,
       "state": "ok",
       "text": "1 jobs, no failure in the last 24 h (bundle portal-proof)"
     },
     "model-monitoring": {
       "console_errors": [],
-      "reason": "the summary failed: MonitorError: stability sql: statement failed: [TABLE_OR_VIEW_NOT_FOUND] The table or view `workspace`.`bricksmith_ci_0a4aaef3`.`model_monitoring_model_status` cannot be found. Verify the spelling and correctness of the schema and catalog.\nSearch path: [`system`.`session`, `system`.`builtin`, `system`.`ai`, `workspace`.`default`].\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 136",
+      "reason": "the summary failed: table or view not found: workspace.bricksmith_ci_a121c373.model_monitoring_model_status; check that the monitor wrote it and that `[portal.monitoring]` scope is right",
       "seconds": 0.01,
       "state": "unknown",
       "text": ""
@@ -60,14 +60,14 @@
     "models": {
       "console_errors": [],
       "reason": "",
-      "seconds": 6.72,
+      "seconds": 6.27,
       "state": "ok",
       "text": "0 models, 0 versions: 0 red, 0 yellow"
     },
     "portfolio": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.27,
+      "seconds": 0.21,
       "state": "ok",
       "text": "1 epics \u00b7 0 members at risk"
     },
@@ -81,14 +81,14 @@
     "runs": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.04,
+      "seconds": 0.05,
       "state": "ok",
       "text": "no run recorded yet"
     },
     "sessions": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.09,
+      "seconds": 0.08,
       "state": "ok",
       "text": "0 active of 0 sessions"
     },
@@ -101,7 +101,7 @@
     },
     "stability": {
       "console_errors": [],
-      "reason": "the summary failed: MonitorError: stability sql: statement failed: [TABLE_OR_VIEW_NOT_FOUND] The table or view `workspace`.`bricksmith_ci_0a4aaef3`.`stability_datasets` cannot be found. Verify the spelling and correctness of the schema and catalog.\nSearch path: [`system`.`session`, `system`.`builtin`, `system`.`ai`, `workspace`.`default`].\nIf you did not qualify the name with a schema, verify the current_schema() output, or qualify the name with the correct schema and catalog.\nTo tolerate the error on drop use DROP VIEW IF EXISTS or DROP TABLE IF EXISTS. SQLSTATE: 42P01; line 1 pos 286",
+      "reason": "the summary failed: table or view not found: workspace.bricksmith_ci_a121c373.stability_datasets; run `bricksmith monitor stability check`",
       "seconds": 0.01,
       "state": "unknown",
       "text": ""
@@ -116,15 +116,15 @@
     "tasks": {
       "console_errors": [],
       "reason": "",
-      "seconds": 0.21,
+      "seconds": 0.19,
       "state": "ok",
       "text": "1 open \u00b7 0 waiting for a decision"
     }
   },
-  "panels_read_seconds": 0.567,
+  "panels_read_seconds": 0.556,
   "profile_selected": true,
-  "summaries_settled_seconds": 24.6,
-  "summary_seconds": 1.518,
-  "warm_panels_read_seconds": 0.004,
-  "warm_summary_seconds": 0.007
+  "summaries_settled_seconds": 26.03,
+  "summary_seconds": 1.56,
+  "warm_panels_read_seconds": 0.003,
+  "warm_summary_seconds": 0.002
 }
