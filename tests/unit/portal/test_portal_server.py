@@ -4,8 +4,10 @@
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from starlette.testclient import TestClient
@@ -13,7 +15,7 @@ from starlette.testclient import TestClient
 from bricksmith.app.access import Access
 from bricksmith.app.cache import ReadCache
 from bricksmith.portal.config import PortalConfig
-from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
+from bricksmith.portal.panel import Action, InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
 from bricksmith.portal.session import Session
@@ -206,3 +208,76 @@ def test_the_assistant_routes_ride_the_same_guards_and_the_portal_lists_no_provi
     assert TestClient(app, base_url=f"http://{HOST}").get("/api/assistant").status_code == 401
     refused = client.post("/api/assistant/chat", json={"message": "hi"})
     assert refused.status_code == 409
+
+
+class Slow(Panel):
+    """A panel whose summary waits for ``gate`` and counts its calls; one write that changes what it summarizes."""
+
+    id, title, section, source = "slow", "Slow", "data", "fake warehouse"
+
+    def __init__(self) -> None:
+        self.gate, self.calls = threading.Event(), 0
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        self.gate.wait(10)
+        self.calls += 1
+        return Summary("ok", text=f"computed {self.calls}", source=self.source)
+
+    def writes(self) -> dict[str, Action]:
+        return {"touch": Action(lambda _ctx, _body: {"done": True})}
+
+
+def _with_slow(tmp_path: Path, queue: Queue, slow: Slow) -> TestClient:
+    registry = Registry.load(builtins=(), plugins=[Point(queue), Point(slow)])
+    app = create_portal(
+        registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN),
+        access=Access(local_author="ana@example.com"),
+    )  # fmt: skip
+    return TestClient(app, base_url=f"http://{HOST}")
+
+
+def test_a_slow_panel_never_blocks_the_panel_list_or_the_summary(tmp_path: Path, queue: Queue) -> None:
+    slow = Slow()
+    client = _with_slow(tmp_path, queue, slow)
+    begin = time.monotonic()
+    panels = {p["id"]: p for p in client.get("/api/panels", headers=BEARER).json()["panels"]}
+    summary = client.get("/api/summary", headers=BEARER).json()
+    assert time.monotonic() - begin < 5
+    assert panels["slow"]["summary"]["pending"] is True
+    assert panels["slow"]["summary"]["state"] == "unknown"
+    assert panels["slow"]["summary"]["reason"] == ""
+    assert panels["queue"]["summary"]["text"] == "one waits for ana@example.com"
+    assert summary["state"] == "attention"
+    assert {row["id"]: row.get("pending", False) for row in summary["panels"]} == {"queue": False, "slow": True}
+    slow.gate.set()
+    for _ in range(100):  # the computation started by the first request lands in the cache
+        if "pending" not in client.get("/api/summary", headers=BEARER).json()["panels"][1]:
+            break
+        time.sleep(0.05)
+    panels = {p["id"]: p for p in client.get("/api/panels", headers=BEARER).json()["panels"]}
+    assert panels["slow"]["summary"]["text"] == "computed 1"
+    assert slow.calls == 1
+
+
+def test_a_write_drops_the_panels_cached_summary(tmp_path: Path, queue: Queue) -> None:
+    slow = Slow()
+    slow.gate.set()
+    client = _with_slow(tmp_path, queue, slow)
+    assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 1"
+    headers = {**BEARER, "content-type": "application/json"}
+    assert client.post("/api/panels/slow/touch", headers=headers, content="{}").status_code == 200
+    assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 2"
+
+
+def test_warm_computes_the_local_summaries_before_any_request(tmp_path: Path, queue: Queue) -> None:
+    slow = Slow()
+    client = _with_slow(tmp_path, queue, slow)
+    portal = cast("Any", client.app).state.portal
+    portal.warm()
+    slow.gate.set()
+    for _ in range(100):
+        if slow.calls:
+            break
+        time.sleep(0.05)
+    assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 1"
+    assert slow.calls == 1

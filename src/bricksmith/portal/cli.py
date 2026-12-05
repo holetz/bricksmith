@@ -163,6 +163,7 @@ def _serve(args: argparse.Namespace, *, browse: bool = False) -> int:
         sys.stdout.flush()
         return error.exit_code or EXIT_UNEXPECTED
     port = sock.getsockname()[1]
+    app.state.portal.warm()  # the first page and the first tray poll find the summaries cached
     if args.json:
         sys.stdout.write(json.dumps({"ok": True, "url": url, "port": port, "pid": os.getpid()}) + "\n")
     else:

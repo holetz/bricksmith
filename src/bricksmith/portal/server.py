@@ -30,6 +30,7 @@ from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.portal.panel import SECTIONS, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
+from bricksmith.portal.summaries import Summaries
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -87,6 +88,8 @@ class Portal:
         self.local = Identity(self.access.local_author or _local_user())
         #: What panels that mount an application share between them (one cache, one factory), by key.
         self.shared: dict[str, Any] = {}
+        #: Every panel's summary, computed concurrently under a deadline and cached per identity.
+        self.summaries = Summaries(registry)
 
     def caller(self, request: "Request", role: str = "viewer") -> PortalContext:
         """Authorize the request for ``role`` and return the panels' context for this caller."""
@@ -99,7 +102,10 @@ class Portal:
             who = self.local
         request.state.identity = who
         require(who, role)
-        token = request.headers.get(TOKEN_HEADER) if self.on_behalf_of else None
+        return self.context(who, request.headers.get(TOKEN_HEADER) if self.on_behalf_of else None)
+
+    def context(self, who: Identity, token: str | None = None) -> PortalContext:
+        """Return the panels' context for ``who`` (and the caller's token under a Databricks App)."""
         return PortalContext(
             self.project,
             self.config,
@@ -109,20 +115,30 @@ class Portal:
             extras={"read_only": self.read_only},
         )
 
+    def warm(self) -> None:
+        """Start the local caller's summaries in the background; a Databricks App has no caller before a request."""
+        if not self.on_behalf_of:
+            self.summaries.warm(self.context(self.local))
+
     def panels(self, request: "Request") -> dict[str, Any]:
-        """Return every panel's declaration and summary, the sections and the shell's settings."""
+        """Return every panel's declaration and summary, the sections and the shell's settings.
+
+        A summary not computed within :attr:`Summaries.panels_wait` is the one held before, or pending.
+        """
         ctx = self.caller(request)
+        found = self.summaries.collect(ctx, self.summaries.panels_wait)
         return {
             "project": self.project.name,
             "sections": list(SECTIONS),
             "refresh_seconds": self.config.refresh_seconds,
             "read_only": self.read_only,
-            "panels": self.registry.panels_payload(ctx),
+            "panels": [{**p.describe(ctx), "summary": found[p.id]} for p in self.registry.panels],
         }
 
     def summary(self, request: "Request") -> dict[str, Any]:
-        """Return the aggregate the tray reads."""
-        return {**self.registry.aggregate(self.caller(request)), "project": self.project.name, "at": _now()}
+        """Return the aggregate the tray reads, waiting at most :attr:`Summaries.summary_wait` for any panel."""
+        aggregate = self.summaries.aggregate(self.caller(request), self.summaries.summary_wait)
+        return {**aggregate, "project": self.project.name, "at": _now()}
 
     def inbox(self, request: "Request") -> dict[str, Any]:
         """Return every item waiting for a person."""
@@ -180,6 +196,7 @@ class Portal:
             raise Refused(503, str(error)) from None
         if self.cache is not None:
             self.cache.invalidate(lambda key: key.monitor == panel_id, monitors=(panel_id,))
+        self.summaries.forget(panel_id)
         return done
 
 
