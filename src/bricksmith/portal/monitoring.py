@@ -93,6 +93,7 @@ def unavailable(config: PortalConfig, *, on_behalf_of_ok: bool = False) -> str |
 
 
 _LOCAL: dict[tuple[Any, ...], Any] = {}
+_MAX_CACHED = 64  # clients per caller token: a small bound, cleared whole when it is passed
 
 
 def build_ops(config: PortalConfig, settings: Settings, token: str | None) -> Mapping[str, Operations]:
@@ -101,6 +102,8 @@ def build_ops(config: PortalConfig, settings: Settings, token: str | None) -> Ma
 
     key = ("ops", config.profile, config.warehouse, settings, token and hashlib.sha256(token.encode()).hexdigest())
     if key not in _LOCAL:
+        if len(_LOCAL) >= _MAX_CACHED:
+            _LOCAL.clear()
         _LOCAL[key] = monitors_for(_args(config, settings, token))(token)
     return _LOCAL[key]
 
@@ -113,6 +116,8 @@ def build_settings(config: PortalConfig, settings: Settings, token: str | None) 
 
     key = ("settings", config.profile, config.warehouse, settings, token and hashlib.sha256(token.encode()).hexdigest())
     if key not in _LOCAL:
+        if len(_LOCAL) >= _MAX_CACHED:
+            _LOCAL.clear()
         found = settings_for(_args(config, settings, token))
         _LOCAL[key] = found(token) if found else None
     return _LOCAL[key]
