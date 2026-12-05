@@ -46,6 +46,17 @@ _DROP_REQUEST = frozenset(
         "accept-encoding",
     }
 )
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Never follow a redirect: re-issuing the request would carry the workspace token to the target."""
+
+    def redirect_request(self, *_args: object, **_kwargs: object) -> None:  # type: ignore[override]
+        return None
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
 _DROP_RESPONSE = frozenset({"connection", "keep-alive", "transfer-encoding", "content-length"})
 
 
@@ -164,7 +175,7 @@ class _Handler(BaseHTTPRequestHandler):
         url = self.proxy.upstream + self.path[len(PREFIX) :]
         request = urllib.request.Request(url, data=body, headers=headers, method=method)  # noqa: S310 - configured upstream
         try:
-            response = urllib.request.urlopen(request, timeout=UPSTREAM_TIMEOUT)  # noqa: S310
+            response = _OPENER.open(request, timeout=UPSTREAM_TIMEOUT)
         except urllib.error.HTTPError as error:
             response = error
         except (urllib.error.URLError, TimeoutError) as error:
