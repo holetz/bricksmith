@@ -14,6 +14,9 @@ from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
 if TYPE_CHECKING:
     from pathlib import Path
 
+#: The built-ins these tests are about; other panels registered by sibling specs must not change their lists.
+ONLY_ABOUT = ("bricksmith.portal.panels.about",)
+
 
 class Point:
     """A fake entry point."""
@@ -66,8 +69,8 @@ def ctx(tmp_path: Path) -> PortalContext:
 
 
 def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext) -> None:
-    registry = Registry.load(plugins=[])
-    assert BUILTINS == ("bricksmith.portal.panels.about",)
+    registry = Registry.load(plugins=[], enabled=["about"])
+    assert "bricksmith.portal.panels.about" in BUILTINS
     assert [p.id for p in registry.panels] == ["about"]
     summary = registry.summary(ABOUT, ctx)
     assert summary.state == "ok"
@@ -81,7 +84,9 @@ def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext)
 
 def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -> None:
     module = type("Module", (), {"PANEL": Missing()})
-    registry = Registry.load(plugins=[Point("queue", Waiting), Point("warehouse", module), Point("f", Failing())])
+    registry = Registry.load(
+        builtins=ONLY_ABOUT, plugins=[Point("queue", Waiting), Point("warehouse", module), Point("f", Failing())]
+    )
     assert [p.id for p in registry.panels] == ["about", "queue", "failing", "warehouse"]
     assert registry.get("queue") is not None
     assert registry.get("nothing") is None
@@ -112,7 +117,9 @@ def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(ctx: Port
 
 
 def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: PortalContext) -> None:
-    registry = Registry.load(plugins=[Point("q", Waiting()), Point("w", Missing()), Point("f", Failing())])
+    registry = Registry.load(
+        builtins=ONLY_ABOUT, plugins=[Point("q", Waiting()), Point("w", Missing()), Point("f", Failing())]
+    )
     aggregate = registry.aggregate(ctx)
     assert aggregate["state"] == "attention"
     assert aggregate["waiting"] == 2
@@ -125,5 +132,5 @@ def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: Portal
 
 
 def test_enabled_keeps_only_the_named_panels() -> None:
-    registry = Registry.load(plugins=[Point("q", Waiting())], enabled=["queue"])
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point("q", Waiting())], enabled=["queue"])
     assert [p.id for p in registry.panels] == ["queue"]
