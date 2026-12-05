@@ -40,7 +40,8 @@ def test_two_models_in_one_schema_build_through_the_runner(
     context = dataclasses.replace(remote_context, catalogs={"demo": catalog}, schemas={"ml": test_schema})
     graph = load_graph(project, context=context)
     assert graph.ok
-    plan = build_plan(graph)
+    # The example's snapshots end at 2026-03-31; pin the clock so the latest closing is that month, never the wall clock's.
+    plan = build_plan(graph, today=date(2026, 4, 15))
     assert not plan.errors
     report = apply_plan(plan, graph, project_root=project, execution=context, table_io=SparkTableIO(spark))
     assert report.ok, report.to_json()
