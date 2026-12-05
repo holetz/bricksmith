@@ -29,6 +29,8 @@ pub struct Contract {
     pub token_env: String,
     pub summary_path: String,
     pub inbox_path: String,
+    /// The portal's summary states; the tests pin the tray mapping to them.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub states: Vec<String>,
     pub poll_seconds: u64,
 }
@@ -240,11 +242,6 @@ impl Service {
             child: Mutex::new(None),
             stopping: AtomicBool::new(false),
         }
-    }
-
-    /// The project directory the child serves.
-    pub fn project(&self) -> &Path {
-        &self.project
     }
 
     /// The run's token, for the `Authorization: Bearer` of the tray's reads.
