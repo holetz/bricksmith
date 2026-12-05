@@ -1,0 +1,257 @@
+"""The portal server: the shell, the panels' declarations, summaries, inbox and reads, behind the app's guards.
+
+Two modes share every route. **Local** (a :class:`bricksmith.portal.session.Session` given): loopback hosts only, the
+session middleware admits the cookie or the bearer token, and the caller is the local user. **Databricks App**
+(``on_behalf_of``): the platform forwards the caller's token and email, and :mod:`bricksmith.app.access` resolves the
+identity and the role. Both run under :class:`bricksmith.app.guards.Guards` and log refusals and writes through the
+app's audit logger; panel reads go through a :class:`bricksmith.app.cache.ReadCache` per identity when one is given.
+
+Routes: ``/`` (the shell), ``/api/health`` (no project data), ``/api/panels``, ``/api/summary`` (the tray's aggregate),
+``/api/inbox``, ``GET /api/panels/<id>/<read>``, ``POST /api/panels/<id>/<write>`` (reserved: refused under
+``read_only``, none exist yet) and ``/screens/<id>.js`` (each panel's screen module). The vendored libraries are the
+monitoring app's own files (decision 0028), served under ``/static/vendor``.
+
+FastAPI is imported inside :func:`create_portal`, so the module imports without the ``portal`` extra.
+"""
+
+import getpass
+import json
+import traceback
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.app.access import Access, Identity, audit, require
+from bricksmith.app.cache import Key, ReadCache
+from bricksmith.app.guards import Guards, Refused
+from bricksmith.portal.panel import SECTIONS, PortalContext
+from bricksmith.portal.registry import Registry, Unavailable
+from bricksmith.portal.session import LocalSession, Session
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from fastapi import FastAPI, Request
+    from fastapi.responses import Response
+
+    from bricksmith.portal.config import PortalConfig
+
+TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
+EMAIL_HEADER = "x-forwarded-email"
+STATIC = Path(__file__).parent / "static"
+VENDOR = Path(__file__).parent.parent / "app" / "static" / "vendor"
+
+
+def _json(payload: object, status: int = 200) -> "Response":
+    from fastapi.responses import Response  # noqa: PLC0415 - the portal extra, loaded where used
+
+    return Response(json.dumps(payload, default=str), status_code=status, media_type="application/json")
+
+
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+def _local_user() -> str:
+    try:
+        return getpass.getuser()
+    except Exception:  # noqa: BLE001 - no login name (a container): the session still holds the token
+        return "local"
+
+
+class Portal:
+    """Resolve the caller of a request and answer the routes over the registry."""
+
+    def __init__(  # noqa: PLR0913 - one keyword per setting of the portal
+        self,
+        registry: Registry,
+        *,
+        project: Path,
+        config: "PortalConfig",
+        on_behalf_of: bool = False,
+        access: Access | None = None,
+        read_only: bool = False,
+        cache: ReadCache | None = None,
+    ) -> None:
+        """Bind the panels, the project, the settings, the mode, the access rules and the cache."""
+        self.registry, self.project, self.config = registry, project, config
+        self.on_behalf_of, self.access, self.read_only, self.cache = on_behalf_of, access or Access(), read_only, cache
+        self.local = Identity(self.access.local_author or _local_user())
+
+    def caller(self, request: "Request", role: str = "viewer") -> PortalContext:
+        """Authorize the request for ``role`` and return the panels' context for this caller."""
+        if self.on_behalf_of:
+            token = request.headers.get(TOKEN_HEADER)
+            if not token:
+                raise Refused(401, f"missing {TOKEN_HEADER}: open the portal through the workspace")
+            who = self.access.identity(request.headers.get(EMAIL_HEADER), token, on_behalf_of=True)
+        else:
+            who = self.local
+        request.state.identity = who
+        require(who, role)
+        return PortalContext(self.project, self.config, identity=who.email, role=who.role)
+
+    def panels(self, request: "Request") -> dict[str, Any]:
+        """Return every panel's declaration and summary, the sections and the shell's settings."""
+        ctx = self.caller(request)
+        return {
+            "project": self.project.name,
+            "sections": list(SECTIONS),
+            "refresh_seconds": self.config.refresh_seconds,
+            "read_only": self.read_only,
+            "panels": self.registry.panels_payload(ctx),
+        }
+
+    def summary(self, request: "Request") -> dict[str, Any]:
+        """Return the aggregate the tray reads."""
+        return {**self.registry.aggregate(self.caller(request)), "project": self.project.name, "at": _now()}
+
+    def inbox(self, request: "Request") -> dict[str, Any]:
+        """Return every item waiting for a person."""
+        return {"items": self.registry.inbox(self.caller(request))}
+
+    def read(self, request: "Request", panel_id: str, name: str) -> Any:  # noqa: ANN401 - the panel's JSON
+        """Run one panel read (through the cache when one is on)."""
+        ctx = self.caller(request)
+        panel = self.registry.get(panel_id)
+        if panel is None or name not in panel.reads():
+            raise Refused(404, "not found")
+        query = dict(request.query_params)
+
+        def compute() -> Any:  # noqa: ANN401 - the panel's JSON
+            try:
+                return self.registry.read(panel, name, ctx, query)
+            except Unavailable as error:
+                raise Refused(503, str(error)) from None
+
+        if self.cache is None:
+            return compute()
+        version = getattr(panel, "version", None)
+        probe = (lambda: version(ctx)) if callable(version) else (lambda: "")
+        key = Key(ctx.identity, panel_id, name, "", tuple(sorted(query.items())))
+        value, how = self.cache.get(key, probe, compute)
+        request.state.cache = how
+        return value
+
+    def screen(self, panel_id: str) -> Path | None:
+        """Return the screen module of ``panel_id`` when the panel declares one that exists."""
+        panel = self.registry.get(panel_id)
+        if panel is None or panel.screen is None or not panel.screen.is_file():
+            return None
+        return panel.screen
+
+    def write(self, request: "Request", panel_id: str, name: str) -> Any:  # noqa: ANN401, ARG002 - reserved
+        """Refuse every write: read-only portals refuse them all, and no panel declares one yet."""
+        self.caller(request, "operator")
+        if self.read_only:
+            raise Refused(403, "the portal is read-only")
+        raise Refused(404, "not found")
+
+
+def _answer(request: "Request", work: "Callable[[], object]") -> "Response":
+    """Run ``work`` and turn its result or failure into the JSON reply; audit writes and every refusal."""
+    try:
+        reply = _json(work())
+    except Refused as refused:
+        reply = _json({"error": refused.message, **({"state": "unknown"} if refused.status == 503 else {})},  # noqa: PLR2004
+                      refused.status)  # fmt: skip
+    except Exception as error:  # noqa: BLE001 - one panel's failure is its own state, never the portal's
+        traceback.print_exc()
+        reply = _json({"error": f"the read failed: {type(error).__name__}", "state": "unknown"}, 503)
+    if request.method == "POST" or reply.status_code >= 400:  # noqa: PLR2004 - the first error status
+        audit(getattr(request.state, "identity", None), f"{request.method} {request.url.path}", str(reply.status_code))
+    if getattr(request.state, "cache", None):
+        reply.headers["x-cache"] = request.state.cache
+    return reply
+
+
+def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
+    registry: Registry,
+    *,
+    project: Path,
+    config: "PortalConfig",
+    allowed_hosts: tuple[str, ...],
+    session: Session | None = None,
+    on_behalf_of: bool = False,
+    access: Access | None = None,
+    read_only: bool = False,
+    cache: ReadCache | None = None,
+) -> "FastAPI":
+    """Return the portal app; ``session`` is the local mode's, and ``on_behalf_of`` the Databricks App mode."""
+    from fastapi import FastAPI  # noqa: PLC0415 - the portal extra, loaded where used
+    from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
+
+    if session is None and not on_behalf_of:
+        msg = "a local portal needs a session; a Databricks App portal sets on_behalf_of"
+        raise ValueError(msg)
+    portal = Portal(
+        registry, project=project, config=config, on_behalf_of=on_behalf_of, access=access, read_only=read_only,
+        cache=cache,
+    )  # fmt: skip
+    app = FastAPI(title="Project portal", docs_url=None, redoc_url=None, openapi_url=None)
+    app.state.portal = portal
+    if session is not None:
+        app.add_middleware(LocalSession, session=session)
+    app.add_middleware(Guards, allowed_hosts=allowed_hosts)
+
+    _pages(app, portal)
+    _api(app, portal)
+    app.mount("/static/vendor", StaticFiles(directory=VENDOR, check_dir=False), name="vendor")
+    app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
+    return app
+
+
+def _pages(app: "FastAPI", portal: Portal) -> None:
+    """Register the shell's page, the health probe, the screens and the not-found answer."""
+    from fastapi import Request  # noqa: PLC0415 - the portal extra; the routes' annotation, read by FastAPI
+    from fastapi.responses import FileResponse, Response  # noqa: PLC0415
+    from starlette.exceptions import HTTPException  # noqa: PLC0415
+
+    @app.exception_handler(HTTPException)
+    async def not_found(_request: Request, error: HTTPException) -> Response:
+        return _json({"error": str(error.detail).lower()}, error.status_code)
+
+    @app.get("/")
+    def page() -> FileResponse:
+        return FileResponse(STATIC / "index.html", media_type="text/html; charset=utf-8")
+
+    @app.get("/api/health")
+    def health() -> Response:
+        return _json({"ok": True, "mode": "app" if portal.on_behalf_of else "local"})
+
+    @app.get("/screens/{panel_id}.js")
+    def screen(panel_id: str) -> Response:
+        found = portal.screen(panel_id)
+        if found is None:
+            return _json({"error": "not found"}, 404)
+        return FileResponse(found, media_type="text/javascript; charset=utf-8")
+
+
+def _api(app: "FastAPI", portal: Portal) -> None:
+    """Register the JSON API over the panels."""
+    from fastapi import Request  # noqa: PLC0415 - the portal extra; the routes' annotation, read by FastAPI
+    from fastapi.responses import Response  # noqa: PLC0415
+    from starlette.concurrency import run_in_threadpool  # noqa: PLC0415
+
+    @app.get("/api/panels")
+    def panels(request: Request) -> Response:
+        return _answer(request, lambda: portal.panels(request))
+
+    @app.get("/api/summary")
+    def summary(request: Request) -> Response:
+        return _answer(request, lambda: portal.summary(request))
+
+    @app.get("/api/inbox")
+    def inbox(request: Request) -> Response:
+        return _answer(request, lambda: portal.inbox(request))
+
+    @app.get("/api/panels/{panel_id}/{name}")
+    def read(request: Request, panel_id: str, name: str) -> Response:
+        return _answer(request, lambda: portal.read(request, panel_id, name))
+
+    @app.post("/api/panels/{panel_id}/{name}")
+    async def write(request: Request, panel_id: str, name: str) -> Response:
+        return await run_in_threadpool(_answer, request, lambda: portal.write(request, panel_id, name))
+
+
+__all__ = ["EMAIL_HEADER", "TOKEN_HEADER", "Portal", "create_portal"]
