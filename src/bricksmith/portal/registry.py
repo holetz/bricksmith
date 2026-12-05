@@ -50,8 +50,8 @@ def _from(loaded: object) -> object:
     """Return the panel an entry point or a module names: an instance, a subclass instantiated or ``PANEL``."""
     if isinstance(loaded, type) and issubclass(loaded, Panel):
         return loaded()
-    if not isinstance(loaded, Panel) and hasattr(loaded, "PANEL"):
-        return loaded.PANEL
+    if not isinstance(loaded, Panel):
+        return getattr(loaded, "PANEL", loaded)
     return loaded
 
 
