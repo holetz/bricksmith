@@ -22,6 +22,7 @@ organize related code; capabilities share abstractions and integrate where usefu
 | Registry | Column registry and naming grammar checks that run without Spark. |
 | MLOps | Samples, slices, exclusions, the model chain and MLflow on Unity Catalog. |
 | Monitoring | Binning, PSI/CSI, discrimination, calibration and alert rules. DataFrame in, DataFrame out. |
+| Portal and desktop | A local or Databricks App web portal over a project's fronts (work, runs, jobs, monitoring, AI), project-added panels, LLM providers and an optional tray app. See the [portal](docs/how-to/portal.md), [adoption guide](docs/how-to/portal-adoption.md) and [desktop app](docs/how-to/desktop.md). |
 
 Data, MLOps and monitoring tasks use the same discovery, dependency graph and runner. A task is
 a class: its bricksmith base describes its behavior; its location defines its catalog and schema. A model training task

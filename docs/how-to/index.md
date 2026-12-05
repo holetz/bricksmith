@@ -4,7 +4,9 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 
 ## Pages
 
+* [Adopt the portal in an existing project](portal-adoption.md) — How a Databricks project that already runs quenching adds the portal step by step: configure bricksmith.toml, choose an AI provider, register its own panels, feed the execution trace, map its quenching configuration and migrate gradually.
 * [Agents](agents.md) — How to use the three read-only omnigent agent bundles, their minimal grants and their dry run.
+* [Desktop app](desktop.md) — How to run the optional tray app that serves one project's portal, reads its summary into the tray icon and raises critical notifications, and how it talks to the portal.
 * [LLM providers](ai.md) — How to talk to a language model through the Databricks AI Gateway, a Claude subscription or an OpenAI-compatible endpoint with bricksmith ai, and how to point OpenCode at the workspace through the local proxy.
 * [Bundles and jobs](bundles-and-jobs.md) — How to define Databricks bundle resources and jobs in Python.
 * [Offline catalog](catalog.md) — How to render an offline catalog of tables, models and lineage with bricksmith catalog render.
