@@ -1,6 +1,6 @@
 ---
 type: decision
-title: "0029. LLM providers sit behind one protocol, use only the standard library and never hold a secret"
+title: "0030. LLM providers sit behind one protocol, use only the standard library and never hold a secret"
 description: "Why bricksmith.ai offers one chat provider protocol over the Databricks AI Gateway, a Claude subscription through the headless Claude Code CLI and any OpenAI-compatible endpoint, with no new mandatory dependency, explicit profiles and a loopback-only token proxy."
 resource: "src/bricksmith/ai/, tests/unit/ai/"
 timestamp: "2026-12-05T12:00:00-03:00"
@@ -8,7 +8,7 @@ audience: both
 authority: current
 ---
 
-# 0029. LLM providers sit behind one protocol, use only the standard library and never hold a secret
+# 0030. LLM providers sit behind one protocol, use only the standard library and never hold a secret
 
 - Status: accepted
 - Date: 2026-12-05

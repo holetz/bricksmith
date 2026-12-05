@@ -1,0 +1,187 @@
+"""The portal routes over fake panels, in local mode (session) and Databricks App mode (forwarded identity)."""
+# ruff: noqa: ARG002, EM101 - the fakes keep the panel signatures and fail with a fixed message
+
+from __future__ import annotations
+
+import logging
+from pathlib import Path
+from typing import Any
+
+import pytest
+from starlette.testclient import TestClient
+
+from bricksmith.app.access import Access
+from bricksmith.app.cache import ReadCache
+from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
+from bricksmith.portal.registry import Registry
+from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
+from bricksmith.portal.session import Session
+
+HOST = "127.0.0.1:9000"
+TOKEN = "k" * 40
+BEARER = {"authorization": f"Bearer {TOKEN}"}
+
+
+class Point:
+    def __init__(self, value: object) -> None:
+        self.name, self.value = "point", value
+
+    def load(self) -> object:
+        return self.value
+
+
+class Queue(Panel):
+    id, title, section, source, cli = "queue", "Queue", "work", "fake store", "bricksmith queue --project {project}"
+    screen = Path(__file__)
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        return Summary("attention", 1, f"one waits for {ctx.identity}", self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        return [InboxItem("queue", "a", "Approve", href="#/queue/a")]
+
+    def reads(self) -> dict:
+        def rows(_ctx: PortalContext, query: dict[str, str]) -> dict[str, Any]:
+            self.calls += 1
+            return {"rows": [query.get("q", "")]}
+
+        def broken(_ctx: PortalContext, _query: dict[str, str]) -> None:
+            raise RuntimeError("boom")
+
+        return {"rows": rows, "broken": broken}
+
+
+class Missing(Panel):
+    id, title, section = "warehouse", "Warehouse", "data"
+
+    def available(self, ctx: PortalContext) -> str | None:
+        return "no warehouse configured"
+
+    def reads(self) -> dict:
+        return {"rows": lambda _ctx, _query: []}
+
+
+@pytest.fixture
+def queue() -> Queue:
+    return Queue()
+
+
+def _local(tmp_path: Path, queue: Queue, **options: Any) -> TestClient:  # noqa: ANN401
+    registry = Registry.load(plugins=[Point(queue), Point(Missing())])
+    app = create_portal(
+        registry, project=tmp_path, config=PortalConfig(refresh_seconds=30), allowed_hosts=(HOST,),
+        session=Session(TOKEN), access=Access(local_author="ana@example.com"), **options,
+    )  # fmt: skip
+    return TestClient(app, base_url=f"http://{HOST}")
+
+
+def test_health_answers_without_a_session_and_everything_else_needs_one(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue)
+    assert client.get("/api/health").json() == {"ok": True, "mode": "local"}
+    assert client.get("/api/summary").status_code == 401
+    assert client.get("/api/health", headers={"host": "evil.example:9000"}).status_code == 403
+
+
+def test_panels_list_declarations_with_summaries_sections_and_settings(tmp_path: Path, queue: Queue) -> None:
+    body = _local(tmp_path, queue).get("/api/panels", headers=BEARER).json()
+    assert body["project"] == tmp_path.name
+    assert body["sections"] == ["overview", "work", "engineering", "data", "ai", "support"]
+    assert body["refresh_seconds"] == 30
+    assert body["read_only"] is False
+    by_id = {p["id"]: p for p in body["panels"]}
+    assert list(by_id) == ["about", "queue", "warehouse"]
+    assert by_id["queue"]["cli"] == f"bricksmith queue --project {tmp_path}"
+    assert by_id["queue"]["summary"]["text"] == "one waits for ana@example.com"
+    assert by_id["warehouse"]["summary"] == {
+        "state": "unknown", "waiting": 0, "text": "", "source": "", "reason": "no warehouse configured",
+    }  # fmt: skip
+
+
+def test_summary_and_inbox_are_the_trays_aggregate(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue)
+    summary = client.get("/api/summary", headers=BEARER).json()
+    assert summary["state"] == "attention"
+    assert summary["waiting"] == 1
+    assert summary["project"] == tmp_path.name
+    assert summary["at"]
+    assert client.get("/api/inbox", headers=BEARER).json()["items"][0]["href"] == "#/queue/a"
+
+
+def test_reads_answer_refuse_unknown_and_turn_failures_into_unknown(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue)
+    assert client.get("/api/panels/queue/rows?q=x", headers=BEARER).json() == {"rows": ["x"]}
+    assert client.get("/api/panels/queue/other", headers=BEARER).status_code == 404
+    assert client.get("/api/panels/nothing/rows", headers=BEARER).status_code == 404
+    unavailable = client.get("/api/panels/warehouse/rows", headers=BEARER)
+    assert unavailable.status_code == 503
+    assert unavailable.json() == {"error": "no warehouse configured", "state": "unknown"}
+    failed = client.get("/api/panels/queue/broken", headers=BEARER)
+    assert failed.status_code == 503
+    assert failed.json() == {"error": "the read failed: RuntimeError", "state": "unknown"}
+
+
+def test_reads_are_cached_per_identity_when_a_cache_is_on(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue, cache=ReadCache())
+    first = client.get("/api/panels/queue/rows?q=x", headers=BEARER)
+    second = client.get("/api/panels/queue/rows?q=x", headers=BEARER)
+    assert (first.headers["x-cache"], second.headers["x-cache"]) == ("miss", "hit")
+    assert queue.calls == 1
+
+
+def test_writes_are_refused_read_only_or_absent_and_audited(
+    tmp_path: Path, queue: Queue, caplog: pytest.LogCaptureFixture
+) -> None:
+    headers = {**BEARER, "content-type": "application/json"}
+    with caplog.at_level(logging.INFO, logger="bricksmith.app.audit"):
+        assert _local(tmp_path, queue).post("/api/panels/queue/rows", headers=headers, content="{}").status_code == 404
+        refused = _local(tmp_path, queue, read_only=True).post("/api/panels/queue/x", headers=headers, content="{}")
+    assert refused.status_code == 403
+    assert refused.json()["error"] == "the portal is read-only"
+    assert "route=POST /api/panels/queue/x outcome=403" in caplog.text
+
+
+def test_screens_and_static_files_are_served(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue)
+    screen = client.get("/screens/queue.js", headers=BEARER)
+    assert screen.status_code == 200
+    assert screen.headers["content-type"].startswith("text/javascript")
+    assert client.get("/screens/warehouse.js", headers=BEARER).status_code == 404
+    assert client.get("/static/vendor/manifest.json", headers=BEARER).status_code == 200
+    assert client.get("/static/vendor/manifest.json").status_code == 401
+
+
+def test_app_mode_takes_the_forwarded_identity_and_roles(tmp_path: Path, queue: Queue) -> None:
+    registry = Registry.load(builtins=(), plugins=[Point(queue)])
+    access = Access({"viewer": ("readers",)}, groups_for=lambda token: ["readers"] if token == "good" else [])  # noqa: S105
+    app = create_portal(
+        registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), on_behalf_of=True, access=access
+    )
+    client = TestClient(app, base_url=f"http://{HOST}")
+    assert client.get("/api/health").json()["mode"] == "app"
+    assert client.get("/api/summary").status_code == 401
+    viewer = {TOKEN_HEADER: "good", EMAIL_HEADER: "bo@example.com"}
+    assert client.get("/api/summary", headers=viewer).json()["panels"][0]["text"] == "one waits for bo@example.com"
+    assert client.get("/api/summary", headers={**viewer, TOKEN_HEADER: "bad"}).status_code == 403
+    write = client.post("/api/panels/queue/x", headers={**viewer, "content-type": "application/json"}, content="{}")
+    assert write.status_code == 403
+    assert "needs operator" in write.json()["error"]
+
+
+def test_a_local_portal_needs_a_session(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="needs a session"):
+        create_portal(Registry([]), project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,))
+
+
+def test_the_shell_page_kit_and_about_screen_are_served(tmp_path: Path, queue: Queue) -> None:
+    client = _local(tmp_path, queue)
+    page = client.get("/", headers=BEARER)
+    assert page.status_code == 200
+    assert '<script type="module" src="/static/js/shell.js"></script>' in page.text
+    for path in ("/static/js/shell.js", "/static/js/kit.js", "/static/portal.css", "/screens/about.js"):
+        assert client.get(path, headers=BEARER).status_code == 200, path
+    assert "export function ScreenFooter" in client.get("/static/js/kit.js", headers=BEARER).text
+    assert "export default function About" in client.get("/screens/about.js", headers=BEARER).text

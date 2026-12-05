@@ -1,0 +1,138 @@
+---
+type: how-to
+title: "Project portal"
+description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
+resource: "src/bricksmith/portal/**"
+timestamp: "2026-12-05T12:00:00-03:00"
+audience: both
+authority: current
+---
+
+# Project portal
+
+`bricksmith portal` serves one web shell over a project's fronts. Each front is a **panel**: a plain Python object
+that declares its place in the navigation, summarizes its state in one word, lists what waits for a person and answers
+named reads. The shell draws the side navigation by section, the top bar with the refresh state, a Ctrl+K (Cmd+K)
+palette, hash routes `#/<panel>/<view>` and light and dark themes; each panel brings its own screen module. It needs
+the `portal` extra (`pip install 'bricksmith[portal]'`: FastAPI, uvicorn and the SDK); the root import stays light.
+[Decision 0029](../decisions/0029-project-portal-panels-and-local-handshake.md) explains the choices.
+
+## Serve it locally
+
+```bash
+bricksmith portal serve --project .          # prints the port and a one-use link
+bricksmith portal open --project .           # the same, and opens the link in the browser
+bricksmith portal panels --project . --json  # every panel's summary, without a server
+```
+
+A local portal listens on loopback only (`127.0.0.1`, `::1` or `localhost`; another `--host` is refused) and on a free
+port unless `--port` names one. Every request needs the run's session: the printed link
+`/auth?nonce=<n>` works **once** and sets an `HttpOnly`, `SameSite=Strict` cookie, then lands on the shell; a spent or
+unknown link answers 401. A program can send `Authorization: Bearer <token>` instead. `/api/health` is open.
+
+The token is new on each run, or comes from `BRICKSMITH_PORTAL_TOKEN` (at least 32 characters) when a parent process
+needs to hold it. A caller that holds the token mints a fresh link with `POST /api/session/nonce`.
+
+`--read-only` refuses every change through the portal; `--panel <id>` (repeatable) shows only those panels.
+
+## The desktop handshake
+
+A desktop app starts the portal as a child and reads **exactly one line** of its standard output:
+
+```bash
+BRICKSMITH_PORTAL_TOKEN=<token> bricksmith portal serve --project <dir> --json --port 0
+```
+
+```json
+{"ok": true, "url": "http://127.0.0.1:<port>/auth?nonce=<n>", "port": <port>, "pid": <pid>}
+{"ok": false, "code": "port-in-use", "message": "port 8000 on 127.0.0.1 is already in use"}
+```
+
+The socket is bound before the line is printed, so the URL already accepts connections. A failure is the second form
+with a non-zero exit; its `code` is one of `port-in-use`, `missing-extra`, `config`, `usage` or `not-loopback`. The
+parent opens `url` in its window, keeps the token for its own API reads and stops the child to stop the portal.
+
+## Run it as a Databricks App
+
+```bash
+bricksmith portal serve --on-behalf-of --allow-host <app-host> \
+  --role-group viewer=<group> --role-group operator=<group>
+```
+
+With `--on-behalf-of` the portal authorizes the caller the platform proxy forwards, as the
+[monitoring app](monitoring-app.md) does: `--allow-host` names the Host headers it accepts (required), `--role-group`
+maps workspace groups to `viewer`, `operator` and `approver`, and the port comes from `DATABRICKS_APP_PORT`. There is
+no nonce link in this mode.
+
+## Configure it in `bricksmith.toml`
+
+```toml
+[portal]
+profile = "my-dev-profile"   # explicit; DEFAULT is refused
+warehouse = "<warehouse-id>" # what the data panels read
+panels = ["about"]            # omit to show every registered panel
+refresh_seconds = 60          # at least 5
+```
+
+A missing file or table gives the defaults; an unknown key is refused. The flags `--profile`, `--warehouse`, `--panel`
+and `--refresh-seconds` override the table.
+
+## Add a panel
+
+Subclass `bricksmith.portal.panel.Panel`, set its attributes and override what it answers:
+
+```python
+from pathlib import Path
+
+from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
+
+
+class Reviews(Panel):
+    id, title, section, order = "reviews", "Reviews", "work", 10
+    screen = Path(__file__).with_name("reviews.js")
+    source = "the review store"
+    cli = "my-tool reviews list --project {project}"
+
+    def available(self, ctx: PortalContext) -> str | None:
+        return None if ctx.config.warehouse else "no warehouse configured ([portal] warehouse)"
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        return Summary("attention", waiting=2, text="two reviews wait", source=self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        return [InboxItem("reviews", "r-1", "Review the first change")]
+
+    def reads(self):
+        return {"rows": lambda ctx, query: {"rows": ["first", "second"]}}
+```
+
+Register it in your package's metadata under the entry point group `bricksmith.portal.panels` (a `Panel` instance, a
+subclass or a module exposing `PANEL`):
+
+```toml
+[project.entry-points."bricksmith.portal.panels"]
+reviews = "my_package.portal:Reviews"
+```
+
+The states are `ok`, `unknown`, `running`, `attention` and `critical`; the overview shows the heaviest. The sections
+are `overview`, `work`, `engineering`, `data`, `ai` and `support`. A read is served at
+`GET /api/panels/<id>/<name>` with the query string as its second argument. A panel that fails to load, breaks the
+contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.
+
+The screen module is served at `/screens/<id>.js`. Its default export is a component that receives `panel`, `view` and
+`tick` and imports the shared kit from `/static/js/kit.js` (`html`, the hooks, `useResource`, `ResourceView`,
+`StateBadge`, and the `Loading`, `Empty`, `ErrorState` and `Offline` states):
+
+```js
+import { html, useResource, ResourceView } from "/static/js/kit.js";
+
+export default function Reviews({ panel, view, tick }) {
+  const rows = useResource(`/api/panels/${panel.id}/rows`, tick);
+  return html`<${ResourceView} resource=${rows} isEmpty=${(d) => !d.rows.length} empty="No reviews.">
+    ${(d) => html`<ul>${d.rows.map((r) => html`<li>${r}</li>`)}</ul>`}<//>`;
+}
+```
+
+The shell adds the panel's title, state, source and CLI command around every screen. The page follows the
+[vendored, no-build rules](../decisions/0028-vendored-no-build-interface-libraries.md): no inline script or style, data
+written as text.

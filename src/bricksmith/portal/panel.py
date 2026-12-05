@@ -1,0 +1,152 @@
+"""The panel contract of the portal: what a screen declares, how it summarizes its front and what waits for a person.
+
+A panel is a plain Python object, testable without a web framework. It declares its identity (``id``, ``title``,
+``section``, ``order``), its screen module, its data source and the CLI command equivalent to its screen; it answers
+:meth:`Panel.summary` (one :class:`Summary`), :meth:`Panel.inbox` (the :class:`InboxItem` waiting for someone) and the
+named reads of :meth:`Panel.reads`, which the server mounts under ``/api/panels/<id>/<read>``. A panel that cannot
+work in this project (a missing extra, profile or warehouse) says why through :meth:`Panel.available`; the registry
+then reports it ``unknown`` with that reason instead of calling it.
+"""
+
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+    from bricksmith.portal.config import PortalConfig
+
+#: The states of a summary, lightest first: the aggregate of many panels is the heaviest of them.
+STATES = ("ok", "unknown", "running", "attention", "critical")
+#: The sections of the navigation, in the order the shell shows them.
+SECTIONS = ("overview", "work", "engineering", "data", "ai", "support")
+_WEIGHT = {state: weight for weight, state in enumerate(STATES)}
+
+type Read = Callable[["PortalContext", Mapping[str, str]], Any]
+
+
+def heaviest(states: list[str]) -> str:
+    """Return the heaviest of ``states`` (``ok`` when there is none)."""
+    return max(states, key=_WEIGHT.__getitem__, default="ok")
+
+
+def weight(state: str) -> int:
+    """Return the weight of ``state`` in :data:`STATES` (an unknown word weighs as ``unknown``)."""
+    return _WEIGHT.get(state, _WEIGHT["unknown"])
+
+
+@dataclass(frozen=True)
+class Summary:
+    """One panel's state: the word, how many items wait for a person, one line of text and where it came from."""
+
+    state: str
+    waiting: int = 0
+    text: str = ""
+    source: str = ""
+    reason: str = ""
+
+    def __post_init__(self) -> None:
+        """Refuse a state outside :data:`STATES` and a negative count."""
+        if self.state not in STATES:
+            msg = f"summary state must be one of {', '.join(STATES)}, not {self.state!r}"
+            raise ValueError(msg)
+        if self.waiting < 0:
+            msg = "summary waiting must be zero or more"
+            raise ValueError(msg)
+
+    def payload(self) -> dict[str, Any]:
+        """Return the summary as JSON-able fields."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class InboxItem:
+    """One thing waiting for a person: its panel, a stable id, a title, the state and where the shell opens it."""
+
+    panel: str
+    id: str
+    title: str
+    state: str = "attention"
+    href: str = ""
+    since: str = ""
+    kind: str = ""
+
+    def payload(self) -> dict[str, Any]:
+        """Return the item as JSON-able fields."""
+        return asdict(self)
+
+
+@dataclass(frozen=True)
+class PortalContext:
+    """What a panel may read about the request: the project root, the portal settings and who is asking."""
+
+    project: Path
+    config: PortalConfig
+    identity: str = ""
+    role: str | None = None
+    extras: Mapping[str, Any] = field(default_factory=dict)
+
+
+class Panel:
+    """A screen of the portal. Subclass it, set the class attributes and override what the panel answers."""
+
+    id: str = ""
+    title: str = ""
+    section: str = "overview"
+    order: int = 100
+    #: The screen module served at ``/screens/<id>.js`` (a path on disk, inside the panel's own package).
+    screen: Path | None = None
+    #: Where the panel's data comes from, shown on every screen.
+    source: str = ""
+    #: The CLI command equivalent to the screen, shown on every screen; ``{project}`` is the project directory.
+    cli: str = ""
+
+    def available(self, ctx: PortalContext) -> str | None:  # noqa: ARG002 - the context a subclass reads
+        """Return why the panel cannot work in this project, or ``None`` when it can."""
+        return None
+
+    def summary(self, ctx: PortalContext) -> Summary:  # noqa: ARG002 - the context a subclass reads
+        """Return the panel's state for the overview and the tray."""
+        return Summary("ok", source=self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:  # noqa: ARG002 - the context a subclass reads
+        """Return the items waiting for a person."""
+        return []
+
+    def reads(self) -> Mapping[str, Read]:
+        """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""
+        return {}
+
+    def describe(self, ctx: PortalContext) -> dict[str, Any]:
+        """Return the panel's declaration for ``/api/panels``."""
+        return {
+            "id": self.id,
+            "title": self.title,
+            "section": self.section,
+            "order": self.order,
+            "source": self.source,
+            "cli": self.cli.format(project=ctx.project),
+            "reads": sorted(self.reads()),
+            "screen": f"/screens/{self.id}.js" if self.screen else "",
+        }
+
+
+def check(panel: object) -> str | None:
+    """Return why ``panel`` breaks the contract, or ``None`` when it keeps it."""
+    if not isinstance(panel, Panel):
+        return f"{type(panel).__name__} is not a bricksmith.portal.panel.Panel"
+    if not panel.id or not panel.id.replace("-", "").isalnum() or panel.id != panel.id.lower():
+        return f"panel id {panel.id!r} must be lower-case letters, digits and dashes"
+    if not panel.title:
+        return f"panel {panel.id} has no title"
+    if panel.section not in SECTIONS:
+        return f"panel {panel.id}: section must be one of {', '.join(SECTIONS)}, not {panel.section!r}"
+    return None
+
+
+__all__ = [
+    "SECTIONS", "STATES", "InboxItem", "Panel", "PortalContext", "Read", "Summary", "check", "heaviest", "weight",
+]  # fmt: skip

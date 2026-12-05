@@ -348,6 +348,11 @@ mlops = [
     { name = "mlflow" },
     { name = "scikit-learn" },
 ]
+portal = [
+    { name = "databricks-sdk" },
+    { name = "fastapi" },
+    { name = "uvicorn" },
+]
 postgres = [
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
@@ -391,8 +396,10 @@ requires-dist = [
     { name = "databricks-feature-engineering", marker = "extra == 'features'" },
     { name = "databricks-sdk", marker = "extra == 'ai'" },
     { name = "databricks-sdk", marker = "extra == 'app'" },
+    { name = "databricks-sdk", marker = "extra == 'portal'" },
     { name = "databricks-sdk", marker = "extra == 'sdk'" },
     { name = "fastapi", marker = "extra == 'app'" },
+    { name = "fastapi", marker = "extra == 'portal'" },
     { name = "mlflow", marker = "extra == 'mlops'" },
     { name = "numpy", marker = "extra == 'feature-engines'" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.3.6" },
@@ -400,8 +407,9 @@ requires-dist = [
     { name = "pyarrow", marker = "extra == 'feature-engines'" },
     { name = "scikit-learn", marker = "extra == 'mlops'" },
     { name = "uvicorn", marker = "extra == 'app'" },
+    { name = "uvicorn", marker = "extra == 'portal'" },
 ]
-provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "postgres", "app", "ai"]
+provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "postgres", "app", "ai", "portal"]
 
 [package.metadata.requires-dev]
 dev = [

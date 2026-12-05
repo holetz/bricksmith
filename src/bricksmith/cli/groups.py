@@ -19,6 +19,7 @@ GROUPS: tuple[str, ...] = (
     "bricksmith.monitor.model.cli",
     "bricksmith.app.cli",
     "bricksmith.ai.cli",
+    "bricksmith.portal.cli",
     "bricksmith.catalogdocs.cli",
     "bricksmith.features.cli",
 )

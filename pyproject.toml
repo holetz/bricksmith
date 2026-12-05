@@ -29,6 +29,7 @@ postgres = [
 ]
 app = ["databricks-sdk", "fastapi", "uvicorn"]
 ai = ["databricks-sdk"]
+portal = ["databricks-sdk", "fastapi", "uvicorn"]
 
 [project.scripts]
 bricksmith = "bricksmith.cli.main:main"

@@ -13,7 +13,7 @@ authority: current
 `bricksmith.ai` gives one `ChatProvider` interface over three kinds of provider. It uses only the standard library;
 install the `ai` extra (`pip install 'bricksmith[ai]'`, which adds the Databricks SDK) for the Databricks provider and
 the proxy. Nothing is sent to a model until you run `ask` or `check`. The why is in
-[decision 0029](../decisions/0029-llm-providers-behind-one-protocol.md).
+[decision 0030](../decisions/0030-llm-providers-behind-one-protocol.md).
 
 ## Configure providers
 
