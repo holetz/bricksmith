@@ -38,6 +38,7 @@ if TYPE_CHECKING:
     from fastapi.responses import Response
 
     from bricksmith.app.guards import ASGIApp, Receive, Scope, Send
+    from bricksmith.portal.assistant import Assistant
     from bricksmith.portal.config import PortalConfig
 
 TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not a secret
@@ -210,8 +211,12 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
     access: Access | None = None,
     read_only: bool = False,
     cache: ReadCache | None = None,
+    assistant: "Callable[[Portal], Assistant] | None" = None,
 ) -> "FastAPI":
-    """Return the portal app; ``session`` is the local mode's, and ``on_behalf_of`` the Databricks App mode."""
+    """Return the portal app; ``session`` is the local mode's, and ``on_behalf_of`` the Databricks App mode.
+
+    ``assistant`` builds the assistant from the portal instead of the default (providers from ``[ai]``); for tests.
+    """
     from fastapi import FastAPI  # noqa: PLC0415 - the portal extra, loaded where used
     from fastapi.staticfiles import StaticFiles  # noqa: PLC0415
 
@@ -231,6 +236,9 @@ def create_portal(  # noqa: PLR0913 - one keyword per setting of the portal
     _pages(app, portal)
     _api(app, portal)
     _mounts(app, portal)
+    from bricksmith.portal.assistant_routes import mount  # noqa: PLC0415 - the assistant's routes, over the same guards
+
+    mount(app, portal, assistant)
     app.mount("/static/vendor", StaticFiles(directory=VENDOR, check_dir=False), name="vendor")
     app.mount("/static/app", StaticFiles(directory=APP_STATIC, check_dir=False), name="app")
     app.mount("/static", StaticFiles(directory=STATIC, check_dir=False), name="static")
