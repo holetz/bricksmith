@@ -184,7 +184,7 @@ export default function CostsScreen({ panel, tick }) {
     <div class="toolbar costs">
       <label>Window <select data-test="window" value=${days} onChange=${(e) => setDays(Number(e.target.value))}>
         ${WINDOWS.map(([n, text]) => html`<option value=${n}>${text}</option>`)}</select></label>
-      <button type="button" class="btn" data-test="refresh" onClick=${() => setFresh(fresh + 1)}>Read again</button>
+      <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(fresh + 1)}>Read again</button>
       ${data ? html`<span class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</span>` : null}
     </div>
     <${ResourceView} resource=${overview}>${(found) => html`<${CostsView} data=${found} />`}<//>
