@@ -104,8 +104,8 @@ class Portal:
             self.config,
             identity=who.email,
             role=who.role,
-            extras={"read_only": self.read_only},
             token=token,
+            extras={"read_only": self.read_only},
         )
 
     def panels(self, request: "Request") -> dict[str, Any]:

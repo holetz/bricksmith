@@ -23,6 +23,9 @@ class SpecSummary:
     records: tuple[str, ...] = ()
     rank: int | None = None
     claim: str | None = None
+    complexity: str | None = None
+    assignee: str | None = None
+    tags: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,6 +46,8 @@ class SpecDetail:
     ready: bool = False
     missing: tuple[str, ...] = ()
     approved: bool = False
+    bodies: Mapping[str, str] = field(default_factory=dict)
+    record_values: Mapping[str, Any] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -127,6 +132,32 @@ class WriteResult:
     ok: bool
     spec_id: str | None = None
     detail: Mapping[str, Any] = field(default_factory=dict)
+
+
+def first_person(row: Mapping[str, Any]) -> str | None:
+    """Return the `owner`, else the first of `assignees` (a list or a comma-separated string), else `None`."""
+    owner = row.get("owner")
+    if owner:
+        return str(owner)
+    people = row.get("assignees")
+    if isinstance(people, str):
+        people = [p.strip() for p in people.split(",")]
+    found = [str(p) for p in people or () if p]
+    return found[0] if found else None
+
+
+def complexity_of(row: Mapping[str, Any]) -> str | None:
+    """Return the `priority.complexity` of a row, or `None`."""
+    priority = row.get("priority")
+    return as_str(priority.get("complexity")) if isinstance(priority, dict) else None
+
+
+def tags_of(row: Mapping[str, Any]) -> tuple[str, ...]:
+    """Return the `tags` of a row as strings (a list or a comma-separated string)."""
+    tags = row.get("tags")
+    if isinstance(tags, str):
+        tags = tags.split(",")
+    return tuple(str(t).strip() for t in tags or () if str(t).strip())
 
 
 def as_str(value: object) -> str | None:

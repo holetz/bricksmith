@@ -141,6 +141,10 @@ class Panel:
         """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""
         return {}
 
+    def writes(self) -> Mapping[str, Action]:
+        """Return the named writes the server mounts under ``POST /api/panels/<id>/<name>``."""
+        return {}
+
     def mount(self, portal: Portal) -> tuple[str, ASGIApp] | None:  # noqa: ARG002 - the portal a subclass reads
         """Return ``(path, ASGI app)`` to mount behind the portal's session, guards and read-only check, or ``None``.
 
@@ -148,10 +152,6 @@ class Panel:
         so two panels may return the same path and app. The app does its own role checks and audit.
         """
         return None
-
-    def writes(self) -> Mapping[str, Action]:
-        """Return the named writes the server mounts under ``POST /api/panels/<id>/<name>``."""
-        return {}
 
     def describe(self, ctx: PortalContext) -> dict[str, Any]:
         """Return the panel's declaration for ``/api/panels``."""

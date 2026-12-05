@@ -69,8 +69,9 @@ def ctx(tmp_path: Path) -> PortalContext:
 
 
 def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext) -> None:
-    registry = Registry.load(plugins=[], enabled=["about"])
     assert "bricksmith.portal.panels.about" in BUILTINS
+    assert "about" in [p.id for p in Registry.load(plugins=[]).panels]
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[])
     assert [p.id for p in registry.panels] == ["about"]
     summary = registry.summary(ABOUT, ctx)
     assert summary.state == "ok"
@@ -94,7 +95,8 @@ def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -
 
 def test_load_failures_bad_panels_and_duplicates_become_unknown_placeholders(ctx: PortalContext) -> None:
     registry = Registry.load(
-        plugins=[Point("raises", ImportError("no module")), Point("odd", object()), Point("again", ABOUT)]
+        builtins=ONLY_ABOUT,
+        plugins=[Point("raises", ImportError("no module")), Point("odd", object()), Point("again", ABOUT)],
     )
     broken = {p.id: p for p in registry.panels if isinstance(p, Broken)}
     assert set(broken) == {"raises", "odd", "about-duplicate"}

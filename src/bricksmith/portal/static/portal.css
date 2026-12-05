@@ -169,3 +169,85 @@ kbd { border: 1px solid var(--border); border-radius: var(--radius-sm); padding:
   .side { border-right: 0; border-bottom: 1px solid var(--border); }
   .fresh { display: none; }
 }
+
+/* ---- tasks screen (spec 234): board, spec, epic and decide views ---- */
+.tabs { display: flex; gap: var(--space-xs); margin-bottom: var(--space-md); border-bottom: 1px solid var(--border); }
+.tabs a { padding: var(--space-xs) var(--space-md); color: var(--text); text-decoration: none; border-bottom: 2px solid transparent; }
+.tabs a[aria-current="page"] { border-bottom-color: var(--primary); font-weight: 600; }
+.chip {
+  display: inline-flex; align-items: center; gap: var(--space-xs); font-size: 12px; border: 1px solid var(--border);
+  border-radius: var(--radius-full); padding: 0 var(--space-sm); white-space: nowrap; background: var(--surface-2);
+}
+.chip.marker-blocked { border-color: var(--critical-fg); background: var(--critical-bg); color: var(--critical-fg); }
+.chip.marker-claimed { border-color: var(--running-fg); background: var(--running-bg); color: var(--running-fg); }
+.btn.primary { background: var(--primary); color: var(--on-primary); border-color: var(--primary); }
+.btn-small { padding: 0 var(--space-sm); }
+.btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.notice {
+  display: flex; align-items: center; gap: var(--space-sm); padding: var(--space-sm) var(--space-md); margin-bottom: var(--space-md);
+  border: 1px solid var(--border); border-radius: var(--radius-md);
+}
+.notice-ok { background: var(--ok-bg); color: var(--ok-fg); }
+.notice-error { background: var(--critical-bg); color: var(--critical-fg); }
+.notice .btn { margin-left: auto; }
+.board-bar { display: flex; align-items: flex-end; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
+.filters { display: flex; align-items: flex-end; gap: var(--space-sm); flex-wrap: wrap; flex: 1; }
+.filters label, .capture-form label, .note-form label { display: flex; flex-direction: column; font-size: var(--text-sm); gap: 2px; }
+.filters select, .filters input, .capture-form input, .capture-form textarea, .note-form textarea {
+  font: var(--text-sm) var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border);
+  border-radius: var(--radius-sm); padding: var(--space-xs) var(--space-sm);
+}
+.columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: var(--space-md); overflow-x: auto; }
+.column { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm); }
+.column h3 { display: flex; gap: var(--space-sm); align-items: center; font-size: var(--text-sm); margin-bottom: var(--space-sm); }
+.cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.task-card {
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-sm);
+  display: flex; flex-direction: column; gap: var(--space-xs);
+}
+.task-card[draggable="true"] { cursor: grab; }
+.task-card.blocked { border-left: 4px solid var(--critical-fg); }
+.card-title { color: var(--text); text-decoration: none; font-weight: 600; }
+.card-meta, .card-moves { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.dialog-backdrop {
+  position: fixed; inset: 0; background: rgb(0 0 0 / 35%); display: flex; justify-content: center; align-items: flex-start;
+  padding-top: 12vh; z-index: 10;
+}
+.dialog {
+  width: min(520px, 92vw); background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md);
+  box-shadow: var(--shadow); padding: var(--space-md); display: flex; flex-direction: column; gap: var(--space-sm);
+}
+.dialog h2 { font-size: var(--text-lg); }
+.dialog-actions { display: flex; gap: var(--space-sm); justify-content: flex-end; }
+.capture-form, .note-form { display: flex; flex-direction: column; gap: var(--space-sm); }
+.spec-head { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm); }
+.spec-head h2 { font-size: var(--text-lg); }
+.spec-actions { display: flex; gap: var(--space-md); align-items: flex-end; flex-wrap: wrap; margin: var(--space-md) 0; }
+.spec-section { margin-top: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--border); }
+.spec-section h3 { font-size: var(--text-md); margin-bottom: var(--space-xs); }
+.md p, .md ul, .md ol, .md blockquote { margin: var(--space-xs) 0; }
+.md-heading { font-size: var(--text-md); margin-top: var(--space-sm); }
+.md-code, .md-table {
+  font-family: var(--mono); font-size: var(--text-sm); background: var(--surface-2); padding: var(--space-sm);
+  border-radius: var(--radius-sm); overflow-x: auto; white-space: pre;
+}
+.md-task, .checks li { list-style: none; }
+.checks { padding-left: var(--space-sm); }
+.view-cli { margin-top: var(--space-md); }
+.epic-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.graph-scroll { overflow-x: auto; margin: var(--space-sm) 0; }
+.epic-graph .node rect { fill: var(--surface); stroke: var(--border); }
+.epic-graph .node.blocked rect { stroke: var(--critical-fg); stroke-width: 3; stroke-dasharray: 6 3; }
+.epic-graph .node.done rect { stroke: var(--ok-fg); }
+.epic-graph text { fill: var(--text); font: 12px var(--font); }
+.epic-graph .node-label { font-weight: 600; }
+.epic-graph .wave-title { fill: var(--muted); font-weight: 600; }
+.epic-graph .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.epic-graph .edge-head { fill: var(--muted); }
+.members { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.members th, .members td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); }
+.members tr.blocked td { background: var(--critical-bg); color: var(--critical-fg); }
+.decide-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.decide-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
+.decide-item > div { display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; }
+.decide-actions { margin-top: var(--space-xs); }
