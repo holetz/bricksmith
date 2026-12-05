@@ -108,6 +108,24 @@ A spec with only a target date is drawn as a diamond. A member is at risk when i
 reports it slipping. The read-only store fallback derives no schedule, so the Gantt says so instead of drawing an empty
 chart. Filtering by area is not offered: the work source does not expose one.
 
+## Triage Genie answers
+
+The **Genie** panel (AI section) reads the workspace's Genie spaces through the Databricks SDK with the explicit
+`[portal] profile` (or, as a Databricks App, the caller's own token). The screen drills from the spaces (description and
+sources) to their recent conversations and to the messages, showing the question, the answer, the SQL, any failure and
+the user's feedback.
+
+A message that failed or got negative feedback waits for a **triage**: pick one class (source-field, grain-measure,
+filter-value, join, business-logic, ground-truth, conflicting-instructions, missing-data or out-of-scope) and a decision.
+`fix` captures a spec through the work source (the Tasks panel's launcher) and keeps its id in the row; `backlog` keeps
+the message in the Genie inbox; `discard` closes it. **Suggest class** asks a `bricksmith.ai` provider for a proposal
+only when you click it, and you still confirm before saving.
+
+Every triage is appended as one line of JSON to `genie-triage.jsonl` in the user's state directory, never in the
+repository and never rewritten; the latest row of a message is its current triage and earlier rows stay as history. A
+`fix` refused by the work source (a read-only store, a viewer role) appends nothing. `[portal.genie]` accepts
+`triage_path` (another file), `provider` (an `[ai]` provider name) and `limit` (conversations listed per space).
+
 ## Configure it in `bricksmith.toml`
 
 ```toml
