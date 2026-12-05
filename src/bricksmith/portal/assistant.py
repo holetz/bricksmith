@@ -45,7 +45,7 @@ MAX_CONVERSATIONS = 50
 TOOL_RESULT_CHARS = 6000
 _ID = re.compile(r"^[0-9a-f]{16}$")
 _NAME = re.compile(r"^[\w.\- ]{1,80}$")
-_MODEL = re.compile(r"^[\w.:/\-@ ]{1,120}$")
+_MODEL = re.compile(r"^[A-Za-z0-9][\w.:/@-]{0,119}$")
 SYSTEM = (
     "You are the assistant inside the project portal of {project}. Answer questions about what the portal shows: "
     "job failures, alerts, specs, data and models. You cannot change anything; you can only read.\n"

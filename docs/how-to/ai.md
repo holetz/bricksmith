@@ -82,7 +82,9 @@ returned for `tools=[...]`; the Claude subscription provider does not take funct
 ## Point OpenCode at the workspace
 
 Run the local proxy; it binds to loopback only, discards whatever key the client sends and injects a fresh workspace
-token on every request:
+token on every request. It also refuses, before any credential is used, a `Host` that is not a loopback name with the proxy
+port, an `Origin` that is not loopback, a POST that is not `application/json` and any path with dot segments, backslashes or
+encoded separators, so a web page in your browser cannot spend the workspace token:
 
 ```bash
 bricksmith ai proxy --profile my-workspace --port 8787

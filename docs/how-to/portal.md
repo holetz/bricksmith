@@ -247,7 +247,8 @@ scopes = ["<catalog>.<schema>"]   # required: the registry scopes to list
 The panel is `unknown` with the reason while `scopes` or the profile is missing. The monitoring state reads
 `not configured` until `[portal.monitoring]` is set (see above). Unity Catalog's registry search takes no filter, so the
 listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
-model's monitoring is red and `attention` when it is yellow.
+model's monitoring is red and `attention` when it is yellow. Run as a Databricks App on behalf of the user, the panel needs
+no profile: it reads the registry with the caller's own token through the Databricks SDK (never shared between callers).
 
 ## Quality panel
 

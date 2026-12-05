@@ -73,7 +73,9 @@ class FakeWork:
             raise WorkError("sp-not-found", f"no spec {spec_id}")
         bodies = {
             "Problem": f"The **board** of `{row.title}`.\n\n- first point\n- second point\n\n{HOSTILE}",
-            "Design": "### Shape\n\nSee [the guide](https://example.invalid/guide) and [bad](javascript:alert(1)).",
+            "Design": "### Shape\n\nSee [the guide](https://example.invalid/guide) and [bad](javascript:alert(1)) "
+                      "and [ctl](\u0001javascript:alert(2)) and [back](\\\\evil.example/x) "
+                      "and [slash](/\\evil.example/y) and [here](#shape) and [rel](docs/a.md).",
             "Discoveries": "- found a flaky read\n- decision: keep rank-only drags — the epic says so",
         }  # fmt: skip
         return SpecDetail(
@@ -387,3 +389,31 @@ def test_a_local_read_only_portal_refuses_every_tasks_write(tmp_path: Path, pane
     for name in ("rank", "capture", "note", "approve"):
         assert client.post(f"/api/panels/tasks/{name}", headers=JSON, json={"spec": "12"}).status_code == 403
     assert work.calls == []
+
+
+CRAFTED_IDS = ["--help", "-x", "1;2", "12 --json", "../12", "a/b#x", "owner/repo#", "12\n--help"]
+
+
+@pytest.mark.parametrize("crafted", CRAFTED_IDS)
+def test_a_crafted_spec_id_is_refused_before_it_reaches_the_store(
+    tmp_path: Path, panel: Tasks, work: FakeWork, crafted: str
+) -> None:
+    ctx = _ctx(tmp_path)
+    before = list(work.calls)
+    for call in (
+        lambda: panel.spec(ctx, {"id": crafted}),
+        lambda: panel.epic(ctx, {"id": crafted}),
+        lambda: panel.note(ctx, {"spec": crafted, "text": "x"}),
+        lambda: panel.approve(ctx, {"spec": crafted}),
+        lambda: panel.rank(ctx, {"spec": crafted, "before": "12", "version": "x"}),
+        lambda: panel.rank(ctx, {"spec": "12", "before": crafted, "version": "x"}),
+        lambda: panel.rank(ctx, {"spec": "12", "after": crafted, "version": "x"}),
+    ):
+        with pytest.raises(Refused) as caught:
+            call()
+        assert caught.value.status in {409, 422}
+    assert work.calls == before
+
+
+def test_plain_and_cross_repository_spec_ids_pass(tmp_path: Path, panel: Tasks) -> None:
+    assert panel.spec(_ctx(tmp_path), {"id": "#12"})["id"] == "12"
