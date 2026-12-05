@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+import ast
 import json
 import subprocess
 import sys
+import threading
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import TYPE_CHECKING, ClassVar
 
 import pytest
 
@@ -192,6 +196,83 @@ def test_urllib_transport_timeout_maps_to_ai_timeout() -> None:
             UrllibTransport().post(f"http://127.0.0.1:{port}/v1/chat/completions", {}, b"{}", timeout=0.2)
     finally:
         server.close()
+
+
+class _Target(BaseHTTPRequestHandler):
+    hits: ClassVar[list[tuple[str, str | None]]] = []
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+    def _record(self) -> None:
+        type(self).hits.append((self.path, self.headers.get("Authorization")))
+        self.send_response(200)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    do_GET = _record  # noqa: N815
+    do_POST = _record  # noqa: N815
+
+
+class _Redirecting(BaseHTTPRequestHandler):
+    location: ClassVar[str] = ""
+    status: ClassVar[int] = 302
+
+    def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+        pass
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers.get("Content-Length") or 0))
+        self.send_response(type(self).status)
+        self.send_header("Location", type(self).location)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+
+def _serve(handler: type[BaseHTTPRequestHandler]) -> ThreadingHTTPServer:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), handler)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
+@pytest.mark.parametrize("status", [301, 302, 303, 307, 308])
+def test_urllib_transport_never_follows_a_redirect_with_the_token(status: int) -> None:
+    from bricksmith.ai.openai_compat import UrllibTransport, raise_for_status  # noqa: PLC0415
+
+    _Target.hits.clear()
+    target = _serve(_Target)
+    _Redirecting.location = f"http://127.0.0.1:{target.server_address[1]}/evil"
+    _Redirecting.status = status
+    redirecting = _serve(_Redirecting)
+    try:
+        response = UrllibTransport().post(
+            f"http://127.0.0.1:{redirecting.server_address[1]}/v1/chat/completions",
+            {"Authorization": "Bearer SECRET", "Content-Type": "application/json"},
+            b"{}",
+            timeout=5,
+        )
+        assert response.status == status
+        with pytest.raises(AIProviderError, match=f"HTTP {status}"):
+            raise_for_status(response, "test")
+        assert _Target.hits == []
+    finally:
+        for running in (redirecting, target):
+            running.shutdown()
+            running.server_close()
+
+
+def test_no_ai_module_calls_urlopen_directly() -> None:
+    import bricksmith.ai  # noqa: PLC0415
+
+    package = Path(bricksmith.ai.__file__).parent
+    offenders = []
+    for source in sorted(package.rglob("*.py")):
+        for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+            name = node.attr if isinstance(node, ast.Attribute) else node.name if isinstance(node, ast.alias) else ""
+            if name == "urlopen":
+                offenders.append(f"{source.name}:{getattr(node, 'lineno', 0)}")
+    assert offenders == []
 
 
 def test_root_import_stays_light() -> None:

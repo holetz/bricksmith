@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Security: the OpenAI-compatible client no longer follows HTTP redirects. urllib re-issued a 301/302/303 answer to the
+  `Location` host with the `Authorization: Bearer` header, so a redirecting endpoint received the key. Every HTTP call
+  under `bricksmith.ai` (the client and `bricksmith ai proxy`) now sends through one non-following opener; a 3xx answer
+  fails with `AIProviderError` naming the status.
 - The portal no longer waits for its slowest panel: summaries are computed concurrently, cached per user (fresh for 30 s,
   then served while a new one is computed) and warmed when `bricksmith portal serve` starts. `/api/panels` waits at most
   0.25 s and `/api/summary` 1.5 s for a summary they do not hold; a panel still computing shows `unknown` with *the
