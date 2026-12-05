@@ -69,3 +69,31 @@ def test_mask_replaces_an_object_id_and_the_guard_refuses_it_unmasked(chromium: 
     assert JOB_ID not in text
     assert f"run-now {portal_proof.NEUTRAL_ID}" in text
     assert JOB_ID in portal_proof.leaks(f"job {JOB_ID}", project, ids=[JOB_ID])
+
+
+def _synthetic(project: Path) -> dict[str, Any]:
+    return {
+        "panels": {
+            "jobs": {"reason": f"read {project}/x on {HOST} job {JOB_ID}", "text": [f"{project}", f"run {JOB_ID}"]},
+            "ok": {"state": "ready", "count": 3},
+        },
+        f"{project}": True,
+    }
+
+
+def test_publish_results_masks_path_host_and_job_id(tmp_path: Path) -> None:
+    project = tmp_path / "proof-project"
+    out = tmp_path / "results.json"
+    portal_proof.publish_results(_synthetic(project), out, project, HOST, [JOB_ID])
+    text = out.read_text(encoding="utf-8")
+    assert not portal_proof.leaks(text, project, HOST, [JOB_ID])
+    assert "/project/x on https://workspace.example" in text
+    assert f"job {portal_proof.NEUTRAL_ID}" in text
+    assert '"count": 3' in text
+
+
+def test_publish_results_refuses_a_leak_the_mask_cannot_fix_and_writes_nothing(tmp_path: Path) -> None:
+    out = tmp_path / "results.json"
+    with pytest.raises(AssertionError, match="not published"):
+        portal_proof.publish_results({"reason": "mail someone@example.com"}, out, tmp_path / "p", HOST, [JOB_ID])
+    assert not out.exists()
