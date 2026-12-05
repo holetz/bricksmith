@@ -29,6 +29,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   bar per wave, its stage mix, the members at risk and its dates, and a **Gantt** over the schedule's own start, target
   and end dates with dependency edges, the critical path, a today line, week and month zoom and the specs without dates
   listed apart. Dates are read, never invented.
+- The portal gains a **Models** panel (Data section): the Unity Catalog registered models of the scopes in
+  `[portal.models]` with their aliases, version counts, latest version and model-monitoring state, and a model view with
+  each version's state, aliases and the review events and alias history `bricksmith model` records as tags. It is
+  read-only over the registry; **Open review** captures a spec through the quenching launcher and changes nothing else.
 - The portal gains an **assistant drawer** on every screen: a streamed chat (Server-Sent Events) over the `[ai]`
   providers with the provider and model always visible and chosen in its settings, the screen's context attached only
   when you send (and switchable off), read-only tools over the portal's own reads, per-answer and per-conversation

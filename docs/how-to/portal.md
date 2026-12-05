@@ -153,6 +153,28 @@ yellow (or a model reports errors) or a limit proposal waits for an approver, an
 counts. The inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that
 settles it. Lakebase acceleration stays with `bricksmith app`.
 
+## Models panel
+
+The **Models** panel (section Data) lists the Unity Catalog registered models of the scopes you name, with each model's
+aliases, version count, latest version and its model-monitoring state (a word and a glyph, linking to the Model
+monitoring screen). Opening a model shows its versions (state `active` or `retired`, aliases, run) with the newest
+review events and the alias history that [`bricksmith model`](models.md) records as registry tags. The screen is
+read-only over the registry: it never retrains, promotes or moves an alias. **Open review** captures a spec titled
+"Review model <name>" through the project's quenching launcher, and nothing else changes.
+
+```toml
+[portal]
+profile = "my-dev-profile"        # an explicit profile, never DEFAULT; the panel is unknown without it
+
+[portal.models]
+scopes = ["<catalog>.<schema>"]   # required: the registry scopes to list
+```
+
+The panel is `unknown` with the reason while `scopes` or the profile is missing. The monitoring state reads
+`not configured` until `[portal.monitoring]` is set (see above). Unity Catalog's registry search takes no filter, so the
+listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
+model's monitoring is red and `attention` when it is yellow.
+
 ## The assistant drawer
 
 The **Assistant** button in the top bar opens a chat drawer on every screen. It answers questions about what the portal
