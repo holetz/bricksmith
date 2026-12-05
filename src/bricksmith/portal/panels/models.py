@@ -36,6 +36,15 @@ def _build_registry(ctx: PortalContext) -> Registry:
     )
 
 
+def _build_sdk_registry(ctx: PortalContext) -> Registry:
+    """Return the registry of the caller's forwarded token, read through the SDK (MLflow cannot carry it)."""
+    from bricksmith.mlops.store import ModelStore  # noqa: PLC0415 - heavy integration, loaded where used
+    from bricksmith.portal.models_sdk import SdkRegistryClient  # noqa: PLC0415
+    from bricksmith.portal.panels.bi import workspace_client  # noqa: PLC0415
+
+    return models.StoreRegistry(ModelStore(SdkRegistryClient(workspace_client(ctx))))
+
+
 def _monitoring_states(ctx: PortalContext) -> dict[str, str] | None:
     """Return the model-monitoring state per model, or ``None`` when monitoring is not configured or unreachable."""
     from bricksmith.portal import monitoring  # noqa: PLC0415 - kept off the import path of the root
@@ -71,9 +80,12 @@ class Models(Panel):
         self._work = work
 
     def registry(self, ctx: PortalContext) -> Registry:
-        """Return the registry, built once."""
-        if self._registry is None:
-            self._registry = _build_registry(ctx)
+        """Return the registry: the caller's own SDK reads on behalf of a user, else the profile's, built once."""
+        if self._registry is not None:
+            return self._registry
+        if ctx.token is not None:  # a process-wide cache here would serve the first caller's permissions to all
+            return _build_sdk_registry(ctx)
+        self._registry = _build_registry(ctx)
         return self._registry
 
     def work(self, ctx: PortalContext) -> WorkSource:
@@ -89,7 +101,7 @@ class Models(Panel):
         if self._registry is not None:
             found = models.settings_of(ctx.config)
             return found if isinstance(found, str) else None
-        return models.unavailable(ctx.config)
+        return models.unavailable(ctx.config, on_behalf_of_ok=ctx.token is not None)
 
     def _scopes(self, ctx: PortalContext) -> tuple[str, ...]:
         found = models.settings_of(ctx.config)
