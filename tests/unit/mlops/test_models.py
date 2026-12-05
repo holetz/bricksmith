@@ -106,6 +106,13 @@ class FakeTracking:
             for file in sorted(directory.iterdir())
         ]
 
+    def download_artifacts(self, run_id: str, path: str, dst_path: str) -> str:
+        source = self.root / run_id / path
+        if not source.is_file():
+            msg = f"no artifact at {path}"
+            raise FileNotFoundError(msg)
+        return str(shutil.copy(source, Path(dst_path) / source.name))
+
     def set_terminated(self, run_id: str, status: str) -> None:
         self.runs[run_id].info.status = status
 
@@ -266,6 +273,31 @@ def test_upload_inventory_requires_every_nested_payload_file(tmp_path: Path, mon
     run_id = store.log_run("/exp/partial", run_name="complete", tags={}, params={}, metrics={}, artifact_dir=payload)
     assert client.get_run(run_id).info.status == "FINISHED"
     assert (client.root / run_id / "model" / "nested" / "weights.bin").read_bytes() == b"synthetic weights"
+
+
+def test_empty_listing_is_verified_by_downloading_the_bytes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    store, client = make_store(tmp_path)
+    monkeypatch.setattr(client, "list_artifacts", lambda *_args: [])
+    run_id = train(store, ThresholdAdapter())
+    assert client.get_run(run_id).info.status == "FINISHED"
+
+
+def test_empty_listing_still_fails_when_a_download_is_corrupt_or_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    store, client = make_store(tmp_path)
+    monkeypatch.setattr(client, "list_artifacts", lambda *_args: [])
+    log = client.log_artifacts
+
+    def corrupt(run_id: str, local_dir: str, artifact_path: str) -> None:
+        log(run_id, local_dir, artifact_path)
+        target = client.root / run_id / artifact_path / FILE
+        target.write_bytes(target.read_bytes() + b"x")
+
+    monkeypatch.setattr(client, "log_artifacts", corrupt)
+    with pytest.raises(ModelError, match="without persisting 1 required files"):
+        train(store, ThresholdAdapter())
+    assert client.get_run("run1").info.status == "FAILED"
 
 
 def test_inventory_transport_failure_has_safe_error_and_preserves_cause(
