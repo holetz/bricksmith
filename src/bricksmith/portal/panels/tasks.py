@@ -173,6 +173,10 @@ class Tasks(Panel):
                 f"#{w['spec']} {w['title']}: {w['reason']}".strip(),
                 href=f"#/tasks/spec:{w['spec']}",
                 kind=w["kind"],
+                role="approver" if w["kind"] == "approval" else "viewer",
+                action={"label": "Approve", "write": "approve", "body": {"spec": w["spec"]}}
+                if w["kind"] == "approval"
+                else {},
             )
             for w in self._waiting(ctx)
         ]

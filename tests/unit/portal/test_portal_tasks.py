@@ -301,6 +301,10 @@ def test_decide_summary_and_inbox_list_what_waits_for_a_person(tmp_path: Path, p
         ("approval-12", "#/tasks/spec:12", "approval"), ("decision-14", "#/tasks/spec:14", "decision"),
     ]  # fmt: skip
     assert inbox[0].title == "#12 Spec view: ready and not approved"
+    assert (inbox[0].role, dict(inbox[0].action)) == (
+        "approver", {"label": "Approve", "write": "approve", "body": {"spec": "12"}}
+    )
+    assert (inbox[1].role, dict(inbox[1].action)) == ("viewer", {})
 
 
 def test_rank_moves_within_the_board_and_refuses_a_stale_version(tmp_path: Path, panel: Tasks, work: FakeWork) -> None:
