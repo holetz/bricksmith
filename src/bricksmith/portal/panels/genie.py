@@ -1,0 +1,266 @@
+"""The ``genie`` panel (ai): Genie spaces, their conversations and a triage of wrong or unanswered messages.
+
+The screen drills from spaces to conversations to messages (with the user's feedback and any failure). A person
+triages a message into one class of a closed set with a decision: ``fix`` captures a spec through the work source,
+``backlog`` keeps it waiting, ``discard`` closes it. Every triage is appended to a local JSON Lines file in the user's
+state directory (never rewritten, never in the repository). The optional ``suggest`` write asks a ``bricksmith.ai``
+provider to propose a class; nothing is sent to a provider until a person asks, and the person still confirms.
+
+Optional ``[portal.genie]``: ``triage_path`` (the log file), ``provider`` (an ``[ai]`` provider name) and ``limit``
+(conversations listed per space).
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from bricksmith.app.guards import Refused
+from bricksmith.errors import BricksmithError, ConfigError
+from bricksmith.portal.genie.api import DEFAULT_LIMIT, MAX_LIMIT, GenieApi, SdkGenie
+from bricksmith.portal.genie.triage import CLASSES, DECISIONS, FILE_NAME, TriageStore, make_row, parse_class
+from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.portal.panel import PortalContext, Read
+    from bricksmith.portal.work.models import WriteResult
+
+TABLE = "genie"
+_KEYS = ("triage_path", "provider", "limit")
+MAX_TEXT = 8000
+SUGGEST_SYSTEM = (
+    "You triage a wrong or unanswered answer of a Databricks Genie space. Reply with exactly one of these class "
+    "words and nothing else: " + ", ".join(CLASSES) + "."
+)
+
+
+class Capture(Protocol):
+    """The one write of a work source the panel uses."""
+
+    def capture(self, title: str, problem: str) -> WriteResult:
+        """Create a spec holding only a problem."""
+        ...
+
+
+type Suggest = Callable[[PortalContext, str], str]
+
+
+def settings(ctx: PortalContext) -> dict[str, Any]:
+    """Return ``[portal.genie]`` validated; refuse an unknown key or a bad value."""
+    table = dict(ctx.config.tables.get(TABLE, {}))
+    unknown = sorted(set(table) - set(_KEYS))
+    if unknown:
+        msg = f"[portal.genie] has unknown keys: {', '.join(unknown)} (known: {', '.join(_KEYS)})"
+        raise ConfigError(msg)
+    limit = table.get("limit", DEFAULT_LIMIT)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIMIT:
+        msg = f"[portal.genie] limit must be an integer from 1 to {MAX_LIMIT}"
+        raise ConfigError(msg)
+    return {**table, "limit": limit}
+
+
+def triage_store(ctx: PortalContext) -> TriageStore:
+    """Return the project's triage log: ``[portal.genie] triage_path``, else the user's state directory."""
+    path = settings(ctx).get("triage_path")
+    if path:
+        return TriageStore(Path(str(path)).expanduser())
+    from bricksmith.portal.assistant import state_dir  # noqa: PLC0415 - loaded where used
+
+    return TriageStore(state_dir(ctx.project, "") / FILE_NAME)
+
+
+def _text(body: Mapping[str, Any], name: str, *, required: bool = True, limit: int = MAX_TEXT) -> str:
+    value = body.get(name)
+    text = value.strip() if isinstance(value, str) else ""
+    if required and not text:
+        raise Refused(422, f"{name} is required")
+    if len(text) > limit:
+        raise Refused(422, f"{name} is longer than {limit} characters")
+    return text
+
+
+def _query(query: Mapping[str, str], name: str) -> str:
+    value = query.get(name, "").strip()
+    if not value:
+        raise Refused(422, f"{name} is required")
+    return value
+
+
+class Genie(Panel):
+    """Genie spaces of the workspace with message triage."""
+
+    id = "genie"
+    title = "Genie"
+    section = "ai"
+    order = 20
+    screen = Path(__file__).parent.parent / "static" / "screens" / "genie.js"
+    source = "Databricks Genie API (spaces, conversations) and a local triage log"
+    cli = "databricks genie list-spaces --profile <profile>"
+
+    def __init__(
+        self,
+        api: GenieApi | None = None,
+        work: Capture | None = None,
+        suggest: Suggest | None = None,
+    ) -> None:
+        """Use the given seams (tests); each default is built on first use."""
+        self._api, self._work, self._suggest = api, work, suggest
+
+    # -- plumbing -----------------------------------------------------------------------
+
+    def available(self, ctx: PortalContext) -> str | None:
+        """Return why Genie cannot be read: no explicit profile and no caller token."""
+        if self._api is not None or ctx.config.profile or ctx.token:
+            return None
+        return "Genie needs an explicit Databricks profile: set [portal] profile or pass --profile"
+
+    def api(self, ctx: PortalContext) -> GenieApi:
+        """Return the Genie API (the SDK adapter on first use, with the caller's token under a Databricks App)."""
+        if self._api is None:
+            self._api = SdkGenie.connect(ctx.config.profile, ctx.token)
+        return self._api
+
+    def work(self, ctx: PortalContext) -> Capture:
+        """Return the work source of the project (opened once)."""
+        if self._work is None:
+            from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+
+            self._work = open_work_source(ctx.project)
+        return self._work
+
+    # -- summary and inbox --------------------------------------------------------------
+
+    def _backlog(self, ctx: PortalContext) -> list[dict[str, Any]]:
+        rows = triage_store(ctx).latest().values()
+        return sorted((r for r in rows if r.get("decision") == "backlog"), key=lambda r: str(r.get("at")))
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        """Read the local log only: attention while triaged messages wait in the backlog."""
+        latest = list(triage_store(ctx).latest().values())
+        backlog = len(self._backlog(ctx))
+        text = f"{len(latest)} triaged · {backlog} in the backlog"
+        return Summary("attention" if backlog else "ok", backlog, text, self.source)
+
+    def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+        """List the backlog, each opening the Genie screen."""
+        return [
+            InboxItem(
+                self.id,
+                f"{r['space']}-{r['message']}",
+                f"Genie {r.get('class')}: {r.get('question') or r['message']}",
+                href="#/genie",
+                since=str(r.get("at", "")),
+                kind="backlog",
+            )
+            for r in self._backlog(ctx)
+        ]
+
+    # -- reads --------------------------------------------------------------------------
+
+    def reads(self) -> Mapping[str, Read]:
+        """Return the spaces, conversations, messages, the triage log and the closed sets."""
+        return {
+            "spaces": self.spaces,
+            "conversations": self.conversations,
+            "messages": self.messages,
+            "triage": self.triage,
+            "classes": self.classes,
+        }
+
+    def classes(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the classes with their meaning, and the decisions."""
+        return {"classes": CLASSES, "decisions": list(DECISIONS)}
+
+    def spaces(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
+        """Return the workspace's spaces."""
+        return {"spaces": [s.payload() for s in self.api(ctx).spaces()]}
+
+    def conversations(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return a space's recent conversations (``space``)."""
+        found = self.api(ctx).conversations(_query(query, "space"), settings(ctx)["limit"])
+        return {"conversations": [c.payload() for c in found]}
+
+    def messages(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return a conversation's messages (``space``, ``conversation``), each with its latest triage."""
+        space, conversation = _query(query, "space"), _query(query, "conversation")
+        latest = triage_store(ctx).latest()
+        rows = []
+        for message in self.api(ctx).messages(space, conversation):
+            triage = latest.get((space, message.id))
+            needs = (message.failed or message.rating == "negative") and triage is None
+            rows.append({**message.payload(), "triage": triage, "needs_triage": needs})
+        return {"messages": rows}
+
+    def triage(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
+        """Return every triage row, newest first."""
+        return {"rows": list(reversed(triage_store(ctx).rows()))}
+
+    # -- writes -------------------------------------------------------------------------
+
+    def writes(self) -> Mapping[str, Action]:
+        """Triage and suggest need an operator."""
+        return {"triage": Action(self.record), "suggest": Action(self.propose)}
+
+    def record(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Append one triage row; ``fix`` first captures a spec and stores its id in the row."""
+        fields = {
+            "space": _text(body, "space", limit=200),
+            "conversation": _text(body, "conversation", limit=200),
+            "message": _text(body, "message", limit=200),
+            "note": _text(body, "note", required=False, limit=2000),
+            "question": _text(body, "question", required=False, limit=2000),
+        }
+        cls, decision = _text(body, "class", limit=80), _text(body, "decision", limit=20)
+        try:
+            make_row(**fields, cls=cls, decision=decision, spec="", by=ctx.identity or "local")
+        except ValueError as error:
+            raise Refused(422, str(error)) from None
+        spec = self._capture(ctx, fields, cls) if decision == "fix" else ""
+        row = make_row(**fields, cls=cls, decision=decision, spec=spec, by=ctx.identity or "local")
+        triage_store(ctx).append(row)
+        return {"ok": True, "row": row}
+
+    def _capture(self, ctx: PortalContext, fields: Mapping[str, str], cls: str) -> str:
+        """Capture the spec a ``fix`` asks for through the work source; a refusal stops the triage."""
+        from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+
+        if ctx.extras.get("read_only") or ctx.role == "viewer":
+            raise Refused(403, "writes are unavailable here")
+        question = " ".join((fields["question"] or fields["message"]).split())
+        title = f"Genie fix: {question[:120]}"
+        problem = (
+            f"A Genie answer in space {fields['space']} (message {fields['message']}) needs a fix.\n\n"
+            f"Class: {cls} — {CLASSES[cls]}.\n\nQuestion: {question}\n\n{fields['note']}".strip()
+        )
+        try:
+            done = self.work(ctx).capture(title, problem)
+        except WorkConflictError as error:
+            raise Refused(409, f"the store changed ({error.code}); try again") from error
+        except WorkError as error:
+            raise Refused(403 if error.code == "work-read-only" else 422, str(error)) from error
+        return str(done.spec_id or "")
+
+    def propose(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Ask the configured provider for a class; the answer is a proposal, never saved."""
+        parts = {name: _text(body, name, required=name == "question", limit=MAX_TEXT)
+                 for name in ("question", "answer", "sql", "error")}  # fmt: skip
+        text = "\n\n".join(f"{name.capitalize()}:\n{value}" for name, value in parts.items() if value)
+        try:
+            answer = (self._suggest or self._default_suggest)(ctx, text)
+        except BricksmithError as error:
+            raise Refused(503, error.message) from None
+        return {"class": parse_class(answer), "raw": answer[:300]}
+
+    def _default_suggest(self, ctx: PortalContext, text: str) -> str:
+        from bricksmith.ai import Message  # noqa: PLC0415 - kept off the root import
+        from bricksmith.ai.config import load_ai_config, make_provider  # noqa: PLC0415
+
+        config = load_ai_config(ctx.project).select(settings(ctx).get("provider"))
+        provider = make_provider(config, profile=None if "profile" in config.settings else ctx.config.profile)
+        messages = [Message("system", SUGGEST_SYSTEM), Message("user", text)]
+        return provider.complete(messages, max_tokens=32).text
+
+
+PANEL = Genie()

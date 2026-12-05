@@ -25,6 +25,12 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   critical and attention entities and its inbox lists critical alerts and limit proposals awaiting approval;
   `[portal.monitoring]` in `bricksmith.toml` names the scope, prefixes, settings table and job. A panel may now mount an
   ASGI application (`Panel.mount`) and keep a `[portal.<name>]` table.
+- The portal gains a **Genie** panel (AI section): the workspace's Genie spaces with their description and sources, recent
+  conversations and messages with user feedback and failures, and a triage that puts a wrong or unanswered message in one
+  of nine classes (source-field, grain-measure, filter-value, join, business-logic, ground-truth,
+  conflicting-instructions, missing-data, out-of-scope) with a `fix`, `backlog` or `discard` decision. Triage rows are
+  appended to a local log and never rewritten; `fix` captures a spec through the work source, and "suggest class" asks a
+  `bricksmith.ai` provider only when clicked. `[portal.genie]` sets the log path, provider and conversation limit.
 - The portal gains a **Portfolio** panel (Work section) with two read-only views: every open epic as a row with a progress
   bar per wave, its stage mix, the members at risk and its dates, and a **Gantt** over the schedule's own start, target
   and end dates with dependency edges, the critical path, a today line, week and month zoom and the specs without dates
