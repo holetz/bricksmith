@@ -114,7 +114,7 @@ testpaths = ["tests"]
 addopts = ["--import-mode=importlib", "-ra", "--strict-markers"]
 # The repository root resolves the shared fixture library (tests.fixtures); scripts/ makes the operations importable.
 pythonpath = [".", "scripts"]
-# Temporary directories live under the system temp root, one root per checkout (tests/conftest.py), and are removed when the run ends.
+# Temporary directories live under the system temp root, one root per checkout and one child per pytest process (tests/conftest.py), and are removed when the run ends.
 tmp_path_retention_policy = "none"
 markers = [
   "unit: in-process behavior; may reach temporary files, subprocesses and local sessions",
