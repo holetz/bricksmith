@@ -3,7 +3,9 @@
 A panel is a plain Python object, testable without a web framework. It declares its identity (``id``, ``title``,
 ``section``, ``order``), its screen module, its data source and the CLI command equivalent to its screen; it answers
 :meth:`Panel.summary` (one :class:`Summary`), :meth:`Panel.inbox` (the :class:`InboxItem` waiting for someone) and the
-named reads of :meth:`Panel.reads`, which the server mounts under ``/api/panels/<id>/<read>``. A panel that cannot
+named reads of :meth:`Panel.reads`, which the server mounts under ``/api/panels/<id>/<read>``, and the named
+:class:`Action` of :meth:`Panel.writes`, mounted under ``POST /api/panels/<id>/<write>`` with the minimum role each
+declares. A write refuses by raising :class:`bricksmith.app.guards.Refused` with its status. A panel that cannot
 work in this project (a missing extra, profile or warehouse) says why through :meth:`Panel.available`; the registry
 then reports it ``unknown`` with that reason instead of calling it.
 """
@@ -26,6 +28,7 @@ SECTIONS = ("overview", "work", "engineering", "data", "ai", "support")
 _WEIGHT = {state: weight for weight, state in enumerate(STATES)}
 
 type Read = Callable[["PortalContext", Mapping[str, str]], Any]
+type Run = Callable[["PortalContext", Mapping[str, Any]], Any]
 
 
 def heaviest(states: list[str]) -> str:
@@ -90,6 +93,20 @@ class PortalContext:
     extras: Mapping[str, Any] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class Action:
+    """One named write of a panel: what runs on the JSON body and the least role (``operator`` or ``approver``)."""
+
+    run: Run
+    role: str = "operator"
+
+    def __post_init__(self) -> None:
+        """Refuse a role a write cannot ask for."""
+        if self.role not in ("operator", "approver"):
+            msg = f"a write's role must be operator or approver, not {self.role!r}"
+            raise ValueError(msg)
+
+
 class Panel:
     """A screen of the portal. Subclass it, set the class attributes and override what the panel answers."""
 
@@ -120,6 +137,10 @@ class Panel:
         """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""
         return {}
 
+    def writes(self) -> Mapping[str, Action]:
+        """Return the named writes the server mounts under ``POST /api/panels/<id>/<name>``."""
+        return {}
+
     def describe(self, ctx: PortalContext) -> dict[str, Any]:
         """Return the panel's declaration for ``/api/panels``."""
         return {
@@ -130,6 +151,7 @@ class Panel:
             "source": self.source,
             "cli": self.cli.format(project=ctx.project),
             "reads": sorted(self.reads()),
+            "writes": sorted(self.writes()),
             "screen": f"/screens/{self.id}.js" if self.screen else "",
         }
 
@@ -148,5 +170,6 @@ def check(panel: object) -> str | None:
 
 
 __all__ = [
-    "SECTIONS", "STATES", "InboxItem", "Panel", "PortalContext", "Read", "Summary", "check", "heaviest", "weight",
+    "SECTIONS", "STATES", "Action", "InboxItem", "Panel", "PortalContext", "Read", "Run", "Summary", "check",
+    "heaviest", "weight",
 ]  # fmt: skip
