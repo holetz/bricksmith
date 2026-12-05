@@ -122,6 +122,125 @@ def test_paths_outside_v1_are_not_proxied(proxy: tuple[str, int]) -> None:
     assert Upstream.seen == []
 
 
+def _status(connection: http.client.HTTPConnection) -> int:
+    response = connection.getresponse()
+    response.read()
+    return response.status
+
+
+def _raw(
+    port: int, path: str, headers: dict[str, str], *, method: str = "POST", skip_host: bool = False
+) -> tuple[int, dict[str, object]]:
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.putrequest(method, path, skip_host="Host" in headers or skip_host)
+    for key, value in headers.items():
+        connection.putheader(key, value)
+    body = b"{}" if method == "POST" else b""
+    connection.putheader("Content-Length", str(len(body)))
+    connection.endheaders(body)
+    response = connection.getresponse()
+    return response.status, json.loads(response.read())
+
+
+def test_the_reproduction_never_reaches_the_upstream(upstream: str) -> None:
+    calls: list[int] = []
+
+    def factory() -> dict[str, str]:
+        calls.append(1)
+        return {"Authorization": "Bearer WORKSPACE-TOKEN"}
+
+    server = make_proxy(upstream, factory)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        status, _ = _raw(
+            server.server_address[1],
+            "/v1/../../api/2.0/clusters/list",
+            {"Host": "evil.example:80", "Origin": "http://evil.example", "Content-Type": "text/plain"},
+        )
+        assert status == 403
+        assert calls == []
+        assert Upstream.seen == []
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_foreign_host_is_refused(proxy: tuple[str, int]) -> None:
+    port = proxy[1]
+    for host in ("evil.example", f"evil.example:{port}", "127.0.0.1", "127.0.0.1:1", f"localhost.evil.example:{port}"):
+        status, body = _raw(port, "/v1/chat/completions", {"Host": host, "Content-Type": "application/json"})
+        assert (status, body["error"]["code"]) == (403, "bad_host")  # type: ignore[index]
+    assert Upstream.seen == []
+
+
+def test_loopback_host_names_with_the_port_are_accepted(proxy: tuple[str, int]) -> None:
+    port = proxy[1]
+    for host in (f"127.0.0.1:{port}", f"localhost:{port}", f"LOCALHOST:{port}"):
+        connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        connection.request("POST", "/v1/fail", body="{}", headers={"Host": host, "Content-Type": "application/json"})
+        assert _status(connection) == 400  # the fake upstream's answer, so it was forwarded
+
+
+def test_foreign_origin_is_refused_and_loopback_origin_is_accepted(proxy: tuple[str, int]) -> None:
+    port = proxy[1]
+    base = {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"}
+    for origin in ("http://evil.example", "null", "http://127.0.0.1.evil.example", "file://"):
+        status, body = _raw(port, "/v1/chat/completions", {**base, "Origin": origin})
+        assert (status, body["error"]["code"]) == (403, "bad_origin")  # type: ignore[index]
+    assert Upstream.seen == []
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.request("POST", "/v1/fail", body="{}", headers={**base, "Origin": f"http://localhost:{port}"})
+    assert _status(connection) == 400
+
+
+def test_post_must_be_json(proxy: tuple[str, int]) -> None:
+    port = proxy[1]
+    for content_type in ("text/plain", "application/x-www-form-urlencoded", "multipart/form-data"):
+        status, body = _raw(port, "/v1/chat/completions", {"Host": f"127.0.0.1:{port}", "Content-Type": content_type})
+        assert (status, body["error"]["code"]) == (415, "unsupported_media_type")  # type: ignore[index]
+    status, body = _raw(port, "/v1/chat/completions", {"Host": f"127.0.0.1:{port}"})
+    assert status == 415
+    assert Upstream.seen == []
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.request("POST", "/v1/fail", body="{}", headers={"Content-Type": "Application/JSON; charset=utf-8"})
+    assert _status(connection) == 400
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/v1/../../api/2.0/clusters/list",
+        "/v1/./chat",
+        "/v1/%2e%2e/api",
+        "/v1/%2E%2E/api",
+        "/v1/.%2e/api",
+        "/v1/a%2fb",
+        "/v1/a%2Fb",
+        "/v1/a%5cb",
+        "/v1/a\\b",
+        "/v1//chat",
+        "/v1/a%00b",
+        "/v1/chat/..?x=1",
+    ],
+)
+def test_unsafe_paths_are_refused(proxy: tuple[str, int], path: str) -> None:
+    port = proxy[1]
+    status, body = _raw(port, path, {"Host": f"127.0.0.1:{port}", "Content-Type": "application/json"})
+    assert (status, body["error"]["code"]) == (400, "bad_path")  # type: ignore[index]
+    assert Upstream.seen == []
+
+
+def test_clean_paths_with_query_and_trailing_slash_are_forwarded(proxy: tuple[str, int]) -> None:
+    port = proxy[1]
+    Upstream.release.set()
+    _post(port, "/v1/chat/completions?api-version=1", {}).read()
+    _post(port, "/v1/chat/completions/", {}).read()
+    assert Upstream.paths == [
+        "/serving-endpoints/chat/completions?api-version=1",
+        "/serving-endpoints/chat/completions/",
+    ]
+
+
 def test_credential_failure_is_a_gateway_error(upstream: str) -> None:
     def broken() -> dict[str, str]:
         msg = "profile has no token"
