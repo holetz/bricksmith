@@ -62,6 +62,17 @@ export function useResource(path, tick) {
   return { ...state, reload: () => load(true) };
 }
 
+// While the panel list holds a summary the server has not computed yet ("pending"), re-read it silently every
+// `seconds`: a cold load fills in as the summaries land instead of waiting for the periodic refresh.
+export function usePendingReload(resource, seconds = 2) {
+  const waiting = Boolean(resource.data && (resource.data.panels || []).some((p) => p.summary && p.summary.pending));
+  useEffect(() => {
+    if (!waiting) return undefined;
+    const timer = setTimeout(resource.reload, seconds * 1000);
+    return () => clearTimeout(timer);
+  }, [resource.data, waiting]);
+}
+
 export function StateBadge({ state }) {
   const word = STATES.includes(state) ? state : "unknown";
   return html`<span class=${"state state-" + word} data-state=${word}>

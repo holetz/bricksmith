@@ -4,8 +4,9 @@ A read is keyed by :class:`Key` (who asked, which monitor, which read, which ent
 reads another user's entry. Each entry carries the *data version* it was computed at. The version of a monitor comes
 from a probe the caller supplies (the latest finished run and the latest decision); it is asked at most every
 ``probe_seconds`` per identity and monitor, never per request. A hit needs the same version and an age within
-``max_age``. An entry whose version moved but whose age is within ``stale_seconds`` is served once, flagged ``stale``,
-and refreshed in the background (stale-while-revalidate). Concurrent probes of one identity and monitor, and
+``max_age``. An entry whose version moved but whose age is within ``stale_seconds`` is served flagged ``stale`` and
+refreshed in the background, by one refresh at a time; reads that arrive while it runs get the same stale value
+(stale-while-revalidate). Concurrent probes of one identity and monitor, and
 concurrent misses of one key, are coalesced (single flight): one caller probes or computes and the others wait for
 the same value, or the same exception, so a page's parallel reads of one entity pay one probe and one computation
 each. A write drops exactly the keys it can change (:meth:`ReadCache.invalidate`) and forgets the probed version of
@@ -140,7 +141,7 @@ class ReadCache:
         version = self.version(key.identity, key.monitor, probe)
         now = self._clock()
         stale: Any = None
-        serve_stale = False
+        serve_stale = refresh = False
         with self._lock:
             entry = self._entries.get(key)
             if entry is not None:
@@ -149,7 +150,8 @@ class ReadCache:
                     self._entries.move_to_end(key)
                     self.metrics.hits += 1
                     return entry.value, HIT
-                if entry.version != version and age <= self.stale_seconds and key not in self._refreshing:
+                if entry.version != version and age <= self.stale_seconds:
+                    refresh = key not in self._refreshing
                     self._refreshing.add(key)
                     self.metrics.stale += 1
                     stale, serve_stale = entry.value, True
@@ -158,7 +160,8 @@ class ReadCache:
             if not serve_stale:
                 self.metrics.misses += 1
         if serve_stale:
-            self._spawn(lambda: self._refresh(key, version, compute))  # outside the lock: a refresh stores under it
+            if refresh:
+                self._spawn(lambda: self._refresh(key, version, compute))  # outside the lock: a refresh stores under it
             return stale, STALE
 
         def build() -> Any:  # noqa: ANN401 - the read's value
@@ -167,6 +170,12 @@ class ReadCache:
             return value
 
         return self._single(("read", key), build), MISS
+
+    def peek(self, key: Key) -> tuple[bool, Any]:
+        """Return ``(found, value)`` for what is held under ``key``, whatever its version or age; never computes."""
+        with self._lock:
+            entry = self._entries.get(key)
+            return (False, None) if entry is None else (True, entry.value)
 
     def _single(self, flight_key: Hashable, work: Callable[[], Any]) -> Any:  # noqa: ANN401 - the work's value
         """Run ``work`` once per ``flight_key`` at a time: concurrent callers wait for its value or its exception."""

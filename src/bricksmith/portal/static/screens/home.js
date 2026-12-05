@@ -1,6 +1,6 @@
 // The "home" screen: a card per panel (state word, waiting count, source), the latest failures and "My queue", the
 // merge of every panel's inbox with filters by panel and role and each item's primary action. Data is text, never markup.
-import { html, useResource, ResourceView, useState, StateBadge, Empty, api } from "/static/js/kit.js";
+import { html, useResource, usePendingReload, ResourceView, useState, StateBadge, Empty, api } from "/static/js/kit.js";
 
 const ROLES = ["viewer", "operator", "approver"];
 const FAILURE_KINDS = ["failed-run", "stuck-task"];
@@ -92,6 +92,7 @@ function Queue({ panels, inbox, readOnly }) {
 export default function Home({ panel, tick }) {
   linkStyle();
   const declared = useResource("/api/panels", tick);
+  usePendingReload(declared);
   const inbox = useResource("/api/inbox", tick);
   return html`<div class="home" data-test="home">
     <${ResourceView} resource=${declared}>${(data) => {

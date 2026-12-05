@@ -121,6 +121,14 @@ so its role check, audit and `--read-only` refusal still apply, and a read-only 
 declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
 The same aggregate feeds `/api/summary` for the tray.
 
+Summaries are computed concurrently and cached per user, so one slow panel (a data panel waking a warehouse) never
+holds the others back. `/api/panels` waits a quarter of a second for summaries it does not hold yet and `/api/summary`
+a second and a half; a panel still computing is shown `unknown` with *the summary is still loading* (and
+`"pending": true` in the JSON), and the shell re-reads the list every two seconds until it lands. A summary is fresh
+for 30 seconds; after that the last one is served while a new one is computed in the background, and a write to a
+panel drops its summary. `bricksmith portal serve` starts computing every summary right after it starts, so the first
+page and the first tray poll usually find them ready.
+
 ## Triage Genie answers
 
 The **Genie** panel (AI section) reads the workspace's Genie spaces through the Databricks SDK with the explicit

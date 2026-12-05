@@ -12,7 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app import cli
-from bricksmith.app.cache import ReadCache
+from bricksmith.app.cache import Key, ReadCache
 from bricksmith.app.server import create_app
 from bricksmith.errors import UsageError
 from bricksmith.monitor.errors import MonitorError
@@ -222,3 +222,14 @@ def test_the_flags_build_the_cache_and_no_cache_turns_it_off() -> None:
     cli.register(sub)
     args = parsed.parse_args(["app", "--no-cache", "--cache-size", "7"])
     assert args.no_cache and args.cache_size == 7
+
+
+def test_peek_returns_what_is_held_without_computing_or_counting() -> None:
+    cache = ReadCache()
+    key = Key("ana", "stability", "status")
+    assert cache.peek(key) == (False, None)
+    calls: list[int] = []
+    cache.get(key, lambda: "v1", lambda: calls.append(1) or {"rows": 1})
+    assert cache.peek(key) == (True, {"rows": 1})
+    assert cache.peek(Key("bo", "stability", "status")) == (False, None)
+    assert calls == [1] and cache.snapshot()["misses"] == 1 and cache.snapshot()["hits"] == 0

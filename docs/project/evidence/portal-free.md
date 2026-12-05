@@ -1,9 +1,9 @@
 ---
 type: project
 title: "Portal evidence: free environment"
-description: "Live proof of the project portal against a Databricks Free Edition workspace, driven end to end in Chromium (spec 249, epic 230)."
+description: "Live proof of the project portal against a Databricks Free Edition workspace, driven end to end in Chromium (spec 249, epic 230), re-measured after the cold-load fix (spec 257, epic 255)."
 resource: "tests/remote/test_portal.py, docs/project/evidence/portal-free/**"
-timestamp: "2026-12-05T16:00:00-03:00"
+timestamp: "2026-12-05T17:10:00-03:00"
 audience: both
 authority: current
 ---
@@ -11,11 +11,11 @@ authority: current
 # Portal evidence: free environment
 
 - Date: 2026-12-05
-- Specification: spec 249 (epic 230)
+- Specification: spec 249 (epic 230); cold load re-measured by spec 257 (epic 255) on 2026-12-05
 - Environment: `free` (explicit named profile loaded with `uv run --env-file`, serverless SQL warehouse). The workspace host and identity are intentionally not recorded; the screenshots show the profile's label, which is the generic Free Edition one.
 - Command: `BRICKSMITH_RUN_REMOTE_TESTS=true BRICKSMITH_PROOF_OUT=docs/project/evidence/portal-free uv run --env-file <.env> --group remote --extra portal pytest tests/remote/test_portal.py -q`
 - Result: 1 passed on the final code, after the quality panel (spec 243) merged (about 102 s; four runs in all)
-- Raw record: [results.json](portal-free/results.json), one screenshot per panel under [portal-free/](portal-free/)
+- Raw record: [results.json](portal-free/results.json) (the spec 257 run), one screenshot per panel under [portal-free/](portal-free/) (the spec 249 run: the re-run's screens show local paths, so they were not published)
 
 The test starts `bricksmith portal serve --json` as a subprocess over a temporary project (explicit profile and warehouse in
 `bricksmith.toml`, a temporary git repository with a `quenching` store branch and no launcher, so the git-store fallback
@@ -26,7 +26,7 @@ creates one disposable schema with one table and one disposable job (never run) 
 
 | Panel | State | Time to a settled screen | What it showed |
 |---|---|---|---|
-| home | ok | 16.9 s (cold: waits for every summary) | the inbox across every panel |
+| home | ok | 1.4 s (16.9 s before spec 257) | the inbox across every panel |
 | about | ok | 0.07 s | version and project |
 | tasks | ok | 0.18 s | 1 open spec from the git store |
 | portfolio | ok | 0.23 s | 1 epic, 0 members at risk |
@@ -41,8 +41,27 @@ creates one disposable schema with one table and one disposable job (never run) 
 | bi | unknown | 0.01 s | nothing declared; the reason says what to declare |
 | genie | ok | 2.5 s | 0 triaged, 0 in the backlog (spaces listing answered) |
 
-`GET /api/panels` (every summary, cold) took about 52 s; `GET /api/summary` after it took about 9 s. No panel logged a
-console error or a page error. Every `unknown` carries its reason on screen.
+Before spec 257, `GET /api/panels` (every summary, serially, cold) took about 52 s and `GET /api/summary` after it about
+9 s. No panel logged a console error or a page error. Every `unknown` carries its reason on screen.
+
+## Cold load after spec 257
+
+Summaries are now computed concurrently, cached per identity and warmed when `portal serve` starts; the list waits at
+most 0.25 s and the aggregate 1.5 s for a summary it does not hold. The passing run (2026-12-05, 1 passed in 56 s):
+
+| Read | Time |
+|---|---|
+| `GET /api/panels`, right after start-up (cold) | 0.57 s (five data panels still pending) |
+| `GET /api/summary`, cold | 1.52 s (bounded by the deadline) |
+| every summary settled (the slowest: costs) | 24.6 s |
+| `GET /api/panels`, warm | 0.004 s |
+| `GET /api/summary`, warm | 0.007 s |
+
+The other screens settled within the times of the table above (models 6.7 s and genie 3.4 s read their own data). Of
+three live runs, one stalled: the costs panel's billing statements ran past five minutes on the Free warehouse, so its
+summary stayed pending (the tray and the list still answered within their deadlines) and its screen, which shares the
+panel's computation, timed out the proof. The first run also found the stale-while-refresh gap fixed by task 1.5 of the
+spec and the states gallery's permanent loading sample, which the proof now ignores.
 
 ## What Free Edition could not prove
 
@@ -55,7 +74,7 @@ console error or a page error. Every `unknown` carries its reason on screen.
 
 ## Findings
 
-- The first load of every summary is slow when the data panels cold-start a warehouse (home 16.9 s, `/api/panels` 52 s); a persisted or lazily staged summary would help the tray.
+- The first load of every summary was slow when the data panels cold-started a warehouse (home 16.9 s, `/api/panels` 52 s); spec 257 bounded both reads by a deadline (see above).
 - A missing table surfaces as the warehouse's raw multi-line SQL error in the `unknown` reason; a short reason is a follow-up.
 
 ## Cleanup

@@ -33,6 +33,10 @@ if TYPE_CHECKING:
 
 TOKEN = "p" * 40
 STATES = {"ok", "attention", "critical", "running", "unknown"}
+#: A screen is settled when no loading view is left outside a sample of the states gallery (which shows one for good).
+SETTLED = "() => ![...document.querySelectorAll('[data-test=loading]')].some((e) => !e.closest('[data-sample]'))"
+#: The latency targets of the panel list and the tray's aggregate once the summaries are cached (spec 257).
+PANELS_TARGET, SUMMARY_TARGET = 0.3, 2.0
 STORE = {
     "specs/1.md": "---\ntitle: Portal proof epic\ndate: 2026-01-01\n---\n\n# Portal proof epic\n\n## Problem\n\nx\n\n"
     "## Tasks\n\n### 1. First\n- [ ] S1 Proof spec — spec: #2\n",
@@ -190,6 +194,22 @@ def _table(clients: Clients, warehouse: str, full_name: str) -> None:
     assert "SUCCEEDED" in state, state
 
 
+def _timed(served: Served, path: str) -> tuple[Any, float]:
+    started = time.monotonic()
+    body = served.get(path)
+    return body, round(time.monotonic() - started, 3)
+
+
+def _settle(served: Served, deadline_seconds: float = 300) -> tuple[dict[str, Any], float]:
+    """Read ``/api/summary`` until no summary is pending (or the deadline); return it and how long it took."""
+    started = time.monotonic()
+    summary = served.get("/api/summary")
+    while any(row.get("pending") for row in summary["panels"]) and time.monotonic() - started < deadline_seconds:
+        time.sleep(2)
+        summary = served.get("/api/summary")
+    return summary, round(time.monotonic() - started, 2)
+
+
 def _drive(served: Served, listed: list[dict[str, Any]], out: Path) -> dict[str, Any]:
     """Open every panel's screen in Chromium: its state, time to a settled screen, console errors and a screenshot."""
     sync = pytest.importorskip("playwright.sync_api", reason="playwright is not installed (dev group)")
@@ -212,7 +232,7 @@ def _drive(served: Served, listed: list[dict[str, Any]], out: Path) -> dict[str,
             begin = time.monotonic()
             page.goto(f"{served.url}/#/{panel_id}")
             page.wait_for_selector(f"[data-test=screen][data-panel={panel_id}]", timeout=120_000)
-            page.wait_for_function("() => !document.querySelector('[data-test=loading]')", timeout=120_000)
+            page.wait_for_function(SETTLED, timeout=120_000)
             elapsed = round(time.monotonic() - begin, 2)
             page.screenshot(path=str(out / f"{panel_id}.png"), full_page=True)
             row = entry["summary"]
@@ -241,13 +261,13 @@ def test_portal_serves_every_panel_on_the_free_workspace(
     served = Served(project, profile)
     results: dict[str, Any] = {"panels": {}, "profile_selected": True}
     try:
-        started = time.monotonic()
-        panels = served.get("/api/panels")
-        results["panels_read_seconds"] = round(time.monotonic() - started, 2)
-        listed = panels["panels"] if isinstance(panels, dict) else panels
-        started = time.monotonic()
-        served.get("/api/summary")
-        results["summary_seconds"] = round(time.monotonic() - started, 2)
+        panels, results["panels_read_seconds"] = _timed(served, "/api/panels")  # cold: right after start-up
+        _cold, results["summary_seconds"] = _timed(served, "/api/summary")
+        settled, results["summaries_settled_seconds"] = _settle(served)
+        _warm, results["warm_panels_read_seconds"] = _timed(served, "/api/panels")
+        _warm, results["warm_summary_seconds"] = _timed(served, "/api/summary")
+        by_id = {row["id"]: row for row in settled["panels"]}
+        listed = [{**p, "summary": by_id[p["id"]]} for p in panels["panels"]]
         ids = [p["id"] for p in listed]
         assert {"home", "about", "tasks", "jobs"} <= set(ids), ids
         results["panels"] = _drive(served, listed, proof_out)
@@ -265,3 +285,6 @@ def test_portal_serves_every_panel_on_the_free_workspace(
     assert results["panels"]["home"]["state"] != "unknown", results["panels"]["home"]
     assert results["panels"]["tasks"]["state"] != "unknown", results["panels"]["tasks"]
     assert results["disposable_job_listed"], "the jobs panel did not list the job this test created"
+    assert results["warm_panels_read_seconds"] < PANELS_TARGET, results
+    assert results["warm_summary_seconds"] < SUMMARY_TARGET, results
+    assert results["summary_seconds"] < SUMMARY_TARGET + 1, results  # cold: bounded by the deadline, not the panels

@@ -73,14 +73,15 @@ def test_the_version_is_probed_at_most_once_per_interval_per_identity_and_monito
     assert source.probes == 3
 
 
-def test_a_moved_version_serves_the_stale_value_once_and_refreshes_it() -> None:
+def test_a_moved_version_serves_the_stale_value_and_refreshes_it_once() -> None:
     clock, source, jobs = _Clock(), _Source(), []
     cache = _cache(clock, jobs, probe_seconds=1, stale_seconds=60)
     cache.get(_key(), source.probe, source.compute)
     source.version, clock.now = "v2", 2
     value, how = cache.get(_key(), source.probe, source.compute)
     assert how == STALE and value["version"] == "v1" and len(jobs) == 1
-    cache.get(_key(), source.probe, source.compute)
+    value, how = cache.get(_key(), source.probe, source.compute)
+    assert how == STALE and value["version"] == "v1" and source.computed == 1  # served stale, never recomputed inline
     assert len(jobs) == 1  # one refresh per key while it runs
     jobs[0]()
     value, how = cache.get(_key(), source.probe, source.compute)

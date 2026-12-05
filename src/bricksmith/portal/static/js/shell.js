@@ -2,7 +2,7 @@
 // "#/<panel>/<view>", light and dark themes, and each panel's screen loaded from "/screens/<id>.js".
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo,
-  useResource, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter,
+  useResource, usePendingReload, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter,
 } from "./kit.js";
 import { Assistant } from "./assistant.js";
 
@@ -182,6 +182,7 @@ function App() {
   const [assistant, setAssistant] = useState(false);
   const [updated, setUpdated] = useState("");
   const panels = useResource("/api/panels", tick);
+  usePendingReload(panels);
   const data = panels.data;
   useEffect(() => {
     if (!data) return;
