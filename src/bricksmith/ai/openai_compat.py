@@ -10,7 +10,7 @@ import urllib.request
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Protocol
 
-from bricksmith.ai._http import OPENER
+from bricksmith._http import OPENER
 from bricksmith.ai.base import (
     AIAuthError,
     AIProviderError,

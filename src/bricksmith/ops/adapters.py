@@ -11,6 +11,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import urlparse
 
+from bricksmith._http import OPENER, REDIRECT_CODES, redirect_note
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
@@ -60,7 +62,7 @@ class WebhookAdapter:
         headers: Mapping[str, str] | None = None,
         timeout: float = 10.0,
         allow_insecure: bool = False,
-        opener: Callable[..., Any] = urllib.request.urlopen,
+        opener: Callable[..., Any] = OPENER.open,
     ) -> None:
         """Validate the URL scheme (``https``; ``http`` only with ``allow_insecure``)."""
         scheme = urlparse(url).scheme
@@ -81,6 +83,9 @@ class WebhookAdapter:
             with self._open(request, timeout=self._timeout) as response:
                 status = getattr(response, "status", 200)
         except urllib.error.HTTPError as error:
+            if error.code in REDIRECT_CODES:
+                msg = f"webhook: {redirect_note(error.code, error.headers.get('Location'))}"
+                raise RuntimeError(msg) from None
             msg = f"webhook answered HTTP {error.code}"
             raise RuntimeError(msg) from None
         except (urllib.error.URLError, OSError) as error:
