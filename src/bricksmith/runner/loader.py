@@ -80,7 +80,21 @@ class _ProjectFinder(importlib.abc.MetaPathFinder):
         if self not in sys.meta_path:
             sys.meta_path.append(self)
         if _NAMESPACES not in sys.meta_path:
-            sys.meta_path.insert(sys.meta_path.index(importlib.machinery.PathFinder), _NAMESPACES)
+            sys.meta_path.insert(_before_path_finder(), _NAMESPACES)
+
+
+def _before_path_finder() -> int:
+    """Index just before the path-based finder: the stock ``PathFinder`` or the embedder's wrapper of it.
+
+    A Databricks task runs inside IPython, where ``sys.meta_path`` may not list ``PathFinder`` itself; then the
+    namespace finder goes right before the project finder, which ``use`` has already appended.
+    """
+    for index, finder in enumerate(sys.meta_path):
+        if finder is importlib.machinery.PathFinder or getattr(finder, "__name__", "") == "PathFinder":
+            return index
+        if type(finder).__name__ == "PathFinder":
+            return index
+    return sys.meta_path.index(_FINDER)
 
 
 class _NamespaceFinder(importlib.abc.MetaPathFinder):
