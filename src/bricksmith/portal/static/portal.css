@@ -276,3 +276,24 @@ kbd { border: 1px solid var(--border); border-radius: var(--radius-sm); padding:
 .decide-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
 .decide-item > div { display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; }
 .decide-actions { margin-top: var(--space-xs); }
+
+/* ---- portfolio and Gantt screens ---- */
+.pf-rows { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-md); }
+.pf-row { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-md); }
+.pf-waves { list-style: none; padding: 0; margin: var(--space-sm) 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.pf-wave { display: grid; grid-template-columns: 200px 1fr 180px; gap: var(--space-sm); align-items: center; font-size: var(--text-sm); }
+.pf-bar { display: flex; height: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-full); overflow: hidden; }
+.pf-done { background: var(--ok-fg); }
+.pf-blocked { background: var(--critical-fg); }
+.gantt text { fill: var(--text); font: 12px var(--font); }
+.gantt .tick line { stroke: var(--border); }
+.gantt .tick text { fill: var(--muted); }
+.gantt .bar-fill { fill: var(--primary); }
+.gantt .bar-milestone { fill: var(--running-fg); }
+.gantt .bar.critical .bar-fill, .gantt .bar.critical .bar-milestone { stroke: var(--critical-fg); stroke-width: 3; }
+.gantt .bar.critical .bar-label { font-weight: 700; }
+.gantt .bar-slip { fill: var(--critical-fg); }
+.gantt .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.gantt .edge-head { fill: var(--muted); }
+.gantt .today line { stroke: var(--critical-fg); stroke-width: 2; stroke-dasharray: 5 3; }
+.gantt .today text { fill: var(--critical-fg); font-weight: 600; }
