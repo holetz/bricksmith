@@ -22,7 +22,10 @@ PROJECT_FILE = "bricksmith.toml"
 MAINTENANCE_OPERATIONS = frozenset({"cluster", "optimize", "vacuum"})
 _REWRITES = frozenset({"overwrite", "static_refresh", "replace_partitions"})
 _MERGES = frozenset({"merge", "scd2"})
-_BUDGET_KEYS = ("max_concurrency", "max_transfer_bytes", "max_scan_bytes", "max_maintenance_ops")
+_INT_KEYS = ("max_concurrency", "max_transfer_bytes", "max_scan_bytes", "max_maintenance_ops")
+#: Monthly spend limits the portal's Costs screen compares with the billing system tables (not enforced by a run).
+_SPEND_KEYS = ("max_monthly_dbus", "max_monthly_cost")
+_BUDGET_KEYS = (*_INT_KEYS, *_SPEND_KEYS)
 
 
 @dataclass(frozen=True)
@@ -33,6 +36,10 @@ class Budgets:
     max_transfer_bytes: int | None = None
     max_scan_bytes: int | None = None
     max_maintenance_ops: int | None = None
+    #: Monthly DBU limit; read by the portal's Costs screen against ``system.billing.usage``.
+    max_monthly_dbus: float | None = None
+    #: Monthly money limit in the list-price currency of the billing tables; read by the Costs screen.
+    max_monthly_cost: float | None = None
 
 
 @dataclass(frozen=True)
@@ -59,6 +66,13 @@ def _positive(value: object, where: str) -> int:
     return value
 
 
+def _amount(value: object, where: str) -> float:
+    if not isinstance(value, int | float) or isinstance(value, bool) or not value > 0 or value == float("inf"):
+        msg = f"{PROJECT_FILE}: {where} must be a positive number"
+        raise OpsConfigError(msg)
+    return float(value)
+
+
 def _estimate(data: Mapping[str, Any], where: str) -> TaskEstimate:
     return TaskEstimate(
         _positive(data["transfer_bytes"], where) if "transfer_bytes" in data else None,
@@ -79,7 +93,10 @@ def parse_ops_config(data: Mapping[str, Any]) -> OpsConfig:
             f"; got {unknown}" if unknown else ""
         )
         raise OpsConfigError(msg)
-    budgets = Budgets(**{k: _positive(v, f"ops.budgets.{k}") for k, v in raw.items()})
+    budgets = Budgets(**{
+        k: _amount(v, f"ops.budgets.{k}") if k in _SPEND_KEYS else _positive(v, f"ops.budgets.{k}")
+        for k, v in raw.items()
+    })
     estimates = {str(task): _estimate(v, f"ops.estimates.{task}") for task, v in dict(ops.get("estimates", {})).items()}
     try:
         inputs = tuple(InputSpec.from_dict(item) for item in ops.get("inputs", []))
