@@ -1,0 +1,77 @@
+"""The panel contract: states and their weight, the summary's checks, the declaration and the contract check."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from bricksmith.portal.panel import SECTIONS, STATES, InboxItem, Panel, PortalContext, Summary, check, heaviest, weight
+
+
+class Sample(Panel):
+    id = "sample"
+    title = "Sample"
+    section = "data"
+    source = "memory"
+    cli = "bricksmith portal panels --project {project}"
+    screen = Path(__file__)
+
+    def reads(self) -> dict:
+        return {"rows": lambda _ctx, _query: [1], "info": lambda _ctx, _query: {}}
+
+
+def test_states_weigh_ok_lightest_and_critical_heaviest() -> None:
+    assert STATES == ("ok", "unknown", "running", "attention", "critical")
+    assert heaviest([]) == "ok"
+    assert heaviest(["ok", "unknown"]) == "unknown"
+    assert heaviest(["running", "attention", "ok"]) == "attention"
+    assert heaviest(["critical", "attention"]) == "critical"
+    assert weight("nonsense") == weight("unknown")
+
+
+def test_a_summary_refuses_a_state_outside_the_list_and_a_negative_count() -> None:
+    assert Summary("attention", 2, "two wait", "memory").payload() == {
+        "state": "attention", "waiting": 2, "text": "two wait", "source": "memory", "reason": "",
+    }  # fmt: skip
+    with pytest.raises(ValueError, match="state must be one of"):
+        Summary("green")
+    with pytest.raises(ValueError, match="zero or more"):
+        Summary("ok", -1)
+
+
+def test_an_inbox_item_is_json_able() -> None:
+    item = InboxItem("sample", "a1", "Approve the plan", href="#/sample/plan")
+    assert item.payload()["state"] == "attention"
+    assert item.payload()["href"] == "#/sample/plan"
+
+
+def test_the_declaration_formats_the_cli_and_lists_reads_and_screen(tmp_path: Path) -> None:
+    ctx = PortalContext(tmp_path, cast("Any", None))  # the declaration reads no setting
+    described = Sample().describe(ctx)
+    assert described == {
+        "id": "sample", "title": "Sample", "section": "data", "order": 100, "source": "memory",
+        "cli": f"bricksmith portal panels --project {tmp_path}", "reads": ["info", "rows"],
+        "screen": "/screens/sample.js",
+    }  # fmt: skip
+    base = Panel()
+    assert base.available(ctx) is None
+    assert base.summary(ctx).state == "ok"
+    assert base.inbox(ctx) == []
+
+
+def test_the_contract_check_names_what_is_wrong() -> None:
+    assert check(Sample()) is None
+    assert "is not a bricksmith.portal.panel.Panel" in str(check(object()))
+
+    class Bad(Panel):
+        id = "Bad id"
+        title = "Bad"
+
+    assert "lower-case" in str(check(Bad()))
+    Bad.id, Bad.title = "bad", ""
+    assert "no title" in str(check(Bad()))
+    Bad.title, Bad.section = "Bad", "elsewhere"
+    assert "section must be one of" in str(check(Bad()))
+    assert "support" in SECTIONS
