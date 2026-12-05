@@ -1,7 +1,17 @@
 #!/usr/bin/env sh
 # pre-push — refuse a push whose commits carry an author or committer email outside
-# `shared.gitIdentity.allowedEmails`. Git passes the refs being pushed on stdin.
+# `shared.gitIdentity.allowedEmails`, and a push updating a protected branch where
+# `shared.git.protectBranches` is on. Git passes the refs being pushed on stdin, read once here.
 # Shipped by `cq deploy`; activate per clone: git config core.hooksPath .agents/quenching/assets/githooks
 set -eu
 ROOT="$(git rev-parse --show-toplevel)"
-exec "$ROOT/.agents/quenching/bin/cq" git identity --pre-push --remote "$1" --root "$ROOT"
+REFS="$(cat)"
+printf '%s\n' "$REFS" | "$ROOT/.agents/quenching/bin/cq" git identity --pre-push --remote "$1" --root "$ROOT"
+BODY="$ROOT/.agents/quenching/assets/hooks/protect-branches.py"
+[ -f "$BODY" ] || exit 0
+status=0
+printf '%s\n' "$REFS" | python3 -I "$BODY" pre-push || status=$?
+# 1 is the body's refusal; anything else is an interpreter that did not run it, which fails open.
+[ "$status" -ne 1 ] || exit 1
+[ "$status" -eq 0 ] || echo "pre-push: warning: python3 exited $status; the branches were not judged" >&2
+exit 0

@@ -334,6 +334,9 @@ def _adopt_lines(payload: dict) -> list[str]:
         human.append(f"shared {item['path']}: {item['state']}")
     linked = [item["path"] for item in payload["regenerable"] if item["state"] == "linked"]
     human.append("regenerable: " + (", ".join(linked) if linked else "none"))
+    if payload.get("outsidePool"):
+        human.append("outside the slot pool: no lock and no `branch:` record; spec work goes "
+                     "through `cq git worktree acquire`")
     setup = payload.get("setup")
     if payload.get("alreadySetup"):
         human.append("setup: already ran in this worktree")
@@ -361,7 +364,7 @@ def _adopt(args) -> int:
         return refuse({"code": "git-worktree-not-repository",
                         "message": "the current directory is not inside a git repository"},
                        args.json)
-    from quenching.git.slots import _default_base, _slot_pattern, _worktrees
+    from quenching.git.slots import _default_base, _worktrees, is_outside_pool, is_slot_path
     trees = _worktrees(repo)
     primary = trees[0]["path"] if trees else repo
     worktree = native_path(repo)
@@ -369,10 +372,7 @@ def _adopt(args) -> int:
         return refuse({"code": "git-worktree-primary",
                         "message": "the checkout is the repository's primary checkout; there is "
                                    "no linked worktree to adopt"}, args.json)
-    pattern = _slot_pattern(primary)
-    if (pattern.match(os.path.basename(os.path.realpath(worktree)))
-            and os.path.dirname(os.path.realpath(worktree))
-            == os.path.dirname(os.path.realpath(primary))):
+    if is_slot_path(primary, worktree):
         return refuse({"code": "git-worktree-slot",
                         "message": "the checkout is a quenching slot; it belongs to "
                                    "`cq git worktree acquire`/`release`, not to adoption"},
@@ -402,6 +402,7 @@ def _adopt(args) -> int:
         "setup": setup,
         "alreadySetup": already,
         "noSetup": bool(args.no_setup),
+        "outsidePool": is_outside_pool(primary, worktree),
     }
     emit(args.json, payload, "\n".join(_adopt_lines(payload)))
     return 0

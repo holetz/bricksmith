@@ -280,6 +280,13 @@ covers and left out of the declaration is an out-of-scope diff and a FAIL — th
 the reason the question *which tests does this touch?* belongs beside `[P]`, `files:` and `pattern:`
 while the task is being written. Declare the test beside the implementation it proves.
 
+**A task that edits a deploy source declares the copy the deploy rewrites.** In a repository that
+deploys its own `quenching/` (`cq deploy --target . --write`), a path under `quenching/assets/`,
+`quenching/references/` or `quenching/skills/` has a generated copy under `.agents/` (and
+`.claude/skills/` for a skill), and the execute chain stages only the declared `files:`. Declare
+both now: after `approved`, `## Tasks` is append-only and the missing copy costs an extra task.
+`validate` warns `sp-deploy-mirror-undeclared` on an open task that leaves out a copy existing on disk.
+
 **A task that writes no repository file declares `files: (operational)`.** The marker IS the whole
 `files:` — never combined with a path, which `validate` refuses as `sp-files-operational` — and its
 only proof is the `verify:`, whose absence is the `sp-operational-no-verify` warning. It is how a

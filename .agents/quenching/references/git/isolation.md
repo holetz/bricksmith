@@ -142,6 +142,10 @@ after the merge — detached at the remote base and re-locked as free under `que
   no ignored content `release` would refuse on, and no process has its cwd inside it. A branch that
   only fast-forwarded to the base is never taken. The taken slot's `.quenching/handoff/` is moved
   to the primary checkout, as `release` does.
+- A reused slot, free or taken from a merged holder, loses the per-user bootstrap files `cq deploy`
+  generated in `.quenching/bootstrap/` (`bootstrapCleared` in the payload): a previous branch's
+  copy reads as drift to `cq deploy --check`, an absent one does not, and `cq deploy --write`
+  regenerates it.
 - `shared.worktreeSlots.min` (default 4) is a **floor**: `/quenching-git cleanup` never offers
   the lowest-numbered free slots up to it (`slot-floor`); free slots above it are candidates.
 - A slot is released only clean: a dirty tree, or ignored content no `shared.regenerablePaths`

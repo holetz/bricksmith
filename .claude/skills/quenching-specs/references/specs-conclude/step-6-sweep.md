@@ -2,11 +2,8 @@
 
 **Resuming.** The `swept` record present → the sweep ran: report its `captured` ids; re-sweep only
 when this run revealed a new defect.
-**The record, every run.** The sweep ends with ONE stamp, zero candidates included:
-`specs_write(verb="record", spec=<id>, name="swept", fields={"captured": "<ids, comma-separated, or none>", "declined": "<count>", "date": "<today>"})`,
-each declined candidate also one `specs_write(verb="discover", text="declined: <candidate> — <reason>")` line. A `done`
-archive of an `orchestrator-forced` spec without it refuses `sp-unswept`; a defect left as a plain
-Discovery is no substitute for its spec.
+**The record, every run.** The step ends with the `swept` stamp of §Closing the step, zero
+candidates included.
 **Under `autonomous`.** `done` and `abandoned`: every evidenced candidate is captured unasked with
 `specs_write(verb="create")`, one spec per candidate, its `## Problem` carrying the inputs; none is
 developed, and the ids are named in the report.
@@ -82,3 +79,15 @@ spec for the same defect.
 
 For `abandoned`, the sweep is about how the flow carried a spec nobody built; most abandonments
 teach nothing, and that is the correct result.
+
+## Closing the step
+
+Each declined candidate gets one `specs_write(verb="discover", text="declined: <candidate> —
+<reason>")` line; then the step's last action, every run, zero candidates included:
+
+```text
+specs_write(verb="record", spec=<id>, name="swept", fields={"captured": "<ids, comma-separated, or none>", "declined": "<count>", "date": "<today>"})
+```
+
+Without it, an `orchestrator-forced` spec refuses `git-pr-unswept` at step 7's `pr create` and
+`sp-unswept` at the archive; a defect left as a plain Discovery is no substitute for its spec.

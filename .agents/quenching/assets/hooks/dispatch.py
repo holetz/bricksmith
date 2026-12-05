@@ -1,10 +1,10 @@
-"""The one process every quenching hook of an `(event, matcher)` pair runs in.
+"""The one process the quenching hooks of a `.claude/settings.json` handler run in.
 
-The deploy wires a single `.claude/settings.json` entry per pair and passes the body names as
-arguments: `<python> -I -c "<load this file>" --deadline=25 deny-claude-coauthor warn-git-add-all`.
+The deploy wires, per `(event, matcher)` pair, one handler for the bodies with no `if` and one per
+distinct `if` rule, and passes the body names as arguments:
+`<python> -I -c "<load this file>" --deadline=25 deny-claude-coauthor warn-git-add-all`.
 This file reads stdin once, hands it to each body's `decide(raw) -> dict` in the order given, and
-prints one combined answer, so a shell call pays one interpreter start however many hooks are
-declared.
+prints one combined answer, so a handler pays one interpreter start however many bodies it runs.
 
 A body is a quenching name (`[A-Za-z0-9_-]+`, looked up beside this file) or a `.py` path relative
 to the project root that the repository declared in `shared.dispatch.bodies`; a path that resolves
@@ -12,6 +12,8 @@ outside the root is skipped.
 
 Combining: the first `permissionDecision: deny` wins and every deny reason is kept; the
 `systemMessage` of each body is joined with "; " and its `additionalContext` with " ". A body that
+answers `{"decision": "block", "reason": ...}` (`Stop`, `SubagentStop`, `PostToolUse`) blocks the
+event, and the reasons of every blocking body are joined with " ". A body that
 is not installed, has no `decide`, raises or calls `sys.exit` is skipped. Fails open: any error of
 its own prints `{}`, and it always exits 0 — exit 2 is what Claude Code reads as a block.
 
@@ -63,12 +65,14 @@ def _decide(directory: str, name: str):
 
 
 def combine(outputs: list[dict]) -> dict:
-    messages, contexts, denies, specific = [], [], [], {}
+    messages, contexts, denies, blocks, specific = [], [], [], [], {}
     for out in outputs:
         if not isinstance(out, dict) or not out:
             continue
         if isinstance(out.get("systemMessage"), str):
             messages.append(out["systemMessage"])
+        if out.get("decision") == "block":  # Stop, SubagentStop and PostToolUse
+            blocks.append(out.get("reason") if isinstance(out.get("reason"), str) else "")
         inner = out.get("hookSpecificOutput")
         if not isinstance(inner, dict):
             continue
@@ -77,11 +81,14 @@ def combine(outputs: list[dict]) -> dict:
             denies.append(inner.get("permissionDecisionReason") or "")
         if isinstance(inner.get("additionalContext"), str):
             contexts.append(inner["additionalContext"])
-    if not (messages or contexts or denies):
+    if not (messages or contexts or denies or blocks):
         return {}
     result: dict = {}
     if messages:
         result["systemMessage"] = "; ".join(messages)
+    if blocks:
+        result["decision"] = "block"
+        result["reason"] = " ".join(reason for reason in blocks if reason)
     if denies:
         specific["permissionDecision"] = "deny"
         specific["permissionDecisionReason"] = " ".join(reason for reason in denies if reason)

@@ -72,10 +72,14 @@ def _demand(ranked: list[tuple], cfg: dict) -> dict:
     return cx.listed(rows, cx.CAPS["demand"])
 
 
-def _activity(root: str, scope: dict, person: str | None) -> dict:
-    from quenching.specs.activity import DEFAULT_SINCE, activity_payload
+def _activity(root: str, scope: dict, person: str | None, day: str) -> dict:
+    """The feed over `DEFAULT_SINCE` back from the snapshot's `day` at the current UTC time, so
+    the window follows the same day every other block is derived against."""
+    from datetime import datetime, date
+    from quenching.specs.activity import DEFAULT_SINCE, activity_payload, now_utc
+    now = datetime.combine(date.fromisoformat(day), now_utc().timetz())
     obj, err = activity_payload(root, since=DEFAULT_SINCE, team=scope.get("team"),
-                                area=scope.get("area"), actor=person)
+                                area=scope.get("area"), actor=person, now=now)
     if err:
         return {"status": err.get("code"), "since": None, "count": 0, "byKind": {},
                 "byActor": {}, "recent": []}
@@ -149,7 +153,7 @@ def cmd_context(args, root: str, out: Emitter) -> int:
                                                  cfg["classesOfService"]["expedite"]
                                                  ["wipLimit"]),
                      "aging": cx.aging_alerts(aged, sle["status"])},
-           "activity": _activity(root, scope, person),
+           "activity": _activity(root, scope, person, day),
            "capacity": _capacity(fcmd.capacity_rows(ctx, chosen, seed=seed, trials=trials)),
            "tools": cx.CHAT_TOOLS}
     obj = cx.fit(obj, budget)

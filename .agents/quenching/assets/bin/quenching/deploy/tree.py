@@ -19,6 +19,7 @@ from quenching.common.version import VERSION
 from quenching.components.commands import bridge
 from quenching.deploy import bootstrap as deploy_bootstrap
 from quenching.deploy import mcpfiles
+from quenching.deploy import rules as deploy_rules
 from quenching.deploy import settings as claude_settings
 from quenching.deploy import translate
 
@@ -475,6 +476,23 @@ def _standards_index(target: Path) -> bool:
     return len(parts) >= 3 and re.search(r"(?m)^okf_version\s*:", parts[1]) is not None
 
 
+def generated_surface(tree: dict) -> dict:
+    """What the deploy writes, for `guard-edits`: the payload and each generated or bridged skill
+    folder as prefixes, every other generated file by its exact path. Seeds, bootstrap files and
+    the merged harness files are not in `tree`, so they stay the user's."""
+    prefixes, files = {PAYLOAD + "/"}, []
+    for rel in tree:
+        if rel.startswith(PAYLOAD + "/"):
+            continue
+        home = next((home for home in (SKILLS, CLAUDE_SKILLS) if rel.startswith(home + "/")), None)
+        folder, separator, _ = rel[len(home) + 1:].partition("/") if home else ("", "", "")
+        if separator:
+            prefixes.add(f"{home}/{folder}/")
+        else:
+            files.append(rel)
+    return {"prefixes": sorted(prefixes), "files": sorted(files)}
+
+
 def build_tree(source: Path, target: Path, modules: list[str], harnesses: list[str],
                runtime: str = "vendor", profiles: list[str] | None = None,
                mcp: dict | None = None, python: list[str] | None = None,
@@ -528,8 +546,11 @@ def build_tree(source: Path, target: Path, modules: list[str], harnesses: list[s
         sweep.append(PAYLOAD + "/references")
     whole("assets/templates", translate.reference_document)
     whole("assets/translation")
-    # The identity hooks: inert until a clone points `core.hooksPath` at them.
+    # The git hooks: inert until a clone points `core.hooksPath` at them. Their Python bodies travel
+    # with them; `commit-msg` also borrows the agent identity list of the co-authorship guard.
     whole("assets/githooks")
+    for name in ("commit-msg", "deny-claude-coauthor", "protect-branches", "_rules"):
+        _add_tree(tree, source, f"assets/hooks/{name}.py")
     # The bootstrap template travels with the payload so a vendored deploy renders it too.
     whole("assets/bootstrap")
     for module in selected:
@@ -719,6 +740,11 @@ def build_tree(source: Path, target: Path, modules: list[str], harnesses: list[s
     # Written by the deploy, run by nobody but the user: outside `files` (see `deploy.bootstrap`).
     bootstrap_files = deploy_bootstrap.files(source, VERSION, harnesses,
                                              workspace or "github" in (projections or []))
+    # The rules every hook engine reads, beside the bodies: constants, the resolved `shared.git`
+    # keys and the generated surface `guard-edits` protects.
+    _add(tree, deploy_rules.PATH,
+         deploy_rules.document(target, generated_surface(tree),
+                               seeds[".agents/quenching.json"]).encode("utf-8"))
     hosted = self_hosted(target)
     document = {
         "generator": "cq deploy",

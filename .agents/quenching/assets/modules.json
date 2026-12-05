@@ -34,6 +34,20 @@
             "name": "deny-claude-coauthor",
             "event": "PreToolUse",
             "matcher": "Bash|PowerShell|bash|powershell",
+            "timeout": 30,
+            "if": [
+              "Bash(git *)",
+              "Bash(gh pr *)",
+              "Bash(*cq git *)",
+              "PowerShell(git *)",
+              "PowerShell(gh pr *)",
+              "PowerShell(*cq git *)"
+            ]
+          },
+          {
+            "name": "guard-edits",
+            "event": "PreToolUse",
+            "matcher": "Edit|Write|MultiEdit|NotebookEdit|edit|create|str_replace_editor|apply_patch|create_file|replace_string_in_file|multi_replace_string_in_file|insert_edit_into_file|edit_notebook_file|createFile|editFiles",
             "timeout": 30
           },
           {
@@ -41,6 +55,24 @@
             "event": "SessionStart",
             "matcher": "startup|resume|clear|compact",
             "timeout": 300
+          },
+          {
+            "name": "warn-hooks-inactive",
+            "event": "SessionStart",
+            "matcher": "startup|resume|clear|compact",
+            "timeout": 300
+          },
+          {
+            "name": "spec-pointer",
+            "event": "SessionStart",
+            "matcher": "startup|resume|clear|compact",
+            "timeout": 30
+          },
+          {
+            "name": "report-check",
+            "event": "SubagentStop",
+            "matcher": "quenching-spec-runner|quenching-spec-verifier|spec-runner|spec-verifier",
+            "timeout": 30
           }
         ],
         "mcp": true,
@@ -94,7 +126,29 @@
             "name": "warn-git-add-all",
             "event": "PreToolUse",
             "matcher": "Bash|PowerShell|bash|powershell",
-            "timeout": 30
+            "timeout": 30,
+            "if": [
+              "Bash(git *)",
+              "PowerShell(git *)"
+            ]
+          },
+          {
+            "name": "guard-shell",
+            "event": "PreToolUse",
+            "matcher": "Bash|PowerShell|bash|powershell",
+            "timeout": 30,
+            "if": [
+              "Bash(git *)",
+              "Bash(gh pr *)",
+              "Bash(*nohup *)",
+              "Bash(*sleep *)",
+              "Bash(*&)",
+              "Bash(*worktree add*)",
+              "Bash(*.env*)",
+              "PowerShell(git *)",
+              "PowerShell(gh pr *)",
+              "PowerShell(*worktree add*)"
+            ]
           }
         ]
       },

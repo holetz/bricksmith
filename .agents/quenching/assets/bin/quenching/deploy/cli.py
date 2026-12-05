@@ -12,6 +12,8 @@ from pathlib import Path
 
 from quenching.common import access
 from quenching.common.deploy import MANIFEST, dumps_hash_manifest, read_manifest
+from quenching.common.modules import hook_rules_refusal
+from quenching.common.opencode_guard import deploy_warning, guard_report
 from quenching.common import workspace as workspace_settings
 from quenching.common.config import repository_document
 from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse
@@ -85,7 +87,7 @@ def _worktree_setup(target: Path) -> str | None:
     return value.strip() if isinstance(value, str) and value.strip() else None
 
 
-DISPATCH_EVENTS = ("PreToolUse", "SessionStart")
+DISPATCH_EVENTS = ("PreToolUse", "PostToolUse", "SessionStart", "Stop", "SubagentStop")
 DISPATCH_MIN_TIMEOUT = claude_settings.DEADLINE_MARGIN + 1
 DISPATCH_DEFAULT_TIMEOUT = 30  # a repository body's timeout when neither it nor the block names one
 
@@ -94,8 +96,9 @@ def _dispatch_refusal(message: str, **extra) -> dict:
     return {"code": "ct-deploy-dispatch", "message": message, **extra,
             "remedy": "declare `shared.dispatch` as {timeout: <seconds ≥ "
                       f"{DISPATCH_MIN_TIMEOUT}>, bodies: [{{path: <relative .py inside the "
-                      "repository>, event: PreToolUse|SessionStart, matcher: <string>, "
-                      "timeout?: <seconds>}]}, or remove the key"}
+                      "repository>, event: " + "|".join(DISPATCH_EVENTS) + ", matcher: <string>, "
+                      "timeout?: <seconds>, if?: [<permission rule>] (PreToolUse|PostToolUse)}]}, or remove "
+                      "the key"}
 
 
 def _timeout(value) -> bool:
@@ -134,10 +137,10 @@ def _dispatch_option(target: Path) -> tuple[dict | None, list[str], dict | None]
         return None, [], _dispatch_refusal("`shared.dispatch.bodies` must be a list")
     for index, body in enumerate(raw_bodies):
         where = f"`shared.dispatch.bodies[{index}]`"
-        if not isinstance(body, dict) or set(body) - {"path", "event", "matcher", "timeout"}:
+        if not isinstance(body, dict) or set(body) - {"path", "event", "matcher", "timeout", "if"}:
             return None, [], _dispatch_refusal(
                 f"{where} must be an object with `path`, `event`, `matcher` and an optional "
-                "`timeout`")
+                "`timeout` and `if`")
         path, event, matcher = body.get("path"), body.get("event"), body.get("matcher")
         if not isinstance(path, str) or not claude_settings.project_body(path):
             return None, [], _dispatch_refusal(
@@ -153,11 +156,17 @@ def _dispatch_option(target: Path) -> tuple[dict | None, list[str], dict | None]
             return None, [], _dispatch_refusal(
                 f"{where}.timeout must be an integer ≥ {DISPATCH_MIN_TIMEOUT}",
                 timeout=body_timeout)
+        rules = {}
+        if "if" in body:
+            refusal = hook_rules_refusal(body["if"], event)
+            if refusal:
+                return None, [], _dispatch_refusal(f"{where}: {refusal}", rules=body["if"])
+            rules = {"if": list(body["if"])}
         if not (target / path).is_file():
             warnings.append(f"shared.dispatch: {path} is not a file in the repository; the "
                             "dispatcher skips it until it exists")
         bodies.append({"name": path, "event": event, "matcher": matcher,
-                       "timeout": body_timeout})
+                       "timeout": body_timeout, **rules})
     return {"timeout": timeout, "bodies": bodies}, warnings, None
 
 
@@ -320,10 +329,13 @@ def _opencode_wanted(target: Path, current: str | None, env: dict,
     `recorded` (`--check`) hands back what the last deploy decided instead of deriving it: the
     patterns name that machine's checkout and the depth its global config, so another clone of a
     committed `opencode.json` is not drift."""
+    # No permission key refuses `worktree_create` (OpenCode v2.4.4), so nothing is denied; a
+    # recorded deny of an earlier deploy is stripped before this merge and not written again.
+    deny: list[str] = []
     if recorded is not None:
         return {"subagentDepth": recorded.get("subagentDepth"),
                 "externalDirectory": list(recorded.get("externalDirectory") or []),
-                "bash": list(recorded.get("bash") or [])}, []
+                "bash": list(recorded.get("bash") or []), "denyTools": deny}, []
     if patterns is None:
         primary = _primary_checkout(target)
         patterns = mcpfiles.external_patterns(primary, os.path.expanduser("~")) if primary else []
@@ -348,7 +360,7 @@ def _opencode_wanted(target: Path, current: str | None, env: dict,
                         "written without checking which global keys it hides"
                         for path in unreadable if depth is not None)
     return {"subagentDepth": depth, "externalDirectory": patterns,
-            "bash": list(access.OPENCODE_BASH)}, warnings
+            "bash": list(access.OPENCODE_BASH), "denyTools": deny}, warnings
 
 
 def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None,
@@ -388,17 +400,18 @@ def _mcp_merge(target: Path, wanted: dict[str, list[str]], previous: dict | None
             written = mcpfiles.written_extras(base, extras)
             opencode = written if new is not None and (
                 written["subagentDepth"] is not None or written["externalDirectory"]
-                or written["bash"]) else None
+                or written["bash"] or written["denyTools"]) else None
             if (opencode is None and recorded is None and not keep_patterns and new is not None
                     and current is not None and mcpfiles.NAME in current
                     and (extras["subagentDepth"] is not None or extras["externalDirectory"]
-                         or extras["bash"])):
+                         or extras["bash"] or extras["denyTools"])):
                 # A merge dropped the record of an `opencode.json` that already carries this
                 # machine's extras: write nothing there, but record them again, so another
                 # machine's `--check` reuses them instead of deriving its own.
                 opencode = {"subagentDepth": extras["subagentDepth"],
                             "externalDirectory": list(extras["externalDirectory"]),
-                            "bash": list(extras["bash"])}
+                            "bash": list(extras["bash"]),
+                            "denyTools": list(extras["denyTools"])}
         elif rel in wanted:
             new = mcpfiles.merged(rel, current, wanted[rel])
         elif current is not None and mcpfiles.NAME in current:
@@ -973,7 +986,8 @@ def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, d
         built["manifest"]["opencodeConfig"] = built["mcpMerge"]["opencode"]
     result = plan(target, built, previous, workspace=workspace_declared)
     result["warnings"] = [*result.get("warnings", []), *mcp_warnings, *dispatch_warnings,
-                          *_identity_hooks_warnings(target)]
+                          *_identity_hooks_warnings(target),
+                          *deploy_warning(guard_report(str(target), harnesses=harnesses))]
     regress = None if deploy_tree.self_hosted(target) else regression(
         deploy_tree.source_root(), previous)
     if regress and not regress["known"]:
