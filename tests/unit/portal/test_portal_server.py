@@ -112,7 +112,18 @@ def test_summary_and_inbox_are_the_trays_aggregate(tmp_path: Path, queue: Queue)
     assert summary["waiting"] == 1
     assert summary["project"] == tmp_path.name
     assert summary["at"]
+    assert summary["notifications"] is True
     assert client.get("/api/inbox", headers=BEARER).json()["items"][0]["href"] == "#/queue/a"
+
+
+def test_summary_carries_the_effective_notifications_setting(tmp_path: Path, queue: Queue) -> None:
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(queue)])
+    app = create_portal(
+        registry, project=tmp_path, config=PortalConfig(notifications=False), allowed_hosts=(HOST,),
+        session=Session(TOKEN), access=Access(local_author="ana@example.com"),
+    )  # fmt: skip
+    summary = TestClient(app, base_url=f"http://{HOST}").get("/api/summary", headers=BEARER).json()
+    assert summary["notifications"] is False
 
 
 def test_reads_answer_refuse_unknown_and_turn_failures_into_unknown(tmp_path: Path, queue: Queue) -> None:

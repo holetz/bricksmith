@@ -97,6 +97,10 @@ The menu has **Show summary** (a compact window with one row per panel), **Open 
 per panel), **Refresh now**, **Mute notifications for 1 hour**, **Start at login** and **Quit**. Closing the window
 hides it; the app stays in the tray, and a second launch shows the running window.
 
+Desktop notifications follow the portal's `[portal] notifications` setting (Settings, support section): with it off
+the tray raises none, on top of the one-hour mute from the menu. The portal reads the setting when it starts, so a
+change applies after a restart.
+
 ## Notifications
 
 A new critical inbox item, or a panel turning critical with no item of its own, raises one desktop notification, once

@@ -121,8 +121,13 @@ class Portal:
         }
 
     def summary(self, request: "Request") -> dict[str, Any]:
-        """Return the aggregate the tray reads."""
-        return {**self.registry.aggregate(self.caller(request)), "project": self.project.name, "at": _now()}
+        """Return the aggregate the tray reads, with the effective ``notifications`` setting it honors."""
+        return {
+            **self.registry.aggregate(self.caller(request)),
+            "project": self.project.name,
+            "at": _now(),
+            "notifications": self.config.notifications,
+        }
 
     def inbox(self, request: "Request") -> dict[str, Any]:
         """Return every item waiting for a person."""
