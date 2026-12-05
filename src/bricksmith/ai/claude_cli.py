@@ -152,7 +152,7 @@ class _Run:
         )
         self.timed_out = False
         self.stderr = b""
-        self._timer = threading.Timer(timeout, self._kill)
+        self._timer = threading.Timer(timeout, self._expire)
         self._timer.daemon = True
         self._timer.start()
         self._drain = threading.Thread(target=self._read_stderr, daemon=True)
@@ -168,8 +168,11 @@ class _Run:
         assert self.process.stderr is not None  # noqa: S101 - PIPE was requested
         self.stderr = self.process.stderr.read()
 
-    def _kill(self) -> None:
+    def _expire(self) -> None:
         self.timed_out = True
+        self._kill()
+
+    def _kill(self) -> None:
         try:
             if os.name == "posix":
                 os.killpg(self.process.pid, signal.SIGKILL)
@@ -274,9 +277,9 @@ def _parse(run: _Run, provider: str, model: str, started: float) -> Iterator[Str
                     yield TextDelta(text)
             elif kind == "result":
                 result = event
-    finally:
-        if result is None:
-            run.abort()
+    except GeneratorExit:  # the caller stopped reading: end the CLI instead of leaving it running
+        run.abort()
+        raise
     yield _close(run, result, provider, answered_model, started)
 
 

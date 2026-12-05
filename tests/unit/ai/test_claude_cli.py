@@ -36,6 +36,11 @@ if mode == "crash":
 if mode == "stderr-login":
     print("Please run /login to authenticate", file=sys.stderr)
     sys.exit(1)
+if mode == "late-exit":
+    print("Please run /login to authenticate", file=sys.stderr, flush=True)
+    os.close(1)
+    time.sleep(0.5)
+    sys.exit(1)
 if mode == "not-logged-in":
     out({{"type": "result", "subtype": "success", "is_error": True, "result": "Invalid API key · Please run /login"}})
     sys.exit(1)
@@ -139,3 +144,9 @@ def test_flatten_renders_a_conversation() -> None:
     system, prompt = flatten([Message("user", "a"), Message("assistant", "b"), Message("user", "c")])
     assert system is None
     assert prompt == "User: a\n\nAssistant: b\n\nUser: c"
+
+
+def test_stdout_closing_before_exit_is_not_a_timeout(fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("FAKE_CLAUDE_MODE", "late-exit")
+    with pytest.raises(AIAuthError, match="log in"):
+        ClaudeSubscriptionProvider(executable=str(fake), timeout=30).complete(MESSAGES)
