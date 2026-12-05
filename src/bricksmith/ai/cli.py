@@ -1,7 +1,12 @@
-"""The ``ai`` command group: ``providers``, ``ask`` and ``check``; nothing is sent unless one is invoked."""
+"""The ``ai`` command group: ``providers``, ``ask``, ``check``, ``proxy`` and ``configure opencode``.
+
+Nothing is sent to a provider unless ``ask`` or ``check`` is invoked.
+"""
 
 from __future__ import annotations
 
+import json
+import os
 import sys
 from typing import TYPE_CHECKING
 
@@ -15,6 +20,7 @@ if TYPE_CHECKING:
     from bricksmith.ai.config import AIConfig, ProviderConfig
 
 CHECK_PROMPT = "Reply with the single word: ok"
+DEFAULT_PROXY_PORT = 8787
 
 
 def _config(args: argparse.Namespace) -> AIConfig:
@@ -108,8 +114,55 @@ def _check(args: argparse.Namespace) -> int:
     return EXIT_OK if all(r["ok"] for r in results) else EXIT_RUN_FAILED
 
 
+def _handshake(payload: dict[str, object]) -> None:
+    sys.stdout.write(json.dumps(payload, sort_keys=True) + "\n")
+    sys.stdout.flush()
+
+
+def _proxy(args: argparse.Namespace) -> int:
+    from bricksmith.ai import databricks, proxy  # noqa: PLC0415
+
+    try:
+        auth = databricks.WorkspaceAuth(getattr(args, "profile", None) or "", config_factory=databricks.sdk_config)
+        upstream = args.endpoint_base or f"{auth.host}/serving-endpoints"
+        try:
+            server = proxy.make_proxy(upstream, auth.headers, host=args.host, port=args.port)
+        except OSError as error:
+            msg = f"cannot bind {args.host}:{args.port}: {error.strerror or error}"
+            raise UsageError(msg) from None
+    except BricksmithError as error:
+        _handshake({"ok": False, **error.to_dict()})
+        return error.exit_code
+    _handshake({"ok": True, "url": proxy.proxy_url(server), "port": server.server_address[1], "pid": os.getpid()})
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return EXIT_OK
+
+
+def _configure_opencode(args: argparse.Namespace) -> int:
+    from bricksmith.ai.opencode import PROVIDER_ID, merge_entry, opencode_entry  # noqa: PLC0415
+
+    models = args.model or [
+        str(p.settings["model"]) for p in _config(args).providers.values() if p.kind == "databricks"
+    ]
+    if not models:
+        msg = "name at least one --model (no databricks provider in [ai] to take it from)"
+        raise UsageError(msg)
+    entry = opencode_entry(args.port, models)
+    if not args.write:
+        sys.stdout.write(json.dumps(entry, indent=2) + "\n")
+        return EXIT_OK
+    merge_entry(args.write, entry)
+    emit(args, {"written": args.write, "entry": entry}, f"merged provider {PROVIDER_ID!r} into {args.write}")
+    return EXIT_OK
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``ai providers|ask|check``."""
+    """Register ``ai providers|ask|check|proxy|configure opencode``."""
     parents = [global_parent()]
     group = subparsers.add_parser("ai", help="talk to an LLM provider", parents=parents)
     commands = group.add_subparsers(dest="command", required=True)
@@ -132,3 +185,22 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     check.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     check.add_argument("--provider", help="check only this provider")
     check.set_defaults(handler=_check)
+
+    serve = commands.add_parser(
+        "proxy", help="serve a loopback OpenAI-compatible proxy with fresh workspace tokens", parents=parents
+    )
+    serve.add_argument("--endpoint-base", help="upstream base URL (default: <workspace>/serving-endpoints)")
+    serve.add_argument("--host", default="127.0.0.1", help="loopback address to bind (default: 127.0.0.1)")
+    serve.add_argument(
+        "--port", type=int, default=DEFAULT_PROXY_PORT, help=f"port; 0 picks a free one (default: {DEFAULT_PROXY_PORT})"
+    )
+    serve.set_defaults(handler=_proxy)
+
+    configure = commands.add_parser("configure", help="configure a client to use the proxy", parents=parents)
+    clients = configure.add_subparsers(dest="client", required=True)
+    opencode = clients.add_parser("opencode", help="print or merge the OpenCode provider entry", parents=parents)
+    opencode.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    opencode.add_argument("--port", type=int, default=DEFAULT_PROXY_PORT, help="the proxy's port")
+    opencode.add_argument("--model", action="append", help="model or endpoint name; repeatable")
+    opencode.add_argument("--write", help="merge into this opencode.json instead of printing")
+    opencode.set_defaults(handler=_configure_opencode)
