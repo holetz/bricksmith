@@ -9,18 +9,15 @@ const TONE = {
 };
 const TASK_STATES = ["succeeded", "failed", "running", "blocked", "pending", "skipped", "not-run"];
 
-const STYLE = `
-.runs table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.runs th, .runs td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); }
-.runs th { color: var(--muted); font-weight: 600; }
-.runs .bar { height: 10px; background: var(--surface-2); border-radius: var(--radius-full); overflow: hidden; }
-.runs .bar span { display: block; height: 100%; background: var(--primary); }
-.runs .filters { display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center; margin-bottom: var(--space-sm); }
-.runs .chart { width: 100%; min-height: 240px; }
-.runs .note { color: var(--muted); font-size: var(--text-sm); }
-.runs section + section { margin-top: var(--space-md); }
-.runs .counts { display: flex; gap: var(--space-md); flex-wrap: wrap; }
-`;
+// The screen's stylesheet, linked once (the portal's content security policy allows no inline style).
+function linkStyle() {
+  if (document.getElementById("runs-screen-css")) return;
+  const link = document.createElement("link");
+  link.id = "runs-screen-css";
+  link.rel = "stylesheet";
+  link.href = "/static/screens/runs.css";
+  document.head.appendChild(link);
+}
 
 export function TaskState({ state }) {
   const [tone, symbol] = TONE[state] || ["unknown", "?"];
@@ -71,8 +68,10 @@ function timelineOption(run) {
       axisLabel: { color: css("--muted"), formatter: (v) => seconds(v) }, splitLine: { lineStyle: { color: css("--border") } } },
     yAxis: { type: "category", data: names, inverse: true, axisLabel: { color: css("--text") } },
     series: [
-      { name: "Planned", type: "custom", renderItem: bar(0.1, false), encode: { x: [1, 2], y: 0 }, data: planned },
-      { name: "Actual", type: "custom", renderItem: bar(0.3, true), encode: { x: [1, 2], y: 0 }, data: actual },
+      { name: "Planned", type: "custom", renderItem: bar(0.1, false), encode: { x: [1, 2], y: 0 }, data: planned,
+        itemStyle: { color: "transparent", borderColor: css("--text"), borderType: "dashed", borderWidth: 1 } },
+      { name: "Actual", type: "custom", renderItem: bar(0.3, true), encode: { x: [1, 2], y: 0 }, data: actual,
+        itemStyle: { color: css("--muted") } },
     ],
   };
 }
@@ -101,7 +100,7 @@ function Progress({ run }) {
   const share = p.total ? Math.round((100 * p.done) / p.total) : 0;
   return html`<div data-test="progress">
     <p><strong data-test="done">${p.done}/${p.total}</strong> tasks done (${share}%) · <${TaskState} state=${run.state} />
-      ${run.elapsed !== null ? html` · ${seconds(run.elapsed)} since start` : null}</p>
+      ${run.elapsed !== null ? html` · <span data-test="elapsed">${run.state === "running" ? `${seconds(run.elapsed)} since start` : `took ${seconds(run.elapsed)}`}</span>` : null}</p>
     <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax=${p.total} aria-valuenow=${p.done}
       aria-label="Tasks done"><span style=${`width: ${share}%`}></span></div>
     <p class="counts"><span data-test="failed">failed: ${p.failed}</span><span data-test="blocked">blocked: ${p.blocked}</span>
@@ -150,10 +149,11 @@ function RunDetail({ panel, runId, tick }) {
 }
 
 export default function RunsScreen({ panel, view, tick }) {
+  linkStyle();
   const history = useResource(`/api/panels/${encodeURIComponent(panel.id)}/runs`, tick);
   const [chosen, setChosen] = useState(view || "");
   useEffect(() => { setChosen(view || ""); }, [view]);
-  return html`<div class="runs" data-test="runs"><style>${STYLE}</style>
+  return html`<div class="runs" data-test="runs">
     <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length}
       empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(data) => html`
       <section class="card">

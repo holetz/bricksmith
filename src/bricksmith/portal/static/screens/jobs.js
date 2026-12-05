@@ -7,15 +7,15 @@ const RUN = {
   canceled: ["unknown", "⊘"], skipped: ["unknown", "–"], "never-run": ["unknown", "?"],
 };
 
-const STYLE = `
-.jobs table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.jobs th, .jobs td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); vertical-align: top; }
-.jobs th { color: var(--muted); font-weight: 600; }
-.jobs .runs { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
-.jobs code { font-family: var(--mono); font-size: var(--text-sm); word-break: break-all; }
-.jobs .note { color: var(--muted); font-size: var(--text-sm); }
-.jobs section + section { margin-top: var(--space-md); }
-`;
+// The screen's stylesheet, linked once (the portal's content security policy allows no inline style).
+function linkStyle() {
+  if (document.getElementById("jobs-screen-css")) return;
+  const link = document.createElement("link");
+  link.id = "jobs-screen-css";
+  link.rel = "stylesheet";
+  link.href = "/static/screens/jobs.css";
+  document.head.appendChild(link);
+}
 
 export function RunState({ state }) {
   const [tone, symbol] = RUN[state] || ["unknown", "?"];
@@ -54,7 +54,6 @@ function JobsTable({ jobs, actions }) {
 
 export function JobsView({ data, actions }) {
   return html`<div class="jobs" data-test="jobs">
-    <style>${STYLE}</style>
     <section class="card">
       <dl class="facts">
         <dt>Profile</dt><dd data-test="profile">${data.profile}</dd>
@@ -69,6 +68,7 @@ export function JobsView({ data, actions }) {
 }
 
 export default function JobsScreen({ panel, tick }) {
+  linkStyle();
   const jobs = useResource(`/api/panels/${encodeURIComponent(panel.id)}/jobs`, tick);
   return html`<${ResourceView} resource=${jobs}>${(data) => html`<${JobsView} data=${data} />`}<//>`;
 }

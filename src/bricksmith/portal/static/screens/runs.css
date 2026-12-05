@@ -1,0 +1,11 @@
+/* The runs screen's own rules, linked by runs.js (the portal's content security policy allows no inline style). */
+.runs table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.runs th, .runs td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); }
+.runs th { color: var(--muted); font-weight: 600; }
+.runs .bar { height: 10px; background: var(--surface-2); border-radius: var(--radius-full); overflow: hidden; }
+.runs .bar span { display: block; height: 100%; background: var(--primary); }
+.runs .filters { display: flex; gap: var(--space-sm); flex-wrap: wrap; align-items: center; margin-bottom: var(--space-sm); }
+.runs .chart { width: 100%; min-height: 240px; }
+.runs .note { color: var(--muted); font-size: var(--text-sm); }
+.runs section + section { margin-top: var(--space-md); }
+.runs .counts { display: flex; gap: var(--space-md); flex-wrap: wrap; }

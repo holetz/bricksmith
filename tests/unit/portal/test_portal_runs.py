@@ -131,6 +131,7 @@ def test_a_run_has_its_trace_with_expected_durations_critical_path_and_blocks(pr
     assert run["blocks"] == {"clean": ["report"]}
     assert (run["state"], run["origin"], run["stuck"]) == ("failed", "run log", [])
     assert run["finished"].startswith("2026-03-04T07:02:01")
+    assert run["elapsed"] == 121.0  # a finished run's duration, never the time since it started
 
 
 def test_the_default_run_is_the_latest_and_an_unknown_one_is_404(project: Path) -> None:
@@ -187,7 +188,8 @@ def client(project: Path) -> Iterator[TestClient]:
 def test_the_routes_serve_the_history_one_run_and_the_screen(client: TestClient) -> None:
     assert [r["run_id"] for r in client.get("/api/panels/runs/runs", headers=BEARER).json()["runs"]][:2] == ["r3", "q7"]
     run = client.get("/api/panels/runs/run?run_id=q7", headers=BEARER).json()
-    assert (run["critical_path"], run["origin"]) == (["a", "b"], "trace q7.json")
+    assert (run["critical_path"], run["origin"], run["elapsed"]) == (["a", "b"], "trace q7.json", 200.0)
+    assert client.get("/api/panels/runs/run", headers=BEARER).json()["elapsed"] == 1800.0  # running: since start
     missing = client.get("/api/panels/runs/run?run_id=zz", headers=BEARER)
     assert (missing.status_code, missing.json()["error"]) == (404, "no run zz")
     assert "export default function RunsScreen" in client.get("/screens/runs.js", headers=BEARER).text

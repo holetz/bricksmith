@@ -126,6 +126,17 @@ class Runs(Panel):
                               "expected_seconds": task.planned_seconds})  # fmt: skip
         return found
 
+    def _elapsed(self, entry: Entry, origin: datetime | None) -> float | None:
+        """Return seconds since the start of a running run, or the duration of a finished one."""
+        if origin is None:
+            return None
+        if entry.state() == "running":
+            return max(0.0, (self._now() - origin).total_seconds())
+        finished = _instant(entry.record.finished) if entry.record else None
+        if finished is not None:
+            return max(0.0, (finished - origin).total_seconds())
+        return max((t.actual_end for t in entry.trace.tasks if t.actual_end is not None), default=None)
+
     def _recent_failures(self, entries: list[Entry]) -> list[Entry]:
         since = self._now() - RECENT
         return [e for e in entries if e.state() == "failed" and (_instant(e.started) or since) >= since]
@@ -209,7 +220,7 @@ class Runs(Panel):
         return {
             "run_id": entry.trace.run_id, "origin": entry.origin, "state": entry.state(), "started": entry.started,
             "finished": record.finished if record else "",
-            "elapsed": max(0.0, (self._now() - origin).total_seconds()) if origin else None,
+            "elapsed": self._elapsed(entry, origin),
             "progress": progress(entry.trace), "critical_path": critical_path(entry.trace),
             "stuck": self.stuck(entry), "trace": entry.trace.to_dict(),
             "blocks": {tid: list(t.blocks) for tid, t in details.items() if t.blocks},
