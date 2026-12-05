@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- The desktop tray app is now built and released from CI: the `desktop-release` workflow builds the AppImage and `.deb` on
+  Linux and a per-user NSIS installer and a portable zip on Windows when a `desktop-v<version>` tag is pushed, checks the tag
+  against `tauri.conf.json`, and attaches the files with `SHA256SUMS` to the release. Builds are unsigned; a signed update
+  manifest is optional behind the `DESKTOP_UPDATER` repository variable and a signing key secret. `just desktop-build` builds
+  locally. See [Desktop tray app](docs/how-to/desktop.md).
 - `bricksmith.ai` (extra `ai`): one chat provider interface over the Databricks AI Gateway or a serving endpoint (token
   from an explicit profile, refreshed per request), a Claude subscription through the logged-in Claude Code CLI run
   headless with no API key, and any OpenAI-compatible endpoint; providers come from `[ai]` in `bricksmith.toml` and
