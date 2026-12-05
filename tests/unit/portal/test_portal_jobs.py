@@ -157,7 +157,7 @@ def test_a_failing_api_is_the_panels_unknown_state(fake: FakeJobs, project: Path
     panel = Jobs(lambda _profile: SimpleNamespace(jobs=fake), sdk=True)
     summary = Registry.load(builtins=(), plugins=[Point(panel)]).summary(panel, _ctx(project))
     assert summary.state == "unknown"
-    assert "PERMISSION_DENIED" in summary.reason
+    assert "permission denied" in summary.reason
 
 
 def test_run_now_and_repair_start_work_and_answer_the_command(client: TestClient, fake: FakeJobs) -> None:
