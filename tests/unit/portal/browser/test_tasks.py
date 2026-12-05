@@ -169,9 +169,15 @@ def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions
     assert problem.locator("script, img").count() == 0
     assert page.page.evaluate("window.__owned") is None
     design = page.page.locator("[data-heading=Design]")
-    assert design.locator("a").get_attribute("href") == "https://example.invalid/guide"
-    assert design.locator("a").count() == 1
+    assert design.locator("a").evaluate_all("els => els.map(e => e.getAttribute('href'))") == [
+        "https://example.invalid/guide",
+        "#shape",
+        "docs/a.md",
+    ]
     assert "[bad](javascript:alert(1))" in design.inner_text()
+    assert "[back](" in design.inner_text()
+    assert "[ctl](" in design.inner_text()
+    assert "[slash](" in design.inner_text()
     assert page.page.locator("[data-heading=Risks]").inner_text().endswith("Not written yet.")
     assert page.page.locator("[data-test=tasks-list] h3").inner_text() == "Tasks (1/2)"
     assert page.page.locator("[data-test=discoveries] li").all_inner_texts() == ["found a flaky read"]

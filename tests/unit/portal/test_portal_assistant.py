@@ -201,6 +201,8 @@ def test_provider_and_model_come_from_the_request(env: Env) -> None:
         ({"message": "x" * 9000}, 413),
         ({"message": "hi", "provider": "nope"}, 400),
         ({"message": "hi", "model": "bad model;rm"}, 400),
+        ({"message": "hi", "model": "--dangerously-skip-permissions"}, 400),
+        ({"message": "hi", "model": "-x"}, 400),
         ({"message": "hi", "conversation": "0123456789abcdef"}, 404),
         ({"message": "hi", "conversation": "../../etc/passwd"}, 404),
     ],

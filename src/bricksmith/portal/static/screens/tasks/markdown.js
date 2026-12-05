@@ -3,12 +3,23 @@
 // "#" and relative targets; anything else ("javascript:", "data:") is shown as plain text.
 import { html } from "/static/js/kit.js";
 
-const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
+// C0 controls, DEL and whitespace are dropped the way a browser's URL parser drops them, so "\u0001javascript:" and
+// "java\tscript:" are judged as the "javascript:" they resolve to; backslashes count as slashes.
+const STRIP = /[\u0000-\u0020\u007f-\u009f]/g;
 
 export function safeHref(url) {
-  const target = String(url || "").trim();
-  if (/^https?:\/\//i.test(target) || target.startsWith("#")) return target;
-  if (!target || target.startsWith("//") || SCHEME.test(target)) return "";
+  const target = String(url || "").replace(STRIP, "").replaceAll("\\", "/");
+  if (!target) return "";
+  if (target.startsWith("#")) return target;
+  let parsed;
+  try {
+    parsed = new URL(target, "http://same-origin.invalid/");
+  } catch {
+    return "";
+  }
+  if (/^https?:\/\//i.test(target)) return /^https?:$/.test(parsed.protocol) ? target : "";
+  // Relative only: the parser kept the placeholder origin, so no scheme and no "//host" took the link off site.
+  if (parsed.origin !== "http://same-origin.invalid" || target.startsWith("//")) return "";
   return target;
 }
 
