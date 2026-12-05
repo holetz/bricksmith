@@ -269,6 +269,11 @@ mounts it behind the same session, guards and `--read-only` refusal (once per pa
 context carries the caller's own token on behalf of the user, and a `[portal.<name>]` sub-table of `bricksmith.toml`
 is kept as `ctx.config.tables["<name>"]` for the panel to validate.
 
+A write's screen offers no button the portal would refuse: the panel declaration lists the write names under
+`writes`, and `/api/panels` carries `read_only`. A write that starts work asks for confirmation first, showing the
+equivalent command (the Jobs screen's Run now and Repair do).
+
 The shell adds the panel's title, state, source and CLI command around every screen. The page follows the
 [vendored, no-build rules](../decisions/0028-vendored-no-build-interface-libraries.md): no inline script or style, data
-written as text.
+written as text. The content security policy refuses a `<style>` element, so a screen that needs its own rules ships a
+`.css` file beside its module and adds a `<link rel="stylesheet">` to it once (the Jobs and Runs screens do).

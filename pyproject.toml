@@ -46,6 +46,11 @@ artifacts = ["src/bricksmith/features/_jars/*.jar"]
 [tool.hatch.build.targets.wheel]
 packages = ["src/bricksmith"]
 
+[tool.hatch.build.targets.sdist]
+# The desktop shell is a Rust crate with its own build; its ignored cargo `target/` is gigabytes, and hatch reads
+# only the root .gitignore.
+exclude = ["/desktop"]
+
 [dependency-groups]
 dev = [
   "coverage>=7.17.5",

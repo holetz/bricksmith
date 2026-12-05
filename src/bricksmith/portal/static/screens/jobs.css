@@ -1,0 +1,12 @@
+/* The jobs screen's own rules, linked by jobs.js (the portal's content security policy allows no inline style). */
+.jobs table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.jobs th, .jobs td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); vertical-align: top; }
+.jobs th { color: var(--muted); font-weight: 600; }
+.jobs .runs { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
+.jobs code { font-family: var(--mono); font-size: var(--text-sm); word-break: break-all; }
+.jobs .note { color: var(--muted); font-size: var(--text-sm); }
+.jobs section + section { margin-top: var(--space-md); }
+.confirm { border: 2px solid var(--focus); margin-bottom: var(--space-md); }
+.confirm .buttons { display: flex; gap: var(--space-sm); }
+.confirm .error { color: var(--critical-fg); }
+.confirm code { font-family: var(--mono); word-break: break-all; }

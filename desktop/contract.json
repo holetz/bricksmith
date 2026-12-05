@@ -1,0 +1,11 @@
+{
+  "launcherEnv": "BRICKSMITH_CLI",
+  "launcher": "bricksmith",
+  "serveArgs": ["portal", "serve", "--json", "--host", "127.0.0.1"],
+  "projectFlag": "--project",
+  "tokenEnv": "BRICKSMITH_PORTAL_TOKEN",
+  "summaryPath": "/api/summary",
+  "inboxPath": "/api/inbox",
+  "states": ["ok", "unknown", "running", "attention", "critical"],
+  "pollSeconds": 60
+}

@@ -1,0 +1,125 @@
+---
+type: how-to
+title: "Jobs and runs in the portal"
+description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline."
+resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py"
+timestamp: "2026-12-05T15:00:00-03:00"
+audience: both
+authority: current
+---
+
+# Jobs and runs in the portal
+
+Two portal panels, both in the **engineering** section, answer "what ran, what failed, what is blocked, and how did
+the run compare with the plan":
+
+- **Jobs** lists the bundle's Databricks jobs and their recent runs through the Jobs API.
+- **Runs** reads the project's local run history: the run log and any execution trace files. It needs no workspace.
+
+Both follow the [project portal](portal.md) contract: every screen shows its data source and the equivalent command,
+and every state is a word with a symbol, so colour never carries status alone.
+
+## Keep a run log
+
+`RunLogSink` is an event sink: pass it to the runner and every run event is appended, one JSON line each, to
+`<project>/.bricksmith/runlog/events.jsonl`.
+
+```python
+from bricksmith.ops.runlog import RunLogSink, read_runs
+from bricksmith.runner.execute import run_plan
+
+sink = RunLogSink.for_project(project_root)
+report = run_plan(plan, project_root=project_root, execution=context, table_io=io, events=sink)
+
+for run in read_runs(sink.path, limit=10).runs:  # most recent first
+    print(run.run_id, run.state, run.counts())
+    for task in run.failures:
+        print("  failed:", task.task_id, task.error["message"], "blocked:", task.blocks)
+```
+
+Each line is the event exactly as [operations](operations.md) emits it (already redacted), so the store is readable by
+hand and any `JsonLinesSink` output can be read with `parse_runs`. A run with no `run_finished` reads as `running`; a
+line that is not an event is skipped and counted (`RunLog.skipped`). `blocks` is the set of descendants a failure
+blocked, closed transitively from each task's `blocked_by`.
+
+To keep a copy in a Delta table as well, give the sink a mirror. Any object with `run(statement, params)` works (the
+monitoring `SqlRunner` fits); values travel as named parameters only, and the table name must be three plain
+identifiers. Creating the table is yours:
+
+```python
+from bricksmith.ops.runlog import DeltaEvents, RunLogSink
+
+sink = RunLogSink.for_project(project_root, delta=DeltaEvents(sql_runner, "main.ops.run_events"))
+# columns: run_id, time, kind, task_id, state, attempt, seconds, payload (the JSON line)
+```
+
+A failing sink never fails a run: the runner counts sink errors and carries on. The store only grows; rotate the file
+when it gets large (the Runs screen reads the 30 most recent runs).
+
+## Write an execution trace from another executor
+
+A project's own queue, a Databricks job or any script can feed the timeline by writing one JSON file per run under
+`<project>/.bricksmith/traces/`:
+
+```json
+{
+  "run_id": "nightly-2026-03-04",
+  "source": "project queue",
+  "started": "2026-03-04T02:00:00+00:00",
+  "state": "running",
+  "tasks": [
+    {"id": "extract", "lane": "ingest", "depends_on": [], "planned_start": 0, "planned_seconds": 600,
+     "actual_start": 5, "actual_end": 640, "state": "succeeded", "attempts": 1, "error": ""},
+    {"id": "score", "lane": "model", "depends_on": ["extract"], "planned_start": 600, "planned_seconds": 900,
+     "actual_start": 650, "actual_end": null, "state": "running", "attempts": 1, "error": ""}
+  ]
+}
+```
+
+Offsets are seconds from `started`, so lanes from different clocks line up; `actual_start`/`actual_end` are `null`
+until they happen. States are `pending`, `running`, `succeeded`, `failed`, `blocked`, `skipped` and `not-run`.
+`bricksmith.ops.trace` validates a file (`load_trace`), derives a trace from a run-log run (`Trace.from_run`, with the
+planned start of each task scheduled from its dependencies and expected durations), and answers `critical_path` (the
+longest planned chain) and `progress` (done, total, failed, blocked, running, pending). A trace file that does not
+validate is listed on the Runs screen with the reason; it never breaks the screen.
+
+## The Runs screen
+
+`#/runs` shows the latest run, `#/runs/<run_id>` a chosen one:
+
+- **Progress**: done/total, the failed, blocked, running and pending counts, and the stuck tasks.
+- **Plan versus actual**: one row per task; the planned interval is drawn as a dashed outline and the actual one as a
+  filled bar. Tasks on the critical path are marked `◆` on the axis and in the table, and the path is written out
+  above the chart.
+- **Tasks**: a table filtered by state and by task id or lane, with late start, attempts, the tasks each failure
+  blocked and the error.
+
+For a run-log run, each task's expected duration is the one it took in the last earlier run where it succeeded (one
+minute when it never did). The summary is `attention` while a run failed in the last 24 hours or a task is **stuck**
+— running for more than twice its expected duration and at least an hour — and each of those is an inbox item;
+`running` while the latest run runs; `ok` otherwise. The equivalent command is
+`bricksmith portal panels --panel runs --project <dir>`.
+
+## The Jobs screen
+
+The Jobs panel needs the `portal` extra and one explicit profile (`[portal] profile` in `bricksmith.toml`, or
+`--profile`); without either it is `unknown` and says why. A job belongs to the bundle when its deployment metadata
+path holds `/.bundle/<name>/`, the name read from `bundle.name` in `databricks.yml`; without a bundle name the screen
+lists every job the profile sees, at most 50, and says so.
+
+For each job the screen shows the last run's state, the five most recent runs, the schedule with its time zone and the
+**next run**, computed from the Quartz cron expression (seconds, minutes, hours, day of month, month and day of week
+with `*`, `?`, lists, ranges and steps; an expression using `L`, `W` or `#` is reported as not evaluated rather than
+shown with a wrong time; a paused schedule has no next run). The failures of the last 24 hours are listed with their
+message and the repair command, and each is an inbox item.
+
+Each job carries its equivalent command, for example:
+
+```bash
+databricks jobs run-now 123 --profile my-profile
+databricks jobs repair-run 456 --rerun-all-failed-tasks --profile my-profile
+```
+
+When the portal offers **Run now** and **Repair** buttons (role `operator`, never in a read-only portal), each asks for
+confirmation showing the exact command above before it starts anything, and the run starts without the portal
+waiting for it.

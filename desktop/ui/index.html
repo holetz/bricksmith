@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bricksmith</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; display: grid; place-items: center;
+           min-height: 100vh; background: #FAFAF9; color: #1C1917; }
+    main { max-width: 38rem; padding: 2rem; }
+    h1 { font-size: 1.4rem; margin: 0 0 1rem; color: #0F766E; }
+    p { line-height: 1.5; }
+    code { background: #CCFBEF; color: #042F2E; padding: 0 .3em; border-radius: 3px; }
+    .note { border-left: 3px solid #0F766E; padding-left: 1rem; }
+    [hidden] { display: none; }
+  </style>
+</head>
+<body>
+  <main>
+    <h1>bricksmith</h1>
+    <p id="message">Starting the portal…</p>
+    <p id="detail"></p>
+    <p id="project"></p>
+    <div id="trayless" class="note" hidden>
+      <p>There is no tray in this session: on GNOME, install and enable the
+        "AppIndicator and KStatusNotifierItem Support" extension and reopen the app. Until then
+        this window is the app; closing it quits bricksmith.</p>
+    </div>
+  </main>
+  <script>
+    // The local page only: it reads the shell's state and shows it. Once the portal is bound,
+    // the shell navigates this window to it, and this page is gone.
+    const invoke = window.__TAURI__.core.invoke;
+    const $ = (id) => document.getElementById(id);
+    const HINTS = {
+      "portal-serve-spawn": "Install bricksmith with the portal extra (pip install 'bricksmith[portal]') or set BRICKSMITH_CLI to its launcher.",
+      "missing-extra": "Install the portal extra: pip install 'bricksmith[portal]'.",
+      "config": "Fix the [portal] table of the project's bricksmith.toml; the app retries on its own.",
+    };
+
+    async function poll() {
+      try {
+        const status = await invoke("service_status");
+        if (status.state === "failed") {
+          $("message").textContent = "The portal did not start. The app retries on its own.";
+          $("detail").textContent = `${status.code}: ${status.message} ${HINTS[status.code] || ""}`;
+        } else {
+          $("message").textContent = "Starting the portal…";
+          $("detail").textContent = "";
+        }
+      } catch (err) {
+        $("detail").textContent = String(err);
+      }
+      setTimeout(poll, 300);
+    }
+
+    invoke("shell_mode").then((mode) => {
+      $("project").textContent = `Project: ${mode.project}`;
+      $("trayless").hidden = !mode.trayless;
+    }).finally(poll);
+  </script>
+</body>
+</html>

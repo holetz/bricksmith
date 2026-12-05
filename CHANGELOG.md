@@ -44,6 +44,14 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `after` edges drawn, and a decide view for approvals and decisions. Capture, note, rank and approve go through the
   store's CLI verbs and are hidden under `--read-only`. Panels can now declare writes (`Panel.writes()`, served at
   `POST /api/panels/<id>/<name>`).
+- The portal gains the **Jobs** and **Runs** panels. Jobs lists the bundle's Databricks jobs (from `databricks.yml`,
+  one explicit profile) with their recent runs, schedules and the next run computed from the Quartz expression, and the
+  failures of the last 24 hours; Run now and Repair are operator writes behind a confirmation that shows the exact
+  `databricks jobs` command, hidden under `--read-only`. Runs reads the local run history with no workspace: progress,
+  stuck tasks, a plan-versus-actual timeline with the critical path, and a task table filtered by state and text.
+  `bricksmith.ops.runlog` adds `RunLogSink` (an event sink appending to `.bricksmith/runlog/events.jsonl`, with an
+  optional Delta mirror) and `read_runs`; `bricksmith.ops.trace` defines the neutral execution trace any executor can
+  write to `.bricksmith/traces/`. See [Jobs and runs in the portal](docs/how-to/jobs-and-runs.md).
 - `bricksmith.portal.work` reads and acts on a project's quenching spec store through its `management/v1` contract:
   a `WorkSource` protocol (specs, epics with waves and `after` edges, schedule, what waits for a person, activity,
   capture, approve, rank and note), a `QuenchingCliSource` that runs the project's own launcher with `--json` under a
@@ -201,3 +209,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   principal's secret from an environment variable or a secret scope) showing refresh history and a **Refresh now**
   write for the operator role, where an already-running refresh (409) is a warning. A stale source or a failed refresh
   puts the panel in `attention` and in the inbox. See [BI screen](docs/how-to/portal-bi.md).
+- `desktop/` adds an optional Tauri 2 tray app for Linux and Windows, derived from quenching-desktop (MIT, notice kept
+  in `desktop/NOTICE`). It runs one project's `bricksmith portal serve --json` as a supervised child (launcher from
+  `BRICKSMITH_CLI` or `PATH`, a per-run `BRICKSMITH_PORTAL_TOKEN`, restart with backoff, the child dies with the app),
+  shows the portal in its window, and reads `/api/summary` every 60 s to show all clear, attention, critical (with the
+  waiting count), running or offline in the tray, each with its own shape. A compact summary window, a menu (open
+  portal, go to screen, refresh, mute notifications for an hour, start at login, about, quit) and one deduplicated
+  desktop notification per new critical item complete it. `desktop/contract.json` pins the child contract for both the
+  cargo tests and a Python test over the real command. See [desktop/README.md](desktop/README.md).

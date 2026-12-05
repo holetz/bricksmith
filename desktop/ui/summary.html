@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>bricksmith summary</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; background: #FAFAF9; color: #1C1917; font-size: 14px; }
+    header { padding: .8rem 1rem; border-bottom: 1px solid #E7E5E4; }
+    header h1 { font-size: 1rem; margin: 0; color: #0F766E; }
+    header p { margin: .2rem 0 0; color: #57534E; font-size: .85rem; word-break: break-all; }
+    .state { display: flex; align-items: center; gap: .5rem; padding: .8rem 1rem; font-weight: 600; }
+    .badge { display: inline-block; min-width: 1.4em; padding: 0 .4em; border-radius: 4px; text-align: center;
+             font-size: .75rem; font-weight: 700; color: #FFFFFF; }
+    .s-ok, .s-unknown, .s-clear { background: #0F766E; }
+    .s-attention { background: #B45309; }
+    .s-critical { background: #B91C1C; }
+    .s-running { background: #1D4ED8; }
+    .s-offline { background: #78716C; }
+    ul { list-style: none; margin: 0; padding: 0 .5rem; }
+    li button { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: auto 1fr auto;
+                gap: .5rem; align-items: center; padding: .45rem .5rem; border-radius: 6px; cursor: pointer; }
+    li button:hover, li button:focus-visible { background: #CCFBEF; outline: 2px solid #0F766E; }
+    .text { color: #57534E; font-size: .8rem; grid-column: 2 / 4; }
+    footer { display: flex; gap: .5rem; padding: .8rem 1rem; flex-wrap: wrap; }
+    footer button { font: inherit; padding: .35rem .8rem; border-radius: 6px; border: 1px solid #0F766E;
+                    background: #FFFFFF; color: #0F766E; cursor: pointer; }
+    footer button.primary { background: #0F766E; color: #FFFFFF; }
+    .muted, .error { padding: 0 1rem; color: #57534E; font-size: .8rem; }
+    #about { padding: 1rem; line-height: 1.5; }
+    [hidden] { display: none !important; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>bricksmith</h1>
+    <p id="project"></p>
+  </header>
+  <section id="summary">
+    <div class="state"><span id="state-badge" class="badge"></span><span id="state-label"></span></div>
+    <p id="muted" class="muted" hidden>Notifications are muted for the hour.</p>
+    <p id="error" class="error" hidden></p>
+    <ul id="panels" aria-label="Screens"></ul>
+    <footer>
+      <button id="open" class="primary">Open portal</button>
+      <button id="refresh">Refresh now</button>
+    </footer>
+  </section>
+  <section id="about" hidden>
+    <p><strong>bricksmith desktop</strong> <span id="version"></span></p>
+    <p>Runs this project's portal (<code>bricksmith portal serve</code>) and warns from the tray.
+      The tray reads the portal's summary every minute.</p>
+    <p>Derived from quenching-desktop, MIT License; see the NOTICE file shipped with the app.</p>
+    <footer><button id="back">Back to summary</button></footer>
+  </section>
+  <script>
+    // The compact summary window: a local page reading the tray's last reading through the shell.
+    const invoke = window.__TAURI__.core.invoke;
+    const $ = (id) => document.getElementById(id);
+    const WORDS = { ok: "ok", unknown: "unknown", running: "running", attention: "attention", critical: "critical" };
+
+    window.showView = (view) => {
+      $("summary").hidden = view === "about";
+      $("about").hidden = view !== "about";
+    };
+
+    function badge(el, state, count) {
+      el.className = `badge s-${state}`;
+      el.textContent = count ? String(count) : (state === "critical" ? "!" : "·");
+    }
+
+    async function render() {
+      const snap = await invoke("tray_snapshot");
+      $("project").textContent = snap.project;
+      $("version").textContent = snap.version;
+      badge($("state-badge"), snap.state.tray, snap.state.count);
+      $("state-label").textContent = snap.label;
+      $("muted").hidden = !snap.muted;
+      $("error").hidden = !snap.error;
+      $("error").textContent = snap.error || "";
+      const list = $("panels");
+      list.replaceChildren();
+      for (const panel of (snap.summary && snap.summary.panels) || []) {
+        const button = document.createElement("button");
+        const mark = document.createElement("span");
+        badge(mark, panel.state, panel.waiting);
+        const title = document.createElement("span");
+        title.textContent = `${panel.title || panel.id} — ${WORDS[panel.state] || panel.state}`;
+        const text = document.createElement("span");
+        text.className = "text";
+        text.textContent = panel.text || panel.reason || "";
+        button.append(mark, title, text);
+        button.addEventListener("click", () => invoke("open_screen_command", { panel: panel.id }));
+        const item = document.createElement("li");
+        item.append(button);
+        list.append(item);
+      }
+    }
+
+    $("open").addEventListener("click", () => invoke("open_portal"));
+    $("refresh").addEventListener("click", () => invoke("refresh").then(() => setTimeout(render, 1500)));
+    $("back").addEventListener("click", () => window.showView("summary"));
+    window.addEventListener("focus", render);
+    render();
+    setInterval(render, 5000);
+  </script>
+</body>
+</html>

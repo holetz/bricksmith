@@ -1,0 +1,3 @@
+# Cargo build output and the schemas tauri-build regenerates on every build.
+src-tauri/target/
+src-tauri/gen/
