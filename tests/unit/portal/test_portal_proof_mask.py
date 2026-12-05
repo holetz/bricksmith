@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 playwright_sync = pytest.importorskip("playwright.sync_api", reason="playwright is not installed (dev group)")
 
 HOST = "https://dbc-0000.cloud.databricks.com"
+JOB_ID = "987654321012345"
 
 
 @pytest.fixture(scope="module")
@@ -57,3 +58,14 @@ def test_the_guard_refuses_a_page_that_still_leaks(chromium: Any, tmp_path: Path
 
 def test_leaks_names_the_home_directory(tmp_path: Path) -> None:
     assert str(Path.home()) in portal_proof.leaks(f"in {Path.home()}/x", tmp_path)
+
+
+def test_mask_replaces_an_object_id_and_the_guard_refuses_it_unmasked(chromium: Any, tmp_path: Path) -> None:  # noqa: ANN401
+    project = tmp_path / "proof-project"
+    page = chromium.new_page()
+    page.set_content(f"<td>job {JOB_ID}</td><code>databricks jobs run-now {JOB_ID}</code>")
+    portal_proof.mask_and_check(page, project, HOST, [JOB_ID])
+    text = page.evaluate(portal_proof.READ_JS)
+    assert JOB_ID not in text
+    assert f"run-now {portal_proof.NEUTRAL_ID}" in text
+    assert JOB_ID in portal_proof.leaks(f"job {JOB_ID}", project, ids=[JOB_ID])
