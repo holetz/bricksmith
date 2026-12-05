@@ -170,6 +170,15 @@ mounts it behind the same session, guards and `--read-only` refusal (once per pa
 context carries the caller's own token on behalf of the user, and a `[portal.<name>]` sub-table of `bricksmith.toml`
 is kept as `ctx.config.tables["<name>"]` for the panel to validate.
 
+A panel that changes something declares its writes: `writes()` returns named `Action(run, role="operator")` objects
+(`role` is `operator` or `approver`), each served at `POST /api/panels/<id>/<name>` with the JSON object body as the
+second argument of `run`. The server refuses every write in a `--read-only` portal and below the action's role before
+running it, audits it, and drops the panel's cached reads afterwards; `run` refuses by raising
+`bricksmith.app.guards.Refused(status, message)`. The panel declaration lists the write names under `writes`, and
+`/api/panels` carries `read_only`, so a screen offers no button the portal would refuse. Ask for confirmation in the
+screen, showing the equivalent command, before posting a write that starts work.
+
 The shell adds the panel's title, state, source and CLI command around every screen. The page follows the
 [vendored, no-build rules](../decisions/0028-vendored-no-build-interface-libraries.md): no inline script or style, data
-written as text.
+written as text. The content security policy refuses a `<style>` element, so a screen that needs its own rules ships a
+`.css` file beside its module and adds a `<link rel="stylesheet">` to it once (the Jobs and Runs screens do).
