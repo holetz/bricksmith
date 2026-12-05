@@ -1,0 +1,37 @@
+[package]
+name = "bricksmith-desktop"
+description = "bricksmith desktop shell: a system tray icon over one project's local `bricksmith portal serve`."
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "bricksmith_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tauri = { version = "2.12", features = ["tray-icon", "image-png"] }
+# Login start per user: HKCU `Run` on Windows, `~/.config/autostart` on Linux — no admin.
+tauri-plugin-autostart = "2"
+# A second launch shows the running instance's window and exits.
+tauri-plugin-single-instance = "2"
+# SIGTERM, SIGINT and SIGHUP end the app through the Quit path, so the portal child is stopped.
+ctrlc = { version = "3", features = ["termination"] }
+# The per-run token the shell hands the child and reads the API with.
+getrandom = "0.3"
+# Desktop notifications; on Linux (D-Bus) a click on one opens its screen.
+notify-rust = "4"
+
+# The child dies with the app: `PR_SET_PDEATHSIG` on Linux, a kill-on-close Job Object on Windows.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects"] }
