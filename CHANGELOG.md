@@ -36,6 +36,13 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   conflicting-instructions, missing-data, out-of-scope) with a `fix`, `backlog` or `discard` decision. Triage rows are
   appended to a local log and never rewritten; `fix` captures a spec through the work source, and "suggest class" asks a
   `bricksmith.ai` provider only when clicked. `[portal.genie]` sets the log path, provider and conversation limit.
+- The portal gains a **Costs** panel (Engineering section): DBU spend and list-price money of the project's jobs from
+  `system.billing.usage` joined to `system.billing.list_prices`, `system.lakeflow.jobs` and `job_run_timeline` through
+  a SQL warehouse (named parameters only, scoped to the bundle's job ids), with spend per day and per job, the failed
+  runs and what they wasted, a monthly budget with forecast and burn-down, and the warehouse cost of the portal's own
+  reads. `[ops.budgets]` gains the optional `max_monthly_dbus` and `max_monthly_cost`; the summary is `attention` while
+  the month is over budget or forecast to be. `SystemTablesUsageProvider` is a `UsageProvider` over the same reads. See
+  [Costs in the portal](docs/how-to/costs.md).
 - The portal gains a **Portfolio** panel (Work section) with two read-only views: every open epic as a row with a progress
   bar per wave, its stage mix, the members at risk and its dates, and a **Gantt** over the schedule's own start, target
   and end dates with dependency edges, the critical path, a today line, week and month zoom and the specs without dates
