@@ -241,6 +241,37 @@ The panel is `unknown` with the reason while `scopes` or the profile is missing.
 listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
 model's monitoring is red and `attention` when it is yellow.
 
+## Quality panel
+
+The **Quality** panel (section Engineering) shows which quality dimensions the project covers, with what evidence and
+where the gaps are, for an auditor. You declare a closed list of dimensions and the evidence that serves each in
+`[portal.quality]`; [`bricksmith.quality.dimensions`](quality.md) evaluates every evidence to `proven`, `failing`,
+`stale` (a pass older than its `max_age_days`) or `missing`, and a dimension takes its heaviest evidence state, or
+`uncovered` when nothing serves it. The screen shows the dimension grid, each evidence with its source and observation
+date, the gaps, and **Turn gap into spec**, which captures a spec through the project's quenching launcher. It never
+runs a check.
+
+```toml
+[portal.quality]
+dimensions = ["completeness", "timeliness", "traceability"]   # the closed list
+ledger = "quality/ledger.json"       # outcomes: [{"ref": "...", "status": "pass"|"fail", "at": "YYYY-MM-DD"}]
+
+[portal.quality.deadlines]
+sales = "2026-12-31"                 # an unproven evidence of this dataset is flagged overdue after this date
+
+[[portal.quality.evidence]]
+dimension = "completeness"
+kind = "check"                       # check | freshness | readiness | lineage | retention | document
+ref = "sales_no_nulls"               # matched to the ledger's ref; a document's ref is a file under the project
+dataset = "sales"                    # optional, ties the evidence to a deadline
+max_age_days = 7                     # optional, a pass older than this is stale
+```
+
+Every kind except `document` reads its outcome from the ledger by `ref`; a `document` is `proven` when the file exists.
+No ledger, or no row for a `ref`, reads `missing`. The panel is `unknown` with the reason while the table is absent or
+invalid (an unknown key, an undeclared dimension, a repeated id). The summary is `critical` when evidence fails and
+`attention` for stale, missing, overdue or uncovered dimensions.
+
 ## The assistant drawer
 
 The **Assistant** button in the top bar opens a chat drawer on every screen. It answers questions about what the portal

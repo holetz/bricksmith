@@ -1,0 +1,141 @@
+"""The ``quality`` panel (engineering): the project's declared quality dimensions, their evidence and the gaps.
+
+The declaration is the ``[portal.quality]`` table (see :mod:`bricksmith.quality.dimensions`): a closed list of
+dimensions, the evidence that serves each, optional per-dataset deadlines and the ledger file where outcomes are
+recorded. The screen never runs a check; the one write, ``gap-spec``, captures a spec through the work source for one
+gap, with text built on the server from the declaration.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.app.guards import Refused
+from bricksmith.errors import ConfigError
+from bricksmith.portal.panel import Action, Panel, Summary
+from bricksmith.quality import dimensions
+
+if TYPE_CHECKING:
+    import datetime as dt
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.portal.panel import PortalContext, Read
+    from bricksmith.portal.work import WorkSource
+
+TABLE = "quality"
+
+
+def _declaration(ctx: PortalContext) -> dimensions.Declaration | str:
+    """Return the checked declaration, or the reason the panel cannot work in this project."""
+    table = ctx.config.tables.get(TABLE)
+    if table is None:
+        return "no dimensions declared: add a [portal.quality] table with a dimensions list"
+    try:
+        return dimensions.parse(table)
+    except ConfigError as error:
+        return str(error)
+
+
+class Quality(Panel):
+    """The quality dimensions of the project, with the evidence behind each and where it falls short."""
+
+    id = "quality"
+    title = "Quality"
+    section = "engineering"
+    order = 30
+    screen = Path(__file__).parent.parent / "static" / "screens" / "quality.js"
+    source = "[portal.quality] declaration in bricksmith.toml; outcomes from its ledger file and documents on disk"
+    cli = "bricksmith quality --help  (checks and regression gates; the dimension grid is declared in bricksmith.toml)"
+
+    def __init__(
+        self,
+        work: Callable[[PortalContext], WorkSource] | None = None,
+        today: Callable[[], dt.date] | None = None,
+    ) -> None:
+        """Use ``work`` and ``today`` (tests) or the project's work source and the current date."""
+        self._work = work
+        self._today = today
+
+    def work(self, ctx: PortalContext) -> WorkSource:
+        """Return the work source of the project."""
+        if self._work is not None:
+            return self._work(ctx)
+        from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+
+        return open_work_source(ctx.project)
+
+    def available(self, ctx: PortalContext) -> str | None:
+        """Return why there is no valid declaration, or ``None``."""
+        found = _declaration(ctx)
+        return found if isinstance(found, str) else None
+
+    def _evaluate(self, ctx: PortalContext) -> tuple[dimensions.Declaration, list[dimensions.DimensionState]]:
+        found = _declaration(ctx)
+        if isinstance(found, str):
+            raise Refused(422, found)
+        today = self._today() if self._today else None
+        return found, dimensions.evaluate(found, dimensions.ledger_probe(found, ctx.project), today)
+
+    def summary(self, ctx: PortalContext) -> Summary:
+        """Critical when evidence fails; attention for stale, missing, overdue or uncovered; else ok."""
+        _decl, rows = self._evaluate(ctx)
+        failing = sum(e.state == dimensions.FAILING for r in rows for e in r.evidence)
+        gaps = sum(len(r.gaps) for r in rows)
+        uncovered = sum(r.state == dimensions.UNCOVERED for r in rows)
+        proven = sum(r.state == dimensions.PROVEN for r in rows)
+        state = "critical" if failing else "attention" if gaps or uncovered else "ok"
+        text = f"{proven} of {len(rows)} dimensions proven: {gaps} evidence gaps, {uncovered} uncovered"
+        return Summary(state, 0, text, self.source)
+
+    def reads(self) -> Mapping[str, Read]:
+        """One read: ``grid``."""
+        return {"grid": self.grid}
+
+    def grid(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the dimensions with their evidence, the gaps and where the ledger is expected."""
+        decl, rows = self._evaluate(ctx)
+        gaps = [e.payload() for r in rows for e in r.gaps]
+        return {
+            "dimensions": [r.payload() for r in rows],
+            "gaps": gaps,
+            "uncovered": [r.name for r in rows if r.state == dimensions.UNCOVERED],
+            "ledger": decl.ledger,
+            "deadlines": {k: v.isoformat() for k, v in sorted(decl.deadlines.items())},
+        }
+
+    def writes(self) -> Mapping[str, Action]:
+        """``gap-spec`` needs an operator."""
+        return {"gap-spec": Action(self.gap_spec)}
+
+    def gap_spec(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Capture a spec that closes one gap: an evidence ``id``, or a ``dimension`` with no evidence."""
+        if ctx.extras.get("read_only") or ctx.role == "viewer":
+            raise Refused(403, "writes are unavailable here")
+        evidence, dimension = body.get("evidence"), body.get("dimension")
+        _decl, rows = self._evaluate(ctx)
+        if isinstance(evidence, str) and evidence:
+            found = next(((r, e) for r in rows for e in r.evidence if e.evidence.id == evidence), None)
+            if found is None or not found[1].gap:
+                raise Refused(404, "no such gap")
+            title, problem = dimensions.gap_text(found[0].name, found[1])
+        elif isinstance(dimension, str) and dimension:
+            row = next((r for r in rows if r.name == dimension), None)
+            if row is None or row.state != dimensions.UNCOVERED:
+                raise Refused(404, "no such gap")
+            title, problem = dimensions.gap_text(row.name, None)
+        else:
+            raise Refused(422, "evidence or dimension is required")
+        from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+
+        try:
+            done = self.work(ctx).capture(title, problem)
+        except WorkConflictError as error:
+            raise Refused(409, f"the store changed ({error.code}); try again") from error
+        except WorkError as error:
+            status = 403 if error.code == "work-read-only" else 422
+            raise Refused(status, f"{error.code}: {error.message}" if error.message else error.code) from error
+        return {"ok": done.ok, "spec": done.spec_id}
+
+
+PANEL = Quality()

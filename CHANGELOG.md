@@ -15,6 +15,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   change, a focus-trapping palette that returns focus, and the `/` and `?` shortcuts; an in-repo accessibility check
   (names, labels, landmarks, headings, ids, WCAG AA contrast) runs over every built-in screen in both themes. See
   [Project portal](docs/how-to/portal.md).
+- `bricksmith.quality.dimensions` and the portal's Quality panel (Engineering): a project declares in
+  `[portal.quality]` a closed list of quality dimensions, the evidence that serves each (check, freshness, readiness,
+  lineage, retention or document) and optional per-dataset deadlines; the library evaluates each evidence as proven,
+  failing, stale or missing from a JSON outcomes ledger, and the screen shows the dimension grid, evidence with its
+  source, the gaps and a "turn gap into spec" action. See the [portal guide](docs/how-to/portal.md).
 - The desktop tray app is now built and released from CI: the `desktop-release` workflow builds the AppImage and `.deb` on
   Linux and a per-user NSIS installer and a portable zip on Windows when a `desktop-v<version>` tag is pushed, checks the tag
   against `tauri.conf.json`, and attaches the files with `SHA256SUMS` to the release. Builds are unsigned; a signed update
@@ -247,3 +252,7 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   and stuck runs, and **My queue**, one list of every panel's inbox sorted by severity then age, with filters by panel
   and role. An inbox item may now declare a `role` and a primary `action`; the Tasks panel offers Approve and the Jobs
   panel Repair straight from the queue, under the same roles and `--read-only` refusal as their own screens.
+- The portal is documented end to end: a **Desktop app** how-to, an **Adopt the portal in an existing project** guide
+  (configure `bricksmith.toml`, choose an AI provider, register project panels through the `bricksmith.portal.panels`
+  entry point group, feed the execution trace, map the quenching setup and migrate step by step) and decision 0031 for
+  the desktop shell. The README capability table and the roadmap now list the portal.
