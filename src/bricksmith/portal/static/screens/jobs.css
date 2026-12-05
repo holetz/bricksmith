@@ -6,3 +6,7 @@
 .jobs code { font-family: var(--mono); font-size: var(--text-sm); word-break: break-all; }
 .jobs .note { color: var(--muted); font-size: var(--text-sm); }
 .jobs section + section { margin-top: var(--space-md); }
+.confirm { border: 2px solid var(--focus); margin-bottom: var(--space-md); }
+.confirm .buttons { display: flex; gap: var(--space-sm); }
+.confirm .error { color: var(--critical-fg); }
+.confirm code { font-family: var(--mono); word-break: break-all; }

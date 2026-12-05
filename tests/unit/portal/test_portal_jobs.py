@@ -13,7 +13,7 @@ from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
 from bricksmith.portal.panels.jobs import PANEL, Jobs
 from bricksmith.portal.registry import Registry
-from bricksmith.portal.server import create_portal
+from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
 from bricksmith.portal.session import Session
 from tests.unit.portal.test_portal_jobsource import NOW
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
@@ -154,3 +154,49 @@ def test_a_failing_api_is_the_panels_unknown_state(fake: FakeJobs, project: Path
     summary = Registry.load(builtins=(), plugins=[Point(panel)]).summary(panel, _ctx(project))
     assert summary.state == "unknown"
     assert "PERMISSION_DENIED" in summary.reason
+
+
+def test_run_now_and_repair_start_work_and_answer_the_command(client: TestClient, fake: FakeJobs) -> None:
+    started = client.post("/api/panels/jobs/run-now", headers=BEARER, json={"job_id": 1})
+    assert started.status_code == 200
+    assert started.json() == {"job_id": 1, "run_id": 99, "command": "databricks jobs run-now 1 --profile free"}
+    repaired = client.post("/api/panels/jobs/repair", headers=BEARER, json={"run_id": 11})
+    assert (repaired.status_code, repaired.json()["repair_id"]) == (200, 7)
+    assert repaired.json()["command"] == "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free"
+    assert fake.started == [("run-now", 1), ("repair", 11)]
+    assert client.get("/api/panels", headers=BEARER).json()["panels"][0]["writes"] == ["repair", "run-now"]
+
+
+def test_writes_refuse_foreign_jobs_unfailed_runs_and_bad_bodies(client: TestClient, fake: FakeJobs) -> None:
+    foreign = client.post("/api/panels/jobs/run-now", headers=BEARER, json={"job_id": 404})
+    assert (foreign.status_code, foreign.json()["error"]) == (404, "job 404 is not one of this bundle's jobs")
+    running = client.post("/api/panels/jobs/repair", headers=BEARER, json={"run_id": 21})
+    assert running.status_code == 409
+    assert "nothing to repair" in running.json()["error"]
+    assert client.post("/api/panels/jobs/repair", headers=BEARER, json={"run_id": 5}).status_code == 404
+    assert client.post("/api/panels/jobs/run-now", headers=BEARER, json={"job_id": "x"}).status_code == 400
+    assert fake.started == []
+
+
+def test_a_read_only_portal_and_a_viewer_never_start_a_run(panel: Jobs, fake: FakeJobs, project: Path) -> None:
+    registry = Registry.load(builtins=(), plugins=[Point(panel)])
+    locked = create_portal(
+        registry, project=project, config=PortalConfig(profile="free"), allowed_hosts=(HOST,),
+        session=Session(TOKEN), access=Access(local_author="ana@example.com"), read_only=True,
+    )  # fmt: skip
+    with TestClient(locked, base_url=f"http://{HOST}") as client:
+        assert client.post("/api/panels/jobs/run-now", headers=BEARER, json={"job_id": 1}).status_code == 403
+    groups = {"good-op": ["all", "ops"], "good-viewer": ["all"]}
+    access = Access({"viewer": ("all",), "operator": ("ops",)}, groups_for=lambda token: groups.get(token or "", []))
+    app = create_portal(
+        registry, project=project, config=PortalConfig(profile="free"), allowed_hosts=(HOST,), on_behalf_of=True,
+        access=access,
+    )  # fmt: skip
+    viewer = {TOKEN_HEADER: "good-viewer", EMAIL_HEADER: "v@example.com", "content-type": "application/json"}
+    with TestClient(app, base_url=f"http://{HOST}") as client:
+        refused = client.post("/api/panels/jobs/repair", headers=viewer, json={"run_id": 11})
+        assert refused.status_code == 403
+        assert "needs operator" in refused.json()["error"]
+        operator = {**viewer, TOKEN_HEADER: "good-op", EMAIL_HEADER: "op@example.com"}
+        assert client.post("/api/panels/jobs/repair", headers=operator, json={"run_id": 11}).status_code == 200
+    assert fake.started == [("repair", 11)]

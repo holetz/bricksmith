@@ -4,6 +4,11 @@ Reads go through :class:`bricksmith.portal.jobsource.JobsSource` with the portal
 profile`` or ``--profile``); without a profile, or without ``databricks-sdk`` (the ``portal`` extra), the panel is
 ``unknown`` with the reason. The summary is ``attention`` while a run failed in the last 24 hours (each one an inbox
 item), ``running`` while a job's latest run is running, else ``ok``.
+
+Two writes, at role ``operator`` and refused by a read-only portal: ``run-now`` (``{"job_id": n}``) starts one of the
+bundle's jobs and ``repair`` (``{"run_id": n}``) re-runs the failed tasks of one of their failed runs. Neither waits for
+the run; each answers the run (or repair) id with the equivalent ``databricks jobs`` command, which the screen shows in
+its confirmation before it posts.
 """
 
 from __future__ import annotations
@@ -15,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.jobsource import JobsSource, bundle_name
-from bricksmith.portal.panel import InboxItem, Panel, Summary
+from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -104,6 +109,29 @@ class Jobs(Panel):
     def reads(self) -> Mapping[str, Read]:
         """``jobs`` (every job with runs, schedules and failures) and ``runs`` (one job's recent runs)."""
         return {"jobs": self.read_jobs, "runs": self.read_runs}
+
+    def writes(self) -> Mapping[str, Action]:
+        """Return ``run-now`` and ``repair``, both at role ``operator``."""
+        return {"run-now": Action(self.run_now), "repair": Action(self.repair)}
+
+    def run_now(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Start ``job_id`` now when it is one of the bundle's jobs."""
+        job_id = _number(body.get("job_id"), "job_id")
+        source = self.jobs_source(ctx)
+        if job_id not in {j["job_id"] for j in source.jobs()["jobs"]}:
+            raise Refused(404, f"job {job_id} is not one of this bundle's jobs")
+        return source.run_now(job_id)
+
+    def repair(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
+        """Re-run the failed tasks of ``run_id`` when it is a failed run of one of the bundle's jobs."""
+        run_id = _number(body.get("run_id"), "run_id")
+        source = self.jobs_source(ctx)
+        runs = {r["run_id"]: r for j in source.jobs()["jobs"] for r in j["runs"]}
+        if run_id not in runs:
+            raise Refused(404, f"run {run_id} is not a recent run of this bundle's jobs")
+        if runs[run_id]["state"] != "failed":
+            raise Refused(409, f"run {run_id} did not fail ({runs[run_id]['state']}): nothing to repair")
+        return source.repair(run_id)
 
     def read_jobs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the jobs, their runs, schedules and the 24-hour failures."""

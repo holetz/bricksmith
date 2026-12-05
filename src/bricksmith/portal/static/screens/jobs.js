@@ -1,6 +1,6 @@
 // The "jobs" screen: the bundle's Databricks jobs, their recent runs, the last day's failures and the next schedules.
 // Every run state is written as a word with a symbol; colour only repeats it.
-import { html, useResource, ResourceView } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, api } from "/static/js/kit.js";
 
 const RUN = {
   succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"],
@@ -30,13 +30,40 @@ function Schedule({ schedule }) {
     <div data-test="next-run">${schedule.paused ? "paused" : schedule.next ? "next " + when(schedule.next) : schedule.note}</div>`;
 }
 
-function Failures({ failures }) {
+// One write waiting for the person's word: what it does, the exact equivalent command, Confirm and Cancel.
+function Confirm({ ask, done }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState(null);
+  const go = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      done(await api(ask.path, { method: "POST", body: ask.body }));
+    } catch (failure) {
+      setError(failure.message);
+      setBusy(false);
+    }
+  };
+  return html`<div class="confirm card" role="alertdialog" aria-modal="false" aria-labelledby="jobs-confirm-title" data-test="confirm">
+    <h2 id="jobs-confirm-title">${ask.title}</h2>
+    <p>This starts work in the workspace now. It is the same as running:</p>
+    <p><code data-test="confirm-command">${ask.command}</code></p>
+    ${error ? html`<p class="error" role="alert" data-test="confirm-error"><strong>Refused</strong> ${error}</p>` : null}
+    <div class="buttons">
+      <button type="button" class="btn primary" data-test="confirm-go" disabled=${busy} onClick=${go}>${busy ? "Starting…" : "Confirm"}</button>
+      <button type="button" class="btn" data-test="confirm-cancel" disabled=${busy} onClick=${() => done(null)}>Cancel</button>
+    </div>
+  </div>`;
+}
+
+function Failures({ failures, actions }) {
   if (!failures.length) return html`<p class="note" data-test="no-failures">No failed run in the last 24 hours.</p>`;
-  return html`<table data-test="failures"><thead><tr><th>Job</th><th>Run</th><th>Started</th><th>Message</th><th>Repair command</th></tr></thead>
+  return html`<table data-test="failures"><thead><tr><th>Job</th><th>Run</th><th>Started</th><th>Message</th><th>Repair command</th>${actions ? html`<th>Actions</th>` : null}</tr></thead>
     <tbody>${failures.map((f) => html`<tr data-run=${f.run_id}>
       <td>${f.job_name}</td>
       <td>${f.url ? html`<a href=${f.url} target="_blank" rel="noopener noreferrer">${f.run_id}</a>` : f.run_id} <${RunState} state=${f.state} /></td>
       <td>${when(f.started)}</td><td>${f.message || "—"}</td><td><code>${f.repair}</code></td>
+      ${actions ? html`<td>${actions(f)}</td>` : null}
     </tr>`)}</tbody></table>`;
 }
 
@@ -52,7 +79,7 @@ function JobsTable({ jobs, actions }) {
     </tr>`)}</tbody></table>`;
 }
 
-export function JobsView({ data, actions }) {
+export function JobsView({ data, actions, repairs }) {
   return html`<div class="jobs" data-test="jobs">
     <section class="card">
       <dl class="facts">
@@ -61,7 +88,7 @@ export function JobsView({ data, actions }) {
       </dl>
       ${data.capped ? html`<p class="note" data-test="capped">Showing the first ${data.cap} jobs.</p>` : null}
     </section>
-    <section class="card"><h2>Failures in the last 24 hours</h2><${Failures} failures=${data.failures} /></section>
+    <section class="card"><h2>Failures in the last 24 hours</h2><${Failures} failures=${data.failures} actions=${repairs} /></section>
     <section class="card"><h2>Jobs</h2>${data.jobs.length ? html`<${JobsTable} jobs=${data.jobs} actions=${actions} />`
       : html`<p class="note" data-test="no-jobs">No job found for this bundle.</p>`}</section>
   </div>`;
@@ -69,6 +96,28 @@ export function JobsView({ data, actions }) {
 
 export default function JobsScreen({ panel, tick }) {
   linkStyle();
-  const jobs = useResource(`/api/panels/${encodeURIComponent(panel.id)}/jobs`, tick);
-  return html`<${ResourceView} resource=${jobs}>${(data) => html`<${JobsView} data=${data} />`}<//>`;
+  const base = `/api/panels/${encodeURIComponent(panel.id)}`;
+  const jobs = useResource(`${base}/jobs`, tick);
+  const [ask, setAsk] = useState(null);
+  const [outcome, setOutcome] = useState(null);
+  const writes = new Set(panel.writes || []);
+  const open = (next) => { setOutcome(null); setAsk(next); };
+  const actions = writes.has("run-now") ? (job) => html`<button type="button" class="btn" data-test="run-now"
+    onClick=${() => open({ title: `Run ${job.name} now?`, path: `${base}/run-now`, body: { job_id: job.job_id },
+      command: job.command })}>Run now</button>` : null;
+  const repairs = writes.has("repair") ? (run) => html`<button type="button" class="btn" data-test="repair"
+    onClick=${() => open({ title: `Repair run ${run.run_id} of ${run.job_name}?`, path: `${base}/repair`,
+      body: { run_id: run.run_id }, command: run.repair })}>Repair</button>` : null;
+  const done = (answer) => {
+    setAsk(null);
+    if (!answer) return;
+    setOutcome(answer.repair_id !== undefined ? `Repair ${answer.repair_id} of run ${answer.run_id} started.`
+      : `Run ${answer.run_id} of job ${answer.job_id} started.`);
+    jobs.reload();
+  };
+  return html`<div>
+    ${ask ? html`<${Confirm} ask=${ask} done=${done} key=${ask.path + JSON.stringify(ask.body)} />` : null}
+    ${outcome ? html`<p class="card" role="status" data-test="outcome">${outcome}</p>` : null}
+    <${ResourceView} resource=${jobs}>${(data) => html`<${JobsView} data=${data} actions=${actions} repairs=${repairs} />`}<//>
+  </div>`;
 }
