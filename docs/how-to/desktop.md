@@ -1,7 +1,7 @@
 ---
 type: how-to
 title: "Desktop tray app"
-description: "How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally and cut a release from CI."
+description: "How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally, cut a release from CI, run it on a project, read the tray and its notifications."
 resource: "desktop/**"
 timestamp: "2026-12-05T18:00:00-03:00"
 audience: both
@@ -13,6 +13,7 @@ authority: current
 The desktop app runs one project's [portal](portal.md) from the system tray. Releases are built by the
 `desktop-release` GitHub Actions workflow and attached to a GitHub release named `desktop-v<version>`. Every
 install below works for one user and needs no administrator rights.
+[Decision 0031](../decisions/0031-desktop-tray-shell.md) explains why the app is a thin shell over the portal.
 
 The app starts `bricksmith portal serve`, so `bricksmith[portal]` must be installed for the same user and found on
 `PATH`, or named in `BRICKSMITH_CLI`.
@@ -62,3 +63,59 @@ An update manifest (`latest.json`) is optional. It is written only when the repo
 `true` and the secret `TAURI_SIGNING_PRIVATE_KEY` holds a Tauri signing key; the bundles are then signed too. Without
 them the release is unsigned and has no manifest. The app does not check for updates yet, so the manifest is for the
 release that adds that.
+
+## Start it on a project
+
+```bash
+bricksmith-desktop --project <dir>
+```
+
+The app serves `<dir>`, saves it in its settings and serves it again at the next login start. Without `--project` it
+uses the saved folder, then the working directory. It is a **single-project** app: to watch another project, start it
+with that folder.
+
+To prove the app finds the command before opening any window, run it once in check mode (from a source checkout,
+`cargo run --manifest-path desktop/src-tauri/Cargo.toml -- --check-service --project .`). It prints what the child
+printed and exits 0 with an address, 1 on a refusal and 2 when no launcher was found.
+
+## Read the tray
+
+Every 60 seconds, and on **Refresh now**, the tray reads the portal's overall state:
+
+| Portal state | Tray | Shape |
+| --- | --- | --- |
+| `ok`, `unknown` | all clear | disc |
+| `attention` | needs attention | triangle |
+| `critical` | critical, with the waiting count in the tooltip | diamond |
+| `running` | running | ring |
+| no answer, starting, failed | offline | crossed ring |
+
+Each state has its own shape and words, so color never carries it alone. `unknown` counts as all clear: a panel that
+cannot read explains why on its own screen.
+
+The menu has **Show summary** (a compact window with one row per panel), **Open portal**, **Go to screen** (one item
+per panel), **Refresh now**, **Mute notifications for 1 hour**, **Start at login** and **Quit**. Closing the window
+hides it; the app stays in the tray, and a second launch shows the running window.
+
+## Notifications
+
+A new critical inbox item, or a panel turning critical with no item of its own, raises one desktop notification, once
+for the life of the app. Muting hides new ones for an hour and never replays them. On Linux a click opens the item's
+screen; on Windows use **Go to screen**.
+
+## What the app expects from the portal
+
+The app starts `bricksmith portal serve --json --host 127.0.0.1 --project <dir>` with a per-run
+`BRICKSMITH_PORTAL_TOKEN`, reads the one-line [handshake](portal.md#the-desktop-handshake) and opens its one-use link.
+It reads `/api/summary` and `/api/inbox` with the token as a bearer and restarts the child after a crash, waiting 1 s
+and doubling up to 60 s. A project therefore needs nothing special: any panel, including the ones a project adds
+through its [own entry points](portal-adoption.md), shows in the tray summary and the window.
+
+## When it does not start
+
+- **A refusal on the start page.** The child printed `{"ok": false, "code": ...}`: `missing-extra` means the `portal`
+  extra is not installed, `port-in-use` that another process holds the port, `config` that `bricksmith.toml` is
+  invalid.
+- **Offline tray, no window.** On Linux without a tray host (GNOME needs the AppIndicator extension) the app opens
+  the window at once with that instruction, and closing it quits.
+- **Another project.** Start the app again with `--project <other dir>`.

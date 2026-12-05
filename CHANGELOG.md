@@ -11,6 +11,14 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   serve` over a temporary project and a disposable schema and job, opens every panel in Chromium and records states, timings
   and screenshots; what the workspace cannot run (Power BI, Genie conversations, populated monitoring tables) stays marked
   unproven. See the [portal evidence](docs/project/evidence/portal-free.md).
+- The portal gains a **Support** section: Help (a searchable guide of every screen with its source and CLI command, plus
+  the keyboard shortcuts), Settings (the profile, warehouse, enabled panels, refresh, notifications and default AI provider
+  and model of `bricksmith.toml`, previewed as a diff and saved atomically after the same validation the portal and the AI
+  client apply, keeping comments and other tables; role approver) and a States gallery of the shared states. `[portal]`
+  gains `notifications`. The shell adds a skip link, focus on the content and a screen-reader announcement on every route
+  change, a focus-trapping palette that returns focus, and the `/` and `?` shortcuts; an in-repo accessibility check
+  (names, labels, landmarks, headings, ids, WCAG AA contrast) runs over every built-in screen in both themes. See
+  [Project portal](docs/how-to/portal.md).
 - `bricksmith.quality.dimensions` and the portal's Quality panel (Engineering): a project declares in
   `[portal.quality]` a closed list of quality dimensions, the evidence that serves each (check, freshness, readiness,
   lineage, retention or document) and optional per-dataset deadlines; the library evaluates each evidence as proven,
@@ -248,3 +256,7 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   and stuck runs, and **My queue**, one list of every panel's inbox sorted by severity then age, with filters by panel
   and role. An inbox item may now declare a `role` and a primary `action`; the Tasks panel offers Approve and the Jobs
   panel Repair straight from the queue, under the same roles and `--read-only` refusal as their own screens.
+- The portal is documented end to end: a **Desktop app** how-to, an **Adopt the portal in an existing project** guide
+  (configure `bricksmith.toml`, choose an AI provider, register project panels through the `bricksmith.portal.panels`
+  entry point group, feed the execution trace, map the quenching setup and migrate step by step) and decision 0031 for
+  the desktop shell. The README capability table and the roadmap now list the portal.

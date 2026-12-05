@@ -52,6 +52,16 @@ an operating workflow. Platform behavior requires functional proof; pure checks 
 Template, documentation and agent skills start with the minimal pipeline in wave 2 and grow with
 the following slices. A slice is complete only when its acceptance evidence passes.
 
+## Project portal
+
+Beside the waves, a project portal grows as one more capability of the same library: panels for work, runs, jobs,
+monitoring and AI in one shell served locally or as a Databricks App, project-added panels through an entry point
+group, LLM providers behind one protocol and an optional tray app. It is planned by its own epic and documented in the
+[portal](../how-to/portal.md), [adoption guide](../how-to/portal-adoption.md) and
+[desktop](../how-to/desktop.md) pages; see decisions [0029](../decisions/0029-project-portal-panels-and-local-handshake.md),
+[0030](../decisions/0030-llm-providers-behind-one-protocol.md) and
+[0031](../decisions/0031-desktop-tray-shell.md).
+
 ## Release scope
 
 The first release is 0.1.0. It includes the generic data/model workflow, one proven SQL connector,
