@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `bricksmith.quality.dimensions` and the portal's Quality panel (Engineering): a project declares in
+  `[portal.quality]` a closed list of quality dimensions, the evidence that serves each (check, freshness, readiness,
+  lineage, retention or document) and optional per-dataset deadlines; the library evaluates each evidence as proven,
+  failing, stale or missing from a JSON outcomes ledger, and the screen shows the dimension grid, evidence with its
+  source, the gaps and a "turn gap into spec" action. See the [portal guide](docs/how-to/portal.md).
 - The desktop tray app is now built and released from CI: the `desktop-release` workflow builds the AppImage and `.deb` on
   Linux and a per-user NSIS installer and a portable zip on Windows when a `desktop-v<version>` tag is pushed, checks the tag
   against `tauri.conf.json`, and attaches the files with `SHA256SUMS` to the release. Builds are unsigned; a signed update

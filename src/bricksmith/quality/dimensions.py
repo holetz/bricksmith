@@ -1,0 +1,301 @@
+"""Declared quality dimensions: which dimensions a project covers, with what evidence, and where the gaps are.
+
+A project declares a closed list of ``dimensions`` (completeness, timeliness, traceability, ...), the ``evidence`` that
+serves each one and optional per-dataset ``deadlines``. :func:`parse` validates the declaration; :func:`evaluate` reads
+one :class:`Observation` per evidence through an injected ``observe`` function and answers the state of each evidence
+(``proven``, ``failing``, ``stale`` or ``missing``) and of each dimension (its heaviest evidence state, or
+``uncovered`` when nothing serves it). :func:`ledger_probe` is the default probe: a JSON ledger of outcomes, plus the
+existence of a file for a ``document``.
+"""
+
+# ruff: noqa: EM101, EM102, TRY003 - configuration errors carry their own specific messages
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any
+
+from bricksmith.errors import ConfigError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Mapping
+    from pathlib import Path
+
+PROVEN = "proven"
+FAILING = "failing"
+STALE = "stale"
+MISSING = "missing"
+UNCOVERED = "uncovered"
+#: Evidence states, heaviest first; a dimension is as heavy as its heaviest evidence.
+STATES = (FAILING, STALE, MISSING, PROVEN)
+KINDS = ("check", "freshness", "readiness", "lineage", "retention", "document")
+DOCUMENT = "document"
+PASS = "pass"  # noqa: S105 - an outcome word, not a credential
+FAIL = "fail"
+_KEYS = frozenset({"dimensions", "evidence", "deadlines", "ledger"})
+_EVIDENCE_KEYS = frozenset({"id", "dimension", "kind", "ref", "dataset", "max_age_days"})
+_TABLE = "[portal.quality]"
+
+
+@dataclass(frozen=True)
+class Evidence:
+    """One thing that serves a dimension: its kind, what it refers to and how old a pass may be."""
+
+    id: str
+    dimension: str
+    kind: str
+    ref: str
+    dataset: str = ""
+    max_age_days: int | None = None
+
+
+@dataclass(frozen=True)
+class Declaration:
+    """The declared dimensions, their evidence, the per-dataset deadlines and the ledger file."""
+
+    dimensions: tuple[str, ...]
+    evidence: tuple[Evidence, ...] = ()
+    deadlines: Mapping[str, dt.date] = field(default_factory=dict)
+    ledger: str = ""
+
+
+@dataclass(frozen=True)
+class Observation:
+    """What a probe saw of one evidence: the outcome (``pass`` or ``fail``), when and where it came from."""
+
+    status: str
+    at: dt.date | None = None
+    source: str = ""
+
+
+@dataclass(frozen=True)
+class EvidenceState:
+    """One evidence with its evaluated state, the observation behind it and whether a deadline has passed."""
+
+    evidence: Evidence
+    state: str
+    observed: dt.date | None = None
+    source: str = ""
+    overdue: bool = False
+    reason: str = ""
+
+    @property
+    def gap(self) -> bool:
+        """Return whether this evidence is not proven."""
+        return self.state != PROVEN
+
+    def payload(self) -> dict[str, Any]:
+        """Return the evidence state as JSON-able fields."""
+        e = self.evidence
+        return {
+            "id": e.id, "dimension": e.dimension, "kind": e.kind, "ref": e.ref, "dataset": e.dataset,
+            "max_age_days": e.max_age_days, "state": self.state,
+            "observed": self.observed.isoformat() if self.observed else None, "source": self.source,
+            "overdue": self.overdue, "reason": self.reason,
+        }  # fmt: skip
+
+
+@dataclass(frozen=True)
+class DimensionState:
+    """One dimension: its state, every evidence that serves it and the evidence that is a gap."""
+
+    name: str
+    state: str
+    evidence: tuple[EvidenceState, ...] = ()
+
+    @property
+    def gaps(self) -> tuple[EvidenceState, ...]:
+        """Return the evidence that is not proven."""
+        return tuple(e for e in self.evidence if e.gap)
+
+    def payload(self) -> dict[str, Any]:
+        """Return the dimension as JSON-able fields."""
+        return {"name": self.name, "state": self.state, "evidence": [e.payload() for e in self.evidence]}
+
+
+def _fail(message: str) -> ConfigError:
+    return ConfigError(f"{_TABLE}: {message}")
+
+
+def _text(row: Mapping[str, Any], key: str, where: str, *, required: bool = True) -> str:
+    value = row.get(key, "")
+    if not isinstance(value, str) or (required and not value.strip()):
+        raise _fail(f"{where} {key} must be a non-empty string")
+    return value.strip()
+
+
+def _date(value: object, where: str) -> dt.date:
+    if isinstance(value, dt.datetime):
+        return value.date()
+    if isinstance(value, dt.date):
+        return value
+    try:
+        return dt.date.fromisoformat(str(value))
+    except ValueError:
+        raise _fail(f"{where} must be a YYYY-MM-DD date, not {value!r}") from None
+
+
+def _evidence(row: object, index: int, dimensions: tuple[str, ...]) -> Evidence:
+    where = f"evidence #{index}"
+    if not isinstance(row, dict):
+        raise _fail(f"{where} must be a table")
+    unknown = sorted(set(row) - _EVIDENCE_KEYS)
+    if unknown:
+        raise _fail(f"{where} has unknown keys: {', '.join(unknown)} (known: {', '.join(sorted(_EVIDENCE_KEYS))})")
+    dimension = _text(row, "dimension", where)
+    if dimension not in dimensions:
+        raise _fail(f"{where} names the undeclared dimension {dimension!r} (declared: {', '.join(dimensions)})")
+    kind = _text(row, "kind", where)
+    if kind not in KINDS:
+        raise _fail(f"{where} kind must be one of {', '.join(KINDS)}, not {kind!r}")
+    ref = _text(row, "ref", where)
+    age = row.get("max_age_days")
+    if age is not None and (not isinstance(age, int) or isinstance(age, bool) or age < 0):
+        raise _fail(f"{where} max_age_days must be a whole number of days, zero or more")
+    return Evidence(
+        id=_text(row, "id", where) if "id" in row else f"{dimension}:{kind}:{ref}",
+        dimension=dimension,
+        kind=kind,
+        ref=ref,
+        dataset=_text(row, "dataset", where, required=False),
+        max_age_days=age,
+    )
+
+
+def parse(table: Mapping[str, Any]) -> Declaration:
+    """Validate the ``[portal.quality]`` table and return the declaration; raise :class:`ConfigError` otherwise."""
+    unknown = sorted(set(table) - _KEYS)
+    if unknown:
+        raise _fail(f"unknown keys: {', '.join(unknown)} (known: {', '.join(sorted(_KEYS))})")
+    raw = table.get("dimensions")
+    if not isinstance(raw, list) or not raw or not all(isinstance(d, str) and d.strip() for d in raw):
+        raise _fail("dimensions must be a non-empty list of names")
+    dimensions = tuple(d.strip() for d in raw)
+    if len(set(dimensions)) != len(dimensions):
+        raise _fail("dimensions must not repeat a name")
+    rows = table.get("evidence", [])
+    if not isinstance(rows, list):
+        raise _fail("evidence must be an array of tables")
+    evidence = tuple(_evidence(row, n, dimensions) for n, row in enumerate(rows, 1))
+    ids = [e.id for e in evidence]
+    repeated = sorted({i for i in ids if ids.count(i) > 1})
+    if repeated:
+        raise _fail(f"evidence ids must be unique, repeated: {', '.join(repeated)}")
+    deadlines = table.get("deadlines", {})
+    if not isinstance(deadlines, dict):
+        raise _fail("deadlines must be a table of dataset = YYYY-MM-DD")
+    ledger = table.get("ledger", "")
+    if not isinstance(ledger, str):
+        raise _fail("ledger must be a file path")
+    return Declaration(
+        dimensions, evidence, {str(k): _date(v, f"deadline of {k}") for k, v in deadlines.items()}, ledger.strip()
+    )
+
+
+def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: Mapping[str, dt.date]) -> EvidenceState:
+    if seen is None:
+        state, reason = MISSING, "no outcome recorded"
+    elif seen.status == FAIL:
+        state, reason = FAILING, "the last outcome is a failure"
+    elif seen.status != PASS:
+        state, reason = MISSING, f"unreadable outcome {seen.status!r}"
+    elif item.max_age_days is not None and (seen.at is None or (today - seen.at).days > item.max_age_days):
+        state, reason = STALE, f"the last pass is older than {item.max_age_days} days"
+    else:
+        state, reason = PROVEN, ""
+    deadline = deadlines.get(item.dataset) if item.dataset else None
+    overdue = state != PROVEN and deadline is not None and today > deadline
+    return EvidenceState(
+        item, state, seen.at if seen else None, seen.source if seen else "", overdue,
+        (f"{reason}; deadline {deadline} passed" if overdue else reason),
+    )  # fmt: skip
+
+
+def evaluate(
+    declaration: Declaration, observe: Callable[[Evidence], Observation | None], today: dt.date | None = None
+) -> list[DimensionState]:
+    """Return one :class:`DimensionState` per declared dimension, in declaration order."""
+    day = today or dt.datetime.now(dt.UTC).date()
+    judged = [_judge(e, observe(e), day, declaration.deadlines) for e in declaration.evidence]
+    rows: list[DimensionState] = []
+    for name in declaration.dimensions:
+        mine = tuple(j for j in judged if j.evidence.dimension == name)
+        state = next((s for s in STATES if any(j.state == s for j in mine)), UNCOVERED)
+        rows.append(DimensionState(name, state, mine))
+    return rows
+
+
+def _read_ledger(path: Path) -> dict[str, Observation]:
+    """Return the ledger's last outcome per ``ref``; an unreadable ledger or row yields nothing for it."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    found: dict[str, Observation] = {}
+    for row in rows if isinstance(rows, list) else []:
+        if not isinstance(row, dict) or not isinstance(row.get("ref"), str):
+            continue
+        try:
+            at = _date(row["at"], "at") if row.get("at") else None
+        except ConfigError:
+            continue
+        status = row.get("status")
+        if status not in (PASS, FAIL):
+            continue
+        previous = found.get(row["ref"])
+        if previous is None or (at or dt.date.min) >= (previous.at or dt.date.min):
+            found[row["ref"]] = Observation(status, at, path.name)
+    return found
+
+
+def ledger_probe(declaration: Declaration, project: Path) -> Callable[[Evidence], Observation | None]:
+    """Return the default probe: ledger outcomes by ``ref``, and file existence for a ``document``.
+
+    The ledger path and a document ``ref`` resolve under ``project`` and never outside it.
+    """
+    root = project.resolve()
+
+    def inside(ref: str) -> Path | None:
+        path = (root / ref).resolve()
+        return path if path.is_relative_to(root) else None
+
+    ledger_path = inside(declaration.ledger) if declaration.ledger else None
+    ledger = _read_ledger(ledger_path) if ledger_path else {}
+
+    def observe(item: Evidence) -> Observation | None:
+        if item.kind == DOCUMENT:
+            path = inside(item.ref)
+            if path is None or not path.is_file():
+                return None
+            return Observation(PASS, dt.datetime.fromtimestamp(path.stat().st_mtime, dt.UTC).date(), item.ref)
+        return ledger.get(item.ref)
+
+    return observe
+
+
+def gap_text(dimension: str, gap: EvidenceState | None) -> tuple[str, str]:
+    """Return the ``(title, problem)`` of the spec that closes a gap (the whole dimension when ``gap`` is ``None``)."""
+    if gap is None:
+        problem = (
+            f"The quality dimension `{dimension}` has no declared evidence.\n\n"
+            "Declare the check, rule, lineage, retention policy or document that serves it."
+        )
+        return f"Cover the {dimension} quality dimension", problem
+    e = gap.evidence
+    lines = [
+        f"The `{dimension}` quality dimension is not proven: {e.kind} evidence `{e.ref}` is {gap.state}.",
+        "",
+        f"Evidence: `{e.id}`" + (f" on dataset `{e.dataset}`" if e.dataset else "") + ".",
+    ]
+    if gap.reason:
+        lines += ["", f"Reason: {gap.reason}."]
+    lines += ["", "Make the evidence prove the dimension, or change the declaration with a recorded reason."]
+    return f"Close the {dimension} gap: {e.ref}", "\n".join(lines)
+
+
+__all__ = [
+    "DOCUMENT", "FAILING", "KINDS", "MISSING", "PROVEN", "STALE", "STATES", "UNCOVERED", "Declaration",
+    "DimensionState", "Evidence", "EvidenceState", "Observation", "evaluate", "gap_text", "ledger_probe", "parse",
+]  # fmt: skip
