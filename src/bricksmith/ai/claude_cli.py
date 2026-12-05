@@ -89,8 +89,7 @@ class ClaudeSubscriptionProvider:
             "--include-partial-messages",
             "--no-session-persistence",
             "--strict-mcp-config",
-            "--model",
-            model,
+            f"--model={model}",
             "--tools",
             ",".join(self.allowed_tools),
         ]

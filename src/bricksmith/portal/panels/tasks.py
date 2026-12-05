@@ -9,6 +9,7 @@ the board ``version`` it was made on, and a board that moved since answers ``409
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
@@ -63,6 +64,19 @@ def _text(body: Mapping[str, Any], name: str, limit: int) -> str:
         raise Refused(422, f"{name} is required")
     if len(text) > limit:
         raise Refused(422, f"{name} is longer than {limit} characters")
+    return text
+
+
+_SPEC_REF = re.compile(r"^(?:[0-9]{1,18}|[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,18})$")
+
+
+def _spec_ref(value: object, name: str = "id") -> str:
+    """Return a spec id (digits, or ``owner/repo#digits``) and refuse anything that could read as a CLI option."""
+    text = value.strip().lstrip("#") if isinstance(value, str) else ""
+    if not text:
+        raise Refused(422, f"{name} is required")
+    if not _SPEC_REF.match(text):
+        raise Refused(422, f"{name} is not a valid spec id")
     return text
 
 
@@ -235,9 +249,7 @@ class Tasks(Panel):
 
     def spec(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return one spec: sections with their markdown, tasks, discoveries, decisions, records and links."""
-        spec_id = query.get("id", "").lstrip("#")
-        if not spec_id:
-            raise Refused(422, "id is required")
+        spec_id = _spec_ref(query.get("id"))
         try:
             detail = self.work(ctx).spec(spec_id)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
@@ -279,9 +291,7 @@ class Tasks(Panel):
 
     def epic(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return one epic: waves, members with stage and progress, ``after`` edges and blocked members."""
-        epic_id = query.get("id", "").lstrip("#")
-        if not epic_id:
-            raise Refused(422, "id is required")
+        epic_id = _spec_ref(query.get("id"))
         try:
             found = self.work(ctx).epic(epic_id)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
@@ -339,15 +349,15 @@ class Tasks(Panel):
     def rank(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Move ``spec`` before or after another, refusing with 409 when the board moved since ``version``."""
         work = self._writable(ctx)
-        spec_id = _text(body, "spec", 40)
+        spec_id = _spec_ref(body.get("spec"), "spec")
         before, after = body.get("before"), body.get("after")
         if (before is None) == (after is None):
             raise Refused(422, "give exactly one of before or after")
         if _version(self._open(ctx)) != body.get("version"):
             raise Refused(409, "the board changed since you loaded it; it was reloaded, try the move again")
         try:
-            done = work.rank(spec_id, before=None if before is None else str(before),
-                             after=None if after is None else str(after))  # fmt: skip
+            done = work.rank(spec_id, before=None if before is None else _spec_ref(before, "before"),
+                             after=None if after is None else _spec_ref(after, "after"))  # fmt: skip
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)
         return {"ok": done.ok, "spec": done.spec_id, "detail": dict(done.detail)}
@@ -365,7 +375,7 @@ class Tasks(Panel):
     def note(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Append one discovery line to ``spec``."""
         work = self._writable(ctx)
-        spec_id, text = _text(body, "spec", 40), _text(body, "text", MAX_TEXT)
+        spec_id, text = _spec_ref(body.get("spec"), "spec"), _text(body, "text", MAX_TEXT)
         try:
             done = work.note(spec_id, " ".join(text.split()))
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
@@ -375,7 +385,7 @@ class Tasks(Panel):
     def approve(self, ctx: PortalContext, body: Mapping[str, Any]) -> dict[str, Any]:
         """Stamp the human approval of ``spec`` (the store refuses one that is not ready)."""
         work = self._writable(ctx)
-        spec_id = _text(body, "spec", 40)
+        spec_id = _spec_ref(body.get("spec"), "spec")
         try:
             done = work.approve(spec_id)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows

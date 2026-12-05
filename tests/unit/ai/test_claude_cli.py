@@ -89,7 +89,8 @@ def test_streams_partial_text_then_usage_without_api_keys_or_tools(fake: Path) -
     argv = record["argv"]
     assert isinstance(argv, list)
     assert argv[:3] == ["-p", "--output-format", "stream-json"]
-    assert argv[argv.index("--model") + 1] == "haiku"
+    assert "--model=haiku" in argv
+    assert "--model" not in argv
     assert argv[argv.index("--tools") + 1] == ""
     assert argv[argv.index("--max-budget-usd") + 1] == "0.5"
     assert argv[argv.index("--system-prompt") + 1] == "be brief"
@@ -102,7 +103,7 @@ def test_complete_falls_back_to_the_assistant_message(fake: Path, monkeypatch: p
     argv = _record(fake)["argv"]
     assert isinstance(argv, list)
     assert "--system-prompt" not in argv
-    assert argv[argv.index("--model") + 1] == "opus"
+    assert "--model=opus" in argv
 
 
 def test_missing_executable_is_a_clear_config_error(tmp_path: Path) -> None:
@@ -150,3 +151,9 @@ def test_stdout_closing_before_exit_is_not_a_timeout(fake: Path, monkeypatch: py
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "late-exit")
     with pytest.raises(AIAuthError, match="log in"):
         ClaudeSubscriptionProvider(executable=str(fake), timeout=30).complete(MESSAGES)
+
+
+def test_a_model_that_looks_like_a_flag_stays_one_option_value(fake: Path) -> None:
+    argv = ClaudeSubscriptionProvider(executable=str(fake)).argv("claude", "--dangerously-skip-permissions", None)
+    assert "--model=--dangerously-skip-permissions" in argv
+    assert "--dangerously-skip-permissions" not in argv
