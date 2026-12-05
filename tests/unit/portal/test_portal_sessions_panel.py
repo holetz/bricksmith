@@ -1,0 +1,60 @@
+"""The ``sessions`` panel over synthetic transcripts: registration, summary, read and configuration."""
+
+from __future__ import annotations
+
+import json
+import time
+from dataclasses import replace
+from pathlib import Path  # noqa: TC003 - used at runtime by the helpers
+
+import pytest
+
+from bricksmith.errors import ConfigError
+from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panels.sessions import PANEL
+from bricksmith.portal.registry import BUILTINS, Registry
+from tests.unit.portal.test_portal_sessions_adapters import make_db, write_claude
+
+
+def context(project: Path, home: Path, db: Path, **extra: object) -> PortalContext:
+    table = {"claude_home": str(home), "opencode_db": str(db), **extra}
+    return PortalContext(project.resolve(), replace(PortalConfig(), tables={"sessions": table}))
+
+
+def test_the_panel_keeps_the_contract_and_is_registered() -> None:
+    assert check(PANEL) is None
+    assert PANEL.section == "work"
+    assert "bricksmith.portal.panels.sessions" in BUILTINS
+    assert "sessions" in [p.id for p in Registry.load(plugins=[]).panels]
+    assert PANEL.screen is not None
+    assert PANEL.screen.is_file()
+
+
+def test_no_storage_makes_the_panel_unavailable(tmp_path: Path) -> None:
+    ctx = context(tmp_path, tmp_path / "nohome", tmp_path / "none.db")
+    assert "no Claude Code or OpenCode" in (PANEL.available(ctx) or "")
+
+
+def test_list_and_summary_over_both_harnesses(tmp_path: Path) -> None:
+    project, home, db = tmp_path / "proj", tmp_path / "home", tmp_path / "oc.db"
+    project.mkdir()
+    write_claude(home, project.resolve(), "c1")
+    make_db(db, [("o1", None, str(project.resolve()), "Fresh", 1.5, 1, 1, 0, 0, 0, int(time.time() * 1000), None)])
+    ctx = context(project, home, db, opencode_url="http://127.0.0.1:4096")
+    assert PANEL.available(ctx) is None
+    data = PANEL.list(ctx, {})
+    assert {s["harness"] for s in data["sessions"]} == {"claude", "opencode"}
+    assert data["counts"] == {"active": 1, "idle": 0, "ended": 1}
+    assert data["skipped"] == 0
+    json.dumps(data)  # JSON-able
+    summary = PANEL.summary(ctx)
+    assert summary.state == "running"
+    assert "1 active of 2" in summary.text
+
+
+def test_an_unknown_key_or_bad_active_seconds_is_refused(tmp_path: Path) -> None:
+    with pytest.raises(ConfigError, match="unknown keys: nope"):
+        PANEL.list(context(tmp_path, tmp_path, tmp_path / "x.db", nope=1), {})
+    with pytest.raises(ConfigError, match="active_seconds"):
+        PANEL.list(context(tmp_path, tmp_path, tmp_path / "x.db", active_seconds=0), {})
