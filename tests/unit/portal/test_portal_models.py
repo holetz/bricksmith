@@ -236,3 +236,104 @@ def test_review_refuses_a_viewer_and_maps_store_errors() -> None:
 def test_monitoring_states_keep_the_heaviest_per_name() -> None:
     rows = [{"name": "a", "state": "ok"}, {"name": "a", "state": "critical"}, {"name": "b", "state": "attention"}]
     assert models.monitoring_states(rows) == {"a": "critical", "b": "attention"}
+
+
+# -- on behalf of the user: the registry is read through the SDK with the caller's own token -------------------
+
+
+class FakeWorkspace:
+    """The SDK surface ``SdkRegistryClient`` reads, over the same registry the MLflow fake serves."""
+
+    def __init__(self, client: FakeClient, *, rest_fails: bool = False) -> None:
+        self.client = client
+        self.rest_fails = rest_fails
+        self.registered_models = SimpleNamespace(list=self._list, get=self._get)
+        self.model_versions = SimpleNamespace(list=self._versions, get=self._version)
+        self.api_client = SimpleNamespace(do=self._do)
+
+    def _info(self, name: str) -> SimpleNamespace:
+        model = self.client.models[name]
+        aliases = [SimpleNamespace(alias_name=a, version_num=v) for a, v in model.aliases.items()]
+        return SimpleNamespace(full_name=name, aliases=aliases)
+
+    def _list(self) -> list[SimpleNamespace]:
+        return [self._info(n) for n in self.client.models]
+
+    def _get(self, name: str) -> SimpleNamespace:
+        if name not in self.client.models:
+            msg = f"RESOURCE_DOES_NOT_EXIST: {name}"
+            raise LookupError(msg)
+        return self._info(name)
+
+    def _versions(self, name: str) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(version=int(v.version), run_id=v.run_id)
+            for v in self.client.search_model_versions(f"name = '{name}'")
+        ]
+
+    def _version(self, name: str, version: int) -> SimpleNamespace:
+        found = self.client.versions[name, version]
+        return SimpleNamespace(version=int(found.version), run_id=found.run_id)
+
+    def _do(self, _method: str, path: str, query: dict[str, str]) -> dict[str, Any]:
+        if self.rest_fails:
+            msg = "denied"
+            raise PermissionError(msg)
+        name = query["name"]
+        pairs = lambda tags: [{"key": k, "value": v} for k, v in tags.items()]  # noqa: E731
+        if path.endswith("registered-models/get"):
+            return {"registered_model": {"tags": pairs(self.client.models[name].tags)}}
+        return {"model_version": {"tags": pairs(self.client.versions[name, int(query["version"])].tags)}}
+
+
+def obo(token: str = "tok") -> PortalContext:  # noqa: S107
+    return replace(context(), config=replace(context().config, profile=None), token=token)
+
+
+def obo_panel(monkeypatch: pytest.MonkeyPatch, workspace: FakeWorkspace, seen: list[str] | None = None) -> Models:
+    def build(ctx: PortalContext) -> FakeWorkspace:
+        (seen if seen is not None else []).append(str(ctx.token))
+        return workspace
+
+    monkeypatch.setattr("bricksmith.portal.panels.bi.workspace_client", build)
+    return Models(None, lambda _ctx: None, lambda _ctx: FakeWork())  # type: ignore[arg-type,return-value]
+
+
+def test_on_behalf_of_needs_no_profile() -> None:
+    assert PANEL.available(obo()) is None
+    assert "no profile" in (Models().available(context_without_token()) or "")
+
+
+def context_without_token() -> PortalContext:
+    return replace(context(), config=replace(context().config, profile=None))
+
+
+def test_on_behalf_of_rows_match_the_local_rows(monkeypatch: pytest.MonkeyPatch) -> None:
+    local = panel(None)
+    remote = obo_panel(monkeypatch, FakeWorkspace(fake_client()))
+    assert remote.list(obo(), {}) == local.list(context(), {})
+    assert remote.detail(obo(), {"name": CHURN}) == local.detail(context(), {"name": CHURN})
+    assert remote.summary(obo()) == local.summary(context())
+
+
+def test_on_behalf_of_builds_one_registry_per_call_for_the_caller(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+    remote = obo_panel(monkeypatch, FakeWorkspace(fake_client()), seen)
+    remote.list(obo("alice"), {})
+    remote.list(obo("bob"), {})
+    assert seen == ["alice", "bob"]  # nothing is cached across callers
+
+
+def test_on_behalf_of_a_missing_model_is_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    remote = obo_panel(monkeypatch, FakeWorkspace(fake_client()))
+    with pytest.raises(Refused) as missing:
+        remote.detail(obo(), {"name": f"{SCOPE}.nope"})
+    assert missing.value.status == 404
+
+
+def test_on_behalf_of_keeps_the_models_when_the_tags_cannot_be_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    remote = obo_panel(monkeypatch, FakeWorkspace(fake_client(), rest_fails=True))
+    assert [m["name"] for m in remote.list(obo(), {})["models"]] == [CHURN, LTV]
+    found = remote.detail(obo(), {"name": CHURN})
+    assert found["aliases"] == {"challenger": 3, "champion": 2}
+    assert found["history"] == {"challenger": [], "champion": []}
