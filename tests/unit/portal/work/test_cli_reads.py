@@ -220,7 +220,18 @@ def test_schedule_and_activity(fake_cq: FakeCq, tmp_path: Path) -> None:
         {
             "ok": True,
             "criticalPath": ["7"],
-            "nodes": [{"id": "7", "start": "2026-01-01", "target": "2026-02-01", "end": None}],
+            "nodes": [
+                {
+                    "id": "7",
+                    "title": "Seven",
+                    "phase": "plans",
+                    "start": "2026-01-01",
+                    "target": "2026-02-01",
+                    "end": None,
+                    "dependsOn": [3, 4],
+                    "slipDays": 5,
+                },
+            ],
         },
     )
     fake_cq.reply(
@@ -243,6 +254,8 @@ def test_schedule_and_activity(fake_cq: FakeCq, tmp_path: Path) -> None:
     sched = src.schedule()
     assert sched.nodes[0].critical
     assert sched.nodes[0].start == "2026-01-01"
+    node = sched.nodes[0]
+    assert (node.title, node.phase, node.depends_on, node.slip_days) == ("Seven", "plans", ("3", "4"), 5)
     ev = src.activity()[0]
     assert (ev.spec, ev.kind, ev.fields) == ("7", "record", ("branch",))
     assert "--contract" not in fake_cq.calls()[0]["argv"]  # schedule has no envelope flag

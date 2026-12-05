@@ -93,6 +93,21 @@ Rank, new spec and note need `operator`. Under `--read-only`, for a viewer, or o
 are hidden and the server refuses the writes. Writes stay pending in the store exactly as the CLI leaves them; the
 portal never pushes them.
 
+## See the portfolio and the Gantt
+
+The `portfolio` panel (section Work) reads the same work source as Tasks, and only reads: it has no write. Its two
+views share one rule, **dates are read, never invented**. A date is the schedule's own `start`, `target` or `end`
+(`cq specs schedule --json`); a spec with none of them is listed apart, never placed on the calendar.
+
+| View | Route | What it shows |
+| --- | --- | --- |
+| Portfolio | `#/portfolio` | every open epic as a row: a progress bar per wave (done and blocked counts in words), the stage mix of its members, the members at risk with the reason, and the epic's first and last date. A tag filter narrows the rows |
+| Gantt | `#/portfolio/gantt` | one bar per dated spec, dependency edges, the critical path (outlined and marked "◆ critical"), the today line, a week or month zoom, an epic filter, the same bars as a table, and the specs without dates |
+
+A spec with only a target date is drawn as a diamond. A member is at risk when it is blocked, or when the schedule
+reports it slipping. The read-only store fallback derives no schedule, so the Gantt says so instead of drawing an empty
+chart. Filtering by area is not offered: the work source does not expose one.
+
 ## Configure it in `bricksmith.toml`
 
 ```toml
