@@ -24,6 +24,15 @@ pub struct Summary {
     pub panels: Vec<PanelRow>,
     pub project: String,
     pub at: String,
+    /// The portal's `[portal] notifications` setting; absent (an older portal) means on.
+    pub notifications: Option<bool>,
+}
+
+impl Summary {
+    /// Whether the portal lets the tray raise desktop notifications.
+    pub fn notifications_on(&self) -> bool {
+        self.notifications.unwrap_or(true)
+    }
 }
 
 /// Parses the summary body; an answer that is not one is an error the tray shows as offline.

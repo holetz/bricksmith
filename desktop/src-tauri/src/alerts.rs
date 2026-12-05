@@ -90,10 +90,10 @@ pub fn candidates(summary: &Summary, inbox: Option<&Inbox>) -> Vec<Alert> {
 }
 
 impl Alerts {
-    /// The candidates never notified before. Each is remembered even while muted, so the end of a
-    /// mute does not replay what it hid.
+    /// The candidates never notified before. Each is remembered even while muted or while the portal
+    /// has notifications off, so the end of either does not replay what it hid.
     pub fn fresh(&mut self, summary: &Summary, inbox: Option<&Inbox>, now: Instant) -> Vec<Alert> {
-        let muted = self.is_muted(now);
+        let muted = self.is_muted(now) || !summary.notifications_on();
         candidates(summary, inbox)
             .into_iter()
             .filter(|alert| self.seen.insert(alert.key.clone()))
@@ -190,6 +190,38 @@ mod tests {
         assert!(alerts.fresh(&s, None, later).is_empty());
         let other = summary(&[("jobs", "critical"), ("bi", "critical")]);
         assert_eq!(alerts.fresh(&other, None, later).len(), 1);
+    }
+
+    #[test]
+    fn the_portal_setting_off_swallows_alerts_and_on_resumes_for_new_ones() {
+        let mut alerts = Alerts::default();
+        let now = Instant::now();
+        let mut s = summary(&[("jobs", "critical")]);
+        s.notifications = Some(false);
+        assert!(alerts.fresh(&s, None, now).is_empty());
+        s.notifications = Some(true);
+        assert!(alerts.fresh(&s, None, now).is_empty(), "not replayed");
+        s.panels
+            .push(summary(&[("bi", "critical")]).panels.remove(0));
+        assert_eq!(alerts.fresh(&s, None, now).len(), 1);
+    }
+
+    #[test]
+    fn an_older_summary_without_the_field_notifies() {
+        let s = crate::state::parse_summary(r#"{"state":"critical","panels":[]}"#).unwrap();
+        assert!(s.notifications_on());
+        let off = crate::state::parse_summary(r#"{"notifications":false}"#).unwrap();
+        assert!(!off.notifications_on());
+    }
+
+    #[test]
+    fn the_setting_and_the_mute_combine() {
+        let mut alerts = Alerts::default();
+        let now = Instant::now();
+        alerts.mute(now);
+        let mut s = summary(&[("jobs", "critical")]);
+        s.notifications = Some(true);
+        assert!(alerts.fresh(&s, None, now).is_empty());
     }
 
     #[test]
