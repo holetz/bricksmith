@@ -1,0 +1,261 @@
+"""A durable run log: run events appended to a local JSON Lines store (optionally a Delta table), read back as runs.
+
+:class:`RunLogSink` is an :class:`bricksmith.ops.events.EventSink`: pass it as ``events=`` to
+:func:`bricksmith.runner.execute.run_plan` (or any executor that emits :class:`~bricksmith.ops.events.Event`) and each
+event lands as one line, exactly :meth:`Event.to_json_line` (already redacted), in ``<project>/.bricksmith/runlog/
+events.jsonl`` by default. With a :class:`DeltaEvents` mirror the same event is also inserted into a Delta table through
+any statement runner (``run(statement, params)``), with named parameters only. The store is the event stream itself, so
+any :class:`~bricksmith.ops.events.JsonLinesSink` output is readable too.
+
+:func:`read_runs` rebuilds the runs: their state, start and end, and per task its first start, its end, attempts, final
+state, classified error and the descendants a failure blocked (transitively, from ``blocked_by``). A line that is not
+an event is skipped and counted, never fatal.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import threading
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import TYPE_CHECKING, Any, Protocol
+
+from bricksmith.errors import ConfigError
+from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_RETRY, TASK_STARTED
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
+    from bricksmith.ops.events import Event
+
+#: Where a project's run log lives, relative to the project directory.
+DEFAULT_PATH = Path(".bricksmith") / "runlog" / "events.jsonl"
+#: The columns of the Delta mirror, in insert order.
+DELTA_COLUMNS = ("run_id", "time", "kind", "task_id", "state", "attempt", "seconds", "payload")
+_IDENT = r"`?[A-Za-z_][A-Za-z0-9_]*`?"
+_TABLE = re.compile(rf"^{_IDENT}\.{_IDENT}\.{_IDENT}$")
+RUNNING = "running"
+FAILED = "failed"
+BLOCKED = "blocked"
+
+
+class StatementRunner(Protocol):
+    """Anything that runs one statement with named parameters (the monitoring ``SqlRunner`` fits)."""
+
+    def run(self, statement: str, params: Mapping[str, object] | None = None) -> object:
+        """Execute ``statement`` with ``params``."""
+        ...
+
+
+class DeltaEvents:
+    """Insert each event into the Delta table ``catalog.schema.table`` with named parameters (the caller owns it)."""
+
+    def __init__(self, sql: StatementRunner, table: str) -> None:
+        """Bind the runner and the table; a name that is not three plain identifiers is refused."""
+        if not _TABLE.match(table.strip()):
+            msg = f"run log table must be catalog.schema.table with plain identifiers, got {table!r}"
+            raise ConfigError(msg)
+        self.sql, self.table = sql, table.strip()
+        marks = ", ".join(f":{c}" for c in DELTA_COLUMNS)
+        self.statement = f"INSERT INTO {self.table} ({', '.join(DELTA_COLUMNS)}) VALUES ({marks})"  # noqa: S608
+
+    def write(self, event: Event) -> None:
+        """Insert one event."""
+        data = event.to_dict()
+        self.sql.run(self.statement, {
+            "run_id": event.run_id, "time": event.time, "kind": event.kind, "task_id": event.task_id or None,
+            "state": event.state or None, "attempt": event.attempt, "seconds": event.seconds,
+            "payload": json.dumps(data, sort_keys=True, separators=(",", ":")),
+        })  # fmt: skip
+
+
+class RunLogSink:
+    """Append every event to the local store, then to the Delta mirror when one is given; thread safe."""
+
+    def __init__(self, path: Path | str = DEFAULT_PATH, *, delta: DeltaEvents | None = None) -> None:
+        """Keep the store's path (its directory is created on the first event) and the optional mirror."""
+        self.path, self.delta = Path(path), delta
+        self._lock = threading.Lock()
+
+    @classmethod
+    def for_project(cls, project: Path | str, *, delta: DeltaEvents | None = None) -> RunLogSink:
+        """Return the sink writing to the project's default store."""
+        return cls(Path(project) / DEFAULT_PATH, delta=delta)
+
+    def emit(self, event: Event) -> None:
+        """Append one line (and mirror it); an error propagates to the caller, which never lets it fail a run."""
+        line = event.to_json_line() + "\n"
+        with self._lock:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as stream:
+                stream.write(line)
+            if self.delta is not None:
+                self.delta.write(event)
+
+
+@dataclass
+class TaskRecord:
+    """One task of a run as the log tells it."""
+
+    task_id: str
+    state: str = "pending"
+    started: str = ""
+    finished: str = ""
+    attempts: int = 0
+    seconds: float | None = None
+    error: dict[str, str] | None = None
+    blocked_by: tuple[str, ...] = ()
+    targets: tuple[str, ...] = ()
+    blocks: tuple[str, ...] = ()
+
+    def payload(self) -> dict[str, Any]:
+        """Return the task as JSON-able fields."""
+        return {
+            "task_id": self.task_id, "state": self.state, "started": self.started, "finished": self.finished,
+            "attempts": self.attempts, "seconds": self.seconds, "error": self.error,
+            "blocked_by": list(self.blocked_by), "targets": list(self.targets), "blocks": list(self.blocks),
+        }  # fmt: skip
+
+
+@dataclass
+class RunRecord:
+    """One run as the log tells it: ``running`` until its ``run_finished`` arrives."""
+
+    run_id: str
+    plan_fingerprint: str = ""
+    environment: str = ""
+    state: str = RUNNING
+    started: str = ""
+    finished: str = ""
+    planned_tasks: int | None = None
+    tasks: dict[str, TaskRecord] = field(default_factory=dict)
+
+    @property
+    def failures(self) -> list[TaskRecord]:
+        """The tasks that failed, in the order they appear."""
+        return [t for t in self.tasks.values() if t.state == FAILED]
+
+    @property
+    def blocked(self) -> list[TaskRecord]:
+        """The tasks a failure blocked."""
+        return [t for t in self.tasks.values() if t.state == BLOCKED]
+
+    def counts(self) -> dict[str, int]:
+        """Return how many tasks are in each state, with ``total`` (the planned count when the run announced it)."""
+        counts: dict[str, int] = {}
+        for task in self.tasks.values():
+            counts[task.state] = counts.get(task.state, 0) + 1
+        counts["total"] = max(self.planned_tasks or 0, len(self.tasks))
+        return counts
+
+    def payload(self) -> dict[str, Any]:
+        """Return the run as JSON-able fields, tasks in log order."""
+        return {
+            "run_id": self.run_id, "plan_fingerprint": self.plan_fingerprint, "environment": self.environment,
+            "state": self.state, "started": self.started, "finished": self.finished, "counts": self.counts(),
+            "tasks": [t.payload() for t in self.tasks.values()],
+        }  # fmt: skip
+
+
+@dataclass
+class RunLog:
+    """The runs a store holds, most recent first, and how many lines were not events."""
+
+    runs: list[RunRecord]
+    skipped: int = 0
+
+    def get(self, run_id: str) -> RunRecord | None:
+        """Return the run ``run_id``, or ``None``."""
+        return next((r for r in self.runs if r.run_id == run_id), None)
+
+
+def _task(run: RunRecord, data: Mapping[str, Any]) -> TaskRecord:
+    task_id = str(data["task_id"])
+    if task_id not in run.tasks:
+        run.tasks[task_id] = TaskRecord(task_id)
+    return run.tasks[task_id]
+
+
+def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
+    kind, time = data.get("kind"), str(data.get("time") or "")
+    fields = data.get("fields") or {}
+    if kind == RUN_STARTED:
+        run.started = run.started or time
+        run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
+        run.environment = str(data.get("environment") or run.environment)
+        tasks = fields.get("tasks")
+        run.planned_tasks = tasks if isinstance(tasks, int) else run.planned_tasks
+    elif kind == RUN_FINISHED:
+        run.finished, run.state = time, str(data.get("state") or "finished")
+    elif kind in (TASK_STARTED, TASK_RETRY) and data.get("task_id"):
+        task = _task(run, data)
+        task.started = task.started or time
+        task.state = RUNNING
+        task.attempts = max(task.attempts, int(data.get("attempt") or 0))
+    elif kind == TASK_FINISHED and data.get("task_id"):
+        task = _task(run, data)
+        task.state, task.finished = str(data.get("state") or "finished"), time
+        task.attempts = max(task.attempts, int(data.get("attempt") or 0))
+        task.seconds = data.get("seconds")
+        task.error = dict(data["error"]) if data.get("error") else None
+        task.blocked_by = tuple(fields.get("blocked_by") or ())
+        task.targets = tuple(data.get("targets") or ())
+    run.started = run.started or time
+
+
+def _close_blocks(run: RunRecord) -> None:
+    """Give every failed or blocked task the descendants it blocked, transitively."""
+    direct: dict[str, set[str]] = {}
+    for task in run.tasks.values():
+        for upstream in task.blocked_by:
+            direct.setdefault(upstream, set()).add(task.task_id)
+    for task in run.tasks.values():
+        seen: set[str] = set()
+        todo = list(direct.get(task.task_id, ()))
+        while todo:
+            down = todo.pop()
+            if down not in seen:
+                seen.add(down)
+                todo.extend(direct.get(down, ()))
+        task.blocks = tuple(sorted(seen))
+
+
+def parse_runs(lines: Iterable[str], limit: int | None = None) -> RunLog:
+    """Rebuild runs from event lines; keep the ``limit`` most recent (by start) when given."""
+    runs: dict[str, RunRecord] = {}
+    skipped = 0
+    for raw in lines:
+        text = raw.strip()
+        if not text:
+            continue
+        try:
+            data = json.loads(text)
+        except ValueError:
+            skipped += 1
+            continue
+        if not isinstance(data, dict) or not data.get("run_id") or not data.get("kind"):
+            skipped += 1
+            continue
+        run_id = str(data["run_id"])
+        run = runs.setdefault(run_id, RunRecord(run_id))
+        _apply(run, data)
+    ordered = sorted(runs.values(), key=lambda r: r.started, reverse=True)
+    for run in ordered:
+        _close_blocks(run)
+    return RunLog(ordered if limit is None else ordered[:limit], skipped)
+
+
+def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
+    """Read the store at ``path`` (missing → no runs) and rebuild its runs."""
+    store = Path(path)
+    if not store.is_file():
+        return RunLog([])
+    with store.open(encoding="utf-8") as stream:
+        return parse_runs(stream, limit)
+
+
+__all__ = [
+    "DEFAULT_PATH", "DELTA_COLUMNS", "DeltaEvents", "RunLog", "RunLogSink", "RunRecord", "StatementRunner",
+    "TaskRecord", "parse_runs", "read_runs",
+]  # fmt: skip
