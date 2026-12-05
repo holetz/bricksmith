@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from bricksmith.portal.panel import PortalContext
 
 BUILTINS: tuple[str, ...] = (
+    "bricksmith.portal.panels.home",
     "bricksmith.portal.panels.about",
     "bricksmith.portal.panels.stability",
     "bricksmith.portal.panels.model_monitoring",

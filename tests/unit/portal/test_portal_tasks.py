@@ -302,7 +302,8 @@ def test_decide_summary_and_inbox_list_what_waits_for_a_person(tmp_path: Path, p
     ]  # fmt: skip
     assert inbox[0].title == "#12 Spec view: ready and not approved"
     assert (inbox[0].role, dict(inbox[0].action)) == (
-        "approver", {"label": "Approve", "write": "approve", "body": {"spec": "12"}}
+        "approver",
+        {"label": "Approve", "write": "approve", "body": {"spec": "12"}},
     )
     assert (inbox[1].role, dict(inbox[1].action)) == ("viewer", {})
 

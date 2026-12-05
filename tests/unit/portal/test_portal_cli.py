@@ -76,7 +76,9 @@ def test_serve_prints_one_handshake_line_and_the_link_works_once(
     assert _get(f"{base}/api/summary")[0] == 401
     status, _headers, body = _get(f"{base}/api/summary", {"authorization": f"Bearer {TOKEN}"})
     assert status == 200
-    assert json.loads(body)["panels"][0]["id"] == "about"
+    ids = [p["id"] for p in json.loads(body)["panels"]]
+    assert ids[0] == "home"
+    assert "about" in ids
     assert json.loads(_get(f"{base}/api/panels", {"authorization": f"Bearer {TOKEN}"})[2])["refresh_seconds"] == 15
 
 
