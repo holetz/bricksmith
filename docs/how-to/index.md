@@ -5,6 +5,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 ## Pages
 
 * [Agents](agents.md) — How to use the three read-only omnigent agent bundles, their minimal grants and their dry run.
+* [Desktop tray app](desktop.md) — How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally and cut a release from CI.
 * [LLM providers](ai.md) — How to talk to a language model through the Databricks AI Gateway, a Claude subscription or an OpenAI-compatible endpoint with bricksmith ai, and how to point OpenCode at the workspace through the local proxy.
 * [Bundles and jobs](bundles-and-jobs.md) — How to define Databricks bundle resources and jobs in Python.
 * [Offline catalog](catalog.md) — How to render an offline catalog of tables, models and lineage with bricksmith catalog render.
