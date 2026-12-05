@@ -2,11 +2,14 @@
 //! fills the app's window. `ui/index.html` is only the page shown while the portal starts, when it
 //! fails, and when there is no tray.
 
+mod alerts;
 mod childenv;
+mod client;
 mod orphan;
 mod platform;
 mod service;
 mod settings;
+mod state;
 mod supervise;
 
 use std::path::PathBuf;
