@@ -108,6 +108,19 @@ A spec with only a target date is drawn as a diamond. A member is at risk when i
 reports it slipping. The read-only store fallback derives no schedule, so the Gantt says so instead of drawing an empty
 chart. Filtering by area is not offered: the work source does not expose one.
 
+## Start from Home
+
+Home is the portal's first screen. It shows a card for every enabled panel (the state as a word with its symbol, how
+many items wait, one line of text and the source), the latest failures (failed and stuck runs, newest first) and
+**My queue**: the merge of every panel's inbox, heaviest state first and then oldest first. Filter the queue by panel
+or by role (`viewer`, `operator`, `approver`, the least role able to act); each item opens its own screen.
+
+An item may carry a primary action. Today the Tasks panel offers **Approve** on a spec waiting for approval (role
+approver) and the Jobs panel offers **Repair** on a failed run (role operator); the button runs the panel's own write,
+so its role check, audit and `--read-only` refusal still apply, and a read-only portal shows the button disabled. A panel
+declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
+The same aggregate feeds `/api/summary` for the tray.
+
 ## Triage Genie answers
 
 The **Genie** panel (AI section) reads the workspace's Genie spaces through the Databricks SDK with the explicit
