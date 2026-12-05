@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import json
+import os
 import re
+import threading
 import time
 from collections.abc import Mapping
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -18,7 +21,7 @@ from bricksmith.mlops.errors import ModelAmbiguousError, ModelError, ModelIncomp
 from bricksmith.mlops.meta import FILE, ModelMetadata
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from bricksmith.clients import Clients
     from bricksmith.context import ExecutionContext
@@ -123,14 +126,44 @@ class ResolvedModel:
         }
 
 
+_TRACKING_ENV = "MLFLOW_TRACKING_URI"
+_ENV_LOCK = threading.Lock()
+
+
+@contextmanager
+def _scoped_tracking_uri(tracking: str | None) -> Iterator[None]:
+    """Make ``tracking`` the process default for the block, then restore the previous environment.
+
+    MLflow's Unity Catalog artifact repository builds its own ``MlflowClient(registry_uri=...)`` without a
+    tracking URI, which falls back to a local ``sqlite:///mlflow.db`` in the working directory.
+    """
+    if tracking is None:
+        yield
+        return
+    with _ENV_LOCK:
+        previous = os.environ.get(_TRACKING_ENV)
+        os.environ[_TRACKING_ENV] = tracking
+        try:
+            yield
+        finally:
+            if previous is None:
+                os.environ.pop(_TRACKING_ENV, None)
+            else:
+                os.environ[_TRACKING_ENV] = previous
+
+
 def _default_download(uris: tuple[str, str] | None) -> Callable[[str, int, Path], Path]:
     def download(name: str, version: int, dest: Path) -> Path:
         import mlflow.artifacts  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
         tracking, registry = uris or (None, None)
-        got = mlflow.artifacts.download_artifacts(
-            artifact_uri=f"models:/{name}/{version}", dst_path=str(dest), tracking_uri=tracking, registry_uri=registry
-        )
+        with _scoped_tracking_uri(tracking):
+            got = mlflow.artifacts.download_artifacts(
+                artifact_uri=f"models:/{name}/{version}",
+                dst_path=str(dest),
+                tracking_uri=tracking,
+                registry_uri=registry,
+            )
         return Path(got)
 
     return download
