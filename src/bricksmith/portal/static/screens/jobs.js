@@ -100,7 +100,9 @@ export default function JobsScreen({ panel, tick }) {
   const jobs = useResource(`${base}/jobs`, tick);
   const [ask, setAsk] = useState(null);
   const [outcome, setOutcome] = useState(null);
-  const writes = new Set(panel.writes || []);
+  const portal = useResource("/api/panels", 0); // read once: the mode never changes while the portal runs
+  // A read-only portal refuses every write, so it offers no button; until the answer arrives none is shown either.
+  const writes = new Set(portal.data && !portal.data.read_only ? panel.writes || [] : []);
   const open = (next) => { setOutcome(null); setAsk(next); };
   const actions = writes.has("run-now") ? (job) => html`<button type="button" class="btn" data-test="run-now"
     onClick=${() => open({ title: `Run ${job.name} now?`, path: `${base}/run-now`, body: { job_id: job.job_id },
