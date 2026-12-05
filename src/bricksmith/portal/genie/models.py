@@ -94,12 +94,13 @@ class Message:
         answer, sql = "", ""
         for attachment in pick(raw, "attachments", default=()) or ():
             text, query = pick(attachment, "text"), pick(attachment, "query")
-            answer = answer or _text(pick(text, "content", default="")) if text is not None else answer
+            if text is not None:
+                answer = answer or _text(pick(text, "content", default=""))
             if query is not None:
                 sql = sql or _text(pick(query, "query", default=""))
                 answer = answer or _text(pick(query, "description", default=""))
         error = pick(raw, "error")
-        feedback = pick(pick(raw, "feedback"), "rating", default="") if pick(raw, "feedback") is not None else ""
+        feedback = pick(pick(raw, "feedback"), "rating", default="")
         rating = {"POSITIVE": "positive", "NEGATIVE": "negative"}.get(_text(feedback).upper(), "none")
         return cls(
             _text(pick(raw, "message_id", "id")),
