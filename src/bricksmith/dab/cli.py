@@ -1,4 +1,4 @@
-"""The ``bundle`` command group: offline ``resources`` and ``validate``, and the reviewed ``plan``."""
+"""The ``bundle`` command group: offline ``resources`` and ``validate``, the reviewed ``plan`` and ``genie-test``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import deploy
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
 
 if TYPE_CHECKING:
     import argparse
@@ -126,12 +126,48 @@ def _apply(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _genie_test(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
+
+    project = Path(args.project).resolve()
+    spec = quality.load_space(project, args.space)
+    if not spec.sample_questions and not args.benchmark:
+        msg = f"space {spec.key!r} declares no sample questions; add some or pass --benchmark"
+        raise UsageError(msg)
+    port = quality.connect(context_from_args(args))
+    space_id = quality.resolve_space(port, spec, args.space_id)
+    report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, spec.sample_questions))
+    if args.benchmark:
+        history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
+        report.benchmark = quality.run_benchmark(port, (spec.key, space_id), history, timeout=args.timeout)
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-test",
+        help="ask a declared Genie space's sample questions, check who ran the SQL and track benchmark regressions",
+        parents=[global_parent()],
+    )
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--space", required=True, help="key of the declared space ([bundle] genie_spaces)")
+    command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
+    command.add_argument("--benchmark", action="store_true", help="also run a benchmark evaluation and compare it")
+    command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<space>)")
+    command.add_argument(
+        "--timeout", type=float, default=1200.0, help="seconds to wait for the benchmark run (default: 1200)"
+    )
+    command.set_defaults(handler=_genie_test)
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``bundle resources`` and ``validate`` (offline) and ``plan`` (a read-only Databricks CLI call)."""
     group = subparsers.add_parser(
         "bundle", help="inspect and validate native bundle resources", parents=[global_parent()]
     )
     commands = group.add_subparsers(dest="command", required=True)
+    _register_genie_test(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
