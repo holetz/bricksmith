@@ -3,19 +3,22 @@
 from __future__ import annotations
 
 import logging
+import threading
 import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.storage.errors import EmptyInputError, UnsupportedError, WriteCheckError, WriteSpecError
 from bricksmith.storage.history import current_version
 from bricksmith.storage.plan import CHECK, GUARD, POST_CHECK, WritePlan, ensure_authorized, plan_write
+from bricksmith.storage.provenance import USER_METADATA_CONF, WriteProvenance, property_statement
 from bricksmith.storage.registry_sync import apply_registry_metadata
 from bricksmith.storage.spec import OBJECT_STRATEGIES, WriteSpec, parse_write_spec
 from bricksmith.storage.sql import INPUT, quote
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from bricksmith.context import ExecutionContext
     from bricksmith.evolution.planner import MigrationPlan
@@ -73,6 +76,12 @@ class Prepared:
 Hook = "Callable[[HookEvent], None]"
 
 
+def _provenance(opts: Mapping[str, object]) -> WriteProvenance | None:
+    """Return the provenance the runner attached to the write options, if any."""
+    declared = opts.get("provenance")
+    return WriteProvenance.from_mapping(declared) if isinstance(declared, dict) else None
+
+
 class SparkTableIO:
     """Table I/O over a Spark session (Databricks Connect, serverless) with the write strategies.
 
@@ -102,6 +111,8 @@ class SparkTableIO:
         self.plans: list[WritePlan] = []
         self.results: list[WriteResult] = []
         self.migrations: list[MigrationPlan] = []
+        self._stamp_lock = threading.Lock()
+        self._metadata_refused = False
 
     @classmethod
     def for_context(cls, context: ExecutionContext) -> SparkTableIO:
@@ -260,17 +271,21 @@ class SparkTableIO:
             for hook in self.pre_hooks:
                 hook(event)
             self._report(plan)
-            if prepared.migration is not None and not prepared.migration.empty:
-                from bricksmith.evolution.apply import apply_plan  # noqa: PLC0415 - keep the root import light
+            stamp = _provenance(opts) if data is not None and spec.strategy not in OBJECT_STRATEGIES else None
+            with self._commit_metadata(stamp):
+                if prepared.migration is not None and not prepared.migration.empty:
+                    from bricksmith.evolution.apply import apply_plan  # noqa: PLC0415 - keep the root import light
 
-                self.migrations.append(prepared.migration)
-                LOG.info("schema evolution %s: %d operation(s)", physical, len(prepared.migration.operations))
-                apply_plan(spark, prepared.migration)
-            for step in plan.steps:
-                if step.mutates:
-                    self._run(step.sql.replace(INPUT, quote(view)), spec.strategy)
-                elif step.kind == POST_CHECK:
-                    self._check(step.sql, step.description, step.expect, view, post=True)
+                    self.migrations.append(prepared.migration)
+                    LOG.info("schema evolution %s: %d operation(s)", physical, len(prepared.migration.operations))
+                    apply_plan(spark, prepared.migration)
+                for step in plan.steps:
+                    if step.mutates:
+                        self._run(step.sql.replace(INPUT, quote(view)), spec.strategy)
+                    elif step.kind == POST_CHECK:
+                        self._check(step.sql, step.description, step.expect, view, post=True)
+                if stamp is not None:
+                    spark.sql(property_statement(physical, stamp))
             for hook in self.post_hooks:
                 hook(event)
             if self.registry is not None and spec.strategy != "function":
@@ -281,6 +296,36 @@ class SparkTableIO:
             if data is not None:
                 spark.catalog.dropTempView(view)
         return WriteResult(physical, spec.strategy, "applied", "", before, current_version(spark, physical))
+
+    @contextmanager
+    def _commit_metadata(self, stamp: WriteProvenance | None) -> Iterator[None]:
+        """Hold the session's Delta ``userMetadata`` on ``stamp`` while the write commits (one write at a time).
+
+        The setting is session-wide, so writes that carry provenance take turns for the committing section only.
+        """
+        if stamp is None:
+            yield
+            return
+        with self._stamp_lock:
+            armed = self._arm(stamp)
+            try:
+                yield
+            finally:
+                if armed:
+                    self.spark.conf.unset(USER_METADATA_CONF)
+
+    def _arm(self, stamp: WriteProvenance) -> bool:
+        """Set the commit metadata; ``False`` (once logged) where the session refuses the setting."""
+        if not self._metadata_refused:
+            try:
+                self.spark.conf.set(USER_METADATA_CONF, stamp.to_metadata())
+            except Exception as error:  # noqa: BLE001 - serverless refuses the setting with an AnalysisException
+                self._metadata_refused = True
+                first = str(error).strip().splitlines()[0][:200] if str(error).strip() else "refused"
+                LOG.warning("commit metadata unavailable (%s); provenance is kept in table properties only", first)
+            else:
+                return True
+        return False
 
     def _run(self, sql: str, strategy: str) -> None:
         try:

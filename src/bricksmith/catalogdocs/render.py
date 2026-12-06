@@ -47,6 +47,7 @@ def to_dict(report: CatalogReport) -> dict[str, object]:
                 ],
                 "description": t.description,
                 "grain": list(t.grain),
+                **({"last_write": t.last_write.to_dict()} if t.last_write else {}),
                 "name": t.name,
                 "physical": t.physical,
                 "producers": list(t.producers),
@@ -92,6 +93,13 @@ def to_markdown(report: CatalogReport) -> str:
             for t in report.tables
         ],
     )
+    written = [t for t in report.tables if t.last_write]
+    if written:
+        lines += ["## Last writes", ""]
+        lines += _grid(
+            ("Table", "Task", "Run", "Plan", "Revision"),
+            [_row(t.name, w.task, w.run, w.plan, w.revision) for t in written if (w := t.last_write)],
+        )
     for t in report.tables:
         if t.columns:
             lines += [f"### {_cell(t.name)}", ""]

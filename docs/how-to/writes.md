@@ -215,6 +215,16 @@ them with the `valid_from`, `valid_to` and `current` attributes, and list only t
 Backdated input and conflicting redeliveries fail (`late_input = "drop"` ignores backdated rows).
 Corrections of history and removals are not supported.
 
+## Write provenance
+
+Every table write a task makes through the runner records where it came from: the task id, the run id, the plan fingerprint and the code revision (the Git commit of the project root, suffixed `+dirty` with local edits, or `unknown` without a repository; pass `revision=` to `run_plan` to set it). The four facts go into the Delta commit `userMetadata` as one JSON object under a `bricksmith` key, and the latest values into the table properties `bricksmith.last_write.task`, `.run`, `.plan` and `.revision`.
+
+`bricksmith.storage.read_provenance(spark, table)` returns the newest record from the table's history, and [`catalog render --live`](catalog.md#last-writes) shows it per table.
+
+- The commit metadata is a session-wide Delta setting, so writes that carry provenance take turns while they commit; reads and checks still run in parallel.
+- Databricks serverless refuses that setting (`CONFIG_NOT_AVAILABLE`). Bricksmith logs it once and keeps the properties commit as the record: the history entry of that commit lists the properties it set, and `read_provenance` reads them from there. On serverless the data commit itself therefore carries no metadata, and a write made outside the runner leaves no record.
+- Views, functions and metric views are not stamped.
+
 ## Inspect, recover, maintain
 
 ```python

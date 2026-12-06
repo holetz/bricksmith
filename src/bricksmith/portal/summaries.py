@@ -25,7 +25,7 @@ from bricksmith.app.cache import Key, ReadCache
 from bricksmith.portal.panel import Summary, heaviest
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Collection
 
     from bricksmith.portal.panel import Panel, PortalContext
     from bricksmith.portal.registry import Registry
@@ -61,9 +61,10 @@ class Summaries:
         max_entries: int = 512,
         clock: Callable[[], float] = time.monotonic,
         spawn: Callable[[Callable[[], None]], None] = _thread,
+        wait_for: Callable[[Collection[Future[Summary]], float], object] = wait,
     ) -> None:
-        """Bind the registry, how long a summary is fresh, how long it may be served stale, and the clock."""
-        self.registry, self.ttl = registry, ttl
+        """Bind the registry, how long a summary is fresh, how long it may be served stale, the clock and the wait."""
+        self.registry, self.ttl, self.wait_for = registry, ttl, wait_for
         self._clock, self._spawn = clock, spawn
         self.cache = ReadCache(
             max_entries=max_entries, probe_seconds=0.0, max_age=stale_seconds, stale_seconds=stale_seconds,
@@ -100,7 +101,7 @@ class Summaries:
         :func:`pending` with ``pending: true`` when nothing is held.
         """
         started = self.start(ctx)
-        wait([future for _, future, _ in started], timeout=wait_seconds)
+        self.wait_for([future for _, future, _ in started], wait_seconds)
         found: dict[str, dict[str, Any]] = {}
         for panel, future, (held, value) in started:
             if future.done() and future.exception() is None:

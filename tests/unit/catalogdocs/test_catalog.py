@@ -1,5 +1,7 @@
 """Catalog report: independent expectations, determinism, incomplete metadata and offline behavior."""
 
+# ruff: noqa: PT018 - dense assertions in synthetic tests
+
 from __future__ import annotations
 
 import json
@@ -226,3 +228,48 @@ def test_missing_project_file_fails_without_output(tmp_path: Path, capsys: pytes
         assert captured.out == ""
         assert "bricksmith.toml" in captured.err
         assert not out.exists()
+
+
+def test_last_write_provenance_is_shown_only_when_given(tmp_path: Path) -> None:
+    from bricksmith.storage import WriteProvenance  # noqa: PLC0415
+
+    graph = load_graph(project(tmp_path))
+    plain = build_catalog(graph, registry())  # type: ignore[arg-type]
+    assert "last_write" not in to_json(plain) and "Last writes" not in to_markdown(plain)
+    stamp = WriteProvenance("main.sales.orders", "run-1", "plan-abc", "rev123")
+    physical = next(t.physical for t in plain.tables if t.name == "main.sales.orders")
+    report = build_catalog(graph, registry(), {physical: stamp})  # type: ignore[arg-type]
+    data = to_dict(report)
+    orders = next(t for t in data["tables"] if t["name"] == "main.sales.orders")  # type: ignore[attr-defined]
+    assert orders["last_write"] == stamp.to_dict()
+    assert sum("last_write" in t for t in data["tables"]) == 1  # type: ignore[attr-defined]
+    text = to_markdown(report)
+    assert "## Last writes" in text and "run-1" in text and "rev123" in text
+    assert to_json(report) == to_json(build_catalog(graph, registry(), {physical: stamp}))  # type: ignore[arg-type]
+
+
+def test_live_flag_reads_provenance_through_the_selected_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bricksmith.storage import WriteProvenance  # noqa: PLC0415
+
+    seen: list[list[str]] = []
+
+    def fake_read_all(_spark: object, targets: list[str]) -> dict[str, WriteProvenance]:
+        seen.append(list(targets))
+        return {targets[0]: WriteProvenance("t", "run-9", "p", "r")}
+
+    class FakeClients:
+        def __init__(self, _context: object) -> None: ...
+
+        def spark(self) -> object:
+            return object()
+
+    monkeypatch.setattr("bricksmith.storage.provenance.read_all", fake_read_all)
+    monkeypatch.setattr("bricksmith.clients.Clients", FakeClients)
+    monkeypatch.setattr("bricksmith.cli.common.context_from_args", lambda _args: object())
+    root = project(tmp_path)
+    assert main(["catalog", "render", "--project", str(root), "--format", "json", "--live"]) == EXIT_OK
+    assert '"run-9"' in capsys.readouterr().out and len(seen) == 1
+    assert main(["catalog", "render", "--project", str(root), "--format", "json"]) == EXIT_OK
+    assert len(seen) == 1 and "run-9" not in capsys.readouterr().out
