@@ -9,11 +9,11 @@ function of your own to choose every value.
 
 from __future__ import annotations
 
-import json
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING
 
-from bricksmith.errors import MissingExtraError, ValidationError
-from bricksmith.monitor.stability.dashboard import DISPLAY_NAME, dashboard_definition
+from bricksmith.dashboards.bundle import dashboard_resources
+from bricksmith.errors import ValidationError
+from bricksmith.monitor.stability.dashboard import DISPLAY_NAME, dataset_names, declaration, source_name
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -24,14 +24,6 @@ DEFAULT_KEY = "stability"
 CATALOG_VARIABLE = "${var.dataset_catalog}"
 SCHEMA_VARIABLE = "${var.dataset_schema}"
 WAREHOUSE_VARIABLE = "${var.warehouse_id}"
-
-
-def _require() -> None:
-    try:
-        import databricks.bundles  # noqa: F401, PLC0415 - presence check only  # pyright: ignore[reportMissingImports]
-    except ImportError as error:
-        msg = "bundle resources need databricks-bundles; install it with: pip install 'bricksmith[bundle]'"
-        raise MissingExtraError(msg) from error
 
 
 def stability_dashboard(  # noqa: PLR0913 - one keyword per dashboard setting
@@ -51,27 +43,20 @@ def stability_dashboard(  # noqa: PLR0913 - one keyword per dashboard setting
     references so one definition deploys to every target. ``permissions`` are mappings such as
     ``{"level": "CAN_VIEW", "group_name": "analysts"}``.
     """
-    _require()
-    from databricks.bundles.core import Resources  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
-    from databricks.bundles.dashboards import Dashboard  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
-
     if not dataset_catalog or not dataset_schema:
         msg = "the stability dashboard needs dataset_catalog and dataset_schema"
         raise ValidationError(msg)
-    data: dict[str, Any] = {
-        "display_name": display_name,
-        "dataset_catalog": dataset_catalog,
-        "dataset_schema": dataset_schema,
-        "serialized_dashboard": json.dumps(dashboard_definition(prefix), sort_keys=True),
-        "permissions": [dict(p) for p in permissions],
-    }
-    if warehouse_id:
-        data["warehouse_id"] = warehouse_id
-    if parent_path:
-        data["parent_path"] = parent_path
-    resources = Resources()
-    resources.add_dashboard(key, Dashboard.from_dict(cast("Any", data)))
-    return resources
+    return dashboard_resources(
+        declaration(),
+        dataset_catalog=dataset_catalog,
+        dataset_schema=dataset_schema,
+        names={name: source_name(name, prefix, None) for name in dataset_names()},
+        warehouse_id=warehouse_id,
+        key=key,
+        display_name=display_name,
+        parent_path=parent_path,
+        permissions=permissions,
+    )
 
 
 def load_resources(bundle: Bundle) -> Resources:  # noqa: ARG001 - the signature a bundle resource loader has
