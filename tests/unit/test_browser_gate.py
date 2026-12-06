@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from tests.unit import browser_gate
@@ -33,6 +35,7 @@ class Driver:
         self.chromium = chromium
 
 
+ROOT = Path(__file__).resolve().parents[2]
 MISSING = LaunchError("BrowserType.launch: Executable doesn't exist at /cache/chromium_headless_shell\nmore detail")
 
 
@@ -75,3 +78,19 @@ def test_only_the_value_one_requires_the_browser(value: str | None, expected: bo
 
 def test_an_empty_error_still_names_a_reason() -> None:
     assert "(LaunchError)" in browser_gate.unavailable(LaunchError())
+
+
+def test_the_gate_runs_the_preflight_and_requires_the_browser_unless_opted_out() -> None:
+    gate = (ROOT / "scripts" / "verify_repo.sh").read_text(encoding="utf-8")
+    opt_out, rest = gate.split(f'if [ "${{{browser_gate.OPT_OUT_ENV}:-}}" = "1" ]; then', 1)[1].split("else", 1)
+    assert "opted out" in opt_out
+    required_branch = rest.split("fi", 1)[0]
+    assert "uv run python -m tests.unit.browser_gate" in required_branch
+    assert f"export {browser_gate.REQUIRE_ENV}" in required_branch
+    assert gate.index("tests.unit.browser_gate") < gate.index("uv run pytest")
+
+
+def test_setup_installs_the_headless_shell_into_playwrights_cache() -> None:
+    setup = (ROOT / "scripts" / "setup.sh").read_text(encoding="utf-8")
+    assert browser_gate.INSTALL in setup
+    assert "PLAYWRIGHT_BROWSERS_PATH=" not in setup
