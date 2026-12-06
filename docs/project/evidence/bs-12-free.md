@@ -71,9 +71,21 @@ No further diagnostic or lifecycle retry was run; BS-12 and the transport findin
 
 ## Closure: not supported on Free (2026-12-05)
 
-Decision (epic 279, `## Design`, 2026-12-05, human): the Unity Catalog registration, alias and
-lifecycle proof for BS-12 closes as **not supported on Free**, because Free refuses to create a
-Unity Catalog model version. The result is recorded as **unproven**: no corporate run was made
-and no further remote diagnosis or retry was run. The failed 2026-10-14 run above remains the
-last remote evidence; the offline fail-closed regressions stay in place and do not stand in for
-the remote lifecycle proof.
+BS-12 was compared task by task with `main` after the 2026-10-14 pause was lifted by the human
+(epic 279). No product gap was found; the offline suite `tests/unit/mlops/test_models.py` passes
+(43 passed). The remote proof of registration is **not supported on Free**: the Free workspace
+refuses to create a Unity Catalog model version from a run (the later evidence in
+[model flow](model-flow-free.md) records the same refusal after the download fallback of spec 88).
+That proof is recorded as **unproven**; no corporate run was made and none is claimed.
+
+The failed 2026-10-14 run above remains the last remote evidence of this repository's own
+lifecycle test; the offline fail-closed regressions stay in place and do not stand in for the
+remote lifecycle proof. Closure decision: epic 279 `## Design`, 2026-12-05, human.
+
+| Task | Delivered by | Proof |
+|---|---|---|
+| 1.1 adapter, train/evaluate/predict contracts, example, metadata | `d72b46e4`, `105110f9` (spec 182 task bases) | offline tests; Free training and metadata assertions passed (above) |
+| 1.2 tracking record; register and resolve explicit versions/aliases | `d72b46e4`, `01f828e9`, `f1facf57` (spec 88), `c0e998fd` (spec 95) | tracking record proven on Free; registration and alias resolution offline only, **not supported on Free** |
+| 1.3 fresh-process load, runtime compatibility, re-log | `d72b46e4` | offline tests; fresh-process run **not run on Free** (stopped at registration) |
+| 1.4 promotion, rollback, retirement, cards, impact plans | `d72b46e4`, `37bf6bfe`, `6870e6fe`, `139d07fa` (spec 94) | offline tests; lifecycle **not supported on Free**, unproven |
+
