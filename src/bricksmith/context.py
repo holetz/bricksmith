@@ -11,6 +11,9 @@ from bricksmith import env
 from bricksmith.errors import ConfigError, ValidationError
 from bricksmith.params import Scalar, validate_parameters
 
+#: The placeholders a target name prefix may use (``{user}``, ``{branch}``), read from ``BRICKSMITH_<KEY>``.
+NAMING_KEYS = ("branch", "user")
+
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
@@ -41,10 +44,11 @@ class ExecutionContext:
     schemas: Mapping[str, str] = field(default_factory=dict)
     parameters: Mapping[str, Scalar] = field(default_factory=dict)
     sources: Mapping[str, str] = field(default_factory=dict)
+    naming: Mapping[str, str] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
         """Copy and freeze the mappings so no two contexts share mutable state."""
-        for name in ("catalogs", "schemas", "parameters", "sources"):
+        for name in ("catalogs", "schemas", "parameters", "sources", "naming"):
             object.__setattr__(self, name, _frozen(getattr(self, name)))
 
     @property
@@ -78,6 +82,7 @@ class ExecutionContext:
             "schema_prefix": self.schema_prefix,
             "schemas": dict(self.schemas),
             "sources": dict(self.sources),
+            **({"naming": dict(self.naming)} if self.naming else {}),
         }
 
 
@@ -109,14 +114,18 @@ def resolve_context(  # noqa: PLR0913 - one keyword per documented explicit sett
     environ: Mapping[str, str] | None = None,
     dotenv: Mapping[str, str] | None = None,
     defaults: Mapping[str, str] | None = None,
+    naming: Mapping[str, str] | None = None,
 ) -> ExecutionContext:
     """Resolve one context: arguments > process environment > loaded dotenv > project defaults.
 
     ``environ`` defaults to the process environment, read now and never modified. Only the
     selected environment's fields are read, so a half-configured other environment is ignored.
+    ``naming`` holds the ``user``/``branch`` values of target name prefixes; each falls back to
+    ``BRICKSMITH_USER`` / ``BRICKSMITH_BRANCH`` through the same layers.
     """
     process = os.environ if environ is None else environ
     explicit = {
+        **{f"BRICKSMITH_{key.upper()}": value for key, value in (naming or {}).items()},
         env.KEY_ENVIRONMENT: environment or "",
         env.KEY_TARGET: target or "",
         env.KEY_CONCURRENCY: "" if concurrency is None else str(concurrency),
@@ -152,6 +161,7 @@ def resolve_context(  # noqa: PLR0913 - one keyword per documented explicit sett
     if limit < 1:
         msg = "concurrency must be at least 1"
         raise ConfigError(msg)
+    naming_values = {key: hit[0] for key in NAMING_KEYS if (hit := layers.get(f"BRICKSMITH_{key.upper()}"))}
     return ExecutionContext(
         environment=name,
         profile=resolved_profile,
@@ -165,6 +175,7 @@ def resolve_context(  # noqa: PLR0913 - one keyword per documented explicit sett
         schemas=_checked_names(schemas, "schema"),
         parameters=validate_parameters(parameters or {}),
         sources=sources,
+        naming=naming_values,
     )
 
 

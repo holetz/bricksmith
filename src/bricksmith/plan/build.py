@@ -23,10 +23,11 @@ from bricksmith.plan.model import (
     Selection,
     Target,
 )
+from bricksmith.tasks.declaration import DATA
 from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.graph import TaskGraph, TaskNode
@@ -45,6 +46,8 @@ def graph_fingerprint(graph: TaskGraph) -> str:
         "outputs": [[o.name, o.physical, list(o.producers)] for o in graph.outputs],
         "tasks": [{key: value for key, value in t.to_dict().items() if key != "line"} for t in graph.tasks],
     }
+    if graph.read_levels:
+        content["read_levels"] = [level.to_dict() for level in graph.read_levels]
     return hashlib.sha256(json.dumps(content, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
 
 
@@ -123,6 +126,16 @@ def _slice_options(node: TaskNode, period: Period | None) -> dict[str, object]:
     return options
 
 
+def _binding(
+    reference: str, kind: str, target: str, physical: dict[str, str], bound: Mapping[str, tuple[str, str]]
+) -> ReadBinding:
+    """Return the read binding of one edge: a data read the fallback decided carries its level's name."""
+    if kind == DATA and target in bound:
+        name, level = bound[target]
+        return ReadBinding(reference, kind, name, level)
+    return ReadBinding(reference, kind, physical.get(target, target))
+
+
 def _entry(  # noqa: PLR0913 - the entry and where its issues go
     graph: TaskGraph,
     node: TaskNode,
@@ -132,10 +145,11 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
     *,
     issues: list[Issue],
     period: Period | None,
+    bound: Mapping[str, tuple[str, str]],
 ) -> PlanEntry:
     physical = {o.name: o.physical for o in graph.outputs}
     reads = {
-        ReadBinding(e.reference, e.kind, physical.get(e.target, e.target))
+        _binding(e.reference, e.kind, e.target, physical, bound)
         for e in graph.edges
         if e.consumer == node.id and e.target is not None
     }
@@ -182,6 +196,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     inspector: PeriodInspector | None = None,
     present: Sequence[str] = (),
     force: bool = False,
+    fallback: Mapping[str, str] | None = None,
 ) -> Plan:
     """Select ``roots`` (all tasks when empty), close them over data and ``after`` edges and decide each action.
 
@@ -198,6 +213,11 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     skipped ``task_id@period`` pairs are kept in the selection, and ``present`` replays them without the
     inspector. An incomplete closure is an error issue unless ``partial`` downgrades it to a warning. The plan is
     always returned, never raised for project findings; ``plan.errors`` tells whether it can be applied.
+
+    ``fallback`` maps a logical output to the read level (``graph.read_levels``) its data reads bind to,
+    as :func:`bricksmith.plan.fallback.resolve_read_fallback` chose it; ``""`` records that no level had
+    it. A read bound to a level satisfies the closure for its producer. Writes never fall back: a
+    fallback for an output whose producer runs in the plan is an error.
     """
     selection = Selection(
         tuple(roots),
@@ -210,6 +230,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         tuple(sorted(done)),
         present=tuple(sorted(present)),
         **_reference(graph, period, today, exact=period_exact),
+        fallback=tuple(sorted((fallback or {}).items())),
     )
     fingerprint = graph_fingerprint(graph)
     if not graph.ok:
@@ -241,19 +262,28 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     if not selected and not issues:
         issues.append(Issue("empty_selection", ERROR, "the selection matches no task", ""))
 
+    bound, fallback_issues = _bound_reads(graph, selection.fallback)
+    issues.extend(fallback_issues)
     order = [task_id for task_id in graph.order() if task_id in selected]
-    entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection)
+    entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection, bound=bound)
     written = _present_periods(graph, entries, inspector) if inspector is not None and not force else []
     if written:
         selection = replace(selection, present=tuple(sorted({*selection.present, *written})))
-        entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection)
+        entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection, bound=bound)
     issues.extend(found)
-    issues.extend(_closure_issues(entries, WARNING if partial else ERROR))
+    issues.extend(_produced_fallback(graph, entries, selection.fallback))
+    issues.extend(_closure_issues(entries, WARNING if partial else ERROR, _covered(graph, bound)))
     return Plan(selection, fingerprint, tuple(entries), tuple(issues))
 
 
-def _entries_for(
-    graph: TaskGraph, order: Sequence[str], root_ids: set[str], upstream_of_roots: set[str], selection: Selection
+def _entries_for(  # noqa: PLR0913 - the selection, its roots and the fallback-bound reads
+    graph: TaskGraph,
+    order: Sequence[str],
+    root_ids: set[str],
+    upstream_of_roots: set[str],
+    selection: Selection,
+    *,
+    bound: Mapping[str, tuple[str, str]],
 ) -> tuple[list[PlanEntry], list[Issue]]:
     """Return the plan entries of the selected tasks in ``order`` and the issues their declarations raise."""
     entries: list[PlanEntry] = []
@@ -263,9 +293,62 @@ def _entries_for(
         by = "root" if task_id in root_ids else ("upstream" if task_id in upstream_of_roots else "downstream")
         resolved = _resolved_period(node, selection)
         action, reason = _action(node, is_root=task_id in root_ids, selection=selection, period=resolved)
-        entries.append(_entry(graph, node, action, reason, by, issues=found, period=resolved))
+        entries.append(_entry(graph, node, action, reason, by, issues=found, period=resolved, bound=bound))
         found.extend(_start_issues(node, action, resolved))
     return entries, found
+
+
+def _bound_reads(
+    graph: TaskGraph, fallback: tuple[tuple[str, str], ...]
+) -> tuple[dict[str, tuple[str, str]], list[Issue]]:
+    """Return ``logical -> (physical, level)`` for every resolved fallback, and the issues of the others."""
+    levels = {level.name: level for level in graph.read_levels}
+    bound: dict[str, tuple[str, str]] = {}
+    issues: list[Issue] = []
+    for logical, name in fallback:
+        level = levels.get(name)
+        if not name:
+            text = (
+                f"no read level ({', '.join(levels) or 'none declared'}) has {logical}; the read stays on this target"
+            )
+            issues.append(Issue("fallback_unresolved", WARNING, text, logical))
+        elif level is None or logical not in level.physical:
+            text = f"the fallback for {logical} names {name!r}, which is not a read level of this target for it"
+            issues.append(Issue("unknown_fallback_level", ERROR, text, logical))
+        else:
+            bound[logical] = (level.physical[logical], name)
+    return bound, issues
+
+
+def _produced_fallback(
+    graph: TaskGraph, entries: list[PlanEntry], fallback: tuple[tuple[str, str], ...]
+) -> list[Issue]:
+    """Refuse a fallback for an output a task of this plan writes: writes, and reads of them, never fall back."""
+    running = {e.task_id.partition("@")[0] for e in entries if e.action == RUN}  # a batch entry is task@period
+    producers = {o.name: o.producers for o in graph.outputs}
+    return [
+        Issue(
+            "fallback_produced",
+            ERROR,
+            f"{logical} is written by {', '.join(writers)} in this plan; it cannot fall back",
+            logical,
+        )
+        for logical, name in fallback
+        if name and (writers := sorted(set(producers.get(logical, ())) & running))
+    ]
+
+
+def _covered(graph: TaskGraph, bound: Mapping[str, tuple[str, str]]) -> dict[str, set[str]]:
+    """Return, per consumer, the producers whose every edge from it is a data read the fallback bound."""
+    edges: dict[tuple[str, str], list[bool]] = {}
+    for e in graph.edges:
+        if e.producer is not None:
+            edges.setdefault((e.consumer, e.producer), []).append(e.kind == DATA and e.target in bound)
+    covered: dict[str, set[str]] = {}
+    for (consumer, producer), flags in edges.items():
+        if all(flags):
+            covered.setdefault(consumer, set()).add(producer)
+    return covered
 
 
 def _reference(graph: TaskGraph, period: date | None, today: date | None, *, exact: bool) -> dict[str, Any]:
@@ -333,13 +416,15 @@ def _start_issues(node: TaskNode, action: str, period: Period | None) -> list[Is
     return [Issue("period_before_start", ERROR, text, node.id)]
 
 
-def _closure_issues(entries: list[PlanEntry], severity: str) -> list[Issue]:
+def _closure_issues(entries: list[PlanEntry], severity: str, covered: Mapping[str, set[str]]) -> list[Issue]:
     planned = {e.task_id: e for e in entries}
     issues: list[Issue] = []
     for item in entries:
         if item.action != RUN:
             continue
         for producer in item.depends_on:
+            if producer.partition("@")[0] in covered.get(item.task_id.partition("@")[0], ()):
+                continue
             found = planned.get(producer)
             if found is None:
                 text = f"{item.task_id} reads {producer}, which is not in the plan (not selected or filtered out)"
@@ -377,7 +462,8 @@ def build_batch_plan(graph: TaskGraph, ends: Sequence[date], **options: Any) -> 
         if (item.code, item.message, item.subject) not in seen:
             seen.add((item.code, item.message, item.subject))
             issues.append(item)
-    issues.extend(_closure_issues(kept, WARNING if first.selection.partial else ERROR))
+    bound, _ = _bound_reads(graph, first.selection.fallback)
+    issues.extend(_closure_issues(kept, WARNING if first.selection.partial else ERROR, _covered(graph, bound)))
     return Plan(selection, first.graph_fingerprint, tuple(kept), tuple(issues))
 
 
@@ -429,6 +515,7 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         period_exact=s.period_exact,
         today=date.fromisoformat(s.today) if s.today else None,
         present=s.present,
+        fallback=dict(s.fallback),
     )
 
 
@@ -444,6 +531,7 @@ def _options(s: Selection) -> dict[str, Any]:
         "partial": s.partial,
         "done": s.done,
         "present": s.present,
+        "fallback": dict(s.fallback),
     }
 
 

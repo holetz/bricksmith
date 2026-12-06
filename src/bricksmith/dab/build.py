@@ -6,20 +6,22 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from bricksmith.dab.genie import load_specs, render_space
 from bricksmith.dab.jobs import Findings, assemble_jobs
 from bricksmith.dab.model import CatalogResource, ResourceSet, SchemaResource, VolumeResource
 from bricksmith.dab.spec import ScopeOptions, load_settings
 from bricksmith.graph import load_graph
+from bricksmith.graph.build import graph_naming
 from bricksmith.tasks.diagnostics import ERROR, Diagnostic
 from bricksmith.tasks.project import load_project
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.spec import BundleSettings
     from bricksmith.graph import TaskGraph
+    from bricksmith.tasks.naming import Naming
     from bricksmith.tasks.project import Project
 
 _PRESERVED = re.compile(r"[a-z_]+\.[A-Za-z0-9_]+")
@@ -59,8 +61,7 @@ def _scoped(options: ScopeOptions | None, *, default: bool) -> tuple[bool, str, 
 def _structure(  # noqa: C901 - catalogs, schemas, volumes and their collisions in one pass
     graph: TaskGraph,
     settings: BundleSettings,
-    catalog_names: Mapping[str, str],
-    schema_names: Mapping[str, str],
+    naming: Naming,
     findings: Findings,
 ) -> tuple[list[CatalogResource], list[SchemaResource], list[VolumeResource]]:
     scopes = {node.scope for node in graph.tasks} | set(settings.schemas)
@@ -73,8 +74,8 @@ def _structure(  # noqa: C901 - catalogs, schemas, volumes and their collisions 
             findings.error("unknown_scope", scope, "a schema scope must be 'catalog.schema'")
             continue
         logical_catalog, logical_schema = parts
-        catalog = catalog_names.get(logical_catalog, logical_catalog)
-        schema = schema_names.get(logical_schema, logical_schema)
+        catalog = naming.catalog(logical_catalog)
+        schema = naming.schema(logical_schema)
         if (catalog, schema) in physical_scope:
             message = f"scopes {physical_scope[catalog, schema]} and {scope} map to {catalog}.{schema}"
             findings.error("resource_collision", scope, message)
@@ -139,15 +140,15 @@ def assemble(
 ) -> Assembly:
     """Build and validate the resource set; ``target`` keeps only the resources scoped to it.
 
-    Validation runs over every target first, so a target filter can never hide an error.
+    Physical names follow ``target`` (else the context's bundle target) like the graph's. Validation
+    runs over every target first, so a target filter can never hide an error.
     """
     findings = Findings()
     if not graph.ok:
         for item in graph.errors:
             findings.error("invalid_graph", item.subject, f"{item.code}: {item.message}")
-    catalog_names = {**project.catalogs, **(context.catalogs if context else {})}
-    schema_names = {**project.schemas, **(context.schemas if context else {})}
-    catalogs, schemas, volumes = _structure(graph, settings, catalog_names, schema_names, findings)
+    naming = graph_naming(project, context, target)
+    catalogs, schemas, volumes = _structure(graph, settings, naming, findings)
     jobs = assemble_jobs(graph, settings.jobs, settings, findings)
     for entry in settings.preserved:
         if not _PRESERVED.fullmatch(entry):
@@ -160,6 +161,11 @@ def assemble(
     }
     for entry in sorted(set(settings.preserved) & python_defined):
         findings.error("preserved_collision", entry, "a hand-written resource has the same key as a Python-defined one")
+    genie_spaces = tuple(
+        space
+        for spec in load_specs(project.root, settings.genie_spaces, findings)
+        if (space := render_space(spec, graph, findings)) is not None
+    )
     resources = ResourceSet(
         catalogs=tuple(c for c in catalogs if _visible(c.targets, target)),
         schemas=tuple(s for s in schemas if _visible(s.targets, target)),
@@ -167,6 +173,7 @@ def assemble(
         jobs=tuple(j for j in jobs if _visible(j.targets, target)),
         preserved=tuple(sorted(set(settings.preserved))),
         target=target or "",
+        genie_spaces=tuple(g for g in genie_spaces if _visible(g.targets, target)),
     )
     return Assembly(resources, tuple(sorted(findings.items)))
 
@@ -176,5 +183,5 @@ def build_resources(
 ) -> Assembly:
     """Load the project under ``root`` offline (no Spark, no ``databricks-bundles``) and assemble its resources."""
     project = load_project(root)
-    graph = load_graph(root, context=context)
+    graph = load_graph(root, context=context, target=target)
     return assemble(graph, project, load_settings(root), target=target, context=context)
