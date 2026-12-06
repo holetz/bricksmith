@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import uvicorn
+from playwright.sync_api import expect
 
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import Action, InboxItem, Panel, PortalContext, Summary
@@ -17,7 +18,7 @@ from bricksmith.portal.panels.home import PANEL as HOME
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from tests.unit.portal.browser.conftest import Page
+from tests.unit.portal.browser.conftest import Page, new_context
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point, Warehouse
 
 if TYPE_CHECKING:
@@ -105,32 +106,35 @@ def portal(tmp_path: Path) -> Iterator[HomeHarness]:
 
 def test_home_is_the_default_screen_with_a_card_per_panel_and_the_merged_queue(page: Page) -> None:
     page.sign_in()
-    page.page.wait_for_selector("[data-test=home] [data-card]")
-    assert page.page.locator("[data-test=screen]").get_attribute("data-panel") == "home"
+    expect(page.page.locator("[data-test=home] [data-card]")).to_have_count(3)
+    expect(page.page.locator("[data-test=screen]")).to_have_attribute("data-panel", "home")
     cards = {c.get_attribute("data-card"): c.inner_text() for c in page.page.locator("[data-card]").all()}
     assert sorted(cards) == ["alerts", "approvals", "warehouse"]  # home itself has no card
     assert "critical" in cards["alerts"]
     assert "fake monitor" in cards["alerts"]
     assert "Unavailable: no warehouse configured" in cards["warehouse"]
     assert "unknown" in cards["warehouse"]
-    page.page.wait_for_selector("[data-test=queue] li")
+    expect(page.page.locator("[data-test=queue] li")).to_have_count(3)
     order = [i.get_attribute("data-item") for i in page.page.locator("[data-test=queue] li").all()]
     assert order == ["a1", "spec-7", "r1"]  # critical first, then attention by age
-    assert [i.get_attribute("data-item") for i in page.page.locator("[data-test=failures] li").all()] == ["r1"]
-    assert page.page.get_attribute("[data-item=a1] a.title", "href") == "#/alerts"
+    expect(page.page.locator("[data-test=failures] li")).to_have_attribute("data-item", "r1")
+    expect(page.page.locator("[data-item=a1] a.title")).to_have_attribute("href", "#/alerts")
     page.shot("home")
     assert page.console == []
 
 
 def test_the_queue_filters_by_panel_and_by_role(page: Page) -> None:
     page.sign_in()
-    page.page.wait_for_selector("[data-test=queue] li")
+    items = page.page.locator("[data-test=queue] li")
+    expect(items).to_have_count(3)
     page.page.select_option("[data-test=filter-panel]", "alerts")
-    assert [i.get_attribute("data-item") for i in page.page.locator("[data-test=queue] li").all()] == ["a1", "r1"]
+    expect(items).to_have_count(2)
+    assert [i.get_attribute("data-item") for i in items.all()] == ["a1", "r1"]
     page.page.select_option("[data-test=filter-panel]", "")
     page.page.select_option("[data-test=filter-role]", "approver")
-    assert [i.get_attribute("data-item") for i in page.page.locator("[data-test=queue] li").all()] == ["spec-7"]
-    assert page.page.locator("[data-test=queue-count]").inner_text() == "1 of 3 waiting"
+    expect(items).to_have_count(1)
+    expect(items).to_have_attribute("data-item", "spec-7")
+    expect(page.page.locator("[data-test=queue-count]")).to_have_text("1 of 3 waiting")
     page.page.select_option("[data-test=filter-panel]", "alerts")
     page.page.wait_for_selector("[data-test=queue] [data-test=empty]")
     assert page.console == []
@@ -139,25 +143,22 @@ def test_the_queue_filters_by_panel_and_by_role(page: Page) -> None:
 def test_an_item_with_a_primary_action_runs_it(page: Page) -> None:
     page.sign_in()
     page.page.wait_for_selector("[data-item=spec-7] [data-test=item-action]")
-    assert page.page.locator("[data-item=a1] [data-test=item-action]").count() == 0
-    page.page.click("[data-item=spec-7] [data-test=item-action]")
+    expect(page.page.locator("[data-item=a1] [data-test=item-action]")).to_have_count(0)
+    with page.page.expect_response(lambda r: r.url.endswith("/api/panels/approvals/approve")) as answered:
+        page.page.click("[data-item=spec-7] [data-test=item-action]")
+    assert answered.value.ok
     portal: Any = page.portal
-    for _ in range(100):
-        if portal.approvals.approved:
-            break
-        page.page.wait_for_timeout(50)
     assert portal.approvals.approved == ["7"]
     assert page.console == []
 
 
 def test_a_read_only_portal_disables_the_action(browser: Any, tmp_path: Path) -> None:  # noqa: ANN401
     started = HomeHarness(tmp_path, read_only=True).start()
-    context = browser.new_context(viewport={"width": 1280, "height": 860})
+    context = new_context(browser)
     try:
         page = Page(context, started, tmp_path)
         page.sign_in()
-        page.page.wait_for_selector("[data-item=spec-7] [data-test=item-action]")
-        assert page.page.locator("[data-item=spec-7] [data-test=item-action]").is_disabled()
+        expect(page.page.locator("[data-item=spec-7] [data-test=item-action]")).to_be_disabled()
     finally:
         context.close()
         started.stop()

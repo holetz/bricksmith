@@ -44,8 +44,10 @@ def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, served: P
     page.page.locator("[data-job='1'] [data-test=run-now]").click()
     confirm = page.page.locator("[data-test=confirm]")
     expect(confirm).to_be_visible()
-    assert confirm.locator("h2").inner_text() == "Run Daily load now?"
-    assert page.page.locator("[data-test=confirm-command]").inner_text() == "databricks jobs run-now 1 --profile free"
+    expect(confirm.locator("h2")).to_have_text("Run Daily load now?", use_inner_text=True)
+    expect(page.page.locator("[data-test=confirm-command]")).to_have_text(
+        "databricks jobs run-now 1 --profile free", use_inner_text=True
+    )
     assert served.fake.started == []  # nothing starts before the person confirms
     page.page.locator("[data-test=confirm-cancel]").click()
     expect(confirm).to_have_count(0)
@@ -61,7 +63,9 @@ def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, served: P
 def test_repair_asks_with_the_repair_command_then_starts_it(page: Page, served: Portal) -> None:
     page.sign_in("#/jobs")
     page.page.locator("[data-test=failures] [data-test=repair]").first.click()
-    assert page.page.locator("[data-test=confirm] h2").inner_text() == "Repair run 11 of Daily load?"
+    expect(page.page.locator("[data-test=confirm] h2")).to_have_text(
+        "Repair run 11 of Daily load?", use_inner_text=True
+    )
     command = page.page.locator("[data-test=confirm-command]").inner_text()
     assert command == "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free"
     page.page.locator("[data-test=confirm-go]").click()
@@ -77,6 +81,8 @@ def test_a_read_only_portal_offers_no_button_and_starts_nothing(page: Page, serv
     page.page.wait_for_load_state("networkidle")  # /api/panels has answered: the absence is the mode, not a wait
     expect(page.page.locator("[data-test=run-now]")).to_have_count(0)
     expect(page.page.locator("[data-test=repair]")).to_have_count(0)
-    assert "databricks jobs run-now 1 --profile free" in page.page.locator("[data-job='1']").inner_text()
+    expect(page.page.locator("[data-job='1']")).to_contain_text(
+        "databricks jobs run-now 1 --profile free", use_inner_text=True
+    )
     assert served.fake.started == []
     assert page.console == []

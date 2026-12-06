@@ -2,9 +2,9 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import threading
-import time
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
@@ -18,6 +18,7 @@ from bricksmith.portal.panels.costs import Costs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_costs import DAILY, FAILED, FakeSql
 from tests.unit.portal.test_portal_costs_panel import Jobs
 
@@ -79,13 +80,8 @@ class Portal:
 
     def start(self) -> Portal:
         """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the portal did not start"
-        raise RuntimeError(msg)
+        serve(self.server, self._thread)
+        return self
 
     def stop(self) -> None:
         """Stop serving."""
@@ -115,37 +111,40 @@ def portal(served: Portal) -> Portal:
 
 def test_the_panel_is_in_engineering_with_its_state_word(page: Page) -> None:
     page.sign_in()
-    assert [s.lower() for s in page.page.locator(".nav-group h2").all_inner_texts()] == ["engineering"]
-    state = page.page.locator(".nav-group [data-panel=costs] [data-state]").inner_text().split()[-1]
-    assert state == "attention"
-    assert page.page.locator("[data-panel=costs] .count").inner_text() == "1"
+    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering"], ignore_case=True)
+    page.expect_nav_states({"costs": "attention"})
+    expect(page.page.locator("[data-panel=costs] .count")).to_have_text("1", use_inner_text=True)
     assert page.console == []
 
 
 def test_the_screen_shows_kpis_tables_charts_and_the_over_budget_alert_in_text(page: Page) -> None:
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=kpis]")
-    assert page.page.locator("[data-test=kpi-dbus]").inner_text() == "54.0"
-    assert page.page.locator("[data-test=kpi-cost]").inner_text() == "37.80 USD"
-    assert page.page.locator("[data-test=kpi-failed]").inner_text() == "2"
-    assert page.page.locator("[data-test=kpi-wasted]").inner_text() == "4.20 USD"
-    assert page.page.locator("[data-test=scope]").inner_text().startswith("bundle demo · 2 jobs")
+    expect(page.page.locator("[data-test=kpi-dbus]")).to_have_text("54.0", use_inner_text=True)
+    expect(page.page.locator("[data-test=kpi-cost]")).to_have_text("37.80 USD", use_inner_text=True)
+    expect(page.page.locator("[data-test=kpi-failed]")).to_have_text("2", use_inner_text=True)
+    expect(page.page.locator("[data-test=kpi-wasted]")).to_have_text("4.20 USD", use_inner_text=True)
+    expect(page.page.locator("[data-test=scope]")).to_have_text(
+        re.compile(r"^bundle demo · 2 jobs"), use_inner_text=True
+    )
     expect(page.page.locator("[data-test=daily-chart] canvas")).to_be_visible()
     expect(page.page.locator("[data-test=burn-cost] canvas")).to_be_visible()
-    assert page.page.locator("[data-test=daily-table] tbody tr").count() == 4
+    expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(4)
     jobs = page.page.locator("[data-test=top-jobs] tbody tr")
-    assert jobs.count() == 2
-    assert "load_orders" in jobs.first.inner_text()
-    assert "23.80 USD" in jobs.first.inner_text()
-    assert page.page.locator("[data-test=wasted] tbody tr").count() == 2
-    assert "900" in page.page.locator("[data-run='900']").inner_text()
+    expect(jobs).to_have_count(2)
+    expect(jobs.first).to_contain_text("load_orders", use_inner_text=True)
+    expect(jobs.first).to_contain_text("23.80 USD", use_inner_text=True)
+    expect(page.page.locator("[data-test=wasted] tbody tr")).to_have_count(2)
+    expect(page.page.locator("[data-run='900']")).to_contain_text("900", use_inner_text=True)
     alert = page.page.locator("[data-test=budget-alert]").inner_text()
     assert "over the budget of 30" in alert
     assert page.page.locator("[data-test=budget] [data-budget-state]").first.inner_text().endswith("over budget")
-    assert page.page.locator("[data-test=statements]").inner_text() == "4"
-    assert page.page.locator("[data-test=warehouse-dbus]").inner_text() == "2.5 DBU"
-    assert page.page.locator("[data-test=source]").inner_text() == "Databricks billing system tables"
-    assert "/api/2.0/sql/statements" in page.page.locator("[data-test=cli]").inner_text()
+    expect(page.page.locator("[data-test=statements]")).to_have_text("4", use_inner_text=True)
+    expect(page.page.locator("[data-test=warehouse-dbus]")).to_have_text("2.5 DBU", use_inner_text=True)
+    expect(page.page.locator("[data-test=source]")).to_have_text(
+        "Databricks billing system tables", use_inner_text=True
+    )
+    expect(page.page.locator("[data-test=cli]")).to_contain_text("/api/2.0/sql/statements", use_inner_text=True)
     page.shot("portal-costs")
     assert page.console == []
 
@@ -154,7 +153,7 @@ def test_the_window_and_the_read_again_button_ask_the_warehouse_again(page: Page
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=kpis]")
     # the shell's summary read already filled the cache for the default window: the screen reuses it
-    assert page.page.locator("[data-test=cache]").inner_text().startswith("Cached ")
+    expect(page.page.locator("[data-test=cache]")).to_have_text(re.compile(r"^Cached "), use_inner_text=True)
     before = len(served.sql.calls)
     assert before == 4
     page.page.select_option("[data-test=window]", "7")
@@ -162,7 +161,7 @@ def test_the_window_and_the_read_again_button_ask_the_warehouse_again(page: Page
     assert len(served.sql.calls) == before + 4
     page.page.click("[data-test=read-again]")
     expect(page.page.locator("[data-test=statements]")).to_have_text("12")
-    assert page.page.locator("[data-test=cache]").inner_text().startswith("Read just now")
+    expect(page.page.locator("[data-test=cache]")).to_have_text(re.compile(r"^Read just now"), use_inner_text=True)
     assert page.console == []
 
 
@@ -170,7 +169,7 @@ def test_the_window_and_the_read_again_button_ask_the_warehouse_again(page: Page
 def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None:
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=budget]")
-    assert "max_monthly_cost" in page.page.locator("[data-test=no-budget]").inner_text()
-    assert page.page.locator("[data-test=budget-alert]").count() == 0
-    assert page.page.locator(".nav-group [data-panel=costs] [data-state]").inner_text().split()[-1] == "ok"
+    expect(page.page.locator("[data-test=no-budget]")).to_contain_text("max_monthly_cost", use_inner_text=True)
+    expect(page.page.locator("[data-test=budget-alert]")).to_have_count(0)
+    page.expect_nav_states({"costs": "ok"})
     assert page.console == []
