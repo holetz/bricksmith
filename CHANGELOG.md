@@ -12,6 +12,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `naming.redundant_word` and `registry.reference_unknown`. A `Table` schema entry can reference the registry
   (`{"registry": True}` or a column name) and inherits its type and comment when written with a registry. See
   [Registry and naming checks](docs/how-to/registry.md#check-the-task-graph).
+- A Genie space is declared in Python (`GenieSpaceSpec` in the files listed by `[bundle] genie_spaces`) and rendered as a
+  `genie_spaces` bundle resource: table sources by task id resolve to the physical names of the project mappings, and the
+  serialized body is canonical (sorted arrays, content-derived ids), so rendering twice is byte-identical. Declarations
+  that break the documented API limits fail `bricksmith bundle validate`. A Free Edition deploy created the space, a second
+  deploy changed nothing and the destroy removed it. See [Genie spaces as code](docs/how-to/genie-spaces.md).
 - Period backfill controls. A `SliceTable` can declare `period_start`, and a plan for a period that ends before it is
   refused (`period_before_start`). `--skip-present` (with `--force` to override) on `run plan`, `run apply` and the
   deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.

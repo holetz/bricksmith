@@ -22,6 +22,56 @@ pytest_plugins = ["tests.fixtures.jvm", "tests.fixtures.remote", "tests.fixtures
 
 STALE_SESSION_SECONDS = 24 * 60 * 60
 
+# Variables that make git read settings or locations from the caller's environment instead of the test repository.
+GIT_ENVIRONMENT_EXACT = frozenset(
+    {
+        "GIT_CONFIG_COUNT",
+        "GIT_CONFIG_PARAMETERS",
+        "GIT_DIR",
+        "GIT_WORK_TREE",
+        "GIT_INDEX_FILE",
+        "GIT_COMMON_DIR",
+        "GIT_OBJECT_DIRECTORY",
+        "GIT_NAMESPACE",
+        "GIT_PREFIX",
+    }
+)
+GIT_ENVIRONMENT_PREFIXES = ("GIT_CONFIG_KEY_", "GIT_CONFIG_VALUE_")
+
+
+def isolate_git_environment(env: dict[str, str], empty_config: Path) -> None:
+    """Strip every injected git setting from ``env`` and point the global and system config at an empty file.
+
+    Agent harnesses and shells export ``GIT_CONFIG_COUNT``/``GIT_CONFIG_KEY_n``/``GIT_CONFIG_VALUE_n`` (for example to
+    set ``core.hooksPath``); git applies them to every repository, so they reach the temporary repositories the tests
+    create and run hooks or identities that belong to the caller. ``env`` is changed in place.
+    """
+    for name in list(env):
+        if name in GIT_ENVIRONMENT_EXACT or name.startswith(GIT_ENVIRONMENT_PREFIXES):
+            del env[name]
+    env["GIT_CONFIG_GLOBAL"] = str(empty_config)
+    env["GIT_CONFIG_SYSTEM"] = str(empty_config)
+
+
+_git_scratch: list[Path] = []
+
+
+def pytest_sessionstart(session: pytest.Session) -> None:
+    """Isolate git for every test of this process (an xdist worker runs its own session start too)."""
+    del session
+    scratch = Path(tempfile.mkdtemp(prefix="git-isolation-"))
+    empty_config = scratch / "empty-gitconfig"
+    empty_config.write_text("", encoding="utf-8")
+    isolate_git_environment(os.environ, empty_config)  # type: ignore[arg-type]
+    _git_scratch.append(scratch)
+
+
+def pytest_sessionfinish(session: pytest.Session) -> None:
+    """Remove the empty config directory this process created."""
+    del session
+    while _git_scratch:
+        shutil.rmtree(_git_scratch.pop(), ignore_errors=True)
+
 
 def pytest_configure(config: pytest.Config) -> None:
     """Give each pytest process its own basetemp so parallel runs never prune each other's directories.

@@ -61,6 +61,11 @@ run_as_service_principal = "<application-id>"
 Each selected bricksmith task runs through `bricksmith-run` with the project path of the deployed bundle files. A task that fails (or is blocked) ends `bricksmith-run` with exit code 5 and fails that job task, so the job run ends failed and orchestration and alerts see it. A monitor check that errors under the default `gate.on_error: warn` is recorded as an `error` outcome and does not fail the task; set `on_error: fail` to fail it. Redeploy the bundle after upgrading so the job installs a wheel with this behavior.
 Order inside the job mirrors the dependency graph.
 
+## Genie spaces
+
+A Genie space is declared in Python and rendered as a `genie_spaces` resource through `[bundle] genie_spaces`; see
+[Genie spaces as code](genie-spaces.md).
+
 ## Workflow tasks
 
 Databricks job tasks that are not bricksmith runs are task classes too, in the same tree and graph, selected like
