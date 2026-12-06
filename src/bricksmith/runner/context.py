@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import AuthorizationError, ConfigError, ValidationError
-from bricksmith.tasks.declaration import DATA, EXTERNAL, TEMPORAL
+from bricksmith.tasks.declaration import DATA, EXTERNAL, SLICEABLE, TEMPORAL
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -79,7 +79,7 @@ class TaskContext:
 
     def _sliced(self, *names: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
         """Return the ``(column, values)`` filter of the execution slice for a declared table, else nothing."""
-        chosen = self.execution.slice
+        chosen = self.execution.slice if self.entry.slice_mode in ("", SLICEABLE) else None
         column = chosen.column_of(*names) if chosen is not None and not chosen.everything else None
         return ((column, chosen.values),) if chosen is not None and column is not None else ()
 
@@ -115,8 +115,9 @@ class TaskContext:
         """Read an output of another task.
 
         A table the project declares under ``[slice.tables]`` is read filtered to the execution slice's values
-        (whole under ``all``). With ``segmented`` in a segment rerun, only the rows whose segment columns hold the
-        run's values are read (a table with none of the segment columns is refused); in a full run it reads every row.
+        (whole under ``all``, and whole for a task declared ``combines-partitions`` or ``not-applicable``). With
+        ``segmented`` in a segment rerun, only the rows whose segment columns hold the run's values are read (a table
+        with none of the segment columns is refused); in a full run it reads every row.
         """
         return self._read(DATA, name, segmented=segmented)
 
@@ -171,7 +172,7 @@ class TaskContext:
             options["provenance"] = dict(self._provenance)
         if self._sandbox is not None:
             options["sandbox"] = dict(self._sandbox)
-        scope = self.execution.slice
+        scope = self.execution.slice if self.entry.slice_mode in ("", SLICEABLE) else None
         names = (target.name, target.name.rsplit(".", 1)[-1], target.physical)
         column = scope.column_of(*names) if scope is not None else None
         if scope is not None and column is not None:
