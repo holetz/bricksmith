@@ -13,6 +13,7 @@ from bricksmith.dab.model import (
     KIND_CONDITION,
     KIND_FOR_EACH,
     KIND_RUN_JOB,
+    ClusterResource,
     Dependency,
     Environment,
     JobResource,
@@ -22,7 +23,7 @@ from bricksmith.dab.model import (
     Schedule,
     TableTrigger,
 )
-from bricksmith.dab.spec import COMPUTE_SERVERLESS, JobSpec, checked_parameters
+from bricksmith.dab.spec import COMPUTE_SERVERLESS, ClusterSpec, JobSpec, checked_parameters
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.diagnostics import ERROR, WARNING, Diagnostic
 from bricksmith.tasks.workflow import JOB_FIELDS
@@ -416,6 +417,7 @@ class _JobBuilder:
             parameters = {PERIOD_PARAMETER: "", **parameters}
         wheel = (self.settings.wheel,) if self.settings.wheel else ()
         flat = _flatten(tasks)
+        cluster = self.settings.clusters.get(spec.cluster)
         python_libraries = _unique(lib for t in flat if t.kind == "python_wheel" for lib in t.libraries)
         java_libraries = _unique(lib for t in flat if t.kind == "spark_jar" for lib in t.libraries)
         return JobResource(
@@ -448,7 +450,25 @@ class _JobBuilder:
             parameters=parameters,
             tags=dict(spec.tags),
             targets=spec.targets,
+            cluster=_cluster_resource(cluster) if cluster else None,
         )
+
+
+def _cluster_resource(cluster: ClusterSpec) -> ClusterResource:
+    """Return the resource of a declared cluster."""
+    return ClusterResource(
+        key=cluster.key,
+        spark_version=cluster.spark_version,
+        node_type_id=cluster.node_type_id,
+        num_workers=cluster.num_workers,
+        min_workers=cluster.min_workers,
+        max_workers=cluster.max_workers,
+        single_node=cluster.single_node,
+        data_security_mode=cluster.data_security_mode,
+        policy_id=cluster.policy_id,
+        spark_conf=dict(cluster.spark_conf),
+        custom_tags=dict(cluster.custom_tags),
+    )
 
 
 def _flatten(tasks: Iterable[JobTask]) -> list[JobTask]:
@@ -468,14 +488,19 @@ def _unique(items: Iterable[str]) -> tuple[str, ...]:
 def _check_serverless_tasks(
     spec: JobSpec, tasks: tuple[JobTask, ...], settings: BundleSettings, findings: Findings
 ) -> None:
-    """Refuse the task types serverless compute cannot run, and a JAR task on too old an environment."""
+    """Refuse the task types serverless compute cannot run, and a JAR task on too old an environment.
+
+    A job on a declared cluster runs on classic compute, where both restrictions are lifted.
+    """
+    if spec.cluster in settings.clusters:
+        return
     flat = _flatten(tasks)
     for task in flat:
         if task.kind == "spark_submit":
             findings.error(
                 "unsupported_serverless_task",
                 f"{spec.key}:{task.task_id}",
-                "SparkSubmit cannot run on serverless compute and jobs run on serverless only; use SparkJar instead",
+                "SparkSubmit cannot run on serverless compute; use SparkJar or select a bundle cluster",
             )
     has_jar = any(t.kind == "spark_jar" for t in flat)
     if (
