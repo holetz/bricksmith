@@ -9,6 +9,7 @@ from bricksmith.evolution.errors import (
     SchemaSpecError,
     StaleMigrationError,
 )
+from bricksmith.evolution.guard import GuardReport, Violation, guard
 from bricksmith.evolution.maintenance import (
     MaintenancePlan,
     MaintenanceSpec,
@@ -24,6 +25,7 @@ __all__ = [
     "Change",
     "Declaration",
     "EvolutionPolicy",
+    "GuardReport",
     "MaintenancePlan",
     "MaintenanceSpec",
     "MigrationBlockedError",
@@ -34,9 +36,11 @@ __all__ = [
     "SchemaSpecError",
     "StaleMigrationError",
     "TableSchema",
+    "Violation",
     "apply_plan",
     "compare_types",
     "diff_schemas",
+    "guard",
     "load_declaration",
     "migrate",
     "parse_declaration",
