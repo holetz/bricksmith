@@ -80,6 +80,32 @@ store.delete(...)
 ```
 
 Volumes are named explicitly; several can share one schema and no naming per model is required.
+
+### Large files, directories and the model layout
+
+`read` and `write` stay bounded by `max_bytes`. A larger file moves through a stream: it is read and
+written in 1 MiB chunks and never loaded whole, and the SHA-256 of the exact bytes moved comes back
+with the byte count.
+
+```python
+sent = store.upload_file("exports/big.parquet", "/tmp/big.parquet")      # FileTransfer(path, size, sha256)
+got = store.download_file("exports/big.parquet", "/tmp/copy.parquet")    # appears only when complete
+assert sent.sha256 == got.sha256
+store.mkdir("exports/2026/05")                                           # parents included
+store.list("exports", recursive=True)                                    # names like 2026/05/a.csv, directories too
+store.delete("exports", recursive=True)                                  # a non-empty directory needs recursive=True
+```
+
+A download lands in a temporary sibling and is renamed once the body is complete, so a failed
+transfer leaves no partial file. Both shipped clients implement `StreamingVolumeClient`; a custom
+`VolumeClient` that only has the byte methods keeps working for those and is refused clearly by the
+streaming and directory calls.
+
+A model task can ask for its three working directories with `ModelVolumePaths("scorecard")`:
+`models/scorecard/tables`, `.../tracking` (temporary files of the tracking server) and
+`.../artifacts`, from the model id and an optional prefix only. `paths.ensure(store, environment)`
+creates them for a development environment (`free` and `dev` by default, `dev_environments=` to
+change) and raises `ModelError` for any other, so a task never provisions a shared volume.
 Paths must be relative, `/`-separated, without `..`, `.`, empty segments, backslashes or control
 characters; reads and writes are capped by `max_bytes`.
 

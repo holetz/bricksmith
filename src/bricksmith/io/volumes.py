@@ -119,6 +119,14 @@ class _HashingReader:
         self._chunk = chunk_size
         self.count = 0
 
+    def seekable(self) -> bool:
+        """Report a one-pass stream: the hash and count only make sense without rewinding."""
+        return False
+
+    def readable(self) -> bool:
+        """Report that the reader is readable."""
+        return True
+
     def read(self, size: int = -1) -> bytes:
         """Read at most one chunk (``size`` of ``-1`` means one chunk, never the whole file)."""
         data = self._source.read(self._chunk if size is None or size < 0 else min(size, self._chunk))

@@ -193,3 +193,20 @@ def test_filesystem_refuses_deleting_the_root(tmp_path: Path) -> None:
     (tmp_path / "vol").mkdir()
     with pytest.raises(PathError):
         client.delete("/Volumes", recursive=True)
+
+
+def test_upload_reader_is_a_one_pass_stream(tmp_path: Path) -> None:
+    """The SDK probes ``seekable``; the hashing reader must say it is not and must cap each read at a chunk."""
+    seen: list[BinaryIO] = []
+
+    class Spy(FilesystemVolumeClient):
+        def upload_stream(self, path: str, stream: BinaryIO, *, overwrite: bool) -> None:
+            seen.append(stream)
+            assert stream.seekable() is False
+            assert len(stream.read(10 * CHUNK)) <= CHUNK
+            super().upload_stream(path, stream, overwrite=overwrite)
+
+    (tmp_path / "s.bin").write_bytes(b"x" * (3 * CHUNK))
+    store = ArtifactStore(VOLUME, Spy(tmp_path / "vol"))
+    store.upload_file("s.bin", tmp_path / "s.bin")
+    assert seen
