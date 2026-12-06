@@ -88,3 +88,33 @@ deployed. Nothing is truncated silently.
 Deploying is the ordinary bundle flow: `bricksmith.dab:load_resources` adds each space with the `databricks-bundles`
 `add_genie_space` call, so it needs the `bundle` extra and a Databricks CLI that supports the `genie_spaces` resource.
 Preview with `bundle plan` and apply with `bundle apply` as described in [Bundles and jobs](bundles-and-jobs.md).
+
+## Test a deployed space
+
+`bricksmith bundle genie-test` is a quality gate for one declared space that is already deployed. It needs an explicit
+profile, because it asks the space questions as you:
+
+```bash
+bricksmith --profile <profile> bundle genie-test --project . --space sales               # sample questions
+bricksmith --profile <profile> bundle genie-test --project . --space sales --benchmark   # plus a benchmark run
+```
+
+The space is found by `--space-id`, or else as the one deployed space whose title equals the declared `title`; no match
+or several matches is a usage error that lists the candidates.
+
+- **Sample questions.** Each declared `sample_questions` entry is asked in a new conversation through the Genie
+  Conversation API. A question passes only when the answer executed a SQL statement and that statement `SUCCEEDED`; an
+  answer with text only, a failed message or a failed statement fails.
+- **Caller identity.** Each executed statement is looked up in query history and must have run as the identity that
+  asked (the profile's current user). Query history can lag, so the lookup is retried a few times; a statement that
+  never appears fails as `identity-unverified`, distinct from a statement that ran as someone else.
+- **Benchmarks.** `--benchmark` starts a benchmark evaluation of the space's benchmark questions, waits for it (at most
+  `--timeout` seconds, default 1200) and stores the result as `<UTC time>-<run id>.json` under `--history` (default
+  `.bricksmith/genie/<space>/`; commit it if the team should share the baseline). The platform's assessment of each
+  question is the verdict: `GOOD` is pass, `BAD` is fail, `NEEDS_REVIEW` is review. The run is compared question by
+  question, by question text, with the latest stored run that finished: a question that went from pass to fail is a
+  regression. Other changes, new questions and removed questions are listed without failing. A run that does not
+  finish `DONE` fails and is stored but never used as a baseline.
+
+Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts and each change. The checks call the
+Databricks SDK, so they need the `sdk` extra.
