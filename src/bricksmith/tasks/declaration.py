@@ -20,6 +20,11 @@ type VariantValue = str | int | float | bool
 DATA = "data"
 EXTERNAL = "external"
 TEMPORAL = "temporal"
+#: The declared behaviors of a task under an execution slice.
+SLICEABLE = "sliceable"
+COMBINES_PARTITIONS = "combines-partitions"
+NOT_APPLICABLE = "not-applicable"
+SLICE_MODES = (SLICEABLE, COMBINES_PARTITIONS, NOT_APPLICABLE)
 #: Context read methods understood by static inference, and the dependency kind each one yields.
 READ_METHODS: dict[str, str] = {"read": DATA, "read_external": EXTERNAL, "read_state": TEMPORAL}
 #: The declaration attributes every task class accepts, merged along its inheritance chain.
@@ -37,6 +42,7 @@ FIELDS = (
     "external_sinks",
     "protected",
     "operations",
+    "slice_mode",
 )
 
 PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -80,6 +86,7 @@ class TaskDeclaration:
     external_sinks: tuple[str, ...] = ()
     protected: bool = False
     operations: tuple[str, ...] = ()
+    slice_mode: str = ""
     options: Mapping[str, object] = field(default_factory=dict)
 
 
@@ -165,6 +172,15 @@ def _flag(value: object, what: str) -> bool:
     return value
 
 
+def _slice_mode(value: object) -> str:
+    if value is None:
+        return ""
+    if value not in SLICE_MODES:
+        msg = f"slice_mode must be one of {', '.join(SLICE_MODES)}, got {value!r}"
+        raise _fail(msg)
+    return str(value)
+
+
 def variant_key(variant: Mapping[str, VariantValue]) -> str:
     """Return the stable text of a parameter variant, for example ``region=north,window=7``."""
     return ",".join(f"{key}={variant[key]}" for key in sorted(variant))
@@ -217,5 +233,6 @@ def make_declaration(
         external_sinks=_strings(values.get("external_sinks", ()), "external_sinks"),
         protected=_flag(values.get("protected", False), "protected"),
         operations=_strings(values.get("operations", ()), "operations"),
+        slice_mode=_slice_mode(values.get("slice_mode")),
         options=plain_mapping(options or {}, "options"),
     )

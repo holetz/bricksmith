@@ -238,6 +238,7 @@ def _check_declaration(cls: type[Task], entry: PlanEntry) -> None:
         "protected": ([declared.protected] * len(planned), [t.protected for t in entry.targets[: len(planned)]]),
         "external_sinks": (sorted(declared.external_sinks), entry.sinks),
         "ops": (declared.ops, entry.ops),
+        "slice_mode": (declared.slice_mode, entry.slice_mode),
     }
     drift = [name for name, (now, then) in found.items() if _plain(now) != _plain(then)]
     if drift:

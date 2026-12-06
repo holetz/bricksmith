@@ -202,6 +202,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         ops=node.ops,
         period=period,
         segments=segments,
+        slice_mode=node.slice_mode,
     )
 
 

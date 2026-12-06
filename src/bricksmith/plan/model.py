@@ -185,10 +185,13 @@ class PlanEntry:
     ops: Mapping[str, object] = field(default_factory=dict)
     period: Period | None = None
     segments: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    slice_mode: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``sinks``, ``ops``, ``period`` and ``segments`` appear only when present."""
+        """Return the serializable form; ``sinks``, ``ops``, ``period``, ``segments`` and ``slice_mode`` when set."""
         extra: dict[str, object] = {"sinks": list(self.sinks)} if self.sinks else {}
+        if self.slice_mode:
+            extra["slice_mode"] = self.slice_mode
         if self.segments:
             extra["segments"] = segments_dict(self.segments)
         if self.ops:
@@ -229,6 +232,7 @@ class PlanEntry:
             ops=dict(data.get("ops") or {}),
             period=_period(data.get("period")),
             segments=segments_tuple(data.get("segments")),
+            slice_mode=str(data.get("slice_mode", "")),
         )
 
 

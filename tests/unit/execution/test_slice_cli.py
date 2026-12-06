@@ -23,6 +23,7 @@ PROJECT = """
 
 
     class RawVisits(OverwriteTable):
+        slice_mode = "sliceable"
         schema = {"zone": "string", "visits": "bigint"}
 
         def build(self, ctx):
@@ -30,6 +31,7 @@ PROJECT = """
 
 
     class ZoneVisits(OverwriteTable):
+        slice_mode = "sliceable"
         schema = {"zone": "string", "visits": "bigint"}
         reads = ("raw_visits",)
 
