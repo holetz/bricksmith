@@ -476,3 +476,57 @@ def _has_column(schema: TableSchema, name: str) -> bool:
 
 def plan_map_names(plan: Any) -> Any:  # noqa: ANN401
     return type("Names", (), {"names": tuple(t.table for t in plan.tables), "watch_jobs": ()})()
+
+
+# --- command line ----------------------------------------------------------------------------------------------------
+
+
+def test_rename_columns_command_previews_rehearses_then_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    spark = FakeSpark({ORDERS: orders(), LINES: lines()})
+    monkeypatch.setattr("bricksmith.evolution.cli._relocation_clients", lambda _args: (spark, FakeWorkspace()))
+    monkeypatch.setattr("bricksmith.evolution.cli._schema_reader", lambda _spark: spark.read)
+    path = tmp_path / "renames.toml"
+    path.write_text(
+        'rehearsal_schema = "c.scratch"\n[tables."c.s.orders"]\ncust_no = "customer_id"\n[tables."c.s.lines"]\n',
+        "utf-8",
+    )
+    assert main(["schema", "rename-columns", str(path)]) == 0
+    out = capsys.readouterr().out
+    assert "apply would refuse: c.s.orders: no rehearsal" in out
+    assert "preview only" in out
+    assert spark.changes == []
+    assert main(["schema", "rename-columns", str(path), "--apply"]) == 4
+    assert "no rehearsal" in capsys.readouterr().err
+    assert spark.changes == []
+    assert main(["schema", "rename-columns", str(path), "--rehearse"]) == 0
+    out = capsys.readouterr().out
+    assert "rehearsal c.s.orders on c.scratch._bs_rename_rehearsal_1_orders: passed" in out
+    assert "not rehearsed: c.s.lines: add foreign key fk_order" in out
+    assert main(["schema", "rename-columns", str(path), "--apply", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["restore"] == [
+        "RESTORE TABLE `c`.`s`.`orders` TO VERSION AS OF 1",
+        "RESTORE TABLE `c`.`s`.`lines` TO VERSION AS OF 1",
+    ]
+    assert payload["journal"] == str(tmp_path / "renames.journal.json")
+    assert _has_column(spark.read(ORDERS), "customer_id")
+
+
+def test_rename_columns_command_exits_4_on_a_refused_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    spark = FakeSpark({ORDERS: orders()})
+    monkeypatch.setattr("bricksmith.evolution.cli._relocation_clients", lambda _args: (spark, FakeWorkspace()))
+    monkeypatch.setattr("bricksmith.evolution.cli._schema_reader", lambda _spark: spark.read)
+    path = tmp_path / "renames.json"
+    path.write_text('{"tables": {"c.s.orders": {"absent": "x"}}, "rehearsal_schema": "c.x"}', "utf-8")
+    assert main(["schema", "rename-columns", str(path)]) == 4
+    assert "refused: c.s.orders" in capsys.readouterr().out
+    assert main(["schema", "rename-columns", str(path), "--rehearse"]) == 4
+    assert spark.changes == []

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from bricksmith.evolution.codemod import apply_codemod
@@ -10,6 +11,8 @@ from bricksmith.evolution.column_rename import parse_column_rename_map
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 MAP = parse_column_rename_map(
     {
@@ -84,3 +87,24 @@ def test_binary_and_skipped_directories_are_ignored(tmp_path: Path) -> None:
     (tmp_path / "bad.py").write_bytes(b"\xff\xfe orders cust_no")
     plan = plan_column_codemod(tmp_path, MAP)
     assert plan.plan.edits == ()
+
+
+def test_rename_codemod_command_previews_then_writes_and_skips_the_map(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    path = tmp_path / "renames.toml"
+    path.write_text('rehearsal_schema = "c.x"\n[tables."c.s.orders"]\ncust_no = "customer_id"\n', "utf-8")
+    (tmp_path / "renames.journal.json").write_text('{"note": "orders cust_no"}\n', "utf-8")
+    task = tmp_path / "task.py"
+    task.write_text('SOURCE = "c.s.orders"\nKEY = "cust_no"\n', "utf-8")
+    assert main(["schema", "rename-codemod", str(path), "--root", str(tmp_path)]) == 0
+    out = capsys.readouterr().out
+    assert '+KEY = "customer_id"' in out
+    assert "preview only" in out
+    assert "cust_no" in task.read_text("utf-8")
+    assert main(["schema", "rename-codemod", str(path), "--root", str(tmp_path), "--apply", "--json"]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] == ["task.py"]
+    assert task.read_text("utf-8") == 'SOURCE = "c.s.orders"\nKEY = "customer_id"\n'
+    assert "cust_no" in path.read_text("utf-8")
