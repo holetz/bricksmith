@@ -12,6 +12,19 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
   screen shows the same summary through a Diagnose button on each failed run (read-only, bundle runs only). The
   report-based `--report-in ... --task` form is unchanged. See [Operations](docs/how-to/operations.md).
+- Period backfill controls. A `SliceTable` can declare `period_start`, and a plan for a period that ends before it is
+  refused (`period_before_start`). `--skip-present` (with `--force` to override) on `run plan`, `run apply` and the
+  deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
+  `--batch N` groups a `--period first..last` range into `ceil(periods / N)` plans, each period running oldest first.
+  `bricksmith run gaps --period FIRST..LAST` lists the periods with no rows. See [Planning, running and replaying tasks](docs/how-to/running.md#backfill-controls).
+- Model scoring runs on the Spark executors: given a Spark DataFrame, `predict_task` scores batch-wise with `mapInPandas` (the
+  pinned version is loaded once on the driver, the output is lazy) and `evaluate_task` computes accuracy, AUC, KS, log loss,
+  positive rate and an optional score-band table with Spark aggregations, equal to the row-based result within 1e-9. Neither
+  collects the population to the driver; lists of rows keep the driver path. See [Models](docs/how-to/models.md).
+- `bricksmith schema guard --base <ref>` fails (exit 4) when a table task removes a column or makes a narrowing or
+  incompatible type change since a git ref without declaring it (`renames`, `destructive`, `narrowing`, `incompatible`).
+  It builds both declared snapshots statically, with no workspace access. See [Schema evolution](docs/how-to/schema-evolution.md).
+
 - A static copier template for new projects lives in `template/`: five neutral questions (project name, logical catalog and
   schema, shared or dedicated scopes, optional Claude Code guidance), a pinned `bricksmith` dependency, synthetic tasks and a
   registry seed. It runs nothing on render or update (no hooks, tasks or CI) and never renders `.env`. A real copier run rendered
