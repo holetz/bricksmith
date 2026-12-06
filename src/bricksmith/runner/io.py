@@ -52,6 +52,21 @@ def segment_filter(
     return kept
 
 
+def slice_properties(scope: Mapping[str, object]) -> dict[str, str]:
+    """Return the ``bricksmith.slice.*`` table properties that record the scope of a write's ``slice`` option."""
+    from bricksmith.slicing import ALL, PROPERTY_PREFIX  # noqa: PLC0415 - keep the import light
+
+    values = scope.get("values")
+    listed = [str(v) for v in values] if isinstance(values, list | tuple) else []  # pyright: ignore[reportUnknownVariableType]
+    facts = {
+        "dimension": str(scope.get("dimension", "")),
+        "column": str(scope.get("column", "")),
+        "values": ",".join(listed) or ALL,
+        "selection": str(scope.get("selection", "")),
+    }
+    return {PROPERTY_PREFIX + key: value for key, value in facts.items()}
+
+
 class ExternalProvider(Protocol):
     """Reads declared external inputs and writes declared external sinks (see ``bricksmith.io``)."""
 
@@ -65,11 +80,16 @@ class ExternalProvider(Protocol):
 
 
 class InMemoryTableIO:
-    """Thread-safe fake backed by a dictionary; ``writes`` records every call in order."""
+    """Thread-safe fake backed by a dictionary; ``writes`` records every call in order.
+
+    A write carrying a ``slice`` option replaces only the rows of the slice's values (refusing rows outside them)
+    and keeps the scope in ``properties[physical]`` under the ``bricksmith.slice.*`` keys.
+    """
 
     def __init__(self, tables: dict[str, object] | None = None) -> None:
         """Start with ``tables`` keyed by physical name."""
         self.tables: dict[str, object] = dict(tables or {})
+        self.properties: dict[str, dict[str, str]] = {}
         self.writes: list[tuple[str, str]] = []
         self.reads: list[str] = []
         self._lock = threading.Lock()
@@ -100,12 +120,38 @@ class InMemoryTableIO:
         data: object,
         *,
         operation: str,
-        options: Mapping[str, object] | None = None,  # noqa: ARG002 - interface
+        options: Mapping[str, object] | None = None,
     ) -> None:
-        """Store ``data`` and record the write."""
+        """Store ``data`` (within the slice of a ``slice`` option) and record the write."""
+        scope = (options or {}).get("slice")
         with self._lock:
+            if isinstance(scope, dict):
+                data = self._narrowed(physical, data, scope)  # pyright: ignore[reportUnknownArgumentType]
+                self.properties.setdefault(physical, {}).update(slice_properties(scope))  # pyright: ignore[reportUnknownArgumentType]
             self.tables[physical] = data
             self.writes.append((physical, operation))
+
+    def _narrowed(self, physical: str, data: object, scope: Mapping[str, object]) -> object:
+        """Return the table after replacing only the slice's rows with ``data``; refuse rows outside the slice."""
+        values = scope.get("values")
+        if not isinstance(values, list | tuple) or not values:
+            return data
+        column, kept = str(scope.get("column")), {str(v) for v in values}  # pyright: ignore[reportUnknownVariableType]
+        rows = _rows(physical, data)
+        outside = [row for row in rows if str(row.get(column)) not in kept]
+        if outside:
+            msg = f"{physical}: {len(outside)} row(s) lie outside the slice {column} in {sorted(kept)}; nothing written"
+            raise ValidationError(msg)
+        existing = self.tables.get(physical)
+        others = [row for row in _rows(physical, existing) if str(row.get(column)) not in kept] if existing else []
+        return others + rows
+
+
+def _rows(physical: str, data: object) -> list[dict[str, object]]:
+    if not isinstance(data, list | tuple) or not all(isinstance(row, dict) for row in data):  # pyright: ignore[reportUnknownVariableType]
+        msg = f"the in-memory table {physical!r} is not a list of rows; it cannot be written by slice"
+        raise ValidationError(msg)
+    return list(data)  # pyright: ignore[reportUnknownArgumentType]
 
 
 class UnconfiguredTableIO:
