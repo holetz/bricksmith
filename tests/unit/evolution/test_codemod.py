@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING
 
 from bricksmith.evolution.codemod import apply_codemod, plan_codemod, rewrite_text
@@ -9,6 +10,8 @@ from bricksmith.evolution.relocate import parse_relocation_map
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 RELOCATION = parse_relocation_map(
     {"moves": {"lake.sales.orders": "lake.sales.orders_v2", "lake.raw.items": "lake.core.items"}}
@@ -88,3 +91,21 @@ def test_include_patterns_narrow_the_scan(tmp_path: Path) -> None:
     fixture_repo(tmp_path)
     plan = plan_codemod(tmp_path, RELOCATION, include=("*.txt",))
     assert [e.relative for e in plan.edits] == ["notes.txt"]
+
+
+def test_codemod_command_previews_then_writes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    repo = tmp_path / "repo"
+    files = fixture_repo(repo)
+    moves = tmp_path / "moves.json"
+    moves.write_text('{"moves": {"lake.sales.orders": "lake.sales.orders_v2"}}', "utf-8")
+    assert main(["schema", "codemod", str(moves), "--root", str(repo), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["references"] == 3
+    assert payload["written"] == []
+    assert (repo / "src/job.py").read_text("utf-8") == files["src/job.py"]
+    assert main(["schema", "codemod", str(moves), "--root", str(repo), "--include", "*.py", "--apply"]) == 0
+    assert "written" in capsys.readouterr().out
+    assert "orders_v2" in (repo / "src/job.py").read_text("utf-8")
+    assert (repo / "docs/notes.md").read_text("utf-8") == files["docs/notes.md"]

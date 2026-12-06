@@ -338,3 +338,42 @@ def test_a_journal_for_another_target_is_ignored(tmp_path: Path) -> None:
     path.write_text("not json", "utf-8")
     with pytest.raises(RelocationSpecError, match="cannot read journal"):
         Journal.read(path)
+
+
+# --- command line ----------------------------------------------------------------------------------------------------
+
+
+def test_relocate_command_previews_then_applies(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    import json  # noqa: PLC0415
+
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    spark = FakeSpark({"c.s.orders": 5, "c.s.items": 3})
+    monkeypatch.setattr("bricksmith.evolution.cli._relocation_clients", lambda _args: (spark, FakeWorkspace([])))
+    path = tmp_path / "moves.toml"
+    path.write_text('[moves]\n"c.s.orders" = "c.s.orders_v2"\n"c.s.items" = "c.t.items"\n', "utf-8")
+    assert main(["schema", "relocate", str(path)]) == 0
+    assert "preview only" in capsys.readouterr().out
+    assert spark.changes == []
+    assert not (tmp_path / "moves.journal.json").exists()
+    assert main(["schema", "relocate", str(path), "--apply", "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["applied"] == ["c.s.orders -> c.s.orders_v2", "c.s.items -> c.t.items"]
+    assert payload["journal"] == str(tmp_path / "moves.journal.json")
+    assert set(spark.tables) == {"c.s.orders_v2", "c.t.items"}
+
+
+def test_relocate_command_exits_4_on_a_refused_plan(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    spark = FakeSpark({"c.s.a": 1, "d.s.a": 1})
+    monkeypatch.setattr("bricksmith.evolution.cli._relocation_clients", lambda _args: (spark, FakeWorkspace([])))
+    path = tmp_path / "moves.json"
+    path.write_text('{"moves": {"c.s.a": "d.s.a"}, "allow_copy": true}', "utf-8")
+    assert main(["schema", "relocate", str(path), "--apply", "--journal", str(tmp_path / "j.json")]) == 4
+    assert "refused" in capsys.readouterr().out
+    assert spark.changes == []
