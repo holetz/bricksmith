@@ -163,6 +163,34 @@ an unexpired declaration passes. Every other difference stays `registry.type_mis
 `override.table_unknown` and `override.column_unknown` (errors) for declarations that name nothing the registry
 defines. `--today` makes expiry deterministic in CI. Comments in existing projects are not migrated automatically.
 
+## Stamp descriptions with provenance
+
+A description can say who read it and what it was checked against. Two optional fields work on a base column, a
+table and a table's column override:
+
+```toml
+[[columns]]
+name = "customer_id"
+type = "string"
+description = "Stable customer key."
+reviewed = "2026-12-01"                                    # a person read the wording that day
+verified_against = "3f2a9c1:src/shop/customers.py:10-42"   # commit, path and optional lines it was checked against
+```
+
+`verified_against` is `<commit>:<path>` or `<commit>:<path>:<start>-<end>` (1-based, inclusive; the commit is
+`git rev-parse HEAD` when you checked). `registry check --repo <root>` (default `.`) compares the cited code at that
+commit with the working tree: a change fails `provenance.stale` (error), so the stamp falls with the code and the
+description must be checked again. A commit or path git cannot show is the warning `provenance.unverifiable`.
+Malformed stamps fail when the registry loads.
+
+```bash
+bricksmith registry provenance          # coverage: verified, stale, unverifiable, reviewed, unstamped
+bricksmith registry provenance --json
+```
+
+The coverage report is read-only and lists every described entry with its state and the share that is verified.
+Writing the descriptions is up to you; nothing here generates them.
+
 ## Schema columns that reference the registry
 
 A `Table` task's `schema` entry can inherit its type and description from the registry instead of repeating them:
