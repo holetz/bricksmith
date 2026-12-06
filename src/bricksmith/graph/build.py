@@ -7,10 +7,11 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from bricksmith.graph.model import AFTER, Edge, Output, TaskGraph, TaskNode, resolve_foreign_keys
+from bricksmith.graph.model import AFTER, Edge, Output, ReadLevel, TaskGraph, TaskNode, resolve_foreign_keys
 from bricksmith.tasks.declaration import DATA, EXTERNAL, PLACEHOLDER, VariantValue, variant_key
 from bricksmith.tasks.diagnostics import ERROR, EXEMPT, WARNING, Diagnostic
 from bricksmith.tasks.discovery import DECLARED, Discovery, ReadSite, TaskDefinition, discover
+from bricksmith.tasks.naming import Naming, read_levels, resolve_naming
 from bricksmith.tasks.project import Exemption, Project, load_project
 
 if TYPE_CHECKING:
@@ -24,9 +25,8 @@ _QUALIFIED_PARTS = 3
 
 
 class _Builder:
-    def __init__(self, catalogs: Mapping[str, str], schemas: Mapping[str, str]) -> None:
-        self.catalogs = catalogs
-        self.schemas = schemas
+    def __init__(self, naming: Naming) -> None:
+        self.naming = naming
         self.diagnostics: list[Diagnostic] = []
         self.nodes: dict[str, TaskNode] = {}
         self.reads: dict[str, tuple[ReadSite, ...]] = {}
@@ -92,8 +92,7 @@ class _Builder:
             self.report("unknown_placeholder", task_id, message, node)
 
     def physical(self, logical: str) -> str:
-        catalog, schema, name = logical.split(".")
-        return f"{self.catalogs.get(catalog, catalog)}.{self.schemas.get(schema, schema)}.{name}"
+        return self.naming.physical(logical)
 
     def outputs(self) -> tuple[Output, ...]:
         for task_id in sorted(self.nodes):
@@ -268,21 +267,31 @@ def _exempt(diagnostics: Iterable[Diagnostic], exemptions: tuple[Exemption, ...]
     return result
 
 
+def graph_naming(project: Project, context: ExecutionContext | None = None, target: str | None = None) -> Naming:
+    """Return the naming of ``target`` (default: the context's bundle target) with the context's explicit mappings."""
+    chosen = target if target is not None else (context.bundle_target if context else None)
+    if context is None:
+        return resolve_naming(project, chosen)
+    return resolve_naming(project, chosen, values=context.naming, catalogs=context.catalogs, schemas=context.schemas)
+
+
 def build_graph(
     discovery: Discovery,
     project: Project,
     *,
     context: ExecutionContext | None = None,
     today: date | None = None,
+    target: str | None = None,
 ) -> TaskGraph:
     """Build the complete graph and validate it; findings are diagnostics, never exceptions.
 
-    Physical names come from the project mappings, overridden by the context mappings when a
-    context is given. ``today`` decides which exemptions are still live (default: current UTC date).
+    Physical names come from the project mappings, the ``[targets.<target>]`` overlay and prefixes
+    (``target`` defaults to the context's bundle target), and the context's explicit mappings, which
+    win. A target that declares ``read_fallback`` also gives the graph its read levels. ``today``
+    decides which exemptions are still live (default: current UTC date).
     """
-    catalogs = {**project.catalogs, **(context.catalogs if context else {})}
-    schemas = {**project.schemas, **(context.schemas if context else {})}
-    builder = _Builder(catalogs, schemas)
+    naming = graph_naming(project, context, target)
+    builder = _Builder(naming)
     for definition in discovery.definitions:
         for variant in definition.declaration.variants or ({},):
             builder.add(definition, variant)
@@ -292,18 +301,27 @@ def build_graph(
     builder.cycles()
     found = sorted({*discovery.diagnostics, *builder.diagnostics})
     current = today or datetime.now(tz=UTC).date()
+    levels = read_levels(project, naming, values=context.naming if context else None)
     return TaskGraph(
         tasks=tuple(builder.nodes[task_id] for task_id in sorted(builder.nodes)),
         outputs=outputs,
         edges=tuple(sorted(builder.edges, key=Edge.sort_key)),
         diagnostics=tuple(sorted(_exempt(found, project.exemptions, current))),
         root=project.root,
+        read_levels=tuple(
+            ReadLevel(level.target, {output.name: level.physical(output.name) for output in outputs})
+            for level in levels
+        ),
     )
 
 
 def load_graph(
-    root: Path | str = ".", *, context: ExecutionContext | None = None, today: date | None = None
+    root: Path | str = ".",
+    *,
+    context: ExecutionContext | None = None,
+    today: date | None = None,
+    target: str | None = None,
 ) -> TaskGraph:
     """Load the project file under ``root``, discover its tasks offline and build the graph."""
     project = load_project(root)
-    return build_graph(discover(project), project, context=context, today=today)
+    return build_graph(discover(project), project, context=context, today=today, target=target)
