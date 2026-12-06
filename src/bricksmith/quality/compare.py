@@ -18,27 +18,35 @@ def is_frame(data: object) -> bool:
     return hasattr(data, "groupBy") and hasattr(data, "schema")
 
 
-def compare(
+def compare(  # noqa: PLR0913 - keyword-only report options
     left: Any,  # noqa: ANN401
     right: Any,  # noqa: ANN401
     plan: ComparisonPlan,
     *,
     sample_limit: int | None = None,
     numeric_severity: bool = False,
+    breakdown_limit: int | None = None,
 ) -> ComparisonReport:
     """Compare two Spark DataFrames (remotely) or two row lists under ``plan``.
 
     ``numeric_severity`` (off by default) adds the largest finite absolute deviation per numeric column and orders
-    mismatch samples (which still need ``sample_limit``) by it.
+    mismatch samples (which still need ``sample_limit``) by it. ``breakdown_limit`` (off by default) groups each
+    column's mismatches by ``(left, right)`` pair and keeps that many groups, read with
+    :meth:`ComparisonReport.column_breakdown`.
     """
+    options: dict[str, Any] = {
+        "sample_limit": sample_limit,
+        "numeric_severity": numeric_severity,
+        "breakdown_limit": breakdown_limit,
+    }
     if is_frame(left) and is_frame(right):
         from bricksmith.quality.spark import compare_frames  # noqa: PLC0415
 
-        return compare_frames(left, right, plan, sample_limit=sample_limit, numeric_severity=numeric_severity)
+        return compare_frames(left, right, plan, **options)
     if is_frame(left) or is_frame(right):
         msg = "compare two Spark DataFrames or two row lists, not a mix"
         raise TypeError(msg)
-    return compare_rows(left, right, plan, sample_limit=sample_limit, numeric_severity=numeric_severity)
+    return compare_rows(left, right, plan, **options)
 
 
 def plan_for_frames(  # noqa: PLR0913 - mirrors plan_comparison
