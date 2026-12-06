@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Schema evolution and maintenance"
-description: "How to declare a target table, plan its Delta migration and run maintenance."
+description: "How to declare a target table, plan its Delta migration, rename or move tables and run maintenance."
 resource: "src/bricksmith/evolution/**"
-timestamp: "2026-11-30T01:00:00-03:00"
+timestamp: "2026-12-06T11:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -97,6 +97,49 @@ for machine output). The base is extracted with `git archive` into a temporary d
 
 A task whose declaration cannot be read at HEAD but existed at the base fails as `invalid_declaration`, so a broken
 file cannot hide a drop. Tasks are matched by task id, so a table that moves to another physical name is not a drop.
+
+## Rename or move tables
+
+Column renames live in the declaration; whole tables move with a relocation map, TOML or JSON:
+
+```toml
+allow_copy = false                   # true allows cross-catalog moves (a copy; history is lost)
+watch_jobs = ["nightly_load"]        # optional; jobs that block the move while they run
+
+[moves]
+"main.sales.orders" = "main.sales.orders_v2"   # rename in place
+"main.raw.items" = "main.core.items"           # move to another schema of the same catalog
+```
+
+```bash
+bricksmith schema relocate moves.toml            # preview: strategy, state, rows, version, running jobs
+bricksmith schema relocate moves.toml --apply    # run, verify and journal each move
+bricksmith schema codemod moves.toml --root .    # preview the reference rewrite as a diff
+bricksmith schema codemod moves.toml --apply     # write it
+```
+
+A move inside one catalog is `ALTER TABLE ... RENAME TO`: metadata only, so the Delta history, grants and
+properties stay with the table. A move across catalogs cannot be a rename; it is refused unless `allow_copy` is
+true, and is then a `DEEP CLONE` followed by dropping the source, which starts a new history (the plan says
+`history lost`).
+
+Before each move the source's row count and latest version go into a journal (`<map stem>.journal.json`, or
+`--journal`); after it the target must hold the same rows and, for a rename, still list that version in
+`DESCRIBE HISTORY`. A failed run leaves the journal at the failed move, and running the same command again resumes:
+finished moves show as `done`, a moved but unverified one is verified, a copy that stopped after the clone is
+verified and its source dropped. Running it once more is a no-op.
+
+Apply refuses before changing anything (exit 4) when a move is blocked, its target already exists, neither name
+exists, or an active job run references a source or target name in its settings or belongs to a job named in
+`watch_jobs`. The job check is textual: a job that builds table names at run time is not seen, so name it in
+`watch_jobs`. Chained maps (a target that is also a source) are refused; run them as two maps. Only Delta tables
+move, not views, functions or volumes.
+
+`schema codemod` rewrites literal three-part references to each source, plain or backtick-quoted and in any case,
+in `*.py`, `*.sql`, `*.toml`, `*.json`, `*.yml`, `*.yaml` and `*.md` files (`--include` replaces the list),
+skipping `.git`, virtual environments, `node_modules`, `build` and `dist`. Longer names, other schemas and
+two-part or unqualified names are left alone. The library forms are `bricksmith.evolution.relocate`
+(`plan_live`, `apply_relocation`) and `bricksmith.evolution.codemod` (`plan_codemod`, `apply_codemod`).
 
 ## What is allowed
 
