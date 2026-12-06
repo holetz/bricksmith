@@ -34,7 +34,7 @@ def test_the_option_reaches_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(service, "apply_plan", fake_apply)
     monkeypatch.setattr(service, "context_from_args", lambda _: object())
-    monkeypatch.setattr(service, "default_table_io", lambda _: object())
+    monkeypatch.setattr(service, "default_table_io", lambda _, **__: object())
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--project", default=".")

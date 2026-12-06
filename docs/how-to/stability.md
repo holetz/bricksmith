@@ -757,6 +757,60 @@ permissions), call `bricksmith.monitor.stability.bundle.stability_dashboard(...)
 The Lakeview widget versions it uses are pinned in `bricksmith.monitor.stability.dashboard.LVDASH_VERSION`, covered by
 a structural test; the format is validated by the workspace on deploy.
 
+### SQL alerts
+
+The same views can drive Databricks SQL alerts, deployed with the bundle next to the dashboard. They are opt-in:
+nothing is rendered until a project declares where notifications go. `bricksmith.monitor.stability.bundle.stability_alerts(...)`
+returns one alert resource per condition, each counting rows of a view on a schedule and triggering when the count is
+above zero:
+
+| Condition | Counts |
+| --- | --- |
+| `critical` (default) | open alerts of critical severity in `stability_open_alerts` (closed and accepted ones excluded) |
+| `open` | every open alert in `stability_open_alerts` |
+| `red` | datasets whose latest period is red in `stability_datasets` |
+| `failed` | datasets whose last run failed in `stability_datasets` |
+
+```python
+from bricksmith.monitor.stability.bundle import stability_alerts
+
+
+def load_resources(bundle):
+    return stability_alerts(
+        dataset_catalog="${var.dataset_catalog}",
+        dataset_schema="${var.dataset_schema}",
+        warehouse_id="${var.warehouse_id}",
+        conditions=["critical", "failed"],
+        destinations=["${var.alert_destination_id}"],
+        users=["oncall@example.com"],
+    )
+```
+
+`destinations` are notification destination ids and `users` are workspace user names; at least one is required. Pass
+ids or names only, never a secret: a value holding a URL (a webhook carries its token) is refused, and the webhook
+belongs in a notification destination the workspace keeps. `schedule` is a quartz cron expression (default
+`0 0 7 * * ?`, daily) in `timezone` (default `UTC`); `prefix`, `key_prefix` (resource keys are
+`<key_prefix><condition>`), `parent_path`, `permissions` and `notify_on_ok` are optional. The alert queries qualify the
+view names with the catalog and schema, which may be `${var.*}` references. Rendering is deterministic: the order of
+`conditions`, `destinations` and `users` does not change the output.
+
+To opt in with the defaults (the `critical` condition and one destination), list the loader and declare its variables:
+
+```yaml
+python:
+  resources:
+    - "bricksmith.monitor.stability.bundle:load_resources"
+    - "bricksmith.monitor.stability.bundle:load_alert_resources"
+variables:
+  dataset_catalog: {}
+  dataset_schema: {}
+  warehouse_id: {}
+  alert_destination_id: {}
+```
+
+The resources are covered by offline tests. Live alert evaluation on the warehouse schedule and notification delivery
+are unproven on the Free Edition test workspace; validate them on a workspace of your own after the first deploy.
+
 A BI model on these tables works as a star:
 
 - **Facts.** `stability_results` (one row per metric judgment), `stability_profiles` (bin detail),
