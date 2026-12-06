@@ -155,7 +155,7 @@ def _connections(graph: TaskGraph, table: TableDoc) -> TableDoc:
     """Attach the producers' sources, upstream tables and external reads, and the table's downstream consumers."""
     producers = set(table.producers)
     nodes = {node.id: node for node in graph.tasks if node.id in producers}
-    sources = tuple(sorted((SourceDoc(n.id, n.path, n.line) for n in nodes.values()), key=lambda s: s.task))
+    sources = tuple(sorted((SourceDoc(n.id, n.path, n.line) for n in nodes.values() if n.path), key=lambda s: s.task))
     upstream: set[str] = set()
     external: set[ExternalRead] = set()
     downstream: set[str] = set()
