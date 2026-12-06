@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Portal summary tests no longer depend on wall-clock timing. `Summaries` takes an injectable `wait_for` (default
+  `concurrent.futures.wait`, so the 0.25 s and 1.5 s deadlines are unchanged) and the portal tests wait on the panels'
+  futures instead of racing a real deadline, which made them fail under a loaded machine.
+
 - Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
   `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
   placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column
