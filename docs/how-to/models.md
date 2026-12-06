@@ -144,6 +144,9 @@ With mlflow installed (the `mlops` extra, which any registration needs), the sav
 `python_function` model: an `MLmodel` with a signature (the contract features in order as inputs; `score` double and
 `prediction` long as outputs), the parameters as the flavor's data and a self-contained loader module
 (`logit_pyfunc`, numpy and pandas only) as its code, so the version loads where bricksmith is not installed.
+Both adapters save with MLflow's uv project detection switched off, so a saved model never copies the working
+directory's `uv.lock`, `pyproject.toml` or `.python-version`, and its requirements are the declared ones (logit) or
+inferred from the model (scikit-learn), never a `uv export` of the project's lock.
 `bricksmith model register` registers it like a scikit-learn model, and a registered version scores three ways:
 
 - bricksmith's own path (`predict_rows`, `evaluate_rows`, the `Predict` task, Spark `predict_frame`), which loads
