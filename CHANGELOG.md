@@ -12,6 +12,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   serialized body is canonical (sorted arrays, content-derived ids), so rendering twice is byte-identical. Declarations
   that break the documented API limits fail `bricksmith bundle validate`. A Free Edition deploy created the space, a second
   deploy changed nothing and the destroy removed it. See [Genie spaces as code](docs/how-to/genie-spaces.md).
+- Model scoring runs on the Spark executors: given a Spark DataFrame, `predict_task` scores batch-wise with `mapInPandas` (the
+  pinned version is loaded once on the driver, the output is lazy) and `evaluate_task` computes accuracy, AUC, KS, log loss,
+  positive rate and an optional score-band table with Spark aggregations, equal to the row-based result within 1e-9. Neither
+  collects the population to the driver; lists of rows keep the driver path. See [Models](docs/how-to/models.md).
 - `bricksmith schema guard --base <ref>` fails (exit 4) when a table task removes a column or makes a narrowing or
   incompatible type change since a git ref without declaring it (`renames`, `destructive`, `narrowing`, `incompatible`).
   It builds both declared snapshots statically, with no workspace access. See [Schema evolution](docs/how-to/schema-evolution.md).
