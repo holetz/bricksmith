@@ -10,7 +10,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
 - Portal summary tests no longer depend on wall-clock timing. `Summaries` takes an injectable `wait_for` (default
   `concurrent.futures.wait`, so the 0.25 s and 1.5 s deadlines are unchanged) and the portal tests wait on the panels'
   futures instead of racing a real deadline, which made them fail under a loaded machine.
-
+- Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
+  update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
+  row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
+  keeps the current one.
 - `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
   explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
   repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
