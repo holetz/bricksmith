@@ -4,9 +4,9 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import threading
-import time
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -20,6 +20,7 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
 from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Probe
+from tests.unit.portal.browser.harness import serve
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,13 +64,8 @@ class Monitoring:
 
     def start(self) -> Monitoring:
         """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the portal did not start"
-        raise RuntimeError(msg)
+        serve(self.server, self._thread)
+        return self
 
     def stop(self) -> None:
         """Stop serving."""
@@ -93,14 +89,11 @@ def portal(monitored: Monitoring) -> Monitoring:
 
 def test_both_panels_are_in_the_navigation_with_their_state_words(page: Page) -> None:
     page.sign_in()
-    sections = page.page.locator(".nav-group h2").all_inner_texts()
-    assert [s.lower() for s in sections] == ["engineering", "data"]
-    states = {
-        a.get_attribute("data-panel"): a.locator("[data-state]").inner_text().split()[-1]
-        for a in page.page.locator(".nav-group a").all()
-    }
-    assert states == {"stability": "critical", "model-monitoring": "critical"}
-    assert page.page.locator("[data-panel=stability] .count").inner_text() == "1"  # the one red alert
+    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering", "data"], ignore_case=True)
+    page.expect_nav_states({"stability": "critical", "model-monitoring": "critical"})
+    expect(page.page.locator("[data-panel=stability] .count")).to_have_text(
+        "1", use_inner_text=True
+    )  # the one red alert
     assert page.console == []
 
 
@@ -108,9 +101,11 @@ def test_the_stability_overview_opens_a_dataset_with_source_and_cli(page: Page) 
     page.sign_in("#/stability")
     page.page.wait_for_selector("[data-test=status-card]")
     cards = page.page.locator("[data-test=status-card]")
-    assert cards.count() == 2
-    assert page.page.locator("[data-test=source]").inner_text() == "stability monitoring tables"
-    assert page.page.locator("[data-test=cli]").inner_text().startswith("bricksmith app --monitor stability")
+    expect(cards).to_have_count(2)
+    expect(page.page.locator("[data-test=source]")).to_have_text("stability monitoring tables", use_inner_text=True)
+    expect(page.page.locator("[data-test=cli]")).to_have_text(
+        re.compile(r"^bricksmith app --monitor stability"), use_inner_text=True
+    )
     page.shot("portal-stability-overview")
     cards.filter(has_text="orders").click()
     expect(page.page.locator("[data-test=detail-title]")).to_have_text("orders")
@@ -146,10 +141,9 @@ def test_an_alert_is_decided_in_the_portal_and_the_row_is_signed_by_the_portal_u
     bar = page.page.locator("[data-test=action-bar]")
     bar.locator("[name=action]").select_option("analysis")
     bar.locator("[name=reason]").fill("looking into it")
-    bar.get_by_role("button", name="Save decision").click()
-    deadline = time.monotonic() + 5
-    while not monitored.stability.decisions and time.monotonic() < deadline:
-        time.sleep(0.05)
+    with page.page.expect_response(lambda r: r.url.endswith("/stability/actions")) as answered:
+        bar.get_by_role("button", name="Save decision").click()
+    assert answered.value.ok
     [decision] = monitored.stability.decisions
     assert decision["alert_id"] == PSI and decision["action"] == "analysis" and decision["reason"] == "looking into it"
     assert decision["author"] == "ana@example.com"
@@ -160,7 +154,7 @@ def test_an_alert_is_decided_in_the_portal_and_the_row_is_signed_by_the_portal_u
 def test_the_model_monitoring_screen_lists_versions_and_opens_the_replay_tab(page: Page) -> None:
     page.sign_in("#/model-monitoring")
     page.page.wait_for_selector("[data-test=status-card]")
-    assert page.page.locator("[data-panel=model-monitoring][data-test=screen]").count() == 1
+    expect(page.page.locator("[data-panel=model-monitoring][data-test=screen]")).to_have_count(1)
     page.page.locator("[data-test=status-card]").filter(has_text="v3").click()
     expect(page.page.locator("[data-test=detail-title]")).to_have_text("churn")
     page.page.get_by_role("tab", name="Replay").click()
