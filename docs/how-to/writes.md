@@ -112,10 +112,10 @@ class LegacyExtract(OverwriteTable):
 ```
 
 The [registry](registry.md)'s column `checks` and `not_null` are enforced the same way on every table the
-registry declares; each one is a pre-write check in the plan. `run apply` and `model train --apply` load the
-project's registry (`registry/columns.toml`, or the file `[registry]` names in `bricksmith.toml`) and match each
-write to the registry table of the task's logical output name, so the checks hold in every environment whatever
-the physical name. `enforce_registry_constraints = False` opts a table out; `[registry] writes = false` opts the
+registry declares; each one is a pre-write check in the plan. `run apply`, `model train --apply` and
+`experiment run --apply` load the project's registry (`registry/columns.toml`, or the file `[registry]` names in
+`bricksmith.toml`) and match each write to the registry table of the task's logical output name, so the checks
+hold in every environment whatever the physical name. `enforce_registry_constraints = False` opts a table out; `[registry] writes = false` opts the
 project out. Only the input is checked: rows already in the target are not re-read.
 
 A missing table is created from the whole declaration in one write plan: a `CREATE TABLE` with the columns,

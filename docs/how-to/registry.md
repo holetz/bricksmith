@@ -100,8 +100,9 @@ pre-write check in the write plan and the write fails before anything changes; s
 
 ## Registry on task writes
 
-`run apply` and `model train --apply` load the registry from `registry/columns.toml` when it exists, apply its
-checks before each write and its comments and properties after it. `bricksmith.toml` can move or turn this off:
+`run apply`, `model train --apply` and `experiment run --apply` load the registry from `registry/columns.toml`
+when it exists, apply its checks before each write and its comments and properties after it. `bricksmith.toml`
+can move or turn this off:
 
 ```toml
 [registry]
