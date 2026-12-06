@@ -268,3 +268,42 @@ def test_a_segmented_helper_without_a_segment_variant_fails(tmp_path: Path) -> N
     ctx = type("Ctx", (), {"variant": {}})()
     with pytest.raises(ModelError, match="carries no 'segment' variant"):
         model_tasks.train_task(ctx, task(), [], [], output="orders_runs_{segment}")
+
+
+def cli(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, Any]:
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    code = main(["--json", "model", *argv])
+    out = capsys.readouterr()
+    return code, json.loads(out.out) if code == 0 else out.err
+
+
+def test_model_commands_target_one_segment(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from bricksmith.mlops import model_cli  # noqa: PLC0415
+
+    root = str(make_project(tmp_path / "project"))
+    code, payload = cli(capsys, "train", "--project", root, "--model", "orders_v1", "--segment", "south")
+    assert code == 0, payload
+    assert payload["tasks"] == ["demo.ml.orders_train[segment=south]"]
+    assert payload["name"] == "demo.ml.orders_v1__south"
+    code, err = cli(capsys, "train", "--project", root, "--model", "orders_v1")
+    assert code != 0 and "pass --segment (one of north, south, trial)" in err
+    code, err = cli(capsys, "train", "--project", root, "--model", "orders_v1", "--segment", "east")
+    assert code != 0 and "no segmented task for segment 'east'" in err
+    code, err = cli(capsys, "train", "--project", root, "--model", "orders_v1", "--segment", "trial")
+    assert code != 0 and "has no train task" in err  # a pass-through segment has no model to train
+
+    store, _ = make_store(tmp_path)
+    monkeypatch.setattr(model_cli, "_store", lambda _found: store)
+    labelled, _ = history()
+    spec = parse_spec(spec_data())
+    rows = [r for r in labelled if r["segment"] == "north"]
+    run_id = model_tasks.train_model(store, ThresholdAdapter(), spec, rows, experiment="/e", segment="north").run_id
+    register = ("register", "--project", root, "--model", "orders_v1", "--run-id", run_id)
+    code, err = cli(capsys, *register, "--segment", "south")
+    assert code != 0 and "trained for segment 'north', not 'south'" in err
+    code, payload = cli(capsys, *register, "--segment", "north", "--apply")
+    assert code == 0, payload
+    assert (payload["name"], payload["segment"], payload["version"]) == ("demo.ml.orders_v1__north", "north", 1)
