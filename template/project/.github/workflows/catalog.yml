@@ -1,0 +1,41 @@
+name: catalog
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync
+      - name: Render the offline catalog
+        # Offline by construction: the task graph and the column registry are read as text, so the step needs
+        # no workspace, no credentials and no cluster. Live metadata is a separate layer (`--live`) and stays
+        # out of this recipe. Every column page links the code that produces it, and the index carries the
+        # revision, so the published pages can be checked against the merged commit.
+        run: >
+          uv run bricksmith catalog render
+          --registry registry/columns.toml
+          --pages catalog-site
+          --revision "${{ github.sha }}"
+      - name: Publish
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: catalog-${{ github.sha }}
+          path: catalog-site
+          if-no-files-found: error

@@ -27,6 +27,7 @@ RECIPES = {
         "bundle validate",
     ),
     "nightly.yml": ("schedule:", "SUITE_BUDGET_SECONDS", "--cov", "fail_under"),
+    "catalog.yml": ("catalog render", "--pages", "--revision", "registry/columns.toml", "upload-artifact"),
     "deploy.yml": ("schema guard", "bundle plan", "bundle apply", "environment:", "--apply"),
 }
 FORBIDDEN_PARTS = (
@@ -97,6 +98,16 @@ def test_deploy_recipe_previews_unless_asked_and_runs_the_guard_before_the_plan(
     assert "workflow_dispatch" in text
     assert "--allow-destroy" in text
     assert re.search(r'inputs\.apply \}\}" = "true"', text)
+
+
+def test_catalog_recipe_publishes_the_offline_catalog_of_every_merge_without_a_workspace() -> None:
+    text = (PROJECT / ".github" / "workflows" / "catalog.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert workflow[True]["push"]["branches"] == ["main"]  # YAML reads the bare key `on` as True
+    assert "--live" not in text.replace("(`--live`)", "")
+    assert "DATABRICKS_" not in text
+    assert "github.sha" in text
+    assert text.index("catalog render") < text.index("upload-artifact")
 
 
 def test_template_never_ships_a_local_env_file() -> None:
