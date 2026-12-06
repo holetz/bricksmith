@@ -71,6 +71,49 @@ bricksmith documents check docs/runbooks/load.md --revision origin/main --json
 
 The exit code is 4 when there is any finding.
 
+## Analysis records
+
+An analysis document adds an `[analysis]` table to its front matter, so its lifecycle and how far
+its result can be trusted are explicit:
+
+```markdown
++++
+version = "1.0"
+status = "issued"
+owner = "data-platform"
+sources = ["src/project/cohort.py@3f2a9c1:1-40"]
+
+[analysis]
+type = "cohort comparison"
+state = "concluded"
+provenance = ["main.silver.visits, snapshot 2026-11-30"]
+level = 4
+tests = ["tests/test_cohort.py::test_ratio_matches_example"]
++++
+```
+
+| Key | Rule |
+|---|---|
+| `type` | non-empty text |
+| `state` | `draft`, `running`, `concluded` or `archived` |
+| `provenance` | list of texts naming the data used |
+| `level` | integer 1 to 4 (below) |
+| `tests` | list of test citations `path::name` or `path::Class::name` |
+
+| Level | Name | What it allows |
+|---|---|---|
+| 1 | exploratory | state what was observed in the examined data |
+| 2 | reproduced | assert the result for the examined data; needs `provenance` |
+| 3 | reviewed | assert it for the population in scope; also needs state `concluded` or `archived` |
+| 4 | verified | rely on it for a decision or publication; also needs at least one cited test |
+
+`documents check` reports `analysis-*` findings for a malformed record or an unmet minimum. A cited
+test must exist by name in its file at the checked revision, in committed history: a missing file is
+`test-missing-file`, a missing name `test-missing`, a malformed citation `test-citation-syntax`. The
+match is textual (`def name(`), so a commented-out definition would satisfy it; the check proves the
+test is named, not that it passes. `documents render <file>` prints the document with the analysis
+type, state, level, what the level allows and the provenance ahead of the body.
+
 ## Documents a change affects
 
 ```bash
