@@ -153,6 +153,23 @@ of a referencing column is checked for presence, not type, until the task contex
 declaration used for schema evolution needs the registry too, so `bricksmith schema` commands refuse a
 column that has no type of its own.
 
+## Suggest an existing name before writing code
+
+`bricksmith registry suggest --name <proposed> [--description <text>]` searches the registry's columns and tables for
+an existing equivalent, so a name is reused instead of duplicated. It is local and offline: names and descriptions are
+split into words, lightly stemmed and matched through a small built-in synonym table (`client` is `customer`, `value`
+is `amount`), then scored from 0 to 1 (an exact name is 1.0). The result lists candidates with their score and the
+words they share, and a decision: `reuse` when the best score is at least `--min-score` (default 0.5), otherwise `new`.
+
+```bash
+bricksmith registry suggest --name client_key --description "identifier for the client"
+# client_key: decision reuse (best: customer_id)
+#   1.000  column customer_id  [shares customer, id]  - Stable customer key.
+```
+
+`--limit` caps the list (default 5), `--json` prints the stable payload `{decision, best, candidates, name}`. The
+command always exits 0: it is advice, and `registry check` stays the gate.
+
 ## Ratchet
 
 `bricksmith registry check --write-baseline` records current errors in `registry/baseline.json`.
