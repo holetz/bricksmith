@@ -137,6 +137,18 @@ def _output(workspace: Any, run_id: object) -> tuple[str, str, str]:  # noqa: AN
     return error, trace, logs
 
 
+def _latest_attempts(tasks: list[Any]) -> list[Any]:
+    """Keep one entry per task key, the last attempt: a retried task is listed once per attempt in a run."""
+    latest: dict[str, Any] = {}
+    for task in tasks:
+        key = str(getattr(task, "task_key", "") or getattr(task, "run_id", ""))
+        attempt = getattr(task, "attempt_number", 0)
+        held = latest.get(key)
+        if held is None or (isinstance(attempt, int) and attempt >= (getattr(held, "attempt_number", 0) or 0)):
+            latest[key] = task
+    return list(latest.values())
+
+
 def diagnose_run(
     workspace: Any,  # noqa: ANN401 - a WorkspaceClient or a fake
     run_id: int,
@@ -169,7 +181,7 @@ def diagnose_run(
         members = [run] if _failed(state) else []
         keys = {id(run): key}
     else:
-        members = [t for t in members if _failed(getattr(t, "state", None))]
+        members = [t for t in _latest_attempts(members) if _failed(getattr(t, "state", None))]
         keys = {id(t): str(getattr(t, "task_key", "") or getattr(t, "run_id", "")) for t in members}
     tasks: list[TaskDiagnosis] = []
     for task in members:

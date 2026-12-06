@@ -142,3 +142,14 @@ def test_cli_run_id_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
     assert main([*base, "--run-id", "10", "--task", "x"]) == 2
     assert main([*base]) == 2
     assert main([*base, "--run-id", "99"]) != 0
+
+
+def test_a_retried_task_is_reported_once_with_its_last_attempt() -> None:
+    first = NS(task_key="t", run_id=1, attempt_number=0, state=state("TERMINATED", "FAILED"))
+    retry = NS(task_key="t", run_id=2, attempt_number=1, state=state("TERMINATED", "FAILED"))
+    healed = NS(task_key="u", run_id=3, attempt_number=0, state=state("TERMINATED", "FAILED"))
+    ok = NS(task_key="u", run_id=4, attempt_number=1, state=state("TERMINATED", "SUCCESS"))
+    run = NS(run_id=9, job_id=1, state=state("TERMINATED", "FAILED"), tasks=[first, retry, healed, ok])
+    ws = workspace({9: run}, {2: NS(error="E2", error_trace="", logs="")})
+    found = diagnose_run(ws, 9)
+    assert [(t.task_key, t.run_id) for t in found.tasks] == [("t", 2)]
