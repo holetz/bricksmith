@@ -3,7 +3,7 @@ type: how-to
 title: "Comparing data and checking quality"
 description: "How to compare data and check quality with offline plans and bounded samples."
 resource: "src/bricksmith/quality/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-12-06T11:20:00-03:00"
 audience: both
 authority: current
 ---
@@ -82,3 +82,27 @@ Exit code 0 means pass, 4 means the gate failed. `--policy policy.json` sets thr
 (`max_missing_keys`, `max_extra_keys`, `max_differing_rows`, `max_differing_ratio`, `allow_unavailable`).
 The JSON report is stable and carries a fingerprint, so the same inputs give identical reports.
 Checks files are JSON lists or TOML `[[check]]` tables with `kind`, `columns` and the kind's options.
+
+## Compare a code change on identical frozen inputs
+
+```bash
+bricksmith quality counterfactual --task main.sales.totals --rev-a main --rev-b HEAD --period 2026-11-03 \
+  --report-out gate.json --json
+```
+
+Both Git revisions of the project are exported read-only (`git archive`) into a temporary directory, and the
+one task (no upstream or downstream) runs at each, A then B, with the same context and reference date
+(`--period`). Every table either revision binds as a read is frozen once, before both runs: pinned at its
+current Delta version when it has one, otherwise read once and materialized (`localCheckpoint`), so both runs
+see identical data even if the live table changes meanwhile. A read of anything else fails the run.
+
+Writes are captured, never applied: the command changes nothing in the workspace. Each output is compared A
+against B on its declared `primary_key` (`--key` overrides it; a target with neither is refused) with the same
+`--tolerance`, `--default-abs`, `--default-rel`, `--policy` and `--sample-limit` options as `quality compare`.
+What is compared is what each revision writes (the data passed to `ctx.write`), not the table after a merge;
+an output only one revision wrote fails the gate. The exit code is the gate's (0 pass, 4 fail), or 5 when a
+revision's run failed. `--report-out` writes the regression report `RegressionReport.from_dict` reads.
+
+Both sides are commits: commit (or make a work-in-progress commit of) an uncommitted change first. A large
+non-Delta input is held in memory once; prefer Delta inputs, which are pinned by version instead. From Python,
+`bricksmith.quality.counterfactual.run_counterfactual` does the same with any table I/O and versioned store.
