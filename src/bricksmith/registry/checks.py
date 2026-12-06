@@ -25,6 +25,7 @@ _TOKEN = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z0-9])")
 
 
 if TYPE_CHECKING:
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.registry.preset import Preset, ScopeRule
 
 
@@ -158,7 +159,9 @@ def _table_findings(registry: Registry, preset: Preset, add: _Add) -> None:
                 _check_column(add, resolved, f"{table}.{col}", table, preset)
 
 
-def _raw_findings(registry: Registry, preset: Preset) -> dict[str, tuple[str, str, str]]:
+def _raw_findings(
+    registry: Registry, preset: Preset, graph: TaskGraph | None = None
+) -> dict[str, tuple[str, str, str]]:
     """Collect ``id -> (rule, message, location)`` before severity, baseline and exceptions."""
     found: dict[str, tuple[str, str, str]] = {}
 
@@ -171,6 +174,10 @@ def _raw_findings(registry: Registry, preset: Preset) -> dict[str, tuple[str, st
     for column, spec in registry.columns.items():
         _check_column(add, spec, column, "columns", preset)
     _table_findings(registry, preset, add)
+    if graph is not None:
+        from bricksmith.registry.graph_checks import graph_findings  # noqa: PLC0415 - only when a graph is checked
+
+        graph_findings(graph, registry, preset, add)
     return found
 
 
@@ -224,10 +231,14 @@ def run_check(
     preset: Preset,
     baseline: frozenset[str] = frozenset(),
     today: dt.date | None = None,
+    graph: TaskGraph | None = None,
 ) -> CheckReport:
-    """Run every check offline. Baselined errors are tolerated, new ones fail, expired exceptions fail."""
+    """Run every check offline. Baselined errors are tolerated, new ones fail, expired exceptions fail.
+
+    With a ``graph``, the declared outputs and columns of its tasks are checked too (see ``graph_checks``).
+    """
     today = today or dt.datetime.now(tz=dt.UTC).date()
-    raw = _raw_findings(registry, preset)
+    raw = _raw_findings(registry, preset, graph)
     live: list[tuple[str, str]] = []  # (pattern, expires) of active exemptions
     expired: list[Finding] = []
     for exemption in preset.exemptions:
