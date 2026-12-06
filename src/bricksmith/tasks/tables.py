@@ -26,10 +26,14 @@ TABLE_FIELDS = (
     "schema",
     "comment",
     "primary_key",
+    "enforce_primary_key",
+    "enforce_registry_constraints",
     "foreign_keys",
     "checks",
     "properties",
     "on_empty",
+    "require_inputs",
+    "optional_inputs",
     "input_checks",
     "target_checks",
     "evolution",
@@ -147,6 +151,18 @@ def _with_foreign_key_reads(values: Mapping[str, object]) -> Mapping[str, object
     return {**values, "reads": [*current, *(name for name in references if name not in current)]}
 
 
+def _validate_input_guard(options: Mapping[str, object], subject: str) -> None:
+    required = options.get("require_inputs")
+    if required is not None and not isinstance(required, bool):
+        msg = f"require_inputs must be True or False, got {required!r}"
+        raise _fail(subject, msg)
+    optional = options.get("optional_inputs")
+    items = [optional] if isinstance(optional, str) else optional
+    if items is not None and not (isinstance(items, list) and all(isinstance(i, str) and i for i in items)):
+        msg = f"optional_inputs must be a name or a list of names, got {optional!r}"
+        raise _fail(subject, msg)
+
+
 def _validate_policies(options: Mapping[str, object]) -> None:
     from bricksmith.evolution.maintenance import parse_maintenance  # noqa: PLC0415 - keep the tasks import light
     from bricksmith.evolution.planner import parse_policy  # noqa: PLC0415 - keep the tasks import light
@@ -167,10 +183,13 @@ class Table(Task, builtin=True):
     ``properties`` describe the table; ``foreign_keys`` maps a constraint name to ``{"columns",
     "references", "ref_columns"}``, where ``references`` names another task's output (read first)
     and ``ref_columns`` defaults to that table's primary key; ``on_empty``, ``input_checks``, ``target_checks``,
-    ``evolution`` and ``maintenance`` are the write policies. The layout is ``partition_by`` or
-    ``cluster_by`` (a column list or ``"auto"``), never both. ``owner`` (a logical principal),
-    ``tags``, ``grants`` (principal to privileges) and the columns' ``tags`` are governance controls;
-    declared ``masks`` (column to function) and ``row_filter`` are applied to the table.
+    ``evolution`` and ``maintenance`` are the write policies. ``require_inputs = False`` exempts the task from the
+    runner's input guard and ``optional_inputs`` lists the reads (name or physical table) it never checks.
+    The layout is ``partition_by`` or ``cluster_by`` (a column list or ``"auto"``), never both.
+    ``owner`` (a logical principal), ``tags``, ``grants`` (principal to privileges) and the columns' ``tags``
+    are governance controls; declared ``masks`` (column to function) and ``row_filter`` are applied to the table.
+    A declared ``primary_key`` and the registry's column checks are enforced on the input before every write;
+    ``enforce_primary_key = False`` and ``enforce_registry_constraints = False`` opt a table out.
     """
 
     declaration_fields: ClassVar[tuple[str, ...]] = (*FIELDS, *TABLE_FIELDS)
@@ -182,10 +201,14 @@ class Table(Task, builtin=True):
     schema: ClassVar[Mapping[str, ColumnSpec] | None] = None
     comment: ClassVar[str | None] = None
     primary_key: ClassVar[str | Sequence[str]] = ()
+    enforce_primary_key: ClassVar[bool | None] = None
+    enforce_registry_constraints: ClassVar[bool | None] = None
     foreign_keys: ClassVar[Mapping[str, Mapping[str, object]] | None] = None
     checks: ClassVar[Mapping[str, str] | None] = None
     properties: ClassVar[Mapping[str, str] | None] = None
     on_empty: ClassVar[str] = "fail"
+    require_inputs: ClassVar[bool | None] = None
+    optional_inputs: ClassVar[str | Sequence[str]] = ()
     input_checks: ClassVar[str | Sequence[str]] = ()
     target_checks: ClassVar[str | Sequence[str]] = ()
     evolution: ClassVar[Mapping[str, object] | None] = None
@@ -230,6 +253,7 @@ class Table(Task, builtin=True):
             msg = f"a table writes exactly one output, got {list(declaration.outputs)}"
             raise _fail(declaration.name, msg)
         _validate_policies(declaration.options)
+        _validate_input_guard(declaration.options, declaration.name)
         from bricksmith.governance.config import task_resource  # noqa: PLC0415 - keep the tasks import light
 
         task_resource(declaration.name, declaration.options)

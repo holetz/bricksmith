@@ -25,6 +25,8 @@ from bricksmith.storage.sql import (
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
+    from bricksmith.registry.constraints import ColumnConstraint
+
 CHECK, CREATE, MUTATE, POST_CHECK, GUARD = "check", "create", "mutate", "post_check", "guard"
 MUTATING = frozenset({CREATE, MUTATE})
 SCD2_FLAG = "_bs_new"
@@ -154,15 +156,40 @@ def _window_steps(spec: WriteSpec) -> tuple[list[Step], str]:
     return steps, filter_sql
 
 
-def _key_steps(keys: Sequence[str]) -> list[Step]:
+def _key_steps(keys: Sequence[str], label: str = "keys") -> list[Step]:
     null_any = " OR ".join(f"{quote(k)} IS NULL" for k in keys)
     return [
-        Step(CHECK, "no null keys in the input", f"SELECT count(*) FROM {INPUT} WHERE {null_any}"),
+        Step(CHECK, f"no null {label} in the input", f"SELECT count(*) FROM {INPUT} WHERE {null_any}"),
         Step(
             CHECK,
-            "keys are unique in the input",
+            f"{label} {'are' if label == 'keys' else 'is'} unique in the input",
             f"SELECT count(*) FROM (SELECT 1 FROM {INPUT} GROUP BY {column_list(keys)} HAVING count(*) > 1)",
         ),
+    ]
+
+
+def _primary_key_steps(spec: WriteSpec, cols: Sequence[str]) -> list[Step]:
+    """Return the null and uniqueness checks of the declared primary key, unless the strategy checks it already."""
+    definition = spec.definition
+    if definition is None or not definition.primary_key or not spec.enforce_primary_key:
+        return []
+    key = definition.primary_key
+    if spec.strategy == "scd2" and not set(key) <= set(cols):
+        return []  # a key that spans generated history columns is not a property of the input
+    _require("primary_key", key, cols)
+    if spec.keys and set(spec.keys) == set(key) and spec.strategy != "overwrite":
+        return []
+    return _key_steps(key, "primary key")
+
+
+def _constraint_steps(spec: WriteSpec, constraints: Sequence[ColumnConstraint], cols: Sequence[str]) -> list[Step]:
+    """Return one input check per registry constraint on a written column; a null value passes."""
+    if not spec.enforce_registry_constraints:
+        return []
+    return [
+        Step(CHECK, c.description, f"SELECT count(*) FROM {INPUT} WHERE NOT coalesce({c.expr}, true)")
+        for c in constraints
+        if c.column in cols
     ]
 
 
@@ -324,8 +351,12 @@ def plan_write(  # noqa: PLR0913 - one keyword per planning input
     partition_values: Sequence[Mapping[str, object]] | None = None,
     protected: bool = False,
     granted: bool = False,
+    column_constraints: Sequence[ColumnConstraint] = (),
 ) -> WritePlan:
-    """Validate columns and policies and return the write plan; reads and writes nothing."""
+    """Validate columns and policies and return the write plan; reads and writes nothing.
+
+    ``column_constraints`` are the registry checks of the table's columns; each becomes a pre-write check.
+    """
     ensure_authorized(target, operation, protected=protected, granted=granted)
     steps: list[Step] = []
     input_filter = ""
@@ -340,7 +371,9 @@ def plan_write(  # noqa: PLR0913 - one keyword per planning input
             steps=steps,
             input_filter=input_filter,
         )
-    steps, input_filter = _table_steps(target, spec, input_columns, target_columns, partition_values)
+    steps, input_filter = _table_steps(
+        target, spec, input_columns, target_columns, partition_values, column_constraints
+    )
     return _finish(
         target, spec, operation=operation, protected=protected, granted=granted, steps=steps, input_filter=input_filter
     )
@@ -390,12 +423,13 @@ def _declared_steps(target: str, definition: TableDefinition, spec: WriteSpec, d
     return [Step(CREATE, description, create), *added]
 
 
-def _table_steps(  # noqa: C901, PLR0912, PLR0915 - one branch per strategy
+def _table_steps(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 - one branch per strategy
     target: str,
     spec: WriteSpec,
     input_columns: Sequence[str],
     target_columns: Sequence[str] | None,
     values: Sequence[Mapping[str, object]] | None,
+    constraints: Sequence[ColumnConstraint] = (),
 ) -> tuple[list[Step], str]:
     cols = list(input_columns)
     if not cols or len(set(cols)) != len(cols):
@@ -476,6 +510,8 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0915 - one branch per strategy
         pre += window_checks
         more, mutate = _scd2_steps(spec, base, target, create=create)
         pre += more
+    pre += _primary_key_steps(spec, cols)
+    pre += _constraint_steps(spec, constraints, cols)
     pre += [
         Step(CHECK, f"input check: {expr}", f"SELECT count(*) FROM {INPUT} WHERE NOT coalesce({expr}, false)")
         for expr in spec.input_checks

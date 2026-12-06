@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
     from bricksmith.context import ExecutionContext
     from bricksmith.evolution.planner import MigrationPlan
+    from bricksmith.registry.constraints import ColumnConstraint
     from bricksmith.registry.model import Registry
 
 LOG = logging.getLogger("bricksmith.storage")
@@ -182,8 +183,24 @@ class SparkTableIO:
             partition_values=values,
             protected=protected,
             granted=granted,
+            column_constraints=self._constraints(physical, opts, list(data.columns)),
         )
         return Prepared(spec, plan, data, empty, skip, migration)
+
+    def _registry_table(self, physical: str, opts: Mapping[str, object]) -> str:
+        """Return the registry table mapped to this write (by target name, then physical name), or ``""``."""
+        return self.registry_tables.get(str(opts.get("target", ""))) or self.registry_tables.get(physical) or ""
+
+    def _constraints(
+        self, physical: str, opts: Mapping[str, object], columns: Sequence[str]
+    ) -> tuple[ColumnConstraint, ...]:
+        """Return the registry checks of the mapped table for the written ``columns``; none without a mapping."""
+        name = self._registry_table(physical, opts)
+        if self.registry is None or not name:
+            return ()
+        from bricksmith.registry.constraints import table_constraints  # noqa: PLC0415 - keep the root import light
+
+        return table_constraints(self.registry, name, columns)
 
     def _migration(self, physical: str, data: Any, strategy: str, opts: dict[str, object]) -> MigrationPlan | None:  # noqa: ANN401
         """Plan the schema change a declared ``evolution`` policy allows; ``None`` without a policy."""
@@ -248,7 +265,7 @@ class SparkTableIO:
             for hook in self.post_hooks:
                 hook(event)
             if self.registry is not None and spec.strategy != "function":
-                name = self.registry_tables.get(str(opts.get("target", ""))) or self.registry_tables.get(physical)
+                name = self._registry_table(physical, opts)
                 if name:
                     apply_registry_metadata(spark, self.registry, name, physical)
         finally:

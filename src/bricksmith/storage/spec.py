@@ -192,6 +192,8 @@ class WriteSpec:
     valid_to: str = "valid_to"
     current: str = "is_current"
     verify: bool = True
+    enforce_primary_key: bool = True
+    enforce_registry_constraints: bool = True
     input_checks: tuple[str, ...] = ()
     target_checks: tuple[str, ...] = ()
     params: str = ""
@@ -208,6 +210,8 @@ class WriteSpec:
             "current": self.current,
             "definition": self.definition.to_dict() if self.definition else None,
             "effective": self.effective,
+            "enforce_primary_key": self.enforce_primary_key,
+            "enforce_registry_constraints": self.enforce_registry_constraints,
             "force": self.force,
             "input_checks": list(self.input_checks),
             "keys": list(self.keys),
@@ -476,6 +480,8 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         valid_to=_identifier(options.get("valid_to", "valid_to"), "valid_to"),
         current=_identifier(options.get("current", "is_current"), "current"),
         verify=options.get("verify", True) is not False,
+        enforce_primary_key=options.get("enforce_primary_key", True) is not False,
+        enforce_registry_constraints=options.get("enforce_registry_constraints", True) is not False,
         input_checks=_texts(options, "input_checks"),
         target_checks=_texts(options, "target_checks"),
         params=str(options.get("params", "")),
