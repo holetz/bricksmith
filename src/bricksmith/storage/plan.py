@@ -200,8 +200,21 @@ def _window_predicate(spec: WriteSpec) -> str:
     return f"{col} >= {literal(window.start)} AND {col} < {literal(window.end)}"
 
 
+def _slice_steps(spec: WriteSpec) -> tuple[list[Step], str]:
+    """Return the check that every input row lies in the execution slice, and the slice predicate (``""``: none)."""
+    predicate = spec.slice.predicate() if spec.slice is not None else ""
+    if not predicate:
+        return [], ""
+    sql = f"SELECT count(*) FROM {INPUT} WHERE NOT coalesce({predicate}, false)"
+    return [Step(CHECK, "every input row lies in the execution slice", sql)], predicate
+
+
 def _replace_steps(
-    spec: WriteSpec, cols: Sequence[str], target: str, values: Sequence[Mapping[str, object]] | None
+    spec: WriteSpec,
+    cols: Sequence[str],
+    target: str,
+    values: Sequence[Mapping[str, object]] | None,
+    bound: str = "",
 ) -> tuple[list[Step], list[Step]]:
     steps: list[Step] = []
     if spec.window is not None:
@@ -219,6 +232,8 @@ def _replace_steps(
         predicate = partition_predicate(values)
     else:
         predicate = "<partitions present in the input>"
+    if bound:
+        predicate = f"({predicate}) AND {bound}"
     insert = f"INSERT INTO {quote(target)} REPLACE WHERE {predicate} SELECT {column_list(cols)} FROM {INPUT}"
     return steps, [Step(MUTATE, f"replace only rows matching: {predicate}", insert)]
 
@@ -475,7 +490,7 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 - one branch
         base = _declared_columns(spec.definition, cols)
     else:
         base = cols
-    pre: list[Step] = []
+    pre, bound = _slice_steps(spec)
     window_checks, input_filter = _window_steps(spec)
     mutate: list[Step]
     create = None if exists else _create_steps(target, spec, base)
@@ -483,7 +498,10 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 - one branch
         if spec.strategy == "static_refresh" and not spec.force:
             pre.append(Step(GUARD, "skip when the target already has rows (static output); force: true overrides"))
         select = f"SELECT {column_list(base)} FROM {INPUT}"
-        if create is None:
+        if create is None and bound:
+            sql = f"INSERT INTO {quote(target)} REPLACE WHERE {bound} {select}"
+            mutate = [Step(MUTATE, f"replace only the execution slice's rows: {bound}", sql)]
+        elif create is None:
             mutate = [Step(MUTATE, "replace the whole table", f"INSERT OVERWRITE {quote(target)} {select}")]
         elif spec.definition is not None:
             pre += create
@@ -495,7 +513,7 @@ def _table_steps(  # noqa: C901, PLR0912, PLR0913, PLR0915, PLR0917 - one branch
         pre += window_checks
         if spec.keys:
             pre += _key_steps(spec.keys)
-        extra, mutate = _replace_steps(spec, base, target, values)
+        extra, mutate = _replace_steps(spec, base, target, values, bound)
         pre += extra
         if create is not None:
             pre += create
