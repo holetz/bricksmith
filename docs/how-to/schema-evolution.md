@@ -80,6 +80,24 @@ bricksmith schema maintain main.sales.orders --declared orders.toml     # plan o
 `--live snapshot.json` (a `TableSchema.to_dict` dump) runs `diff` and `plan` with no workspace. `--narrowing`,
 `--incompatible` and `--allow-destructive` raise the policy for one run.
 
+## Guard published columns in CI
+
+`bricksmith schema guard --base origin/main --project .` compares the declared columns of every table task at the
+base git ref with the working tree and exits 4 when a column disappears or changes type without being declared. It
+reads source statically and never opens a workspace, so it runs in any CI job that has the git history (`--json`
+for machine output). The base is extracted with `git archive` into a temporary directory that is removed after.
+
+| Change since the base | Result |
+|---|---|
+| column or struct field removed | fails, unless it is the source of a declared `renames` entry or the task sets `destructive = true` |
+| narrowing or incompatible type change | fails, unless `narrowing` / `incompatible` is `checked` |
+| widening, added column, comment | passes |
+| `renames` entry whose source is missing or whose target already exists in the base | fails (`invalid_rename`) |
+| a task removed from the project | listed as informational, never fails |
+
+A task whose declaration cannot be read at HEAD but existed at the base fails as `invalid_declaration`, so a broken
+file cannot hide a drop. Tasks are matched by task id, so a table that moves to another physical name is not a drop.
+
 ## What is allowed
 
 | Change | Class | Needs |
