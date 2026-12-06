@@ -8,12 +8,14 @@ import threading
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
+from bricksmith.errors import EXIT_OK
 from bricksmith.graph import load_graph
 from bricksmith.ops.events import ListSink
 from bricksmith.ops.runlog import parse_runs
 from bricksmith.plan import build_plan
-from bricksmith.runner import InMemoryTableIO, RetryPolicy, RunReport, run_plan
+from bricksmith.runner import InMemoryTableIO, RetryPolicy, RunReport, run_plan, service
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.metrics import ROW_FIELDS, SparkMetrics, job_group, rows_from_runs
 from bricksmith.runner.report import TaskResult
@@ -22,6 +24,9 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
     from pathlib import Path
 
+    import pytest
+
+    from bricksmith.plan import Plan
     from bricksmith.runner.context import TaskContext
     from bricksmith.tasks import Task
 
@@ -256,3 +261,36 @@ def test_a_task_that_never_ran_gets_no_row(tmp_path: Path) -> None:
     )  # fmt: skip
     assert report.results[0].attempts == 0
     assert report.results[0].spark is None
+
+
+# --- run apply -----------------------------------------------------------------------------------------------------
+
+
+def test_apply_passes_a_collector_only_with_the_flag(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = project(tmp_path / "p", "solo")
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(build_plan(load_graph(root, context=CTX)).to_json(), encoding="utf-8")
+    seen: list[object] = []
+
+    def fake_apply(plan: Plan, _graph: object, **options: object) -> RunReport:
+        seen.append(options["spark_metrics"])
+        return RunReport(plan.fingerprint, dry_run=True, concurrency=1, results=())
+
+    monkeypatch.setattr(service, "apply_plan", fake_apply)
+    args = ["--json", "run", "apply", "--project", str(root), "--plan", str(plan_file)]
+    assert main([*args, "--spark-metrics"]) == EXIT_OK
+    assert main(args) == EXIT_OK
+    capsys.readouterr()
+    assert isinstance(seen[0], SparkMetrics)
+    assert seen[1] is None
+
+
+def test_the_cli_collector_reads_the_session_of_the_table_io() -> None:
+    sc = FakeContext()
+    tracking = service.spark_metrics_of(SimpleNamespace(spark=SimpleNamespace(sparkContext=sc))).begin("t", "r")  # type: ignore[arg-type]
+    assert sc.local.group == "bricksmith-r-t"
+    tracking.release()
+    without = service.spark_metrics_of(InMemoryTableIO()).begin("t", "r")
+    assert without.row(attempts=1, seconds=0.0)["available"] is False
