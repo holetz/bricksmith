@@ -93,10 +93,24 @@ checks = ["between(0, 100)"]
 - `between(lo, hi)` is an inclusive range of numbers or quoted strings such as ISO dates.
 - `matches('regex')` requires the value to match the regular expression (Spark `RLIKE`).
 
-A null passes every check; `not_null = true` is what rejects nulls. When a table write is mapped to a registry
-table, each check and `not_null` on a written column becomes a pre-write check in the write plan and the write
-fails before anything changes; see [writing tables](writes.md#key-and-constraint-enforcement). No constraint is
-added to a live table.
+A null passes every check; `not_null = true` is what rejects nulls. When a task writes a table the registry
+declares (matched by the task's logical output name), each check and `not_null` on a written column becomes a
+pre-write check in the write plan and the write fails before anything changes; see
+[writing tables](writes.md#key-and-constraint-enforcement). No constraint is added to a live table.
+
+## Registry on task writes
+
+`run apply` and `model train --apply` load the registry from `registry/columns.toml` when it exists, apply its
+checks before each write and its comments and properties after it. `bricksmith.toml` can move or turn this off:
+
+```toml
+[registry]
+file = "metadata/columns.toml"   # a declared file must exist
+writes = false                   # opt the project's writes out of the registry
+```
+
+A project without the file, or with `writes = false`, writes as before. `enforce_registry_constraints = False` on a
+task opts one table out of the checks only.
 
 ## Ratchet
 
