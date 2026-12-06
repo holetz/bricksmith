@@ -24,8 +24,9 @@ selection is an error: no layer ever turns "nothing selected" into a full run.
 
 from __future__ import annotations
 
+import os
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
@@ -36,10 +37,14 @@ from bricksmith.tasks.project import PROJECT_FILE, load_project
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from bricksmith.context import ExecutionContext
+
 #: The selection that runs every value of the dimension.
 ALL = "all"
 #: The prefix of a selection that names a declared set.
 SET_PREFIX = "@"
+#: The environment variable read when no ``--slice`` argument is given.
+KEY_SLICE = "BRICKSMITH_SLICE"
 #: The table properties that record the scope of a table's last write.
 PROPERTY_PREFIX = "bricksmith.slice."
 _KEYS = {"dimension", "tables", "defaults", "sets"}
@@ -193,3 +198,40 @@ def parse_selection(text: str, config: SliceConfig) -> ExecutionSlice:
         msg = f"the slice selection {text!r} is empty; give values (a,b), a set (@name) or {ALL!r} to run everything"
         raise ValidationError(msg)
     return ExecutionSlice(config.dimension, values, ",".join(values), config.tables)
+
+
+def with_slice(
+    execution: ExecutionContext,
+    project_root: Path | str = ".",
+    selection: str | None = None,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> ExecutionContext:
+    """Return ``execution`` carrying the project's slice: ``selection`` > ``BRICKSMITH_SLICE`` > the target default.
+
+    A project without ``[slice]`` keeps ``execution`` unchanged and refuses a selection. A project with one needs a
+    selection from some layer: nothing selected is an error, never a full run (``all`` is the explicit everything).
+    """
+    config = load_slice_config(project_root)
+    process = os.environ if environ is None else environ
+    if selection is not None:
+        text, source = selection, "--slice"
+    elif process.get(KEY_SLICE, "").strip():
+        text, source = process[KEY_SLICE], KEY_SLICE
+    else:
+        text, source = None, ""
+    if config is None:
+        if text is not None:
+            msg = f"{source} selects a slice, but {PROJECT_FILE} declares no [slice]"
+            raise ConfigError(msg)
+        return execution
+    if text is None:
+        target = execution.bundle_target or ""
+        if target not in config.defaults:
+            msg = (
+                f"this project declares a {config.dimension!r} slice and target {target or '(none)'!r} has no default; "
+                f"pass --slice VALUES, --slice @SET or --slice {ALL} (or set {KEY_SLICE})"
+            )
+            raise ConfigError(msg)
+        text = config.defaults[target]
+    return replace(execution, slice=parse_selection(text, config))

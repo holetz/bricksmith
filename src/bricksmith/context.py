@@ -17,6 +17,8 @@ NAMING_KEYS = ("branch", "user")
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
+    from bricksmith.slicing import ExecutionSlice
+
 DEFAULT_ENVIRONMENT = "free"
 DEFAULT_COMPUTE = "serverless"
 DEFAULT_CONCURRENCY = 2
@@ -45,6 +47,7 @@ class ExecutionContext:
     parameters: Mapping[str, Scalar] = field(default_factory=dict)
     sources: Mapping[str, str] = field(default_factory=dict)
     naming: Mapping[str, str] = field(default_factory=dict)
+    slice: ExecutionSlice | None = None
 
     def __post_init__(self) -> None:
         """Copy and freeze the mappings so no two contexts share mutable state."""
@@ -83,6 +86,7 @@ class ExecutionContext:
             "schemas": dict(self.schemas),
             "sources": dict(self.sources),
             **({"naming": dict(self.naming)} if self.naming else {}),
+            **({"slice": self.slice.to_dict()} if self.slice is not None else {}),
         }
 
 

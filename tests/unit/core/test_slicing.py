@@ -7,8 +7,17 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.context import ExecutionContext
 from bricksmith.errors import ConfigError, ValidationError
-from bricksmith.slicing import ALL, ExecutionSlice, SliceConfig, load_slice_config, parse_selection, parse_slice_config
+from bricksmith.slicing import (
+    ALL,
+    ExecutionSlice,
+    SliceConfig,
+    load_slice_config,
+    parse_selection,
+    parse_slice_config,
+    with_slice,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -122,3 +131,59 @@ def test_the_slice_names_the_column_of_a_declared_table() -> None:
         "column": "zone_code", "dimension": "zone", "selection": "east", "values": ["east"]
     }  # fmt: skip
     assert chosen.to_dict() == {"dimension": "zone", "selection": "east", "values": ["east"]}
+
+
+def test_the_context_carries_no_slice_by_default() -> None:
+    context = ExecutionContext(environment="free")
+    assert context.slice is None
+    assert "slice" not in context.to_dict()
+
+
+def test_a_project_without_a_slice_keeps_the_context(tmp_path: Path) -> None:
+    context = ExecutionContext(environment="free", bundle_target="dev")
+    assert with_slice(context, tmp_path, environ={}) is context
+
+
+@pytest.mark.parametrize(("selection", "environ"), [("east", {}), (None, {"BRICKSMITH_SLICE": "east"})])
+def test_a_selection_without_a_slice_declaration_is_refused(
+    tmp_path: Path, selection: str | None, environ: dict[str, str]
+) -> None:
+    context = ExecutionContext(environment="free")
+    with pytest.raises(ConfigError, match="declares no \\[slice\\]"):
+        with_slice(context, tmp_path, selection, environ=environ)
+
+
+def test_the_target_default_applies_without_a_selection(tmp_path: Path) -> None:
+    root = write_toml(tmp_path, DECLARED)
+    sliced = with_slice(ExecutionContext(environment="free", bundle_target="dev"), root, environ={})
+    assert sliced.slice is not None
+    assert sliced.slice.values == ("east", "west")
+    assert sliced.to_dict()["slice"] == {"dimension": "zone", "selection": "@pilot", "values": ["east", "west"]}
+    full = with_slice(ExecutionContext(environment="free", bundle_target="prod"), root, environ={})
+    assert full.slice is not None
+    assert full.slice.everything
+
+
+def test_the_argument_wins_over_the_environment_and_the_environment_over_the_default(tmp_path: Path) -> None:
+    root = write_toml(tmp_path, DECLARED)
+    context = ExecutionContext(environment="free", bundle_target="dev")
+    environ = {"BRICKSMITH_SLICE": "north"}
+    by_argument = with_slice(context, root, "south", environ=environ).slice
+    by_environment = with_slice(context, root, environ=environ).slice
+    assert by_argument is not None
+    assert by_argument.values == ("south",)
+    assert by_environment is not None
+    assert by_environment.values == ("north",)
+
+
+def test_no_selection_and_no_default_is_an_error_not_a_full_run(tmp_path: Path) -> None:
+    root = write_toml(tmp_path, DECLARED)
+    for target in (None, "qa"):
+        with pytest.raises(ConfigError, match="has no default"):
+            with_slice(ExecutionContext(environment="free", bundle_target=target), root, environ={})
+
+
+def test_an_empty_argument_is_an_error(tmp_path: Path) -> None:
+    root = write_toml(tmp_path, DECLARED)
+    with pytest.raises(ValidationError, match="is empty"):
+        with_slice(ExecutionContext(environment="free", bundle_target="prod"), root, " ", environ={})
