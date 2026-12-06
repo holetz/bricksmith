@@ -124,8 +124,16 @@ def _contract_kind(value: str) -> tuple[str, str]:
 def _check_options(spec: JobSpec, settings: BundleSettings, findings: Findings) -> None:  # noqa: C901, PLR0912
     key = spec.key
     if settings.compute != COMPUTE_SERVERLESS:
-        message = f"compute {settings.compute!r} is not supported; jobs run on serverless compute"
+        message = (
+            f"compute {settings.compute!r} is not supported for the bundle; jobs run on serverless compute "
+            "unless a job selects a [bundle.clusters.<name>] cluster"
+        )
         findings.error("unsupported_compute", key, message)
+    if spec.cluster and spec.cluster not in settings.clusters:
+        known = ", ".join(sorted(settings.clusters)) or "none"
+        findings.error(
+            "unknown_cluster", key, f"cluster {spec.cluster!r} is not declared in [bundle.clusters] ({known})"
+        )
     if not re.fullmatch(r"\d+", settings.environment_version):
         findings.error(
             "unsupported_option", key, f"environment_version {settings.environment_version!r} is not a number"
