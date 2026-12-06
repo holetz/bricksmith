@@ -29,16 +29,16 @@ genie_spaces = ["genie/sales.py"]   # project-relative .py files; importing one 
 from bricksmith.dab.genie import Benchmark, ColumnConfig, ExampleSql, GenieSpaceSpec, JoinSpec, TableSource
 
 SALES = GenieSpaceSpec(
-    key="sales",                                  # the bundle resource key
+    key="sales",  # the bundle resource key
     title="Sales questions",
-    warehouse_id="${var.warehouse_id}",           # a literal id or a bundle variable
+    warehouse_id="${var.warehouse_id}",  # a literal id or a bundle variable
     sources=(
         TableSource(
-            task="main.sales.orders",             # a graph task id, resolved to its physical table
+            task="main.sales.orders",  # a graph task id, resolved to its physical table
             columns=(ColumnConfig("status", "Order state", synonyms=("state", "stage")),),
         ),
         TableSource(task="main.sales.customers", description="One row per customer"),
-        TableSource(identifier="ref.shared.calendar"),   # a table no task writes
+        TableSource(identifier="ref.shared.calendar"),  # a table no task writes
     ),
     instructions=("Answer in the project currency.",),
     examples=(ExampleSql("How many orders?", "SELECT COUNT(*) FROM orders"),),
