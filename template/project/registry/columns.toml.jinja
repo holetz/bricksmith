@@ -1,0 +1,35 @@
+version = 1
+
+[[columns]]
+name = "customer_id"
+type = "bigint"
+description = "Synthetic customer key."
+not_null = true
+sensitivity = "internal"
+
+[[columns]]
+name = "spend"
+type = "double"
+description = "Synthetic amount spent."
+sensitivity = "internal"
+
+[[columns]]
+name = "band"
+type = "string"
+description = "Spend band: high or low."
+sensitivity = "internal"
+
+[tables."{{ logical_catalog }}.{{ source_schema }}.customer_spend"]
+description = "Synthetic spend per customer."
+grain = ["customer_id"]
+
+[tables."{{ logical_catalog }}.{{ source_schema }}.customer_spend".columns.customer_id]
+[tables."{{ logical_catalog }}.{{ source_schema }}.customer_spend".columns.spend]
+
+[tables."{{ logical_catalog }}.{{ downstream_schema }}.customer_spend_band"]
+description = "Spend band per synthetic customer."
+grain = ["customer_id"]
+
+[tables."{{ logical_catalog }}.{{ downstream_schema }}.customer_spend_band".columns.customer_id]
+[tables."{{ logical_catalog }}.{{ downstream_schema }}.customer_spend_band".columns.spend]
+[tables."{{ logical_catalog }}.{{ downstream_schema }}.customer_spend_band".columns.band]
