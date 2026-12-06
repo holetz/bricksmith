@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.mlops.adapter import ModelAdapter, get_adapter
 from bricksmith.mlops.errors import ModelError
+from bricksmith.mlops.scoring import DEFAULT_BANDS, band_table, evaluate_frame, predict_frame
 from bricksmith.mlops.spec import ModelSpec, find_project_root, load_spec_file, parse_spec
 from bricksmith.mlops.store import ModelStore, check_selector, registered_name
 from bricksmith.mlops.training import TrainResult, evaluate_rows, predict_rows, train_model
@@ -29,6 +30,11 @@ if TYPE_CHECKING:
 MODEL_TASK_KEY = "model_task"
 MODEL_ROLES = ("train", "evaluate", "predict")
 EXPERIMENT_PARAMETER = "mlflow_experiment"
+METRIC_DDL = "model STRING, model_version INT, split STRING, metric STRING, value DOUBLE"
+BAND_DDL = (
+    "model STRING, model_version INT, split STRING, band INT, lower DOUBLE, upper DOUBLE, "
+    "rows BIGINT, events BIGINT, event_rate DOUBLE"
+)
 _FIELDS = ("model", "role", "spec", "adapter", "alias", "version", "params", "card", "scope")
 
 
@@ -210,9 +216,33 @@ def evaluate_task(  # noqa: PLR0913 - the task passes its reads and output expli
     clients: Clients | None = None,
     adapter: ModelAdapter | None = None,
     split: str = "evaluation",
+    bands_output: str | None = None,
+    bands: int = DEFAULT_BANDS,
 ) -> dict[str, float | None]:
-    """Evaluate the pinned model on the ``split`` rows of ``training`` and write one row per metric."""
+    """Evaluate the pinned model on the ``split`` rows of ``training`` and write one row per metric.
+
+    A Spark DataFrame is scored on the executors and the metrics (accuracy, auc, ks, log_loss, positive_rate, rows)
+    are Spark aggregations; the population is never collected. With ``bands_output`` the score-band summary
+    (``bands`` equal-width bands on ``[0, 1]``) is written as well. A list of rows keeps the driver path.
+    """
     declared, spec = model_task(task)
+    if hasattr(training, "mapInPandas"):
+        from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+        resolved, metrics, summary = evaluate_frame(
+            _store(ctx, clients), adapter or get_adapter(declared.adapter), spec,
+            training.filter(f.col("split") == split),
+            name=_name(ctx, declared), alias=declared.alias, version=declared.version, bands=bands,
+        )  # fmt: skip
+        table = [
+            {"model": spec.model, "model_version": resolved.version, "split": split, "metric": k, "value": v}
+            for k, v in sorted(metrics.items())
+        ]
+        ctx.write(output, _output(ctx, table, METRIC_DDL))
+        if bands_output is not None:
+            rows = band_table(spec.model, resolved.version, split, summary)
+            ctx.write(bands_output, _output(ctx, rows, BAND_DDL))
+        return metrics
     rows = [r for r in _rows(training) if r.get("split") == split]
     resolved, metrics = evaluate_rows(
         _store(ctx, clients), adapter or get_adapter(declared.adapter), spec, rows,
@@ -222,7 +252,7 @@ def evaluate_task(  # noqa: PLR0913 - the task passes its reads and output expli
         {"model": spec.model, "model_version": resolved.version, "split": split, "metric": k, "value": v}
         for k, v in sorted(metrics.items())
     ]
-    ctx.write(output, _output(ctx, table, "model STRING, model_version INT, split STRING, metric STRING, value DOUBLE"))
+    ctx.write(output, _output(ctx, table, METRIC_DDL))
     return metrics
 
 
@@ -244,6 +274,13 @@ def predict_task(  # noqa: PLR0913 - the task passes its reads and output explic
     from pyspark.sql import types as t  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     declared, spec = model_task(task)
+    if hasattr(prediction, "mapInPandas"):
+        scored = predict_frame(
+            _store(ctx, clients), adapter or get_adapter(declared.adapter), spec, prediction,
+            name=_name(ctx, declared), alias=declared.alias, version=declared.version,
+        )  # fmt: skip
+        ctx.write(output, scored)
+        return int(prediction.count())
     rows = _rows(prediction)
     result = predict_rows(
         _store(ctx, clients), adapter or get_adapter(declared.adapter), spec, rows,
