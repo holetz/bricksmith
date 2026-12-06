@@ -554,7 +554,7 @@ class _SqlObject(Task):
     def run(self, ctx: TaskContext) -> object:
         """Write the SQL text ``build`` returns."""
         statement = self.build(ctx)
-        if isinstance(statement, str):
+        if isinstance(statement, str) and placeholders(statement):
             statement = substitute_placeholders(statement, ctx.resolve)
         ctx.write(ctx.entry.targets[0].name, statement)
         return statement
