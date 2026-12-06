@@ -67,6 +67,9 @@ contracts. Capability installation and a workflow's preconditions must be checke
 The plugin may include lightweight supporting scripts. Runtime planning, data writes, model
 selection and statistical calculations belong to the Python library. Agents, hooks and MCP servers
 are optional additions justified by a workflow; they are not required packaging boilerplate.
+The library ships one optional MCP server, `bricksmith-mcp` (read-only, stdio, the `mcp` extra; see
+[Read-only MCP server](../how-to/mcp-server.md)); a plugin that registers it starts that command and
+adds no server code of its own.
 The plugin never performs login, creates accounts or switches to the corporate environment in
 the background.
 
