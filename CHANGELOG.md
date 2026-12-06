@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
+  explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
+  repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
+  screen shows the same summary through a Diagnose button on each failed run (read-only, bundle runs only). The
+  report-based `--report-in ... --task` form is unchanged. See [Operations](docs/how-to/operations.md).
 - Security: the OpenAI-compatible client no longer follows HTTP redirects. urllib re-issued a 301/302/303 answer to the
   `Location` host with the `Authorization: Bearer` header, so a redirecting endpoint received the key. Every HTTP call
   under `bricksmith.ai` (the client and `bricksmith ai proxy`) now sends through one non-following opener; a 3xx answer
