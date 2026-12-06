@@ -12,7 +12,7 @@ from bricksmith.registry.metadata import (
     sensitivity_coverage,
     table_metadata,
 )
-from bricksmith.registry.model import ColumnSpec, Registry, TableSpec, load_registry, parse_registry
+from bricksmith.registry.model import ColumnSpec, OverrideSpec, Registry, TableSpec, load_registry, parse_registry
 from bricksmith.registry.preset import Exemption, Preset, ScopeRule, default_preset, load_preset, parse_preset
 from bricksmith.registry.references import reference_of, resolve_schema
 
@@ -21,6 +21,7 @@ __all__ = [
     "ColumnSpec",
     "Exemption",
     "Finding",
+    "OverrideSpec",
     "Preset",
     "Registry",
     "RegistryFormatError",
