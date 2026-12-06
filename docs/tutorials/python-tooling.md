@@ -1,0 +1,73 @@
+---
+type: tutorial
+title: "Python tooling"
+description: "How the project is installed and checked with uv, ruff, pyright and pytest, and how optional extras keep the library light."
+resource: "pyproject.toml, scripts/verify_repo.sh"
+timestamp: "2026-12-06T12:00:00-03:00"
+audience: both
+authority: current
+---
+
+# 1. Python tooling
+
+A bricksmith project is an ordinary Python project. Four tools do all the work, and every one of them runs on
+your laptop without a Databricks workspace.
+
+| Tool | Job |
+|---|---|
+| [uv](https://docs.astral.sh/uv/) | creates the virtual environment, installs the locked dependencies and runs commands inside it |
+| [ruff](https://docs.astral.sh/ruff/) | lints and formats the code |
+| [pyright](https://microsoft.github.io/pyright/) | checks types |
+| [pytest](https://docs.pytest.org/) | runs the tests |
+
+## Install
+
+From a clone of this repository:
+
+```bash
+uv sync                    # .venv from pyproject.toml and uv.lock
+uv run bricksmith --help   # the command line, from the project environment
+```
+
+`uv run` runs a command inside the project environment, so you never activate a virtual environment by hand.
+`uv.lock` pins every version, so two machines that run `uv sync` get the same packages.
+
+## Check the code
+
+```bash
+uv run ruff check          # lint
+uv run ruff format         # format in place (--check only reports)
+uv run pyright             # types
+uv run pytest              # tests
+```
+
+The settings live in `pyproject.toml` under `[tool.ruff]`, `[tool.pyright]` and `[tool.pytest.ini_options]`.
+This repository chains the four into one gate, `scripts/verify_repo.sh`; a project rendered from the
+[template](../how-to/template.md) gets the same commands.
+
+## Extras keep the import light
+
+`import bricksmith` loads no Spark, SDK or MLflow. Integrations that need a heavy third-party package are
+optional extras of the one distribution, installed only where they are used:
+
+```bash
+uv sync --extra spark      # Databricks Connect, for remote Spark (next lesson)
+uv sync --extra sdk        # the Databricks SDK, for workspace calls
+uv sync --extra bundle     # databricks-bundles, for bundle resources from Python
+```
+
+The full list is `[project.optional-dependencies]` in `pyproject.toml`. A command that needs a missing extra
+stops with exit code 3 and names the extra to install.
+
+## Try it on an example
+
+The repository ships example projects under `examples/`. Discovery reads task files without importing them,
+so listing the tasks needs no extra and no workspace:
+
+```bash
+uv run bricksmith tasks list --project examples/shared_schema
+```
+
+Each line is one task: its id (`catalog.schema.name`), its kind, its class and its outputs.
+
+Next: [Databricks Connect is not a deploy](databricks-connect.md)

@@ -347,6 +347,9 @@ features = [
 glm = [
     { name = "numpy" },
 ]
+mcp = [
+    { name = "databricks-sdk" },
+]
 mlops = [
     { name = "mlflow" },
     { name = "scikit-learn" },
@@ -400,6 +403,7 @@ requires-dist = [
     { name = "databricks-feature-engineering", marker = "extra == 'features'" },
     { name = "databricks-sdk", marker = "extra == 'ai'" },
     { name = "databricks-sdk", marker = "extra == 'app'" },
+    { name = "databricks-sdk", marker = "extra == 'mcp'" },
     { name = "databricks-sdk", marker = "extra == 'portal'" },
     { name = "databricks-sdk", marker = "extra == 'sdk'" },
     { name = "fastapi", marker = "extra == 'app'" },
@@ -414,7 +418,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'app'" },
     { name = "uvicorn", marker = "extra == 'portal'" },
 ]
-provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "glm", "postgres", "app", "ai", "portal"]
+provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "glm", "postgres", "app", "ai", "portal", "mcp"]
 
 [package.metadata.requires-dev]
 dev = [

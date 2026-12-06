@@ -10,6 +10,7 @@ kebab-case.
 
 ## Homes
 
+* [tutorials/](tutorials/index.md) — the learning path for newcomers: five ordered lessons from Python tooling to job tasks
 * [how-to/](how-to/index.md) — user guides: how to do a task with bricksmith
 * [decisions/](decisions/index.md) — architecture decision records: why a contract is the way it is
 * [project/](project/index.md) — the manual for this repository: development, tests, specifications, delivery and evidence
@@ -19,7 +20,7 @@ kebab-case.
 
 ## Boundaries
 
-- `how-to/` serves a bricksmith user with a goal; `project/` serves a contributor to this repository.
+- `tutorials/` teaches a newcomer in a fixed order; `how-to/` serves a bricksmith user with a goal; `project/` serves a contributor to this repository.
 - `decisions/` keeps the history behind a rule; it is append-only.
 - Specifications, epics and tasks live on the `quenching` git branch (`cq specs`), outside this
   bundle — see [project/specifications.md](project/specifications.md).
