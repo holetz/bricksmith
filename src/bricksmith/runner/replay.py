@@ -33,7 +33,7 @@ def replay_plan(plan: Plan, report: RunReport, graph: TaskGraph) -> Plan:
     s = plan.selection
     return build_plan(
         graph,
-        roots=tuple(glob.escape(item) for item in redo),
+        roots=tuple(dict.fromkeys(glob.escape(item.partition("@")[0]) for item in redo)),
         include=s.include,
         exclude=s.exclude,
         upstream=s.upstream,

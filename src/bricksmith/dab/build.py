@@ -6,6 +6,7 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from bricksmith.dab.genie import load_specs, render_space
 from bricksmith.dab.jobs import Findings, assemble_jobs
 from bricksmith.dab.model import CatalogResource, ResourceSet, SchemaResource, VolumeResource
 from bricksmith.dab.spec import ScopeOptions, load_settings
@@ -160,6 +161,11 @@ def assemble(
     }
     for entry in sorted(set(settings.preserved) & python_defined):
         findings.error("preserved_collision", entry, "a hand-written resource has the same key as a Python-defined one")
+    genie_spaces = tuple(
+        space
+        for spec in load_specs(project.root, settings.genie_spaces, findings)
+        if (space := render_space(spec, graph, findings)) is not None
+    )
     resources = ResourceSet(
         catalogs=tuple(c for c in catalogs if _visible(c.targets, target)),
         schemas=tuple(s for s in schemas if _visible(s.targets, target)),
@@ -167,6 +173,7 @@ def assemble(
         jobs=tuple(j for j in jobs if _visible(j.targets, target)),
         preserved=tuple(sorted(set(settings.preserved))),
         target=target or "",
+        genie_spaces=tuple(g for g in genie_spaces if _visible(g.targets, target)),
     )
     return Assembly(resources, tuple(sorted(findings.items)))
 

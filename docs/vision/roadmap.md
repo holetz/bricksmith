@@ -31,10 +31,14 @@ reference-derived naming-preset plans are retired by
 
 ## Current baseline
 
-The unified package, capability skeletons, CI configuration and private-content gate exist.
-Local lint, type checking, 13 tests, source/wheel builds and an isolated wheel import check passed
-when the package was consolidated. This is foundation evidence, not a working framework or proof
-of remote CI, workspace authentication or deployment. Those remain BS-00 acceptance work.
+The unified package covers the data, model, monitoring, governance and portal capabilities, with
+a static Copier template and read-only agent bundles. The wheel and the sdist install in clean
+environments and import every module without the heavy extras
+(`scripts/verify_dist.py`, run 2026-12-06). Remote proof on the explicit Free profile exists for
+every slice up to model registration, which is **not supported on Free**. Not run: unattended CI
+authentication, any corporate workspace, the Claude Code plugin and a release artifact. The
+[release-readiness matrix](../project/evidence/release-readiness.md) records each row with its
+command, date and source; it is evidence, not a release approval.
 
 ## Delivery waves
 

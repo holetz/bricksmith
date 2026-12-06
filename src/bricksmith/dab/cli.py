@@ -48,6 +48,7 @@ def render(resources: ResourceSet) -> str:
         f"volume {v.key} = {v.catalog}.{v.schema}.{v.name}  {'managed' if v.managed else 'referenced'}"
         for v in resources.volumes
     ]
+    lines += [f"genie_space {g.key} = {g.title!r}  warehouse={g.warehouse_id}" for g in resources.genie_spaces]
     for job in resources.jobs:
         lines += _job_lines(job)
     lines += [f"preserved {entry}  (hand-written; untouched)" for entry in resources.preserved]
@@ -68,6 +69,7 @@ def _validate(args: argparse.Namespace) -> int:
     counts = {
         "catalogs": len(resources.catalogs),
         "errors": len(assembly.errors),
+        "genie_spaces": len(resources.genie_spaces),
         "jobs": len(resources.jobs),
         "schemas": len(resources.schemas),
         "volumes": len(resources.volumes),
