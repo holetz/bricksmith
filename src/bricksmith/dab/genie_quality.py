@@ -506,16 +506,14 @@ class SdkGenieQuality:
         return EvalRun(run_id, _text(_get(run, "eval_run_status", "")))
 
     def eval_results(self, space_id: str, run_id: str) -> list[tuple[str, str]]:
-        """Return each result's question and assessment; a manual verdict (true = good) wins over the automatic one."""
+        """Return each result's question and assessment; ``manual_assessment`` only flags a hand review."""
         found: list[tuple[str, str]] = []
         token: str | None = None
         while True:
             page = self.client.genie.genie_list_eval_results(space_id, run_id, page_token=token)
             for result in _get(page, "eval_results", []):
                 details = self.client.genie.genie_get_eval_result_details(space_id, run_id, _get(result, "result_id"))
-                manual = _get(details, "manual_assessment")
-                assessment = ("GOOD" if manual else "BAD") if isinstance(manual, bool) else ""
-                found.append((str(_get(result, "question", "")), assessment or _text(_get(details, "assessment", ""))))
+                found.append((str(_get(result, "question", "")), _text(_get(details, "assessment", ""))))
             token = _get(page, "next_page_token")
             if not token:
                 return found

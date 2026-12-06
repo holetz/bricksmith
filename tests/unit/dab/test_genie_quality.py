@@ -280,8 +280,8 @@ class FakeGenie:
 
     def genie_get_eval_result_details(self, space_id: str, run_id: str, result_id: str) -> Any:  # noqa: ANN401
         return {
-            "r1": SimpleNamespace(assessment=SimpleNamespace(value="GOOD"), manual_assessment=None),
-            "r2": SimpleNamespace(assessment=SimpleNamespace(value="GOOD"), manual_assessment=False),
+            "r1": SimpleNamespace(assessment=SimpleNamespace(value="GOOD"), manual_assessment=False),
+            "r2": SimpleNamespace(assessment=SimpleNamespace(value="BAD"), manual_assessment=True),
             "r3": SimpleNamespace(assessment=SimpleNamespace(value="NEEDS_REVIEW"), manual_assessment=None),
         }[result_id]
 
