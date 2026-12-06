@@ -128,8 +128,21 @@ bricksmith run apply --period 2026-04-15 --task '*.daily_visits' --segment regio
 - After a run that is not `--dry-run`, each period a segment rerun rebuilt is recorded as partial, with the values
   rebuilt so far, in `.bricksmith/periods/partial.json` under the project. The run summary prints a `partial` line for
   it, `run gaps` lists it (`partial` in `--json`) and `--skip-present` plans it again. A successful run of that task
-  and period without `--segment` clears it. The ledger belongs to the project directory, like the run log: a full
-  run made from another checkout or a deployed job does not clear a local entry.
+  and period without `--segment` clears it. By default the ledger belongs to the project directory, like the run
+  log: a full run made from another checkout or a deployed job does not clear a local entry.
+- To share the ledger between deployed jobs and local runs, name a table in `bricksmith.toml`:
+
+  ```toml
+  [periods]
+  partial_ledger = "ops.state.partial_periods"   # logical catalog.schema.table
+  ```
+
+  The name resolves through the run's target naming, like a task output, so every run of one target uses the same
+  table. `run apply` creates it on the first partial period (columns `task_id`, `period`, `physical`, `segments`,
+  all strings; `segments` is JSON) and then inserts, updates or deletes only the rows of the periods it ran;
+  `run gaps` and `--skip-present` read it, and `run gaps --json` names the ledger in `ledger`. Entries already in
+  the JSON file are not moved. Two segment reruns of the same task and period running at once can lose one run's
+  values; a full run of that period clears the row either way.
 
 ## Validating a task's schema before running it
 
