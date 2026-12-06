@@ -11,10 +11,14 @@ from typing import TYPE_CHECKING
 
 from bricksmith.catalogdocs import TableDetail, build_catalog, to_pages, write_pages
 from bricksmith.catalogdocs.pages import GROUP_LIMIT
+from bricksmith.cli.main import main
+from bricksmith.errors import EXIT_OK
 from bricksmith.graph import load_graph
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    import pytest
 
 BASE = {
     "catalogs/lake/raw/clicks.py": """
@@ -156,3 +160,31 @@ def test_write_pages_prunes_only_stale_generated_pages(tmp_path: Path) -> None:
     write_pages(out, pages)
     assert {name: (out / name).read_bytes() for name in pages} == first
     assert all(b"\r\n" not in data for data in first.values())
+
+
+def test_cli_writes_identical_pages_with_project_relative_source_links(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = project(tmp_path / "repo")
+    out = tmp_path / "site" / "catalog"
+    args = ["catalog", "render", "--project", str(root), "--pages", str(out), "--workspace-url", "https://w.invalid"]
+    assert main(args) == EXIT_OK
+    assert capsys.readouterr().out == ""
+    first = {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob("*.md"))}
+    assert "index.md" in first and "tables/lake.core.visits.md" in first
+    visits = first["tables/lake.core.visits.md"].decode()
+    assert "(../../../repo/catalogs/lake/core/visits.py#L4)" in visits
+    assert "<https://w.invalid/explore/data/" in visits
+    assert main(args) == EXIT_OK
+    assert {p.relative_to(out).as_posix(): p.read_bytes() for p in sorted(out.rglob("*.md"))} == first
+
+
+def test_cli_refuses_pages_with_a_single_report_option(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = project(tmp_path / "repo")
+    out = tmp_path / "pages"
+    base = ["catalog", "render", "--project", str(root), "--pages", str(out)]
+    for extra in (["--output", str(tmp_path / "c.md")], ["--format", "json"]):
+        assert main([*base, *extra]) != EXIT_OK
+        assert "--pages" in capsys.readouterr().err
+    assert main(["--json", *base]) != EXIT_OK
+    assert not out.exists()

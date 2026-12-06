@@ -12,7 +12,7 @@ import textwrap
 from dataclasses import replace
 from typing import TYPE_CHECKING
 
-from bricksmith.catalogdocs import build_catalog, to_dict, to_json, to_markdown
+from bricksmith.catalogdocs import TableDetail, build_catalog, to_dict, to_json, to_markdown
 from bricksmith.cli.main import main
 from bricksmith.errors import EXIT_CONFIG, EXIT_OK
 from bricksmith.graph import load_graph
@@ -273,3 +273,58 @@ def test_live_flag_reads_provenance_through_the_selected_workspace(
     assert '"run-9"' in capsys.readouterr().out and len(seen) == 1
     assert main(["catalog", "render", "--project", str(root), "--format", "json"]) == EXIT_OK
     assert len(seen) == 1 and "run-9" not in capsys.readouterr().out
+
+
+class FakeSpark:
+    """Answers DESCRIBE statements from a dict of physical name to detail row; anything else is recorded and fails."""
+
+    def __init__(self, details: dict[str, dict[str, object]]) -> None:
+        self.details = details
+        self.statements: list[str] = []
+
+    def sql(self, statement: str) -> object:
+        self.statements.append(statement)
+        name = statement.rsplit(" ", 1)[-1].replace("`", "")
+        if statement.startswith("DESCRIBE HISTORY"):
+            rows: list[dict[str, object]] = []
+        elif statement.startswith("DESCRIBE DETAIL") and name in self.details:
+            rows = [self.details[name]]
+        else:
+            raise RuntimeError(statement)
+
+        class Result:
+            def collect(self) -> list[dict[str, object]]:
+                return rows
+
+        return Result()
+
+
+def test_live_flag_reads_detail_from_metadata_only(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = project(tmp_path)
+    physical = next(o.physical for o in load_graph(root).outputs if o.name == "main.sales.orders")
+    spark = FakeSpark({physical: {"sizeInBytes": 4096, "numFiles": 2, "partitionColumns": ["day"]}})
+
+    class FakeClients:
+        def __init__(self, _context: object) -> None: ...
+
+        def spark(self) -> object:
+            return spark
+
+    monkeypatch.setattr("bricksmith.clients.Clients", FakeClients)
+    monkeypatch.setattr("bricksmith.cli.common.context_from_args", lambda _args: object())
+    assert main(["catalog", "render", "--project", str(root), "--format", "json", "--live"]) == EXIT_OK
+    data = json.loads(capsys.readouterr().out)
+    described = {t["name"]: t["detail"] for t in data["tables"] if "detail" in t}
+    assert described == {"main.sales.orders": {"num_files": 2, "partition_columns": ["day"], "size_bytes": 4096}}
+    details = [s for s in spark.statements if s.startswith("DESCRIBE DETAIL")]
+    assert len(details) == len(data["tables"])
+    assert all(s.startswith(("DESCRIBE DETAIL ", "DESCRIBE HISTORY ")) for s in spark.statements)
+
+
+def test_detail_reader_leaves_out_what_it_cannot_describe() -> None:
+    from bricksmith.catalogdocs.live import read_details  # noqa: PLC0415
+
+    spark = FakeSpark({"c.s.ok": {"sizeInBytes": 1, "numFiles": 1, "partitionColumns": []}, "c.s.odd": {}})
+    assert read_details(spark, ["c.s.ok", "c.s.odd", "c.s.missing"]) == {"c.s.ok": TableDetail(1, 1, ())}
