@@ -11,8 +11,10 @@ import pytest
 
 from bricksmith.mlops import logit_pyfunc
 from bricksmith.mlops.adapter import contract_of, get_adapter
+from bricksmith.mlops.errors import ModelIncompatibleError
 from bricksmith.mlops.glm import PARAMS_FILE, TABLE_FILE, LogitModel
-from bricksmith.mlops.training import train_model
+from bricksmith.mlops.store import ModelStore
+from bricksmith.mlops.training import load_model, predict_in_subprocess, register_run, train_model
 from tests.unit.mlops.test_logit_adapter import SPEC, synthetic_rows
 from tests.unit.mlops.test_models import make_store
 
@@ -108,3 +110,36 @@ def test_a_training_run_logs_the_pyfunc_flavor(tmp_path: Path) -> None:
         "name": "x1",
         "type": "double",
     }
+
+
+@pytest.fixture
+def local_store(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Any:  # noqa: ANN401 - a ModelStore
+    """A real MLflow tracking store and registry in a temporary sqlite database."""
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("MLFLOW_TRACKING_URI", raising=False)
+    uri = f"sqlite:///{tmp_path / 'mlflow.db'}"
+    client = mlflow.MlflowClient(tracking_uri=uri, registry_uri=uri)
+    return ModelStore(client, uris=(uri, uri), sleep=lambda _: None)
+
+
+def test_a_registered_version_scores_through_mlflow_and_a_fresh_process(
+    local_store: Any,  # noqa: ANN401 - a ModelStore
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    rows = synthetic_rows(400)
+    result = train_model(local_store, get_adapter("logit"), SPEC, rows, experiment="/exp/logit")
+    version = register_run(local_store, "synthetic_logit", SPEC.model, result.run_id)
+    assert version == 1
+    resolved = local_store.resolve("synthetic_logit", SPEC.model, version=1)
+    model, meta = load_model(local_store, get_adapter("logit"), resolved, Path("load"), contract=FEATURES)
+    assert isinstance(model, LogitModel) and meta.adapter == "logit"  # noqa: PT018
+    monkeypatch.setenv("MLFLOW_TRACKING_URI", local_store.uris[0])
+    monkeypatch.setenv("MLFLOW_REGISTRY_URI", local_store.uris[1])
+    loaded = pyfunc.load_model("models:/synthetic_logit/1")
+    probe = rows[:25]
+    same_scores(loaded.predict(frame(probe)), probe, model)
+    scored = predict_in_subprocess(local_store, resolved, [{n: r[n] for n in NAMES} for r in probe], adapter="logit")
+    expected = get_adapter("logit").predict(model, FEATURES, probe)
+    assert [s["score"] for s in scored] == pytest.approx([e["score"] for e in expected], abs=1e-12)
+    with pytest.raises(ModelIncompatibleError, match="needs adapter 'logit', not 'sklearn'"):
+        predict_in_subprocess(local_store, resolved, probe[:1])
