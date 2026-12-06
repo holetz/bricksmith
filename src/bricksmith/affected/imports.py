@@ -1,0 +1,167 @@
+"""A static import graph over a project's Python files, read with :mod:`ast` (nothing is imported).
+
+Every ``.py`` file is a node; a file under a configured root gets the dotted module name its path gives (``src`` makes
+``src/pkg/mod.py`` the module ``pkg.mod``). Edges come from ``import`` and ``from ... import`` statements anywhere in
+the file (inside functions too), relative imports included, and from quoted strings equal to a known module name, the
+form ``importlib.import_module("pkg.mod")`` and plugin lists take. Importing ``a.b.c`` also depends on the package
+``__init__`` files of ``a`` and ``a.b``.
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections import deque
+from dataclasses import dataclass, field
+from pathlib import PurePosixPath
+from typing import TYPE_CHECKING, cast
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
+    from pathlib import Path
+
+_INIT = "__init__"
+#: A one-line string literal; a cheap over-approximation of the string constants of a file.
+_LITERAL = re.compile(r"""(["'])([^"'\\\n]{1,300})\1""")
+
+
+def string_literals(source: str) -> frozenset[str]:
+    """Return the one-line quoted strings of ``source`` (comments included: over-matching only selects more)."""
+    return frozenset(match.group(2) for match in _LITERAL.finditer(source))
+
+
+def _statements(body: Iterable[ast.stmt]) -> Iterator[ast.stmt]:
+    """Yield every statement, nested blocks included, without visiting expressions."""
+    for node in body:
+        yield node
+        for name in ("body", "orelse", "finalbody", "handlers", "cases"):
+            value = getattr(node, name, None)
+            if isinstance(value, list):
+                yield from _statements(cast("list[ast.stmt]", value))
+
+
+@dataclass(frozen=True)
+class ImportGraph:
+    """Python files, their module names and the files each one imports."""
+
+    names: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # path -> dotted names (one per root)
+    modules: Mapping[str, tuple[str, ...]] = field(default_factory=dict)  # dotted name -> paths
+    imports: Mapping[str, frozenset[str]] = field(default_factory=dict)  # path -> imported paths
+
+    @property
+    def paths(self) -> frozenset[str]:
+        """Return every Python file of the graph."""
+        return frozenset(self.imports)
+
+    def importers(self, paths: Iterable[str]) -> frozenset[str]:
+        """Return ``paths`` and every file that imports one of them, directly or through other files."""
+        reverse: dict[str, set[str]] = {}
+        for source, targets in self.imports.items():
+            for target in targets:
+                reverse.setdefault(target, set()).add(source)
+        seen = {path for path in paths if path in self.imports}
+        queue = deque(seen)
+        while queue:
+            for source in reverse.get(queue.popleft(), ()):
+                if source not in seen:
+                    seen.add(source)
+                    queue.append(source)
+        return frozenset(seen)
+
+
+def _module_name(path: str, root: str) -> str | None:
+    relative = PurePosixPath(path)
+    if root not in {"", "."}:
+        base = PurePosixPath(root)
+        if not relative.is_relative_to(base):
+            return None
+        relative = relative.relative_to(base)
+    parts = [*relative.parent.parts, relative.stem]
+    if parts[-1] == _INIT:
+        parts.pop()
+    if not parts or not all(part.isidentifier() for part in parts):
+        return None
+    return ".".join(parts)
+
+
+def _with_parents(name: str) -> list[str]:
+    parts = name.split(".")
+    return [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
+
+
+class _Reader:
+    def __init__(self, names: Mapping[str, tuple[str, ...]], modules: Mapping[str, tuple[str, ...]]) -> None:
+        self.names = names
+        self.modules = modules
+
+    def targets(self, name: str) -> set[str]:
+        return {path for item in _with_parents(name) for path in self.modules.get(item, ())}
+
+    def _package(self, path: str, name: str, level: int) -> str | None:
+        parts = name.split(".")
+        if PurePosixPath(path).stem != _INIT:
+            parts = parts[:-1]
+        if level - 1 > len(parts):
+            return None
+        return ".".join(parts[: len(parts) - (level - 1)])
+
+    def _from(self, path: str, node: ast.ImportFrom) -> set[str]:
+        bases: list[str] = []
+        if node.level:
+            for name in self.names.get(path, ()):
+                package = self._package(path, name, node.level)
+                if package is not None:
+                    bases.append(".".join(part for part in (package, node.module or "") if part))
+        elif node.module:
+            bases.append(node.module)
+        found: set[str] = set()
+        for base in bases:
+            if base:
+                found |= self.targets(base)
+            for alias in node.names:
+                if alias.name != "*":
+                    found |= self.targets(f"{base}.{alias.name}" if base else alias.name)
+        return found
+
+    def read(self, path: str, source: str) -> frozenset[str]:
+        try:
+            tree = ast.parse(source, filename=path)
+        except (SyntaxError, ValueError):
+            return frozenset()
+        found: set[str] = set()
+        for node in _statements(tree.body):
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    found |= self.targets(alias.name)
+            elif isinstance(node, ast.ImportFrom):
+                found |= self._from(path, node)
+        for literal in string_literals(source):
+            if literal in self.modules:
+                found |= self.targets(literal)
+        found.discard(path)
+        return frozenset(found)
+
+
+def build_import_graph(root: Path, files: Iterable[str], python_roots: Sequence[str]) -> ImportGraph:
+    """Read every ``.py`` file in ``files`` (relative to ``root``) and return their import graph."""
+    paths = sorted(path for path in files if path.endswith(".py"))
+    names: dict[str, tuple[str, ...]] = {}
+    modules: dict[str, list[str]] = {}
+    for path in paths:
+        found = tuple(dict.fromkeys(name for item in python_roots if (name := _module_name(path, item))))
+        names[path] = found
+        for name in found:
+            modules.setdefault(name, []).append(path)
+    frozen = {name: tuple(items) for name, items in modules.items()}
+    reader = _Reader(names, frozen)
+    imports: dict[str, frozenset[str]] = {}
+    for path in paths:
+        try:
+            source = (root / path).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            source = ""
+        imports[path] = reader.read(path, source)
+    return ImportGraph(names=names, modules=frozen, imports=imports)
+
+
+__all__ = ["ImportGraph", "build_import_graph", "string_literals"]

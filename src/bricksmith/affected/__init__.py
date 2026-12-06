@@ -1,0 +1,31 @@
+"""Select what a git diff affects: tasks downstream of the changed code, then Genie spaces, dashboards, docs and tests.
+
+The selection is offline and static (git, :mod:`ast` and the task graph); nothing here imports Spark or reaches a
+workspace. See :func:`bricksmith.affected.select.select_affected`.
+"""
+
+from __future__ import annotations
+
+from bricksmith.affected.changes import Change, ChangeSet, changed_paths, project_files
+from bricksmith.affected.imports import ImportGraph, build_import_graph
+from bricksmith.affected.select import (
+    AffectedReport,
+    AffectedSettings,
+    load_affected_settings,
+    select_affected,
+    select_from,
+)
+
+__all__ = [
+    "AffectedReport",
+    "AffectedSettings",
+    "Change",
+    "ChangeSet",
+    "ImportGraph",
+    "build_import_graph",
+    "changed_paths",
+    "load_affected_settings",
+    "project_files",
+    "select_affected",
+    "select_from",
+]
