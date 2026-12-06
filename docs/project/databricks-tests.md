@@ -21,13 +21,38 @@ capability is available. Corporate Databricks is a supplementary environment for
 features that Free Edition cannot validate.
 
 Tests that need a local `SparkSession` (fixture `local_spark`) skip in the project environment, because
-Databricks Connect's `pyspark` refuses local sessions. `just local-spark` (`scripts/local_spark_check.py`, a CI
-job) runs them under `uv run --isolated --with pyspark==4.0.1` with `BRICKSMITH_REQUIRE_LOCAL_SPARK=true`, so a
-skip or an empty run fails; it needs Java 17. The gate covers the stability engine too
-(`tests/unit/monitor/stability/test_stability_spark_parity.py`): `check` on rows and on a DataFrame must agree on
-`schema_change`, `missing_column`, the shape metrics and the key and distinct scans. The scans use
-`approx_count_distinct` (about 5% relative error), so they are compared within a tolerance. The remote Free Edition
-proof of those paths is **not run**: no free profile is configured on the build host.
+Databricks Connect's `pyspark` refuses local sessions. The local Spark parity check below runs them.
+
+### Local Spark parity check
+
+Run it with `just local-spark` or `python3 scripts/local_spark_check.py [pytest args]`; CI runs it as a job. It
+needs Java 17. The script runs pytest under `uv run --isolated` with `BRICKSMITH_REQUIRE_LOCAL_SPARK=true`, so the
+`local_spark` tests cannot skip. It adds these packages to the isolated environment, which does not have the
+project's Databricks Connect or extras:
+
+| Package | Version | Why |
+|---|---|---|
+| `pyspark` | `4.0.1` | Classic PySpark, which allows a local session |
+| `delta-spark` | `4.0.0` | Local proof of the durable task queue on Delta; the first session downloads its jars |
+| `mlflow` | unpinned | The logit pyfunc `spark_udf` proof; MLflow is in the `mlops` extra, which the isolated run does not install |
+
+With no arguments it runs the `TESTS` tuple in `scripts/local_spark_check.py`. That tuple is the authoritative list,
+and pytest arguments passed to the script replace it. It currently covers:
+
+- monitoring parity: `tests/unit/monitor/test_spark_parity.py`, `tests/unit/monitor/model/test_engine_parity.py`
+  and `tests/unit/monitor/stability/test_stability_spark_parity.py`;
+- execution: `tests/unit/execution/test_validate_plan_spark.py` and the Delta task queue in
+  `tests/unit/execution/test_task_queue_delta.py`;
+- quality breakdown parity: `tests/unit/quality/test_breakdown_spark_parity.py`;
+- MLOps: the logit pyfunc `spark_udf` proof in `tests/unit/mlops/test_logit_pyfunc_spark.py`.
+
+The check fails when pytest exits non-zero, when the output reports any skipped test, or when no test passed. An
+empty selection therefore cannot make the check pass.
+
+The stability test checks that `check` on rows and on a DataFrame agree on `schema_change`, `missing_column`, the
+shape metrics and the key and distinct scans. The scans use `approx_count_distinct` (about 5% relative error), so
+they are compared within a tolerance. The remote Free Edition proof of these paths is **not run**: no free profile is
+configured on the build host.
 
 Free Edition currently provides serverless compute, permits at most five concurrent job tasks,
 restricts network access and has quota and administrative limits. Plan tiny synthetic runs with
