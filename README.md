@@ -78,7 +78,8 @@ scripts/        setup and the leak gate
 docs/           roadmap and decision records
 ```
 
-Planned: `template/` (copier template for a new data project), `examples/` (the rendered template,
+`template/` (the static copier template for a new data project, see [project template](docs/how-to/template.md)).
+Planned: `examples/` (the rendered template,
 deployed by the end-to-end tests) and `plugins/bricksmith/` (the optional Claude Code plugin).
 The three delivery contracts and installation/update proofs are specified in
 [delivery contracts](docs/project/delivery-contracts.md). Additional agent adapters are extensions.

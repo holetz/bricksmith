@@ -132,7 +132,9 @@ def diagnose(
         msg = f"task {task_id!r} is not in the report"
         raise KeyError(msg)
     depends = {e.task_id: e.depends_on for e in plan.entries} if plan else {}
-    links, roots = _chain(result, results, depends) if result.state in (FAILED, BLOCKED, NOT_RUN) else ([], [])
+    own_cause = result.state == BLOCKED and not result.blocked_by and bool(result.error)  # blocked by its inputs
+    walk = result.state in (FAILED, BLOCKED, NOT_RUN) and not own_cause
+    links, roots = _chain(result, results, depends) if walk else ([], [])
     error_class: str | None = None
     if result.state == FAILED:
         record = describe_error(result.error or {"code": "unknown", "message": result.reason})
@@ -140,7 +142,12 @@ def diagnose(
         cause = f"{record['code']} ({record['type']}): {record['message']} after {result.attempts} attempt(s)"
         roots = [task_id]
     elif result.state == BLOCKED:
-        cause = "dependency did not succeed: " + ", ".join(result.blocked_by)
+        if own_cause:
+            cause = result.reason
+            error_class = classify_error(result.error or {})
+            roots = [task_id]
+        else:
+            cause = "dependency did not succeed: " + ", ".join(result.blocked_by)
     elif result.state == NOT_RUN:
         failed = report.ids(FAILED)
         cause = "dry run; nothing executed" if report.dry_run else "run stopped after a failure of " + ", ".join(failed)

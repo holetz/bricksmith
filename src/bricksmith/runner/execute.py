@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING
 from bricksmith.errors import BricksmithError, PlanError, ValidationError
 from bricksmith.features.record import collecting
 from bricksmith.ops.events import (
+    MISSING_INPUT,
     RUN_FINISHED,
     RUN_STARTED,
     TASK_FINISHED,
@@ -24,12 +25,13 @@ from bricksmith.plan import PlanEntry, check_authorization, validate_plan
 from bricksmith.plan.build import DEFAULT_OPERATION
 from bricksmith.plan.model import RUN
 from bricksmith.runner.context import TaskContext
+from bricksmith.runner.inputs import check_inputs, period_slices
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from bricksmith.context import ExecutionContext
     from bricksmith.features.record import EngineChoice
@@ -39,6 +41,7 @@ if TYPE_CHECKING:
     from bricksmith.ops.events import EventSink
     from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan import Plan
+    from bricksmith.runner.inputs import InputInspector, InputProblem
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.tasks.base import Task
 
@@ -83,6 +86,8 @@ class _Worker:
     notify: NotifyPolicy | None = None
     reprocess: tuple[str, ...] = ()
     incidents: dict[str, tuple[Upstream, ...]] = field(default_factory=dict)
+    input_inspector: InputInspector | None = None
+    slices: Mapping[str, tuple[str, str]] = field(default_factory=dict)
 
     def __call__(self, entry: PlanEntry) -> TaskResult:
         result = self._execute(entry)
@@ -104,6 +109,8 @@ class _Worker:
             return TaskResult(
                 entry.task_id, FAILED, "declaration changed", 0, _error(error), seconds=time.monotonic() - started
             )
+        if (blocked := self._guard_inputs(entry, started)) is not None:
+            return blocked
         attempts = 0
         wait_for = self.retry.delay
         while True:
@@ -131,6 +138,13 @@ class _Worker:
                 wait_for *= self.retry.backoff
             else:
                 return self._observe(cls, entry, ctx, attempts, started, engines=_engines(choices))
+
+    def _guard_inputs(self, entry: PlanEntry, started: float) -> TaskResult | None:
+        """Return the ``blocked`` result when a declared input is missing or empty, else ``None``."""
+        if self.input_inspector is None:
+            return None
+        problems = check_inputs(entry, self.input_inspector, self.slices)
+        return _blocked_by_inputs(entry, problems, time.monotonic() - started) if problems else None
 
     def _observe(  # noqa: PLR0913 - the task class and what its run produced
         self,
@@ -168,6 +182,14 @@ class _Worker:
             entry.task_id, state, reason, attempts, error, (), tuple(ctx.writes), time.monotonic() - started,
             stability, models, engines,
         )  # fmt: skip
+
+
+def _blocked_by_inputs(entry: PlanEntry, problems: Sequence[InputProblem], seconds: float) -> TaskResult:
+    """Return the ``blocked`` result of a task whose inputs are missing or empty: nothing ran, nothing was written."""
+    reason = "missing input: " + "; ".join(p.message for p in problems)
+    error_class = problems[0].error_class if len({p.error_class for p in problems}) == 1 else MISSING_INPUT
+    error = {"class": error_class, "code": error_class, "message": reason, "type": "InputGuard"}
+    return TaskResult(entry.task_id, BLOCKED, reason, 0, error, seconds=seconds)
 
 
 def _plain(value: object) -> object:
@@ -268,6 +290,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     notifier: AlertNotifier | None = None,
     notify: object = None,
     reprocess: Sequence[str] = (),
+    input_inspector: InputInspector | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -287,6 +310,11 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
 
     ``reprocess`` lists the periods (or ``first..last`` ranges) the run rewrites: every task that declares
     ``stability`` re-profiles those it has, so a backfill is judged again without raising ``refresh_periods``.
+
+    With an ``input_inspector`` each task's declared data inputs are inspected before it runs; one that is missing,
+    or empty for the period its producer writes, ends the task ``blocked`` (class ``missing_input``) with nothing
+    written (a task opts out with ``require_inputs = False``, an input with ``optional_inputs``). Without one nothing
+    is inspected.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -314,6 +342,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     worker = _Worker(
         Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream,
         stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
+        input_inspector=input_inspector, slices=period_slices(plan.entries),
     )  # fmt: skip
     _drive(worker, pending, results, {e.task_id for e in plan.entries}, limit, fail_fast=fail_fast)
     for entry in pending:
