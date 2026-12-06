@@ -34,11 +34,31 @@ def _durations(path: str | None) -> dict[str, float] | None:
     return result
 
 
+def _history(path: str | None, known: set[str]) -> dict[str, list[float]] | None:
+    """Return the run log's per-task seconds for the tasks of the project; a task the log alone knows is dropped."""
+    if path is None:
+        return None
+    from bricksmith.ops.runlog import read_runs  # noqa: PLC0415 - only with --history
+    from bricksmith.runner.schedule import history_from_runs  # noqa: PLC0415
+
+    if not Path(path).is_file():
+        msg = f"--history {path}: no such run log"
+        raise UsageError(msg)
+    return {task_id: seconds for task_id, seconds in history_from_runs(read_runs(path)).items() if task_id in known}
+
+
 def _export(args: argparse.Namespace) -> int:
     from bricksmith.description.export import export_project  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph import load_graph  # noqa: PLC0415
 
     context = context_from_args(args) if getattr(args, "target", None) else None
-    description = export_project(args.project, context=context, durations=_durations(args.durations))
+    known = {task.id for task in load_graph(args.project, context=context).tasks} if args.history else set()
+    description = export_project(
+        args.project,
+        context=context,
+        durations=_durations(args.durations),
+        history=_history(args.history, known),
+    )
     text = description.to_json()
     if args.output is None:
         sys.stdout.write(text)
@@ -88,6 +108,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     export.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     export.add_argument("--output", help="file to write (default: standard output)")
     export.add_argument("--durations", help="JSON file mapping task id to expected seconds")
+    export.add_argument("--history", help="run log (JSON lines) whose successful runs become each task's history")
     export.set_defaults(handler=_export)
     check = commands.add_parser(
         "check",

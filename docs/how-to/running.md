@@ -198,7 +198,9 @@ A task may declare a weight in its sizes, `ops = {"weight": 2}` (an integer of a
 `--max-weight N` keeps the total weight of running tasks within `N`, beside `--concurrency`; a lighter ready task
 may start while a heavier one waits for room, and a task heavier than `N` runs alone. From Python, pass
 `durations=` (for example `bricksmith.runner.schedule.durations_from_runs(read_runs(path))`) and `max_weight=` to
-`run_plan`.
+`run_plan`. A project described by another engine can pass the same estimates from its
+[project description](project-description.md): `durations_from_description(load_description(path))` reads each
+task's `history` (or its `duration_seconds`) and gives what the run log would.
 
 ## Sharing a run between workers
 
