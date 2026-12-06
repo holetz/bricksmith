@@ -33,6 +33,19 @@ bricksmith ops diagnose --report-in report.json --plan plan.json --task main.sal
 A diagnosis names the cause, the upstream chain, the root causes, writes that may be partial and the review-first
 `bricksmith run replay` command. Cost is shown as `unavailable` with a reason unless a usage provider reports it.
 
+### Diagnose a Databricks run from its id
+
+```bash
+bricksmith --profile <profile> ops diagnose --run-id 1234567890          # a job run or a task run id; --json for machines
+```
+
+The run is read from the workspace with the explicit profile (never a fallback one; needs `bricksmith[sdk]`). Each
+failed task is listed with its message and the last lines of its traceback, with terminal colour codes stripped,
+workspace paths such as `/Workspace/Users/<name>/.bundle/<bundle>/<target>/files/src/pkg/job.py` rewritten to
+`src/pkg/job.py`, and secrets redacted. Exit 0 when the run is readable (a run with no failed task prints
+`nothing to diagnose`); a run id the profile cannot read is a validation error. Nothing in the workspace changes. The
+portal's Jobs screen shows the same summary from the **Diagnose** button of a failed run.
+
 ## Readiness
 
 ```toml
