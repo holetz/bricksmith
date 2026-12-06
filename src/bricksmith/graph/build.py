@@ -16,7 +16,7 @@ from bricksmith.tasks.sqltext import placeholders, table_references
 
 if TYPE_CHECKING:
     import re
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
@@ -194,7 +194,7 @@ class _Builder:
                     self._sql_read(node, site, qualified, output, declared)
 
     def _sql_read(
-        self, node: TaskNode, site: SqlSite, spelled: str, output: Output, declared: set[tuple[str, str | None]]
+        self, node: TaskNode, site: SqlSite, spelled: str, output: Output, declared: Container[tuple[str, str | None]]
     ) -> None:
         producers = [item for item in output.producers if item != node.id]
         subject = f"{node.id} -> {output.name}"

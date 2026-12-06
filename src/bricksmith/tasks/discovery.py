@@ -697,7 +697,7 @@ def _as_query(source: str) -> str:
 
 
 def _metric_sql(chain: _Chain) -> tuple[SqlSite, ...]:
-    """Return the literal ``source``, join ``source`` and ``filter`` text of a metric view.
+    """Return the literal ``source`` and join ``source`` text of a metric view.
 
     ``source_output`` and join ``output`` are task outputs the run resolves, so they are not SQL text.
     """
@@ -722,9 +722,6 @@ def _metric_sql(chain: _Chain) -> tuple[SqlSite, ...]:
             for join in found[2]
             if isinstance(join, dict) and isinstance(join.get("source"), str) and "output" not in join
         )
-    found = literal("filter")
-    if found is not None and isinstance(found[2], str):
-        sites.append(SqlSite(found[2], found[0].relative, found[1].lineno))
     return tuple(sorted(sites))
 
 
