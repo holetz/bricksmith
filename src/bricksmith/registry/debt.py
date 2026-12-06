@@ -3,8 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
+import subprocess
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
+
+from bricksmith.registry.errors import fail
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -128,3 +134,85 @@ def per_rule(entries: Iterable[DebtEntry], ceilings: dict[str, int] | None = Non
             )
         )
     return tuple(rows)
+
+
+CEILINGS_VERSION = 1
+
+
+def load_ceilings(path: Path | str) -> dict[str, int]:
+    """Read a ceilings file; a missing file means no ceilings."""
+    target = Path(path)
+    if not target.exists():
+        return {}
+    try:
+        return _parse_ceilings(target.read_text(encoding="utf-8"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        fail(f"{target}: invalid ceilings file ({error})")
+
+
+def _parse_ceilings(text: str) -> dict[str, int]:
+    data = json.loads(text)
+    if data["version"] != CEILINGS_VERSION:
+        fail("ceilings file has an unsupported version")
+    ceilings = {str(rule): value for rule, value in data["ceilings"].items()}
+    if not all(isinstance(value, int) and not isinstance(value, bool) and value >= 0 for value in ceilings.values()):
+        msg = "every ceiling must be a non-negative integer"
+        raise ValueError(msg)
+    return ceilings
+
+
+def over_ceiling(rows: Iterable[RuleDebt], ceilings: dict[str, int]) -> tuple[str, ...]:
+    """Return the rules whose debt is above their ceiling; a rule with no ceiling has ceiling 0."""
+    return tuple(sorted(row.rule for row in rows if row.count > ceilings.get(row.rule, 0)))
+
+
+def raised_ceilings(current: dict[str, int], previous: dict[str, int]) -> tuple[str, ...]:
+    """Return the rules whose ceiling is above the previous one; a rule absent from ``previous`` had 0."""
+    return tuple(sorted(rule for rule, value in current.items() if value > previous.get(rule, 0)))
+
+
+def lowered_ceilings(
+    rows: Iterable[RuleDebt], existing: dict[str, int] | None
+) -> tuple[dict[str, int], tuple[str, ...]]:
+    """Return the ceilings a write would record and the rules it refuses to raise.
+
+    Without a file the current counts become the ceilings (first adoption). With one, each rule keeps the
+    smaller of its ceiling and its debt, and a rule whose debt is above its ceiling is refused, not raised.
+    """
+    counts = {row.rule: row.count for row in rows}
+    if existing is None:
+        return {rule: count for rule, count in counts.items() if count}, ()
+    refused = tuple(sorted(rule for rule, count in counts.items() if count > existing.get(rule, 0)))
+    kept = {rule: min(ceiling, counts.get(rule, 0)) for rule, ceiling in existing.items()}
+    return {rule: value for rule, value in sorted(kept.items()) if value}, refused
+
+
+def write_ceilings(path: Path | str, ceilings: dict[str, int]) -> None:
+    """Write a ceilings file with sorted keys."""
+    payload = {"version": CEILINGS_VERSION, "ceilings": dict(sorted(ceilings.items()))}
+    Path(path).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+
+
+def ceilings_at(ref: str, path: Path | str, repo: Path | str = ".") -> dict[str, int]:
+    """Read the ceilings file as it stood at a git ``ref``; no file there means no ceilings (first adoption)."""
+    target = Path(path)
+    relative = os.path.relpath(target.resolve(), Path(repo).resolve()).replace(os.sep, "/")
+    try:
+        verified = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            ["git", "-C", str(repo), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],  # noqa: S607
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+        if verified.returncode != 0:
+            fail(f"git ref '{ref}' cannot be resolved in {repo}")
+        shown = subprocess.run(  # noqa: S603 - fixed argv, no shell
+            ["git", "-C", str(repo), "show", f"{ref}:./{relative}"],  # noqa: S607
+            capture_output=True, text=True, check=False,
+        )  # fmt: skip
+    except OSError as error:
+        fail(f"cannot run git ({error})")
+    if shown.returncode != 0:
+        return {}
+    try:
+        return _parse_ceilings(shown.stdout)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        fail(f"{relative} at {ref}: invalid ceilings file ({error})")

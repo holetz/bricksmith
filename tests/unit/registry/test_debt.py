@@ -3,12 +3,27 @@
 from __future__ import annotations
 
 import datetime as dt
+import subprocess
 import tomllib
+from typing import TYPE_CHECKING
 
 import pytest
 
 from bricksmith.registry import RegistryFormatError, parse_preset, parse_registry
-from bricksmith.registry.debt import collect_debt, per_rule, rule_of
+from bricksmith.registry.debt import (
+    ceilings_at,
+    collect_debt,
+    load_ceilings,
+    lowered_ceilings,
+    over_ceiling,
+    per_rule,
+    raised_ceilings,
+    rule_of,
+    write_ceilings,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 TODAY = dt.date(2027, 1, 10)
 PRESET = """
@@ -97,3 +112,79 @@ def test_since_must_be_an_iso_date() -> None:
         parse_preset(tomllib.loads(bad))
     with pytest.raises(RegistryFormatError, match="since"):
         parse_registry(tomllib.loads(REGISTRY.replace('since = "2026-11-01"', 'since = "soon"')))
+
+
+def _rows() -> tuple:
+    return per_rule(_entries())
+
+
+def test_debt_above_a_ceiling_is_reported_and_a_missing_ceiling_is_zero() -> None:
+    assert over_ceiling(_rows(), {"naming.case": 3, "override": 1, "registry.grain_missing": 1}) == (
+        "registry.type_missing",
+    )
+    assert over_ceiling(_rows(), {"naming.case": 2, "override": 1}) == (
+        "naming.case",
+        "registry.grain_missing",
+        "registry.type_missing",
+    )
+
+
+def test_raised_ceilings_name_rules_above_the_previous_value() -> None:
+    assert raised_ceilings({"a": 3, "b": 1, "c": 1}, {"a": 3, "b": 2}) == ("c",)
+    assert raised_ceilings({"a": 4}, {"a": 3}) == ("a",)
+    assert raised_ceilings({"a": 2}, {"a": 3}) == ()
+
+
+def test_first_write_records_current_counts() -> None:
+    written, refused = lowered_ceilings(_rows(), None)
+    assert written == {"naming.case": 3, "override": 1, "registry.grain_missing": 1, "registry.type_missing": 1}
+    assert refused == ()
+
+
+def test_write_lowers_never_raises_and_drops_cleared_rules() -> None:
+    existing = {"naming.case": 5, "override": 1, "gone": 2}
+    written, refused = lowered_ceilings(_rows(), existing)
+    assert refused == ("registry.grain_missing", "registry.type_missing")
+    assert written == {"naming.case": 3, "override": 1}
+
+
+def test_ceilings_round_trip_and_a_missing_file_means_none(tmp_path: Path) -> None:
+    path = tmp_path / "ceilings.json"
+    assert load_ceilings(path) == {}
+    write_ceilings(path, {"b": 2, "a": 1})
+    assert load_ceilings(path) == {"a": 1, "b": 2}
+    assert path.read_text(encoding="utf-8").index('"a"') < path.read_text(encoding="utf-8").index('"b"')
+
+
+@pytest.mark.parametrize("text", ["{", '{"version": 2, "ceilings": {}}', '{"version": 1, "ceilings": {"a": -1}}'])
+def test_invalid_ceilings_files_fail(tmp_path: Path, text: str) -> None:
+    path = tmp_path / "ceilings.json"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(RegistryFormatError, match="ceilings"):
+        load_ceilings(path)
+
+
+def _git(repo: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True)
+
+
+def test_ceilings_at_reads_a_ref_and_treats_a_missing_file_as_first_adoption(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "start")
+    path = tmp_path / "registry" / "ceilings.json"
+    path.parent.mkdir()
+    assert ceilings_at("HEAD", path, tmp_path) == {}
+    write_ceilings(path, {"naming.case": 3})
+    _git(tmp_path, "add", ".")
+    _git(tmp_path, "commit", "-q", "-m", "ceilings")
+    write_ceilings(path, {"naming.case": 9})
+    assert ceilings_at("HEAD", path, tmp_path) == {"naming.case": 3}
+    assert raised_ceilings(load_ceilings(path), ceilings_at("HEAD", path, tmp_path)) == ("naming.case",)
+
+
+def test_an_unknown_ref_fails(tmp_path: Path) -> None:
+    _git(tmp_path, "init", "-q")
+    with pytest.raises(RegistryFormatError, match="nope"):
+        ceilings_at("nope", tmp_path / "c.json", tmp_path)
