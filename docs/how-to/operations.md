@@ -59,8 +59,8 @@ blocked as usual. `bricksmith ops diagnose` names the input. External reads and 
 ```python
 class Mart(OverwriteTable):
     reads = ("orders", "rates")
-    optional_inputs = ("rates",)    # never checked
-    # require_inputs = False         # or exempt the whole task
+    optional_inputs = ("rates",)  # never checked
+    # require_inputs = False  # or exempt the whole task
 ```
 
 `--no-input-check` skips the guard for one run. In the library, `run_plan(..., input_inspector=...)` takes any
