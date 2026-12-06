@@ -7,7 +7,8 @@ from typing import Any
 
 import pytest
 
-from bricksmith.registry.constraints import ColumnConstraint
+from bricksmith.registry.constraints import ColumnConstraint, table_constraints
+from bricksmith.registry.model import parse_registry
 from bricksmith.storage import SparkTableIO, WriteCheckError, WritePlan, parse_write_spec, plan_write
 from tests.unit.storage.test_executor import Fake, frame, mutations
 
@@ -108,3 +109,19 @@ def test_a_violation_on_the_executor_fails_before_any_mutation() -> None:
         options=options("overwrite", enforce_primary_key=False),
     )
     assert mutations(spark)
+
+
+def test_registry_constraint_violation_fails_before_any_mutation() -> None:
+    registry = parse_registry(
+        {
+            "version": 1,
+            "columns": [{"name": "code", "type": "string", "checks": ["in('A', 'B')"]}],
+            "tables": {T: {"columns": {"code": {}}}},
+        }
+    )
+    assert [c.expr for c in table_constraints(registry, T, COLUMNS)] == ["`code` IN ('A', 'B')"]
+    spark = Fake({T: COLUMNS}, counts={"NOT coalesce(`code`": 1})
+    io = SparkTableIO(spark, registry=registry, registry_tables={T: T})
+    with pytest.raises(WriteCheckError, match="registry check on code"):
+        io.write(T, frame(spark, columns=COLUMNS), operation="overwrite", options=options("overwrite"))
+    assert mutations(spark) == []
