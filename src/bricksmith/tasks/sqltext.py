@@ -1,0 +1,200 @@
+"""Read table references and logical-name placeholders from SQL text.
+
+Standard library only. This is a tokenizer-level reader, not a SQL parser: it finds the names that
+follow ``FROM`` and ``JOIN`` (and the comma-separated tables of a ``FROM`` list), after dropping
+comments, string literals and CTE names. What it cannot follow is left out rather than guessed.
+"""
+
+from __future__ import annotations
+
+import re
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+#: The neutral word standing for a computed part of SQL text (an f-string expression).
+DYNAMIC = "__dynamic__"
+#: ``{{ref:<name>}}``: a task output, task name or task id that the run replaces with its physical name.
+REF_PLACEHOLDER = re.compile(r"\{\{\s*ref:\s*([A-Za-z0-9_.\-\[\]=,]+?)\s*\}\}")
+_REF_STAND_IN = "__ref__"
+
+_TOKEN = re.compile(
+    r"""
+    (?P<comment>--[^\n]*|/\*.*?\*/)
+  | (?P<string>'(?:[^']|'')*'|"(?:[^"]|"")*")
+  | (?P<quoted>`(?:[^`]|``)*`)
+  | (?P<word>[A-Za-z_][A-Za-z0-9_$]*)
+  | (?P<punct>[().,;])
+  | (?P<other>\S)
+    """,
+    re.VERBOSE | re.DOTALL,
+)
+_CTE = re.compile(
+    r"(?:\bWITH\b|,)\s*(?:RECURSIVE\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^()]*\))?\s*\bAS\s*\(", re.IGNORECASE
+)
+#: Words that are never a table name right after ``FROM`` or ``JOIN``.
+_NOT_TABLES = frozenset({"lateral", "values", "unnest", "select", "table", "only", "stream", "final"})
+#: Functions whose argument list may contain a ``FROM`` that is not a table source.
+_FROM_INSIDE = frozenset({"extract", "trim", "substring", "substr", "overlay", "position"})
+#: Keywords that end a ``FROM`` list.
+_ENDS_LIST = frozenset(
+    {
+        "where",
+        "group",
+        "order",
+        "having",
+        "union",
+        "intersect",
+        "except",
+        "limit",
+        "window",
+        "qualify",
+        "select",
+        "on",
+        "using",
+        "set",
+        "when",
+        "pivot",
+        "unpivot",
+        "lateral",
+    }
+)
+#: A file-format prefix makes ``fmt.`path` `` a path query, not a table.
+_PATH_FORMATS = frozenset({"delta", "parquet", "csv", "json", "text", "binaryfile", "orc", "avro", "xml"})
+_STRING_MASK = "''"
+_BOUNDARY = frozenset(
+    {*_ENDS_LIST, "join", "inner", "left", "right", "full", "cross", "natural", "semi", "anti", "outer", "tablesample"}
+)
+
+
+def _tokens(sql: str) -> list[tuple[str, str]]:
+    result: list[tuple[str, str]] = []
+    for match in _TOKEN.finditer(sql):
+        kind = str(match.lastgroup)
+        if kind == "comment":
+            continue
+        text = match.group()
+        result.append(("string", _STRING_MASK) if kind == "string" else (kind, text))
+    return result
+
+
+def _identifier(kind: str, text: str) -> str:
+    return text[1:-1].replace("``", "`") if kind == "quoted" else text
+
+
+class _Reader:
+    def __init__(self, tokens: list[tuple[str, str]], skip: frozenset[str]) -> None:
+        self.tokens = tokens
+        self.skip = skip
+        self.at = 0
+        self.found: list[str] = []
+
+    def peek(self, offset: int = 0) -> tuple[str, str] | None:
+        index = self.at + offset
+        return self.tokens[index] if index < len(self.tokens) else None
+
+    def word(self, offset: int = 0) -> str:
+        token = self.peek(offset)
+        return token[1].lower() if token and token[0] == "word" else ""
+
+    def name(self) -> str | None:
+        """Read ``a.b.c`` (each part a word or a backtick identifier); ``None`` when no name starts here."""
+        parts: list[str] = []
+        while True:
+            token = self.peek()
+            if token is None or token[0] not in {"word", "quoted"}:
+                return None if not parts else ".".join(parts)
+            parts.append(_identifier(*token))
+            self.at += 1
+            dot, after = self.peek(), self.peek(1)
+            if dot == ("punct", ".") and after is not None and after[0] in {"word", "quoted"}:
+                self.at += 1
+                continue
+            return ".".join(parts)
+
+    def table(self) -> bool:
+        """Read one table source and its alias; ``True`` when a table name was recorded."""
+        token = self.peek()
+        if token is None or token[0] not in {"word", "quoted"} or self.word() in _NOT_TABLES:
+            return False
+        name = self.name() or ""
+        if self.peek() == ("punct", "("):
+            return False  # a table function, not a table
+        parts = name.split(".")
+        keep = (
+            DYNAMIC not in parts
+            and not (len(parts) == 1 and name.lower() in self.skip)
+            and not (len(parts) == 2 and parts[0].lower() in _PATH_FORMATS)  # noqa: PLR2004 - fmt.`path`
+        )
+        if keep:
+            self.found.append(name)
+        if self.word() == "as":
+            self.at += 1
+            self.name()
+        else:
+            following = self.peek()
+            if following and following[0] in {"word", "quoted"} and self.word() not in _BOUNDARY:
+                self.name()
+        return keep
+
+    def read(self) -> list[str]:
+        callers: list[str] = []
+        listing: list[bool] = [False]
+        previous = ""
+        while self.at < len(self.tokens):
+            kind, text = self.tokens[self.at]
+            lowered = text.lower() if kind == "word" else ""
+            self.at += 1
+            if kind == "punct" and text == "(":
+                callers.append(previous)
+                listing.append(False)
+            elif kind == "punct" and text == ")":
+                if callers:
+                    callers.pop()
+                    listing.pop()
+            elif kind == "punct" and text == "," and listing[-1]:
+                self.table()
+            elif lowered in _ENDS_LIST:
+                listing[-1] = False
+            elif lowered in {"from", "join"}:
+                inside = callers and callers[-1] in _FROM_INSIDE
+                if not inside and previous != "distinct":
+                    self.table()
+                    listing[-1] = lowered == "from"
+            previous = lowered if kind == "word" else ""
+        return self.found
+
+
+def table_references(sql: str) -> tuple[str, ...]:
+    """Return the table names ``sql`` reads, in order of first appearance and without duplicates.
+
+    A name keeps its dots (``catalog.schema.table``) with identifier quotes removed. Comments, string
+    literals, CTE names, table functions, path queries and names built at run time (``DYNAMIC``) are
+    left out. A ``{{ref:...}}`` placeholder in table position is not a table name; use
+    :func:`placeholders` for those.
+    """
+    text = REF_PLACEHOLDER.sub(_REF_STAND_IN, sql)
+    masked = _TOKEN.sub(
+        lambda match: (
+            _STRING_MASK if match.lastgroup == "string" else " " if match.lastgroup == "comment" else match.group()
+        ),
+        text,
+    )
+    ctes = frozenset(name.lower() for name in _CTE.findall(masked))
+    names = _Reader(_tokens(text), ctes).read()
+    return tuple(dict.fromkeys(name for name in names if not _is_stand_in(name)))
+
+
+def _is_stand_in(name: str) -> bool:
+    return name == _REF_STAND_IN
+
+
+def placeholders(sql: str) -> tuple[str, ...]:
+    """Return the ``{{ref:<name>}}`` names in ``sql``, in order of first appearance and without duplicates."""
+    return tuple(dict.fromkeys(match.group(1) for match in REF_PLACEHOLDER.finditer(sql)))
+
+
+def substitute_placeholders(sql: str, resolve: Callable[[str], str]) -> str:
+    """Replace every ``{{ref:<name>}}`` with ``resolve(name)``; text without placeholders is returned as is."""
+    return REF_PLACEHOLDER.sub(lambda match: resolve(match.group(1)), sql)

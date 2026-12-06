@@ -132,6 +132,8 @@ must be declared:
 - `super().build(ctx)` and `super().run(ctx)` are followed to the next project class in the linearization that
   defines the method, so the literal reads a parent class makes are inferred without redeclaring them. A `super()` call
   with no project class left to follow (the built-in base) is still `unfollowed_helper`.
+- The literal SQL of `View`, `MaterializedView`, `SqlFunction` and `MetricView` is read for table references and
+  `{{ref:<name>}}` placeholders; see [views and functions](writes.md#views-functions-and-metric-views).
 
 ## Variants
 
