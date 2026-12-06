@@ -1,0 +1,42 @@
+# {{ project_name }}
+
+A bricksmith data project: tasks are Python classes under `catalogs/{{ logical_catalog }}/<schema>/`,
+and the `bricksmith` library (pinned in `pyproject.toml`) discovers, plans and runs them.
+
+## Layout
+
+- `catalogs/{{ logical_catalog }}/{{ source_schema }}/source.py` — a synthetic source task.
+- `catalogs/{{ logical_catalog }}/{{ downstream_schema }}/downstream.py` — a task that reads it.
+- `bricksmith.toml` — project settings and logical-to-physical name mappings.
+- `registry/columns.toml` — the column registry the example tables use.
+- `tests/unit/` — offline checks; remote tests belong in a separate `tests/remote/`.
+- `.env.example` — local configuration to copy to `.env` (never tracked).
+
+## Set up
+
+```bash
+uv sync
+uv run bricksmith tasks list
+uv run bricksmith registry check
+uv run pytest
+```
+
+`bricksmith` is pinned to an exact version. Until that version is on an index you use, install
+it from the release wheel: `uv pip install /path/to/bricksmith-0.1.0-py3-none-any.whl`.
+
+Workspace hosts, profile names and credentials stay in `.env` or your Databricks configuration;
+they are not template answers and never enter tracked files.
+
+## Update from the template
+
+```bash
+copier update
+```
+
+Copier merges template changes into your edited tasks and keeps `.env` (it is ignored and was
+never rendered). Resolve any conflict it reports before committing.
+{% if agent_integration == 'claude' %}
+## Agent guidance
+
+See `CLAUDE.md`.
+{% endif %}

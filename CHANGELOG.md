@@ -12,6 +12,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
   `--batch N` groups a `--period first..last` range into `ceil(periods / N)` plans, each period running oldest first.
   `bricksmith run gaps --period FIRST..LAST` lists the periods with no rows. See [Planning, running and replaying tasks](docs/how-to/running.md#backfill-controls).
+- A static copier template for new projects lives in `template/`: five neutral questions (project name, logical catalog and
+  schema, shared or dedicated scopes, optional Claude Code guidance), a pinned `bricksmith` dependency, synthetic tasks and a
+  registry seed. It runs nothing on render or update (no hooks, tasks or CI) and never renders `.env`. A real copier run rendered
+  all four answer combinations twice and updated an edited project; installing the pinned release wheel and deploying a rendered
+  project are not yet proven. See [Project template](docs/how-to/template.md).
 - Security: the OpenAI-compatible client no longer follows HTTP redirects. urllib re-issued a 301/302/303 answer to the
   `Location` host with the `Authorization: Bearer` header, so a redirecting endpoint received the key. Every HTTP call
   under `bricksmith.ai` (the client and `bricksmith ai proxy`) now sends through one non-following opener; a 3xx answer

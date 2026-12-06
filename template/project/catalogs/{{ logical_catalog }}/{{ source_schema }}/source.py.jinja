@@ -1,0 +1,13 @@
+from bricksmith.tasks import Task
+
+ROWS = [(1, 10.0), (2, 250.0), (3, 80.0)]  # customer_id, spend
+
+
+class CustomerSpend(Task):
+    """Synthetic source: three customers and what they spent."""
+
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        frame = ctx.io.spark.createDataFrame(ROWS, "customer_id BIGINT, spend DOUBLE")
+        ctx.write("customer_spend", frame)
