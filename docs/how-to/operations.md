@@ -95,8 +95,27 @@ notifier = AlertNotifier(
 notify_report(report, notifier)  # delivery failures are recorded in notifier.records; the report is untouched
 ```
 
-Adapters are opt-in and generic (`LogAdapter`, `FileAdapter`, `WebhookAdapter`); write your own with
-`name` and `deliver(payload)`. Monitoring emits `AlertEvent`s to the same notifier.
+Adapters are opt-in and generic (`LogAdapter`, `FileAdapter`, `WebhookAdapter`, `ChatCardAdapter`); write your own
+with `name` and `deliver(payload)`. Monitoring emits `AlertEvent`s to the same notifier.
+
+### Chat cards
+
+`ChatCardAdapter` posts each alert to a chat webhook as a structured card. The URL is always a secret reference,
+resolved on the first delivery. A literal URL is refused, and errors name only the reference:
+
+```python
+from bricksmith.io import workspace_resolver
+from bricksmith.ops import AlertNotifier, ChatCardAdapter
+
+chat = ChatCardAdapter("secret:alerts/chat-webhook", workspace_resolver(clients.secrets()), max_bytes=4096)
+notifier = AlertNotifier([chat])
+```
+
+`format_card(payload, max_bytes=...)` builds the card: `type`, `version`, `title` (`[SEVERITY] kind: subject`),
+`summary`, `severity`, `key`, `truncated` and `sections` (`Alert`, `Run`, `Details`), each with `facts` as
+`name`/`value` pairs. Its JSON never exceeds `max_bytes` (at least 256). When the card is too large, it drops detail
+facts first, then the run section, then alert facts, then shortens the summary and the title, and sets `truncated`.
+The card is vendor-neutral; pass `formatter=` to map it to the dialect your chat tool expects.
 
 ## Budgets and the dry-run
 

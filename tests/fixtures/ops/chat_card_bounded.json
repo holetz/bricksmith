@@ -1,0 +1,62 @@
+{
+  "key": "d4ae2e0532171a34d82167c9",
+  "sections": [
+    {
+      "facts": [
+        {
+          "name": "Kind",
+          "value": "statistical_alert"
+        },
+        {
+          "name": "Subject",
+          "value": "orders_daily.amount"
+        },
+        {
+          "name": "Target",
+          "value": "dev"
+        },
+        {
+          "name": "Error class",
+          "value": "statistical_alert"
+        },
+        {
+          "name": "Occurred at",
+          "value": "2026-01-02T03:04:05+00:00"
+        }
+      ],
+      "heading": "Alert"
+    },
+    {
+      "facts": [
+        {
+          "name": "Run id",
+          "value": "run-0042"
+        },
+        {
+          "name": "Plan fingerprint",
+          "value": "f1a2b3c4"
+        }
+      ],
+      "heading": "Run"
+    },
+    {
+      "facts": [
+        {
+          "name": "band",
+          "value": "[1,10]"
+        },
+        {
+          "name": "criticality",
+          "value": "high"
+        }
+      ],
+      "heading": "Details"
+    }
+  ],
+  "severity": "critical",
+  "summary": "The mean of amount left its expected band for two runs in a row.",
+  "title": "[CRITICAL] statistical_alert: orders_daily.amount",
+  "truncated": true,
+  "type": "alert_card",
+  "version": 1
+}
