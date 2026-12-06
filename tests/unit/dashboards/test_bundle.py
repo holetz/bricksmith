@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from typing import Any
 
 import pytest
 
@@ -13,6 +14,10 @@ from bricksmith.errors import ValidationError
 pytest.importorskip("databricks.bundles")
 
 NAMES = {"orders": "orders_v1"}
+
+
+def _resource(resources: Any, key: str = "dashboard") -> Any:  # noqa: ANN401 - a native resource
+    return resources.dashboards[key]
 
 
 def _declared(column: str = "amount") -> Dashboard:
@@ -33,7 +38,7 @@ def test_the_resource_carries_the_rendered_definition_and_scope() -> None:
         warehouse_id="w1",
         key="sales",
     )
-    resource = resources.dashboards["sales"]
+    resource = _resource(resources, "sales")
     assert resource.display_name == "Sales"
     assert (str(resource.dataset_catalog), resource.dataset_schema, resource.warehouse_id) == (
         "${var.dataset_catalog}",
@@ -46,7 +51,7 @@ def test_the_resource_carries_the_rendered_definition_and_scope() -> None:
 def test_the_serialized_body_is_byte_identical_between_builds() -> None:
     first = dashboard_resources(_declared(), dataset_catalog="c", dataset_schema="s", names=NAMES)
     second = dashboard_resources(_declared(), dataset_catalog="c", dataset_schema="s", names=NAMES)
-    assert first.dashboards["dashboard"].serialized_dashboard == second.dashboards["dashboard"].serialized_dashboard
+    assert _resource(first).serialized_dashboard == _resource(second).serialized_dashboard
 
 
 def test_a_widget_reading_a_missing_column_fails_before_any_resource_exists() -> None:
@@ -64,7 +69,7 @@ def test_settings_are_validated_and_location_and_permissions_pass_through() -> N
         unnamed, dataset_catalog="c", dataset_schema="s", names=NAMES, display_name="Named", parent_path="/Shared/x",
         permissions=[{"level": "CAN_READ", "group_name": "analysts"}],
     )  # fmt: skip
-    resource = resources.dashboards["dashboard"]
+    resource = _resource(resources)
     assert (resource.display_name, resource.parent_path, resource.permissions[0].group_name) == (
         "Named",
         "/Shared/x",
