@@ -128,8 +128,21 @@ bricksmith run apply --period 2026-04-15 --task '*.daily_visits' --segment regio
 - After a run that is not `--dry-run`, each period a segment rerun rebuilt is recorded as partial, with the values
   rebuilt so far, in `.bricksmith/periods/partial.json` under the project. The run summary prints a `partial` line for
   it, `run gaps` lists it (`partial` in `--json`) and `--skip-present` plans it again. A successful run of that task
-  and period without `--segment` clears it. The ledger belongs to the project directory, like the run log: a full
-  run made from another checkout or a deployed job does not clear a local entry.
+  and period without `--segment` clears it. By default the ledger belongs to the project directory, like the run
+  log: a full run made from another checkout or a deployed job does not clear a local entry.
+- To share the ledger between deployed jobs and local runs, name a table in `bricksmith.toml`:
+
+  ```toml
+  [periods]
+  partial_ledger = "ops.state.partial_periods"   # logical catalog.schema.table
+  ```
+
+  The name resolves through the run's target naming, like a task output, so every run of one target uses the same
+  table. `run apply` creates it on the first partial period (columns `task_id`, `period`, `physical`, `segments`,
+  all strings; `segments` is JSON) and then inserts, updates or deletes only the rows of the periods it ran;
+  `run gaps` and `--skip-present` read it, and `run gaps --json` names the ledger in `ledger`. Entries already in
+  the JSON file are not moved. Two segment reruns of the same task and period running at once can lose one run's
+  values; a full run of that period clears the row either way.
 
 ## Validating a task's schema before running it
 
@@ -186,6 +199,40 @@ A task may declare a weight in its sizes, `ops = {"weight": 2}` (an integer of a
 may start while a heavier one waits for room, and a task heavier than `N` runs alone. From Python, pass
 `durations=` (for example `bricksmith.runner.schedule.durations_from_runs(read_runs(path))`) and `max_weight=` to
 `run_plan`.
+
+## Sharing a run between workers
+
+`run_plan` runs a plan in one process. To spread one run over several worker processes, or machines, that can
+stop and come back, freeze the plan into a durable queue and start workers on it:
+
+```python
+from bricksmith.runner.queue import freeze_plan, queue_report, run_worker
+from bricksmith.runner.queue_delta import DeltaQueueStore, SparkStatements
+
+store = DeltaQueueStore(SparkStatements(spark), "main.ops.task_queue")  # or delta.`/absolute/path`
+freeze_plan(plan, store, run_id, durations=durations)  # once; again with the same plan is a no-op
+summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io)
+report = queue_report(plan, store, run_id)
+```
+
+The queue holds one row per plan entry with its dependencies, plan position and priority (the longest remaining
+path when `durations` are given; see the section above). Each worker claims the ready task with the highest
+priority under a lease (default 300 seconds), runs it exactly as `run_plan` would (retries, input guard, events),
+and stores its result. While the task runs a heartbeat renews the lease every third of it. A worker that dies
+leaves its task claimed; once the lease expires another worker takes it over, and the dead worker's result, should
+it ever arrive, is refused because the claim carries a fresh token each time. A failed task blocks its dependents.
+A worker returns when nothing is pending or claimed, so restarting workers on the same `run_id` continues the run
+without redoing finished tasks; freezing another plan under that `run_id` is refused.
+
+`DeltaQueueStore` keeps the rows in a Delta table and works over any runner with `run(statement, params)` that
+returns rows, such as a Spark session with Delta through `SparkStatements` or a SQL warehouse runner; it uses named
+parameters only. Claims are conditional updates confirmed by reading the row back, so two workers never both own a
+task; a conflicting concurrent update is retried. `MemoryQueueStore` keeps the rows in process, for threads.
+
+Two things the queue cannot do: interrupt a task whose worker stalled past its lease (the task may then run twice,
+only one result is stored), and agree on time without the workers' clocks agreeing. Keep the lease well above any
+pause a worker may take. Not yet proven on a Databricks SQL warehouse or a Unity Catalog table; the local proof
+uses two worker processes on local Spark with Delta.
 
 ## Per-task Spark resource metrics
 
