@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import socket
 import threading
-import time
 from datetime import timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -21,6 +20,7 @@ from bricksmith.portal.panels.runs import TRACES, Runs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_jobsource import NOW
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
 from tests.unit.portal.test_portal_runs import START, TRACE, write_log
@@ -82,13 +82,8 @@ class Portal:
 
     def start(self) -> Portal:
         """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the portal did not start"
-        raise RuntimeError(msg)
+        serve(self.server, self._thread)
+        return self
 
     def stop(self) -> None:
         """Stop serving."""

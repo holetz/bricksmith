@@ -20,6 +20,7 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
 from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Probe
+from tests.unit.portal.browser.harness import serve
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -63,13 +64,8 @@ class Monitoring:
 
     def start(self) -> Monitoring:
         """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the portal did not start"
-        raise RuntimeError(msg)
+        serve(self.server, self._thread)
+        return self
 
     def stop(self) -> None:
         """Stop serving."""
