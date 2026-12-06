@@ -1,0 +1,1727 @@
+{
+  "datasets": [
+    {
+      "displayName": "datasets",
+      "name": "datasets",
+      "queryLines": [
+        "SELECT `dataset`, `version`, `task_id`, `physical`, `owner`, `domain`, `criticality`, `severity_score`, `upstream`, `binning_created_at`, `last_run_id`, `last_run_at`, `last_run_status`, `gate`, `latest_period`, `status`, `status_rank`, `red`, `yellow`, `row_count`, `open_alerts`\n",
+        "FROM main.monitoring.st_datasets\n"
+      ]
+    },
+    {
+      "displayName": "status",
+      "name": "status",
+      "queryLines": [
+        "SELECT `dataset`, `version`, `period`, `period_date`, `status`, `status_rank`, `red`, `yellow`\n",
+        "FROM main.monitoring.st_dataset_status\n"
+      ]
+    },
+    {
+      "displayName": "series",
+      "name": "series",
+      "queryLines": [
+        "SELECT `dataset`, `version`, `period`, `period_date`, `segment`, `segment_label`, `column`, `metric`, `value`, `green_limit`, `red_limit`, `trend_expected`, `trend_lower`, `trend_upper`, `trend_status`, `status`, `status_rank`, `light`, `mark`, `mark_reason`, `alert_id`, `severity`, `alert_state`, `action`, `resolution`\n",
+        "FROM main.monitoring.st_series\n"
+      ]
+    },
+    {
+      "displayName": "bins",
+      "name": "bins",
+      "queryLines": [
+        "SELECT `dataset`, `period`, `column`, `bin_label`, `bin_order`, `share`, `baseline_share`, `contribution`\n",
+        "FROM main.monitoring.st_profiles\n",
+        "WHERE segment = ''\n"
+      ]
+    },
+    {
+      "displayName": "incidents",
+      "name": "incidents",
+      "queryLines": [
+        "SELECT `dataset`, `period`, `alerts`, `open_alerts`, `critical_alerts`, `severity`, `severity_rank`, `metrics`, `last_update`\n",
+        "FROM main.monitoring.st_incidents\n"
+      ]
+    },
+    {
+      "displayName": "queue",
+      "name": "queue",
+      "queryLines": [
+        "SELECT `dataset`, `alert_id`, `severity`, `severity_rank`, `message`, `effective_state`, `action`, `metric`, `column`, `last_period`, `opened_period`, `last_value`\n",
+        "FROM main.monitoring.st_open_alerts\n"
+      ]
+    },
+    {
+      "displayName": "runs",
+      "name": "runs",
+      "queryLines": [
+        "SELECT `run_id`, `dataset`, `task_id`, `status`, `gate`, `periods_profiled`, `red`, `yellow`, `open_alerts`, `started_at`, `finished_at`\n",
+        "FROM main.monitoring.st_runs\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "displayName": "Overview",
+      "layout": [
+        {
+          "position": {
+            "height": 1,
+            "width": 6,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "multilineTextboxSpec": {
+              "lines": [
+                "Latest period of every dataset: status, red and yellow results."
+              ]
+            },
+            "name": "overview_note"
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 0,
+            "y": 1
+          },
+          "widget": {
+            "name": "overview_dataset",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "dataset"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 2,
+            "y": 1
+          },
+          "widget": {
+            "name": "overview_owner",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`owner`",
+                      "name": "owner"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "owner",
+                    "fieldName": "owner",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "owner"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 4,
+            "y": 1
+          },
+          "widget": {
+            "name": "overview_criticality",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`criticality`",
+                      "name": "criticality"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "criticality",
+                    "fieldName": "criticality",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "criticality"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 2,
+            "x": 0,
+            "y": 2
+          },
+          "widget": {
+            "name": "overview_red",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`red`)",
+                      "name": "sum(red)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Red results",
+                  "fieldName": "sum(red)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Red results"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 2,
+            "x": 2,
+            "y": 2
+          },
+          "widget": {
+            "name": "overview_yellow",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`yellow`)",
+                      "name": "sum(yellow)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Yellow results",
+                  "fieldName": "sum(yellow)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Yellow results"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 2,
+            "x": 4,
+            "y": 2
+          },
+          "widget": {
+            "name": "overview_alerts",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`open_alerts`)",
+                      "name": "sum(open_alerts)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Open alerts",
+                  "fieldName": "sum(open_alerts)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Open alerts"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 4,
+            "width": 6,
+            "x": 0,
+            "y": 4
+          },
+          "widget": {
+            "name": "overview_reds",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "status",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`period`",
+                      "name": "period"
+                    },
+                    {
+                      "expression": "SUM(`red`)",
+                      "name": "sum(red)"
+                    },
+                    {
+                      "expression": "SUM(`yellow`)",
+                      "name": "sum(yellow)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "period",
+                  "fieldName": "period",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fields": [
+                    {
+                      "displayName": "sum(red)",
+                      "fieldName": "sum(red)"
+                    },
+                    {
+                      "displayName": "sum(yellow)",
+                      "fieldName": "sum(yellow)"
+                    }
+                  ],
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Red and yellow by period"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 0,
+            "y": 8
+          },
+          "widget": {
+            "name": "overview_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "datasets",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    },
+                    {
+                      "expression": "`owner`",
+                      "name": "owner"
+                    },
+                    {
+                      "expression": "`domain`",
+                      "name": "domain"
+                    },
+                    {
+                      "expression": "`criticality`",
+                      "name": "criticality"
+                    },
+                    {
+                      "expression": "`latest_period`",
+                      "name": "latest_period"
+                    },
+                    {
+                      "expression": "`status`",
+                      "name": "status"
+                    },
+                    {
+                      "expression": "`red`",
+                      "name": "red"
+                    },
+                    {
+                      "expression": "`yellow`",
+                      "name": "yellow"
+                    },
+                    {
+                      "expression": "`open_alerts`",
+                      "name": "open_alerts"
+                    },
+                    {
+                      "expression": "`last_run_at`",
+                      "name": "last_run_at"
+                    },
+                    {
+                      "expression": "`gate`",
+                      "name": "gate"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "columns": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset"
+                  },
+                  {
+                    "displayName": "owner",
+                    "fieldName": "owner"
+                  },
+                  {
+                    "displayName": "domain",
+                    "fieldName": "domain"
+                  },
+                  {
+                    "displayName": "criticality",
+                    "fieldName": "criticality"
+                  },
+                  {
+                    "displayName": "latest_period",
+                    "fieldName": "latest_period"
+                  },
+                  {
+                    "displayName": "status",
+                    "fieldName": "status"
+                  },
+                  {
+                    "displayName": "red",
+                    "fieldName": "red"
+                  },
+                  {
+                    "displayName": "yellow",
+                    "fieldName": "yellow"
+                  },
+                  {
+                    "displayName": "open_alerts",
+                    "fieldName": "open_alerts"
+                  },
+                  {
+                    "displayName": "last_run_at",
+                    "fieldName": "last_run_at"
+                  },
+                  {
+                    "displayName": "gate",
+                    "fieldName": "gate"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Datasets"
+              },
+              "version": 1,
+              "widgetType": "table"
+            }
+          }
+        }
+      ],
+      "name": "overview",
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "displayName": "Series",
+      "layout": [
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "series_dataset",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "series",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "dataset"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 2,
+            "y": 0
+          },
+          "widget": {
+            "name": "series_column",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "series",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`column`",
+                      "name": "column"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "column",
+                    "fieldName": "column",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "column"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 4,
+            "y": 0
+          },
+          "widget": {
+            "name": "series_metric",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "series",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`metric`",
+                      "name": "metric"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "metric",
+                    "fieldName": "metric",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "metric"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 6,
+            "width": 6,
+            "x": 0,
+            "y": 1
+          },
+          "widget": {
+            "name": "series_chart",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "series",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`period`",
+                      "name": "period"
+                    },
+                    {
+                      "expression": "`value`",
+                      "name": "value"
+                    },
+                    {
+                      "expression": "`green_limit`",
+                      "name": "green_limit"
+                    },
+                    {
+                      "expression": "`red_limit`",
+                      "name": "red_limit"
+                    },
+                    {
+                      "expression": "`trend_lower`",
+                      "name": "trend_lower"
+                    },
+                    {
+                      "expression": "`trend_upper`",
+                      "name": "trend_upper"
+                    },
+                    {
+                      "expression": "`trend_expected`",
+                      "name": "trend_expected"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "period",
+                  "fieldName": "period",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fields": [
+                    {
+                      "displayName": "value",
+                      "fieldName": "value"
+                    },
+                    {
+                      "displayName": "green_limit",
+                      "fieldName": "green_limit"
+                    },
+                    {
+                      "displayName": "red_limit",
+                      "fieldName": "red_limit"
+                    },
+                    {
+                      "displayName": "trend_lower",
+                      "fieldName": "trend_lower"
+                    },
+                    {
+                      "displayName": "trend_upper",
+                      "fieldName": "trend_upper"
+                    },
+                    {
+                      "displayName": "trend_expected",
+                      "fieldName": "trend_expected"
+                    }
+                  ],
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Value, limits and trend band"
+              },
+              "version": 3,
+              "widgetType": "line"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 0,
+            "y": 7
+          },
+          "widget": {
+            "name": "series_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "series",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`period`",
+                      "name": "period"
+                    },
+                    {
+                      "expression": "`segment_label`",
+                      "name": "segment_label"
+                    },
+                    {
+                      "expression": "`column`",
+                      "name": "column"
+                    },
+                    {
+                      "expression": "`metric`",
+                      "name": "metric"
+                    },
+                    {
+                      "expression": "`value`",
+                      "name": "value"
+                    },
+                    {
+                      "expression": "`light`",
+                      "name": "light"
+                    },
+                    {
+                      "expression": "`trend_status`",
+                      "name": "trend_status"
+                    },
+                    {
+                      "expression": "`mark`",
+                      "name": "mark"
+                    },
+                    {
+                      "expression": "`action`",
+                      "name": "action"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "columns": [
+                  {
+                    "displayName": "period",
+                    "fieldName": "period"
+                  },
+                  {
+                    "displayName": "segment_label",
+                    "fieldName": "segment_label"
+                  },
+                  {
+                    "displayName": "column",
+                    "fieldName": "column"
+                  },
+                  {
+                    "displayName": "metric",
+                    "fieldName": "metric"
+                  },
+                  {
+                    "displayName": "value",
+                    "fieldName": "value"
+                  },
+                  {
+                    "displayName": "light",
+                    "fieldName": "light"
+                  },
+                  {
+                    "displayName": "trend_status",
+                    "fieldName": "trend_status"
+                  },
+                  {
+                    "displayName": "mark",
+                    "fieldName": "mark"
+                  },
+                  {
+                    "displayName": "action",
+                    "fieldName": "action"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Judgments, marks and actions"
+              },
+              "version": 1,
+              "widgetType": "table"
+            }
+          }
+        }
+      ],
+      "name": "series",
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "displayName": "PSI bins",
+      "layout": [
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "bins_dataset",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "bins",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "dataset"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 2,
+            "y": 0
+          },
+          "widget": {
+            "name": "bins_column",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "bins",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`column`",
+                      "name": "column"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "column",
+                    "fieldName": "column",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "column"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 4,
+            "y": 0
+          },
+          "widget": {
+            "name": "bins_period",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "bins",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`period`",
+                      "name": "period"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "period",
+                    "fieldName": "period",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "period"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 3,
+            "x": 0,
+            "y": 1
+          },
+          "widget": {
+            "name": "bins_share",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "bins",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`bin_label`",
+                      "name": "bin_label"
+                    },
+                    {
+                      "expression": "`share`",
+                      "name": "share"
+                    },
+                    {
+                      "expression": "`baseline_share`",
+                      "name": "baseline_share"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "bin_label",
+                  "fieldName": "bin_label",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fields": [
+                    {
+                      "displayName": "share",
+                      "fieldName": "share"
+                    },
+                    {
+                      "displayName": "baseline_share",
+                      "fieldName": "baseline_share"
+                    }
+                  ],
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Share against baseline"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 3,
+            "x": 3,
+            "y": 1
+          },
+          "widget": {
+            "name": "bins_contribution",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "bins",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`bin_label`",
+                      "name": "bin_label"
+                    },
+                    {
+                      "expression": "`contribution`",
+                      "name": "contribution"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "bin_label",
+                  "fieldName": "bin_label",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fields": [
+                    {
+                      "displayName": "contribution",
+                      "fieldName": "contribution"
+                    }
+                  ],
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "PSI contribution by bin"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        }
+      ],
+      "name": "bins",
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "displayName": "Alerts and actions",
+      "layout": [
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "alerts_dataset",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "queue",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "dataset"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 3,
+            "x": 0,
+            "y": 1
+          },
+          "widget": {
+            "name": "alerts_open",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "incidents",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`open_alerts`)",
+                      "name": "sum(open_alerts)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Open alerts",
+                  "fieldName": "sum(open_alerts)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Open alerts"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 3,
+            "x": 3,
+            "y": 1
+          },
+          "widget": {
+            "name": "alerts_critical",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "incidents",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`critical_alerts`)",
+                      "name": "sum(critical_alerts)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Critical alerts",
+                  "fieldName": "sum(critical_alerts)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Critical alerts"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 0,
+            "y": 3
+          },
+          "widget": {
+            "name": "alerts_queue",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "queue",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    },
+                    {
+                      "expression": "`alert_id`",
+                      "name": "alert_id"
+                    },
+                    {
+                      "expression": "`severity`",
+                      "name": "severity"
+                    },
+                    {
+                      "expression": "`metric`",
+                      "name": "metric"
+                    },
+                    {
+                      "expression": "`column`",
+                      "name": "column"
+                    },
+                    {
+                      "expression": "`effective_state`",
+                      "name": "effective_state"
+                    },
+                    {
+                      "expression": "`action`",
+                      "name": "action"
+                    },
+                    {
+                      "expression": "`message`",
+                      "name": "message"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "columns": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset"
+                  },
+                  {
+                    "displayName": "alert_id",
+                    "fieldName": "alert_id"
+                  },
+                  {
+                    "displayName": "severity",
+                    "fieldName": "severity"
+                  },
+                  {
+                    "displayName": "metric",
+                    "fieldName": "metric"
+                  },
+                  {
+                    "displayName": "column",
+                    "fieldName": "column"
+                  },
+                  {
+                    "displayName": "effective_state",
+                    "fieldName": "effective_state"
+                  },
+                  {
+                    "displayName": "action",
+                    "fieldName": "action"
+                  },
+                  {
+                    "displayName": "message",
+                    "fieldName": "message"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Alerts and actions queue"
+              },
+              "version": 1,
+              "widgetType": "table"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 4,
+            "width": 6,
+            "x": 0,
+            "y": 8
+          },
+          "widget": {
+            "name": "alerts_incidents",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "incidents",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    },
+                    {
+                      "expression": "`period`",
+                      "name": "period"
+                    },
+                    {
+                      "expression": "`alerts`",
+                      "name": "alerts"
+                    },
+                    {
+                      "expression": "`open_alerts`",
+                      "name": "open_alerts"
+                    },
+                    {
+                      "expression": "`critical_alerts`",
+                      "name": "critical_alerts"
+                    },
+                    {
+                      "expression": "`severity`",
+                      "name": "severity"
+                    },
+                    {
+                      "expression": "`metrics`",
+                      "name": "metrics"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "columns": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset"
+                  },
+                  {
+                    "displayName": "period",
+                    "fieldName": "period"
+                  },
+                  {
+                    "displayName": "alerts",
+                    "fieldName": "alerts"
+                  },
+                  {
+                    "displayName": "open_alerts",
+                    "fieldName": "open_alerts"
+                  },
+                  {
+                    "displayName": "critical_alerts",
+                    "fieldName": "critical_alerts"
+                  },
+                  {
+                    "displayName": "severity",
+                    "fieldName": "severity"
+                  },
+                  {
+                    "displayName": "metrics",
+                    "fieldName": "metrics"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Incidents"
+              },
+              "version": 1,
+              "widgetType": "table"
+            }
+          }
+        }
+      ],
+      "name": "alerts",
+      "pageType": "PAGE_TYPE_CANVAS"
+    },
+    {
+      "displayName": "Runs and cost",
+      "layout": [
+        {
+          "position": {
+            "height": 1,
+            "width": 2,
+            "x": 0,
+            "y": 0
+          },
+          "widget": {
+            "name": "runs_dataset",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "fields": [
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset",
+                    "queryName": "main_query"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "dataset"
+              },
+              "version": 2,
+              "widgetType": "filter-multi-select"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 3,
+            "x": 0,
+            "y": 1
+          },
+          "widget": {
+            "name": "runs_count",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "COUNT(`run_id`)",
+                      "name": "count(run_id)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Runs",
+                  "fieldName": "count(run_id)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Runs"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 2,
+            "width": 3,
+            "x": 3,
+            "y": 1
+          },
+          "widget": {
+            "name": "runs_periods",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "SUM(`periods_profiled`)",
+                      "name": "sum(periods_profiled)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "value": {
+                  "displayName": "Periods profiled",
+                  "fieldName": "sum(periods_profiled)"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Periods profiled"
+              },
+              "version": 2,
+              "widgetType": "counter"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 4,
+            "width": 6,
+            "x": 0,
+            "y": 3
+          },
+          "widget": {
+            "name": "runs_profiled",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "disaggregated": false,
+                  "fields": [
+                    {
+                      "expression": "`started_at`",
+                      "name": "started_at"
+                    },
+                    {
+                      "expression": "SUM(`periods_profiled`)",
+                      "name": "sum(periods_profiled)"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "x": {
+                  "displayName": "started_at",
+                  "fieldName": "started_at",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fields": [
+                    {
+                      "displayName": "sum(periods_profiled)",
+                      "fieldName": "sum(periods_profiled)"
+                    }
+                  ],
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Periods profiled per run"
+              },
+              "version": 3,
+              "widgetType": "bar"
+            }
+          }
+        },
+        {
+          "position": {
+            "height": 5,
+            "width": 6,
+            "x": 0,
+            "y": 7
+          },
+          "widget": {
+            "name": "runs_table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "runs",
+                  "disaggregated": true,
+                  "fields": [
+                    {
+                      "expression": "`run_id`",
+                      "name": "run_id"
+                    },
+                    {
+                      "expression": "`dataset`",
+                      "name": "dataset"
+                    },
+                    {
+                      "expression": "`task_id`",
+                      "name": "task_id"
+                    },
+                    {
+                      "expression": "`status`",
+                      "name": "status"
+                    },
+                    {
+                      "expression": "`gate`",
+                      "name": "gate"
+                    },
+                    {
+                      "expression": "`periods_profiled`",
+                      "name": "periods_profiled"
+                    },
+                    {
+                      "expression": "`started_at`",
+                      "name": "started_at"
+                    },
+                    {
+                      "expression": "`finished_at`",
+                      "name": "finished_at"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "encodings": {
+                "columns": [
+                  {
+                    "displayName": "run_id",
+                    "fieldName": "run_id"
+                  },
+                  {
+                    "displayName": "dataset",
+                    "fieldName": "dataset"
+                  },
+                  {
+                    "displayName": "task_id",
+                    "fieldName": "task_id"
+                  },
+                  {
+                    "displayName": "status",
+                    "fieldName": "status"
+                  },
+                  {
+                    "displayName": "gate",
+                    "fieldName": "gate"
+                  },
+                  {
+                    "displayName": "periods_profiled",
+                    "fieldName": "periods_profiled"
+                  },
+                  {
+                    "displayName": "started_at",
+                    "fieldName": "started_at"
+                  },
+                  {
+                    "displayName": "finished_at",
+                    "fieldName": "finished_at"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Runs"
+              },
+              "version": 1,
+              "widgetType": "table"
+            }
+          }
+        }
+      ],
+      "name": "runs",
+      "pageType": "PAGE_TYPE_CANVAS"
+    }
+  ]
+}

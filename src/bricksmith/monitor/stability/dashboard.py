@@ -1,17 +1,20 @@
-"""The stability AI/BI (Lakeview) dashboard definition, generated as plain data.
+"""The stability AI/BI (Lakeview) dashboard, declared on :mod:`bricksmith.dashboards`.
 
 :func:`dashboard_definition` returns the structure a ``.lvdash.json`` file holds, as a dict, so nothing generated is
 committed and the bundle resource (:mod:`bricksmith.monitor.stability.bundle`) hands it to Databricks directly.
 Datasets select unqualified view and table names: the catalog and schema come from the dashboard's own
 ``dataset_catalog`` / ``dataset_schema`` (or from ``scope`` for a standalone file), so one definition deploys to
-every target. Every field a widget reads is checked against the columns its dataset carries
-(:func:`dataset_columns`), the contract shared with :data:`bricksmith.monitor.stability.tables.VIEW_COLUMNS`.
+every target. Every field a widget reads is checked against the columns its dataset carries when the dashboard is
+rendered, the contract shared with :data:`bricksmith.monitor.stability.tables.VIEW_COLUMNS`.
 """
 
 from __future__ import annotations
 
 from typing import Any
 
+from bricksmith.dashboards import Chart, Counter, Dashboard, Dataset, Filter, Page, Place, Table, Text, render
+from bricksmith.dashboards.model import GRID_WIDTH
+from bricksmith.dashboards.render import LVDASH_VERSION
 from bricksmith.monitor.stability.tables import (
     PROFILES,
     RUNS,
@@ -19,12 +22,9 @@ from bricksmith.monitor.stability.tables import (
     table_name,
 )
 
-#: The widget spec versions this definition uses; a Lakeview format change shows up as a diff here.
-LVDASH_VERSION = {"counter": 2, "filter": 2, "line": 3, "bar": 3, "table": 1}
-GRID_WIDTH = 6
-_SUM = "SUM"
 DISPLAY_NAME = "Data stability"
 OVERVIEW_NOTE = "Latest period of every dataset: status, red and yellow results."
+_SUM = "SUM"
 
 #: dataset name -> (view or table suffix, columns it selects, optional WHERE clause)
 _DATASETS: dict[str, tuple[str, tuple[str, ...], str]] = {
@@ -67,109 +67,51 @@ def dataset_columns(name: str) -> tuple[str, ...]:
     return _DATASETS[name][1]
 
 
-def _source(name: str, prefix: str, scope: str | None) -> str:
+def source_name(name: str, prefix: str, scope: str | None) -> str:
+    """Return the table or view the dataset ``name`` reads: unqualified, or qualified with ``scope``."""
     suffix = _DATASETS[name][0]
     return table_name(scope, prefix, suffix) if scope else f"{prefix}{suffix}"
 
 
-def _dataset(name: str, prefix: str, scope: str | None) -> dict[str, Any]:
+def _dataset(name: str) -> Dataset:
     _, columns, where = _DATASETS[name]
-    lines = [f"SELECT {', '.join(f'`{c}`' for c in columns)}", f"FROM {_source(name, prefix, scope)}"]
+    lines = [f"SELECT {', '.join(f'`{c}`' for c in columns)}", f"FROM {{{{{name}}}}}"]
     if where:
         lines.append(f"WHERE {where}")
-    return {"name": name, "displayName": name.replace("_", " "), "queryLines": [f"{line}\n" for line in lines]}
+    return Dataset(name, "\n".join(lines), columns)
 
 
-def _field(column: str) -> dict[str, str]:
-    return {"name": column, "expression": f"`{column}`"}
+def _place(widget: Any, x: int, y: int, width: int, height: int) -> Place:  # noqa: ANN401 - any widget
+    return Place(widget, x, y, width, height)
 
 
-def _aggregate(function: str, column: str) -> dict[str, str]:
-    return {"name": f"{function.lower()}({column})", "expression": f"{function.upper()}(`{column}`)"}
+def _filter(name: str, dataset: str, column: str) -> Filter:
+    return Filter(dataset, column, name=name)
 
 
-def _frame(title: str) -> dict[str, Any]:
-    return {"showTitle": True, "title": title}
+def _counter(name: str, dataset: str, function: str, column: str, title: str) -> Counter:
+    return Counter(dataset, column, title, aggregate=function, name=name)  # type: ignore[arg-type]
 
 
-def _widget(name: str, dataset: str, fields: list[dict[str, str]], spec: dict[str, Any], *, detail: bool) -> dict:
-    return {
-        "name": name,
-        "queries": [
-            {"name": "main_query", "query": {"datasetName": dataset, "fields": fields, "disaggregated": detail}}
-        ],
-        "spec": spec,
-    }
-
-
-def _place(widget: dict[str, Any], x: int, y: int, width: int, height: int) -> dict[str, Any]:
-    return {"widget": widget, "position": {"x": x, "y": y, "width": width, "height": height}}
-
-
-def _filter(name: str, dataset: str, column: str) -> dict[str, Any]:
-    spec = {
-        "version": LVDASH_VERSION["filter"],
-        "widgetType": "filter-multi-select",
-        "encodings": {"fields": [{"fieldName": column, "displayName": column, "queryName": "main_query"}]},
-        "frame": {"showTitle": True, "title": column},
-    }
-    return _widget(name, dataset, [_field(column)], spec, detail=False)
-
-
-def _counter(name: str, dataset: str, function: str, column: str, title: str) -> dict[str, Any]:
-    fields = [_aggregate(function, column)]
-    spec = {
-        "version": LVDASH_VERSION["counter"],
-        "widgetType": "counter",
-        "encodings": {"value": {"fieldName": fields[0]["name"], "displayName": title}},
-        "frame": _frame(title),
-    }
-    return _widget(name, dataset, fields, spec, detail=False)
-
-
-def _table(name: str, dataset: str, columns: tuple[str, ...], title: str) -> dict[str, Any]:
-    spec = {
-        "version": LVDASH_VERSION["table"],
-        "widgetType": "table",
-        "encodings": {"columns": [{"fieldName": c, "displayName": c} for c in columns]},
-        "frame": _frame(title),
-    }
-    return _widget(name, dataset, [_field(c) for c in columns], spec, detail=True)
+def _table(name: str, dataset: str, columns: tuple[str, ...], title: str) -> Table:
+    return Table(dataset, columns, title, name=name)
 
 
 def _chart(  # noqa: PLR0913 - a chart is its axes, series, title and aggregate
     name: str, kind: str, dataset: str, *, x: str, ys: tuple[str, ...], title: str, aggregate: str = ""
-) -> dict[str, Any]:
-    if aggregate:
-        fields = [_field(x), *(_aggregate(aggregate, y) for y in ys)]
-        names = [f["name"] for f in fields[1:]]
-    else:
-        fields = [_field(x), *(_field(y) for y in ys)]
-        names = list(ys)
-    spec = {
-        "version": LVDASH_VERSION[kind],
-        "widgetType": kind,
-        "encodings": {
-            "x": {"fieldName": x, "scale": {"type": "categorical"}, "displayName": x},
-            "y": {
-                "scale": {"type": "quantitative"},
-                "fields": [{"fieldName": n, "displayName": n} for n in names],
-            },
-        },
-        "frame": _frame(title),
-    }
-    return _widget(name, dataset, fields, spec, detail=not aggregate)
+) -> Chart:
+    return Chart(dataset, x, ys, title, kind=kind, aggregate=aggregate, name=name)  # type: ignore[arg-type]
 
 
-def _text(name: str, lines: list[str]) -> dict[str, Any]:
-    return {"name": name, "multilineTextboxSpec": {"lines": lines}}
+def _text(name: str, lines: list[str]) -> Text:
+    return Text(tuple(lines), name=name)
 
 
-def _page(name: str, title: str, layout: list[dict[str, Any]]) -> dict[str, Any]:
-    return {"name": name, "displayName": title, "pageType": "PAGE_TYPE_CANVAS", "layout": layout}
+def _page(name: str, title: str, layout: list[Place]) -> Page:
+    return Page(name, title, tuple(layout))
 
 
-def _overview() -> dict[str, Any]:
+def _overview() -> Page:
     return _page(
         "overview",
         "Overview",
@@ -224,7 +166,7 @@ def _overview() -> dict[str, Any]:
     )
 
 
-def _series() -> dict[str, Any]:
+def _series() -> Page:
     return _page(
         "series",
         "Series",
@@ -262,7 +204,7 @@ def _series() -> dict[str, Any]:
     )
 
 
-def _bins() -> dict[str, Any]:
+def _bins() -> Page:
     return _page(
         "bins",
         "PSI bins",
@@ -302,7 +244,7 @@ def _bins() -> dict[str, Any]:
     )
 
 
-def _alerts() -> dict[str, Any]:
+def _alerts() -> Page:
     return _page(
         "alerts",
         "Alerts and actions",
@@ -338,7 +280,7 @@ def _alerts() -> dict[str, Any]:
     )
 
 
-def _runs() -> dict[str, Any]:
+def _runs() -> Page:
     return _page(
         "runs",
         "Runs and cost",
@@ -377,15 +319,24 @@ def _runs() -> dict[str, Any]:
     )
 
 
+def dataset_names() -> tuple[str, ...]:
+    """Return the names of the dashboard datasets, each a ``{{placeholder}}`` for its table or view."""
+    return tuple(_DATASETS)
+
+
+def declaration() -> Dashboard:
+    """Return the stability dashboard as a declaration, with ``{{dataset}}`` placeholders for its tables."""
+    pages = (_overview(), _series(), _bins(), _alerts(), _runs())
+    return Dashboard(tuple(_dataset(name) for name in _DATASETS), pages, display_name=DISPLAY_NAME)
+
+
 def dashboard_definition(prefix: str = "stability_", scope: str | None = None) -> dict[str, Any]:
     """Return the dashboard (the content of a ``.lvdash.json``) over the stability tables named by ``prefix``.
 
     Without ``scope`` the datasets name views and tables unqualified, for a dashboard that sets ``dataset_catalog``
     and ``dataset_schema``; with ``scope`` (``catalog.schema``) they are fully qualified, for a standalone file.
     """
-    datasets = [_dataset(name, prefix, scope) for name in _DATASETS]
-    pages = [_overview(), _series(), _bins(), _alerts(), _runs()]
-    return {"datasets": datasets, "pages": pages}
+    return render(declaration(), {name: source_name(name, prefix, scope) for name in _DATASETS})
 
 
 def widget_fields(definition: dict[str, Any]) -> list[tuple[str, str, str]]:
@@ -410,5 +361,8 @@ __all__ = [
     "LVDASH_VERSION",
     "dashboard_definition",
     "dataset_columns",
+    "dataset_names",
+    "declaration",
+    "source_name",
     "widget_fields",
 ]
