@@ -113,8 +113,8 @@ A `Table` task's `schema` entry can inherit its type and description from the re
 ```python
 class Orders(OverwriteTable):
     schema = {
-        "order_id": {"registry": True},                       # the registry column with the same name
-        "net": {"registry": "amount", "comment": "Net."},     # another registry column; own comment wins
+        "order_id": {"registry": True},  # the registry column with the same name
+        "net": {"registry": "amount", "comment": "Net."},  # another registry column; own comment wins
         "note": "string",
     }
 ```
