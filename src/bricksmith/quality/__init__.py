@@ -23,13 +23,14 @@ from bricksmith.quality.plan import (
     schema_of,
 )
 from bricksmith.quality.regression import GatePolicy, RegressionReport, build_regression_report
-from bricksmith.quality.report import ColumnResult, ComparisonReport, SideStats
+from bricksmith.quality.report import BreakdownRow, ColumnResult, ComparisonReport, SideStats
 from bricksmith.quality.rows import compare_rows, values_equal
 
 __all__ = [
     "FAILED",
     "PASSED",
     "UNAVAILABLE",
+    "BreakdownRow",
     "Check",
     "CheckFailedError",
     "CheckResult",

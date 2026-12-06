@@ -5,6 +5,14 @@ imported by the caller or lazily through ``bricksmith.clients``.
 """
 
 from bricksmith.io.contracts import Batch, IoRetry, Limits, Sink, Source, Table, classify, is_transient
+from bricksmith.io.credentials import (
+    CredentialChain,
+    CredentialSource,
+    EnvSource,
+    KeyringSource,
+    WorkspaceSource,
+    chain_resolver,
+)
 from bricksmith.io.database import ColumnInfo, DatabaseConnector
 from bricksmith.io.errors import (
     IoError,
@@ -48,7 +56,10 @@ __all__ = [
     "BookmarkState",
     "BookmarkStore",
     "ColumnInfo",
+    "CredentialChain",
+    "CredentialSource",
     "DatabaseConnector",
+    "EnvSource",
     "ExternalResources",
     "FileBookmarkStore",
     "FileTransfer",
@@ -58,6 +69,7 @@ __all__ = [
     "IoLink",
     "IoRetry",
     "JdbcPartitioning",
+    "KeyringSource",
     "LimitExceededError",
     "Limits",
     "MaterializationPolicy",
@@ -81,6 +93,8 @@ __all__ = [
     "TransientIoError",
     "VolumeClient",
     "VolumeRef",
+    "WorkspaceSource",
+    "chain_resolver",
     "classify",
     "files_api_client",
     "io_lineage",

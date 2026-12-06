@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import decimal
 import json
+import math
 
 import pytest
 
@@ -17,7 +18,7 @@ from bricksmith.quality import (
     plan_comparison,
     values_equal,
 )
-from bricksmith.quality.rows import absolute_deviation, deviation_digits
+from bricksmith.quality.rows import absolute_deviation, deviation_digits, signed_delta
 
 SCHEMA = {"id": "int", "name": "string", "score": "double"}
 
@@ -360,3 +361,97 @@ def test_deviation_report_keeps_all_38_digits_and_orders_by_them() -> None:
     samples = report.samples["mismatch:v"]
     assert [s["key"] for s in samples] == [{"k": 2}, {"k": 1}]  # type: ignore[index]
     assert samples[0]["abs_deviation"] == "0.25" + "0" * 34 + "1"  # type: ignore[index]
+
+
+BREAKDOWN_SCHEMA = {"k": "int", "code": "string", "qty": "bigint", "price": "decimal(10,2)", "ratio": "double"}
+BREAKDOWN_LEFT = [
+    {"k": 1, "code": "a", "qty": 1, "price": D("1.50"), "ratio": 0.5},
+    {"k": 2, "code": "a", "qty": 1, "price": D("1.50"), "ratio": float("nan")},
+    {"k": 3, "code": "a", "qty": 1, "price": D("2.00"), "ratio": -0.0},
+    {"k": 4, "code": "b", "qty": 5, "price": None, "ratio": 1.0},
+    {"k": 5, "code": None, "qty": 7, "price": D("9.99"), "ratio": 1.0},
+    {"k": 6, "code": "a", "qty": 1, "price": D("1.50"), "ratio": float("nan")},
+]
+BREAKDOWN_RIGHT = [
+    {"k": 1, "code": "A", "qty": 3, "price": D("1.25"), "ratio": 0.75},
+    {"k": 2, "code": "A", "qty": 3, "price": D("1.25"), "ratio": 0.75},
+    {"k": 3, "code": "A", "qty": 0, "price": D("2.00"), "ratio": 0.0},  # -0.0 equals 0.0: no ratio mismatch
+    {"k": 4, "code": "b", "qty": 5, "price": D("3.00"), "ratio": float("inf")},
+    {"k": 5, "code": "z", "qty": 7, "price": D("9.99"), "ratio": 1.0},
+    {"k": 6, "code": "A", "qty": 3, "price": D("1.25"), "ratio": 0.75},
+]
+
+
+def breakdown_report(limit: int = 10) -> ComparisonReport:
+    plan = plan_comparison(BREAKDOWN_SCHEMA, BREAKDOWN_SCHEMA, ["k"])
+    return compare_rows(BREAKDOWN_LEFT, BREAKDOWN_RIGHT, plan, breakdown_limit=limit)
+
+
+def groups(report: ComparisonReport, name: str, limit: int | None = None) -> list[tuple[object, ...]]:
+    return [
+        (g.left, g.right, g.delta, g.count, [k["k"] for k in g.sample_keys])
+        for g in report.column_breakdown(name, limit)
+    ]
+
+
+def test_breakdown_groups_mismatches_by_value_pair_most_frequent_first() -> None:
+    report = breakdown_report()
+    # three a->A rows, but only the first three keys are sampled; ties order by left then right, nulls first
+    assert groups(report, "code") == [("a", "A", None, 4, [1, 2, 3]), (None, "z", None, 1, [5])]
+    assert groups(report, "qty") == [(1, 3, "2", 3, [1, 2, 6]), (1, 0, "-1", 1, [3])]
+    assert groups(report, "price") == [(D("1.50"), D("1.25"), "-0.25", 3, [1, 2, 6]), (None, D("3.00"), None, 1, [4])]
+
+
+def test_breakdown_folds_nan_into_one_group_and_nulls_non_finite_deltas() -> None:
+    ratio = breakdown_report().column_breakdown("ratio")
+    assert [(g.count, g.right, g.delta) for g in ratio] == [(2, 0.75, None), (1, 0.75, "0.25"), (1, float("inf"), None)]
+    assert all(math.isnan(g.left) for g in ratio[:1])  # type: ignore[arg-type]
+    assert [g.left for g in ratio[1:]] == [0.5, 1.0]  # ties order by left ascending
+
+
+def test_breakdown_limit_bounds_groups_and_the_read() -> None:
+    report = breakdown_report(limit=1)
+    assert groups(report, "code") == [("a", "A", None, 4, [1, 2, 3])]
+    assert groups(breakdown_report(), "code", 1) == groups(report, "code")
+    assert len(breakdown_report().column_breakdown("code", 10)) == 2  # any limit up to the kept one reads
+    with pytest.raises(QualityError, match="exceeds"):
+        report.column_breakdown("code", 2)
+    for name in ("missing", "k"):  # a key is not a compared column
+        with pytest.raises(QualityError, match="not compared"):
+            report.column_breakdown(name)
+    with pytest.raises(QualityError, match="no breakdown"):
+        compare_rows(LEFT, RIGHT, plan()).column_breakdown("name")
+    for bad in (0, 1001, True, "3"):
+        with pytest.raises(QualityError, match="breakdown_limit"):
+            compare_rows(LEFT, RIGHT, plan(), breakdown_limit=bad)  # type: ignore[arg-type]
+
+
+def test_breakdown_columns_without_mismatches_and_identical_data_are_empty() -> None:
+    same = compare_rows(LEFT, LEFT, plan(), breakdown_limit=3)
+    assert same.column_breakdown("name") == () and same.breakdowns == {}
+
+
+def test_breakdown_serializes_only_when_requested_and_round_trips() -> None:
+    plain = compare_rows(LEFT, RIGHT, plan())
+    assert "breakdowns" not in plain.to_dict() and "breakdown_limit" not in plain.to_dict()
+    report = breakdown_report(limit=2)
+    data = json.loads(report.to_json())
+    assert data["breakdown_limit"] == 2
+    assert data["breakdowns"]["price"][0] == {
+        "count": 3,
+        "delta": "-0.25",
+        "left": "1.50",
+        "right": "1.25",
+        "sample_keys": [{"k": 1}, {"k": 2}, {"k": 6}],
+    }
+    again = ComparisonReport.from_dict(data)
+    assert again.to_dict() == data
+    assert [g.count for g in again.column_breakdown("qty")] == [3, 1]
+    assert "'a' -> 'A': 4" in report.to_text() and "1 -> 3: 3 (delta 2)" in report.to_text()
+
+
+def test_signed_delta_is_right_minus_left() -> None:
+    assert signed_delta(2, 5) == "3" and signed_delta(5, 2) == "-3"
+    assert signed_delta(D("1.10"), D("1.35")) == "0.25" and signed_delta(0.5, 0.75) == "0.25"
+    assert signed_delta(1, None) is None and signed_delta("a", "b") is None and signed_delta(True, 2) is None  # noqa: FBT003 - bool is a refused operand
+    assert signed_delta(float("nan"), 1.0) is None and signed_delta(-1e308, 1e308) is None
