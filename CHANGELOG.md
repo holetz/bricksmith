@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Test runs clean up after themselves: each pytest process deletes its own temporary directory, and the per-checkout
+  root once it is empty, when it finishes, pass or fail. `--basetemp` or `BRICKSMITH_KEEP_PYTEST_TMP=1` keeps the
+  trees for inspection (see `tests/README.md`).
+
 - Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
   update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
   row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
