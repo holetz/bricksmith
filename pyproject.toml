@@ -67,6 +67,7 @@ dev = [
   "ruff",
   "uvicorn",
   "playwright>=1.65.2",
+  "copier>=9.19.1",
 ]
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [

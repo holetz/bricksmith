@@ -53,9 +53,10 @@ Version `0.0.0` is the pre-release version; no `0.1.0` artifact exists.
 ### Repository gate
 
 `scripts/verify_repo.sh` on this commit's tree, 2026-12-06: exit 0, 6045 passed, 116 skipped.
-The skips include the local Spark parity tests (no local Spark session) and the copier render
-and update tests (`copier` not installed in that run), so those proofs did not run in the gate;
-the copier proof is the dated one in [template-copier](template-copier.md).
+The skips include the local Spark parity tests (no local Spark session) and, in that run, the
+copier render and update tests (`copier` was not installed then; it is now in the development
+dependency group, so the gate runs them). The Spark proofs did not run in the gate; the copier
+proof is the one in [template-copier](template-copier.md).
 
 ## Workspace capability matrix
 
