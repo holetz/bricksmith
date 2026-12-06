@@ -86,6 +86,46 @@ table, each check and `not_null` on a written column becomes a pre-write check i
 fails before anything changes; see [writing tables](writes.md#key-and-constraint-enforcement). No constraint is
 added to a live table.
 
+## Check the task graph
+
+`bricksmith registry check --project .` also loads the project's task graph offline (task files are parsed, never
+imported or run) and checks the declared outputs and columns of its `Table` tasks against the registry and the
+naming preset. Without `--project` the command checks the registry files alone, as before. The project root must hold
+`bricksmith.toml`. Findings share ids (`<rule>:<subject>`), severities, the baseline and exceptions with the rest:
+
+| Rule | Fires when | Default |
+| --- | --- | --- |
+| `naming.*` | an output's catalog, schema or table name, or a declared column name, breaks the preset | error |
+| `naming.redundant_word` | a table name repeats a word of its catalog or schema (`main.sales.sales_orders`) | error |
+| `registry.type_mismatch` | a declared column type differs from the registry's (`decimal` matches `decimal(18,2)`) | error |
+| `registry.column_unregistered` | a declared column is not defined in the registry | warning |
+| `registry.type_conflict` | one column name has different declared types in different tables | error |
+| `registry.reference_unknown` | a schema entry references a registry column that does not exist | error |
+| `graph.invalid` | the graph itself has an error, so a broken project never passes silently | error |
+
+A table is matched to a `[tables."..."]` entry by its logical name, then its physical name; its overrides apply.
+Names are logical: a deploy target's prefixes are not considered.
+
+## Schema columns that reference the registry
+
+A `Table` task's `schema` entry can inherit its type and description from the registry instead of repeating them:
+
+```python
+class Orders(OverwriteTable):
+    schema = {
+        "order_id": {"registry": True},                       # the registry column with the same name
+        "net": {"registry": "amount", "comment": "Net."},     # another registry column; own comment wins
+        "note": "string",
+    }
+```
+
+An explicit `type` or `comment` in the entry wins. `registry check --project` reports a reference to an unknown
+column. A write resolves the references with the registry the Spark backend holds (the table it maps to); a write
+whose backend has no registry, or whose registry lacks the column, fails before anything changes. The built frame
+of a referencing column is checked for presence, not type, until the task context carries the registry. A
+declaration used for schema evolution needs the registry too, so `bricksmith schema` commands refuse a
+column that has no type of its own.
+
 ## Ratchet
 
 `bricksmith registry check --write-baseline` records current errors in `registry/baseline.json`.

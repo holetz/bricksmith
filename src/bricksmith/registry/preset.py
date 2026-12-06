@@ -24,6 +24,7 @@ DEFAULT_SENSITIVITY = ("public", "internal", "confidential", "restricted")
 DEFAULT_SEVERITY: dict[str, str] = {
     "registry.description_missing": "warning",
     "registry.grain_missing": "warning",
+    "registry.column_unregistered": "warning",
 }
 _RULE_FIELDS = frozenset(
     {"case", "vocabulary", "allowed_tokens", "prefixes", "suffixes", "min_length", "max_length", "reserved"}

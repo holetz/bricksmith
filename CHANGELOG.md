@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- `bricksmith registry check --project <root>` also checks the task graph offline: naming rules on output and column names,
+  `registry.type_mismatch`, `registry.column_unregistered` (warning), `registry.type_conflict` across tables,
+  `naming.redundant_word` and `registry.reference_unknown`. A `Table` schema entry can reference the registry
+  (`{"registry": True}` or a column name) and inherits its type and comment when written with a registry. See
+  [Registry and naming checks](docs/how-to/registry.md#check-the-task-graph).
 - Period backfill controls. A `SliceTable` can declare `period_start`, and a plan for a period that ends before it is
   refused (`period_before_start`). `--skip-present` (with `--force` to override) on `run plan`, `run apply` and the
   deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
