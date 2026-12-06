@@ -13,6 +13,19 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `passthrough = true` gets a predict node that writes null scores and no train or evaluate node. `bricksmith model ...`
   takes `--segment`, and the helpers write plain rows when the table I/O has no Spark session. See
   [Models](docs/how-to/models.md#one-model-per-segment).
+- `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
+  explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
+  repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
+  screen shows the same summary through a Diagnose button on each failed run (read-only, bundle runs only). The
+  report-based `--report-in ... --task` form is unchanged. See [Operations](docs/how-to/operations.md).
+- Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
+  `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
+  placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column
+  its dataset does not select, a dataset or placeholder is unknown, ids repeat or the layout overlaps.
+  `dashboards.bundle.dashboard_resources` returns the bundle resource. The stability dashboard is re-expressed on it with
+  unchanged output (golden files). A Free Edition deploy created the dashboard, a second deploy changed nothing and the
+  destroy removed it. See [Dashboards as code](docs/how-to/dashboards-as-code.md).
+
 - Physical names per deploy target: `bricksmith.toml` gains `[targets.<name>]` tables with per-target
   `mappings.catalogs`/`mappings.schemas` overlays and `catalog_prefix`/`schema_prefix` (with `{user}` and `{branch}`
   from `BRICKSMITH_USER`/`BRICKSMITH_BRANCH`). The target in force (`--target`) selects them in the graph, plans and

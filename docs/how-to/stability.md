@@ -736,6 +736,9 @@ prints the definition of a Lakeview (AI/BI) dashboard over those views. It is ge
 - **Alerts and actions**: the open-alerts queue with the latest action and the incidents;
 - **Runs and cost**: runs, periods profiled and run status from `stability_runs`.
 
+The dashboard is declared on the generic [dashboards as code](dashboards-as-code.md) model, so every field a widget
+reads is checked against its dataset's columns when it is rendered.
+
 To deploy it with the project, reference the bundle resource in `databricks.yml` and set the variables per target:
 
 ```yaml

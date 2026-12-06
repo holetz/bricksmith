@@ -1,0 +1,34 @@
+"""Dashboards as code: declare an AI/BI dashboard in Python, check it against its datasets and render it.
+
+Standard library only; the bundle resource (:mod:`bricksmith.dashboards.bundle`) imports ``databricks-bundles`` lazily.
+"""
+
+from __future__ import annotations
+
+from bricksmith.dashboards.model import (
+    Chart,
+    Counter,
+    Dashboard,
+    Dataset,
+    Filter,
+    Page,
+    Place,
+    Table,
+    Text,
+)
+from bricksmith.dashboards.render import check, render, to_json
+
+__all__ = [
+    "Chart",
+    "Counter",
+    "Dashboard",
+    "Dataset",
+    "Filter",
+    "Page",
+    "Place",
+    "Table",
+    "Text",
+    "check",
+    "render",
+    "to_json",
+]

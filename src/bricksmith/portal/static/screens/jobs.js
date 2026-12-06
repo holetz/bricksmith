@@ -56,15 +56,30 @@ function Confirm({ ask, done }) {
   </div>`;
 }
 
-function Failures({ failures, actions }) {
+// The failed tasks of one run and the cleaned end of each traceback, read from the workspace on demand.
+function Diagnosis({ runId }) {
+  const found = useResource(`/api/panels/jobs/diagnose?run_id=${encodeURIComponent(runId)}`, 0);
+  return html`<${ResourceView} resource=${found}>${(data) => html`<div class="card" data-test="diagnosis" data-diagnosis=${data.run_id}>
+    <h3>Run ${data.run_id}: ${data.state}${data.message ? ` — ${data.message}` : ""}</h3>
+    ${data.failed_tasks.length ? data.failed_tasks.map((t) => html`<div key=${t.task_key} data-task=${t.task_key}>
+      <strong>${t.task_key}</strong> <span class="note">${t.result}</span>
+      ${t.message ? html`<p>${t.message}</p>` : null}
+      ${t.traceback ? html`<pre data-test="traceback">${t.traceback}</pre>` : null}
+    </div>`) : html`<p class="note">No failed task found.</p>`}
+  </div>`}<//>`;
+}
+
+function Failures({ failures, actions, shown, show }) {
   if (!failures.length) return html`<p class="note" data-test="no-failures">No failed run in the last 24 hours.</p>`;
-  return html`<table data-test="failures"><thead><tr><th>Job</th><th>Run</th><th>Started</th><th>Message</th><th>Repair command</th>${actions ? html`<th>Actions</th>` : null}</tr></thead>
+  return html`<table data-test="failures"><thead><tr><th>Job</th><th>Run</th><th>Started</th><th>Message</th><th>Repair command</th><th>Diagnosis</th>${actions ? html`<th>Actions</th>` : null}</tr></thead>
     <tbody>${failures.map((f) => html`<tr data-run=${f.run_id}>
       <td>${f.job_name}</td>
       <td>${f.url ? html`<a href=${f.url} target="_blank" rel="noopener noreferrer">${f.run_id}</a>` : f.run_id} <${RunState} state=${f.state} /></td>
       <td>${when(f.started)}</td><td>${f.message || "—"}</td><td><code>${f.repair}</code></td>
+      <td><button type="button" class="btn" data-test="diagnose" onClick=${() => show(shown === f.run_id ? null : f.run_id)}>${shown === f.run_id ? "Hide" : "Diagnose"}</button></td>
       ${actions ? html`<td>${actions(f)}</td>` : null}
-    </tr>`)}</tbody></table>`;
+    </tr>`)}</tbody></table>
+    ${shown ? html`<${Diagnosis} runId=${shown} key=${shown} />` : null}`;
 }
 
 function JobsTable({ jobs, actions }) {
@@ -80,6 +95,7 @@ function JobsTable({ jobs, actions }) {
 }
 
 export function JobsView({ data, actions, repairs }) {
+  const [shown, show] = useState(null);
   return html`<div class="jobs" data-test="jobs">
     <section class="card">
       <dl class="facts">
@@ -88,7 +104,7 @@ export function JobsView({ data, actions, repairs }) {
       </dl>
       ${data.capped ? html`<p class="note" data-test="capped">Showing the first ${data.cap} jobs.</p>` : null}
     </section>
-    <section class="card"><h2>Failures in the last 24 hours</h2><${Failures} failures=${data.failures} actions=${repairs} /></section>
+    <section class="card"><h2>Failures in the last 24 hours</h2><${Failures} failures=${data.failures} actions=${repairs} shown=${shown} show=${show} /></section>
     <section class="card"><h2>Jobs</h2>${data.jobs.length ? html`<${JobsTable} jobs=${data.jobs} actions=${actions} />`
       : html`<p class="note" data-test="no-jobs">No job found for this bundle.</p>`}</section>
   </div>`;
