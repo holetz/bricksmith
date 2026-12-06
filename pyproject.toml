@@ -32,6 +32,7 @@ app = ["databricks-sdk", "fastapi", "uvicorn"]
 ai = ["databricks-sdk"]
 portal = ["databricks-sdk", "fastapi", "uvicorn"]
 mcp = ["databricks-sdk"]
+keyring = ["keyring"]
 
 [project.scripts]
 bricksmith = "bricksmith.cli.main:main"
