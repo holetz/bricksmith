@@ -102,8 +102,17 @@ def _table(table: TableDoc, outputs: Mapping[str, str], source_root: str, worksp
     if table.columns:
         lines += ["## Columns", ""]
         lines += _grid(
-            ("Column", "Type", "Sensitivity", "Description"),
-            [_row(c.name, c.type, c.sensitivity, c.description) for c in table.columns],
+            ("Column", "Type", "Sensitivity", "Description", "Code"),
+            [
+                _line(
+                    _cell(c.name),
+                    _cell(c.type),
+                    _cell(c.sensitivity),
+                    _cell(c.description),
+                    _link(f"{c.code.path}:{c.code.line}", f"{source}{c.code.path}#L{c.code.line}") if c.code else "-",
+                )
+                for c in table.columns
+            ],
         )
     lines += ["## Upstream", ""]
     lines += [f"- {_link(name, '../' + table_page(name))}" for name in table.upstream] or ["- none"]
@@ -130,6 +139,8 @@ def _schema(scope: str, tables: list[TableDoc]) -> str:
 
 def _index(report: CatalogReport, scopes: dict[str, list[TableDoc]]) -> str:
     lines = ["# Catalog", ""]
+    if report.revision:
+        lines += [f"Revision: {_cell(report.revision)}", ""]
     if not report.registry_loaded:
         lines += ["Registry: not provided; column metadata is incomplete.", ""]
     lines += ["## Schemas", ""]

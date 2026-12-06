@@ -68,7 +68,8 @@ def _render(args: argparse.Namespace) -> int:
             raise ConfigError(msg)
         graph = load_graph(args.project, today=_CATALOG_DATE)
     provenance, details = _live(args, graph) if args.live else (None, None)
-    report = build_catalog(graph, registry, provenance, details)
+    root = None if args.description else Path(args.project)
+    report = build_catalog(graph, registry, provenance, details, project_root=root, revision=args.revision or "")
     if args.pages:
         _write_pages(args, report)
         return EXIT_OK
@@ -110,6 +111,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--pages",
         metavar="DIR",
         help="write browsable Markdown pages (index, one per schema, one per table) under DIR instead of one report",
+    )
+    render.add_argument(
+        "--revision",
+        help="stamp this revision (for example a commit id) on the index page and in the JSON",
     )
     render.add_argument("--workspace-url", help="workspace URL for Catalog Explorer links on the pages")
     render.set_defaults(handler=_render)
