@@ -197,6 +197,23 @@ class Environment(_Record):
 
 
 @dataclass(frozen=True)
+class ClusterResource(_Record):
+    """The classic job cluster a job runs on; absent means the job runs on serverless compute."""
+
+    key: str
+    spark_version: str
+    node_type_id: str
+    num_workers: int = 1
+    min_workers: int = 0
+    max_workers: int = 0
+    single_node: bool = False
+    data_security_mode: str = "SINGLE_USER"
+    policy_id: str = ""
+    spark_conf: dict[str, str] = field(default_factory=dict)
+    custom_tags: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class JobResource(_Record):
     """A job assembled from graph tasks."""
 
@@ -213,6 +230,7 @@ class JobResource(_Record):
     parameters: dict[str, str] = field(default_factory=dict)
     tags: dict[str, str] = field(default_factory=dict)
     targets: tuple[str, ...] = ()
+    cluster: ClusterResource | None = None
 
 
 @dataclass(frozen=True)

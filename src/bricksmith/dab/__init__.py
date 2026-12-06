@@ -10,6 +10,7 @@ from bricksmith.dab.build import Assembly, assemble, build_resources
 from bricksmith.dab.jobs import task_key
 from bricksmith.dab.model import (
     CatalogResource,
+    ClusterResource,
     Dependency,
     Environment,
     GenieSpaceResource,
@@ -23,12 +24,14 @@ from bricksmith.dab.model import (
     TableTrigger,
     VolumeResource,
 )
-from bricksmith.dab.spec import BundleSettings, JobSpec, ScopeOptions, VolumeSpec, load_settings
+from bricksmith.dab.spec import BundleSettings, ClusterSpec, JobSpec, ScopeOptions, VolumeSpec, load_settings
 
 __all__ = [
     "Assembly",
     "BundleSettings",
     "CatalogResource",
+    "ClusterResource",
+    "ClusterSpec",
     "Dependency",
     "Environment",
     "GenieSpaceResource",

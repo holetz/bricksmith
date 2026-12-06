@@ -19,11 +19,13 @@ from bricksmith.tasks.workflow import JOB_FIELDS
 if TYPE_CHECKING:
     from databricks.bundles.core import Bundle, Resources  # pyright: ignore[reportMissingImports]
 
-    from bricksmith.dab.model import GenieSpaceResource, JobResource, JobTask, ResourceSet
+    from bricksmith.dab.model import ClusterResource, GenieSpaceResource, JobResource, JobTask, ResourceSet
 
 ENVIRONMENT_KEY = "bricksmith"
 #: Kinds that run code in the job's serverless environment and so name it.
 ENVIRONMENT_KINDS = frozenset({KIND_BRICKSMITH, "notebook", "python_script", "python_wheel", "spark_jar", "dbt"})
+#: Kinds that run code on the job's classic cluster: the serverless kinds plus ``spark_submit``.
+CLUSTER_KINDS = ENVIRONMENT_KINDS | {"spark_submit"}
 
 
 def _require() -> None:
@@ -34,14 +36,34 @@ def _require() -> None:
         raise MissingExtraError(msg) from error
 
 
-def _task(task: JobTask) -> dict[str, Any]:
+def _library(item: str, *, jar: bool = False) -> dict[str, Any]:
+    """Return the cluster library entry of a dependency: ``.whl`` and ``.jar`` by suffix, else a pip requirement."""
+    if jar or item.endswith(".jar"):
+        return {"jar": item}
+    return {"whl": item} if item.endswith(".whl") else {"pypi": {"package": item}}
+
+
+def _libraries(job: JobResource) -> list[dict[str, Any]]:
+    """Return what every code task of a clustered job installs: the job's shared dependency lists."""
+    return [
+        *(_library(item) for item in job.environment.dependencies),
+        *(_library(item, jar=True) for item in job.environment.java_dependencies),
+    ]
+
+
+def _task(task: JobTask, job: JobResource) -> dict[str, Any]:  # noqa: C901
     """Return the dictionary form of one job task (the shape ``Task.from_dict`` reads)."""
     fields: dict[str, Any] = {"task_key": task.key}
     if task.depends_on:
         fields["depends_on"] = [
             {"task_key": d.key, **({"outcome": d.outcome} if d.outcome else {})} for d in task.depends_on
         ]
-    if task.kind in ENVIRONMENT_KINDS:
+    if job.cluster is not None:
+        if task.kind in CLUSTER_KINDS:
+            fields["job_cluster_key"] = job.cluster.key
+            if libraries := _libraries(job):
+                fields["libraries"] = libraries
+    elif task.kind in ENVIRONMENT_KINDS:
         fields["environment_key"] = ENVIRONMENT_KEY
     if task.timeout_seconds:
         fields["timeout_seconds"] = task.timeout_seconds
@@ -56,7 +78,7 @@ def _task(task: JobTask) -> dict[str, Any]:
     elif task.kind == KIND_RUN_JOB:
         fields["run_job_task"] = {"job_id": f"${{resources.jobs.{task.job}.id}}"}
     elif task.kind == KIND_FOR_EACH and task.inner is not None:
-        fields["for_each_task"] = {**task.payload, "task": _task(task.inner)}
+        fields["for_each_task"] = {**task.payload, "task": _task(task.inner, job)}
     elif task.kind in JOB_FIELDS and task.kind != KIND_FOR_EACH:
         fields[JOB_FIELDS[task.kind]] = dict(task.payload)
     else:
@@ -79,14 +101,42 @@ def _environment_spec(job: JobResource) -> dict[str, Any]:
     return spec
 
 
-def job_dict(job: JobResource) -> dict[str, Any]:
+def _new_cluster(cluster: ClusterResource) -> dict[str, Any]:
+    """Return the ``new_cluster`` body; the single-node preset sets the profile, master and tag unless overridden."""
+    spec: dict[str, Any] = {
+        "spark_version": cluster.spark_version,
+        "node_type_id": cluster.node_type_id,
+        "data_security_mode": cluster.data_security_mode,
+    }
+    conf, tags = dict(cluster.spark_conf), dict(cluster.custom_tags)
+    if cluster.single_node:
+        spec["num_workers"] = 0
+        conf = {"spark.databricks.cluster.profile": "singleNode", "spark.master": "local[*]", **conf}
+        tags = {"ResourceClass": "SingleNode", **tags}
+    elif cluster.max_workers:
+        spec["autoscale"] = {"min_workers": cluster.min_workers, "max_workers": cluster.max_workers}
+    else:
+        spec["num_workers"] = cluster.num_workers
+    if cluster.policy_id:
+        spec["policy_id"] = cluster.policy_id
+    if conf:
+        spec["spark_conf"] = dict(sorted(conf.items()))
+    if tags:
+        spec["custom_tags"] = dict(sorted(tags.items()))
+    return spec
+
+
+def job_dict(job: JobResource) -> dict[str, Any]:  # noqa: C901
     """Return the dictionary form of a job (the shape ``Job.from_dict`` reads)."""
     data: dict[str, Any] = {
         "name": job.name,
         "max_concurrent_runs": job.max_concurrent_runs,
-        "tasks": [_task(task) for task in job.tasks],
-        "environments": [{"environment_key": ENVIRONMENT_KEY, "spec": _environment_spec(job)}],
+        "tasks": [_task(task, job) for task in job.tasks],
     }
+    if job.cluster is None:
+        data["environments"] = [{"environment_key": ENVIRONMENT_KEY, "spec": _environment_spec(job)}]
+    else:
+        data["job_clusters"] = [{"job_cluster_key": job.cluster.key, "new_cluster": _new_cluster(job.cluster)}]
     if job.timeout_seconds:
         data["timeout_seconds"] = job.timeout_seconds
     if job.schedule:
