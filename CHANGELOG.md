@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- SQL objects take part in the task graph. Discovery reads the literal SQL of `View`, `MaterializedView`, `SqlFunction` and
+  the literal `source` of a `MetricView` without running it: a table the SQL reads that another task produces and the task does
+  not declare is `sql_undeclared_read` (an error; the graph still orders the tasks), and a literal spelling of a name that the
+  catalog and schema mappings change is `sql_hardcoded_physical` (a warning). `{{ref:<name>}}` in SQL text names a task output
+  or single-output task, adds the data edge and is replaced at run time with the physical name of the current target
+  (`sql_unknown_ref` for an unknown name). See [Views, functions and metric views](docs/how-to/writes.md#views-functions-and-metric-views).
 - Period backfill controls. A `SliceTable` can declare `period_start`, and a plan for a period that ends before it is
   refused (`period_before_start`). `--skip-present` (with `--force` to override) on `run plan`, `run apply` and the
   deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
