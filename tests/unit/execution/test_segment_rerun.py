@@ -8,10 +8,14 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.errors import ValidationError
+from bricksmith.context import ExecutionContext
+from bricksmith.errors import ConfigError, ValidationError
 from bricksmith.graph import load_graph
-from bricksmith.plan import Plan, build_batch_plan, build_plan
+from bricksmith.plan import Plan, PlanEntry, ReadBinding, build_batch_plan, build_plan
+from bricksmith.runner import InMemoryTableIO, apply_plan
+from bricksmith.runner.context import TaskContext
 from bricksmith.storage.plan import plan_write
+from bricksmith.storage.spark import SparkTableIO
 from bricksmith.storage.spec import parse_write_spec
 
 if TYPE_CHECKING:
@@ -168,3 +172,117 @@ def test_listed_partitions_must_still_name_the_layout_columns() -> None:
     options = {"write": "replace_partitions", "partition_by": "day", "partitions": [{"region": "north"}]}
     with pytest.raises(ValidationError, match="every partition_by column"):
         parse_write_spec(options)
+
+
+READS_PROJECT = """
+    from bricksmith.tasks import OverwriteTable, SliceTable
+
+
+    class Rows(list):
+        dtypes = [("day", "date"), ("region", "string"), ("visits", "bigint")]
+
+
+    class RawVisits(OverwriteTable):
+        schema = {"day": "date", "region": "string", "visits": "bigint"}
+
+        def build(self, ctx):
+            return Rows()
+
+
+    class RegionVisits(SliceTable):
+        schema = {"day": "date", "region": "string", "visits": "bigint"}
+        partition_by = "day"
+        period = "month_end"
+        reads = ("raw_visits",)
+
+        def build(self, ctx):
+            return Rows(ctx.read("raw_visits", segmented=True))
+"""
+RAW = "main.web.raw_visits"
+REGION = "main.web.region_visits"
+ROWS = [
+    {"day": "2026-04-30", "region": "north", "visits": 3},
+    {"day": "2026-04-30", "region": "south", "visits": 5},
+    {"day": "2026-04-30", "region": "east", "visits": 7},
+]
+CTX = ExecutionContext(environment="test", parameters={})
+
+
+def _entry(segments: tuple[tuple[str, tuple[str, ...]], ...] = ()) -> PlanEntry:
+    binding = ReadBinding("raw_visits", "data", RAW)
+    return PlanEntry("t", "run", "", "root", "table", "p.py", "T", reads=(binding,), segments=segments)
+
+
+def test_a_segmented_read_keeps_only_the_selected_values() -> None:
+    io = InMemoryTableIO({RAW: list(ROWS)})
+    ctx = TaskContext(_entry((("region", ("north", "east")),)), CTX, io)
+    assert ctx.segments == {"region": ("north", "east")}
+    assert [r["region"] for r in ctx.read("raw_visits", segmented=True)] == ["north", "east"]  # pyright: ignore[reportUnknownVariableType, reportIndexIssue, reportGeneralTypeIssues]
+    assert len(ctx.read("raw_visits")) == 3  # pyright: ignore[reportArgumentType]
+
+
+def test_a_segmented_read_in_a_full_run_reads_every_row() -> None:
+    ctx = TaskContext(_entry(), CTX, InMemoryTableIO({RAW: list(ROWS)}))
+    assert ctx.segments == {}
+    assert len(ctx.read("raw_visits", segmented=True)) == 3  # pyright: ignore[reportArgumentType]
+
+
+def test_a_segmented_read_of_a_table_without_the_columns_is_refused() -> None:
+    io = InMemoryTableIO({RAW: [{"day": "2026-04-30", "visits": 1}]})
+    ctx = TaskContext(_entry((("region", ("north",)),)), CTX, io)
+    with pytest.raises(ValidationError, match="segment columns region"):
+        ctx.read("raw_visits", segmented=True)
+
+
+def test_a_backend_without_segment_reads_is_refused() -> None:
+    from bricksmith.runner.io import UnconfiguredTableIO  # noqa: PLC0415 - a backend without read_segment
+
+    ctx = TaskContext(_entry((("region", ("north",)),)), CTX, UnconfiguredTableIO())
+    with pytest.raises(ConfigError, match="cannot read by segment"):
+        ctx.read("raw_visits", segmented=True)
+
+
+class FakeFrame:
+    def __init__(self, columns: list[str], filters: tuple[str, ...] = ()) -> None:
+        self.columns = columns
+        self.filters = filters
+
+    def filter(self, condition: str) -> FakeFrame:
+        return FakeFrame(self.columns, (*self.filters, condition))
+
+
+class FakeSpark:
+    sql = None
+
+    def __init__(self) -> None:
+        self.tables: list[str] = []
+
+    def table(self, physical: str) -> FakeFrame:
+        self.tables.append(physical)
+        return FakeFrame(["day", "region", "visits"])
+
+
+def test_the_spark_backend_filters_the_table_on_the_present_dimensions() -> None:
+    spark = FakeSpark()
+    frame = SparkTableIO(spark).read_segment(RAW, (("region", ("north", "o'neil")), ("channel", ("web",))))
+    assert spark.tables == [RAW]
+    assert isinstance(frame, FakeFrame)
+    assert frame.filters == ("`region` IN ('north', 'o\\'neil')",)
+
+
+def test_the_spark_backend_refuses_a_table_without_any_dimension() -> None:
+    with pytest.raises(ValidationError, match="segment columns channel"):
+        SparkTableIO(FakeSpark()).read_segment(RAW, (("channel", ("web",)),))
+
+
+def test_a_segment_run_writes_only_the_selected_rows(tmp_path: Path) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    graph = load_graph(root)
+    plan = build_plan(
+        graph, roots=[REGION], upstream=False, partial=True, period=APRIL, segments={"region": ("south",)}
+    )
+    assert not plan.errors
+    io = InMemoryTableIO({RAW: list(ROWS)})
+    report = apply_plan(plan, graph, project_root=root, execution=CTX, table_io=io)
+    assert report.ok
+    assert io.tables[REGION] == [{"day": "2026-04-30", "region": "south", "visits": 5}]

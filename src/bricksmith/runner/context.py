@@ -59,13 +59,20 @@ class TaskContext:
         return self.entry.period
 
     @property
+    def segments(self) -> Mapping[str, tuple[str, ...]]:
+        """Return the segment values this run rebuilds (``{dimension: values}``); empty in a full run."""
+        return dict(self.entry.segments)
+
+    @property
     def variant(self) -> Mapping[str, object]:
         """Return the variant parameters of this task."""
         return self.entry.variant
 
-    def _read(self, kind: str, name: str) -> object:
+    def _read(self, kind: str, name: str, *, segmented: bool = False) -> object:
         for binding in self.entry.reads:
             if binding.kind == kind and binding.reference == name:
+                if segmented and self.entry.segments:
+                    return self._read_segment(binding.physical)
                 return self.io.read(binding.physical)
         msg = f"{self.task_id} read {kind} {name!r}, which the plan did not bind to this task"
         raise ValidationError(msg)
@@ -78,9 +85,21 @@ class TaskContext:
         msg = f"{self.task_id} resolved {name!r}, which the plan did not bind to this task"
         raise ValidationError(msg)
 
-    def read(self, name: str) -> object:
-        """Read an output of another task."""
-        return self._read(DATA, name)
+    def _read_segment(self, physical: str) -> object:
+        reader = getattr(self.io, "read_segment", None)
+        if not callable(reader):
+            backend = type(self.io).__name__
+            msg = f"{backend} cannot read by segment; read {physical!r} whole or use a backend with read_segment"
+            raise ConfigError(msg)
+        return reader(physical, self.entry.segments)
+
+    def read(self, name: str, *, segmented: bool = False) -> object:
+        """Read an output of another task.
+
+        With ``segmented`` in a segment rerun, only the rows whose segment columns hold the run's values
+        are read (a table with none of the segment columns is refused); in a full run it reads every row.
+        """
+        return self._read(DATA, name, segmented=segmented)
 
     def read_external(self, name: str) -> object:
         """Read a resource the project does not produce, through the external provider when one is configured."""

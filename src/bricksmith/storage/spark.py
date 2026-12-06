@@ -146,6 +146,16 @@ class SparkTableIO:
         """Return the table or view as a DataFrame; reading never writes."""
         return self.spark.table(physical)
 
+    def read_segment(self, physical: str, segments: Sequence[tuple[str, Sequence[str]]]) -> object:
+        """Return the table filtered to the rows whose segment columns hold the selected values; never writes."""
+        from bricksmith.runner.io import segment_filter  # noqa: PLC0415 - keep the import light
+        from bricksmith.storage.sql import literal  # noqa: PLC0415
+
+        frame = self.spark.table(physical)
+        for dimension, values in segment_filter(physical, frame.columns, segments):
+            frame = frame.filter(f"{quote(dimension)} IN ({', '.join(literal(v) for v in values)})")
+        return frame
+
     def has_rows(self, physical: str, column: str, key: str) -> bool:
         """Return whether ``physical`` exists and holds a row with ``column = key``; reading never writes."""
         from bricksmith.storage.sql import equal  # noqa: PLC0415 - keep the import light
