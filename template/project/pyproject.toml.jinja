@@ -6,10 +6,27 @@ requires-python = ">=3.12"
 dependencies = ["bricksmith==0.1.0"]
 
 [dependency-groups]
-dev = ["pytest"]
+dev = ["pytest", "pytest-cov", "ruff", "pyright"]
 
 [tool.uv]
 package = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 120
+
+[tool.pyright]
+include = ["catalogs", "tests"]
+# Spark types come from the Databricks runtime, which is not a project dependency: an unresolved Spark
+# import or an attribute of a Spark object is a warning, every other category stays an error.
+reportMissingImports = "warning"
+reportAttributeAccessIssue = "warning"
+
+[tool.coverage.run]
+source = ["catalogs"]
+
+[tool.coverage.report]
+# The nightly coverage floor. It only moves up: raise it when the nightly run says the measured total clears it.
+fail_under = 0

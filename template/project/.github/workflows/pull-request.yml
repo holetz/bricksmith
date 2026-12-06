@@ -1,0 +1,47 @@
+name: pull-request
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pull-request-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync
+      - name: Lint
+        run: uv run ruff check
+      - name: Format
+        run: uv run ruff format --check
+      - name: Types
+        run: uv run pyright
+      - name: Affected tests
+        # The selection errs towards more: a path it cannot map selects everything. An empty
+        # selection or a failure to select runs the whole suite instead of nothing.
+        run: |
+          base="origin/${{ github.base_ref }}"
+          tests="$(uv run bricksmith tasks affected --base "$base" --only tests)" || tests=""
+          if [ -z "$tests" ]; then
+            uv run pytest -q
+          else
+            echo "$tests" | xargs uv run pytest -q
+          fi
+      - name: Offline plan
+        # Neither command reads a workspace: the bundle resources and the run plan come from the code.
+        run: |
+          uv run bricksmith bundle validate
+          uv run bricksmith run plan
