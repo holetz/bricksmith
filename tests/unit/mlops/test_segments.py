@@ -8,9 +8,15 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.context import ExecutionContext
 from bricksmith.graph import load_graph
-from bricksmith.mlops.errors import DatasetError
+from bricksmith.mlops import tasks as model_tasks
+from bricksmith.mlops.errors import DatasetError, ModelError, ModelIncompatibleError
 from bricksmith.mlops.spec import parse_spec, segment_model_name
+from bricksmith.mlops.training import TAG_SEGMENT, register_run
+from bricksmith.plan import build_plan
+from bricksmith.runner import InMemoryTableIO, apply_plan
+from tests.unit.mlops.test_models import ThresholdAdapter, make_store
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -73,6 +79,7 @@ def spec_data(**overrides: Any) -> dict[str, Any]:  # noqa: ANN401 - plain spec 
         ],
         "features": [{"name": "size", "type": "double"}],
         "label": {"name": "returned", "type": "int", "maturity_days": 0},
+        "reference_date": "2026-06-01",
     }
     data.update(overrides)
     return data
@@ -166,3 +173,98 @@ def test_segmented_declarations_that_cannot_expand_are_diagnosed(
         d.message for d in graph.diagnostics if d.code == "invalid_declaration" and d.subject.endswith(":OrdersTrain")
     ]
     assert len(train) == 1 and train[0].startswith("orders_train: ") and message in train[0]
+
+
+def history() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Labelled rows (train in January, evaluation in March) and unlabelled rows for every region.
+
+    North returns large items (size >= 20), south small ones (size < 5): one model across both would mix the
+    two rules, a model per segment learns each. ``segment`` is what the dataset builders write.
+    """
+    sizes = {"north": [(1, 2.0, 0), (2, 20.0, 1), (3, 30.0, 1)], "south": [(4, 1.0, 1), (5, 8.0, 0), (6, 9.0, 0)]}
+    labelled = []
+    for day, label_day, split in (("2026-01-31", "2026-01-31", "train"), ("2026-03-31", "2026-03-31", "evaluation")):
+        for segment, items in sizes.items():
+            labelled += [
+                {"item_id": i, "snapshot_date": day, "feature_time": day, "segment": segment, "region": segment[0],
+                 "size": size, "returned": y, "label_time": label_day, "split": split}
+                for i, size, y in items
+            ]  # fmt: skip
+    scoring = [
+        {"item_id": i, "snapshot_date": "2026-05-31", "feature_time": "2026-05-31", "segment": segment, "size": size}
+        for segment, items in (*sizes.items(), ("trial", [(7, 50.0, None)]))
+        for i, size, _ in items
+    ]
+    return labelled, scoring
+
+
+def run(root: Path, io: InMemoryTableIO, graph: Any, roots: list[str]) -> Any:  # noqa: ANN401 - graph and report
+    context = ExecutionContext(environment="test", parameters={model_tasks.EXPERIMENT_PARAMETER: "/exp/orders"})
+    plan = build_plan(graph, roots=roots)
+    return apply_plan(plan, graph, project_root=root, execution=context, table_io=io, concurrency=1)
+
+
+def test_the_whole_segmented_flow_runs_locally(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = make_project(tmp_path / "project")
+    store, client = make_store(tmp_path)
+    adapter = ThresholdAdapter()
+    monkeypatch.setattr(model_tasks, "_store", lambda *_: store)
+    monkeypatch.setattr(model_tasks, "get_adapter", lambda _: adapter)
+    labelled, scoring = history()
+    io = InMemoryTableIO(
+        {"src.raw.orders_training": labelled, "src.raw.orders_provenance": [], "src.raw.orders_scoring": scoring}
+    )
+    tables: dict[str, Any] = io.tables
+    graph = load_graph(root)
+    report = run(root, io, graph, ["demo.ml.orders_train"])  # a bare id selects every segment's node
+    assert report.ok, report.to_dict()
+    assert adapter.fits == 2
+    records = {segment: tables[f"demo.ml.orders_runs_{segment}"][0] for segment in ("north", "south")}
+    for segment, record in records.items():
+        assert record["segment"] == segment and record["registered_name"] == f"demo.ml.orders_v1__{segment}"
+        assert client.get_run(record["run_id"]).data.tags[TAG_SEGMENT] == segment
+    assert {client.runs[r["run_id"]].data.tags["bricksmith_model"] for r in records.values()} == {"orders_v1"}
+
+    for segment, record in records.items():
+        name = record["registered_name"]
+        with pytest.raises(ModelIncompatibleError, match="trained for segment"):
+            register_run(store, name, "orders_v1", record["run_id"], segment="trial")
+        assert register_run(store, name, "orders_v1", record["run_id"], segment=segment) == 1
+        assert client.versions[name, 1].tags[TAG_SEGMENT] == segment
+
+    report = run(root, io, graph, ["demo.ml.orders_evaluate", "demo.ml.orders_predict"])
+    assert report.ok, report.to_dict()
+    north = {m["metric"]: m["value"] for m in tables["demo.ml.orders_metrics_north"]}
+    assert north["accuracy"] == 1.0  # the north cut-off (mean size 17.3) separates north returns exactly
+    assert {r["model_version"] for r in tables["demo.ml.orders_metrics_south"]} == {1}
+    scores = {s: tables[f"demo.ml.orders_scores_{s}"] for s in ("north", "south", "trial")}
+    assert sorted(r["item_id"] for r in scores["north"]) == [1, 2, 3]
+    assert sorted(r["item_id"] for r in scores["south"]) == [4, 5, 6]
+    assert {(r["model"], r["model_version"]) for r in scores["south"]} == {("orders_v1", 1)}
+    assert scores["trial"] == [
+        {"item_id": 7, "snapshot_date": "2026-05-31", "score": None, "prediction": None, "model": "orders_v1",
+         "model_version": None}
+    ]  # fmt: skip
+
+
+def test_registering_a_segment_run_without_its_segment_is_refused(tmp_path: Path) -> None:
+    store, _ = make_store(tmp_path)
+    labelled, _ = history()
+    spec = parse_spec(spec_data())
+    rows = [r for r in labelled if r["segment"] == "north"]
+    run_id = model_tasks.train_model(store, ThresholdAdapter(), spec, rows, experiment="/e", segment="north").run_id
+    with pytest.raises(ModelIncompatibleError, match="trained for segment 'north', not no segment"):
+        register_run(store, "c.s.orders_v1", "orders_v1", run_id)
+    plain = model_tasks.train_model(store, ThresholdAdapter(), spec, rows, experiment="/e").run_id
+    with pytest.raises(ModelIncompatibleError, match="trained for no segment, not segment 'north'"):
+        register_run(store, "c.s.orders_v1__north", "orders_v1", plain, segment="north")
+
+
+def test_a_segmented_helper_without_a_segment_variant_fails(tmp_path: Path) -> None:
+    from bricksmith.runner.loader import load_task_class  # noqa: PLC0415
+
+    root = make_project(tmp_path)
+    task = load_task_class(root, "catalogs/demo/ml/orders_model.py", "OrdersTrain")
+    ctx = type("Ctx", (), {"variant": {}})()
+    with pytest.raises(ModelError, match="carries no 'segment' variant"):
+        model_tasks.train_task(ctx, task(), [], [], output="orders_runs_{segment}")
