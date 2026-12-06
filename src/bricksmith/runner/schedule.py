@@ -1,7 +1,8 @@
 """Which ready tasks start first: longest remaining path from past durations, under a concurrency and weight limit.
 
 :func:`durations_from_runs` estimates each task's duration from the successful tasks of a run log
-(:mod:`bricksmith.ops.runlog`). :func:`remaining_paths` gives each plan entry the longest sum of estimated
+(:mod:`bricksmith.ops.runlog`), and :func:`durations_from_description` from the per-task history of a neutral
+project description. :func:`remaining_paths` gives each plan entry the longest sum of estimated
 durations from it to the end of the plan, itself included. :func:`pick` chooses which ready entries start now:
 the longest remaining path first (plan order without estimates), at most ``limit`` running and, with
 ``max_weight``, a total running weight within it. A task's weight is the optional ``weight`` of its declared
@@ -18,6 +19,7 @@ from bricksmith.errors import ValidationError
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
+    from bricksmith.description import ProjectDescription
     from bricksmith.ops.runlog import RunLog
     from bricksmith.plan import PlanEntry
 
@@ -28,14 +30,37 @@ DEFAULT_SECONDS = 1.0
 _SUCCEEDED = "succeeded"
 
 
-def durations_from_runs(log: RunLog, *, runs: int = HISTORY_RUNS) -> dict[str, float]:
-    """Return, per task id, the median seconds of its successful records in the ``runs`` most recent runs."""
+def history_from_runs(log: RunLog, *, runs: int = HISTORY_RUNS) -> dict[str, list[float]]:
+    """Return, per task id, the seconds of its successful records in the ``runs`` most recent runs, newest first."""
     samples: dict[str, list[float]] = {}
     for run in log.runs[:runs]:
         for task in run.tasks.values():
             if task.state == _SUCCEEDED and isinstance(task.seconds, int | float) and task.seconds >= 0:
                 samples.setdefault(task.task_id, []).append(float(task.seconds))
-    return {task_id: float(median(values)) for task_id, values in samples.items()}
+    return samples
+
+
+def durations_from_runs(log: RunLog, *, runs: int = HISTORY_RUNS) -> dict[str, float]:
+    """Return, per task id, the median seconds of its successful records in the ``runs`` most recent runs."""
+    return {task_id: float(median(values)) for task_id, values in history_from_runs(log, runs=runs).items()}
+
+
+def durations_from_description(description: ProjectDescription, *, runs: int = HISTORY_RUNS) -> dict[str, float]:
+    """Return, per enabled task of a neutral description, its estimated seconds.
+
+    The median of the task's ``runs`` most recent ``history`` entries (its own, not the log's runs) when it has any, else its
+    ``duration_seconds``; a task with neither is left out, so the fallbacks of :func:`remaining_paths` apply. A
+    description exported with :func:`history_from_runs` estimates what :func:`durations_from_runs` estimates.
+    """
+    estimates: dict[str, float] = {}
+    for task in description.tasks:
+        if not task.enabled:
+            continue
+        if task.history:
+            estimates[task.id] = float(median(task.history[:runs]))
+        elif task.duration_seconds is not None:
+            estimates[task.id] = task.duration_seconds
+    return estimates
 
 
 def remaining_paths(entries: Sequence[PlanEntry], durations: Mapping[str, float]) -> dict[str, float]:
@@ -102,4 +127,13 @@ def pick(  # noqa: PLR0913 - the selection's whole input
     return chosen
 
 
-__all__ = ["DEFAULT_SECONDS", "HISTORY_RUNS", "durations_from_runs", "pick", "remaining_paths", "weight_of"]
+__all__ = [
+    "DEFAULT_SECONDS",
+    "HISTORY_RUNS",
+    "durations_from_description",
+    "durations_from_runs",
+    "history_from_runs",
+    "pick",
+    "remaining_paths",
+    "weight_of",
+]
