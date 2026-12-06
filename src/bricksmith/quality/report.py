@@ -17,6 +17,7 @@ if TYPE_CHECKING:
 
 REPORT_VERSION = 1
 MAX_SAMPLE_LIMIT = 1000
+BREAKDOWN_SAMPLE_KEYS = 3
 IDENTICAL = "identical"
 DIFFERENT = "different"
 INVALID = "invalid"
@@ -45,6 +46,16 @@ def check_sample_limit(limit: int | None) -> int | None:
         return None
     if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_SAMPLE_LIMIT:
         msg = f"sample_limit must be an integer from 1 to {MAX_SAMPLE_LIMIT}, got {limit!r}"
+        raise QualityError(msg)
+    return limit
+
+
+def check_breakdown_limit(limit: int | None) -> int | None:
+    """Validate an explicit breakdown limit (groups kept per column); ``None`` means no breakdown."""
+    if limit is None:
+        return None
+    if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_SAMPLE_LIMIT:
+        msg = f"breakdown_limit must be an integer from 1 to {MAX_SAMPLE_LIMIT}, got {limit!r}"
         raise QualityError(msg)
     return limit
 
@@ -108,6 +119,32 @@ class ColumnResult:
 
 
 @dataclass(frozen=True)
+class BreakdownRow:
+    """One group of a column's mismatches: the value pair, its signed delta, how many rows and a few of their keys."""
+
+    left: object
+    right: object
+    delta: str | None
+    count: int
+    sample_keys: tuple[Mapping[str, object], ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "count": self.count,
+            "delta": self.delta,
+            "left": jsonable(self.left),
+            "right": jsonable(self.right),
+            "sample_keys": [jsonable(dict(k)) for k in self.sample_keys],
+        }
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> BreakdownRow:
+        """Rebuild a row from :meth:`to_dict` output."""
+        return cls(data["left"], data["right"], data["delta"], data["count"], tuple(data["sample_keys"]))
+
+
+@dataclass(frozen=True)
 class ComparisonReport:
     """The bounded outcome of a comparison; ``samples`` is empty unless a limit was requested."""
 
@@ -123,6 +160,26 @@ class ComparisonReport:
     samples: Mapping[str, list[object]] = field(default_factory=dict)
     sample_limit: int | None = None
     numeric_severity: bool = False
+    breakdown_limit: int | None = None
+    breakdowns: Mapping[str, tuple[BreakdownRow, ...]] = field(default_factory=dict)
+
+    def column_breakdown(self, column: str, limit: int | None = None) -> tuple[BreakdownRow, ...]:
+        """Return ``column``'s mismatches grouped by value pair, most frequent first, at most ``limit`` groups.
+
+        The groups are computed by the comparison, so it must have been run with ``breakdown_limit``; ``limit``
+        defaults to it and may not exceed it. A compared column without mismatches returns ``()``.
+        """
+        if self.breakdown_limit is None:
+            msg = "this comparison has no breakdown; run it with breakdown_limit"
+            raise QualityError(msg)
+        if column not in {c.name for c in self.plan.columns}:
+            msg = f"column {column!r} is not compared"
+            raise QualityError(msg)
+        wanted = self.breakdown_limit if limit is None else check_breakdown_limit(limit)
+        if wanted is None or wanted > self.breakdown_limit:
+            msg = f"limit {limit!r} exceeds the breakdown_limit {self.breakdown_limit} the comparison kept"
+            raise QualityError(msg)
+        return self.breakdowns.get(column, ())[:wanted]
 
     @property
     def status(self) -> str:
@@ -151,6 +208,11 @@ class ComparisonReport:
         }
         if self.numeric_severity:
             data["numeric_severity"] = True
+        if self.breakdown_limit is not None:
+            data["breakdown_limit"] = self.breakdown_limit
+            data["breakdowns"] = {
+                name: [row.to_dict() for row in rows] for name, rows in sorted(self.breakdowns.items())
+            }
         return data
 
     def to_json(self) -> str:
@@ -178,6 +240,11 @@ class ComparisonReport:
             samples={k: list(v) for k, v in data["samples"].items()},
             sample_limit=data["sample_limit"],
             numeric_severity=bool(data.get("numeric_severity", False)),
+            breakdown_limit=data.get("breakdown_limit"),
+            breakdowns={
+                name: tuple(BreakdownRow.from_dict(row) for row in rows)
+                for name, rows in data.get("breakdowns", {}).items()
+            },
         )
 
     def to_text(self) -> str:
@@ -192,6 +259,9 @@ class ComparisonReport:
             if c.mismatches:
                 extra = f"; max abs deviation {c.max_abs_deviation}" if c.max_abs_deviation is not None else ""
                 lines.append(f"  column {c.name}: {c.mismatches} mismatch(es){extra}")
+                for group in self.breakdowns.get(c.name, ()):
+                    delta = f" (delta {group.delta})" if group.delta is not None else ""
+                    lines.append(f"    {group.left!r} -> {group.right!r}: {group.count}{delta}")
         lines += [f"  {d.severity} {d.code}: {d.message}" for d in self.plan.diagnostics]
         return "\n".join(lines)
 

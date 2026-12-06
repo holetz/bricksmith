@@ -54,7 +54,7 @@ PNG picture or as a CSV file of the table. Colours come from the page's theme, s
 summary for the eye and the table view is its accessible twin.
 
 Refresh a vendored library with `uv run python scripts/vendor_app_assets.py --bump <package>=<version>`; the browser
-tests (`uv run pytest tests/unit/app/browser`, which need `playwright install chromium`) drive the page offline over
+tests (`uv run pytest tests/unit/app/browser`, which need `uv run playwright install --only-shell chromium`, run by `scripts/setup.sh`) drive the page offline over
 in-memory fake operations of both monitors.
 
 ## Run it locally

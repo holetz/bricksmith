@@ -10,10 +10,13 @@ from typing import TYPE_CHECKING
 from bricksmith.quality.coltypes import is_numeric
 from bricksmith.quality.errors import QualityError
 from bricksmith.quality.report import (
+    BREAKDOWN_SAMPLE_KEYS,
+    BreakdownRow,
     ColumnResult,
     ComparisonReport,
     SideStats,
     blocked_reasons,
+    check_breakdown_limit,
     check_sample_limit,
     format_deviation,
     invalid_reasons,
@@ -87,6 +90,80 @@ def absolute_deviation(left: object, right: object) -> decimal.Decimal | None:
         raise QualityError(msg) from exc
 
 
+def signed_delta(left: object, right: object) -> str | None:
+    """Return ``right - left`` as a plain decimal string, or ``None`` when the pair is not eligible.
+
+    Eligibility follows :func:`absolute_deviation`: floating operands use the double difference (a non-finite result
+    is ``None``), integers and decimals the exact decimal difference.
+    """
+    if not (_eligible(left) and _eligible(right)):
+        return None
+    if isinstance(left, float) or isinstance(right, float):
+        try:
+            diff = float(right) - float(left)  # type: ignore[arg-type]
+        except OverflowError:
+            return None
+        return format_deviation(decimal.Decimal(repr(diff))) if math.isfinite(diff) else None
+    return format_deviation(EXACT_CONTEXT.subtract(decimal.Decimal(right), decimal.Decimal(left)))  # type: ignore[arg-type]
+
+
+def value_order(value: object) -> tuple[object, ...]:
+    """Order cell values as Spark sorts ascending: nulls first, NaN last, everything else by value."""
+    if value is None:
+        return (0,)
+    if isinstance(value, float) and math.isnan(value):
+        return (2,)
+    return (1, value)
+
+
+def canonical_value(value: object) -> object:
+    """Fold every NaN into one value and ``-0.0`` into ``0.0``, as Spark's grouping does."""
+    if isinstance(value, float) and (math.isnan(value) or value == 0.0):
+        return math.nan if math.isnan(value) else 0.0
+    return value
+
+
+def _sorted_keys(keys: list[tuple[object, ...]]) -> list[tuple[object, ...]]:
+    try:
+        return sorted(keys)
+    except TypeError:
+        return sorted(keys, key=repr)
+
+
+def breakdown_row(left: object, right: object, count: int, keys: Sequence[Mapping[str, object]]) -> BreakdownRow:
+    """Build one breakdown group; the delta is computed here so every engine renders it identically."""
+    return BreakdownRow(left, right, signed_delta(left, right), count, tuple(keys))
+
+
+class _Breakdown:
+    """Every column's mismatches grouped by value pair, reduced to the most frequent groups at the end."""
+
+    def __init__(self, limit: int | None) -> None:
+        self.limit = limit
+        self._groups: dict[str, dict[tuple[object, object], list[tuple[object, ...]]]] = {}
+
+    def add(self, column: str, key: tuple[object, ...], left: object, right: object) -> None:
+        if self.limit is None:
+            return
+        pair = (canonical_value(left), canonical_value(right))  # one shared NaN object, so dict lookup groups every NaN
+        self._groups.setdefault(column, {}).setdefault(pair, []).append(key)
+
+    def rows(self, keys: Sequence[str]) -> dict[str, tuple[BreakdownRow, ...]]:
+        out: dict[str, tuple[BreakdownRow, ...]] = {}
+        for column, groups in self._groups.items():
+            ranked = sorted(groups.items(), key=lambda g: (-len(g[1]), value_order(g[0][0]), value_order(g[0][1])))
+            out[column] = tuple(
+                breakdown_row(
+                    left,
+                    right,
+                    len(found),
+                    [dict(zip(keys, k, strict=True)) for k in _sorted_keys(found)[:BREAKDOWN_SAMPLE_KEYS]],
+                )
+                for (left, right), found in ranked[: self.limit]
+            )
+        return out
+
+
 def deviation_digits(deviation: decimal.Decimal) -> int:
     """Return the integer digits plus the fractional digits (trailing zeros dropped) of a finite deviation."""
     parts = deviation.normalize(EXACT_CONTEXT).as_tuple()
@@ -127,22 +204,26 @@ def _stats(
     return SideStats(len(rows), nulls, len(dups), sum(dups)), first
 
 
-def compare_rows(
+def compare_rows(  # noqa: PLR0913 - keyword-only report options
     left: Sequence[Mapping[str, object]],
     right: Sequence[Mapping[str, object]],
     plan: ComparisonPlan,
     *,
     sample_limit: int | None = None,
     numeric_severity: bool = False,
+    breakdown_limit: int | None = None,
 ) -> ComparisonReport:
     """Compare two row lists under ``plan``. Samples are returned only for an explicit ``sample_limit``.
 
     With ``numeric_severity`` each numeric column reports its largest finite absolute deviation among mismatches, and
-    mismatch samples are ordered by largest deviation (ties and ineligible pairs by key) instead of by key.
+    mismatch samples are ordered by largest deviation (ties and ineligible pairs by key) instead of by key. With
+    ``breakdown_limit`` each column's mismatches are grouped by ``(left, right)`` pair and the most frequent groups
+    kept (see :meth:`ComparisonReport.column_breakdown`).
     """
     limit = check_sample_limit(sample_limit)
+    groups = check_breakdown_limit(breakdown_limit)
     if not plan.executable:
-        return ComparisonReport(plan, None, None, blocked_reasons(plan), sample_limit=limit)
+        return ComparisonReport(plan, None, None, blocked_reasons(plan), sample_limit=limit, breakdown_limit=groups)
     lstats, lrows = _stats(left, plan.keys)
     rstats, rrows = _stats(right, plan.keys)
     reasons = invalid_reasons(lstats, rstats, plan)
@@ -161,11 +242,13 @@ def compare_rows(
         "extra_in_right": len(extra),
         "sample_limit": limit,
         "numeric_severity": numeric_severity,
+        "breakdown_limit": groups,
     }
     if reasons:
         return ComparisonReport(**base, samples=samples)  # type: ignore[arg-type]
     common = sorted((k for k in lrows if k in rrows), key=repr)
     tally = _Tally(limit, numeric_severity=numeric_severity)
+    breakdown = _Breakdown(groups)
     mismatches = {c.name: 0 for c in plan.columns}
     differing = 0
     for key in common:
@@ -177,6 +260,7 @@ def compare_rows(
                 bad = True
                 sample = {"key": dict(zip(plan.keys, key, strict=True)), "left": a, "right": b}
                 tally.add(column, key, sample)
+                breakdown.add(column.name, key, a, b)
         differing += bad
     samples.update(tally.samples())
     return ComparisonReport(
@@ -185,6 +269,7 @@ def compare_rows(
         rows_with_differences=differing,
         columns=tuple(ColumnResult(c.name, mismatches[c.name], tally.worst(c.name)) for c in plan.columns),
         samples=samples,
+        breakdowns=breakdown.rows(plan.keys),
     )
 
 

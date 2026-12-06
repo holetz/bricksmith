@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.unit import browser_gate
 from tests.unit.portal.browser.harness import Harness
 
 if TYPE_CHECKING:
@@ -47,13 +48,9 @@ def _no_host_launcher(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Any]:
-    """Launch Chromium once per module; skip with the reason when it cannot."""
+    """Launch Chromium once per module; skip (or fail under the gate) with the reason when it cannot."""
     with playwright_sync.sync_playwright() as driver:
-        try:
-            chromium = driver.chromium.launch()
-        except playwright_sync.Error as error:
-            reason = str(error).splitlines()[0]
-            pytest.skip(f"Playwright's Chromium is not available ({reason}); run `playwright install chromium`")
+        chromium = browser_gate.launch(driver, playwright_sync.Error)
         yield chromium
         chromium.close()
 
