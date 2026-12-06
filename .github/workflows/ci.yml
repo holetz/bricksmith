@@ -75,6 +75,9 @@ jobs:
           enable-cache: true
       - name: Sync the library
         run: uv sync --locked
+      # The headless shell scripts/setup.sh installs, plus the OS libraries a fresh runner may lack.
+      - name: Install Playwright's Chromium
+        run: uv run playwright install --with-deps --only-shell chromium
       - name: Lint
         run: uv run ruff check
       - name: Format
@@ -82,8 +85,11 @@ jobs:
       - name: Types
         run: uv run pyright
       # Random order proves the tests are independent; the coverage floor is [tool.coverage.report] fail_under.
+      # BRICKSMITH_REQUIRE_BROWSER fails the offline browser tests when Chromium cannot launch instead of skipping them.
       - name: Tests (random order, under coverage)
         run: uv run coverage run -m pytest --random-order
+        env:
+          BRICKSMITH_REQUIRE_BROWSER: "1"
       - name: Coverage floor
         run: uv run coverage report --skip-covered
       - name: Build the library
