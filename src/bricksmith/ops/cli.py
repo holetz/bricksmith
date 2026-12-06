@@ -11,6 +11,7 @@ from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
 from bricksmith.ops.budgets import explain_plan, load_ops_config
 from bricksmith.ops.readiness import InputSpec, TableInspector, evaluate_readiness
 from bricksmith.ops.report import build_ops_report, diagnose, render_ops_report
+from bricksmith.ops.runs import diagnose_run
 from bricksmith.runner.report import RunReport
 from bricksmith.runner.service import add_selection_options, plan_from_args, read_plan
 
@@ -44,7 +45,31 @@ def _report(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def default_workspace(args: argparse.Namespace) -> Any:  # noqa: ANN401 - a WorkspaceClient (replaced by fakes in tests)
+    """Build the workspace client for the explicit context (never a fallback profile)."""
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration, loaded where used
+
+    return Clients(context_from_args(args)).workspace()
+
+
+def _diagnose_run(args: argparse.Namespace) -> int:
+    if args.report_in or args.plan or args.task:
+        msg = "--run-id reads the run from the workspace: drop --report-in, --plan and --task"
+        raise UsageError(msg)
+    if context_from_args(args).profile is None:
+        msg = "--run-id needs an explicit Databricks profile: pass --profile or select an environment that sets one"
+        raise UsageError(msg)
+    result = diagnose_run(default_workspace(args), args.run_id)
+    emit(args, result.to_dict(), result.to_text())
+    return EXIT_OK if result.state != "failed" or result.tasks else EXIT_VALIDATION
+
+
 def _diagnose(args: argparse.Namespace) -> int:
+    if args.run_id is not None:
+        return _diagnose_run(args)
+    if not args.report_in or not args.task:
+        msg = "pass --run-id N, or --report-in with --task"
+        raise UsageError(msg)
     report, plan = _load(args)
     try:
         result = diagnose(report, args.task, plan, **_names(args))
@@ -81,15 +106,18 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     commands = group.add_subparsers(dest="command", required=True)
 
-    def with_report(name: str, help_text: str) -> argparse.ArgumentParser:
+    def with_report(name: str, help_text: str, *, required: bool = True) -> argparse.ArgumentParser:
         parser = commands.add_parser(name, help=help_text, parents=[global_parent()])
-        parser.add_argument("--report-in", required=True, help="run report JSON written by `run apply --report`")
+        parser.add_argument("--report-in", required=required, help="run report JSON written by `run apply --report`")
         parser.add_argument("--plan", help="the plan of the run (adds dependency context and replay hints)")
         return parser
 
     with_report("report", "render a run report with diagnoses, recovery and usage").set_defaults(handler=_report)
-    diag = with_report("diagnose", "explain one failed, blocked, skipped or not-run task")
-    diag.add_argument("--task", required=True, help="task id to diagnose")
+    diag = with_report(
+        "diagnose", "explain one failed task of a run report, or a failed Databricks job run", required=False
+    )
+    diag.add_argument("--task", help="task id to diagnose (with --report-in)")
+    diag.add_argument("--run-id", type=int, help="Databricks job run or task run id: read it from the workspace")
     diag.set_defaults(handler=_diagnose)
 
     ready = commands.add_parser(
