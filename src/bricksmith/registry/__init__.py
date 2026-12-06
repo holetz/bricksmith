@@ -15,8 +15,10 @@ from bricksmith.registry.metadata import (
 from bricksmith.registry.model import ColumnSpec, Registry, TableSpec, load_registry, parse_registry
 from bricksmith.registry.preset import Exemption, Preset, ScopeRule, default_preset, load_preset, parse_preset
 from bricksmith.registry.references import reference_of, resolve_schema
+from bricksmith.registry.suggest import Candidate, Suggestion, suggest
 
 __all__ = [
+    "Candidate",
     "CheckReport",
     "ColumnSpec",
     "Exemption",
@@ -26,6 +28,7 @@ __all__ = [
     "RegistryFormatError",
     "ScopeRule",
     "SensitivityCoverage",
+    "Suggestion",
     "TableMetadata",
     "TableSpec",
     "default_preset",
@@ -40,6 +43,7 @@ __all__ = [
     "resolve_schema",
     "run_check",
     "sensitivity_coverage",
+    "suggest",
     "table_metadata",
     "write_baseline",
 ]
