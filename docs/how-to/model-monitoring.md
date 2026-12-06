@@ -450,7 +450,10 @@ Time to resolve is in `alert_response` and `response_summary`.
 
 `views: true` in the declaration (`monitoring_views = True` on a `ModelMonitor` task) makes the run create or replace
 the dashboard views printed by `bricksmith model-monitoring views` in the scope, after the run record is written
-(`CREATE OR REPLACE VIEW`, so a rerun is idempotent). A project that deploys the
+(`CREATE OR REPLACE VIEW`, so a rerun is idempotent). A view that is already current is left untouched: the run stamps
+a fingerprint of its definition in the view property `bricksmith.definition` and replaces the view only when that
+changes, so tasks that share a scope do not replace views each other reads; a statement that meets a view
+mid-replacement is retried. The serving step below follows the same rule. A project that deploys the
 [monitoring workspace app](monitoring-app.md) over class-based tasks needs them, or its overview fails with
 `TABLE_OR_VIEW_NOT_FOUND ... model_monitoring_model_status`. The key is off by default; a view that fails to create is
 reported in the run message and never fails the check. Without it, run the printed statements yourself.

@@ -30,6 +30,7 @@ from bricksmith.monitor.model.serving import serving_statements
 from bricksmith.monitor.model.tables import (
     KINDS,
     RUNS,
+    SCHEMAS,
     merge_rows,
     table_name,
     to_frame,
@@ -38,6 +39,7 @@ from bricksmith.monitor.model.tables import (
 )
 from bricksmith.monitor.retry import pause_before_retry
 from bricksmith.monitor.settings import apply_model, load_settings, utc_today
+from bricksmith.monitor.views import execute_statement
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -204,8 +206,9 @@ def input_version(spark: Any, physical: str) -> str:  # noqa: ANN401 - session
 def create_views(spark: Any, declaration: Declaration) -> list[str]:  # noqa: ANN401 - a Spark session
     """Create the dashboard views of a declaration with ``views`` on; return the errors of the views that failed.
 
-    The statements are ``CREATE OR REPLACE VIEW``, so a rerun is idempotent. A failure is returned, never raised: the
-    rows and the run record are already stored and a dashboard view cannot fail the check.
+    The statements are ``CREATE OR REPLACE VIEW``, and a view that already carries the current definition is left
+    untouched, so tasks sharing the scope do not replace views each other reads. A failure is returned, never raised:
+    the rows and the run record are already stored and a dashboard view cannot fail the check.
     """
     config = declaration.config
     if not config.views or spark is None:
@@ -214,7 +217,7 @@ def create_views(spark: Any, declaration: Declaration) -> list[str]:  # noqa: AN
     failed: list[str] = []
     for statement in view_statements(scope, config.prefix):
         try:
-            spark.sql(statement)
+            execute_statement(spark, statement, SCHEMAS)
         except Exception as error:  # noqa: BLE001 - a view is a convenience, never a reason to fail the check
             failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
     return failed
@@ -239,7 +242,7 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
     failed: list[str] = []
     for statement in statements:
         try:
-            spark.sql(statement)
+            execute_statement(spark, statement, SCHEMAS)
         except Exception as error:  # noqa: BLE001 - serving is a read accelerator, never a reason to fail the check
             failed.append(f"{statement.split(' AS', 1)[0].rsplit(' ', 1)[-1]}: {error}")
     return failed

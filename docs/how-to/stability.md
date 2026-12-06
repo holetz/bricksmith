@@ -716,8 +716,12 @@ denotes when it can be read as a date.
   worst severity (an incident is derived from the alerts, never stored).
 
 `views: true` in the declaration (`stability_views = True` on a class) makes the run create or replace all of these in the stability scope after it
-writes the tables (`CREATE OR REPLACE VIEW`, so a rerun is idempotent). It is off by default, and a view that fails
-to create is reported in the run message but never fails the check. Without it, run the printed statements yourself.
+writes the tables (`CREATE OR REPLACE VIEW`, so a rerun is idempotent). A view that is already current is left
+untouched: the run stamps a fingerprint of its definition in the view property `bricksmith.definition` and replaces
+the view only when that changes (a first run, an upgrade, or a view created by hand), so tasks that share a scope do
+not replace views each other reads. A statement that meets a view mid-replacement is retried. The option is off by
+default, and a view that fails to create is reported in the run message but never fails the check. Without it, run the
+printed statements yourself.
 
 ### The AI/BI dashboard
 
