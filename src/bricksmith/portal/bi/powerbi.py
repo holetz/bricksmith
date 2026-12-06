@@ -8,10 +8,12 @@ HTTP call is injectable (``http``) so tests run over fakes; the default uses :mo
 from __future__ import annotations
 
 import json
+import secrets
 import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from bricksmith._http import OPENER, REDIRECT_CODES, redirect_note
@@ -30,6 +32,8 @@ _SCHEME = "https://"
 _CONFLICT = 409
 _ERROR = 400
 _EXPIRY_MARGIN = 60
+#: How an upload treats a report of the same name: replace it or create it, replace only an existing one, or refuse.
+CONFLICT_MODES = ("CreateOrOverwrite", "Overwrite", "Abort")
 
 
 def urllib_http(method: str, url: str, headers: Mapping[str, str], body: bytes | None) -> tuple[int, Any]:
@@ -55,7 +59,7 @@ def urllib_http(method: str, url: str, headers: Mapping[str, str], body: bytes |
 
 
 class PowerBI:
-    """Refresh history and refresh trigger of the declared datasets of one Power BI workspace."""
+    """Refresh history and trigger of the declared datasets of one Power BI workspace, and report file uploads."""
 
     name = "powerbi"
 
@@ -99,8 +103,10 @@ class PowerBI:
         self._token = (str(data["access_token"]), self._clock() + max(lifetime, 0.0))
         return self._token[0]
 
-    def _call(self, method: str, path: str, body: bytes | None = None) -> tuple[int, Any]:
-        headers = {"Authorization": f"Bearer {self._bearer()}", "Content-Type": "application/json"}
+    def _call(
+        self, method: str, path: str, body: bytes | None = None, content_type: str = "application/json"
+    ) -> tuple[int, Any]:
+        headers = {"Authorization": f"Bearer {self._bearer()}", "Content-Type": content_type}
         return self._http(method, f"{API}/groups/{urllib.parse.quote(self.workspace_id, safe='')}{path}", headers, body)
 
     def _dataset(self, model: str) -> str:
@@ -136,6 +142,59 @@ class PowerBI:
             msg = f"the refresh of {model} was refused ({status})"
             raise SemanticError(msg)
 
+    def upload(self, name: str, data: bytes, filename: str, conflict: str = "CreateOrOverwrite") -> str:
+        """Upload a report file to the workspace as ``name`` and return the import id the service assigned."""
+        if conflict not in CONFLICT_MODES:
+            msg = f"conflict must be one of {', '.join(CONFLICT_MODES)}, got {conflict!r}"
+            raise SemanticError(msg)
+        boundary = f"bricksmith-{secrets.token_hex(16)}"
+        safe_name = filename.replace('"', "").replace("\r", "").replace("\n", "")
+        body = b"".join((
+            f"--{boundary}\r\n".encode(),
+            f'Content-Disposition: form-data; name="file"; filename="{safe_name}"\r\n'.encode(),
+            b"Content-Type: application/octet-stream\r\n\r\n",
+            data,
+            f"\r\n--{boundary}--\r\n".encode(),
+        ))  # fmt: skip
+        query = urllib.parse.urlencode({"datasetDisplayName": name, "nameConflict": conflict})
+        status, reply = self._call("POST", f"/imports?{query}", body, f"multipart/form-data; boundary={boundary}")
+        if status >= _ERROR or not isinstance(reply, dict) or not reply.get("id"):
+            msg = f"the upload of {name} was refused ({status}{_error_code(reply)})"
+            raise SemanticError(msg)
+        return str(reply["id"])
+
+    def import_state(self, import_id: str) -> ImportState:
+        """Return the state of one import: ``Publishing``, ``Succeeded`` or ``Failed`` with what it created."""
+        status, reply = self._call("GET", f"/imports/{urllib.parse.quote(import_id, safe='')}")
+        if status >= _ERROR or not isinstance(reply, dict):
+            msg = f"the import {import_id} could not be read ({status}{_error_code(reply)})"
+            raise SemanticError(msg)
+        error = reply.get("error")
+        return ImportState(
+            import_id,
+            str(reply.get("importState") or "Unknown"),
+            tuple(str(item.get("id")) for item in reply.get("reports") or [] if isinstance(item, dict)),
+            tuple(str(item.get("id")) for item in reply.get("datasets") or [] if isinstance(item, dict)),
+            str(error.get("code") or "") if isinstance(error, dict) else "",
+        )
+
+
+@dataclass(frozen=True)
+class ImportState:
+    """One import of a report file; ``state`` is the service's word (``Publishing``, ``Succeeded``, ``Failed``)."""
+
+    id: str
+    state: str
+    reports: tuple[str, ...] = ()
+    datasets: tuple[str, ...] = ()
+    error: str = ""
+
+
+def _error_code(reply: object) -> str:
+    error = reply.get("error") if isinstance(reply, dict) else None
+    code = error.get("code") if isinstance(error, dict) else None
+    return f", {code}" if code else ""
+
 
 def _refresh(item: dict[str, Any]) -> Refresh:
     ended = str(item.get("endTime") or "")
@@ -145,4 +204,4 @@ def _refresh(item: dict[str, Any]) -> Refresh:
     return Refresh(word, str(item.get("startTime") or ""), ended, str(item.get("refreshType") or ""), str(error))
 
 
-__all__ = ["API", "LOGIN", "SCOPE", "Http", "PowerBI", "urllib_http"]
+__all__ = ["API", "CONFLICT_MODES", "LOGIN", "SCOPE", "Http", "ImportState", "PowerBI", "urllib_http"]
