@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import subprocess
 import tomllib
 from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.registry import RegistryFormatError, parse_preset, parse_registry
 from bricksmith.registry.debt import (
     ceilings_at,
@@ -188,3 +190,68 @@ def test_an_unknown_ref_fails(tmp_path: Path) -> None:
     _git(tmp_path, "init", "-q")
     with pytest.raises(RegistryFormatError, match="nope"):
         ceilings_at("nope", tmp_path / "c.json", tmp_path)
+
+
+def _project(work: Path) -> list[str]:
+    (work / "columns.toml").write_text(REGISTRY, encoding="utf-8")
+    (work / "naming.toml").write_text(PRESET, encoding="utf-8")
+    (work / "baseline.json").write_text('{"version": 1, "findings": ["naming.case:column:Total"]}', encoding="utf-8")
+    return [
+        "registry",
+        "debt",
+        "--registry",
+        str(work / "columns.toml"),
+        "--preset",
+        str(work / "naming.toml"),
+        "--baseline",
+        str(work / "baseline.json"),
+        "--ceilings",
+        str(work / "ceilings.json"),
+        "--today",
+        "2027-01-10",
+    ]
+
+
+def test_cli_reports_without_ceilings_and_does_not_fail(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = _project(tmp_path)
+    assert main([*args, "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert [r["rule"] for r in payload["rules"]] == ["naming.case", "override", "registry.grain_missing"]
+    assert payload["rules"][0]["count"] == 3
+    assert payload["ceilings_file"] is False
+    assert main(args) == 0
+    assert "no ceilings file" in capsys.readouterr().out
+
+
+def test_cli_ratchet_writes_then_fails_when_debt_grows_or_a_ceiling_is_raised(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = _project(tmp_path)
+    assert main([*args, "--write-ceilings"]) == 0
+    assert load_ceilings(tmp_path / "ceilings.json") == {"naming.case": 3, "override": 1, "registry.grain_missing": 1}
+    assert main(args) == 0
+    capsys.readouterr()
+    (tmp_path / "baseline.json").write_text(
+        '{"version": 1, "findings": ["naming.case:column:Total", "naming.case:column:Id"]}', encoding="utf-8"
+    )
+    assert main(args) == 4
+    assert "over ceiling: naming.case" in capsys.readouterr().out
+    assert main([*args, "--write-ceilings"]) == 4
+    assert load_ceilings(tmp_path / "ceilings.json")["naming.case"] == 3
+    assert "refused to raise the ceiling of naming.case" in capsys.readouterr().out
+
+
+def test_cli_against_fails_when_a_ceiling_was_raised(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = _project(tmp_path)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    assert main([*args, "--write-ceilings"]) == 0
+    _git(tmp_path, "add", "ceilings.json")
+    _git(tmp_path, "commit", "-q", "-m", "ceilings")
+    against = [*args, "--against", "HEAD", "--repo", str(tmp_path)]
+    assert main(against) == 0
+    write_ceilings(tmp_path / "ceilings.json", {"naming.case": 4, "override": 1, "registry.grain_missing": 1})
+    capsys.readouterr()
+    assert main(against) == 4
+    assert "ceiling raised against HEAD: naming.case" in capsys.readouterr().out
