@@ -1,0 +1,13 @@
+# {{ project_name }}
+
+A bricksmith data project. Every workflow is available through the library's Python API and
+`bricksmith` CLI; an agent adds no capability the CLI lacks.
+
+- Run `uv run bricksmith --help` and `uv run bricksmith tasks list` to see what the project offers.
+- Tasks live under `catalogs/{{ logical_catalog }}/<schema>/`; the folder names are the logical scope.
+- Read the bricksmith documentation for task, registry and operations contracts instead of
+  guessing them.
+- Never put hosts, profile names or credentials in tracked files; they belong in `.env`.
+
+The optional bricksmith Claude Code plugin is planned and is installed separately by an explicit
+user action; this file copies none of its skills.

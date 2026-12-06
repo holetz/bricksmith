@@ -1,0 +1,14 @@
+from bricksmith.tasks import Task
+
+
+class CustomerSpendBand(Task):
+    """Downstream example: bands each customer's spend. Replace it with your own task."""
+
+    operations = ("overwrite",)
+
+    def run(self, ctx):
+        from pyspark.sql import functions as f  # noqa: PLC0415 - Spark loads only when the task runs
+
+        spend = ctx.read("customer_spend")
+        band = f.when(f.col("spend") >= 100, "high").otherwise("low")  # noqa: PLR2004
+        ctx.write("customer_spend_band", spend.withColumn("band", band))
