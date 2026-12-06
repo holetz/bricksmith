@@ -11,6 +11,7 @@ from bricksmith.ops.backup import (
     run_backup,
 )
 from bricksmith.ops.budgets import Budgets, DryRunExplanation, OpsConfig, TaskEstimate, explain_plan, load_ops_config
+from bricksmith.ops.cards import ChatCardAdapter, format_card
 from bricksmith.ops.errors import BudgetExceededError, OpsConfigError, StatisticalAlertError
 from bricksmith.ops.events import (
     ERROR_CLASSES,
@@ -59,6 +60,7 @@ __all__ = [
     "BackupReport",
     "BudgetExceededError",
     "Budgets",
+    "ChatCardAdapter",
     "DeliveryRecord",
     "Diagnosis",
     "DryRunExplanation",
@@ -95,6 +97,7 @@ __all__ = [
     "evaluate_freshness",
     "evaluate_readiness",
     "explain_plan",
+    "format_card",
     "load_ops_config",
     "notify_report",
     "plan_backup",

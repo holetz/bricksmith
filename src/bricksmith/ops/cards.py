@@ -5,10 +5,15 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from bricksmith._http import OPENER
+from bricksmith.io.secrets import SecretRef, is_ref
+from bricksmith.ops.adapters import WebhookAdapter
 from bricksmith.ops.notify import MIN_PAYLOAD_BYTES
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
+
+    from bricksmith.io.secrets import SecretResolver
 
 CARD_TYPE = "alert_card"
 CARD_VERSION = 1
@@ -94,3 +99,63 @@ def format_card(payload: Mapping[str, Any], *, max_bytes: int = 4096) -> dict[st
         msg = f"alert card cannot fit in {max_bytes} bytes (its key alone is {len(card['key'])} characters)"
         raise ValueError(msg)
     return card
+
+
+class ChatCardAdapter:
+    """POST each alert as a structured card to a chat webhook whose URL is a secret reference.
+
+    The URL is never given in clear: ``url_ref`` is ``secret:<scope>/<key>`` (or a :class:`SecretRef`), resolved
+    through ``resolver`` on the first delivery. Errors and ``repr`` name the reference, never the URL.
+    ``formatter`` maps the bounded payload to the body; the default is :func:`format_card`.
+    """
+
+    name = "chat_card"
+
+    def __init__(  # noqa: PLR0913 - one keyword per documented knob
+        self,
+        url_ref: SecretRef | str,
+        resolver: SecretResolver,
+        *,
+        max_bytes: int = 4096,
+        formatter: Callable[..., Mapping[str, Any]] = format_card,
+        timeout: float = 10.0,
+        allow_insecure: bool = False,
+        opener: Callable[..., Any] = OPENER.open,
+    ) -> None:
+        """Keep the reference; a literal URL (anything not ``secret:<scope>/<key>``) is refused."""
+        if isinstance(url_ref, str):
+            if not is_ref(url_ref):
+                msg = "chat card webhook url must be a secret reference secret:<scope>/<key>, never the url itself"
+                raise ValueError(msg)
+            url_ref = SecretRef.parse(url_ref)
+        if max_bytes < MIN_PAYLOAD_BYTES:
+            msg = f"card max_bytes must be at least {MIN_PAYLOAD_BYTES}"
+            raise ValueError(msg)
+        self.url_ref = url_ref
+        self.max_bytes = max_bytes
+        self._resolver = resolver
+        self._formatter = formatter
+        self._webhook_options: dict[str, Any] = {"timeout": timeout, "allow_insecure": allow_insecure, "opener": opener}
+        self._webhook: WebhookAdapter | None = None
+
+    def __repr__(self) -> str:
+        """Name the reference only."""
+        return f"ChatCardAdapter(url_ref={str(self.url_ref)!r})"
+
+    def _target(self) -> WebhookAdapter:
+        if self._webhook is None:
+            try:
+                url = self._resolver(self.url_ref)
+            except Exception as error:  # noqa: BLE001 - never echo what the resolver reports
+                msg = f"chat card webhook secret {self.url_ref} could not be resolved ({type(error).__name__})"
+                raise RuntimeError(msg) from None
+            try:
+                self._webhook = WebhookAdapter(url, **self._webhook_options)
+            except ValueError:
+                msg = f"chat card webhook secret {self.url_ref} does not hold an https url"
+                raise ValueError(msg) from None
+        return self._webhook
+
+    def deliver(self, payload: Mapping[str, Any]) -> None:
+        """Format ``payload`` as a card and send it; failures raise messages without the URL."""
+        self._target().deliver(self._formatter(payload, max_bytes=self.max_bytes))
