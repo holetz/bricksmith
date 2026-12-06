@@ -32,10 +32,12 @@ class TaskContext:
         externals: ExternalProvider | None = None,
         *,
         reprocess: Sequence[str] = (),
+        provenance: Mapping[str, str] | None = None,
     ) -> None:
         """Bind the entry, the execution context, the I/O backend, the granted pairs and optional external I/O.
 
         ``reprocess`` lists the periods (or ``first..last`` ranges) this run rewrote, for the stability check.
+        ``provenance`` (task, run, plan, revision) rides on every table write so the commit records its origin.
         """
         self.entry = entry
         self.execution = execution
@@ -44,6 +46,7 @@ class TaskContext:
         self._granted = granted
         self._externals = externals
         self.reprocess = tuple(reprocess)
+        self._provenance = dict(provenance) if provenance else None
 
     @property
     def task_id(self) -> str:
@@ -122,5 +125,7 @@ class TaskContext:
             raise AuthorizationError(msg)
         granted = (target.physical, chosen) in self._granted
         options = {**target.options, "target": target.name, "protected": target.protected, "granted": granted}
+        if self._provenance is not None:
+            options["provenance"] = dict(self._provenance)
         self.io.write(target.physical, data, operation=chosen, options=options)
         self.writes.append((target.physical, chosen))

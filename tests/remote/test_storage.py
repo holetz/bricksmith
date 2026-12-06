@@ -23,10 +23,12 @@ from bricksmith.storage import (
     parse_write_spec,
     plan_restore,
     plan_retention,
+    read_provenance,
     run_plan,
     scd2_violations,
     table_history,
 )
+from bricksmith.storage.provenance import WriteProvenance
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -334,3 +336,18 @@ def test_runner_applies_a_two_task_project_to_delta_tables(
         assert storage_env.rows("orders") == [(1, "x", 5), (2, "x", 7), (3, "y", 1)]
         assert storage_env.rows("totals") == [("x", 12), ("y", 1)]
     assert storage_env.spark.sql(f"DESCRIBE DETAIL {storage_env.name('totals')}").collect()[0]["format"] == "delta"
+
+
+def test_every_write_records_task_run_plan_and_revision_in_the_commit_history(storage_env: Env) -> None:
+    ddl = "id INT, v STRING"
+    first = WriteProvenance("main.sales.t", "run-1", "plan-a", "rev-a")
+    second = WriteProvenance("main.sales.t", "run-2", "plan-b", "rev-b")
+    name = storage_env.name("prov")
+    storage_env.write("prov", [(1, "a")], ddl, "merge", keys=["id"], provenance=first.to_dict())
+    assert read_provenance(storage_env.spark, name) == first
+    storage_env.write("prov", [(2, "b")], ddl, "merge", keys=["id"], provenance=second.to_dict())
+    assert read_provenance(storage_env.spark, name) == second
+    storage_env.write("prov", [(3, "c")], ddl, "merge", keys=["id"])  # no stamp: the latest recorded one stays found
+    assert read_provenance(storage_env.spark, name) == second
+    props = {r["key"]: r["value"] for r in storage_env.spark.sql(f"SHOW TBLPROPERTIES {name}").collect()}
+    assert {k: v for k, v in props.items() if k.startswith("bricksmith.last_write.")} == second.properties()
