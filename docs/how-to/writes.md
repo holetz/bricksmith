@@ -169,11 +169,31 @@ run report show the resolved period of each task.
 
 `View`, `MaterializedView` and `SqlFunction` are recreated on every run from the SQL text `build`
 returns; a function adds `params` (the SQL parameter list) and `returns`. `MetricView` has no `build`:
-its body is rendered from `source`, `dimensions`, `measures`, `filter` and `joins`. A literal `source` (a
-table, view or query) needs its producer in `reads`, since discovery cannot see a dependency inside SQL text.
+its body is rendered from `source`, `dimensions`, `measures`, `filter` and `joins`.
 To source the view from another task's output, use `source_output = "orders"` (and `{"name", "output", "on"}`
 for a join): the output is added to the task's reads and the run replaces it with the physical name of the
 current environment, so catalog and schema mappings apply. Declare `source` or `source_output`, not both.
+
+Discovery reads the SQL text without running it: the literal text `build` returns (a string, an f-string,
+a concatenation, or a name bound to one) and a `MetricView`'s literal `source` and join `source`. Text computed
+at run time is not analysed. From that text it extracts the tables after `FROM` and `JOIN` (comments, string
+literals, CTE names and table functions are ignored) and compares them with the outputs of the project:
+
+- `sql_undeclared_read` (error): the SQL reads another task's output that the task does not declare in
+  `reads`, `external`, `state` or `after`. The graph still orders the two tasks, so the run is safe while you
+  declare the read or switch to a placeholder. Tables no task produces are left alone.
+- `sql_hardcoded_physical` (warning): the SQL spells an output by a name that the catalog and schema mappings
+  change for a target, such as `dev_main.sales.orders`.
+- `{{ref:<name>}}`: write the placeholder in the SQL text instead. `<name>` is an output (`orders`,
+  `main.sales.orders`) or a single-output task. The run replaces it with the physical name of the current
+  target, and the graph gets the data edge, so no `reads` entry is needed. An unknown name is `sql_unknown_ref`.
+  Placeholders work in `build` text and in a `MetricView` `source` or join `source`, not in its `filter`.
+
+```python
+class OpenOrders(View):
+    def build(self, ctx):
+        return "SELECT * FROM {{ref:orders}} WHERE status = 'open'"
+```
 
 ```python
 from bricksmith.tasks import MetricView, SqlFunction, View
