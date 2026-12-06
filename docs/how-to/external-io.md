@@ -49,6 +49,51 @@ apply_plan(plan, graph, ..., externals=resources)  # also run_plan, apply_from_a
 scrubbed and reports show `<secret-ref>`. Failures are `TransientIoError` (retried by `IoRetry`) or
 `PermanentIoError` (never retried). Table and column names are validated identifiers.
 
+### Introspection and guarded deletes
+
+A `SqlConnector` is also a `DatabaseConnector`: it can check a table and delete matching rows before or after a load.
+
+```python
+connector.table_exists("ops.orders")  # tables and views; "table" or "schema.table"
+connector.columns("ops.orders")  # (ColumnInfo(name, type, nullable), ...) in declared order; () when absent
+connector.delete_where("ops.orders", {"batch_day": "2026-05-01", "note": None})  # rows deleted; None means IS NULL
+```
+
+The queries follow the connector's `dialect`: `sqlite` (inferred for `sqlite3.connect`) or `ansi`
+(`information_schema`, the default for any other driver, PostgreSQL included). An unqualified name on
+`ansi` looks in `current_schema()`. Names are matched exactly as given, so a server that folds
+unquoted names to upper or lower case needs the folded spelling.
+`delete_where` runs in one transaction and refuses an empty condition, an unknown table and an
+unknown column. That covers SQLite, which would otherwise read an unknown quoted name as text and
+match every row. Values are always bound parameters.
+
+### Partitioned Spark JDBC reads
+
+For a table too large for a DB-API pass, `SparkJdbcSource` builds a Spark JDBC read split into
+ranges of one column:
+
+```python
+source = SparkJdbcSource(
+    "jdbc:postgresql://db.example.test:5432/depot",
+    "ops.readings",
+    partitioning=JdbcPartitioning("id", 16),  # or lower=..., upper=... to skip the bounds query
+    bounds_from=connector,  # a SqlConnector to the same database reads MIN/MAX of the column
+    properties={"user": "reader", "password": "secret:depot/pw", "driver": "org.postgresql.Driver"},
+    resolver=workspace_resolver(clients.secrets()),
+    fetch_size=5_000,
+)
+frame = source.read(spark)  # spark.read.format("jdbc").options(...).load()
+```
+
+The bounds only set the stride of the ranges: Spark still returns every row, including those
+outside them. An empty column (no non-null value) is refused with a hint to pass the bounds.
+Secret references in the URL or the properties are resolved when the read is built. They never
+appear in `describe()` or in an error, so keep credentials in `properties`, not in the URL text.
+Spark is not imported by bricksmith: the session is yours, and its compute must carry the JDBC
+driver. The option building and the bounds are tested here. The Spark load itself is not proven by
+this repository's tests, because the local Spark has no JDBC driver JAR and Free Edition restricts
+outbound network.
+
 ## Incremental transfer and replay
 
 `resources.transfer("orders_src", "orders_dst", key="orders")` (or `transfer(...)`) reads rows
@@ -119,5 +164,6 @@ characters; reads and writes are capped by `max_bytes`.
 |---|---|---|
 | Artifact I/O, checkpoints, exports | Files API client | `/Volumes` filesystem client |
 | SQL connectors | any reachable database | needs outbound network (restricted on Free Edition) |
+| Spark JDBC reads | not provided (needs a Spark session) | needs the JDBC driver on the compute and outbound network |
 | Spark `cache`/`persist`/`checkpoint` | not provided | not provided (unavailable on serverless) |
 | Directory removal by `cleanup` | not provided | not provided |
