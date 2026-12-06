@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
+  update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
+  row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
+  keeps the current one.
 - `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
   explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
   repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
