@@ -246,14 +246,22 @@ def evaluate_rows(  # noqa: PLR0913 - explicit identity and selector
 
 
 def predict_in_subprocess(
-    store: ModelStore, resolved: ResolvedModel, rows: Sequence[Mapping[str, Any]], *, timeout: float = 600.0
+    store: ModelStore,
+    resolved: ResolvedModel,
+    rows: Sequence[Mapping[str, Any]],
+    *,
+    adapter: str = "sklearn",
+    timeout: float = 600.0,
 ) -> list[dict[str, Any]]:
-    """Load the pinned version in a fresh interpreter, validate it there and predict ``rows`` (key-free rows)."""
+    """Load the pinned version in a fresh interpreter, validate it there and predict ``rows`` (key-free rows).
+
+    ``adapter`` names the built-in adapter the version was trained with; another adapter's artifact is refused.
+    """
     if store.uris is None:
         msg = "the store has no tracking URIs; a fresh process cannot reach the registry"
         raise ModelError(msg)
     request = {
-        "adapter": "sklearn",
+        "adapter": adapter,
         "model": resolved.model,
         "name": resolved.name,
         "registry": store.uris[1],
