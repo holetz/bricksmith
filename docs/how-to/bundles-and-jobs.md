@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-12-05T23:59:00-03:00"
+timestamp: "2026-12-06T21:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -271,3 +271,26 @@ bricksmith --profile <profile> --target prod bundle apply plan.json --apply    #
 the saved plan, when the profile or target differs from the one saved, or when the saved plan deletes or recreates a
 resource and `--allow-destroy` is missing. With `--apply` it runs `databricks bundle deploy --plan` on the saved
 file, so the CLI applies the plan you reviewed rather than a fresh one.
+
+## Protect a target
+
+A target can be declared protected, so that a write or deploy reaches it only from the principals you name:
+
+```toml
+[targets.prod]
+protected = true
+origins = ["svc-pipeline"]   # the workspace identity (user name or service-principal id) allowed to write or deploy
+```
+
+`origins` is required on a protected target and refused on any other. The origin is the principal the context
+authenticates as, read from the workspace (`sdk` extra); nothing the caller states about itself counts, and a person
+and an agent are checked alike. Matching is exact and ignores case.
+
+- A real run (`bricksmith run apply`, `run_plan`) whose target is protected starts only from a declared origin;
+  `bundle apply --apply` and the Genie preflight deploy do the same right before `databricks bundle deploy`. Plans,
+  previews and dry runs look nobody up. A refusal exits 4 (`origin_not_authorized`) and lists the declared origins; an
+  identity that cannot be read is refused too (exit 3), never allowed.
+- A protected target is never a default: it fails as `BRICKSMITH_TARGET` in a loaded dotenv or as a project default
+  (exit 3), and cannot be the `[sandbox]` target. Select it on purpose with `--target` or the process environment.
+- This guards the library and its CLI. It does not replace workspace permissions, which still decide what a principal
+  can do.
