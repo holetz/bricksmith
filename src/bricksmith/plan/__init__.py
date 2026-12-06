@@ -1,6 +1,7 @@
 """Inspectable plans: selection, closure, effects per task, authorization and validation."""
 
 from bricksmith.plan.build import (
+    build_batch_plan,
     build_plan,
     check_authorization,
     declared_operations,
@@ -28,6 +29,7 @@ __all__ = [
     "ReadBinding",
     "Selection",
     "Target",
+    "build_batch_plan",
     "build_plan",
     "check_authorization",
     "declared_operations",

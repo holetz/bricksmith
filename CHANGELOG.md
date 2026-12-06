@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Period backfill controls. A `SliceTable` can declare `period_start`, and a plan for a period that ends before it is
+  refused (`period_before_start`). `--skip-present` (with `--force` to override) on `run plan`, `run apply` and the
+  deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
+  `--batch N` groups a `--period first..last` range into `ceil(periods / N)` plans, each period running oldest first.
+  `bricksmith run gaps --period FIRST..LAST` lists the periods with no rows. See [Planning, running and replaying tasks](docs/how-to/running.md#backfill-controls).
 - Model scoring runs on the Spark executors: given a Spark DataFrame, `predict_task` scores batch-wise with `mapInPandas` (the
   pinned version is loaded once on the driver, the output is lazy) and `evaluate_task` computes accuracy, AUC, KS, log loss,
   positive rate and an optional score-band table with Spark aggregations, equal to the row-based result within 1e-9. Neither
