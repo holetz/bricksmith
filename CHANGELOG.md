@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Naming and description standards (`docs/standards/naming/`): column prefixes by role and type, part order, table-type prefixes,
+  version suffixes and how to write table and column descriptions. An opt-in preset ships as data and loads by name:
+  `bricksmith registry check --preset builtin:prefixed` (the neutral default is unchanged). See
+  [Registry and naming checks](docs/how-to/registry.md).
 - `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
   explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
   repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
