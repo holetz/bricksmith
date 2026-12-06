@@ -2,18 +2,21 @@
 
 from __future__ import annotations
 
+import json
 import textwrap
 from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
-from bricksmith.errors import ConfigError, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_USAGE, EXIT_VALIDATION, ConfigError, ValidationError
 from bricksmith.graph import load_graph
 from bricksmith.plan import Plan, PlanEntry, ReadBinding, build_batch_plan, build_plan
-from bricksmith.runner import InMemoryTableIO, apply_plan
+from bricksmith.runner import InMemoryTableIO, apply_plan, run_entrypoint
 from bricksmith.runner.context import TaskContext
+from bricksmith.runner.partial import PartialLedger, PartialPeriod
 from bricksmith.storage.plan import plan_write
 from bricksmith.storage.spark import SparkTableIO
 from bricksmith.storage.spec import parse_write_spec
@@ -286,3 +289,125 @@ def test_a_segment_run_writes_only_the_selected_rows(tmp_path: Path) -> None:
     report = apply_plan(plan, graph, project_root=root, execution=CTX, table_io=io)
     assert report.ok
     assert io.tables[REGION] == [{"day": "2026-04-30", "region": "south", "visits": 5}]
+
+
+class PresenceIO(InMemoryTableIO):
+    """In-memory I/O that also says which period slices hold rows."""
+
+    def __init__(self, tables: dict[str, object], present: set[tuple[str, str]]) -> None:
+        super().__init__(tables)
+        self.present = present
+
+    def has_rows(self, physical: str, column: str, key: str) -> bool:  # noqa: ARG002 - inspector interface
+        return (physical, key) in self.present
+
+
+ONLY_REGION = ["--task", REGION, "--no-upstream", "--partial", "--period", "2026-04-15"]
+
+
+def ledger_of(root: Path) -> dict[str, dict[str, list[str]]]:
+    return {key: dict(entry.segments) for key, entry in PartialLedger.of_project(root).read().items()}  # pyright: ignore[reportReturnType]
+
+
+def test_run_plan_prints_the_segment_slices(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: InMemoryTableIO())
+    args = ["run", "plan", "--project", str(root), "--period", "2026-04-15", "--segment", "region=north,south"]
+    assert main([*args, "--json"]) == EXIT_OK
+    plan = json.loads(capsys.readouterr().out)
+    assert plan["selection"]["segments"] == {"region": ["north", "south"]}
+    entry = next(e for e in plan["entries"] if e["task_id"] == REGION)
+    assert entry["targets"][0]["options"]["partitions"] == [
+        {"day": "2026-04-30", "region": "north"},
+        {"day": "2026-04-30", "region": "south"},
+    ]
+
+
+@pytest.mark.parametrize(
+    ("extra", "code"),
+    [(["--segment", "region"], EXIT_VALIDATION), (["--segment", "region=a", "--skip-present"], EXIT_USAGE)],
+)
+def test_run_plan_refuses_a_bad_or_conflicting_segment(tmp_path: Path, extra: list[str], code: int) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    assert main(["run", "plan", "--project", str(root), "--period", "2026-04-15", *extra]) == code
+
+
+def test_a_reviewed_plan_refuses_a_segment(tmp_path: Path) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    path = tmp_path / "plan.json"
+    path.write_text(build_plan(load_graph(root), period=APRIL).to_json(), encoding="utf-8")
+    code = run_entrypoint(
+        ["--project", str(root), "--plan", str(path), "--segment", "region=a"], table_io=InMemoryTableIO()
+    )
+    assert code == EXIT_USAGE
+
+
+def test_segment_runs_record_a_partial_period_until_a_full_run(tmp_path: Path) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    io = InMemoryTableIO({RAW: list(ROWS)})
+    key = f"{REGION}@2026-04-30"
+    assert run_entrypoint(["--project", str(root), *ONLY_REGION, "--segment", "region=north"], table_io=io) == EXIT_OK
+    assert io.tables[REGION] == [ROWS[0]]
+    assert ledger_of(root) == {key: {"region": ("north",)}}
+    assert run_entrypoint(["--project", str(root), *ONLY_REGION, "--segment", "region=south"], table_io=io) == EXIT_OK
+    assert ledger_of(root) == {key: {"region": ("north", "south")}}
+    assert run_entrypoint(["--project", str(root), *ONLY_REGION], table_io=io) == EXIT_OK
+    assert ledger_of(root) == {}
+
+
+def test_a_dry_run_records_nothing(tmp_path: Path) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    io = InMemoryTableIO({RAW: list(ROWS)})
+    args = ["--project", str(root), *ONLY_REGION, "--segment", "region=north", "--dry-run"]
+    assert run_entrypoint(args, table_io=io) == EXIT_OK
+    assert not PartialLedger.of_project(root).path.exists()
+
+
+def test_a_full_run_without_a_partial_period_writes_no_ledger(tmp_path: Path) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    assert run_entrypoint(["--project", str(root), *ONLY_REGION], table_io=InMemoryTableIO({RAW: list(ROWS)})) == 0
+    assert not PartialLedger.of_project(root).path.exists()
+
+
+def _record_partial(root: Path) -> None:
+    entry = PartialPeriod(REGION, "2026-04-30", REGION, (("region", ("north",)),))
+    PartialLedger.of_project(root).write({entry.key: entry})
+
+
+def test_gaps_reports_a_partial_period(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    _record_partial(root)
+    io = PresenceIO({}, {(REGION, "2026-03-31"), (REGION, "2026-04-30")})
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: io)
+    window = ["--period", "2026-03-01..2026-04-30"]
+    assert main(["run", "gaps", "--project", str(root), *window, "--json"]) == EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert out["gaps"] == []
+    assert out["partial"] == [
+        {"period": "2026-04-30", "physical": REGION, "segments": {"region": ["north"]}, "task_id": REGION}
+    ]
+    assert main(["run", "gaps", "--project", str(root), *window]) == EXIT_OK
+    assert capsys.readouterr().out.splitlines()[-1] == f"{REGION}  2026-04-30  partial region=north"
+    assert main(["run", "gaps", "--project", str(root), "--period", "2026-03-01..2026-03-31", "--json"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["partial"] == []
+
+
+def test_skip_present_plans_a_partial_period_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    io = PresenceIO({}, {(REGION, "2026-03-31"), (REGION, "2026-04-30")})
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: io)
+    args = ["run", "plan", "--project", str(root), "--task", REGION, "--no-upstream", "--partial", "--skip-present"]
+
+    def actions() -> dict[str, str]:
+        assert main([*args, "--period", "2026-03-01..2026-04-30", "--json"]) == EXIT_OK
+        return {p["selection"]["period"]: p["entries"][0]["action"] for p in json.loads(capsys.readouterr().out)}
+
+    assert actions() == {"2026-03-31": "skip", "2026-04-30": "skip"}
+    _record_partial(root)
+    assert actions() == {"2026-03-31": "skip", "2026-04-30": "run"}
