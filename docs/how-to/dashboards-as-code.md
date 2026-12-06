@@ -50,9 +50,9 @@ DASHBOARD = Dashboard((sales,), (overview,), display_name="Sales")
 ```python
 from bricksmith.dashboards import render, to_json
 
-definition = render(DASHBOARD, {"orders": "main.sales.orders"})   # a mapping ...
+definition = render(DASHBOARD, {"orders": "main.sales.orders"})  # a mapping ...
 definition = render(DASHBOARD, lambda logical: f"{CATALOG}.sales.{logical}")  # ... or a callable
-text = to_json(definition)   # canonical, byte-identical between renders
+text = to_json(definition)  # canonical, byte-identical between renders
 ```
 
 An unmapped placeholder is an error; it is never left in the SQL. `render` fails with a `ValidationError` (exit code 4
