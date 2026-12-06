@@ -13,24 +13,27 @@ authority: current
 A project description is one JSON document that says what a project runs without naming bricksmith's task
 classes: its tasks, the logical outputs they write and the physical objects those map to, the edges between
 tasks with where each edge came from, the jobs that group them, the declared columns of each output and,
-optionally, how long each task is expected to take. A bricksmith project exports one; a project built on another
+optionally, how long each task is expected to take and how long its recent successful runs took. A bricksmith project exports one; a project built on another
 task engine can write one itself, so read-only tools can work from the description alone.
 
 ```bash
 bricksmith project export > project.json                        # this project, to standard output
 bricksmith project export --output project.json --durations seconds.json
+bricksmith project export --output project.json --history .bricksmith/runlog/events.jsonl
 bricksmith project check project.json                           # exit 4 when invalid or of an unknown version
 bricksmith project schema                                       # the JSON Schema below
 ```
 
 All three commands are offline and change no workspace. `--target` picks the deploy target whose physical names
 the export writes, as for `bricksmith tasks graph`. `--durations` is a JSON object of task id to expected seconds;
-a task it does not name exports `"duration_seconds": null`.
+a task it does not name exports `"duration_seconds": null`. `--history` reads a run log offline and writes each
+task's successful run seconds, newest first, as its `history`; tasks the project no longer has are dropped.
 
 ## What a description holds
 
 - **`tasks`** — `id` (unique), `name`, `kind` (free text: what the engine calls it), `outputs` (logical
-  names), `enabled` (default `true`), optional `scope` and `duration_seconds`.
+  names), `enabled` (default `true`), optional `scope`, `duration_seconds` and, from version 2, `history`: the seconds of the task's successful runs,
+  newest first (default empty).
 - **`outputs`** — the logical `name`, the `physical` object it maps to, its `producers` (task ids) and its
   declared `columns` (`name`, `type`, optional `comment`). Empty `columns` means *undeclared*, not *no
   columns*.
@@ -59,6 +62,19 @@ Every document carries `"format": "bricksmith.project-description"` and an integ
 strict: an unknown format, an unknown key at any level, a dangling task reference or a version outside the
 supported list is refused, naming the supported versions. A change to a field's meaning, or a new required field,
 publishes a new version with a migration note here; within a version, nothing changes. Supported: **1, 2**.
+
+### Migration notes
+
+- **1 → 2.** Version 2 adds the optional task key `history`. A version 1 document loads unchanged (its tasks have
+  no history) and is still checked as version 1, so it cannot carry `history`. Export and `to_dict` always write
+  version 2. A reader pinned to version 1 refuses a version 2 document; widen its supported list to read it.
+
+### Estimates from a description
+
+`bricksmith.runner.schedule.durations_from_description(description)` returns, per enabled task, the median of its
+10 most recent `history` entries, else its `duration_seconds`; a task with neither is left out. A description
+exported from a run log (`--history`) estimates the same durations as that run log, so schedule estimates and the
+load sheet work from a description alone.
 
 ## JSON Schema (version 2)
 
