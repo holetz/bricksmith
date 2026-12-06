@@ -1,8 +1,9 @@
-"""The ``schema`` command group: diff, plan, apply, guard, maintain, relocate and codemod."""
+"""The ``schema`` command group: diff, plan, apply, guard, maintain, relocate, codemod and column renames."""
 
 from __future__ import annotations
 
 import dataclasses
+import functools
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
@@ -14,6 +15,7 @@ from bricksmith.evolution.planner import EvolutionPolicy, plan_migration
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
 
     from bricksmith.evolution.declaration import Declaration
     from bricksmith.evolution.model import TableSchema
@@ -139,6 +141,68 @@ def _codemod(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _schema_reader(spark: object) -> Callable[[str], TableSchema]:
+    """Return the live-schema reader of ``spark`` (replaced by a fake in tests)."""
+    from bricksmith.evolution.apply import read_live  # noqa: PLC0415 - Spark only when reading live tables
+
+    return functools.partial(read_live, spark)
+
+
+def _rename_columns(args: argparse.Namespace) -> int:
+    from bricksmith.evolution.column_rename import (  # noqa: PLC0415 - Spark only when renaming
+        RenameJournal,
+        apply_column_renames,
+        apply_refusals,
+        default_journal,
+        load_column_rename_map,
+        plan_live,
+        rehearse,
+    )
+
+    rename_map = load_column_rename_map(args.map)
+    journal = RenameJournal.read(args.journal or default_journal(args.map))
+    spark, workspace = _relocation_clients(args)
+    read = _schema_reader(spark)
+    plan = plan_live(spark, rename_map, workspace=workspace, read=read)
+    payload: dict[str, object] = {**plan.to_dict(), "journal": str(journal.path)}
+    if args.rehearse:
+        results = rehearse(spark, plan, journal, read=read)
+        payload["rehearsals"] = [r.to_dict() for r in results]
+        lines = [
+            f"rehearsal {r.table} on {r.clone}: {'passed' if r.passed else 'failed: ' + r.reason}" for r in results
+        ]
+        lines += [f"not rehearsed: {step}" for r in results for step in r.not_rehearsed]
+        emit(args, payload, "\n".join([plan.to_text(), *lines]))
+        return EXIT_OK if all(r.passed for r in results) else EXIT_VALIDATION
+    if args.apply:
+        ran = apply_column_renames(spark, plan, journal, read=read)
+        tables = journal.data.get("tables", {})
+        restore = [str(e["restore"]) for e in tables.values() if e.get("restore")]
+        payload.update(applied=list(ran), restore=restore)
+        text = "\n".join([plan.to_text(), *(f"applied: {r}" for r in ran), *(f"restore with: {r}" for r in restore)])
+        emit(args, payload, text)
+        return EXIT_OK
+    gate = apply_refusals(plan, journal)
+    payload["apply_refusals"] = list(gate)
+    lines = [f"apply would refuse: {r}" for r in gate if r not in plan.refusals]
+    emit(args, payload, "\n".join([plan.to_text(), *lines, "(preview only; add --rehearse, then --apply)"]))
+    return EXIT_OK if not plan.refusals else EXIT_VALIDATION
+
+
+def _rename_codemod(args: argparse.Namespace) -> int:
+    from bricksmith.evolution.codemod import DEFAULT_INCLUDE, apply_codemod  # noqa: PLC0415
+    from bricksmith.evolution.column_codemod import plan_column_codemod  # noqa: PLC0415
+    from bricksmith.evolution.column_rename import default_journal, load_column_rename_map  # noqa: PLC0415
+
+    exclude = (args.map, args.journal or default_journal(args.map))
+    include = tuple(args.include or DEFAULT_INCLUDE)
+    plan = plan_column_codemod(args.root, load_column_rename_map(args.map), include, exclude=exclude)
+    written = apply_codemod(plan.plan) if args.apply else ()
+    suffix = "\nwritten" if args.apply else "\n(preview only; add --apply)"
+    emit(args, {**plan.to_dict(), "written": list(written)}, plan.to_text() + suffix)
+    return EXIT_OK
+
+
 def _common(parser: argparse.ArgumentParser, *, policy: bool) -> None:
     parser.add_argument("table", help="three-part table name, or a Table task id when --declared is omitted")
     parser.add_argument("--declared", help="declaration file (.toml or .json); omit it to use the task's attributes")
@@ -197,3 +261,25 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     codemod.add_argument("--include", action="append", help="file name pattern to scan (repeatable)")
     codemod.add_argument("--apply", action="store_true", help="write the files (default: print the diff)")
     codemod.set_defaults(handler=_codemod)
+    columns = commands.add_parser(
+        "rename-columns",
+        help="rename columns across tables from a map: preview, --rehearse on clones, then --apply",
+        parents=[global_parent()],
+    )
+    columns.add_argument("map", help='rename map (.toml or .json) with [tables."c.s.t"] old = new and rehearsal_schema')
+    columns.add_argument("--journal", help="rehearsal and progress journal (default: <map stem>.journal.json)")
+    mode = columns.add_mutually_exclusive_group()
+    mode.add_argument("--rehearse", action="store_true", help="rehearse every table on a shallow clone and record it")
+    mode.add_argument("--apply", action="store_true", help="apply after a passing rehearsal (default: preview only)")
+    columns.set_defaults(handler=_rename_columns)
+    rename_codemod = commands.add_parser(
+        "rename-codemod",
+        help="rewrite references to renamed columns in files that name a mapped table (default: preview)",
+        parents=[global_parent()],
+    )
+    rename_codemod.add_argument("map", help="the same rename map")
+    rename_codemod.add_argument("--journal", help="the map's journal, never rewritten (default: beside the map)")
+    rename_codemod.add_argument("--root", default=".", help="directory to rewrite (default: .)")
+    rename_codemod.add_argument("--include", action="append", help="file name pattern to scan (repeatable)")
+    rename_codemod.add_argument("--apply", action="store_true", help="write the files (default: print the diff)")
+    rename_codemod.set_defaults(handler=_rename_codemod)
