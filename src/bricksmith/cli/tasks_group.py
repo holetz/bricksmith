@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from bricksmith.cli.common import emit, global_parent
+from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
 
 if TYPE_CHECKING:
@@ -16,7 +16,8 @@ if TYPE_CHECKING:
 def _graph(args: argparse.Namespace) -> TaskGraph:
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
-    return load_graph(args.project)
+    # Only an explicit --target changes names here; these commands stay offline and need no profile.
+    return load_graph(args.project, context=context_from_args(args) if getattr(args, "target", None) else None)
 
 
 def _list(args: argparse.Namespace) -> int:
