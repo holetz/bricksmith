@@ -26,6 +26,8 @@ TABLE_FIELDS = (
     "schema",
     "comment",
     "primary_key",
+    "enforce_primary_key",
+    "enforce_registry_constraints",
     "foreign_keys",
     "checks",
     "properties",
@@ -170,7 +172,9 @@ class Table(Task, builtin=True):
     ``evolution`` and ``maintenance`` are the write policies. The layout is ``partition_by`` or
     ``cluster_by`` (a column list or ``"auto"``), never both. ``owner`` (a logical principal),
     ``tags``, ``grants`` (principal to privileges) and the columns' ``tags`` are governance controls;
-    declared ``masks`` (column to function) and ``row_filter`` are applied to the table.
+    declared ``masks`` (column to function) and ``row_filter`` are applied to the table. A declared
+    ``primary_key`` and the registry's column checks are enforced on the input before every write;
+    ``enforce_primary_key = False`` and ``enforce_registry_constraints = False`` opt a table out.
     """
 
     declaration_fields: ClassVar[tuple[str, ...]] = (*FIELDS, *TABLE_FIELDS)
@@ -182,6 +186,8 @@ class Table(Task, builtin=True):
     schema: ClassVar[Mapping[str, ColumnSpec] | None] = None
     comment: ClassVar[str | None] = None
     primary_key: ClassVar[str | Sequence[str]] = ()
+    enforce_primary_key: ClassVar[bool | None] = None
+    enforce_registry_constraints: ClassVar[bool | None] = None
     foreign_keys: ClassVar[Mapping[str, Mapping[str, object]] | None] = None
     checks: ClassVar[Mapping[str, str] | None] = None
     properties: ClassVar[Mapping[str, str] | None] = None
