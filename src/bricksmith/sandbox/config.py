@@ -67,8 +67,12 @@ def load_sandbox(root: Path | str = ".") -> SandboxConfig | None:
     if not isinstance(target, str) or not target:
         msg = f"{_WHERE}: target must name a declared target"
         raise ConfigError(msg)
-    if target not in load_project(root).targets:
+    declared = load_project(root).targets
+    if target not in declared:
         msg = f"{_WHERE}: target {target!r} is not declared under [targets]"
+        raise ConfigError(msg)
+    if declared[target].protected:
+        msg = f"{_WHERE}: target {target!r} is protected and cannot be the developer sandbox"
         raise ConfigError(msg)
     return SandboxConfig(
         target=target,
