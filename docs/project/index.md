@@ -9,6 +9,7 @@ How this repository is developed, tested, planned and delivered (`type: project`
 ## Pages
 
 * [Capability review for the bricksmith development epic](capability-review.md) — Generic capability review that scoped the bricksmith development epic.
+* [Second capability review: pains, staging and the way back](capability-review-2.md) — Second generic capability review, adding requirements derived from observed limitations, a fit verdict per front and proposed epics.
 * [Configure Databricks test environments](databricks-tests.md) — How this repository configures its free and corporate Databricks test environments.
 * [Library, project template and Claude Code plugin](delivery-contracts.md) — Contracts between the Python library, the copier project template and the Claude Code plugin.
 * [Specification workflow](spec-workflow.md) — How specifications, epics, tasks and handoffs are kept on the quenching git branch.
