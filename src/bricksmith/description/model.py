@@ -3,9 +3,10 @@
 A description is plain JSON with a format name and a version, so a project built on another task engine can
 describe itself to bricksmith's read-only tools without bricksmith's task classes::
 
-    {"format": "bricksmith.project-description", "version": 1,
+    {"format": "bricksmith.project-description", "version": 2,
      "tasks": [{"id": "sales.clean", "name": "clean", "kind": "table", "outputs": ["sales.clean"],
-                "enabled": true, "scope": "sales", "duration_seconds": 42.0}],
+                "enabled": true, "scope": "sales", "duration_seconds": 42.0,
+                 "history": [41.0, 43.5]}],
      "outputs": [{"name": "sales.clean", "physical": "dev.sales.clean", "producers": ["sales.clean"],
                   "columns": [{"name": "id", "type": "bigint"}]}],
      "edges": [{"consumer": "sales.report", "producer": "sales.clean", "target": "sales.clean",
@@ -13,7 +14,8 @@ describe itself to bricksmith's read-only tools without bricksmith's task classe
      "jobs": [{"key": "nightly", "name": "nightly", "tasks": ["sales.clean", "sales.report"]}]}
 
 The loader is strict: an unknown format, an unsupported version or an unknown key is refused, and every
-cross-reference must resolve. A change to the meaning or the required fields bumps :data:`DESCRIPTION_VERSION`.
+cross-reference must resolve. A change to the meaning or the required fields bumps :data:`DESCRIPTION_VERSION`;
+version 2 added the optional per-task ``history`` and version 1 documents still load.
 """
 
 from __future__ import annotations
@@ -31,9 +33,11 @@ if TYPE_CHECKING:
 #: The format name every description carries.
 FORMAT = "bricksmith.project-description"
 #: The version :meth:`ProjectDescription.to_dict` writes.
-DESCRIPTION_VERSION = 1
+DESCRIPTION_VERSION = 2
 #: Every version :func:`parse_description` reads.
-SUPPORTED_VERSIONS: tuple[int, ...] = (1,)
+SUPPORTED_VERSIONS: tuple[int, ...] = (1, 2)
+#: The first version whose tasks may carry ``history``.
+HISTORY_SINCE = 2
 #: Edge kinds: a data read, an external input, a read of an earlier window or version, an ordering only.
 EDGE_KINDS = ("data", "external", "temporal", "after")
 #: Where an edge came from: written by the author, or inferred from code or SQL.
@@ -92,6 +96,17 @@ def _choice(value: object, where: str, choices: Sequence[str]) -> str:
     return cast("str", value)
 
 
+def _seconds_list(value: object, where: str) -> tuple[float, ...]:
+    items = _list(value, where)
+    seconds: list[float] = []
+    for index, item in enumerate(items):
+        if isinstance(item, bool) or not isinstance(item, int | float) or item < 0:
+            msg = f"{where}[{index}] must be a number of seconds, zero or more"
+            raise _fail(msg)
+        seconds.append(float(item))
+    return tuple(seconds)
+
+
 @dataclass(frozen=True)
 class Column:
     """One declared column of an output; ``type`` is empty when the source declares none."""
@@ -118,7 +133,10 @@ class Column:
 
 @dataclass(frozen=True)
 class DescribedTask:
-    """One runnable task: identity, logical outputs and, when measured, its expected duration in seconds."""
+    """One runnable task: identity, logical outputs and, when measured, its expected duration in seconds.
+
+    ``history`` holds the seconds of the task's successful runs, most recent first (version 2).
+    """
 
     id: str
     name: str
@@ -127,12 +145,14 @@ class DescribedTask:
     enabled: bool = True
     scope: str | None = None
     duration_seconds: float | None = None
+    history: tuple[float, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form."""
         return {
             "duration_seconds": self.duration_seconds,
             "enabled": self.enabled,
+            "history": list(self.history),
             "id": self.id,
             "kind": self.kind,
             "name": self.name,
@@ -141,9 +161,10 @@ class DescribedTask:
         }
 
     @classmethod
-    def from_dict(cls, value: object, where: str = "task") -> DescribedTask:
-        """Validate and rebuild a task."""
-        data = _object(value, where, ("id", "name", "kind", "outputs"), ("enabled", "scope", "duration_seconds"))
+    def from_dict(cls, value: object, where: str = "task", version: int = DESCRIPTION_VERSION) -> DescribedTask:
+        """Validate and rebuild a task; ``history`` is a key of version 2 and later only."""
+        optional = ("enabled", "scope", "duration_seconds", *(("history",) if version >= HISTORY_SINCE else ()))
+        data = _object(value, where, ("id", "name", "kind", "outputs"), optional)
         enabled = data.get("enabled", True)
         if not isinstance(enabled, bool):
             msg = f"{where}.enabled must be true or false"
@@ -161,6 +182,7 @@ class DescribedTask:
             enabled=enabled,
             scope=_optional_text(data.get("scope"), f"{where}.scope"),
             duration_seconds=None if duration is None else float(duration),
+            history=_seconds_list(data.get("history", []), f"{where}.history"),
         )
 
 
@@ -351,7 +373,10 @@ def parse_description(data: Mapping[str, Any] | object) -> ProjectDescription:
         raise ValidationError(msg)
     body = _object(raw, "the document", ("format", "version", "tasks", "outputs", "edges"), ("jobs",))
     return ProjectDescription(
-        tasks=tuple(DescribedTask.from_dict(v, f"tasks[{i}]") for i, v in enumerate(_list(body["tasks"], "tasks"))),
+        tasks=tuple(
+            DescribedTask.from_dict(v, f"tasks[{i}]", cast("int", version))
+            for i, v in enumerate(_list(body["tasks"], "tasks"))
+        ),
         outputs=tuple(
             DescribedOutput.from_dict(v, f"outputs[{i}]") for i, v in enumerate(_list(body["outputs"], "outputs"))
         ),

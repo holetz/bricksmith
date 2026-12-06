@@ -58,9 +58,9 @@ The export refuses a graph with errors: run `bricksmith tasks validate` first.
 Every document carries `"format": "bricksmith.project-description"` and an integer `version`. The loader is
 strict: an unknown format, an unknown key at any level, a dangling task reference or a version outside the
 supported list is refused, naming the supported versions. A change to a field's meaning, or a new required field,
-publishes a new version with a migration note here; within a version, nothing changes. Supported: **1**.
+publishes a new version with a migration note here; within a version, nothing changes. Supported: **1, 2**.
 
-## JSON Schema (version 1)
+## JSON Schema (version 2)
 
 The schema checks shape; the loader also checks cross-references (every producer, consumer and job task names a
 task of the same document).
@@ -69,7 +69,7 @@ task of the same document).
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. Cross-references (producers, consumers, job tasks) must name tasks of the same document.",
+  "description": "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. Cross-references (producers, consumers, job tasks) must name tasks of the same document. A task's history is a key of version 2 only; the loader refuses it in a version 1 document.",
   "properties": {
     "edges": {
       "items": {
@@ -223,6 +223,14 @@ task of the same document).
             "default": true,
             "type": "boolean"
           },
+          "history": {
+            "description": "Seconds of the task's successful runs, most recent first. Version 2 only.",
+            "items": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "type": "array"
+          },
           "id": {
             "minLength": 1,
             "type": "string"
@@ -261,7 +269,10 @@ task of the same document).
       "type": "array"
     },
     "version": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     }
   },
   "required": [

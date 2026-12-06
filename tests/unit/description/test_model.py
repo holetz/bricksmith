@@ -67,9 +67,9 @@ def test_a_file_loads_too(tmp_path: Path) -> None:
 
 def test_an_unknown_version_is_refused_with_the_supported_list() -> None:
     data = document() | {"version": 99}
-    with pytest.raises(ValidationError, match=r"unsupported project description version 99; supported: 1"):
+    with pytest.raises(ValidationError, match=r"unsupported project description version 99; supported: 1, 2"):
         parse_description(data)
-    assert SUPPORTED_VERSIONS == (1,)
+    assert SUPPORTED_VERSIONS == (1, 2)
 
 
 @pytest.mark.parametrize(
@@ -117,3 +117,37 @@ def test_the_schema_names_every_field_the_writer_emits() -> None:
     assert set(data["outputs"][0]["columns"][0]) <= set(columns["properties"])
     assert description_schema() == schema
     assert description_schema() is not schema
+
+
+def test_history_round_trips_at_version_two() -> None:
+    description = ProjectDescription(
+        tasks=(DescribedTask("a", "a", "table", history=(3.0, 4.5)),), outputs=(), edges=()
+    )
+    data = json.loads(description.to_json())
+    assert data["version"] == 2
+    assert data["tasks"][0]["history"] == [3.0, 4.5]
+    assert parse_description(data).task("a").history == (3.0, 4.5)
+
+
+def test_a_version_one_document_still_loads_without_history() -> None:
+    data: dict[str, Any] = document() | {"version": 1}
+    for task in data["tasks"]:
+        del task["history"]
+    again = parse_description(data)
+    assert again == sample()
+    assert all(item.history == () for item in again.tasks)
+
+
+def test_history_is_refused_in_a_version_one_document() -> None:
+    data: dict[str, Any] = document() | {"version": 1}
+    data["tasks"][0]["history"] = [1.0]
+    with pytest.raises(ValidationError, match=r"has unknown key\(s\) history"):
+        parse_description(data)
+
+
+@pytest.mark.parametrize("bad", [[-1], ["1"], [True], "5", [None]])
+def test_a_bad_history_is_refused(bad: object) -> None:
+    data = document()
+    data["tasks"][0]["history"] = bad
+    with pytest.raises(ValidationError, match=r"history"):
+        parse_description(data)
