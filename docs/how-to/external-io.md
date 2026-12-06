@@ -3,7 +3,7 @@ type: how-to
 title: "External inputs, connectors and volume artifacts"
 description: "How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts."
 resource: "src/bricksmith/io/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-12-06T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -48,6 +48,43 @@ apply_plan(plan, graph, ..., externals=resources)  # also run_plan, apply_from_a
 (`workspace_resolver(clients.secrets())`) and never stored, logged or reported; error text is
 scrubbed and reports show `<secret-ref>`. Failures are `TransientIoError` (retried by `IoRetry`) or
 `PermanentIoError` (never retried). Table and column names are validated identifiers.
+
+## Credential chain
+
+A credential may live in workspace secrets on a job and in the local keyring or an environment variable
+on a laptop. `chain_resolver(*sources)` asks each source in the order given and the first one that has a
+value answers; it is a resolver, so it goes wherever `workspace_resolver` does:
+
+```python
+from bricksmith.io import EnvSource, KeyringSource, SqlConnector, WorkspaceSource, chain_resolver
+
+resolver = chain_resolver(WorkspaceSource(clients.secrets()), KeyringSource(), EnvSource())
+connector = SqlConnector(driver.connect, {"password": "secret:app/db-password"}, resolver=resolver)
+```
+
+| Source | Where `secret:<scope>/<key>` is read | A miss |
+|---|---|---|
+| `WorkspaceSource(secrets_client)` | the workspace secret scope | a not-found error |
+| `KeyringSource(service="bricksmith")` | the OS keyring, user name `<scope>/<key>` | no stored value |
+| `EnvSource(prefix="BRICKSMITH_SECRET_")` | `BRICKSMITH_SECRET_<SCOPE>__<KEY>`, upper case, other characters as `_` | unset or empty |
+
+Every value the chain returns is added to its `Redactor` (`chain.redactor`, or the one passed as
+`redactor=`) before it is returned, so `redactor.scrub(text)` masks it. A source that fails (denied
+access, no keyring backend, the `keyring` package missing) does not stop the chain; when no source
+answers, `SecretError` names each source and its reason, never a value. `chain.which(ref)` names the
+answering source. `KeyringSource` needs `pip install 'bricksmith[keyring]'`, imported on first use.
+
+Store a local credential once and check which source answers it; the value is read from standard
+input or a hidden prompt, never from an argument, and only the local keyring is written:
+
+```bash
+bricksmith credentials set app/db-password            # prompts, or: printf %s "$VALUE" | bricksmith credentials set app/db-password
+bricksmith credentials which app/db-password          # "secret:app/db-password is answered by keyring"; exit 3 when none
+bricksmith credentials which app/db-password --workspace   # ask workspace secrets first, through the selected context
+bricksmith credentials delete app/db-password
+```
+
+`--service` picks another keyring service and `which --env-prefix` another variable prefix.
 
 ## Incremental transfer and replay
 
