@@ -13,6 +13,15 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   catalog and schema mappings change is `sql_hardcoded_physical` (a warning). `{{ref:<name>}}` in SQL text names a task output
   or single-output task, adds the data edge and is replaced at run time with the physical name of the current target
   (`sql_unknown_ref` for an unknown name). See [Views, functions and metric views](docs/how-to/writes.md#views-functions-and-metric-views).
+- Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
+  update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
+  row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
+  keeps the current one.
+- `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
+  explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
+  repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
+  screen shows the same summary through a Diagnose button on each failed run (read-only, bundle runs only). The
+  report-based `--report-in ... --task` form is unchanged. See [Operations](docs/how-to/operations.md).
 - Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
   `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
   placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column

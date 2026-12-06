@@ -95,3 +95,51 @@ def test_failure_events_report_and_delta_readiness(
         [InputSpec(seed, 600, 3, (), {"tag": 0.1})], SparkDeltaInspector(spark), datetime.now(UTC)
     )
     assert {f.check: f.status for f in strict.findings}["min_rows"] == "incomplete" and not strict.ready
+
+
+def test_diagnose_a_deliberately_failing_job_run(remote_clients: Clients, test_schema: str) -> None:
+    """Run a synthetic job whose notebook raises, diagnose it from its run id, then delete the job and notebook."""
+    import base64  # noqa: PLC0415
+    import contextlib  # noqa: PLC0415
+
+    from bricksmith.clients import import_extra  # noqa: PLC0415
+    from bricksmith.ops.runs import diagnose_run  # noqa: PLC0415
+
+    jobs = import_extra("databricks.sdk.service.jobs", "sdk")
+    compute = import_extra("databricks.sdk.service.compute", "sdk")
+    workspace_service = import_extra("databricks.sdk.service.workspace", "sdk")
+    workspace = remote_clients.workspace()
+    name = f"bricksmith_diagnose_proof_{test_schema}"
+    path = f"/Shared/{name}"
+    source = "# Databricks notebook source\nraise RuntimeError('synthetic failure password=hunter2')\n"
+    workspace.workspace.import_(
+        path=path,
+        content=base64.b64encode(source.encode()).decode(),
+        format=workspace_service.ImportFormat.SOURCE,
+        language=workspace_service.Language.PYTHON,
+        overwrite=True,
+    )
+    job_id = run_id = 0
+    try:
+        created = workspace.jobs.create(
+            name=name,
+            tasks=[jobs.Task(task_key="boom", notebook_task=jobs.NotebookTask(notebook_path=path),
+                             environment_key="default")],
+            environments=[jobs.JobEnvironment(environment_key="default",
+                                              spec=compute.Environment(environment_version="2"))],
+        )  # fmt: skip
+        job_id = int(created.job_id or 0)
+        with contextlib.suppress(Exception):  # a failed run raises from the waiter; the diagnosis reads it by id
+            started = workspace.jobs.run_now(job_id=job_id)
+            run_id = int(started.run_id or 0)
+            started.result()
+        found = diagnose_run(workspace, run_id)
+        assert found.state == "failed"
+        assert [t.task_key for t in found.tasks] == ["boom"]
+        text = found.to_text()
+        assert "synthetic failure" in text and "hunter2" not in text and "\x1b" not in text
+    finally:
+        with contextlib.suppress(Exception):
+            workspace.jobs.delete(job_id)
+        with contextlib.suppress(Exception):
+            workspace.workspace.delete(path)
