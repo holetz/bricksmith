@@ -147,3 +147,66 @@ or several matches is a usage error that lists the candidates.
 
 Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts and each change. The checks call the
 Databricks SDK, so they need the `sdk` extra.
+
+## Track usage and feedback
+
+`GenieUsageTable` is a table base that loads Genie usage into project tables. Each concrete task sets `usage` to one
+kind, and the kind fixes the table's schema, merge keys and primary key. Declaring `schema`, `keys` or `primary_key`
+yourself is refused. Each run merges the rows it collects, so history builds up across runs. A run with nothing new
+writes nothing.
+
+| `usage` | One row per | Source |
+|---|---|---|
+| `messages` | message: space, conversation, created time, status, `failed`, rating, `has_sql` | the Genie API, the recent conversations of each space |
+| `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer) | the Genie API and the portal's triage log |
+| `benchmarks` | question of each stored benchmark run, with its verdict and run time | the runs `bundle genie-test --benchmark` stores |
+| `cost` | warehouse, day and SKU: usage quantity and list cost | `system.billing.usage` joined with `system.billing.list_prices` |
+
+```python
+# catalogs/main/genie_ops/usage.py
+from bricksmith.tasks import GenieUsageTable
+
+
+class GenieMessages(GenieUsageTable):
+    usage = "messages"
+    usage_spaces = ("<space-id>",)  # empty: every space the job identity can see
+    usage_conversations = 50  # recent conversations read per space
+
+
+class GenieFeedback(GenieUsageTable):
+    usage = "feedback"
+    usage_triage = "state/genie-triage.jsonl"
+
+
+class GenieBenchmarks(GenieUsageTable):
+    usage = "benchmarks"
+    usage_history = ".bricksmith/genie"  # every <space>/<time>-<run>.json below it
+
+
+class GenieCost(GenieUsageTable):
+    usage = "cost"
+    usage_warehouses = ("<warehouse-id>",)
+    usage_cost_days = 30
+```
+
+Relative paths resolve against the run's working directory. Cost counts every query on the named warehouses, so name
+warehouses dedicated to Genie, or read the number as an upper bound.
+
+**Message text stays out by default.** The question, the answer, the generated SQL (it can quote values a user typed),
+the triage note and the triage question excerpt are written as null. To keep them, set `usage_include_text = True` and
+list the restricted scopes in `usage_text_scopes = ("<catalog>.<schema>",)`. Text then goes only to a target whose
+`catalog.schema` is in that list. A target outside the list refuses to run before anything is read, so text never lands
+in an open schema by mistake.
+
+**Dashboard.** `bricksmith.dab.genie_usage.usage_dashboard()` declares a tracking dashboard with the
+[dashboards-as-code](dashboards-as-code.md) model. It has three pages:
+
+- **Usage:** messages, failures and negative ratings per day and space, and the rating split.
+- **Quality:** triage classes and decisions, and benchmark passes and failures per run.
+- **Cost:** list cost and usage per day.
+
+It reads the four tables through their logical names (`genie_messages`, `genie_feedback`, `genie_benchmarks` and
+`genie_cost` by default; pass `messages=`, `feedback=`, `benchmarks=` and `cost=` for yours) and shows no text column.
+Deploy it with `dashboard_resources(usage_dashboard(), dataset_catalog=..., dataset_schema=..., names=...)`.
+
+The Genie client comes from the `sdk` extra and Spark from the job; the collectors import neither until a task builds.

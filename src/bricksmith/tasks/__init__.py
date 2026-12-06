@@ -7,6 +7,7 @@ from bricksmith.tasks.declaration import (
     TaskReads,
     variant_key,
 )
+from bricksmith.tasks.genie_usage import GenieUsageTable
 from bricksmith.tasks.models import Evaluate, ModelDataset, Predict, Train
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 from bricksmith.tasks.tables import (
@@ -50,6 +51,7 @@ __all__ = [
     "Evaluate",
     "FeatureTable",
     "ForEach",
+    "GenieUsageTable",
     "MaterializedView",
     "MergeTable",
     "MetricView",

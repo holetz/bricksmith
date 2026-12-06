@@ -33,11 +33,13 @@ class TaskContext:
         *,
         reprocess: Sequence[str] = (),
         provenance: Mapping[str, str] | None = None,
+        sandbox: Mapping[str, str] | None = None,
     ) -> None:
         """Bind the entry, the execution context, the I/O backend, the granted pairs and optional external I/O.
 
         ``reprocess`` lists the periods (or ``first..last`` ranges) this run rewrote, for the stability check.
         ``provenance`` (task, run, plan, revision) rides on every table write so the commit records its origin.
+        ``sandbox`` (owner, change, expires) is the owner tag of a run on the sandbox target, stored with every write.
         """
         self.entry = entry
         self.execution = execution
@@ -47,6 +49,7 @@ class TaskContext:
         self._externals = externals
         self.reprocess = tuple(reprocess)
         self._provenance = dict(provenance) if provenance else None
+        self._sandbox = dict(sandbox) if sandbox else None
 
     @property
     def task_id(self) -> str:
@@ -127,5 +130,7 @@ class TaskContext:
         options = {**target.options, "target": target.name, "protected": target.protected, "granted": granted}
         if self._provenance is not None:
             options["provenance"] = dict(self._provenance)
+        if self._sandbox is not None:
+            options["sandbox"] = dict(self._sandbox)
         self.io.write(target.physical, data, operation=chosen, options=options)
         self.writes.append((target.physical, chosen))
