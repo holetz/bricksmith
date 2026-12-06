@@ -21,6 +21,7 @@ TESTS = (
     "tests/unit/monitor/model/test_engine_parity.py",
     "tests/unit/monitor/stability/test_stability_spark_parity.py",
     "tests/unit/execution/test_validate_plan_spark.py",
+    "tests/unit/quality/test_breakdown_spark_parity.py",
 )
 
 
