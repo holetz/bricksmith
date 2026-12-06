@@ -3,7 +3,7 @@ type: how-to
 title: "Model datasets"
 description: "How to build population, feature, label and training or prediction datasets as ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-12-06T01:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -51,6 +51,10 @@ class ChurnPopulation(ModelDataset):
   (`fraction`, explicit integer `seed`), `segments` and `exclusions` (ordered `{name, where}`),
   ordered `features` (`name`, `type`), `label` (`name`, `type`, `maturity_days`), `split`
   (`train_until`, `evaluation_from`, `separate_keys`).
+- A segment may also set `passthrough = true`: it has no model of its own. Segmented model tasks
+  (see [per-segment models](models.md#one-model-per-segment)) give it a predict node that passes
+  its rows through with null scores, and no train or evaluate node. Setting it changes the spec's
+  config hash; leaving it out (or `false`) does not.
 - Predicates: `{column, op, value}` with `eq ne lt le gt ge in is_null not_null`, plus `all`, `any`,
   `not`. A comparison with null is false.
 

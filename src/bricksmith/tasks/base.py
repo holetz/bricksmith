@@ -22,6 +22,7 @@ from bricksmith.tasks.declaration import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from pathlib import Path
 
     from bricksmith.runner.context import TaskContext
 
@@ -91,6 +92,16 @@ class Task:
         translate them into the declaration's ``options``.
         """
         return make_declaration(kind_of(cls), default_name, {k: v for k, v in values.items() if k in FIELDS})
+
+    @classmethod
+    def expand(cls, declaration: TaskDeclaration, root: Path) -> TaskDeclaration:  # noqa: ARG003 - the hook's contract
+        """Return the declaration as discovery records it, given the project ``root``.
+
+        Discovery calls this on the nearest built-in base after validating the literals, so a base whose
+        declaration depends on a project file (for example one variant per declared segment) can complete
+        it there. The default returns ``declaration`` unchanged; a refusal is a ``ValidationError``.
+        """
+        return declaration
 
     @classmethod
     def mixin_options(cls, values: Mapping[str, object]) -> dict[str, object]:
