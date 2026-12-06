@@ -14,7 +14,9 @@ the default branch.
 1. Fork the repository and create a branch from the default branch.
 2. Keep each pull request focused on one change, with tests where the change has behavior.
 3. Run the project's checks locally before opening the pull request.
-4. Open the pull request and fill in its template. A maintainer reviews every change before it is
+4. Record a user-visible or security change as one file under `changelog.d/`
+   (`<spec id>-<handle>.md`), never as a bullet in `CHANGELOG.md`; see `changelog.d/README.md`.
+5. Open the pull request and fill in its template. A maintainer reviews every change before it is
    merged.
 
 ## Sign your commits (Developer Certificate of Origin)
