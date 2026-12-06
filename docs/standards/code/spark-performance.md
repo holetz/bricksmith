@@ -31,11 +31,7 @@ result = joined.where("order_date >= '2026-01-01' AND country = 'BR'")
 
 ```python
 # after
-orders = (
-    spark.table("orders")
-    .where("order_date >= '2026-01-01'")
-    .select("order_id", "customer_id", "amount")
-)
+orders = spark.table("orders").where("order_date >= '2026-01-01'").select("order_id", "customer_id", "amount")
 customers = spark.table("customers").where("country = 'BR'").select("customer_id", "segment")
 result = orders.join(customers, "customer_id")
 ```

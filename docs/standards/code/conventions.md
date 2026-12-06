@@ -42,6 +42,7 @@ code a team writes on top of bricksmith, and to bricksmith itself.
 # before
 def run(self, ctx):
     import pandas as pd
+
     df = ctx.spark.table("prod_catalog.sales.orders").toPandas()  # hard-coded catalog, driver collect
     try:
         return ctx.spark.createDataFrame(df[df.amount > 0])
