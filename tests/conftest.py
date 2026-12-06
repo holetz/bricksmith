@@ -12,15 +12,15 @@ import shutil
 import tempfile
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING
 
-if TYPE_CHECKING:
-    import pytest
+import pytest
 
 pytest_plugins = ["tests.fixtures.jvm", "tests.fixtures.remote", "tests.fixtures.unit"]
 
 
 STALE_SESSION_SECONDS = 24 * 60 * 60
+KEEP_TMP_VARIABLE = "BRICKSMITH_KEEP_PYTEST_TMP"
+OWNED_BASETEMP = pytest.StashKey[Path]()
 
 # Variables that make git read settings or locations from the caller's environment instead of the test repository.
 GIT_ENVIRONMENT_EXACT = frozenset(
@@ -80,11 +80,36 @@ def pytest_configure(config: pytest.Config) -> None:
     starts, and it empties an explicit basetemp before using it, so two runs sharing one directory delete each
     other's trees. Each checkout keeps its own root, keyed by the checkout path and outside the checkout (tests that
     walk up from ``tmp_path`` never meet this repository's own files), and each process takes a unique child of it.
-    An explicit ``--basetemp`` is left alone; xdist workers receive one from their controller.
+    An explicit ``--basetemp`` is left alone; xdist workers receive one from their controller. The directory this
+    process created is recorded on the config so ``pytest_unconfigure`` removes it, and only it.
     """
     if config.option.basetemp is not None:
         return
-    config.option.basetemp = session_basetemp(checkout_basetemp_root(config.rootpath))
+    basetemp = session_basetemp(checkout_basetemp_root(config.rootpath))
+    config.option.basetemp = basetemp
+    config.stash[OWNED_BASETEMP] = basetemp
+
+
+def pytest_unconfigure(config: pytest.Config) -> None:
+    """Remove the session directory this process created, then its per-checkout root once that is empty.
+
+    Runs after the session ends, whatever its outcome, and under xdist only after every worker finished; workers
+    never own a directory because they receive an explicit basetemp. Set ``KEEP_TMP_VARIABLE`` to ``1`` (or pass
+    ``--basetemp``) to keep the trees for inspection.
+    """
+    owned = config.stash.get(OWNED_BASETEMP, None)
+    if owned is None or os.environ.get(KEEP_TMP_VARIABLE) == "1":
+        return
+    remove_session_basetemp(owned)
+
+
+def remove_session_basetemp(basetemp: Path) -> None:
+    """Delete ``basetemp`` and then its parent root when empty; races and leftovers of other sessions are ignored."""
+    shutil.rmtree(basetemp, ignore_errors=True)
+    try:
+        basetemp.parent.rmdir()
+    except OSError:
+        return
 
 
 def checkout_basetemp_root(rootpath: Path) -> Path:

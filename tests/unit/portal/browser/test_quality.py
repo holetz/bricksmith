@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 import uvicorn
+from playwright.sync_api import expect
 
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panels.quality import Quality
@@ -89,8 +90,10 @@ def test_grid_evidence_and_a_gap_turned_into_a_spec(page: Page) -> None:
     assert (
         "failing" in page.page.locator("[data-test=grid-row][data-name=timeliness]").inner_text()
     )  # a word, not color
-    assert page.page.locator("[data-test=evidence][data-id=c1] [data-test=overdue]").count() == 1
-    assert page.page.locator("[data-test=evidence][data-id=d1] [data-test=source]").inner_text() == "docs/sla.md"
+    expect(page.page.locator("[data-test=evidence][data-id=c1] [data-test=overdue]")).to_have_count(1)
+    expect(page.page.locator("[data-test=evidence][data-id=d1] [data-test=source]")).to_have_text(
+        "docs/sla.md", use_inner_text=True
+    )
     page.shot("quality-grid")
 
     page.page.locator("[data-test=gap][data-id=c1] [data-test=gap-spec]").click()

@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import re
 import socket
 import threading
 from typing import TYPE_CHECKING, Any
 
 import pytest
 import uvicorn
+from playwright.sync_api import expect
 
 from bricksmith.mlops.store import ModelStore
 from bricksmith.portal.config import PortalConfig
@@ -71,20 +73,24 @@ def test_list_detail_and_a_review_request(page: Page) -> None:
     names = [r.get_attribute("data-name") for r in page.page.locator("[data-test=model]").all()]
     assert names == [CHURN, f"{SCOPE}.ltv"]
     row = page.page.locator(f"[data-test=model][data-name='{CHURN}']")
-    assert "champion → v2" in row.inner_text()
-    assert "attention" in row.inner_text()  # a word beside the glyph, never color alone
-    assert page.page.locator("[data-test=source]").inner_text().startswith("Unity Catalog model registry")
+    expect(row).to_contain_text("champion → v2", use_inner_text=True)
+    expect(row).to_contain_text("attention", use_inner_text=True)  # a word beside the glyph, never color alone
+    expect(page.page.locator("[data-test=source]")).to_have_text(
+        re.compile(r"^Unity Catalog model registry"), use_inner_text=True
+    )
     page.shot("models-list")
 
     row.locator("[data-test=model-open]").click()
     page.page.wait_for_selector("[data-test=version]")
     versions = [v.get_attribute("data-version") for v in page.page.locator("[data-test=version]").all()]
     assert versions == ["3", "2", "1"]
-    assert "promote (champion)" in page.page.locator("[data-test=version][data-version='2']").inner_text()
+    expect(page.page.locator("[data-test=version][data-version='2']")).to_contain_text(
+        "promote (champion)", use_inner_text=True
+    )
     history = page.page.locator("[data-test=history]").inner_text()
     assert "champion: v1 → v2" in history
     assert "challenger: no recorded move" in history
-    assert page.page.get_attribute("[data-test=monitoring-link]", "href") == "#/model-monitoring"
+    expect(page.page.locator("[data-test=monitoring-link]")).to_have_attribute("href", "#/model-monitoring")
 
     page.page.click("[data-test=review-open]")
     page.page.fill("[data-test=review-reason]", "drift in June")

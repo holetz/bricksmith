@@ -8,6 +8,7 @@ lives in [vision/](../vision/index.md).
 
 * [data-modeling/](data-modeling/index.md) — grain and keys, table types, joins and cardinality, collapsing a source to the grain
 * [design/](design/index.md) — the design source (`.design/tokens.json`), the brand narrative and the production gate for generated artifacts
+* [naming/](naming/index.md) — column and table naming conventions, description writing and the opt-in `builtin:prefixed` preset
 
 ## Current docs
 
@@ -27,4 +28,12 @@ lives in [vision/](../vision/index.md).
 | [grain-and-keys.md](data-modeling/grain-and-keys.md) | How to choose a table's grain, declare its keys and prove the grain holds |
 | [joins-and-cardinality.md](data-modeling/joins-and-cardinality.md) | How to state and prove the cardinality of a join so rows are neither lost nor multiplied |
 | [table-types.md](data-modeling/table-types.md) | Which table base fits which grain and update pattern |
+
+### naming/
+
+| Doc | Covers |
+| --- | --- |
+| [column-names.md](naming/column-names.md) | Role and type prefixes for column names, and the order of the name's parts |
+| [descriptions.md](naming/descriptions.md) | How to write table and column descriptions that people and text-to-SQL tools can use |
+| [table-names.md](naming/table-names.md) | Table-type prefixes and version suffixes for table names |
 <!-- END GENERATED -->

@@ -13,10 +13,13 @@ from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 from tests.conftest import (
+    KEEP_TMP_VARIABLE,
     STALE_SESSION_SECONDS,
     checkout_basetemp_root,
     prune_stale_sessions,
     pytest_configure,
+    pytest_unconfigure,
+    remove_session_basetemp,
     session_basetemp,
 )
 
@@ -27,7 +30,7 @@ REPOSITORY = Path(__file__).resolve().parents[2]
 
 
 def _config(root: Path, basetemp: Path | None = None) -> pytest.Config:
-    return SimpleNamespace(rootpath=root, option=SimpleNamespace(basetemp=basetemp))  # type: ignore[return-value]
+    return SimpleNamespace(rootpath=root, option=SimpleNamespace(basetemp=basetemp), stash={})  # type: ignore[return-value]
 
 
 def test_each_checkout_gets_its_own_root_outside_the_checkout(tmp_path: Path) -> None:
@@ -97,7 +100,71 @@ def test_an_explicit_basetemp_is_left_alone(tmp_path: Path) -> None:
     assert config.option.basetemp == explicit
 
 
-_PROBE_CONFTEST = "from tests.conftest import pytest_configure  # noqa: F401\n"
+def test_a_finished_session_removes_its_directory_and_the_emptied_root(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    basetemp = session_basetemp(root)
+    (basetemp / "test0" / "nested").mkdir(parents=True)
+    (basetemp / "test0" / "nested" / "data.txt").write_text("x")
+
+    remove_session_basetemp(basetemp)
+
+    assert not basetemp.exists()
+    assert not root.exists()
+
+
+def test_a_root_still_holding_another_session_survives(tmp_path: Path) -> None:
+    root = tmp_path / "root"
+    mine, other = session_basetemp(root), session_basetemp(root)
+
+    remove_session_basetemp(mine)
+
+    assert not mine.exists()
+    assert other.is_dir()
+
+
+def test_removing_an_already_missing_directory_is_ignored(tmp_path: Path) -> None:
+    remove_session_basetemp(tmp_path / "root" / "run-1-gone")
+
+    assert tmp_path.is_dir()
+
+
+def test_unconfigure_removes_the_directory_configure_created(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(KEEP_TMP_VARIABLE, raising=False)
+    config = _config(tmp_path)
+    pytest_configure(config)
+    basetemp = Path(config.option.basetemp)
+
+    pytest_unconfigure(config)
+
+    assert not basetemp.exists()
+
+
+def test_unconfigure_never_removes_an_explicit_basetemp(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(KEEP_TMP_VARIABLE, raising=False)
+    explicit = tmp_path / "chosen"
+    explicit.mkdir()
+    config = _config(tmp_path, explicit)
+    pytest_configure(config)
+
+    pytest_unconfigure(config)
+
+    assert explicit.is_dir()
+
+
+def test_the_opt_out_variable_keeps_the_directory(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv(KEEP_TMP_VARIABLE, "1")
+    config = _config(tmp_path)
+    pytest_configure(config)
+    basetemp = Path(config.option.basetemp)
+    try:
+        pytest_unconfigure(config)
+
+        assert basetemp.is_dir()
+    finally:
+        remove_session_basetemp(basetemp)
+
+
+_PROBE_CONFTEST = "from tests.conftest import pytest_configure, pytest_unconfigure  # noqa: F401\n"
 
 _PROBE_TEST = textwrap.dedent(
     """
@@ -135,6 +202,7 @@ def test_two_concurrent_sessions_in_one_checkout_both_finish_green(tmp_path: Pat
         "PROBE_BARRIER": str(barrier),
         "TMPDIR": str(system_temp),
     }
+    environment.pop(KEEP_TMP_VARIABLE, None)
     command = [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "test_probe.py"]
 
     runs = [
@@ -145,3 +213,4 @@ def test_two_concurrent_sessions_in_one_checkout_both_finish_green(tmp_path: Pat
 
     for run, output in zip(runs, outputs, strict=True):
         assert run.returncode == 0, output
+    assert list(system_temp.glob("bricksmith-pytest-*")) == []

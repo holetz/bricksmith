@@ -59,6 +59,18 @@ reason = "Legacy column kept until the next migration."
 expires = "2027-03-31"
 ```
 
+## Opt-in naming preset
+
+The neutral defaults enforce only case. For role and type prefixes on columns and a table-type prefix on
+tables, load the shipped preset by name:
+
+```bash
+bricksmith registry check --preset builtin:prefixed
+```
+
+It is data (`src/bricksmith/registry/presets/prefixed.toml`); copy it to `registry/naming.toml` to adapt it.
+The conventions behind it are in [naming standards](../standards/naming/index.md).
+
 ## Column checks
 
 A column's `checks` list is a closed grammar, validated when the registry loads (a malformed entry fails

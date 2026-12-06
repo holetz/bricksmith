@@ -28,6 +28,7 @@ from bricksmith.runner.context import TaskContext
 from bricksmith.runner.inputs import check_inputs, period_slices
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
+from bricksmith.storage.provenance import code_revision
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
@@ -88,6 +89,8 @@ class _Worker:
     incidents: dict[str, tuple[Upstream, ...]] = field(default_factory=dict)
     input_inspector: InputInspector | None = None
     slices: Mapping[str, tuple[str, str]] = field(default_factory=dict)
+    plan_fingerprint: str = ""
+    revision: str = ""
 
     def __call__(self, entry: PlanEntry) -> TaskResult:
         result = self._execute(entry)
@@ -117,9 +120,13 @@ class _Worker:
             attempts += 1
             if events:
                 events.emit(TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry))
+            provenance = {
+                "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision
+            }  # fmt: skip
             ctx = TaskContext(
-                entry, self.execution, self.table_io, self.granted, self.externals, reprocess=self.reprocess
-            )
+                entry, self.execution, self.table_io, self.granted, self.externals,
+                reprocess=self.reprocess, provenance=provenance,
+            )  # fmt: skip
             choices: list[EngineChoice] = []
             try:
                 with collecting() as choices:
@@ -291,6 +298,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     notify: object = None,
     reprocess: Sequence[str] = (),
     input_inspector: InputInspector | None = None,
+    revision: str | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -315,6 +323,10 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     or empty for the period its producer writes, ends the task ``blocked`` (class ``missing_input``) with nothing
     written (a task opts out with ``require_inputs = False``, an input with ``optional_inputs``). Without one nothing
     is inspected.
+
+    Every table write records its task id, this run's id, the plan fingerprint and the code ``revision`` (default: the
+    Git commit of ``project_root``, ``unknown`` without one) in the Delta commit ``userMetadata`` and the table's
+    ``bricksmith.last_write.*`` properties.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -343,6 +355,8 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream,
         stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
         input_inspector=input_inspector, slices=period_slices(plan.entries),
+        plan_fingerprint=plan.fingerprint,
+        revision=revision if revision is not None else code_revision(str(project_root)),
     )  # fmt: skip
     _drive(worker, pending, results, {e.task_id for e in plan.entries}, limit, fail_fast=fail_fast)
     for entry in pending:

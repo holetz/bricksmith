@@ -13,6 +13,11 @@ Each first-level directory is one proof layer; `tests/conftest.py` derives the l
 CI runs the suite in random order under coverage; the floor is `[tool.coverage.report] fail_under` in
 `pyproject.toml`, and `.coverage-floor.json` records the per-root ratchet.
 
+Each pytest process works in its own `run-<pid>-*` directory under a per-checkout root in the system temp
+directory, and deletes that directory (and the root, once empty) when it finishes, pass or fail. To keep the trees
+for inspection, pass `--basetemp <dir>` or set `BRICKSMITH_KEEP_PYTEST_TMP=1`; directories left by crashed runs are
+pruned after 24 hours.
+
 <!-- quenching-proof-readme-start -->
 <!-- quenching-proof-readme-sha256 b8dc82816213d0515750d64565309426c893b5106bc05fc7c445605884fc7dcf -->
 ## Declared proof layers
