@@ -20,6 +20,7 @@ TESTS = (
     "tests/unit/monitor/test_spark_parity.py",
     "tests/unit/monitor/model/test_engine_parity.py",
     "tests/unit/monitor/stability/test_stability_spark_parity.py",
+    "tests/unit/execution/test_validate_plan_spark.py",
 )
 
 
