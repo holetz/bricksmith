@@ -5,6 +5,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 ## Pages
 
 * [Adopt the portal in an existing project](portal-adoption.md) — How a Databricks project that already runs quenching adds the portal step by step: configure bricksmith.toml, choose an AI provider, register its own panels, feed the execution trace, map its quenching configuration and migrate gradually.
+* [Select what a diff affects](affected.md) — How to map the files a branch changed to the tasks downstream of them, the Genie spaces, dashboards and docs that read those tasks, and the test files that cover them, and what makes the selection fall back to everything.
 * [Agents](agents.md) — How to use the three read-only omnigent agent bundles, their minimal grants and their dry run.
 * [Desktop tray app](desktop.md) — How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally, cut a release from CI, run it on a project and read the tray and its notifications.
 * [LLM providers](ai.md) — How to talk to a language model through the Databricks AI Gateway, a Claude subscription or an OpenAI-compatible endpoint with bricksmith ai, and how to point OpenCode at the workspace through the local proxy.
@@ -33,6 +34,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Operations: events, reports, readiness, alerts and budgets](operations.md) — How to record run events and use reports, readiness checks, alerts and budgets.
 * [Project portal](portal.md) — How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own.
 * [BI screen: dashboards and semantic models](portal-bi.md) — How to declare the AI/BI dashboards and semantic models of a project so the portal shows source-table freshness and refresh history, and trigger a model refresh.
+* [Power BI publish, report artifacts and refresh tasks](powerbi-publish.md) — How to publish a Power BI report file with a service principal behind --apply, keep every published file as a versioned artifact with a manifest, sha256 and pointer file, and wait for a semantic model refresh inside a job task.
 * [Comparing data and checking quality](quality.md) — How to compare data and check quality with offline plans and bounded samples.
 * [Registry and naming checks](registry.md) — How to validate a column registry and naming rules offline.
 * [Planning, running and replaying tasks](running.md) — How to plan, run and replay tasks from a readable execution plan.
