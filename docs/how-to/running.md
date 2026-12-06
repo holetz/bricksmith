@@ -191,6 +191,30 @@ bricksmith run apply --task '*.daily_orders' --slice all
   `--plan` can run with any selection.
 - A value literally named `all` can only be selected through a set.
 
+### How a task behaves under a slice
+
+A project that declares `[slice]` must say, on every enabled task, how the task behaves under it, with the
+`slice_mode` attribute:
+
+```python
+class DailyOrders(OverwriteTable):
+    slice_mode = "sliceable"            # or "combines-partitions" or "not-applicable"
+```
+
+- `sliceable`: the task works on the slice's rows; its reads of declared tables are filtered and its writes narrowed,
+  as above.
+- `combines-partitions`: the task needs every partition (a grand total, a ranking across regions). Under a slice it
+  reads its declared tables unfiltered and its writes are not narrowed or tagged with the slice's scope, and a
+  succeeded result is marked `representative: false` in the report (`--report` JSON) and flagged `not representative`
+  in the run summary, because its numbers do not describe the slice. Under `all` nothing is marked.
+- `not-applicable`: the task does not depend on the slice dimension (a calendar, a static lookup). It reads and writes
+  as if no slice were set, and its result stays representative.
+
+A task without the attribute fails graph validation with `slice_undeclared`, naming the task, before any run starts;
+a project without `[slice]` validates nothing. `run plan` shows the declared mode on each task's line (`slice
+combines-partitions`), and the mode is part of the plan, so a task whose declaration changes after planning is
+refused as drifted. The mode is declared, never inferred from the task's code.
+
 ## Validating a task's schema before running it
 
 `run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,
