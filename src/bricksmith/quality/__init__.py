@@ -14,6 +14,14 @@ from bricksmith.quality.checks import (
 )
 from bricksmith.quality.compare import compare, plan_for_frames
 from bricksmith.quality.errors import CheckFailedError, QualityError
+from bricksmith.quality.numbers import (
+    Measure,
+    NumbersContract,
+    NumbersEvidence,
+    evaluate_contract,
+    load_numbers_contract,
+    store_evidence,
+)
 from bricksmith.quality.plan import (
     ColumnPlan,
     ComparisonPlan,
@@ -40,6 +48,9 @@ __all__ = [
     "ComparisonReport",
     "Diagnostic",
     "GatePolicy",
+    "Measure",
+    "NumbersContract",
+    "NumbersEvidence",
     "QualityError",
     "RegressionReport",
     "SideStats",
@@ -49,11 +60,14 @@ __all__ = [
     "compare_rows",
     "condition_sql",
     "evaluate_checks",
+    "evaluate_contract",
     "load_checks",
+    "load_numbers_contract",
     "plan_comparison",
     "plan_for_frames",
     "require_check",
     "run_check",
     "schema_of",
+    "store_evidence",
     "values_equal",
 ]
