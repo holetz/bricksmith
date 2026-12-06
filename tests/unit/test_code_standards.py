@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.docs
+
 ROOT = Path(__file__).resolve().parents[2]
 CODE_STANDARDS = ROOT / "docs" / "standards" / "code"
 PAGES = (

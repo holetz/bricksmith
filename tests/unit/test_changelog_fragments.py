@@ -5,6 +5,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import changelog
+import pytest
+
+pytestmark = pytest.mark.docs
 
 ROOT = Path(__file__).resolve().parents[2]
 

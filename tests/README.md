@@ -10,6 +10,11 @@ Each first-level directory is one proof layer; `tests/conftest.py` derives the l
 | `jvm` | The JVM feature kernel on a classic local Spark session (`uv run --isolated --with pyspark==4.0.1 pytest tests/jvm`). |
 | `remote` | Behavior on a real Databricks workspace; opt-in with `BRICKSMITH_RUN_REMOTE_TESTS=true` (see `docs/project/databricks-tests.md`). |
 
+A docs-only task selects the tests that guard the repository's own documentation (the `docs/` bundle pages and
+indexes, the tutorials, the code standards and the changelog fragments) with the `docs` marker:
+`uv run pytest tests/unit -q -m docs`. A new test of the repository's docs carries `pytestmark = pytest.mark.docs`.
+Avoid `-k "doc..."` substrings for this: they also match unrelated tests, such as the Docker PostgreSQL one.
+
 CI runs the suite in random order under coverage; the floor is `[tool.coverage.report] fail_under` in
 `pyproject.toml`, and `.coverage-floor.json` records the per-root ratchet.
 

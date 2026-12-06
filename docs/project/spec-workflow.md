@@ -49,6 +49,9 @@ them and must record any deviation.
 ## Test conventions
 
 - `tests/unit/<capability>/` runs offline with fakes and needs no credentials.
+- A docs-only task verifies with `uv run pytest tests/unit -q -m docs`: the `docs` marker selects the tests that
+  guard the repository's own documentation. Never select them with a `-k "doc..."` substring, which also picks
+  unrelated tests (the Docker PostgreSQL test among them).
 - `tests/remote/` is marked `databricks`, skipped unless `BRICKSMITH_RUN_REMOTE_TESTS=true`, and
   uses only the selected environment from `.env`, a unique test-owned schema and guaranteed
   teardown. A skip is recorded as "not run", never as passing evidence.
