@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.clients import Clients
+    from bricksmith.tasks import TaskDeclaration
 
 MODEL_TASK_KEY = "model_task"
 MODEL_ROLES = ("train", "evaluate", "predict")
@@ -35,7 +36,9 @@ BAND_DDL = (
     "model STRING, model_version INT, split STRING, band INT, lower DOUBLE, upper DOUBLE, "
     "rows BIGINT, events BIGINT, event_rate DOUBLE"
 )
-_FIELDS = ("model", "role", "spec", "adapter", "alias", "version", "params", "card", "scope")
+#: The variant parameter of a segmented model task: one graph node per segment.
+SEGMENT_PARAMETER = "segment"
+_FIELDS = ("model", "role", "spec", "adapter", "alias", "version", "params", "card", "scope", "segmented")
 
 
 @dataclass(frozen=True)
@@ -51,6 +54,7 @@ class ModelTask:
     params: Mapping[str, Any] = field(default_factory=dict)
     card: Mapping[str, str] = field(default_factory=dict)
     scope: str | None = None
+    segmented: bool = False
 
     def resolve(self, root: Path | str) -> ModelSpec:
         """Load the spec and require the same explicit model id."""
@@ -84,6 +88,10 @@ def parse_model_task(options: Mapping[str, object]) -> ModelTask | None:
     if not isinstance(spec, (str, dict)):
         msg = f"{MODEL_TASK_KEY}.spec must be a path relative to the project root or an inline mapping"
         raise ModelError(msg)
+    segmented = data.get("segmented", False)
+    if not isinstance(segmented, bool):
+        msg = f"{MODEL_TASK_KEY}.segmented must be True or False, got {segmented!r}"
+        raise ModelError(msg)
     alias, version = data.get("alias"), data.get("version")
     if role == "train":
         if alias is not None or version is not None:
@@ -101,7 +109,34 @@ def parse_model_task(options: Mapping[str, object]) -> ModelTask | None:
         data.get("params") or {},
         data.get("card") or {},
         data.get("scope"),
+        segmented,
     )
+
+
+def segment_variants(declared: ModelTask, spec: ModelSpec) -> tuple[dict[str, str], ...]:
+    """Return one ``{"segment": name}`` variant per segment the task runs for.
+
+    Train and evaluate run for the segments with a model; predict runs for every segment, the pass-through
+    ones included (they pass their rows through with null scores).
+    """
+    names = spec.segment_names() if declared.role == "predict" else spec.segment_names(passthrough=False)
+    return tuple({SEGMENT_PARAMETER: name} for name in names)
+
+
+def expand_segments(declaration: TaskDeclaration, root: Path | str) -> TaskDeclaration:
+    """Return ``declaration`` with one variant per segment when its model task is ``segmented``, else unchanged."""
+    declared = parse_model_task(declaration.options)
+    if declared is None or not declared.segmented:
+        return declaration
+    if declaration.variants:
+        msg = "a segmented model task takes its variants from the spec's segments; remove variants"
+        raise ModelError(msg)
+    variants = segment_variants(declared, declared.resolve(root))
+    if not variants:
+        which = "segments" if declared.role == "predict" else "segments with a model (all are passthrough)"
+        msg = f"segmented is set but model {declared.model!r} declares no {which}"
+        raise ModelError(msg)
+    return replace(declaration, variants=variants)
 
 
 def model_task(task: object) -> tuple[ModelTask, ModelSpec]:
