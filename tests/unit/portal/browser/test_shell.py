@@ -34,12 +34,7 @@ def test_the_link_signs_in_once_and_the_shell_loads_without_a_console_error(page
 def test_navigation_groups_panels_by_section_and_every_state_carries_its_word(page: Page) -> None:
     page.sign_in()
     expect(page.page.locator(".nav-group h2")).to_have_text(["overview", "work", "data"], ignore_case=True)
-    expect(page.page.locator(".nav-group a")).to_have_count(3)
-    states = {
-        a.get_attribute("data-panel"): a.locator("[data-state]").inner_text().split()[-1]
-        for a in page.page.locator(".nav-group a").all()
-    }
-    assert states == {"about": "ok", "queue": "attention", "warehouse": "unknown"}
+    page.expect_nav_states({"about": "ok", "queue": "attention", "warehouse": "unknown"})
     expect(page.page.locator("[data-panel=queue] .count")).to_have_text("2")
     expect(page.page.locator("[data-test=screen]")).to_have_attribute("data-panel", "about")
 

@@ -120,12 +120,8 @@ def portal(served: Portal) -> Portal:
 
 def test_both_panels_are_in_engineering_with_their_state_words(page: Page) -> None:
     page.sign_in()
-    assert [s.lower() for s in page.page.locator(".nav-group h2").all_inner_texts()] == ["engineering"]
-    states = {
-        a.get_attribute("data-panel"): a.locator("[data-state]").inner_text().split()[-1]
-        for a in page.page.locator(".nav-group a").all()
-    }
-    assert states == {"jobs": "attention", "runs": "attention"}
+    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering"], ignore_case=True)
+    page.expect_nav_states({"jobs": "attention", "runs": "attention"})
     expect(page.page.locator("[data-panel=jobs] .count")).to_have_text("1", use_inner_text=True)
     expect(page.page.locator("[data-panel=runs] .count")).to_have_text("2", use_inner_text=True)
     assert page.console == []

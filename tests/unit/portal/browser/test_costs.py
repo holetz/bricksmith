@@ -111,9 +111,8 @@ def portal(served: Portal) -> Portal:
 
 def test_the_panel_is_in_engineering_with_its_state_word(page: Page) -> None:
     page.sign_in()
-    assert [s.lower() for s in page.page.locator(".nav-group h2").all_inner_texts()] == ["engineering"]
-    state = page.page.locator(".nav-group [data-panel=costs] [data-state]").inner_text().split()[-1]
-    assert state == "attention"
+    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering"], ignore_case=True)
+    page.expect_nav_states({"costs": "attention"})
     expect(page.page.locator("[data-panel=costs] .count")).to_have_text("1", use_inner_text=True)
     assert page.console == []
 
@@ -172,5 +171,5 @@ def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None
     page.page.wait_for_selector("[data-test=budget]")
     expect(page.page.locator("[data-test=no-budget]")).to_contain_text("max_monthly_cost", use_inner_text=True)
     expect(page.page.locator("[data-test=budget-alert]")).to_have_count(0)
-    assert page.page.locator(".nav-group [data-panel=costs] [data-state]").inner_text().split()[-1] == "ok"
+    page.expect_nav_states({"costs": "ok"})
     assert page.console == []

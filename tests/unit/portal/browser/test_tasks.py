@@ -124,7 +124,7 @@ def test_a_drag_asks_then_changes_rank_only(page: Page) -> None:
     expect(dialog).to_contain_text("rank only", use_inner_text=True)
     page.page.click("[data-test=confirm-yes]")
     page.page.wait_for_selector("[data-test=notice]:has-text('#13 moved before #12')")
-    page.page.wait_for_function("document.querySelector('[data-stage=ready] [data-test=card]').dataset.id === '13'")
+    expect(page.page.locator("[data-stage=ready] [data-test=card]").first).to_have_attribute("data-id", "13")
     assert _cards(page, "ready") == ["13", "12"]
     assert _work(page).calls == [("rank", ("13", "12", None))]
     assert page.console == []
@@ -141,7 +141,7 @@ def test_a_keyboard_move_on_a_stale_board_shows_the_conflict_and_reloads(page: P
     page.page.click("[data-test=confirm-yes]")
     conflict = page.page.locator("[data-test=conflict]")
     expect(conflict).to_contain_text("board changed since you loaded it", use_inner_text=True)
-    page.page.wait_for_function("document.querySelector('[data-stage=ready] [data-test=card]').dataset.id === '13'")
+    expect(page.page.locator("[data-stage=ready] [data-test=card]").first).to_have_attribute("data-id", "13")
     assert work.calls == []
     page.page.click("[data-test=card][data-id='13'] [data-test=move-down]")
     page.page.click("[data-test=confirm-no]")

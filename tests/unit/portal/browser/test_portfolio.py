@@ -89,7 +89,7 @@ def test_the_tag_filter_narrows_the_epics(page: Page) -> None:
     page.sign_in("#/portfolio")
     page.page.wait_for_selector("[data-epic='20']")
     page.page.select_option("[data-test=filter-tag]", "ui")
-    page.page.wait_for_function("() => !document.querySelector(\"[data-epic='20']\")")
+    expect(page.page.locator("[data-epic='20']")).to_have_count(0)
     expect(page.page.locator("[data-epic='10'] [data-wave='1'] [data-test=wave-numbers]")).to_have_text(
         "0/1 done · ■ 1 blocked", use_inner_text=True
     )
@@ -130,8 +130,6 @@ def test_the_zoom_changes_the_scale_and_the_epic_narrows_the_bars(page: Page) ->
     monthly = page.page.locator("[data-test=gantt]").get_attribute("width")
     assert float(monthly or 0) < float(weekly or 0)
     page.page.select_option("[data-test=gantt-epic]", "10")
-    page.page.wait_for_function(  # the epic's members have no loose specs
-        "() => document.querySelector('[data-test=gantt] [data-bar]') && !document.querySelector('[data-undated]')"
-    )
+    expect(page.page.locator("[data-undated]")).to_have_count(0)  # the epic's members have no loose specs
     expect(page.page.locator("[data-test=gantt] [data-bar]")).to_have_count(3)
     assert page.console == []

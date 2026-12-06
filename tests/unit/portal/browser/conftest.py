@@ -9,6 +9,7 @@ is slower, not red; a real regression still fails in seconds, never hangs.
 from __future__ import annotations
 
 import os
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -89,6 +90,18 @@ class Page:
         """Wait for the screen and for its own loading state to end (data, an error or an empty state shows)."""
         self.page.wait_for_selector("[data-test=screen]")
         playwright_sync.expect(self.page.locator(LOADING)).to_have_count(0)
+
+    def expect_nav_states(self, states: dict[str, str]) -> None:
+        """Assert the navigation's panels and each one's state word, waiting while a summary is still loading.
+
+        A summary the server has not computed yet shows ``unknown`` and the shell re-reads it, so each badge is an
+        auto-waiting assertion rather than one read of the first answer.
+        """
+        playwright_sync.expect(self.page.locator(".nav-group a")).to_have_count(len(states))
+        for panel, word in states.items():
+            badge = self.page.locator(f".nav-group a[data-panel={panel}] [data-state]")
+            playwright_sync.expect(badge).to_have_attribute("data-state", word)
+            playwright_sync.expect(badge).to_have_text(re.compile(rf"{word}$"))  # the word, never colour alone
 
     def shot(self, name: str) -> None:
         """Save a screenshot (an artefact, never an assertion)."""
