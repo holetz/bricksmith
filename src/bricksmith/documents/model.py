@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 import tomllib
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 
 FENCE = "+++"
@@ -62,7 +62,7 @@ class Document:
     meta: dict[str, object]
     body: str
     citations: tuple[Citation, ...] = ()
-    findings: tuple[Finding, ...] = field(default=())
+    findings: tuple[Finding, ...] = ()
 
     @property
     def id(self) -> str:

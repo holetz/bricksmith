@@ -54,7 +54,8 @@ class PublishPlan:
 
 
 def _refusal(document: Document, findings: Iterable[Finding]) -> str:
-    problems = [f"{f.code} {f.subject}" for f in findings]
+    given = list(findings)
+    problems = [f"{f.code} {f.subject}" for f in [*given, *(f for f in document.findings if f not in given)]]
     if problems:
         return "the document has findings: " + "; ".join(problems)
     if document.status != "issued":
@@ -70,7 +71,7 @@ def plan_publish(
     findings: Iterable[Finding] = (),
     prefix: str = DEFAULT_PREFIX,
 ) -> PublishPlan:
-    """Return the plan for ``document``; ``findings`` are its check findings (any one refuses it)."""
+    """Return the plan for ``document``; ``findings`` are its check findings (any one refuses it, as do its own)."""
     digest = hashlib.sha256(document.raw).hexdigest()
     folder = f"{prefix.strip('/')}/{document.id}/{document.version}"
     relative_file, relative_manifest = f"{folder}/{document.path.name}", f"{folder}/{MANIFEST}"
@@ -84,20 +85,23 @@ def plan_publish(
         "sha256": digest,
         "revision": revision,
     }
+    reason = _refusal(document, findings)
+    # A refused document may lack a valid version or id: its paths are shown, never validated or used.
+    located = (lambda relative: f"{store.volume.root}/{relative}") if reason else store.path
     plan = PublishPlan(
         document=document.path.as_posix(),
         id=document.id,
         version=document.version,
         sha256=digest,
-        file=store.path(relative_file),
-        manifest_file=store.path(relative_manifest),
-        action="write",
+        file=located(relative_file),
+        manifest_file=located(relative_manifest),
+        action="refused" if reason else "write",
+        reason=reason,
         manifest=manifest,
-        write_file=True,
+        write_file=not reason,
     )
-    reason = _refusal(document, findings)
     if reason:
-        return replace(plan, action="refused", reason=reason, write_file=False)
+        return plan
     if not store.exists(relative_file):
         return plan
     if hashlib.sha256(store.read(relative_file)).hexdigest() != digest:

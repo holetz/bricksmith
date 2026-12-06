@@ -59,14 +59,6 @@ class Git:
         _, out = self.run("cat-file", "blob", blob)
         return len(out.splitlines())
 
-    def top_level(self) -> Path:
-        """Return the repository's top-level directory."""
-        code, out = self.run("rev-parse", "--show-toplevel")
-        if code != 0:
-            msg = f"{self.root} is not inside a git repository"
-            raise ConfigError(msg)
-        return Path(out.decode().strip())
-
 
 def check_citation(git: Git, citation: Citation, *, target: str, document: str = "") -> Finding | None:
     """Return the finding that rejects ``citation`` at ``target`` (a resolved commit), or ``None`` when it holds."""

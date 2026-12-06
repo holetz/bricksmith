@@ -93,3 +93,13 @@ def test_findings_refuse_the_document(tmp_path: Path, store: ArtifactStore) -> N
     assert plan.action == "refused"
     assert "changed src/a.py" in plan.reason
     assert plan.as_dict()["action"] == "refused"
+
+
+def test_front_matter_findings_refuse_even_when_not_passed(tmp_path: Path, store: ArtifactStore) -> None:
+    path = tmp_path / "broken.md"
+    path.write_text('+++\nstatus = "issued"\nowner = "o"\nsources = []\n+++\n', encoding="utf-8")
+    plan = plan_publish(parse_document(path), store, revision="r")
+    assert (plan.action, plan.write_file) == ("refused", False)
+    assert "version version" in plan.reason
+    assert publish(plan, parse_document(path), store) is plan
+    assert not (tmp_path / "volumes").exists()
