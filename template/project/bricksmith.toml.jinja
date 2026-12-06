@@ -1,0 +1,11 @@
+# Project settings read by discovery and graph validation.
+# Tasks live under catalogs/<catalog>/<schema>/; the folder names are the logical scope.
+# Map logical names to physical ones when an environment needs different names.
+[mappings.catalogs]
+{{ logical_catalog }} = "{{ logical_catalog }}"
+
+[mappings.schemas]
+{{ source_schema }} = "{{ source_schema }}"
+{%- if downstream_schema != source_schema %}
+{{ downstream_schema }} = "{{ downstream_schema }}"
+{%- endif %}
