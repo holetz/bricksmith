@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
-from typing import TYPE_CHECKING
+from pathlib import Path
+
+import pytest
 
 from bricksmith.cli.main import main
 from bricksmith.monitor.stability.dashboard import (
@@ -15,11 +17,7 @@ from bricksmith.monitor.stability.dashboard import (
 )
 from bricksmith.monitor.stability.tables import ALERTS, PROFILES, RUNS, SCHEMAS, VIEW_COLUMNS
 
-if TYPE_CHECKING:
-    from pathlib import Path
-
-    import pytest
-
+GOLDEN = Path(__file__).parents[3] / "fixtures" / "dashboards"
 PAGES = ["overview", "series", "bins", "alerts", "runs"]
 
 
@@ -109,3 +107,26 @@ def test_dashboard_command_prints_and_writes_the_definition(capsys: pytest.Captu
 def test_dashboard_command_refuses_a_bad_scope(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["stability", "dashboard", "--scope", "bad scope"]) != 0
     capsys.readouterr()
+
+
+@pytest.mark.parametrize(
+    ("fixture", "arguments"),
+    [("stability_default.json", {}), ("stability_scoped.json", {"prefix": "st_", "scope": "main.monitoring"})],
+)
+def test_the_definition_equals_the_golden_file_captured_before_the_refactor(
+    fixture: str, arguments: dict[str, str]
+) -> None:
+    golden = json.loads((GOLDEN / fixture).read_text(encoding="utf-8"))
+    assert dashboard_definition(**arguments) == golden
+
+
+def test_a_widget_reading_a_column_its_dataset_lacks_fails_at_render(monkeypatch: pytest.MonkeyPatch) -> None:
+    from bricksmith.errors import ValidationError  # noqa: PLC0415
+    from bricksmith.monitor.stability import dashboard as module  # noqa: PLC0415
+
+    datasets = dict(module._DATASETS)  # noqa: SLF001
+    suffix, columns, where = datasets["runs"]
+    datasets["runs"] = (suffix, tuple(c for c in columns if c != "status"), where)
+    monkeypatch.setattr(module, "_DATASETS", datasets)
+    with pytest.raises(ValidationError, match="column `status`"):
+        module.dashboard_definition()

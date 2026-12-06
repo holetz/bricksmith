@@ -12,6 +12,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Offline catalog](catalog.md) — How to render an offline catalog of tables, models and lineage with bricksmith catalog render.
 * [Context and command line](context-and-cli.md) — How the immutable execution context and the command line select one explicit Databricks environment.
 * [Costs in the portal](costs.md) — How to read the portal's Costs screen: DBU spend and list-price money of the project's jobs from the billing system tables, the failed runs that wasted spend, the monthly budget with forecast, and the cost of the portal's own reads.
+* [Dashboards as code](dashboards-as-code.md) — How to declare an AI/BI dashboard in Python for any project, resolve its table names per deploy target, have widget fields checked against dataset columns at render, and ship it as a bundle resource.
 * [Isolated experiments](experiments.md) — How to try a change in an isolated experiment revision without touching baseline outputs.
 * [External inputs, connectors and volume artifacts](external-io.md) — How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts.
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.

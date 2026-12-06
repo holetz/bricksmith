@@ -2,7 +2,7 @@
 # Refuse the commit when staged content or the author email matches a leak pattern, then run the
 # shipped quenching pre-commit (identity allowlist and branch protection).
 ROOT="$(git rev-parse --show-toplevel)"
-uv run python "$ROOT/scripts/leak_check.py" --staged || {
+uv run --no-project python "$ROOT/scripts/leak_check.py" --staged || {
   echo "pre-commit: commit blocked by the leak gate." >&2
   exit 1
 }
