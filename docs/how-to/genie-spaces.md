@@ -3,7 +3,7 @@ type: how-to
 title: "Genie spaces as code"
 description: "How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
 resource: "src/bricksmith/dab/genie.py"
-timestamp: "2026-12-06T09:00:00-03:00"
+timestamp: "2026-12-06T10:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -88,6 +88,35 @@ deployed. Nothing is truncated silently.
 Deploying is the ordinary bundle flow: `bricksmith.dab:load_resources` adds each space with the `databricks-bundles`
 `add_genie_space` call, so it needs the `bundle` extra and a Databricks CLI that supports the `genie_spaces` resource.
 Preview with `bundle plan` and apply with `bundle apply` as described in [Bundles and jobs](bundles-and-jobs.md).
+
+## Check before deploying
+
+`bundle genie-preflight` checks what the declared spaces need in the workspace before anything is deployed. It
+renders the spaces for the selected target, so task sources are checked under their physical names:
+
+```bash
+bricksmith --profile <profile> --target dev bundle genie-preflight --project .               # preview
+bricksmith --profile <profile> --target dev bundle genie-preflight --project . --inventory   # plus deployed spaces
+bricksmith --profile <profile> --target dev bundle genie-preflight --project . --apply       # create folders, deploy
+```
+
+`--project` is the root that holds both `bricksmith.toml` and `databricks.yml`. The command runs in this order:
+
+1. Every table and SQL function a space names must exist in Unity Catalog. A missing one is listed under its space
+   and the command exits 4 before planning anything.
+2. Each `parent_path` folder is looked up. A missing folder is reported as "would create"; an empty `parent_path` uses
+   the workspace default, and a path holding a bundle variable (`${...}`) is reported unchecked and never created.
+3. The read-only `databricks bundle plan` runs and its changes are shown. A plan that deletes or recreates a resource
+   exits 4 unless `--allow-destroy` is given.
+4. Without `--apply` the command stops there: nothing is created and nothing is deployed. With `--apply` it creates the
+   missing folders and deploys exactly the plan it showed.
+
+`--inventory` lists the spaces the caller can see in the workspace and matches them to the declarations by title:
+matched, declared but not deployed, deployed but not declared, and ambiguous when two remote spaces share a declared
+title. The inventory only reports; it never deletes or renames a space. `--json` prints the same as one object with
+`spaces`, `plan`, `inventory`, `created_folders` and `applied`.
+
+The checks need the `sdk` extra and a profile allowed to read the catalogs and the workspace folders.
 
 ## Test a deployed space
 

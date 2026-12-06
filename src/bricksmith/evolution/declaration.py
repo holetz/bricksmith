@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.graph.model import TaskGraph
+    from bricksmith.registry.model import Registry
 
 _TABLE_KEYS = ("comment", "checks", "primary_key", "foreign_keys", "properties", "evolution", "maintenance")
 
@@ -58,17 +59,26 @@ def load_live_snapshot(path: Path | str) -> TableSchema:
     return TableSchema.from_dict(_read(path))
 
 
-def declaration_from_options(options: Mapping[str, object]) -> Declaration:
+def declaration_from_options(options: Mapping[str, object], registry: Registry | None = None) -> Declaration:
     """Return the declaration a ``Table`` task's write options carry: its schema, description and policies.
 
-    Column tags are governance, not schema; an ``scd2`` table adds its generated history columns.
+    Column tags are governance, not schema; an ``scd2`` table adds its generated history columns. A column that
+    references the registry takes its type from ``registry``; without one it cannot be planned and is refused.
     """
     columns = options.get("schema")
     if not isinstance(columns, list) or not columns:
         msg = "the task declares no schema; only a Table task carries a declared table schema"
         raise SchemaSpecError(msg)
     body: dict[str, Any] = {key: options[key] for key in _TABLE_KEYS if key in options}
-    body["columns"] = [{k: v for k, v in column.items() if k != "tags"} for column in columns]
+    if registry is not None:
+        from bricksmith.registry.references import resolve_schema  # noqa: PLC0415 - keep the import light
+
+        columns, _ = resolve_schema(columns, registry)
+    untyped = [str(c["name"]) for c in columns if not c.get("type")]
+    if untyped:
+        msg = f"columns {untyped} reference the registry and have no type; pass the registry to resolve them"
+        raise SchemaSpecError(msg)
+    body["columns"] = [{k: v for k, v in column.items() if k not in ("tags", "registry")} for column in columns]
     if options.get("write") == "scd2":
         effective = next(c["type"] for c in body["columns"] if c["name"] == options["effective"])
         body["columns"] += [

@@ -372,7 +372,7 @@ def _resolved_period(node: TaskNode, selection: Selection) -> Period | None:
 def _action(node: TaskNode, *, is_root: bool, selection: Selection, period: Period | None) -> tuple[str, str]:
     if not node.enabled:
         return SKIP, "disabled"
-    if node.id in selection.done:
+    if node.id in selection.done or (period is not None and f"{node.id}@{period.key}" in selection.done):
         return SKIP, "done in a previous run"
     if node.static and not is_root and not selection.include_static:
         return SKIP, "static output; not recomputed"

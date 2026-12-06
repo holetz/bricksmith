@@ -358,6 +358,10 @@ def plan_write(  # noqa: PLR0913 - one keyword per planning input
     ``column_constraints`` are the registry checks of the table's columns; each becomes a pre-write check.
     """
     ensure_authorized(target, operation, protected=protected, granted=granted)
+    untyped = [c.name for c in spec.definition.columns if not c.type] if spec.definition else []
+    if untyped:
+        msg = f"columns {untyped} reference the registry and have no type; write with a registry that defines them"
+        raise WriteSpecError(msg)
     steps: list[Step] = []
     input_filter = ""
     if spec.strategy in OBJECT_STRATEGIES:

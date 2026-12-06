@@ -1,4 +1,4 @@
-"""The ``bundle`` command group: offline ``resources`` and ``validate``, the reviewed ``plan`` and ``genie-test``."""
+"""The ``bundle`` command group: offline ``resources``/``validate``, reviewed ``plan``/``apply``, Genie checks."""
 
 from __future__ import annotations
 
@@ -126,6 +126,54 @@ def _apply(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _genie_preflight(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_preflight as preflight  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    assembly = build_resources(project, target=target)
+    payload: dict[str, object] = {"applied": False, "created_folders": [], "plan": None, "spaces": []}
+    payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    spaces = assembly.resources.genie_spaces
+    if not spaces:
+        emit(args, payload, "no genie spaces are declared for this target; nothing to check")
+        return EXIT_OK
+    workspace = preflight.connect(context)
+    checks = preflight.check_spaces(spaces, workspace)
+    notes: list[str] = []
+    if args.inventory:
+        found = preflight.inventory(spaces, workspace.spaces())
+        payload["inventory"] = found.to_dict()
+        notes.append(found.text())
+
+    def finish(code: int, last: str) -> int:
+        payload["spaces"] = [check.to_dict() for check in checks]
+        emit(args, payload, "\n".join([*(check.text() for check in checks), *notes, last]))
+        return code
+
+    if any(check.blocked for check in checks):
+        return finish(EXIT_VALIDATION, "blocked: create the missing tables and functions, then run again")
+    document = deploy.fetch_plan(project, context, target)
+    plan = parse_plan(document)
+    payload["plan"] = plan.to_dict()
+    notes.append(render_plan(plan))
+    if plan.destructive and not args.allow_destroy:
+        names = ", ".join(f"{c.key} ({c.action})" for c in plan.destructive)
+        return finish(EXIT_VALIDATION, f"blocked: the plan deletes or recreates {names}; pass --allow-destroy")
+    if not args.apply:
+        return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
+    checks, created = preflight.create_folders(checks, workspace)
+    deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
+    payload["created_folders"] = created
+    payload["applied"] = True
+    return finish(EXIT_OK, "applied: deployed the plan above")
+
+
 def _genie_test(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
 
@@ -201,3 +249,13 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--allow-destroy", action="store_true", help="allow a saved plan that deletes or recreates a resource"
     )
     apply.set_defaults(handler=_apply)
+    genie = commands.add_parser(
+        "genie-preflight",
+        help="check the tables, functions and folders declared Genie spaces need, then preview the bundle plan",
+        parents=[global_parent()],
+    )
+    genie.add_argument("--project", default=".", help="root holding bricksmith.toml and databricks.yml (default: .)")
+    genie.add_argument("--apply", action="store_true", help="create missing folders and deploy (default: preview)")
+    genie.add_argument("--allow-destroy", action="store_true", help="allow a plan that deletes or recreates a resource")
+    genie.add_argument("--inventory", action="store_true", help="match the deployed spaces to the declarations")
+    genie.set_defaults(handler=_genie_preflight)
