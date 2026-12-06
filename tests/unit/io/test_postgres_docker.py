@@ -6,7 +6,6 @@ import secrets
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -14,7 +13,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from helpers import FlakySink
+from helpers import FlakySink, wait_until_ready
 
 from bricksmith.io import (
     Limits,
@@ -31,6 +30,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
 
 IMAGE = "postgres:16-alpine"
+# The image initializes the cluster, stops and restarts before it serves TCP; a loaded machine needs minutes.
+READY_SECONDS = 180
 pytestmark = [pytest.mark.slow, pytest.mark.docker]
 
 
@@ -60,15 +61,17 @@ def postgres() -> Iterator[dict[str, object]]:
         params: dict[str, object] = {
             "host": "127.0.0.1", "port": int(port), "user": "postgres", "dbname": "postgres", "password": password,
         }  # fmt: skip
-        deadline = time.monotonic() + 60
-        while True:
-            try:
-                psycopg.connect(**params, connect_timeout=2).close()
-                break
-            except psycopg.OperationalError:
-                if time.monotonic() > deadline:
-                    raise
-                time.sleep(0.5)
+
+        def answers() -> None:
+            with psycopg.connect(**params, connect_timeout=5) as conn:
+                assert conn.execute("SELECT 1").fetchone() == (1,)
+
+        def running() -> bool:
+            inspect = ["docker", "inspect", "-f", "{{.State.Running}}", name]
+            state = subprocess.run(inspect, capture_output=True, text=True, check=False, timeout=30)
+            return state.stdout.strip() == "true"
+
+        wait_until_ready(answers, timeout=READY_SECONDS, retry=(psycopg.OperationalError,), alive=running)
         yield params
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True, check=False, timeout=60)
