@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Period backfill controls. A `SliceTable` can declare `period_start`, and a plan for a period that ends before it is
+  refused (`period_before_start`). `--skip-present` (with `--force` to override) on `run plan`, `run apply` and the
+  deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
+  `--batch N` groups a `--period first..last` range into `ceil(periods / N)` plans, each period running oldest first.
+  `bricksmith run gaps --period FIRST..LAST` lists the periods with no rows. See [Planning, running and replaying tasks](docs/how-to/running.md#backfill-controls).
 - Security: the OpenAI-compatible client no longer follows HTTP redirects. urllib re-issued a 301/302/303 answer to the
   `Location` host with the `Authorization: Bearer` header, so a redirecting endpoint received the key. Every HTTP call
   under `bricksmith.ai` (the client and `bricksmith ai proxy`) now sends through one non-following opener; a 3xx answer
