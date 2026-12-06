@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING, cast
 
+from bricksmith.registry.overrides import (
+    REMOVE,
+    classify_mismatch,
+    find_override,
+    mismatch_message,
+    normal,
+    same_type,
+)
 from bricksmith.registry.references import reference_of
 
 if TYPE_CHECKING:
@@ -14,18 +21,6 @@ if TYPE_CHECKING:
     from bricksmith.registry.checks import _Add
     from bricksmith.registry.model import Registry
     from bricksmith.registry.preset import Preset
-
-
-def _normal(type_text: str) -> str:
-    return re.sub(r"\s+", "", type_text).lower()
-
-
-def _same_type(declared: str, registered: str) -> bool:
-    """Compare two type texts; when only one carries parameters (``decimal`` vs ``decimal(18,2)``) the bases decide."""
-    left, right = _normal(declared), _normal(registered)
-    if ("(" in left) != ("(" in right):
-        return re.sub(r"\(.*$", "", left) == re.sub(r"\(.*$", "", right)
-    return left == right
 
 
 def _registered_name(graph: TaskGraph, registry: Registry, logical: str) -> str:
@@ -57,7 +52,26 @@ def _check_names(graph: TaskGraph, columns: set[str], preset: Preset, add: _Add)
             add(rule, f"column:{column}", message, "graph")
 
 
-def graph_findings(graph: TaskGraph, registry: Registry, preset: Preset, add: _Add) -> None:  # noqa: C901
+def _mismatch_findings(mismatches: list[tuple[str, str, str, str, str]], add: _Add) -> None:
+    """Record ``registry.type_mismatch`` for every undeclared override, classified across the whole graph."""
+    tables_by_change: dict[tuple[str, str], set[str]] = {}
+    for _, table, column, declared, _registered in mismatches:
+        tables_by_change.setdefault((column, normal(declared)), set()).add(table)
+    for subject, table, column, declared, registered in mismatches:
+        tables = tables_by_change[(column, normal(declared))]
+        kind = classify_mismatch(tables)
+        add("registry.type_mismatch", subject, mismatch_message(column, declared, registered, kind, tables), table)
+
+
+def _unused_overrides(registry: Registry, used: set[tuple[str, str]], add: _Add) -> None:
+    for override in registry.overrides:
+        if (override.table, override.column) not in used:
+            subject = f"{override.table}.{override.column}"
+            message = f"override for '{subject}' is not used by any task in the graph; {REMOVE} it"
+            add("override.unused", subject, message, "overrides")
+
+
+def graph_findings(graph: TaskGraph, registry: Registry, preset: Preset, add: _Add) -> None:  # noqa: C901, PLR0912
     """Record the naming, registry-type and consistency findings of ``graph``; reads nothing but the graph."""
     for diagnostic in graph.errors:
         add(
@@ -68,6 +82,8 @@ def graph_findings(graph: TaskGraph, registry: Registry, preset: Preset, add: _A
         )
     columns: set[str] = set()
     types: dict[str, dict[str, set[str]]] = {}
+    used: set[tuple[str, str]] = set()
+    mismatches: list[tuple[str, str, str, str, str]] = []  # subject, table, column, declared, registered
     for node in graph.tasks:
         schema = node.metadata.get("schema")
         if not isinstance(schema, list) or not node.outputs:
@@ -89,12 +105,17 @@ def graph_findings(graph: TaskGraph, registry: Registry, preset: Preset, add: _A
             elif reference is None and registered is None:
                 add("registry.column_unregistered", subject, f"column '{column}' is not in the registry", table)
             elif registered is not None and registered.type:
-                if declared and not _same_type(declared, registered.type):
-                    message = f"column '{column}' is declared {declared} but the registry says {registered.type}"
-                    add("registry.type_mismatch", subject, message, table)
+                if declared and not same_type(declared, registered.type):
+                    override = find_override(registry, key, column, declared) if key else None
+                    if override is not None:
+                        used.add((override.table, override.column))
+                    else:
+                        mismatches.append((subject, table, column, declared, registered.type))
                 declared = declared or registered.type
             if declared:
-                types.setdefault(column, {}).setdefault(_normal(declared), set()).add(table)
+                types.setdefault(column, {}).setdefault(normal(declared), set()).add(table)
+    _mismatch_findings(mismatches, add)
+    _unused_overrides(registry, used, add)
     for column, by_type in sorted(types.items()):
         if len(by_type) > 1:
             found = "; ".join(f"{kind} in {', '.join(sorted(tables))}" for kind, tables in sorted(by_type.items()))

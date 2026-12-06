@@ -124,14 +124,44 @@ naming preset. Without `--project` the command checks the registry files alone, 
 | --- | --- | --- |
 | `naming.*` | an output's catalog, schema or table name, or a declared column name, breaks the preset | error |
 | `naming.redundant_word` | a table name repeats a word of its catalog or schema (`main.sales.sales_orders`) | error |
-| `registry.type_mismatch` | a declared column type differs from the registry's (`decimal` matches `decimal(18,2)`) | error |
+| `registry.type_mismatch` | a declared column type differs from the registry's (`decimal` matches `decimal(18,2)`) and no unexpired override declares it; the message names the class | error |
 | `registry.column_unregistered` | a declared column is not defined in the registry | warning |
 | `registry.type_conflict` | one column name has different declared types in different tables | error |
 | `registry.reference_unknown` | a schema entry references a registry column that does not exist | error |
+| `override.unused` | a declared override that no task uses, or that equals the registry type: remove it | warning |
 | `graph.invalid` | the graph itself has an error, so a broken project never passes silently | error |
 
 A table is matched to a `[tables."..."]` entry by its logical name, then its physical name; its overrides apply.
 Names are logical: a deploy target's prefixes are not considered.
+
+## Declare column overrides
+
+A task that declares a column type different from the registry's is a code-level override. Declare it in the registry
+file, with the reason, the author and an expiry, instead of leaving a comment in the code:
+
+```toml
+[[overrides]]
+table = "main.sales.orders"
+column = "amount"
+type = "double"
+reason = "The upstream feed delivers doubles."
+author = "data-team"
+expires = "2027-03-31"
+```
+
+Every field is required and `expires` is an ISO date, valid through that day. `table` must be a registry table and
+`column` a column it defines. Only `type` can be overridden. With `--project`, a task whose declared type equals
+an unexpired declaration passes. Every other difference stays `registry.type_mismatch` and its message carries a class:
+
+| Class | Meaning |
+| --- | --- |
+| `promote` | the same override appears in two or more tables: change the registry type instead |
+| `human decision` | a single undeclared difference: declare it with a reason, or fix the task |
+| `remove` | a declaration that no task uses, or that now equals the registry type (`override.unused`, warning) |
+
+`override.expired` (error) fires for every declaration past its date, whether or not code uses it, and
+`override.table_unknown` and `override.column_unknown` (errors) for declarations that name nothing the registry
+defines. `--today` makes expiry deterministic in CI. Comments in existing projects are not migrated automatically.
 
 ## Schema columns that reference the registry
 
