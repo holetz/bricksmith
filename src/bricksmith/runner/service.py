@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.graph import TaskGraph
     from bricksmith.plan import TableInspector
+    from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.report import RunReport
 
@@ -60,6 +61,12 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--retries", type=int, default=0, help="extra attempts per failing task (default: 0)")
     parser.add_argument("--retry-delay", type=float, default=0.0, help="seconds before the first retry")
     parser.add_argument("--fail-fast", action="store_true", help="start no new task after a failure")
+    parser.add_argument(
+        "--no-input-check",
+        action="store_true",
+        help="do not inspect the declared inputs of each task before it runs (default: a task whose input is "
+        "missing or empty for its period is blocked)",
+    )
     parser.add_argument("--report", help="write the run report JSON to this file")
     parser.add_argument(
         "--reprocess", help="periods the run rewrote, for the stability check: a list (a,b) or ranges (first..last)"
@@ -189,6 +196,13 @@ def reprocess_periods(value: str | None) -> tuple[str, ...]:
     return tuple(p.strip() for p in (value or "").split(",") if p.strip())
 
 
+def _inspector(io: TableIO) -> InputInspector:
+    """Return the input guard's Spark inspector over the default table I/O's session (created on first use)."""
+    from bricksmith.runner.inputs_spark import SparkInputInspector  # noqa: PLC0415 - heavy integrations load where used
+
+    return SparkInputInspector(lambda: io.spark)  # type: ignore[attr-defined]
+
+
 def apply_from_args(
     args: argparse.Namespace,
     plan: Plan,
@@ -200,12 +214,14 @@ def apply_from_args(
     context = context_from_args(args)
     grants = grants_from(args.authorize)
     reviewed = plan.authorize(*grants) if grants else plan
+    io = table_io or default_table_io(context)
     report = apply_plan(
         reviewed,
         graph,
         project_root=args.project,
         execution=context,
-        table_io=table_io or default_table_io(context),
+        table_io=io,
+        input_inspector=None if table_io is not None or getattr(args, "no_input_check", False) else _inspector(io),
         concurrency=args.concurrency,
         retry=RetryPolicy(args.retries + 1, args.retry_delay),
         dry_run=args.dry_run,
