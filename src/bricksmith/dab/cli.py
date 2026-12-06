@@ -1,10 +1,14 @@
-"""The ``bundle`` command group: offline ``resources`` and ``validate``."""
+"""The ``bundle`` command group: offline ``resources`` and ``validate``, and the reviewed ``plan``."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bricksmith.cli.common import emit, global_parent
+from bricksmith.cli.common import context_from_args, emit, global_parent
+from bricksmith.dab import deploy
+from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, parse_plan
+from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
 
 if TYPE_CHECKING:
@@ -75,8 +79,24 @@ def _validate(args: argparse.Namespace) -> int:
     return EXIT_OK if assembly.ok else EXIT_VALIDATION
 
 
+def _plan(args: argparse.Namespace) -> int:
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    document = deploy.fetch_plan(project, context, target)
+    plan = parse_plan(document)
+    warning = check_destroy(plan, args.on_destroy)
+    if args.save:
+        deploy.save_plan(Path(args.save), document, project=project, target=target, profile=context.profile)
+    payload = plan.to_dict()
+    payload["saved"] = args.save
+    payload["warning"] = warning
+    emit(args, payload, "\n".join([render_plan(plan), *([warning] if warning else [])]))
+    return EXIT_OK
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``bundle resources`` and ``bundle validate``; neither makes a remote call."""
+    """Register ``bundle resources`` and ``validate`` (offline) and ``plan`` (a read-only Databricks CLI call)."""
     group = subparsers.add_parser(
         "bundle", help="inspect and validate native bundle resources", parents=[global_parent()]
     )
@@ -88,3 +108,17 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         command = commands.add_parser(name, help=text, parents=[global_parent()])
         command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
         command.set_defaults(handler=handler)
+    plan = commands.add_parser(
+        "plan",
+        help="review what a deploy would create, change, delete or recreate (read-only Databricks CLI call)",
+        parents=[global_parent()],
+    )
+    plan.add_argument("--project", default=".", help="bundle root holding databricks.yml (default: .)")
+    plan.add_argument("--save", metavar="FILE", help="save the plan (owner-only file) for `bundle apply`")
+    plan.add_argument(
+        "--on-destroy",
+        choices=ON_DESTROY_CHOICES,
+        default="fail",
+        help="a plan that deletes or recreates a resource: fail (exit 4, default), warn or allow",
+    )
+    plan.set_defaults(handler=_plan)
