@@ -407,7 +407,7 @@ def _definition(options: Mapping[str, object]) -> TableDefinition | None:
     columns = tuple(
         Column(
             _identifier(c.get("name"), "schema column"),
-            _text(c.get("type"), "schema column type"),
+            "" if c.get("registry") is not None and not c.get("type") else _text(c.get("type"), "schema column type"),
             c.get("nullable", True) is not False,
             str(c.get("comment", "")),
         )
