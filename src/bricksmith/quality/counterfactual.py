@@ -273,8 +273,9 @@ def _rows_schema(rows: Sequence[Mapping[str, object]], declared: object) -> dict
         for column, value in row.items():
             if value is not None:
                 schema.setdefault(column, _ROW_TYPES.get(type(value), "string"))
-            else:
-                schema.setdefault(column, "string")
+    for row in rows:
+        for column in row:
+            schema.setdefault(column, "string")
     return schema
 
 

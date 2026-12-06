@@ -14,7 +14,7 @@ from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, EXIT_VALIDATION
 from bricksmith.experiments import InMemoryStore
-from bricksmith.quality import RegressionReport
+from bricksmith.quality import RegressionReport, counterfactual
 from bricksmith.quality import cli as quality_cli
 from bricksmith.quality.counterfactual import MATERIALIZED, PINNED, run_counterfactual
 from bricksmith.quality.errors import QualityError
@@ -272,3 +272,8 @@ def test_cli_counterfactual_needs_a_valid_period(repo: Path, monkeypatch: pytest
     monkeypatch.setattr(quality_cli, "_counterfactual_io", lambda _args: (InMemoryTableIO(), None))
     argv = ["quality", "counterfactual", "--project", str(repo / "project"), "--task", TASK]
     assert main([*argv, "--rev-a", "HEAD", "--rev-b", "HEAD", "--period", "soon"]) == EXIT_VALIDATION
+
+
+def test_undeclared_row_types_come_from_the_first_non_null_value() -> None:
+    rows = [{"id": 1, "amount": None}, {"id": 2, "amount": 2.5}, {"id": 3, "note": None}]
+    assert counterfactual._rows_schema(rows, None) == {"id": "bigint", "amount": "double", "note": "string"}  # noqa: SLF001
