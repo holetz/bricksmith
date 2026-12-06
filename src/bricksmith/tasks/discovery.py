@@ -12,6 +12,7 @@ from bricksmith.errors import ValidationError
 from bricksmith.tasks.base import BUILTIN_BASES, MIXINS, Task, declare
 from bricksmith.tasks.declaration import DATA, EXTERNAL, READ_METHODS, TEMPORAL, TaskDeclaration, snake_case
 from bricksmith.tasks.diagnostics import ERROR, INFO, WARNING, Diagnostic
+from bricksmith.tasks.sqltext import DYNAMIC
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -27,6 +28,8 @@ _IDENTITY_FIELDS = frozenset({"name", "outputs", "variants"})
 _ENTRY_METHODS = ("run", "build")
 _IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 _SCOPE_DEPTH = 3
+_SQL_STRATEGIES = frozenset({"view", "materialized_view", "function"})
+_TEXT_METHODS = frozenset({"strip", "lstrip", "rstrip", "format", "format_map", "lower", "upper", "replace"})
 type _Function = ast.FunctionDef | ast.AsyncFunctionDef
 
 
@@ -37,6 +40,15 @@ class ReadSite:
     reference: str
     kind: str
     provenance: str
+    path: str
+    line: int
+
+
+@dataclass(frozen=True, order=True)
+class SqlSite:
+    """The literal SQL text a SQL object's ``build`` returns, and where it is written."""
+
+    text: str
     path: str
     line: int
 
@@ -52,6 +64,7 @@ class TaskDefinition:
     path: str
     line: int
     reads: tuple[ReadSite, ...] = ()
+    sql: tuple[SqlSite, ...] = ()
 
     @property
     def qualified_name(self) -> str:
@@ -160,6 +173,46 @@ def _within(module: str, package: str) -> bool:
 
 def _positional(function: _Function) -> list[str]:
     return [arg.arg for arg in (*function.args.posonlyargs, *function.args.args)]
+
+
+def _text(node: ast.expr, names: Mapping[str, str]) -> str | None:
+    """Return the text ``node`` evaluates to when it is literal, with computed parts as ``DYNAMIC``.
+
+    Handles string constants, f-strings, concatenation, ``%`` formatting, the common text methods
+    (``strip``, ``format``, ...), ``textwrap.dedent`` and names bound to such text.
+    """
+    if isinstance(node, ast.Constant):
+        return node.value if isinstance(node.value, str) else None
+    if isinstance(node, ast.Name):
+        return names.get(node.id)
+    if isinstance(node, ast.JoinedStr):
+        parts = [_text(item, names) if isinstance(item, ast.Constant) else DYNAMIC for item in node.values]
+        return "".join(part or "" for part in parts)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        left = _text(node.left, names)
+        if left is None:
+            return None
+        right = _text(node.right, names) if isinstance(node.op, ast.Add) else ""
+        return None if right is None else left + right
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr in _TEXT_METHODS:
+            return _text(func.value, names)
+        if _dotted(func) in {"dedent", "textwrap.dedent", "inspect.cleandoc"} and node.args:
+            return _text(node.args[0], names)
+    return None
+
+
+def _bound_texts(body: list[ast.stmt], names: dict[str, str]) -> dict[str, str]:
+    """Add the simple ``name = <literal text>`` bindings of ``body`` (one assignment per name) to ``names``."""
+    result = dict(names)
+    for statement in body:
+        assigned = _assigned(statement)
+        if assigned is not None:
+            value = _text(assigned[1], result)
+            if value is not None:
+                result[assigned[0]] = value
+    return result
 
 
 class _Scanner:
@@ -603,7 +656,29 @@ class _Scanner:
             path=module.relative,
             line=node.lineno,
             reads=tuple(sorted(sites | found.sites)),
+            sql=self._sql(chain),
         )
+
+    @staticmethod
+    def _sql(chain: _Chain) -> tuple[SqlSite, ...]:
+        """Collect the literal text every ``return`` of a SQL object's ``build`` produces."""
+        if chain.base is None or getattr(chain.base, "write_strategy", "") not in _SQL_STRATEGIES:
+            return ()
+        if "build" not in chain.methods:
+            return ()
+        owner, method = chain.methods["build"]
+        constants = _bound_texts(
+            [item for item in owner.tree.body if isinstance(item, (ast.Assign, ast.AnnAssign))], {}
+        )
+        names = _bound_texts([item for item in ast.walk(method) if isinstance(item, ast.stmt)], constants)
+        sites = {
+            SqlSite(text, owner.relative, node.lineno)
+            for node in ast.walk(method)
+            if isinstance(node, ast.Return) and node.value is not None
+            for text in [_text(node.value, names)]
+            if text
+        }
+        return tuple(sorted(sites))
 
 
 def _candidates(project: Project) -> Iterator[Path]:
