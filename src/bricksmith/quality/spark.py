@@ -9,15 +9,18 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.quality.coltypes import is_numeric, normalize
 from bricksmith.quality.errors import QualityError
 from bricksmith.quality.report import (
+    BREAKDOWN_SAMPLE_KEYS,
+    BreakdownRow,
     ColumnResult,
     ComparisonReport,
     SideStats,
     blocked_reasons,
+    check_breakdown_limit,
     check_sample_limit,
     format_deviation,
     invalid_reasons,
 )
-from bricksmith.quality.rows import EXACT_CONTEXT, MAX_DECIMAL_DIGITS
+from bricksmith.quality.rows import EXACT_CONTEXT, MAX_DECIMAL_DIGITS, breakdown_row, canonical_value
 
 if TYPE_CHECKING:
     from bricksmith.quality.plan import ColumnPlan, ComparisonPlan, Tolerance
@@ -259,25 +262,28 @@ def _key_rows(frame: Any, plan: ComparisonPlan, limit: int) -> list[object]:  # 
     return [row.asDict() for row in frame.select(*plan.keys).limit(limit).collect()]
 
 
-def compare_frames(
+def compare_frames(  # noqa: PLR0913 - keyword-only report options
     left: Any,  # noqa: ANN401
     right: Any,  # noqa: ANN401
     plan: ComparisonPlan,
     *,
     sample_limit: int | None = None,
     numeric_severity: bool = False,
+    breakdown_limit: int | None = None,
 ) -> ComparisonReport:
     """Compare two Spark DataFrames under ``plan`` without collecting them.
 
     Duplicate or null keys on either side make the report ``invalid`` and skip value comparison. Without an
     explicit ``sample_limit`` nothing but counts is returned; with one, at most that many rows per category.
     ``numeric_severity`` adds each numeric column's largest finite absolute deviation (one more aggregate) and orders
-    its mismatch samples by it, largest first, then by key.
+    its mismatch samples by it, largest first, then by key. ``breakdown_limit`` groups each column's mismatches by
+    value pair remotely and collects at most that many groups and three keys per group.
     """
     f = _functions()
     limit = check_sample_limit(sample_limit)
+    groups = check_breakdown_limit(breakdown_limit)
     if not plan.executable:
-        return ComparisonReport(plan, None, None, blocked_reasons(plan), sample_limit=limit)
+        return ComparisonReport(plan, None, None, blocked_reasons(plan), sample_limit=limit, breakdown_limit=groups)
     lstats, rstats = _side_stats(left, plan.keys), _side_stats(right, plan.keys)
     reasons = invalid_reasons(lstats, rstats, plan)
     lkeys = left.select(*plan.keys).where(~_any_null(plan.keys)).distinct()
@@ -298,6 +304,7 @@ def compare_frames(
         "extra_in_right": counts[1],
         "sample_limit": limit,
         "numeric_severity": numeric_severity,
+        "breakdown_limit": groups,
     }
     if reasons:
         return ComparisonReport(**base, samples=samples)
@@ -337,6 +344,64 @@ def compare_frames(
         rows_with_differences=int(row["differing"] or 0),
         columns=results,
         samples=samples,
+        breakdowns=_breakdowns(joined, flags, results, plan, groups),
+    )
+
+
+def _breakdowns(
+    joined: Any,  # noqa: ANN401
+    flags: list[Any],
+    results: tuple[ColumnResult, ...],
+    plan: ComparisonPlan,
+    limit: int | None,
+) -> dict[str, tuple[BreakdownRow, ...]]:
+    if limit is None:
+        return {}
+    return {
+        result.name: _breakdown(joined.where(flag), i, plan, limit)
+        for i, (result, flag) in enumerate(zip(results, flags, strict=True))
+        if result.mismatches
+    }
+
+
+_LEFT, _RIGHT, _RANK = "__breakdown_left", "__breakdown_right", "__breakdown_rank"
+
+
+def _breakdown(bad: Any, index: int, plan: ComparisonPlan, limit: int) -> tuple[BreakdownRow, ...]:  # noqa: ANN401
+    """Group one column's mismatching rows by value pair remotely; collect the top groups and a few keys of each."""
+    f = _functions()
+    from pyspark.sql import Window  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+    pairs = bad.select(*plan.keys, f.col(f"l_{index}").alias(_LEFT), f.col(f"r_{index}").alias(_RIGHT))
+    top = (
+        pairs.groupBy(_LEFT, _RIGHT)
+        .count()
+        .orderBy(f.col("count").desc(), f.col(_LEFT).asc_nulls_first(), f.col(_RIGHT).asc_nulls_first())
+        .limit(limit)
+    )
+    found = top.collect()
+    window = Window.partitionBy(_LEFT, _RIGHT).orderBy(*plan.keys)
+    ranked = pairs.withColumn(_RANK, f.row_number().over(window)).where(f.col(_RANK) <= BREAKDOWN_SAMPLE_KEYS)
+    chosen = top.select(f.col(_LEFT).alias("__top_left"), f.col(_RIGHT).alias("__top_right"))
+    matched = ranked.join(
+        chosen,
+        ranked[_LEFT].eqNullSafe(chosen["__top_left"]) & ranked[_RIGHT].eqNullSafe(chosen["__top_right"]),
+    )
+    keys: dict[tuple[object, object], list[tuple[object, ...]]] = {}
+    for r in matched.select(*plan.keys, _LEFT, _RIGHT, _RANK).orderBy(_RANK).collect():
+        pair = (canonical_value(r[_LEFT]), canonical_value(r[_RIGHT]))
+        keys.setdefault(pair, []).append(tuple(r[k] for k in plan.keys))
+    return tuple(
+        breakdown_row(
+            g[_LEFT],
+            g[_RIGHT],
+            int(g["count"]),
+            [
+                dict(zip(plan.keys, k, strict=True))
+                for k in keys.get((canonical_value(g[_LEFT]), canonical_value(g[_RIGHT])), [])
+            ],
+        )
+        for g in found
     )
 
 

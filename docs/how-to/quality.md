@@ -49,6 +49,25 @@ reports still load.
 
 Duplicate or null keys make the report `invalid` (no value comparison, never a one-to-one result).
 
+### Mismatch breakdown (opt-in)
+
+```python
+report = compare(before, after, plan, breakdown_limit=10)
+for group in report.column_breakdown("status", 5):
+    print(group.left, group.right, group.delta, group.count, group.sample_keys)
+```
+
+A mismatch count says how many rows differ; the breakdown says how. With `breakdown_limit=n` each compared
+column's mismatching rows are grouped by their `(left, right)` value pair and the `n` most frequent groups are
+kept, ordered by count descending, then by left and right value ascending (nulls first, NaN last). Each group
+carries `left`, `right`, `delta` (the signed `right - left` as a plain decimal string for numeric pairs, null for
+non-numeric, null, NaN or infinite operands), `count` and up to three `sample_keys`, smallest first. All NaN values
+fall in one group, and `-0.0` equals `0.0`. `report.column_breakdown(column, limit)` reads the stored groups:
+`limit` defaults to `breakdown_limit` and may not exceed it, a column without mismatches returns `()`, and a
+column that is not compared or a report run without the option raises `QualityError`. On Spark the grouping runs
+remotely and only the kept groups and their sample keys are collected; both engines return identical groups.
+Reports without the option serialize exactly as before.
+
 ## Checks
 
 ```python
