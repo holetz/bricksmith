@@ -32,5 +32,6 @@ hosts, profile names or identities.
 * [Project template evidence: local copier run](template-copier.md) — Local render and update evidence for the static copier template, with the proof that was not run.
 * [Release readiness: coverage matrix](release-readiness.md) — Dated coverage matrix of the library, template and plugin artifacts and of the free and corporate workspace capabilities, with what was not run.
 * [Bundle plan and apply evidence: free environment](bundle-plan-free.md) — Remote test evidence for reviewing a bundle deploy before applying it (spec 286, epic 281) on the free Databricks environment.
+* [Catalog live detail evidence: free environment](catalog-pages-free.md) — Remote test evidence for the metadata-only table detail read behind catalog render --live (spec 304) on the free Databricks environment.
 * [Genie quality gate evidence: free environment](genie-quality-free.md) — Remote test evidence for the Genie quality gate, bundle genie-test (spec 301, epic 281), on the free Databricks environment.
 * [Power BI publish evidence: unproven live](powerbi-publish.md) — Evidence for Power BI report publish, versioned artifacts and the wait-for-refresh helper (spec 313, epic 281): proven offline, live proof unproven without a Power BI tenant.
