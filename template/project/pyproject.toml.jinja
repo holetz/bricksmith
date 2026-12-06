@@ -17,6 +17,9 @@ testpaths = ["tests"]
 [tool.ruff]
 line-length = 120
 
+[tool.ruff.lint.isort]
+known-first-party = ["bricksmith"]
+
 [tool.pyright]
 include = ["catalogs", "tests"]
 # Spark types come from the Databricks runtime, which is not a project dependency: an unresolved Spark
