@@ -47,6 +47,28 @@ max_null_fraction = { order_id = 0.0 }
 `bricksmith ops readiness` evaluates them against the selected environment (exit 4 when not ready), or use
 `--table NAME --max-age S --min-rows N`. Library: `evaluate_readiness(specs, inspector, now)` with any inspector.
 
+## Input guard
+
+`bricksmith run apply` and the deployed entrypoint inspect each task's declared data inputs (`ctx.read`
+bindings) just before it runs. An input must exist and hold at least one row; when the plan shows that its
+producing task writes one period slice, the row must belong to that slice (`column = period end`). A task with
+a missing or empty input ends `blocked` with the reason `missing input: <table>: <why>`, error class
+`missing_input` (`platform` when the table could not be inspected), no attempts and no writes; its dependents are
+blocked as usual. `bricksmith ops diagnose` names the input. External reads and `read_state` are not checked.
+
+```python
+class Mart(OverwriteTable):
+    reads = ("orders", "rates")
+    optional_inputs = ("rates",)  # never checked
+    # require_inputs = False  # or exempt the whole task
+```
+
+`--no-input-check` skips the guard for one run. In the library, `run_plan(..., input_inspector=...)` takes any
+object with `inspect(physical, *, column=None, value=None) -> InputState` (`bricksmith.runner.inputs`); without
+it nothing is inspected. The CLI uses `SparkInputInspector`, which asks `tableExists` and one `SELECT 1 ... LIMIT 1`
+and never reads row contents. It runs only with the default Spark table I/O. This is separate from
+[readiness](#readiness), which also checks age, row minimums and null fractions on demand.
+
 ## Alerts
 
 ```python
