@@ -231,6 +231,10 @@ task of the same document).
             "minLength": 1,
             "type": "string"
           },
+          "line": {
+            "minimum": 1,
+            "type": "integer"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -241,6 +245,10 @@ task of the same document).
               "type": "string"
             },
             "type": "array"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
           },
           "scope": {
             "minLength": 1,

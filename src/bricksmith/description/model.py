@@ -118,7 +118,7 @@ class Column:
 
 @dataclass(frozen=True)
 class DescribedTask:
-    """One runnable task: identity, logical outputs and, when measured, its expected duration in seconds."""
+    """One runnable task: identity, outputs, optional project-relative source ``path`` and ``line``, and duration."""
 
     id: str
     name: str
@@ -127,10 +127,18 @@ class DescribedTask:
     enabled: bool = True
     scope: str | None = None
     duration_seconds: float | None = None
+    path: str | None = None
+    line: int | None = None
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form."""
+        """Return the serializable form; ``path`` and ``line`` are left out when the source does not say."""
+        source: dict[str, object] = {}
+        if self.path is not None:
+            source["path"] = self.path
+            if self.line is not None:
+                source["line"] = self.line
         return {
+            **source,
             "duration_seconds": self.duration_seconds,
             "enabled": self.enabled,
             "id": self.id,
@@ -143,7 +151,9 @@ class DescribedTask:
     @classmethod
     def from_dict(cls, value: object, where: str = "task") -> DescribedTask:
         """Validate and rebuild a task."""
-        data = _object(value, where, ("id", "name", "kind", "outputs"), ("enabled", "scope", "duration_seconds"))
+        data = _object(
+            value, where, ("id", "name", "kind", "outputs"), ("enabled", "scope", "duration_seconds", "path", "line")
+        )
         enabled = data.get("enabled", True)
         if not isinstance(enabled, bool):
             msg = f"{where}.enabled must be true or false"
@@ -153,6 +163,14 @@ class DescribedTask:
         if duration is not None and (not number or duration < 0):
             msg = f"{where}.duration_seconds must be a number of seconds, zero or more, or null"
             raise _fail(msg)
+        line = data.get("line")
+        if line is not None and (isinstance(line, bool) or not isinstance(line, int) or line < 1):
+            msg = f"{where}.line must be a whole number, one or more, or null"
+            raise _fail(msg)
+        path = _optional_text(data.get("path"), f"{where}.path")
+        if line is not None and path is None:
+            msg = f"{where}.line needs {where}.path"
+            raise _fail(msg)
         return cls(
             id=_text(data["id"], f"{where}.id"),
             name=_text(data["name"], f"{where}.name"),
@@ -161,6 +179,8 @@ class DescribedTask:
             enabled=enabled,
             scope=_optional_text(data.get("scope"), f"{where}.scope"),
             duration_seconds=None if duration is None else float(duration),
+            path=path,
+            line=line,
         )
 
 

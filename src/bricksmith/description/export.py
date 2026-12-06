@@ -66,6 +66,8 @@ def export_description(
             enabled=node.enabled,
             scope=node.scope,
             duration_seconds=float(seconds[node.id]) if node.id in seconds else None,
+            path=node.path or None,
+            line=node.line if node.path and node.line > 0 else None,
         )
         for node in graph.tasks
     )

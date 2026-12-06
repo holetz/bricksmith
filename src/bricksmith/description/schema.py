@@ -37,6 +37,8 @@ _SCHEMA: dict[str, object] = {
                     "enabled": {"type": "boolean", "default": True},
                     "scope": _NULLABLE_TEXT,
                     "duration_seconds": {"type": ["number", "null"], "minimum": 0},
+                    "path": _TEXT,
+                    "line": {"type": "integer", "minimum": 1},
                 },
             },
         },
