@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-11-29T12:00:00-03:00"
+timestamp: "2026-12-05T23:59:00-03:00"
 audience: both
 authority: current
 ---
@@ -205,3 +205,30 @@ bricksmith --json bundle resources --target prod > snapshot.json
 The snapshot is sorted and stable, so it can be committed and diffed. Unsupported task kinds, compute other
 than serverless, a schedule combined with a trigger and similar mistakes fail here with a stable code, and
 `load_resources` refuses to return resources for an invalid project.
+
+## Review a deploy before applying it
+
+`bundle validate` and `bundle resources` are offline. `bundle plan` asks the Databricks CLI what a deploy would do to
+the remote workspace, without changing it, and prints one line per resource that changes (`+` create, `~` update,
+`-` delete, `-/+` recreate) with a count per action:
+
+```bash
+bricksmith --profile <profile> --target prod bundle plan --save plan.json
+```
+
+Only resource keys and actions are printed, never the resource state. A plan that deletes or recreates a resource
+exits 4; `--on-destroy warn` prints a warning and exits 0, and `--on-destroy allow` is silent. Profile and target come
+from the global options, with no fallback to `DEFAULT`. The CLI must be one that supports `bundle plan -o json`.
+
+`--save` writes the plan with the profile, target and a signature of the remote state it was computed against. The
+file holds workspace paths, so it is created owner-only (`0600`); keep it out of version control.
+
+```bash
+bricksmith --profile <profile> --target prod bundle apply plan.json            # preview: re-plans and checks, deploys nothing
+bricksmith --profile <profile> --target prod bundle apply plan.json --apply    # deploys exactly the reviewed plan
+```
+
+`bundle apply` plans again and refuses (exit 4, `stale_plan`) when any resource's action or remote state differs from
+the saved plan, when the profile or target differs from the one saved, or when the saved plan deletes or recreates a
+resource and `--allow-destroy` is missing. With `--apply` it runs `databricks bundle deploy --plan` on the saved
+file, so the CLI applies the plan you reviewed rather than a fresh one.

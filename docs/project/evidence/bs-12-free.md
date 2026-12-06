@@ -31,9 +31,10 @@ authority: current
 
 The error was `MlflowException: Failed to download artifacts from path 'model'`. MLflow's
 registration wrapper reported that it could not download the source model artifact to upload
-it to Unity Catalog. This is a reproduced failure, not a claim that Free Edition lacks model
-registration. The local suite passes its fake-client lifecycle tests, which do not replace this
-remote acceptance proof. BS-12 remains incomplete and its epic tasks stay unchecked.
+it to Unity Catalog. This is a reproduced failure; at the time it did not establish that Free Edition lacks model
+registration (see the closure section below, which later records the Free outcome as not
+supported and unproven). The local suite passes its fake-client lifecycle tests, which do not replace this
+remote acceptance proof. BS-12's remote lifecycle proof stays unproven; see the closure section.
 
 ## Cleanup
 
@@ -67,3 +68,24 @@ the run failed and raises a safe model error, retaining a lookup exception as it
 new offline regressions cover silent uploads, incomplete/complete nested payloads, safe transport
 errors, missing registration payloads and sources bound to the wrong run. These checks do not prove remote transport.
 No further diagnostic or lifecycle retry was run; BS-12 and the transport finding remain open.
+
+## Closure: not supported on Free (2026-12-05)
+
+BS-12 was compared task by task with `main` after the 2026-10-14 pause was lifted by the human
+(epic 279). No product gap was found; the offline suite `tests/unit/mlops/test_models.py` passes
+(43 passed). The remote proof of registration is **not supported on Free**: the Free workspace
+refuses to create a Unity Catalog model version from a run (the later evidence in
+[model flow](model-flow-free.md) records the same refusal after the download fallback of spec 88).
+That proof is recorded as **unproven**; no corporate run was made and none is claimed.
+
+The failed 2026-10-14 run above remains the last remote evidence of this repository's own
+lifecycle test; the offline fail-closed regressions stay in place and do not stand in for the
+remote lifecycle proof. Closure decision: epic 279 `## Design`, 2026-12-05, human.
+
+| Task | Delivered by | Proof |
+|---|---|---|
+| 1.1 adapter, train/evaluate/predict contracts, example, metadata | `d72b46e4`, `105110f9` (spec 182 task bases) | offline tests; Free training and metadata assertions passed (above) |
+| 1.2 tracking record; register and resolve explicit versions/aliases | `d72b46e4`, `01f828e9`, `f1facf57` (spec 88), `c0e998fd` (spec 95) | tracking record proven on Free; registration and alias resolution offline only, **not supported on Free** |
+| 1.3 fresh-process load, runtime compatibility, re-log | `d72b46e4` | offline tests; fresh-process run **not run on Free** (stopped at registration) |
+| 1.4 promotion, rollback, retirement, cards, impact plans | `d72b46e4`, `37bf6bfe`, `6870e6fe`, `139d07fa` (spec 94) | offline tests; lifecycle **not supported on Free**, unproven |
+

@@ -106,9 +106,10 @@ def test_the_plan_resolves_the_physical_table_and_the_referenced_key(tmp_path: P
     steps = plan_write(
         "dev_main.sales.orders", spec, operation=spec.strategy, input_columns=("order_id", "customer_id")
     ).steps
+    create = next(step for step in steps if step.kind == "create")
     assert (
         "CONSTRAINT `fk_customer` FOREIGN KEY (`customer_id`) "
-        "REFERENCES `dev_main`.`sales`.`customers` (`customer_id`)" in steps[0].sql
+        "REFERENCES `dev_main`.`sales`.`customers` (`customer_id`)" in create.sql
     )
 
 

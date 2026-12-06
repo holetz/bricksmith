@@ -59,6 +59,33 @@ reason = "Legacy column kept until the next migration."
 expires = "2027-03-31"
 ```
 
+## Column checks
+
+A column's `checks` list is a closed grammar, validated when the registry loads (a malformed entry fails
+`bricksmith registry check`):
+
+```toml
+[[columns]]
+name = "country"
+type = "string"
+checks = ["in('BR', 'AR', 'CL')", "matches('^[A-Z]{2}$')"]
+
+[[columns]]
+name = "score"
+type = "int"
+not_null = true
+checks = ["between(0, 100)"]
+```
+
+- `in(...)` lists allowed values (quoted strings, `''` for a quote, or numbers).
+- `between(lo, hi)` is an inclusive range of numbers or quoted strings such as ISO dates.
+- `matches('regex')` requires the value to match the regular expression (Spark `RLIKE`).
+
+A null passes every check; `not_null = true` is what rejects nulls. When a table write is mapped to a registry
+table, each check and `not_null` on a written column becomes a pre-write check in the write plan and the write
+fails before anything changes; see [writing tables](writes.md#key-and-constraint-enforcement). No constraint is
+added to a live table.
+
 ## Ratchet
 
 `bricksmith registry check --write-baseline` records current errors in `registry/baseline.json`.
