@@ -10,6 +10,7 @@ from bricksmith.dab import deploy
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
+from bricksmith.protection import require_origin
 
 if TYPE_CHECKING:
     import argparse
@@ -121,6 +122,7 @@ def _apply(args: argparse.Namespace) -> int:
         text = f"{render_plan(reviewed)}\n{note}"
         emit(args, payload, text)
         return EXIT_OK
+    require_origin(project, context, "deploy")
     deploy.deploy_plan(saved.document, project, context, target, auto_approve=bool(reviewed.destructive))
     emit(args, payload, f"{render_plan(reviewed)}\napplied the saved plan")
     return EXIT_OK
@@ -167,6 +169,7 @@ def _genie_preflight(args: argparse.Namespace) -> int:
         return finish(EXIT_VALIDATION, f"blocked: the plan deletes or recreates {names}; pass --allow-destroy")
     if not args.apply:
         return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
+    require_origin(project, context, "deploy")
     checks, created = preflight.create_folders(checks, workspace)
     deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
     payload["created_folders"] = created

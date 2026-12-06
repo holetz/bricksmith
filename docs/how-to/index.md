@@ -14,6 +14,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Context and command line](context-and-cli.md) — How the immutable execution context and the command line select one explicit Databricks environment.
 * [Costs in the portal](costs.md) — How to read the portal's Costs screen: DBU spend and list-price money of the project's jobs from the billing system tables, the failed runs that wasted spend, the monthly budget with forecast, and the cost of the portal's own reads.
 * [Dashboards as code](dashboards-as-code.md) — How to declare an AI/BI dashboard in Python for any project, resolve its table names per deploy target, have widget fields checked against dataset columns at render, and ship it as a bundle resource.
+* [Project doctor](doctor.md) — How to check a machine and project for missing prerequisites, an editable install pointing at another tree, lock drift and unknown environment keys with bricksmith doctor, which diagnoses and never installs.
 * [Versioned documents traceable to code](documents.md) — How to give a Markdown document a version, status, owner and sources, check its citations path@sha:lines against git, list the documents a diff affects and publish an issued version to a volume without ever overwriting it.
 * [Isolated experiments](experiments.md) — How to try a change in an isolated experiment revision without touching baseline outputs.
 * [External inputs, connectors and volume artifacts](external-io.md) — How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts.
@@ -42,6 +43,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Schema evolution and maintenance](schema-evolution.md) — How to declare a target table, plan its Delta migration and run maintenance.
 * [Data stability](stability.md) — How to declare data-stability checks on tasks and read their dashboard-ready results.
 * [Tasks and the dependency graph](tasks-and-graph.md) — How to declare tasks and how bricksmith builds their dependency graph.
+* [Neutral project description](project-description.md) — How to export a bricksmith project as a versioned, engine-neutral JSON description of its tasks, outputs, edges, jobs, columns and durations, check a description another engine wrote, and what the version promises.
 * [Project template](template.md) — How to start a bricksmith project from the static copier template and update it later without losing local edits.
 * [Windowed feature engineering](features.md) — How to declare windowed features over a long table and compute them with the JVM kernel, native Spark, Arrow or the numpy reference.
 * [Writing tables from tasks](writes.md) — How to declare how a task output is written to Spark and Delta tables.

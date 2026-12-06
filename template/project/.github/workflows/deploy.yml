@@ -1,0 +1,62 @@
+name: deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: Bundle target to deploy
+        required: true
+        type: string
+      apply:
+        description: Apply the plan; leave off to preview only
+        required: false
+        default: false
+        type: boolean
+      allow_destroy:
+        description: Allow a plan that deletes or recreates a resource
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.target }}
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    # One protected environment per target carries the workspace settings and the approval rule:
+    # the host and credentials are that environment's variables and secrets, never tracked here.
+    environment: ${{ inputs.target }}
+    env:
+      DATABRICKS_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync
+      - name: Guard the published columns
+        # Fails on a column removed or retyped without a declaration, compared with the previous commit.
+        run: uv run bricksmith schema guard --base HEAD~1
+      - name: Plan
+        # A plan that deletes or recreates a resource fails here unless allow_destroy is set.
+        run: |
+          mode="fail"
+          if [ "${{ inputs.allow_destroy }}" = "true" ]; then mode="warn"; fi
+          uv run bricksmith --target "${{ inputs.target }}" bundle plan --save deploy-plan.json --on-destroy "$mode"
+      - name: Apply
+        # Previews unless the apply input is set; a plan that deletes or recreates needs allow_destroy.
+        run: |
+          flags=""
+          if [ "${{ inputs.apply }}" = "true" ]; then flags="$flags --apply"; fi
+          if [ "${{ inputs.allow_destroy }}" = "true" ]; then flags="$flags --allow-destroy"; fi
+          uv run bricksmith --target "${{ inputs.target }}" bundle apply $flags deploy-plan.json

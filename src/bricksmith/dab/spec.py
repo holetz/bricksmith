@@ -45,6 +45,26 @@ class VolumeSpec:
 
 
 @dataclass(frozen=True)
+class ClusterSpec:
+    """A classic job cluster a job may select by name; serverless stays the default.
+
+    Size is ``num_workers``, an autoscale range (``min_workers`` with ``max_workers``) or the ``single_node`` preset.
+    """
+
+    key: str
+    spark_version: str
+    node_type_id: str
+    num_workers: int = 1
+    min_workers: int = 0
+    max_workers: int = 0
+    single_node: bool = False
+    data_security_mode: str = "SINGLE_USER"
+    policy_id: str = ""
+    spark_conf: Mapping[str, str] = field(default_factory=dict)
+    custom_tags: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class JobSpec:
     """A job: which graph tasks it runs and how it is scheduled, notified and limited.
 
@@ -77,6 +97,7 @@ class JobSpec:
     tags: Mapping[str, str] = field(default_factory=dict)
     targets: tuple[str, ...] = ()
     environment: str = ""
+    cluster: str = ""
 
 
 @dataclass(frozen=True)
@@ -91,6 +112,7 @@ class BundleSettings:
     catalogs: Mapping[str, ScopeOptions] = field(default_factory=dict)
     schemas: Mapping[str, ScopeOptions] = field(default_factory=dict)
     volumes: tuple[VolumeSpec, ...] = ()
+    clusters: Mapping[str, ClusterSpec] = field(default_factory=dict)
     jobs: tuple[JobSpec, ...] = ()
     preserved: tuple[str, ...] = ()
     genie_spaces: tuple[str, ...] = ()
@@ -184,7 +206,7 @@ def _volume(key: str, raw: object) -> VolumeSpec:
 _JOB_KEYS = {"name", "select", "exclude", "contracts", "schedule", "timezone", "paused", "trigger_tables"}
 _JOB_KEYS |= {"trigger_condition", "trigger_min_seconds", "trigger_wait_seconds", "notify_start", "notify_success"}
 _JOB_KEYS |= {"notify_failure", "run_as_user", "run_as_service_principal", "max_concurrent_runs", "timeout_seconds"}
-_JOB_KEYS |= {"max_retries", "parameters", "tags", "targets", "environment"}
+_JOB_KEYS |= {"max_retries", "parameters", "tags", "targets", "environment", "cluster"}
 
 
 def _job(key: str, raw: object) -> JobSpec:
@@ -219,11 +241,49 @@ def _job(key: str, raw: object) -> JobSpec:
         tags=_strings(table, "tags", where),
         targets=_list(table, "targets", where),
         environment=_text(table, "environment", where),
+        cluster=_text(table, "cluster", where),
+    )
+
+
+_CLUSTER_KEYS = {"spark_version", "node_type_id", "num_workers", "min_workers", "max_workers", "single_node"}
+_CLUSTER_KEYS |= {"data_security_mode", "policy_id", "spark_conf", "custom_tags"}
+_SIZE_KEYS = ("num_workers", "min_workers", "max_workers")
+
+
+def _cluster(key: str, raw: object) -> ClusterSpec:
+    where = f"[bundle.clusters.{key}]"
+    table = _table(raw, where)
+    _check_keys(table, _CLUSTER_KEYS, where)
+    for required in ("spark_version", "node_type_id"):
+        if not _text(table, required, where):
+            raise _fail(where, f"{required} is required")
+    single = _flag(table, "single_node", where, default=False)
+    autoscale = "min_workers" in table or "max_workers" in table
+    sized = [name for name in _SIZE_KEYS if name in table]
+    if single and sized:
+        raise _fail(where, f"single_node excludes {', '.join(sized)}")
+    if autoscale and "num_workers" in table:
+        raise _fail(where, "num_workers and an autoscale range (min_workers, max_workers) are exclusive")
+    minimum, maximum = _count(table, "min_workers", where), _count(table, "max_workers", where)
+    if autoscale and not 1 <= minimum <= maximum:
+        raise _fail(where, "autoscale needs min_workers and max_workers with 1 <= min_workers <= max_workers")
+    return ClusterSpec(
+        key=key,
+        spark_version=_text(table, "spark_version", where),
+        node_type_id=_text(table, "node_type_id", where),
+        num_workers=_count(table, "num_workers", where, 1),
+        min_workers=minimum,
+        max_workers=maximum,
+        single_node=single,
+        data_security_mode=_text(table, "data_security_mode", where, "SINGLE_USER"),
+        policy_id=_text(table, "policy_id", where),
+        spark_conf=_strings(table, "spark_conf", where),
+        custom_tags=_strings(table, "custom_tags", where),
     )
 
 
 _BUNDLE_KEYS = {"wheel", "environment_version", "compute", "manage_catalogs", "manage_schemas", "catalogs", "schemas"}
-_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces"}
+_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces", "clusters"}
 
 
 def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
@@ -239,6 +299,11 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         if not NAME.fullmatch(key):
             where = "[bundle.volumes]"
             raise _fail(where, f"volume key {key!r} must match {NAME.pattern}")
+    clusters = _table(bundle.get("clusters", {}), "[bundle.clusters]")
+    for key in clusters:
+        if not NAME.fullmatch(key):
+            where = "[bundle.clusters]"
+            raise _fail(where, f"cluster key {key!r} must match {NAME.pattern}")
     return BundleSettings(
         wheel=_text(bundle, "wheel", "[bundle]"),
         environment_version=_text(bundle, "environment_version", "[bundle]", DEFAULT_ENVIRONMENT_VERSION),
@@ -256,6 +321,7 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         volumes=tuple(
             _volume(key, raw) for key, raw in sorted(_table(bundle.get("volumes", {}), "[bundle.volumes]").items())
         ),
+        clusters={key: _cluster(key, raw) for key, raw in sorted(clusters.items())},
         jobs=tuple(_job(key, raw) for key, raw in sorted(jobs.items())),
         preserved=_list(bundle, "preserved", "[bundle]"),
         genie_spaces=_list(bundle, "genie_spaces", "[bundle]"),

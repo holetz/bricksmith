@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import datetime as dt
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -39,12 +40,30 @@ class TableSpec:
 
 
 @dataclass(frozen=True)
+class OverrideSpec:
+    """A declared code-level override: a task may declare ``type`` for ``table.column`` until ``expires``."""
+
+    table: str
+    column: str
+    type: str
+    reason: str
+    author: str
+    expires: str
+
+    @property
+    def deadline(self) -> dt.date:
+        """The last day the declaration is valid."""
+        return dt.date.fromisoformat(self.expires)
+
+
+@dataclass(frozen=True)
 class Registry:
     """Base column definitions plus the tables that use them."""
 
     columns: dict[str, ColumnSpec] = field(default_factory=dict)
     tables: dict[str, TableSpec] = field(default_factory=dict)
     duplicates: tuple[str, ...] = ()
+    overrides: tuple[OverrideSpec, ...] = ()
 
     def resolve(self, table: str, column: str) -> ColumnSpec | None:
         """Return the column as seen by ``table`` (base plus override), or None if undefined."""
@@ -86,9 +105,27 @@ def _fields(data: dict[str, Any], where: str) -> dict[str, Any]:
     return out
 
 
+_OVERRIDE_KEYS = ("table", "column", "type", "reason", "author", "expires")
+
+
+def _parse_override(entry: dict[str, Any], where: str) -> OverrideSpec:
+    _check_keys(entry, frozenset(_OVERRIDE_KEYS), where)
+    values: dict[str, str] = {}
+    for key in _OVERRIDE_KEYS:
+        value = entry.get(key)
+        if not isinstance(value, str) or not value.strip():
+            fail(f"{where}: needs a non-empty string '{key}'")
+        values[key] = value.strip()
+    try:
+        dt.date.fromisoformat(values["expires"])
+    except ValueError:
+        fail(f"{where}: invalid date '{values['expires']}' in 'expires' (expected YYYY-MM-DD)")
+    return OverrideSpec(**values)
+
+
 def parse_registry(data: dict[str, Any], source: str = "registry") -> Registry:
     """Build a ``Registry`` from parsed TOML data, rejecting unknown keys and versions."""
-    _check_keys(data, frozenset({"version", "columns", "tables"}), source)
+    _check_keys(data, frozenset({"version", "columns", "tables", "overrides"}), source)
     if data.get("version") != FORMAT_VERSION:
         fail(f"{source}: unsupported or missing version (expected {FORMAT_VERSION})")
     columns: dict[str, ColumnSpec] = {}
@@ -114,7 +151,11 @@ def parse_registry(data: dict[str, Any], source: str = "registry") -> Registry:
             for col, values in entry.get("columns", {}).items()
         }
         tables[table] = TableSpec(table, str(entry.get("description", "")), tuple(grain), overrides)
-    return Registry(columns, tables, tuple(sorted(set(duplicates))))
+    overrides = tuple(
+        _parse_override(entry, f"{source}: override #{index}")
+        for index, entry in enumerate(data.get("overrides", []), start=1)
+    )
+    return Registry(columns, tables, tuple(sorted(set(duplicates))), overrides)
 
 
 def load_registry(path: Path | str) -> Registry:

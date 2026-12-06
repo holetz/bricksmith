@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-12-05T23:59:00-03:00"
+timestamp: "2026-12-06T21:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -61,6 +61,39 @@ run_as_service_principal = "<application-id>"
 Each selected bricksmith task runs through `bricksmith-run` with the project path of the deployed bundle files. A task that fails (or is blocked) ends `bricksmith-run` with exit code 5 and fails that job task, so the job run ends failed and orchestration and alerts see it. A monitor check that errors under the default `gate.on_error: warn` is recorded as an `error` outcome and does not fail the task; set `on_error: fail` to fail it. Redeploy the bundle after upgrading so the job installs a wheel with this behavior.
 Order inside the job mirrors the dependency graph.
 
+## Classic job clusters
+
+Jobs run on serverless compute unless a job names a classic cluster ([decision 0032](../decisions/0032-per-job-classic-compute.md)).
+Declare clusters in `[bundle.clusters.<name>]` and select one per job; `[bundle] compute` still accepts only
+`serverless`:
+
+```toml
+[bundle.clusters.heavy]
+spark_version = "15.4.x-scala2.12"   # required
+node_type_id = "n2-standard-8"       # required
+min_workers = 2                      # an autoscale range, or num_workers = 4, or single_node = true
+max_workers = 8
+data_security_mode = "SINGLE_USER"   # the default
+policy_id = "<cluster-policy-id>"    # optional
+spark_conf = { "spark.sql.shuffle.partitions" = "400" }
+custom_tags = { team = "analytics" }
+
+[jobs.nightly]
+select = ["main.sales.*"]
+cluster = "heavy"                    # omit for serverless
+```
+
+A job on a cluster renders `job_clusters` and gives every code-running task (bricksmith, notebook, script, wheel, JAR,
+`SparkSubmit`, dbt) its `job_cluster_key` and `libraries`, instead of the serverless `environments` entry. The wheel and
+task `libraries` become `whl`, `jar` or `pypi` libraries by suffix (`.whl`, `.jar`, anything else is a pip requirement).
+`single_node = true` sets `num_workers` to 0 and adds the single-node profile, master and tag unless you set them.
+`SparkSubmit` tasks and `SparkJar` tasks on any `environment_version` are allowed on a cluster. An unknown cluster name is
+`unknown_cluster`; a malformed cluster fails when the project file is read. One cluster per job; existing cluster ids,
+pools and per-task compute are not supported.
+
+Free Edition has serverless only, so cluster jobs are checked offline against the bundle schema; a live run on a classic
+cluster is **unproven** until someone runs it on a workspace that has one.
+
 ## Genie spaces
 
 A Genie space is declared in Python and rendered as a `genie_spaces` resource through `[bundle] genie_spaces`; see
@@ -108,7 +141,7 @@ class Publish(RunJob):
 | `PythonScript` | `path`, `parameters` |
 | `PythonWheel` | `package_name`, `entry_point`, `parameters`, `libraries` |
 | `SparkJar` | `main_class_name`, `parameters`, `libraries` |
-| `SparkSubmit` | `parameters` (refused: jobs run on serverless) |
+| `SparkSubmit` | `parameters` (only on a job that [selects a cluster](#classic-job-clusters)) |
 | `Sql` | `warehouse_id` and exactly one of `query_id`, `file` or `alert_id`; `parameters` |
 | `Dbt` | `commands`, `project_directory`, `profiles_directory`, `catalog`, `schema`, `warehouse_id` |
 | `Pipeline` | `pipeline_id`, `full_refresh` |
@@ -124,7 +157,7 @@ class Publish(RunJob):
 environment `dependencies`, a `SparkJar` entry (jar or volume path) joins `java_dependencies`. Entries of every task of a
 job are merged in order without duplicates. A job with a `SparkJar` task needs `environment_version = "4"` or later in
 `[bundle]`, else the build reports `unsupported_option`. `SparkSubmit` has no serverless form, so the build reports
-`unsupported_serverless_task`; use `SparkJar`.
+`unsupported_serverless_task`; use `SparkJar`, or run the job on a [classic cluster](#classic-job-clusters).
 
 Every workflow task also takes `timeout_seconds` and `max_retries`. Script and notebook paths are relative to the
 bundle root; notebook paths keep their extension (`src/report.py`, `src/report.ipynb`). The job task key derives
@@ -210,7 +243,7 @@ core = "core"
 
 [targets.dev]
 catalog_prefix = "dev_"      # prepended to every physical catalog
-schema_prefix = "{user}_"    # {user} and {branch} come from BRICKSMITH_USER / BRICKSMITH_BRANCH
+schema_prefix = "{user}_"    # {user}, {branch}, {workitem} and {variant} come from BRICKSMITH_<NAME>
 read_fallback = ["shared", "prod"]
 
 [targets.dev.mappings.schemas]
@@ -225,7 +258,9 @@ core = "core_shared"
 The target is the one in force: `--target` or `BRICKSMITH_TARGET`. A name is resolved in this order: an
 explicit context mapping wins as written; otherwise the target's mapping, then `[mappings]`, then the logical
 name, with the target's prefix in front. Placeholder values are lowercased and every character outside
-`[a-z0-9_]` becomes `_`, so `BRICKSMITH_BRANCH=feature/ABC-1` gives `feature_abc_1`. A missing value fails
+`[a-z0-9_]` becomes `_`, so `BRICKSMITH_BRANCH=feature/ABC-1` gives `feature_abc_1`. `{workitem}` and `{variant}`
+(`BRICKSMITH_WORKITEM`, `BRICKSMITH_VARIANT`) let a chain such as `read_fallback = ["variant", "prod"]` name each level
+per work item and variant; the plan prints which level every input is read from. A missing value fails
 with a configuration error. A target with no `[targets]` table, or no target at all, keeps the
 `[mappings]` names. `bricksmith bundle resources --target dev`, `bricksmith tasks graph --target dev` and
 `bricksmith run plan --target dev` all use the same names.
@@ -241,7 +276,7 @@ bricksmith bundle resources           # readable plan of schemas, volumes, jobs 
 bricksmith --json bundle resources --target prod > snapshot.json
 ```
 
-The snapshot is sorted and stable, so it can be committed and diffed. Unsupported task kinds, compute other
+The snapshot is sorted and stable, so it can be committed and diffed. Unsupported task kinds, bundle-wide compute other
 than serverless, a schedule combined with a trigger and similar mistakes fail here with a stable code, and
 `load_resources` refuses to return resources for an invalid project.
 
@@ -271,3 +306,26 @@ bricksmith --profile <profile> --target prod bundle apply plan.json --apply    #
 the saved plan, when the profile or target differs from the one saved, or when the saved plan deletes or recreates a
 resource and `--allow-destroy` is missing. With `--apply` it runs `databricks bundle deploy --plan` on the saved
 file, so the CLI applies the plan you reviewed rather than a fresh one.
+
+## Protect a target
+
+A target can be declared protected, so that a write or deploy reaches it only from the principals you name:
+
+```toml
+[targets.prod]
+protected = true
+origins = ["svc-pipeline"]   # the workspace identity (user name or service-principal id) allowed to write or deploy
+```
+
+`origins` is required on a protected target and refused on any other. The origin is the principal the context
+authenticates as, read from the workspace (`sdk` extra); nothing the caller states about itself counts, and a person
+and an agent are checked alike. Matching is exact and ignores case.
+
+- A real run (`bricksmith run apply`, `run_plan`) whose target is protected starts only from a declared origin;
+  `bundle apply --apply` and the Genie preflight deploy do the same right before `databricks bundle deploy`. Plans,
+  previews and dry runs look nobody up. A refusal exits 4 (`origin_not_authorized`) and lists the declared origins; an
+  identity that cannot be read is refused too (exit 3), never allowed.
+- A protected target is never a default: it fails as `BRICKSMITH_TARGET` in a loaded dotenv or as a project default
+  (exit 3), and cannot be the `[sandbox]` target. Select it on purpose with `--target` or the process environment.
+- This guards the library and its CLI. It does not replace workspace permissions, which still decide what a principal
+  can do.

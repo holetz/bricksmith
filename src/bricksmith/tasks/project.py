@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 PROJECT_FILE = "bricksmith.toml"
 DEFAULT_CATALOGS_ROOT = "catalogs"
 TARGET_NAME = re.compile(r"[a-z][a-z0-9_-]*")
-_TARGET_KEYS = {"catalog_prefix", "schema_prefix", "read_fallback", "mappings"}
+_TARGET_KEYS = {"catalog_prefix", "schema_prefix", "read_fallback", "mappings", "protected", "origins"}
 
 
 @dataclass(frozen=True)
@@ -30,6 +30,8 @@ class TargetNames:
     catalog_prefix: str = ""
     schema_prefix: str = ""
     read_fallback: tuple[str, ...] = ()
+    protected: bool = False
+    origins: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -81,6 +83,25 @@ def _names(data: Mapping[str, Any], key: str) -> dict[str, str]:
     return dict(sorted(table.items()))
 
 
+def _protection(where: str, table: Mapping[str, Any]) -> tuple[bool, tuple[str, ...]]:
+    """Read ``protected`` and ``origins``; a protected target needs at least one origin and others declare none."""
+    protected = table.get("protected", False)
+    if not isinstance(protected, bool):
+        msg = f"{where}: protected must be true or false"
+        raise ConfigError(msg)
+    origins = table.get("origins", [])
+    if not isinstance(origins, list) or not all(isinstance(item, str) and item.strip() for item in origins):
+        msg = f"{where}: origins must be a list of non-empty principal names"
+        raise ConfigError(msg)
+    if protected and not origins:
+        msg = f"{where}: a protected target must declare origins, the principals allowed to write or deploy to it"
+        raise ConfigError(msg)
+    if origins and not protected:
+        msg = f"{where}: origins apply only to a protected target; set protected = true or remove them"
+        raise ConfigError(msg)
+    return protected, tuple(dict.fromkeys(item.strip() for item in origins))
+
+
 def _target(name: str, table: object) -> TargetNames:
     where = f"{PROJECT_FILE}: [targets.{name}]"
     if not TARGET_NAME.fullmatch(name):
@@ -105,6 +126,7 @@ def _target(name: str, table: object) -> TargetNames:
     if not isinstance(mappings, dict) or set(mappings) - {"catalogs", "schemas"}:
         msg = f"{where}: mappings holds only catalogs and schemas tables"
         raise ConfigError(msg)
+    protected, origins = _protection(where, table)
     return TargetNames(
         name=name,
         catalogs=_names(mappings, "catalogs"),
@@ -112,6 +134,8 @@ def _target(name: str, table: object) -> TargetNames:
         catalog_prefix=str(prefixes["catalog_prefix"]),
         schema_prefix=str(prefixes["schema_prefix"]),
         read_fallback=tuple(fallback),
+        protected=protected,
+        origins=origins,
     )
 
 

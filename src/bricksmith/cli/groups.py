@@ -3,9 +3,11 @@
 GROUPS: tuple[str, ...] = (
     "bricksmith.cli.context_group",
     "bricksmith.cli.env_group",
+    "bricksmith.cli.doctor_group",
     "bricksmith.io.cli",
     "bricksmith.registry.cli",
     "bricksmith.cli.tasks_group",
+    "bricksmith.description.cli",
     "bricksmith.runner.cli",
     "bricksmith.dab.cli",
     "bricksmith.evolution.cli",

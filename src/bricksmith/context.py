@@ -11,8 +11,9 @@ from bricksmith import env
 from bricksmith.errors import ConfigError, ValidationError
 from bricksmith.params import Scalar, validate_parameters
 
-#: The placeholders a target name prefix may use (``{user}``, ``{branch}``), read from ``BRICKSMITH_<KEY>``.
-NAMING_KEYS = ("branch", "user")
+#: The placeholders a target name prefix may use (``{user}``, ``{branch}``, ``{workitem}``, ``{variant}``), read
+#: from ``BRICKSMITH_<KEY>``.
+NAMING_KEYS = ("branch", "user", "variant", "workitem")
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -124,8 +125,8 @@ def resolve_context(  # noqa: PLR0913 - one keyword per documented explicit sett
 
     ``environ`` defaults to the process environment, read now and never modified. Only the
     selected environment's fields are read, so a half-configured other environment is ignored.
-    ``naming`` holds the ``user``/``branch`` values of target name prefixes; each falls back to
-    ``BRICKSMITH_USER`` / ``BRICKSMITH_BRANCH`` through the same layers.
+    ``naming`` holds the ``user``/``branch``/``workitem``/``variant`` values of target name prefixes; each falls
+    back to ``BRICKSMITH_<KEY>`` through the same layers.
     """
     process = os.environ if environ is None else environ
     explicit = {

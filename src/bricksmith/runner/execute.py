@@ -43,6 +43,7 @@ if TYPE_CHECKING:
     from bricksmith.ops.events import EventSink
     from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan import Plan
+    from bricksmith.protection import PrincipalLookup
     from bricksmith.runner.inputs import InputInspector, InputProblem
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.metrics import SparkMetrics
@@ -316,6 +317,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     durations: Mapping[str, float] | None = None,
     max_weight: int | None = None,
     spark_metrics: SparkMetrics | None = None,
+    origin_lookup: PrincipalLookup | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -353,6 +355,10 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     order. With ``max_weight`` the total ``weight`` of the running tasks (each task's ``ops`` weight, default 1)
     stays within it; a task heavier than the limit runs alone.
 
+    When ``execution.bundle_target`` is a protected target of the project (see :mod:`bricksmith.protection`), a real
+    run starts only if the caller's workspace principal is a declared origin; ``origin_lookup`` replaces the workspace
+    lookup (tests, custom authentication). A dry run never looks anyone up.
+
     With ``spark_metrics`` (:class:`bricksmith.runner.metrics.SparkMetrics`) each task run gets a Spark job group of
     its own and its result, report entry and ``task_finished`` event carry one ``spark`` row of resource metrics
     (CPU time, I/O, shuffle and spill bytes, job and stage counts); without it nothing is collected.
@@ -368,7 +374,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     if max_weight is not None and max_weight < 1:
         msg = "max_weight must be at least 1"
         raise ValidationError(msg)
-    commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision)
+    commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:
         stream.emit(RUN_STARTED, fields={"concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries)})
@@ -415,6 +421,7 @@ def task_worker(  # noqa: PLR0913 - the per-task settings of run_plan
     events: EventSink | None = None,
     input_inspector: InputInspector | None = None,
     revision: str | None = None,
+    origin_lookup: PrincipalLookup | None = None,
 ) -> Callable[[PlanEntry], TaskResult]:
     """Return the callable that runs one entry of ``plan`` exactly as :func:`run_plan` does (retries, guards, events).
 
@@ -425,7 +432,7 @@ def task_worker(  # noqa: PLR0913 - the per-task settings of run_plan
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
         raise PlanError(msg)
     check_authorization(plan)
-    commit, tag = _origin(project_root, execution, revision)
+    commit, tag = _origin(project_root, execution, revision, origin_lookup)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     return _Worker(
         Path(project_root), execution, table_io, _granted(plan), retry or RetryPolicy(), loader, sleep, externals,
@@ -439,10 +446,20 @@ def _granted(plan: Plan) -> frozenset[tuple[str, str]]:
 
 
 def _origin(
-    project_root: Path | str, execution: ExecutionContext, revision: str | None
+    project_root: Path | str,
+    execution: ExecutionContext,
+    revision: str | None,
+    origin_lookup: PrincipalLookup | None = None,
 ) -> tuple[str, SandboxTag | None]:
-    """Return the code revision of a real run and its sandbox owner tag (refused before the run without an owner)."""
+    """Return the code revision of a real run and its sandbox owner tag.
+
+    The run is refused before it starts when it targets a protected target from an undeclared origin, or a sandbox
+    without an owner.
+    """
+    from bricksmith.protection import require_origin  # noqa: PLC0415 - reads bricksmith.toml only for a real run
     from bricksmith.sandbox.tag import sandbox_tag  # noqa: PLC0415 - reads bricksmith.toml only for a real run
+
+    require_origin(project_root, execution, "write", lookup=origin_lookup)
 
     commit = revision if revision is not None else code_revision(str(project_root))
     return commit, sandbox_tag(project_root, execution, revision=commit)
