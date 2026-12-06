@@ -7,15 +7,17 @@ owns the artifact format (``save``/``load``). Heavy libraries are imported insid
 
 from __future__ import annotations
 
+import contextlib
 import importlib
 import math
+import os
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.mlops.errors import FeatureContractError, ModelError
 from bricksmith.mlops.meta import capture_runtime
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.mlops.spec import ModelSpec
@@ -57,6 +59,31 @@ class ModelAdapter(Protocol):
     def dependencies(self) -> dict[str, str]:
         """Return the installed versions that the artifact depends on."""
         ...
+
+
+#: MLflow switches that, left on, make a save read the working directory's uv project: ``uv export`` feeds the
+#: inferred requirements and ``uv.lock``, ``pyproject.toml`` and ``.python-version`` are copied into the model.
+UV_PROJECT_SWITCHES = ("MLFLOW_UV_AUTO_DETECT", "MLFLOW_LOG_UV_FILES")
+
+
+@contextlib.contextmanager
+def isolated_model_environment() -> Iterator[None]:
+    """Turn MLflow's uv project detection off for one save, restoring every switch afterwards.
+
+    A saved model then carries only its declared (or model-inferred) requirements, never the lock file and manifest
+    of whatever project the process happens to run from. The switches are read at call time, so this works for any
+    flavor's ``save_model``.
+    """
+    previous = {name: os.environ.get(name) for name in UV_PROJECT_SWITCHES}
+    os.environ.update(dict.fromkeys(UV_PROJECT_SWITCHES, "false"))
+    try:
+        yield
+    finally:
+        for name, value in previous.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
 
 
 def contract_of(spec: ModelSpec) -> tuple[tuple[str, str], ...]:
@@ -161,7 +188,8 @@ class SklearnAdapter:
 
         sample = feature_frame(features, rows[:5])
         signature = infer_signature(sample, model.predict(sample))  # type: ignore[attr-defined]
-        flavor.save_model(model, str(path), signature=signature)
+        with isolated_model_environment():
+            flavor.save_model(model, str(path), signature=signature)
 
     def load(self, path: Path) -> object:
         """Load the sklearn model without going through any registry."""
