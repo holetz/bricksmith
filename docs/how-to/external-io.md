@@ -88,12 +88,12 @@ written in 1 MiB chunks and never loaded whole, and the SHA-256 of the exact byt
 with the byte count.
 
 ```python
-sent = store.upload_file("exports/big.parquet", "/tmp/big.parquet")      # FileTransfer(path, size, sha256)
-got = store.download_file("exports/big.parquet", "/tmp/copy.parquet")    # appears only when complete
+sent = store.upload_file("exports/big.parquet", "/tmp/big.parquet")  # FileTransfer(path, size, sha256)
+got = store.download_file("exports/big.parquet", "/tmp/copy.parquet")  # appears only when complete
 assert sent.sha256 == got.sha256
-store.mkdir("exports/2026/05")                                           # parents included
-store.list("exports", recursive=True)                                    # names like 2026/05/a.csv, directories too
-store.delete("exports", recursive=True)                                  # a non-empty directory needs recursive=True
+store.mkdir("exports/2026/05")  # parents included
+store.list("exports", recursive=True)  # names like 2026/05/a.csv, directories too
+store.delete("exports", recursive=True)  # a non-empty directory needs recursive=True
 ```
 
 A download lands in a temporary sibling and is renamed once the body is complete, so a failed
