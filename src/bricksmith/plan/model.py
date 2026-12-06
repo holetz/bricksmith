@@ -33,6 +33,7 @@ class Selection:
     ``done`` lists the tasks a previous run finished; ``task_id@period`` marks one period of a period task done.
     ``present`` lists the ``task_id@period`` pairs skipped because the period already had rows;
     ``batch`` lists the period ends (ISO) a batch plan holds, in order, and then ``period`` stays empty.
+    ``segments`` pairs each segment dimension with the values a segment rerun rebuilds (empty: the whole period).
     """
 
     roots: tuple[str, ...] = ()
@@ -49,16 +50,19 @@ class Selection:
     fallback: tuple[tuple[str, str], ...] = ()
     present: tuple[str, ...] = ()
     batch: tuple[str, ...] = ()
+    segments: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; the period and fallback fields appear only when set."""
+        """Return the serializable form; the period, fallback and segment fields appear only when set."""
         dates = {k: v for k, v in (("period", self.period), ("today", self.today)) if v}
         exact = {"period_exact": True} if self.period_exact else {}
         fallback = {"fallback": dict(self.fallback)} if self.fallback else {}
         present = {"present": list(self.present)} if self.present else {}
         batch = {"batch": list(self.batch)} if self.batch else {}
+        segments = {"segments": segments_dict(self.segments)} if self.segments else {}
         return {
             **dates,
+            **segments,
             **exact,
             **fallback,
             **present,
@@ -91,7 +95,18 @@ class Selection:
             fallback=tuple(sorted(dict(data.get("fallback") or {}).items())),
             present=tuple(data.get("present", ())),
             batch=tuple(data.get("batch", ())),
+            segments=segments_tuple(data.get("segments")),
         )
+
+
+def segments_tuple(data: Mapping[str, Any] | None) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Return ``{dimension: [values]}`` as sorted ``(dimension, values)`` pairs (empty for ``None``)."""
+    return tuple((str(k), tuple(str(v) for v in values)) for k, values in sorted((data or {}).items()))
+
+
+def segments_dict(pairs: tuple[tuple[str, tuple[str, ...]], ...]) -> dict[str, list[str]]:
+    """Return ``(dimension, values)`` pairs as the serializable ``{dimension: [values]}``."""
+    return {k: list(values) for k, values in pairs}
 
 
 @dataclass(frozen=True)
@@ -169,10 +184,13 @@ class PlanEntry:
     sinks: tuple[str, ...] = ()
     ops: Mapping[str, object] = field(default_factory=dict)
     period: Period | None = None
+    segments: tuple[tuple[str, tuple[str, ...]], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``sinks``, ``ops`` (declared sizes) and ``period`` appear only when present."""
+        """Return the serializable form; ``sinks``, ``ops``, ``period`` and ``segments`` appear only when present."""
         extra: dict[str, object] = {"sinks": list(self.sinks)} if self.sinks else {}
+        if self.segments:
+            extra["segments"] = segments_dict(self.segments)
         if self.ops:
             extra["ops"] = dict(self.ops)
         if self.period is not None:
@@ -210,6 +228,7 @@ class PlanEntry:
             sinks=tuple(data.get("sinks", ())),
             ops=dict(data.get("ops") or {}),
             period=_period(data.get("period")),
+            segments=segments_tuple(data.get("segments")),
         )
 
 

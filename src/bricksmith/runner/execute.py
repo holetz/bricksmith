@@ -45,6 +45,7 @@ if TYPE_CHECKING:
     from bricksmith.plan import Plan
     from bricksmith.runner.inputs import InputInspector, InputProblem
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.metrics import SparkMetrics
     from bricksmith.sandbox.tag import SandboxTag
     from bricksmith.tasks.base import Task
 
@@ -94,9 +95,17 @@ class _Worker:
     plan_fingerprint: str = ""
     revision: str = ""
     sandbox: Mapping[str, str] | None = None
+    spark_metrics: SparkMetrics | None = None
 
     def __call__(self, entry: PlanEntry) -> TaskResult:
-        result = self._execute(entry)
+        tracking = self.spark_metrics.begin(entry.task_id, self.run_id) if self.spark_metrics is not None else None
+        try:
+            result = self._execute(entry)
+        finally:
+            if tracking is not None:
+                tracking.release()
+        if tracking is not None and result.attempts > 0:
+            result = replace(result, spark=tracking.row(attempts=result.attempts, seconds=result.seconds))
         _emit_finished(self.events, entry, result)
         return result
 
@@ -256,6 +265,8 @@ def _emit_finished(events: RunEvents | None, entry: PlanEntry, result: TaskResul
         fields["stability"] = [dict(s) for s in result.stability]
     if result.model_monitoring:
         fields["model_monitoring"] = [dict(m) for m in result.model_monitoring]
+    if result.spark:
+        fields["spark"] = dict(result.spark)
     events.emit(
         TASK_FINISHED,
         task_id=result.task_id,
@@ -304,6 +315,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     revision: str | None = None,
     durations: Mapping[str, float] | None = None,
     max_weight: int | None = None,
+    spark_metrics: SparkMetrics | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -340,6 +352,10 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     over the run log) ready entries start in order of longest remaining path, ties in plan order; without, in plan
     order. With ``max_weight`` the total ``weight`` of the running tasks (each task's ``ops`` weight, default 1)
     stays within it; a task heavier than the limit runs alone.
+
+    With ``spark_metrics`` (:class:`bricksmith.runner.metrics.SparkMetrics`) each task run gets a Spark job group of
+    its own and its result, report entry and ``task_finished`` event carry one ``spark`` row of resource metrics
+    (CPU time, I/O, shuffle and spill bytes, job and stage counts); without it nothing is collected.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -378,6 +394,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
         input_inspector=input_inspector, slices=period_slices(plan.entries),
         plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
+        spark_metrics=spark_metrics,
     )  # fmt: skip
     _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
     for entry in pending:

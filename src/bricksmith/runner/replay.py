@@ -21,7 +21,7 @@ def replay_plan(plan: Plan, report: RunReport, graph: TaskGraph) -> Plan:
 
     Roots are the failed, blocked and not-run tasks of ``report``; tasks that succeeded are marked
     done (listed as skipped, so their dependents are satisfied); the filters, static handling,
-    direction, read fallback and periods of the original selection are kept: a dated plan replays the
+    direction, read fallback, segments and periods of the original selection are kept: a dated plan replays the
     same reference date (or ``today``), and a batch plan replays its period ends, where a period that
     succeeded (``task_id@period``) is done and only the undone periods run. The result is a fresh plan: it needs its own
     review and its own authorizations.
@@ -45,6 +45,7 @@ def replay_plan(plan: Plan, report: RunReport, graph: TaskGraph) -> Plan:
         "done": (*s.done, *report.ids(SUCCEEDED)),
         "present": s.present,
         "fallback": dict(s.fallback),
+        "segments": dict(s.segments),
     }
     if s.batch:
         return build_batch_plan(graph, [date.fromisoformat(end) for end in s.batch], **options)

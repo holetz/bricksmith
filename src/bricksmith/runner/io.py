@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 from bricksmith.errors import ConfigError, ValidationError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
@@ -29,6 +29,27 @@ class TableIO(Protocol):
         ``options`` are the task's write options plus ``target``, ``protected`` and ``granted``.
         """
         ...
+
+
+#: Segment dimensions and the values a segment rerun keeps, as ``(dimension, values)`` pairs.
+type Segments = Sequence[tuple[str, Sequence[str]]]
+
+
+def segment_filter(
+    physical: str, columns: Iterable[str], segments: Segments
+) -> tuple[tuple[str, tuple[str, ...]], ...]:
+    """Return the segment dimensions ``physical`` carries, with their values; refuse a table that carries none.
+
+    A table with some of the dimensions is filtered on those it has; one with none of them cannot be
+    narrowed, so a ``segmented`` read of it is refused rather than returned whole.
+    """
+    present = set(columns)
+    kept = tuple((dimension, tuple(values)) for dimension, values in segments if dimension in present)
+    if not kept:
+        names = ", ".join(dimension for dimension, _ in segments)
+        msg = f"a segmented read of {physical!r} needs one of the segment columns {names}; read it whole instead"
+        raise ValidationError(msg)
+    return kept
 
 
 class ExternalProvider(Protocol):
@@ -61,6 +82,17 @@ class InMemoryTableIO:
                 msg = f"table {physical!r} does not exist"
                 raise ValidationError(msg)
             return self.tables[physical]
+
+    def read_segment(self, physical: str, segments: Segments) -> object:
+        """Return the stored rows (mappings) whose segment columns hold one of the selected values."""
+        data = self.read(physical)
+        if not isinstance(data, list | tuple) or not all(isinstance(row, dict) for row in data):  # pyright: ignore[reportUnknownVariableType]
+            msg = f"the in-memory table {physical!r} is not a list of rows; it cannot be read by segment"
+            raise ValidationError(msg)
+        rows: list[dict[str, object]] = list(data)  # pyright: ignore[reportUnknownArgumentType]
+        columns = {column for row in rows for column in row}
+        kept = segment_filter(physical, columns, segments)
+        return [row for row in rows if all(str(row.get(d)) in values for d, values in kept)]
 
     def write(
         self,

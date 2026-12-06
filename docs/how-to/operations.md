@@ -1,14 +1,14 @@
 ---
 type: how-to
-title: "Operations: events, reports, readiness, alerts and budgets"
-description: "How to record run events and use reports, readiness checks, alerts and budgets."
+title: "Operations: events, reports, readiness, alerts, budgets and code backup"
+description: "How to record run events and use reports, readiness checks, alerts, budgets and workspace code backup."
 resource: "src/bricksmith/ops/**"
 timestamp: "2026-10-16T00:32:19-03:00"
 audience: both
 authority: current
 ---
 
-# Operations: events, reports, readiness, alerts and budgets
+# Operations: events, reports, readiness, alerts, budgets and code backup
 
 ```python
 from bricksmith.ops import JsonLinesSink
@@ -115,3 +115,42 @@ scan_bytes = 2_000_000_000
 `bricksmith ops explain --task ...` lists expensive operations and budget violations before anything runs (exit 4
 on violation). Sizes are only what you declare; tasks without one are listed as unchecked. The two monthly spend
 keys are not run limits: the [Costs screen](costs.md) compares them with the billing system tables.
+
+## Back up workspace code to a volume
+
+```toml
+[ops.backup]
+folders = ["/Workspace/Shared/analytics", "/Workspace/Users/someone@example.com/notebooks"]
+volume = "main.ops.code_backups"
+prefix = "nightly"            # optional path before the date folder
+extensions = [".py", ".sql"]  # optional; replaces the default allow-list
+max_file_bytes = 5_242_880    # optional; larger files are skipped
+include_git_folders = false   # Databricks Git folders already live in a remote
+```
+
+```bash
+bricksmith --profile <profile> ops backup-code                  # preview: what each archive would hold
+bricksmith --profile <profile> ops backup-code --apply          # write the archives
+bricksmith --profile <profile> ops backup-code --folder /Workspace/Shared/x --volume c.s.v --apply
+```
+
+Each folder is walked recursively and written as one archive, `<volume>/[<prefix>/]<YYYY-MM-DD>/<folder>.tgz`
+(the UTC date; `--date` reruns a day). `<folder>` is the folder's last path segment, so two folders with the same
+last segment are refused. Only code is kept: files whose extension is on the allow-list (`.py .sql .scala .r .ipynb
+.json .yaml .yml .toml .md .txt .sh .cfg .ini` by default, case-insensitive) and notebooks, exported as source with
+their language extension (`.py`, `.sql`, `.scala`, `.r`). Hidden files and folders (`.git` included), Databricks Git
+folders (unless `--include-git-folders`), files over the size cap and other object types are skipped, and the report
+names each skip with its reason. Every folder is listed before anything is written, so a missing folder writes
+nothing. Flags override `[ops.backup]`; an explicit profile is required.
+
+The command is preview by default, so a job task runs it with `--apply`, for example a Python wheel task with the
+`bricksmith` entry point and the parameters `["--profile", "...", "ops", "backup-code", "--apply"]`, or calls the
+library from a task:
+
+```python
+from bricksmith.io import files_api_client
+from bricksmith.ops import BackupConfig, SdkWorkspaceSource, run_backup
+
+config = BackupConfig(folders=("/Workspace/Shared/analytics",), volume="main.ops.code_backups")
+report = run_backup(SdkWorkspaceSource(clients.workspace()), files_api_client(clients), config)
+```
