@@ -30,7 +30,8 @@ a task it does not name exports `"duration_seconds": null`.
 ## What a description holds
 
 - **`tasks`** — `id` (unique), `name`, `kind` (free text: what the engine calls it), `outputs` (logical
-  names), `enabled` (default `true`), optional `scope` and `duration_seconds`.
+  names), `enabled` (default `true`), optional `scope`, `duration_seconds`, and the source `path` (project-relative)
+  with its `line`; `line` needs `path`. The export fills both.
 - **`outputs`** — the logical `name`, the `physical` object it maps to, its `producers` (task ids) and its
   declared `columns` (`name`, `type`, optional `comment`). Empty `columns` means *undeclared*, not *no
   columns*.
@@ -59,6 +60,16 @@ Every document carries `"format": "bricksmith.project-description"` and an integ
 strict: an unknown format, an unknown key at any level, a dangling task reference or a version outside the
 supported list is refused, naming the supported versions. A change to a field's meaning, or a new required field,
 publishes a new version with a migration note here; within a version, nothing changes. Supported: **1**.
+
+Migration note: task `path` and `line` were added to version 1 as optional keys, since a new optional field neither
+changes a meaning nor is required. A reader older than this addition refuses a document that carries them; a document
+without them reads the same as before.
+
+## Who reads it
+
+`bricksmith tasks affected` and `tasks list --affected` ([Affected selection](affected.md)), `catalog render`
+([Catalog](catalog.md)) and `bricksmith-mcp` ([MCP server](mcp-server.md)) each take `--description FILE` in place of
+task discovery. A description alone is enough: no task module has to be present.
 
 ## JSON Schema (version 1)
 
