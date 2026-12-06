@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import textwrap
 from datetime import date
@@ -9,9 +10,12 @@ from typing import TYPE_CHECKING, cast
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, EXIT_VALIDATION
 from bricksmith.experiments import InMemoryStore
+from bricksmith.quality import RegressionReport
+from bricksmith.quality import cli as quality_cli
 from bricksmith.quality.counterfactual import MATERIALIZED, PINNED, run_counterfactual
 from bricksmith.quality.errors import QualityError
 from bricksmith.runner import InMemoryTableIO
@@ -241,3 +245,30 @@ def test_a_target_without_a_key_needs_one(tmp_path: Path) -> None:
         tmp_path, task="main.sales.plain", rev_a="HEAD", rev_b="HEAD", period=DAY, context=CTX, table_io=io, keys=["id"]
     )
     assert result.report.verdict == "pass"
+
+
+def test_cli_counterfactual_emits_the_result_and_the_gate_exit_code(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    io = InMemoryTableIO({ORDERS: [dict(r) for r in ROWS]})
+    monkeypatch.setattr(quality_cli, "_counterfactual_io", lambda _args: (io, None))
+    out = tmp_path / "gate.json"
+    base = ["quality", "counterfactual", "--project", str(repo / "project"), "--task", TASK, "--period", "2026-11-03"]
+    assert main([*base, "--rev-a", "HEAD~2", "--rev-b", "HEAD", "--json"]) == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["regression"]["verdict"] == "pass"
+    assert payload["runs"]["b"]["revision"] == "HEAD"
+    changed = [*base, "--rev-a", "HEAD~2", "--rev-b", "HEAD~1", "--sample-limit", "5", "--report-out", str(out)]
+    assert main(changed) == EXIT_VALIDATION
+    assert "FAIL main.sales.totals" in capsys.readouterr().out
+    report = RegressionReport.from_dict(json.loads(out.read_text(encoding="utf-8")))
+    assert report.comparisons[TOTALS].rows_with_differences == 1
+    tolerant = [*base, "--rev-a", "HEAD~2", "--rev-b", "HEAD~1", "--tolerance", "amount=abs:20", "--key", "id"]
+    assert main(tolerant) == EXIT_OK
+    assert io.writes == []
+
+
+def test_cli_counterfactual_needs_a_valid_period(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(quality_cli, "_counterfactual_io", lambda _args: (InMemoryTableIO(), None))
+    argv = ["quality", "counterfactual", "--project", str(repo / "project"), "--task", TASK]
+    assert main([*argv, "--rev-a", "HEAD", "--rev-b", "HEAD", "--period", "soon"]) == EXIT_VALIDATION
