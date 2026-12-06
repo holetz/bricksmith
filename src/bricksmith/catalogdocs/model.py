@@ -2,14 +2,17 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
 from bricksmith.registry.metadata import sensitivity_coverage
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from bricksmith.graph.model import TaskGraph
     from bricksmith.registry.model import Registry
+    from bricksmith.storage.provenance import WriteProvenance
 
 CATALOG_VERSION = 1
 DOCUMENTED = "documented"
@@ -38,6 +41,7 @@ class TableDoc:
     description: str = ""
     grain: tuple[str, ...] = ()
     columns: tuple[ColumnDoc, ...] = ()
+    last_write: WriteProvenance | None = None
 
 
 @dataclass(frozen=True)
@@ -106,9 +110,16 @@ def _table(name: str, physical: str, producers: tuple[str, ...], registry: Regis
     )
 
 
-def build_catalog(graph: TaskGraph, registry: Registry | None = None) -> CatalogReport:
-    """Build the report from the graph and, when given, the registry; no I/O, no data access."""
+def build_catalog(
+    graph: TaskGraph, registry: Registry | None = None, provenance: Mapping[str, WriteProvenance] | None = None
+) -> CatalogReport:
+    """Build the report from the graph and, when given, the registry and the last-write provenance by physical name.
+
+    Nothing here does I/O or reads data; ``provenance`` is whatever the caller already read.
+    """
     tables = tuple(sorted((_table(o.name, o.physical, o.producers, registry) for o in graph.outputs), key=_name))
+    if provenance:
+        tables = tuple(replace(t, last_write=provenance.get(t.physical)) for t in tables)
     keys = {k for t in tables if t.status == DOCUMENTED for k in (t.name, t.physical)}
     coverage = None
     if registry is not None:

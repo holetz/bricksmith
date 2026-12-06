@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, ClassVar, cast
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.base import Task, kind_of
 from bricksmith.tasks.declaration import FIELDS, TaskDeclaration, make_declaration
+from bricksmith.tasks.sqltext import placeholders, substitute_placeholders
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -553,6 +554,8 @@ class _SqlObject(Task):
     def run(self, ctx: TaskContext) -> object:
         """Write the SQL text ``build`` returns."""
         statement = self.build(ctx)
+        if isinstance(statement, str) and placeholders(statement):
+            statement = substitute_placeholders(statement, ctx.resolve)
         ctx.write(ctx.entry.targets[0].name, statement)
         return statement
 
@@ -639,7 +642,14 @@ class MetricView(_SqlObject, builtin=True):
         resolved: dict[str, object] = {}
         if self.source_output:
             resolved["source"] = ctx.resolve(self.source_output)
+        elif self.source and placeholders(self.source):
+            resolved["source"] = substitute_placeholders(self.source, ctx.resolve)
         joins = {str(j["name"]): ctx.resolve(str(j["output"])) for j in self.joins if "output" in j}
+        joins |= {
+            str(j["name"]): substitute_placeholders(str(j["source"]), ctx.resolve)
+            for j in self.joins
+            if "output" not in j and placeholders(str(j.get("source", "")))
+        }
         if joins:
             resolved["joins"] = joins
         if resolved:

@@ -132,14 +132,22 @@ def check_predicate(node: object, what: str = "predicate") -> dict[str, Any]:  #
 
 @dataclass(frozen=True)
 class Rule:
-    """A named predicate: an exclusion reason or a segment."""
+    """A named predicate: an exclusion reason or a segment.
+
+    A segment marked ``passthrough`` has no model of its own: a segmented predict task passes its rows
+    through with null scores, and segmented train and evaluate tasks get no node for it.
+    """
 
     name: str
     where: Mapping[str, Any]
+    passthrough: bool = False
 
     def to_dict(self) -> dict[str, Any]:
-        """Return the plain form."""
-        return {"name": self.name, "where": dict(self.where)}
+        """Return the plain form (``passthrough`` only when set, so existing hashes do not move)."""
+        plain: dict[str, Any] = {"name": self.name, "where": dict(self.where)}
+        if self.passthrough:
+            plain["passthrough"] = True
+        return plain
 
 
 @dataclass(frozen=True)
@@ -238,8 +246,26 @@ class ModelSpec:
         """Return the SHA-256 of the canonical configuration."""
         return hashlib.sha256(json.dumps(self.to_dict(), sort_keys=True).encode()).hexdigest()
 
+    def segment_names(self, *, passthrough: bool | None = None) -> tuple[str, ...]:
+        """Return the declared segment names in order; ``passthrough`` keeps only those with (or without) a model."""
+        return tuple(s.name for s in self.segments if passthrough is None or s.passthrough == passthrough)
 
-def _rules(value: object, what: str) -> tuple[Rule, ...]:
+    def segment(self, name: str) -> Rule:
+        """Return the declared segment ``name``; an unknown name is refused."""
+        for rule in self.segments:
+            if rule.name == name:
+                return rule
+        known = ", ".join(self.segment_names()) or "none"
+        msg = f"model {self.model!r} declares no segment {name!r} (declared: {known})"
+        raise DatasetError(msg)
+
+
+def segment_model_name(model: str, segment: str) -> str:
+    """Return the model name of one segment, ``<model>__<segment>`` (double underscore: no clash with ``_``)."""
+    return f"{model}__{segment}"
+
+
+def _rules(value: object, what: str, *, segments: bool = False) -> tuple[Rule, ...]:
     if value is None:
         return ()
     if not isinstance(value, list):
@@ -248,9 +274,13 @@ def _rules(value: object, what: str) -> tuple[Rule, ...]:
     rules: list[Rule] = []
     for item in value:
         data = _mapping(item, what)
-        _unknown(data, ("name", "where"), what)
+        _unknown(data, ("name", "where", "passthrough") if segments else ("name", "where"), what)
         name = _ident(data.get("name"), f"{what} name")
-        rules.append(Rule(name, check_predicate(data.get("where"), f"{what} {name}")))
+        passthrough = data.get("passthrough", False)
+        if not isinstance(passthrough, bool):
+            msg = f"{what} {name}: passthrough must be true or false"
+            raise DatasetError(msg)
+        rules.append(Rule(name, check_predicate(data.get("where"), f"{what} {name}"), passthrough))
     if len({r.name for r in rules}) != len(rules):
         msg = f"{what} names must be unique"
         raise DatasetError(msg)
@@ -333,7 +363,7 @@ def parse_spec(data: Mapping[str, Any]) -> ModelSpec:  # noqa: C901, PLR0915 - o
         label=label,
         reference_date=reference,
         sample=sample,
-        segments=_rules(root.get("segments"), "segments"),
+        segments=_rules(root.get("segments"), "segments", segments=True),
         exclusions=_rules(root.get("exclusions"), "exclusions"),
         split=split,
     )

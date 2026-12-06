@@ -13,8 +13,21 @@ from bricksmith.errors import EXIT_OK, ConfigError, UsageError
 if TYPE_CHECKING:
     import argparse
 
+    from bricksmith.graph.model import TaskGraph
+    from bricksmith.storage.provenance import WriteProvenance
+
 # Exemption expiry is a gate concern; pinning the date keeps catalog bytes independent of the clock.
 _CATALOG_DATE = date.min
+
+
+def _live_provenance(args: argparse.Namespace, graph: TaskGraph) -> dict[str, WriteProvenance]:
+    """Read the last-write provenance of every output from its Delta history (a read-only query per table)."""
+    from bricksmith.cli.common import context_from_args  # noqa: PLC0415
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration, loaded where used
+    from bricksmith.storage.provenance import read_all  # noqa: PLC0415
+
+    physicals = sorted({o.physical for o in graph.outputs})
+    return dict(read_all(Clients(context_from_args(args)).spark(), physicals))
 
 
 def _render(args: argparse.Namespace) -> int:
@@ -27,7 +40,8 @@ def _render(args: argparse.Namespace) -> int:
         msg = f"{config} not found: --project must be a project root holding bricksmith.toml"
         raise ConfigError(msg)
     registry = load_registry(args.registry) if args.registry else None
-    report = build_catalog(load_graph(args.project, today=_CATALOG_DATE), registry)
+    graph = load_graph(args.project, today=_CATALOG_DATE)
+    report = build_catalog(graph, registry, _live_provenance(args, graph) if args.live else None)
     text = to_json(report) if args.format == "json" or args.json else to_markdown(report)
     if args.output:
         try:
@@ -48,5 +62,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     render.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     render.add_argument("--registry", help="column registry TOML; absent means incomplete metadata")
     render.add_argument("--format", choices=("markdown", "json"), default="markdown")
+    render.add_argument(
+        "--live",
+        action="store_true",
+        help="also read each table's last write (task, run, plan, revision) from its Delta history; needs a workspace",
+    )
     render.add_argument("--output", help="write to this file instead of stdout")
     render.set_defaults(handler=_render)

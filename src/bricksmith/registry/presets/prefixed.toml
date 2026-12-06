@@ -1,0 +1,23 @@
+# Opt-in naming preset: columns carry a role/type prefix, tables carry a table-type prefix.
+# Load it with `bricksmith registry check --preset builtin:prefixed`. See docs/standards/naming/.
+version = 1
+
+[scopes.catalog]
+case = "snake"
+
+[scopes.schema]
+case = "snake"
+
+[scopes.table]
+case = "snake"
+prefixes = ["dim_", "fact_", "bridge_", "stg_", "agg_", "ref_"]
+
+[scopes.column]
+case = "snake"
+prefixes = [
+  "key_", "date_", "ts_", "is_", "qty_", "amt_", "pct_", "cnt_", "name_", "code_", "desc_",
+]
+
+[severity]
+"naming.*" = "error"
+"registry.description_missing" = "warning"

@@ -7,7 +7,7 @@ import logging
 import threading
 import time
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from starlette.testclient import TestClient
@@ -19,6 +19,10 @@ from bricksmith.portal.panel import Action, InboxItem, Panel, PortalContext, Sum
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
 from bricksmith.portal.session import Session
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Collection
+    from concurrent.futures import Future
 
 HOST = "127.0.0.1:9000"
 TOKEN = "k" * 40
@@ -82,6 +86,7 @@ def _local(tmp_path: Path, queue: Queue, **options: Any) -> TestClient:  # noqa:
         registry, project=tmp_path, config=PortalConfig(refresh_seconds=30), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"), **options,
     )  # fmt: skip
+    cast("Any", app).state.portal.summaries.wait_for = settle(0)  # no panel here is gated: wait for them all
     return TestClient(app, base_url=f"http://{HOST}")
 
 
@@ -124,6 +129,7 @@ def test_summary_carries_the_effective_notifications_setting(tmp_path: Path, que
         registry, project=tmp_path, config=PortalConfig(notifications=False), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"),
     )  # fmt: skip
+    cast("Any", app).state.portal.summaries.wait_for = settle(0)
     summary = TestClient(app, base_url=f"http://{HOST}").get("/api/summary", headers=BEARER).json()
     assert summary["notifications"] is False
 
@@ -177,6 +183,7 @@ def test_app_mode_takes_the_forwarded_identity_and_roles(tmp_path: Path, queue: 
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), on_behalf_of=True, access=access
     )
+    cast("Any", app).state.portal.summaries.wait_for = settle(0)
     client = TestClient(app, base_url=f"http://{HOST}")
     assert client.get("/api/health").json()["mode"] == "app"
     assert client.get("/api/summary").status_code == 401
@@ -238,22 +245,34 @@ class Slow(Panel):
         return {"touch": Action(lambda _ctx, _body: {"done": True})}
 
 
+def settle(pending: int) -> Callable[[Collection[Future[Summary]], float], None]:
+    """Return a summary waiter that ignores the deadline and returns once only ``pending`` futures are still open."""
+
+    def wait_for(futures: Collection[Future[Summary]], _seconds: float) -> None:
+        limit = time.monotonic() + 30  # only a defect reaches it
+        while sum(not future.done() for future in futures) > pending and time.monotonic() < limit:
+            time.sleep(0.002)
+
+    return wait_for
+
+
 def _with_slow(tmp_path: Path, queue: Queue, slow: Slow) -> TestClient:
     registry = Registry.load(builtins=(), plugins=[Point(queue), Point(slow)])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN),
         access=Access(local_author="ana@example.com"),
     )  # fmt: skip
+    cast("Any", app).state.portal.summaries.wait_for = settle(
+        0 if slow.gate.is_set() else 1
+    )  # only a gated panel stays open
     return TestClient(app, base_url=f"http://{HOST}")
 
 
 def test_a_slow_panel_never_blocks_the_panel_list_or_the_summary(tmp_path: Path, queue: Queue) -> None:
     slow = Slow()
     client = _with_slow(tmp_path, queue, slow)
-    begin = time.monotonic()
     panels = {p["id"]: p for p in client.get("/api/panels", headers=BEARER).json()["panels"]}
     summary = client.get("/api/summary", headers=BEARER).json()
-    assert time.monotonic() - begin < 5
     assert panels["slow"]["summary"]["pending"] is True
     assert panels["slow"]["summary"]["state"] == "unknown"
     assert panels["slow"]["summary"]["reason"] == ""
@@ -261,10 +280,7 @@ def test_a_slow_panel_never_blocks_the_panel_list_or_the_summary(tmp_path: Path,
     assert summary["state"] == "attention"
     assert {row["id"]: row.get("pending", False) for row in summary["panels"]} == {"queue": False, "slow": True}
     slow.gate.set()
-    for _ in range(100):  # the computation started by the first request lands in the cache
-        if "pending" not in client.get("/api/summary", headers=BEARER).json()["panels"][1]:
-            break
-        time.sleep(0.05)
+    cast("Any", client.app).state.portal.summaries.wait_for = settle(0)  # the computation the first request started
     panels = {p["id"]: p for p in client.get("/api/panels", headers=BEARER).json()["panels"]}
     assert panels["slow"]["summary"]["text"] == "computed 1"
     assert slow.calls == 1
@@ -286,9 +302,6 @@ def test_warm_computes_the_local_summaries_before_any_request(tmp_path: Path, qu
     portal = cast("Any", client.app).state.portal
     portal.warm()
     slow.gate.set()
-    for _ in range(100):
-        if slow.calls:
-            break
-        time.sleep(0.05)
+    portal.summaries.wait_for = settle(0)
     assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 1"
     assert slow.calls == 1
