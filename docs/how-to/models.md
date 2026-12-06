@@ -78,7 +78,8 @@ class OrdersTrain(Train):
     segmented = True
 
     def run(self, ctx):
-        train_task(ctx, self, ctx.read("orders_training"), ctx.read("orders_provenance"), output="orders_runs_{segment}")
+        training, provenance = ctx.read("orders_training"), ctx.read("orders_provenance")
+        train_task(ctx, self, training, provenance, output="orders_runs_{segment}")
 ```
 
 - `Train` and `Evaluate` get a node per segment with a model; `Predict` gets a node per segment, including the
