@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.unit import browser_gate
 from tests.unit.app.browser.harness import Harness
 
 if TYPE_CHECKING:
@@ -19,13 +20,9 @@ playwright_sync = pytest.importorskip("playwright.sync_api", reason="playwright 
 
 @pytest.fixture(scope="module")
 def browser() -> Iterator[Any]:
-    """Launch Chromium once per module (its event loop must not outlive it); skip with the reason when it cannot."""
+    """Launch Chromium once per module (its event loop must not outlive it); skip or fail if it cannot."""
     with playwright_sync.sync_playwright() as driver:
-        try:
-            chromium = driver.chromium.launch()
-        except playwright_sync.Error as error:
-            reason = str(error).splitlines()[0]
-            pytest.skip(f"Playwright's Chromium is not available ({reason}); run `playwright install chromium`")
+        chromium = browser_gate.launch(driver, playwright_sync.Error)
         yield chromium
         chromium.close()
 
