@@ -144,6 +144,53 @@ bricksmith run apply --period 2026-04-15 --task '*.daily_visits' --segment regio
   the JSON file are not moved. Two segment reruns of the same task and period running at once can lose one run's
   values; a full run of that period clears the row either way.
 
+## Execution slices
+
+An execution slice runs a project on part of its data, such as a few regions, so a development run reads and writes a
+fraction of what a full run does. Declare the dimension once in `bricksmith.toml`, with the column that holds it in
+each table:
+
+```toml
+[slice]
+dimension = "region"
+
+[slice.tables]                 # a read reference, an output name, a target name or a physical name -> its column
+raw_orders = "region_code"
+daily_orders = "region"
+
+[slice.defaults]               # optional: the selection a target runs with when none is given
+dev = "@pilot"
+prod = "all"
+
+[slice.sets]                   # optional: named value lists for selections too long to type
+pilot = ["north", "south"]
+```
+
+Choose the slice with `--slice` on `run apply`, `run replay --apply` and the deployed entrypoint:
+
+```bash
+bricksmith run apply --task '*.daily_orders' --slice north,south
+bricksmith run apply --task '*.daily_orders' --slice @pilot
+bricksmith run apply --task '*.daily_orders' --slice all
+```
+
+- A selection is a list of values (`north,south`), a declared set (`@pilot`) or `all`, which is the only way to run
+  everything. `--slice` wins over `BRICKSMITH_SLICE`, which wins over the target's `[slice.defaults]` entry.
+- An empty selection is an error, and so is a run of a project that declares `[slice]` when no layer selects one:
+  nothing selected never means a full run. `--slice` on a project without `[slice]` is refused.
+- Reads of a declared table are filtered to the selected values, through the same path as
+  `ctx.read(name, segmented=True)`; a declared table without the column is refused. Undeclared tables, and every
+  table under `all`, are read whole. `ctx.slice` gives the slice (`dimension`, `values`, `selection`) to task code.
+- Writes to a declared table replace only the slice's rows: `overwrite` and `static_refresh` become
+  `INSERT INTO … REPLACE WHERE <column> IN (…)`, `replace_partitions` adds the slice to its own predicate, and every
+  table write first checks that each input row lies in the slice, writing nothing when one does not.
+- Every write to a declared table records its scope as table properties: `bricksmith.slice.dimension`,
+  `bricksmith.slice.column`, `bricksmith.slice.values` (`all` or the values) and `bricksmith.slice.selection`. A
+  run with `all` resets them, so the table always says what its last write covered.
+- The run summary names the slice on a `slice` line. The plan does not change with the slice: the same reviewed
+  `--plan` can run with any selection.
+- A value literally named `all` can only be selected through a set.
+
 ## Validating a task's schema before running it
 
 `run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,

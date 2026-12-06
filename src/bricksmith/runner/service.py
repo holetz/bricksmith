@@ -20,6 +20,7 @@ from bricksmith.plan import (
 )
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
+from bricksmith.slicing import ALL, KEY_SLICE, with_slice
 
 if TYPE_CHECKING:
     import argparse
@@ -109,6 +110,13 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="record per-task Spark resource metrics (CPU time, I/O, shuffle, spill, stages) in the report; a "
         "session without a classic SparkContext (serverless, Spark Connect) records why there are none",
+    )
+    parser.add_argument(
+        "--slice",
+        metavar="VALUES|@SET|all",
+        help=f"run on part of the data: reads of the tables bricksmith.toml declares under [slice.tables] are "
+        f"filtered to these values and their writes replace only them ({ALL}: everything; default: "
+        f"{KEY_SLICE}, else the target's [slice.defaults] entry). An empty selection is an error",
     )
     parser.add_argument("--report", help="write the run report JSON to this file")
     parser.add_argument(
@@ -337,7 +345,8 @@ def apply_from_args(
     externals: ExternalProvider | None = None,
 ) -> int:
     """Authorize, validate and run ``plan``; print and optionally save the report; return the exit code."""
-    context = context_from_args(args)
+    resolved = context_from_args(args)
+    context = with_slice(resolved, args.project, getattr(args, "slice", None))
     grants = grants_from(args.authorize)
     reviewed = plan.authorize(*grants) if grants else plan
     io = table_io or default_table_io(context, project_root=args.project)
@@ -361,6 +370,10 @@ def apply_from_args(
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
     summary = run_summary(report)
+    chosen = context.slice if context is not resolved else None
+    if chosen is not None:
+        named = f"  ({chosen.selection})" if chosen.selection.startswith("@") else ""
+        summary += f"\nslice      {chosen.dimension}={chosen.label()}{named}"
     if not args.dry_run:
         from bricksmith.runner.partial import record_partial_periods  # noqa: PLC0415 - after a run
 
