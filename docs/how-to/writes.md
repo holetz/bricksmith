@@ -248,6 +248,38 @@ Every table write a task makes through the runner records where it came from: th
 - Databricks serverless refuses that setting (`CONFIG_NOT_AVAILABLE`). Bricksmith logs it once and keeps the properties commit as the record: the history entry of that commit lists the properties it set, and `read_provenance` reads them from there. On serverless the data commit itself therefore carries no metadata, and a write made outside the runner leaves no record.
 - Views, functions and metric views are not stamped.
 
+## Sandbox owner tags and sweep
+
+A project can name one declared target as its developer sandbox. Writes there carry an owner tag, and
+`bricksmith sandbox sweep` cleans up what has expired:
+
+```toml
+[targets.dev]
+schema_prefix = "dev_{user}_"
+
+[sandbox]
+target = "dev"        # must be declared under [targets]
+ttl_days = 14         # a tag expires this many days after the write that set it (default 14)
+untagged_days = 30    # an untagged object is swept once unchanged this long (default 30)
+```
+
+- **Tagging.** When a run's context target (`--target`, `BRICKSMITH_TARGET`) is the sandbox target, every table
+  and view write the runner makes sets the properties `bricksmith.sandbox.owner` (the `{user}` value,
+  `BRICKSMITH_USER`), `bricksmith.sandbox.change` (the `{branch}` value, else the code revision) and
+  `bricksmith.sandbox.expires` (an ISO date, today in UTC plus `ttl_days`). The same facts ride beside the write
+  provenance under `sandbox` in the commit `userMetadata`. A sandbox run without `BRICKSMITH_USER` is refused before
+  it starts; a dry run needs no owner. Runs on other targets are unchanged, and functions are never tagged.
+- **Sweeping.** `bricksmith sandbox sweep --project . [--apply] [--today YYYY-MM-DD] [--json]` resolves the sandbox
+  target's physical schemas for the project's `<catalog>/<schema>` folders (with this context's `{user}` and
+  `{branch}`, so a per-user prefix sweeps only your schemas), lists their tables and views through the workspace
+  API (the `sdk` extra) and marks as candidates the objects whose tag expired before today and the untagged ones
+  (or with an invalid tag) unchanged for more than `untagged_days`. An untagged object of unknown age is kept, and a
+  schema that does not exist is reported as absent.
+- **Preview by default.** Without `--apply` nothing changes; with it, exactly the listed candidates are dropped.
+- **Never outside the sandbox.** The sweep refuses to start when a sandbox schema is also a physical schema of
+  another declared target or of no target; give the sandbox target its own prefix or mappings. Only objects whose
+  schema is a sandbox schema are ever decided.
+
 ## Inspect, recover, maintain
 
 ```python

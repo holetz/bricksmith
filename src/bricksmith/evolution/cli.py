@@ -1,4 +1,4 @@
-"""The ``schema`` command group: ``diff``, ``plan``, ``apply``, ``guard`` and ``maintain``."""
+"""The ``schema`` command group: diff, plan, apply, guard, maintain, relocate and codemod."""
 
 from __future__ import annotations
 
@@ -99,6 +99,46 @@ def _guard(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
 
+def _relocation_clients(args: argparse.Namespace) -> tuple[object, object]:
+    """Return the Spark session and workspace client of the explicit context (replaced by fakes in tests)."""
+    from bricksmith.clients import Clients  # noqa: PLC0415 - keeps parser construction light
+
+    clients = Clients(context_from_args(args))
+    return clients.spark(), clients.workspace()
+
+
+def _relocate(args: argparse.Namespace) -> int:
+    from bricksmith.evolution.relocate import (  # noqa: PLC0415 - Spark only when relocating
+        Journal,
+        apply_relocation,
+        default_journal,
+        load_relocation_map,
+        plan_live,
+    )
+
+    relocation = load_relocation_map(args.map)
+    journal = Journal.read(args.journal or default_journal(args.map))
+    spark, workspace = _relocation_clients(args)
+    plan = plan_live(spark, relocation, workspace=workspace, journal=journal)
+    ran: tuple[str, ...] = ()
+    if args.apply and plan.ok:
+        ran = tuple(f"{s.source} -> {s.target}" for s in apply_relocation(spark, plan, journal))
+    suffix = "\napplied: " + ", ".join(ran) if ran else ("" if args.apply else "\n(preview only; add --apply)")
+    emit(args, {**plan.to_dict(), "applied": list(ran), "journal": str(journal.path)}, plan.to_text() + suffix)
+    return EXIT_OK if plan.ok else EXIT_VALIDATION
+
+
+def _codemod(args: argparse.Namespace) -> int:
+    from bricksmith.evolution.codemod import DEFAULT_INCLUDE, apply_codemod, plan_codemod  # noqa: PLC0415
+    from bricksmith.evolution.relocate import load_relocation_map  # noqa: PLC0415
+
+    plan = plan_codemod(args.root, load_relocation_map(args.map), tuple(args.include or DEFAULT_INCLUDE))
+    written = apply_codemod(plan) if args.apply else ()
+    suffix = "\nwritten" if args.apply else "\n(preview only; add --apply)"
+    emit(args, {**plan.to_dict(), "written": list(written)}, plan.to_text() + suffix)
+    return EXIT_OK
+
+
 def _common(parser: argparse.ArgumentParser, *, policy: bool) -> None:
     parser.add_argument("table", help="three-part table name, or a Table task id when --declared is omitted")
     parser.add_argument("--declared", help="declaration file (.toml or .json); omit it to use the task's attributes")
@@ -138,3 +178,22 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     maintain.add_argument("--only", action="append", choices=OPERATIONS, help="restrict to one operation (repeatable)")
     maintain.add_argument("--run", action="store_true", help="run the maintenance; without it only the plan is shown")
     maintain.set_defaults(handler=_maintain)
+    relocate = commands.add_parser(
+        "relocate",
+        help="rename or move tables from a map, keeping Delta history (default: preview)",
+        parents=[global_parent()],
+    )
+    relocate.add_argument("map", help="relocation map (.toml or .json) with a [moves] table of source = target")
+    relocate.add_argument("--journal", help="progress journal for resuming (default: <map stem>.journal.json)")
+    relocate.add_argument("--apply", action="store_true", help="run the moves (default: preview only)")
+    relocate.set_defaults(handler=_relocate)
+    codemod = commands.add_parser(
+        "codemod",
+        help="rewrite references to moved tables in a repository (default: preview)",
+        parents=[global_parent()],
+    )
+    codemod.add_argument("map", help="the same relocation map")
+    codemod.add_argument("--root", default=".", help="directory to rewrite (default: .)")
+    codemod.add_argument("--include", action="append", help="file name pattern to scan (repeatable)")
+    codemod.add_argument("--apply", action="store_true", help="write the files (default: print the diff)")
+    codemod.set_defaults(handler=_codemod)

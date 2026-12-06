@@ -46,6 +46,7 @@ if TYPE_CHECKING:
     from bricksmith.runner.inputs import InputInspector, InputProblem
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.metrics import SparkMetrics
+    from bricksmith.sandbox.tag import SandboxTag
     from bricksmith.tasks.base import Task
 
     type Loader = Callable[[Path, str, str], type[Task]]
@@ -93,6 +94,7 @@ class _Worker:
     slices: Mapping[str, tuple[str, str]] = field(default_factory=dict)
     plan_fingerprint: str = ""
     revision: str = ""
+    sandbox: Mapping[str, str] | None = None
     spark_metrics: SparkMetrics | None = None
 
     def __call__(self, entry: PlanEntry) -> TaskResult:
@@ -135,7 +137,7 @@ class _Worker:
             }  # fmt: skip
             ctx = TaskContext(
                 entry, self.execution, self.table_io, self.granted, self.externals,
-                reprocess=self.reprocess, provenance=provenance,
+                reprocess=self.reprocess, provenance=provenance, sandbox=self.sandbox,
             )  # fmt: skip
             choices: list[EngineChoice] = []
             try:
@@ -341,7 +343,10 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
 
     Every table write records its task id, this run's id, the plan fingerprint and the code ``revision`` (default: the
     Git commit of ``project_root``, ``unknown`` without one) in the Delta commit ``userMetadata`` and the table's
-    ``bricksmith.last_write.*`` properties.
+    ``bricksmith.last_write.*`` properties. When ``execution.bundle_target`` is the project's ``[sandbox]`` target,
+    every table and view write also carries the run's owner tag (owner, change, expiry; see :mod:`bricksmith.sandbox`)
+    in ``bricksmith.sandbox.*`` properties and beside the provenance in ``userMetadata``; such a run needs an owner
+    (``BRICKSMITH_USER``) and is refused before it starts without one.
 
     With ``durations`` (estimated seconds per task id, e.g. :func:`bricksmith.runner.schedule.durations_from_runs`
     over the run log) ready entries start in order of longest remaining path, ties in plan order; without, in plan
@@ -363,6 +368,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     if max_weight is not None and max_weight < 1:
         msg = "max_weight must be at least 1"
         raise ValidationError(msg)
+    commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:
         stream.emit(RUN_STARTED, fields={"concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries)})
@@ -387,14 +393,23 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream,
         stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
         input_inspector=input_inspector, slices=period_slices(plan.entries),
-        plan_fingerprint=plan.fingerprint,
-        revision=revision if revision is not None else code_revision(str(project_root)),
+        plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
         spark_metrics=spark_metrics,
     )  # fmt: skip
     _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
     for entry in pending:
         results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, "run stopped after a failure")
     return _finish(plan, results, stream, dry_run=False, limit=limit)
+
+
+def _origin(
+    project_root: Path | str, execution: ExecutionContext, revision: str | None
+) -> tuple[str, SandboxTag | None]:
+    """Return the code revision of a real run and its sandbox owner tag (refused before the run without an owner)."""
+    from bricksmith.sandbox.tag import sandbox_tag  # noqa: PLC0415 - reads bricksmith.toml only for a real run
+
+    commit = revision if revision is not None else code_revision(str(project_root))
+    return commit, sandbox_tag(project_root, execution, revision=commit)
 
 
 def _policy(notify: object) -> NotifyPolicy | None:
