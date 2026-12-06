@@ -14,11 +14,14 @@ from bricksmith.registry.metadata import (
 )
 from bricksmith.registry.model import ColumnSpec, OverrideSpec, Registry, TableSpec, load_registry, parse_registry
 from bricksmith.registry.preset import Exemption, Preset, ScopeRule, default_preset, load_preset, parse_preset
+from bricksmith.registry.provenance import Coverage, EntryProvenance, coverage, parse_location
 from bricksmith.registry.references import reference_of, resolve_schema
 
 __all__ = [
     "CheckReport",
     "ColumnSpec",
+    "Coverage",
+    "EntryProvenance",
     "Exemption",
     "Finding",
     "OverrideSpec",
@@ -29,12 +32,14 @@ __all__ = [
     "SensitivityCoverage",
     "TableMetadata",
     "TableSpec",
+    "coverage",
     "default_preset",
     "load_baseline",
     "load_preset",
     "load_registry",
     "merge_comments",
     "merge_properties",
+    "parse_location",
     "parse_preset",
     "parse_registry",
     "reference_of",
