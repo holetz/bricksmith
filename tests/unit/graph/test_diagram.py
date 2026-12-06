@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.errors import ValidationError
+from bricksmith.cli.main import main
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ValidationError
 from bricksmith.graph.diagram import SOURCE, diagram_data, is_untouched, layers, render_html, write_diagram
 from bricksmith.graph.model import Edge, TaskGraph, TaskNode
 
@@ -174,3 +175,31 @@ def test_write_refuses_a_file_it_did_not_generate(tmp_path: Path) -> None:
     with pytest.raises(ValidationError):
         write_diagram(target, render_html(synthetic()))
     assert target.read_text(encoding="utf-8") == "<p>mine</p>"
+
+
+def test_cli_writes_the_diagram_and_guards_edits(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    source = tmp_path / "catalogs/main/s/flow.py"
+    source.parent.mkdir(parents=True)
+    source.write_text(
+        "from bricksmith.tasks import Task\n\n"
+        "class First(Task):\n    pass\n\n"
+        "class Second(Task):\n    reads = 'first'\n",
+        encoding="utf-8",
+    )
+    out = tmp_path / "graph.html"
+    args = ["tasks", "diagram", "--project", str(tmp_path), "--output", str(out)]
+    assert main([*args, "--json"]) == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {"edges": 1, "layers": 2, "path": str(out), "tasks": 2}
+    assert {item["id"] for item in embedded(out.read_text(encoding="utf-8"))["nodes"]} == {  # type: ignore[union-attr]
+        "main.s.first",
+        "main.s.second",
+    }
+    assert main(args) == EXIT_OK
+    assert capsys.readouterr().out.strip() == f"wrote {out}: 2 tasks, 1 edges, 2 columns"
+    out.write_text(out.read_text(encoding="utf-8").replace("<title>", "<title>edited "), encoding="utf-8")
+    assert main(args) == EXIT_VALIDATION
+    assert "--force" in capsys.readouterr().err
+    assert "edited" in out.read_text(encoding="utf-8")
+    assert main([*args, "--force"]) == EXIT_OK
+    assert is_untouched(out.read_text(encoding="utf-8"))

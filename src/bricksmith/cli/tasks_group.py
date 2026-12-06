@@ -53,8 +53,27 @@ def _validate(args: argparse.Namespace) -> int:
     return EXIT_OK if graph.ok else EXIT_VALIDATION
 
 
+def _diagram(args: argparse.Namespace) -> int:
+    from pathlib import Path  # noqa: PLC0415 - keeps parser construction light
+
+    from bricksmith.graph.diagram import diagram_data, render_html, write_diagram  # noqa: PLC0415
+
+    graph = _graph(args)
+    path = Path(args.output)
+    write_diagram(path, render_html(graph), force=args.force)
+    columns = diagram_data(graph)["columns"]
+    payload: dict[str, object] = {
+        "edges": len(graph.edges),
+        "layers": columns,
+        "path": str(path),
+        "tasks": len(graph.tasks),
+    }
+    emit(args, payload, f"wrote {path}: {len(graph.tasks)} tasks, {len(graph.edges)} edges, {columns} columns")
+    return EXIT_OK
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``tasks list``, ``tasks graph`` and ``tasks validate``; none makes a remote call."""
+    """Register ``tasks list``, ``tasks graph``, ``tasks validate`` and ``tasks diagram``; none makes a remote call."""
     group = subparsers.add_parser("tasks", help="discover tasks and inspect their graph", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
     for name, handler, text in (
@@ -65,3 +84,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         command = commands.add_parser(name, help=text, parents=[global_parent()])
         command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
         command.set_defaults(handler=handler)
+    diagram = commands.add_parser(
+        "diagram", help="write the graph as one editable, self-contained HTML diagram", parents=[global_parent()]
+    )
+    diagram.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    diagram.add_argument("--output", default="task-graph.html", help="HTML file to write (default: task-graph.html)")
+    diagram.add_argument("--force", action="store_true", help="replace a file that was edited or not generated here")
+    diagram.set_defaults(handler=_diagram)
