@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import re
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,13 +16,22 @@ from bricksmith.evolution.column_rename import (
     FK_DROP,
     PENDING,
     REFUSED,
+    ColumnRenameBlockedError,
     ColumnRenameSpecError,
+    ColumnRenameVerificationError,
+    RenameJournal,
+    apply_column_renames,
+    apply_refusals,
     final_paths,
     load_column_rename_map,
     parse_column_rename_map,
     plan_column_renames,
+    plan_live,
+    rehearse,
 )
+from bricksmith.evolution.diff import renamed_live
 from bricksmith.evolution.model import TableSchema
+from bricksmith.evolution.relocate import running_dependents
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -217,3 +230,249 @@ def test_plan_serializes() -> None:
     data = plan_column_renames(rename_map(), {ORDERS: orders()}).to_dict()
     assert data["ok"] is True
     assert data["tables"][0]["renames"] == {"cust_no": "customer_id", "addr.zip": "postal_code"}  # type: ignore[index]
+
+
+# --- rehearsal and apply (fake Spark) --------------------------------------------------------------------------------
+
+
+def _name(text: str) -> str:
+    return text.replace("`", "").lower()
+
+
+@dataclass
+class Table:
+    schema: TableSchema
+    rows: int
+    versions: list[int] = field(default_factory=lambda: [0, 1])
+
+
+class FakeSpark:
+    """Tables as schemas, row counts and versions; understands exactly the SQL the rename plan issues."""
+
+    def __init__(self, tables: dict[str, TableSchema]) -> None:
+        self.tables = {k.lower(): Table(v, 7) for k, v in tables.items()}
+        self.statements: list[str] = []
+        self.fail_on: str | None = None
+        self.catalog = self
+
+    def tableExists(self, name: str) -> bool:  # noqa: N802 - Spark's API
+        return name.lower() in self.tables
+
+    def read(self, name: str) -> TableSchema:
+        return self.tables[_name(name)].schema
+
+    def _bump(self, name: str) -> None:
+        table = self.tables[_name(name)]
+        table.versions.append(table.versions[-1] + 1)
+
+    def sql(self, statement: str) -> FakeSpark:
+        self.statements.append(statement)
+        if self.fail_on and self.fail_on in statement:
+            msg = "injected failure"
+            raise RuntimeError(msg)
+        self._result: list[Any] = []
+        if m := re.fullmatch(r"SELECT COUNT\(\*\) FROM (\S+)", statement):
+            self._result = [(self.tables[_name(m[1])].rows,)]
+        elif m := re.fullmatch(r"DESCRIBE HISTORY (\S+) LIMIT 1", statement):
+            self._result = [{"version": self.tables[_name(m[1])].versions[-1]}]
+        elif m := re.fullmatch(r"DROP TABLE IF EXISTS (\S+)", statement):
+            self.tables.pop(_name(m[1]), None)
+        elif m := re.fullmatch(r"CREATE TABLE (\S+) SHALLOW CLONE (\S+)", statement):
+            source = self.tables[_name(m[2])]
+            self.tables[_name(m[1])] = Table(source.schema, source.rows, [0])
+        elif m := re.fullmatch(r"ALTER TABLE (\S+) RENAME COLUMN (\S+) TO (\S+)", statement):
+            table = self.tables[_name(m[1])]
+            table.schema = renamed_live(table.schema, {_name(m[2]): m[3].strip("`")})[0]
+            self._bump(m[1])
+        elif m := re.fullmatch(r"ALTER TABLE (\S+) (SET TBLPROPERTIES|DROP CONSTRAINT|ADD) .*", statement):
+            self._bump(m[1])
+        else:
+            raise AssertionError(statement)
+        return self
+
+    def collect(self) -> list[Any]:
+        return self._result
+
+    @property
+    def changes(self) -> list[str]:
+        return [s for s in self.statements if not s.startswith(("SELECT", "DESCRIBE"))]
+
+
+@dataclass
+class Run:
+    job_id: int
+    run_id: int
+
+
+class FakeJobs:
+    def __init__(self, runs: list[Run], jobs: dict[int, dict[str, Any]]) -> None:
+        self.runs, self.jobs = runs, jobs
+
+    def list_runs(self, *, active_only: bool) -> list[Run]:
+        assert active_only
+        return self.runs
+
+    def get(self, job_id: int) -> Any:  # noqa: ANN401
+        return type("Job", (), {"settings": self.jobs[job_id]})()
+
+
+class FakeWorkspace:
+    def __init__(self, runs: list[Run] | None = None, jobs: dict[int, dict[str, Any]] | None = None) -> None:
+        self.jobs = FakeJobs(runs or [], jobs or {})
+
+
+def setup(tmp_path: Path, **extra: Any) -> tuple[FakeSpark, Any, Any, RenameJournal]:  # noqa: ANN401
+    spark = FakeSpark({ORDERS: orders(), LINES: lines()})
+    tables = extra.pop("tables", {ORDERS: {"cust_no": "customer_id", "addr.zip": "postal_code"}, LINES: {}})
+    mapping = rename_map(tables=tables, **extra)
+    plan = plan_live(spark, mapping, workspace=FakeWorkspace(), read=spark.read)
+    return spark, mapping, plan, RenameJournal.read(tmp_path / "renames.journal.json")
+
+
+def test_live_plan_reads_only_and_without_a_workspace_refuses() -> None:
+    spark = FakeSpark({ORDERS: orders()})
+    plan = plan_live(spark, rename_map(), read=spark.read)
+    assert spark.changes == []
+    assert plan.refusals == ("running jobs could not be checked (no workspace client)",)
+    assert plan_live(spark, rename_map(), workspace=FakeWorkspace(), read=spark.read).refusals == ()
+
+
+def test_a_running_job_on_a_mapped_table_refuses() -> None:
+    spark = FakeSpark({ORDERS: orders()})
+    workspace = FakeWorkspace([Run(1, 10)], {1: {"name": "load", "query": "select * from c.s.orders"}})
+    plan = plan_live(spark, rename_map(), workspace=workspace, read=spark.read)
+    assert plan.refusals == ("job load (run 10) is running and references c.s.orders",)
+
+
+def test_apply_without_a_rehearsal_refuses_and_changes_nothing(tmp_path: Path) -> None:
+    spark, _, plan, journal = setup(tmp_path)
+    with pytest.raises(ColumnRenameBlockedError, match="no rehearsal; run it with --rehearse"):
+        apply_column_renames(spark, plan, journal, read=spark.read)
+    assert spark.changes == []
+    assert apply_refusals(plan, journal) == (f"{ORDERS}: no rehearsal; run it with --rehearse first",)
+
+
+def test_rehearsal_renames_a_clone_drops_it_and_records_the_result(tmp_path: Path) -> None:
+    spark, _, plan, journal = setup(tmp_path)
+    (result,) = rehearse(spark, plan, journal, read=spark.read, today="2026-12-06")
+    assert result.passed, result.reason
+    assert result.clone == "c.scratch._bs_rename_rehearsal_1_orders"
+    assert result.not_rehearsed == (f"{LINES}: drop foreign key fk_order referencing c.s.orders (a renamed column)",
+                                    f"{LINES}: add foreign key fk_order (cust_no) referencing c.s.orders")  # fmt: skip
+    assert "c.scratch._bs_rename_rehearsal_1_orders" not in spark.tables
+    assert _has_column(spark.read(ORDERS), "cust_no")
+    assert not any(_name(s).startswith("alter table c.s.") for s in spark.changes)
+    saved = json.loads((tmp_path / "renames.journal.json").read_text("utf-8"))
+    assert saved["tables"]["c.s.orders"]["rehearsal"]["passed"] is True
+    assert saved["tables"]["c.s.orders"]["rehearsal"]["fingerprint"] == plan.tables[0].fingerprint
+    assert saved["tables"]["c.s.orders"]["rehearsal"]["date"] == "2026-12-06"
+
+
+def test_a_failed_rehearsal_is_recorded_still_drops_the_clone_and_blocks_apply(tmp_path: Path) -> None:
+    spark, _, plan, journal = setup(tmp_path)
+    spark.fail_on = "RENAME COLUMN `cust_no`"
+    (result,) = rehearse(spark, plan, journal, read=spark.read)
+    assert not result.passed
+    assert "injected failure" in result.reason
+    assert not any(n.startswith("c.scratch.") for n in spark.tables)
+    with pytest.raises(ColumnRenameBlockedError, match="the rehearsal failed"):
+        apply_column_renames(spark, plan, journal, read=spark.read)
+
+
+def test_rehearsal_refuses_a_refused_plan(tmp_path: Path) -> None:
+    spark, _, plan, journal = setup(tmp_path, tables={ORDERS: {"absent": "x"}})
+    with pytest.raises(ColumnRenameBlockedError, match="nothing was cloned"):
+        rehearse(spark, plan, journal, read=spark.read)
+    assert spark.changes == []
+
+
+def test_apply_after_a_passing_rehearsal_records_the_restore_version_and_verifies(tmp_path: Path) -> None:
+    spark, mapping, plan, journal = setup(tmp_path)
+    rehearse(spark, plan, journal, read=spark.read)
+    ran = apply_column_renames(spark, plan, journal, read=spark.read)
+    assert ran[0] == f"{LINES}: drop foreign key fk_order referencing {ORDERS} (a renamed column)"
+    assert ran[-1].startswith(f"{LINES}: add foreign key fk_order (cust_no) referencing")
+    assert _has_column(spark.read(ORDERS), "customer_id")
+    saved = json.loads((tmp_path / "renames.journal.json").read_text("utf-8"))
+    entry = saved["tables"]["c.s.orders"]
+    assert entry["restore_version"] == 1
+    assert entry["restore"] == "RESTORE TABLE `c`.`s`.`orders` TO VERSION AS OF 1"
+    assert entry["verified"] is True
+    assert saved["tables"]["c.s.lines"]["restore_version"] == 1
+    assert saved["program"]["done"] == len(plan.operations)
+    again = plan_live(spark, mapping, workspace=FakeWorkspace(), read=spark.read)
+    assert [t.state for t in again.tables] == [DONE, DONE]
+    assert apply_column_renames(spark, again, RenameJournal.read(journal.path), read=spark.read) == ()
+
+
+def test_a_table_changed_since_its_rehearsal_refuses(tmp_path: Path) -> None:
+    spark, mapping, plan, journal = setup(tmp_path)
+    rehearse(spark, plan, journal, read=spark.read)
+    spark.tables[ORDERS].schema = orders(comment="changed")
+    changed = plan_live(spark, mapping, workspace=FakeWorkspace(), read=spark.read)
+    with pytest.raises(ColumnRenameBlockedError, match="changed since its rehearsal"):
+        apply_column_renames(spark, changed, journal, read=spark.read)
+
+
+def test_a_failed_apply_resumes_at_the_failed_statement(tmp_path: Path) -> None:
+    spark, mapping, plan, journal = setup(tmp_path)
+    rehearse(spark, plan, journal, read=spark.read)
+    spark.fail_on = "ADD CONSTRAINT `zip_len`"
+    with pytest.raises(RuntimeError, match="injected"):
+        apply_column_renames(spark, plan, journal, read=spark.read)
+    spark.fail_on = None
+    resumed = RenameJournal.read(journal.path)
+    assert resumed.table(ORDERS)["restore_version"] == 1
+    replan = plan_live(spark, mapping, workspace=FakeWorkspace(), read=spark.read)
+    ran = apply_column_renames(spark, replan, resumed, read=spark.read)
+    assert ran[0] == f"{ORDERS}: add check zip_len: length(addr.postal_code) = 5"
+    assert resumed.table(ORDERS)["verified"] is True
+    assert resumed.table(ORDERS)["restore_version"] == 1
+    assert resumed.program() is None
+
+
+def test_a_resume_under_another_map_or_with_a_running_job_refuses(tmp_path: Path) -> None:
+    spark, _, plan, journal = setup(tmp_path)
+    rehearse(spark, plan, journal, read=spark.read)
+    spark.fail_on = "RENAME COLUMN"
+    with pytest.raises(RuntimeError):
+        apply_column_renames(spark, plan, journal, read=spark.read)
+    spark.fail_on = None
+    other = plan_live(
+        spark, rename_map(tables={ORDERS: {"order_id": "id"}}), workspace=FakeWorkspace(), read=spark.read
+    )
+    with pytest.raises(ColumnRenameBlockedError, match="another rename map"):
+        apply_column_renames(spark, other, journal, read=spark.read)
+    workspace = FakeWorkspace([Run(1, 10)], {1: {"name": "load", "query": "c.s.lines"}})
+    busy = dataclasses.replace(plan, running=running_dependents(workspace, plan_map_names(plan)))
+    with pytest.raises(ColumnRenameBlockedError, match="job load"):
+        apply_column_renames(spark, busy, journal, read=spark.read)
+
+
+def test_verification_failure_is_raised_and_reverified_on_resume(tmp_path: Path) -> None:
+    spark, mapping, plan, journal = setup(tmp_path, tables={ORDERS: {"cust_no": "customer_id"}})
+    rehearse(spark, plan, journal, read=spark.read)
+    spark.tables[ORDERS].rows = 7
+    original = spark.sql
+
+    def shrinking(statement: str) -> FakeSpark:
+        out = original(statement)
+        if "ADD CONSTRAINT `pk_orders`" in statement:
+            spark.tables[ORDERS].rows = 6
+        return out
+
+    spark.sql = shrinking  # type: ignore[method-assign]
+    with pytest.raises(ColumnRenameVerificationError, match="6 rows after the renames, 7 before"):
+        apply_column_renames(spark, plan, journal, read=spark.read)
+    spark.tables[ORDERS].rows = 7
+    replan = plan_live(spark, mapping, workspace=FakeWorkspace(), read=spark.read)
+    assert apply_column_renames(spark, replan, journal, read=spark.read) == ()
+    assert journal.table(ORDERS)["verified"] is True
+
+
+def _has_column(schema: TableSchema, name: str) -> bool:
+    return any(c.name == name for c in schema.columns)
+
+
+def plan_map_names(plan: Any) -> Any:  # noqa: ANN401
+    return type("Names", (), {"names": tuple(t.table for t in plan.tables), "watch_jobs": ()})()
