@@ -16,7 +16,7 @@ from bricksmith.errors import ValidationError
 from bricksmith.portal.genie.models import Conversation, Message, Space
 from bricksmith.tasks import GenieUsageTable
 from bricksmith.tasks.discovery import discover
-from bricksmith.tasks.genie_usage import KEYS, OPTION_KEY, SCHEMAS
+from bricksmith.tasks.genie_usage import KEYS, OPTION_KEY, SCHEMAS, TEXT_COLUMNS
 from bricksmith.tasks.project import load_project
 from bricksmith.tasks.tables import check_frame, column_types
 
@@ -343,3 +343,48 @@ def test_default_sql_reads_rows_through_spark() -> None:
     assert local.sql is not None
     with pytest.raises(ValidationError, match="needs a Spark session"):
         local.sql("SELECT 1")
+
+
+# -- the tracking dashboard ------------------------------------------------------------------------------------------
+
+
+def test_the_dashboard_passes_the_widget_checks_and_reads_only_the_usage_tables() -> None:
+    from bricksmith.dashboards import check, render  # noqa: PLC0415
+    from bricksmith.dashboards.render import dataset_columns, placeholders  # noqa: PLC0415
+
+    dashboard = usage.usage_dashboard()
+    check(dashboard)
+    used = {name for dataset in dashboard.datasets for name in placeholders(dataset.sql)}
+    assert used == {"genie_messages", "genie_feedback", "genie_benchmarks", "genie_cost"}
+    text = {column for columns in TEXT_COLUMNS.values() for column in columns}
+    for dataset in dashboard.datasets:
+        assert not set(dataset_columns(dataset)) & text
+        assert not any(
+            f" {column}," in dataset.sql or f" {column} " in dataset.sql for column in ("answer", "sql", "note")
+        )
+    rendered = render(dashboard, lambda logical: f"cat.ops.{logical}")
+    queries = "".join(line for dataset in rendered["datasets"] for line in dataset["queryLines"])
+    assert "{{" not in queries
+    assert "FROM cat.ops.genie_cost" in queries
+    assert dashboard.display_name == "Genie usage"
+
+
+def test_the_dashboard_takes_the_project_logical_names() -> None:
+    from bricksmith.dashboards.render import placeholders  # noqa: PLC0415
+
+    dashboard = usage.usage_dashboard(messages="msgs", feedback="fb", benchmarks="bench", cost="spend", title="T")
+    assert {name for dataset in dashboard.datasets for name in placeholders(dataset.sql)} == {
+        "msgs", "fb", "bench", "spend",
+    }  # fmt: skip
+    with pytest.raises(ValidationError, match="plain identifiers"):
+        usage.usage_dashboard(messages="x} DROP")
+
+
+def test_the_dashboard_deploys_as_a_bundle_resource() -> None:
+    pytest.importorskip("databricks.bundles")
+    from bricksmith.dashboards.bundle import dashboard_resources  # noqa: PLC0415
+
+    resources = dashboard_resources(
+        usage.usage_dashboard(), dataset_catalog="cat", dataset_schema="ops", names=lambda name: f"cat.ops.{name}"
+    )
+    assert resources.dashboards

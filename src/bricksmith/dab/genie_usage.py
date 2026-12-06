@@ -10,6 +10,7 @@ rows from the portal's local triage log, benchmark results from the runs ``bundl
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -21,6 +22,7 @@ from bricksmith.tasks.genie_usage import SCHEMAS, TEXT_COLUMNS
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
+    from bricksmith.dashboards import Dashboard
     from bricksmith.portal.genie.api import GenieApi
     from bricksmith.portal.genie.models import Message
     from bricksmith.runner.context import TaskContext
@@ -306,6 +308,98 @@ def build_frame(ctx: TaskContext, options: Mapping[str, Any], sources: object) -
     return spark.createDataFrame([tuple(row.get(c) for c in columns) for row in rows], ddl(kind))
 
 
+# -- the tracking dashboard ------------------------------------------------------------------------------------------
+
+_LOGICAL = re.compile(r"^[A-Za-z_][A-Za-z0-9_.]*$")
+#: Each dataset's title and query; ``str.format`` turns ``{{{{{messages}}}}}`` into the ``{{logical}}`` placeholder.
+_DASHBOARD_SQL = {
+    "daily": (
+        "Messages per day",
+        (
+            "SELECT created_date AS day, space_title AS space, COUNT(*) AS messages, "
+            "SUM(CASE WHEN failed THEN 1 ELSE 0 END) AS failures, "
+            "SUM(CASE WHEN rating = 'negative' THEN 1 ELSE 0 END) AS negative "
+            "FROM {{{{{messages}}}}} GROUP BY created_date, space_title"
+        ),
+    ),
+    "ratings": ("Ratings", "SELECT rating, COUNT(*) AS messages FROM {{{{{messages}}}}} GROUP BY rating"),
+    "triage": (
+        "Triage",
+        (
+            "SELECT triage_class, decision, COUNT(*) AS entries "
+            "FROM {{{{{feedback}}}}} WHERE source = 'triage' GROUP BY triage_class, decision"
+        ),
+    ),
+    "benchmarks": (
+        "Benchmark runs",
+        (
+            "SELECT run_at, space, SUM(CASE WHEN verdict = 'pass' THEN 1 ELSE 0 END) AS passed, "
+            "SUM(CASE WHEN verdict = 'fail' THEN 1 ELSE 0 END) AS failed, COUNT(*) AS questions "
+            "FROM {{{{{benchmarks}}}}} GROUP BY run_at, space"
+        ),
+    ),
+    "cost": (
+        "Warehouse cost",
+        (
+            "SELECT usage_date, warehouse_id, SUM(quantity) AS quantity, SUM(list_cost) AS list_cost "
+            "FROM {{{{{cost}}}}} GROUP BY usage_date, warehouse_id"
+        ),
+    ),
+}
+
+
+def usage_dashboard(
+    *, messages: str = "genie_messages", feedback: str = "genie_feedback", benchmarks: str = "genie_benchmarks",
+    cost: str = "genie_cost", title: str = "Genie usage",
+) -> Dashboard:  # fmt: skip
+    """Return the tracking dashboard over the four usage tables, named by their logical (task output) names.
+
+    Deploy it with :func:`bricksmith.dashboards.bundle.dashboard_resources`, whose ``names`` map each logical name to
+    the target's physical table. No dataset selects a text column, so the dashboard shows counts only.
+    """
+    from bricksmith.dashboards import Chart, Counter, Dashboard, Dataset, Filter, Page, Place, Table  # noqa: PLC0415 - loaded where used
+
+    tables = {"messages": messages, "feedback": feedback, "benchmarks": benchmarks, "cost": cost}
+    bad = sorted(name for name in tables.values() if not _LOGICAL.match(name))
+    if bad:
+        msg = f"logical table names must be plain identifiers, got {bad}"
+        raise ValidationError(msg)
+    datasets = tuple(
+        Dataset(name, sql.format(**tables), display_name=shown) for name, (shown, sql) in _DASHBOARD_SQL.items()
+    )
+    usage = Page(
+        "usage",
+        "Usage",
+        (
+            Place(Filter("daily", "space"), 0, 0, 2, 1),
+            Place(Counter("daily", "messages", "Messages"), 0, 1, 2, 2),
+            Place(Counter("daily", "failures", "Failures"), 2, 1, 2, 2),
+            Place(Counter("daily", "negative", "Negative ratings"), 4, 1, 2, 2),
+            Place(Chart("daily", "day", ("messages", "failures"), "Messages per day", kind="line", aggregate="SUM"),
+                  0, 3, 6, 4),
+            Place(Chart("ratings", "rating", ("messages",), "Ratings", aggregate="SUM"), 0, 7, 6, 4),
+        ),
+    )  # fmt: skip
+    quality = Page(
+        "quality",
+        "Quality",
+        (
+            Place(Table("triage", ("triage_class", "decision", "entries"), "Triage"), 0, 0, 6, 4),
+            Place(Chart("benchmarks", "run_at", ("passed", "failed"), "Benchmark runs", aggregate="SUM"), 0, 4, 6, 4),
+        ),
+    )
+    spend = Page(
+        "cost",
+        "Cost",
+        (
+            Place(Counter("cost", "list_cost", "List cost"), 0, 0, 3, 2),
+            Place(Counter("cost", "quantity", "Usage quantity"), 3, 0, 3, 2),
+            Place(Chart("cost", "usage_date", ("list_cost",), "Cost per day", aggregate="SUM"), 0, 2, 6, 4),
+        ),
+    )
+    return Dashboard(datasets, (usage, quality, spend), display_name=title)
+
+
 __all__ = [
     "RUN_STAMP",
     "UsageSources",
@@ -321,4 +415,5 @@ __all__ = [
     "parse_time",
     "read_triage",
     "text_allowed",
+    "usage_dashboard",
 ]
