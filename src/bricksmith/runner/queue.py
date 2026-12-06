@@ -20,19 +20,26 @@ them in a Delta table shared by worker processes.
 from __future__ import annotations
 
 import json
+import os
+import socket
 import threading
+import time
+import uuid
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
-from bricksmith.errors import PlanError, ValidationError
+from bricksmith.errors import BricksmithError, PlanError, ValidationError
 from bricksmith.plan.model import RUN
 from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+    from pathlib import Path
 
+    from bricksmith.context import ExecutionContext
     from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.runner.io import TableIO
 
 PENDING = "pending"
 CLAIMED = "claimed"
@@ -44,6 +51,12 @@ SKIPPED = "skipped"
 TERMINAL = (SUCCEEDED, FAILED, BLOCKED, SKIPPED)
 #: The default lease of a claim, in seconds.
 LEASE_SECONDS = 300.0
+
+
+class QueueConflictError(BricksmithError):
+    """A store update lost to a concurrent one and its retries ran out; a claim that raises it is simply lost."""
+
+    code = "queue_conflict"
 
 
 @dataclass(frozen=True)
@@ -211,6 +224,156 @@ def _row(  # noqa: PLR0913 - one row's inputs
     return replace(row, state=SKIPPED, result=_result_json(skipped), updated=now)
 
 
+@dataclass(frozen=True)
+class WorkerSummary:
+    """What one worker did: the tasks it ran to a stored result, and those whose lease it lost while running them."""
+
+    worker_id: str
+    ran: tuple[str, ...] = ()
+    lost: tuple[str, ...] = ()
+
+
+def default_worker_id() -> str:
+    """Return a worker id unique to this process: host, process id and a random suffix."""
+    return f"{socket.gethostname()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
+
+
+def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and the task settings
+    plan: Plan,
+    store: QueueStore,
+    *,
+    run_id: str,
+    project_root: Path | str,
+    execution: ExecutionContext,
+    table_io: TableIO,
+    worker_id: str | None = None,
+    lease_seconds: float = LEASE_SECONDS,
+    poll_seconds: float = 1.0,
+    clock: Callable[[], float] = time.time,
+    wait: Callable[[float], None] = time.sleep,
+    **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
+) -> WorkerSummary:
+    """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
+
+    ``plan`` must be the plan :func:`freeze_plan` queued (same fingerprint). A ready task is one whose dependencies
+    all succeeded or were skipped; the longest priority starts first, ties in plan order. A pending task with a failed
+    or blocked dependency is settled ``blocked``. While a task runs a heartbeat renews its lease every third of
+    ``lease_seconds``; a worker that stops renewing loses the task to the next worker once the lease expires, and its
+    late result is refused. ``options`` are :func:`bricksmith.runner.execute.task_worker`'s (``retry``, ``loader``,
+    ``externals``, ``events``, ``input_inspector``, ``revision``).
+    """
+    from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
+
+    if lease_seconds <= 0 or poll_seconds < 0:
+        msg = "a queue worker needs lease_seconds > 0 and poll_seconds >= 0"
+        raise ValidationError(msg)
+    owner = worker_id or default_worker_id()
+    entries = {e.task_id: e for e in plan.entries}
+    execute = task_worker(
+        plan, project_root=project_root, execution=execution, table_io=table_io, run_id=run_id, **options
+    )
+    lease = _Lease(store, owner, lease_seconds, clock)
+    ran: list[str] = []
+    lost: list[str] = []
+    while True:
+        rows = _checked_rows(plan, store, run_id)
+        if _settle_blocked(store, rows, clock()):
+            continue
+        if all(r.state in TERMINAL for r in rows):
+            return WorkerSummary(owner, tuple(ran), tuple(lost))
+        claimed = lease.claim(rows)
+        if claimed is None:
+            wait(poll_seconds)
+            continue
+        row, fence = claimed
+        result = lease.hold(row, fence, lambda e=entries[row.task_id]: execute(e))
+        (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
+
+
+def _checked_rows(plan: Plan, store: QueueStore, run_id: str) -> list[QueueRow]:
+    rows = store.rows(run_id)
+    if not rows:
+        msg = f"run {run_id} is not queued; freeze the plan first"
+        raise PlanError(msg)
+    if {r.plan_fingerprint for r in rows} != {plan.fingerprint}:
+        msg = f"run {run_id} is queued from another plan; plan again or use a new run id"
+        raise PlanError(msg)
+    return rows
+
+
+def _settle_blocked(store: QueueStore, rows: Sequence[QueueRow], now: float) -> bool:
+    """Settle as ``blocked`` every pending row with a failed or blocked dependency; tell whether one was found."""
+    states = {r.task_id: r.state for r in rows}
+    found = False
+    for row in rows:
+        bad = tuple(d for d in row.depends_on if states.get(d) in (FAILED, BLOCKED))
+        if row.state == PENDING and bad:
+            blocked = TaskResult(row.task_id, BLOCKED, "dependency did not succeed", blocked_by=bad)
+            store.settle(row, state=BLOCKED, result=_result_json(blocked), now=now)
+            found = True
+    return found
+
+
+def _ready(rows: Sequence[QueueRow], now: float) -> list[QueueRow]:
+    states = {r.task_id: r.state for r in rows}
+    ready = [r for r in rows if r.claimable(now) and all(states.get(d) in (SUCCEEDED, SKIPPED) for d in r.depends_on)]
+    return sorted(ready, key=lambda r: (-r.priority, r.position))
+
+
+def _current(store: QueueStore, row: QueueRow) -> QueueRow | None:
+    return next((r for r in store.rows(row.run_id) if r.task_id == row.task_id), None)
+
+
+@dataclass(frozen=True)
+class _Lease:
+    """One worker's claims: compare-and-set then read back, a heartbeat while running, a fenced finish."""
+
+    store: QueueStore
+    owner: str
+    seconds: float
+    clock: Callable[[], float]
+
+    def claim(self, rows: Sequence[QueueRow]) -> tuple[QueueRow, str] | None:
+        """Claim the first ready row this worker wins; ``None`` when there is none to win now."""
+        now = self.clock()
+        for row in _ready(rows, now):
+            fence = uuid.uuid4().hex
+            try:
+                self.store.claim(row, now=now, owner=self.owner, fence=fence, lease_until=now + self.seconds)
+            except QueueConflictError:
+                continue
+            mine = _current(self.store, row)
+            if mine is not None and mine.token == fence:
+                return mine, fence
+        return None
+
+    def hold(self, row: QueueRow, fence: str, run: Callable[[], TaskResult]) -> TaskResult:
+        """Run ``run`` while a heartbeat thread renews the lease; return its result."""
+        stop = threading.Event()
+        beat = threading.Thread(target=self._beat, args=(row, fence, stop), name="bricksmith-lease", daemon=True)
+        beat.start()
+        try:
+            return run()
+        finally:
+            stop.set()
+            beat.join()
+
+    def _beat(self, row: QueueRow, fence: str, stop: threading.Event) -> None:
+        while not stop.wait(self.seconds / 3):
+            now = self.clock()
+            try:
+                self.store.renew(row, fence=fence, lease_until=now + self.seconds, now=now)
+            except Exception:  # noqa: BLE001, S112 - a missed renewal only shortens the lease
+                continue
+
+    def finish(self, row: QueueRow, fence: str, result: TaskResult) -> bool:
+        """Store the result under the fence; tell whether it was stored (``False``: the lease was lost)."""
+        state = result.state if result.state in TERMINAL else FAILED
+        self.store.finish(row, fence=fence, state=state, result=_result_json(result), now=self.clock())
+        mine = _current(self.store, row)
+        return mine is not None and mine.token == fence and mine.state == state
+
+
 def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
     """Return the run's report in plan order; an entry still pending or claimed reads ``not-run``."""
     rows = {r.task_id: r for r in store.rows(run_id)}
@@ -235,8 +398,12 @@ __all__ = [
     "SUCCEEDED",
     "TERMINAL",
     "MemoryQueueStore",
+    "QueueConflictError",
     "QueueRow",
     "QueueStore",
+    "WorkerSummary",
+    "default_worker_id",
     "freeze_plan",
     "queue_report",
+    "run_worker",
 ]
