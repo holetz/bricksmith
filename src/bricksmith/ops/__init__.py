@@ -40,6 +40,7 @@ from bricksmith.ops.report import (
     render_ops_report,
     resource_usage,
 )
+from bricksmith.ops.runs import RunDiagnosis, TaskDiagnosis, diagnose_run
 
 __all__ = [
     "ERROR_CLASSES",
@@ -63,16 +64,19 @@ __all__ = [
     "OpsConfig",
     "OpsConfigError",
     "ReadinessReport",
+    "RunDiagnosis",
     "RunEvents",
     "StatisticalAlertError",
     "TableInspector",
     "TableStats",
+    "TaskDiagnosis",
     "TaskEstimate",
     "WebhookAdapter",
     "alerts_from_report",
     "build_ops_report",
     "classify_error",
     "diagnose",
+    "diagnose_run",
     "evaluate_completeness",
     "evaluate_freshness",
     "evaluate_readiness",
