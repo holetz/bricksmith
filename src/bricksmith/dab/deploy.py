@@ -9,15 +9,16 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
 from bricksmith.env import auth_settings
-from bricksmith.errors import ConfigError, ValidationError
+from bricksmith.errors import BricksmithError, ConfigError, ValidationError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from pathlib import Path
 
     from bricksmith.context import ExecutionContext
 
@@ -93,3 +94,51 @@ def save_plan(path: Path, document: dict[str, Any], *, project: Path, target: st
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
         handle.write(json.dumps(saved, indent=2, sort_keys=True) + "\n")
     path.chmod(0o600)
+
+
+@dataclass(frozen=True)
+class SavedPlan:
+    """A plan file written by :func:`save_plan`."""
+
+    document: dict[str, Any]
+    project: str
+    target: str | None
+    profile: str | None
+
+
+def load_plan(path: Path) -> SavedPlan:
+    """Read a saved plan file; anything that is not one is a validation error."""
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        msg = f"cannot read a saved bundle plan from {path}"
+        raise ValidationError(msg) from None
+    if (
+        not isinstance(saved, dict)
+        or saved.get("bricksmith_plan") != SAVED_VERSION
+        or not isinstance(saved.get("plan"), dict)
+    ):
+        msg = f"{path} is not a bricksmith bundle plan (save one with `bricksmith bundle plan --save`)"
+        raise ValidationError(msg)
+    return SavedPlan(saved["plan"], str(saved.get("project") or "."), saved.get("target"), saved.get("profile"))
+
+
+def deploy_plan(
+    document: dict[str, Any], project: Path, context: ExecutionContext, target: str | None, *, auto_approve: bool
+) -> str:
+    """Run ``bundle deploy --plan`` on exactly the reviewed plan and return the CLI's output."""
+    with tempfile.TemporaryDirectory() as folder:
+        reviewed = Path(folder) / "plan.json"
+        descriptor = os.open(reviewed, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            json.dump(document, handle)
+        args = ["bundle", "deploy", "--plan", str(reviewed), *scope_flags(context, target)]
+        if auto_approve:
+            args.append("--auto-approve")
+        result = run_cli(args, project, child_environment(context))
+    if result.returncode != 0:
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        last = detail[-1] if detail else "no output"
+        msg = f"`databricks bundle deploy --plan` failed (exit {result.returncode}): {last}"
+        raise BricksmithError(msg)
+    return result.stdout
