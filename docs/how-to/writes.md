@@ -29,7 +29,8 @@ class Totals(MergeTable):
         return orders.groupBy("customer").agg({"amount": "sum"}).withColumnRenamed("sum(amount)", "amount")
 ```
 
-`schema` maps each column to a type string or to `{"type", "nullable", "comment", "tags"}`, in the
+`schema` maps each column to a type string or to `{"type", "nullable", "comment", "tags", "registry"}` (`registry`
+inherits the type and comment from the [column registry](registry.md#schema-columns-that-reference-the-registry)), in the
 order of the table's columns. A table writes exactly one output. Overriding `run` is allowed when a
 task needs more than build, check and write.
 

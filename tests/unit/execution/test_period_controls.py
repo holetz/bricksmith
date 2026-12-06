@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.graph import TaskGraph
+    from bricksmith.runner.report import RunReport
 
 PROJECT = """
     from bricksmith.tasks import SliceTable, Task
@@ -368,7 +369,59 @@ def test_replay_of_a_batch_plan_roots_on_task_ids(tmp_path: Path) -> None:
     report = apply_plan(plan, graph, project_root=tmp_path, execution=CTX, table_io=io, dry_run=True)
     replayed = replay_plan(plan, report, graph)
     assert not replayed.errors
-    assert any(e.task_id == MONTHLY for e in replayed.entries)
+    assert {f"{MONTHLY}@2026-01-31", f"{MONTHLY}@2026-02-28"} <= {e.task_id for e in replayed.entries}
+
+
+FAILING_PROJECT = BATCH_PROJECT.replace(
+    "        def build(self, ctx):\n            return Frame()",
+    "        def build(self, ctx):\n"
+    '            if ctx.period.key == "2026-02-28":\n'
+    '                raise RuntimeError("synthetic failure")\n'
+    "            return Frame()",
+)
+
+
+def failing_graph(root: Path) -> TaskGraph:
+    return load_graph(write_project(root, FAILING_PROJECT))
+
+
+def run_of(plan: Plan, graph: TaskGraph, root: Path) -> RunReport:
+    return apply_plan(plan, graph, project_root=root, execution=CTX, table_io=PresenceIO(set()))
+
+
+@pytest.mark.parametrize(
+    ("period", "today", "field", "value"),
+    [(date(2026, 2, 15), None, "period", "2026-02-15"), (None, date(2026, 3, 10), "today", "2026-03-10")],
+)
+def test_replay_of_a_period_plan_keeps_its_period(
+    tmp_path: Path, period: date | None, today: date | None, field: str, value: str
+) -> None:
+    graph = failing_graph(tmp_path)
+    plan = build_plan(graph, roots=[MONTHLY], period=period, today=today)
+    report = run_of(plan, graph, tmp_path)
+    assert report.ids("failed") == (MONTHLY,)
+    replayed = replay_plan(plan, report, graph)
+    assert getattr(replayed.selection, field) == value
+    entry = replayed.entry(MONTHLY)
+    assert entry.action == "run"
+    assert entry.period is not None
+    assert entry.period.key == "2026-02-28"
+
+
+def test_replay_of_a_batch_plan_redoes_only_the_undone_periods(tmp_path: Path) -> None:
+    graph = failing_graph(tmp_path)
+    plan = build_batch_plan(graph, [date(2026, 1, 31), date(2026, 2, 28)])
+    report = run_of(plan, graph, tmp_path)
+    assert report.ids("failed") == (f"{MONTHLY}@2026-02-28",)
+    replayed = replay_plan(plan, report, graph)
+    assert replayed.selection.batch == ("2026-01-31", "2026-02-28")
+    assert not replayed.errors
+    assert actions(replayed) == {
+        "main.sales.lookup": ("skip", "done in a previous run"),
+        f"{MONTHLY}@2026-01-31": ("skip", "done in a previous run"),
+        f"{MONTHLY}@2026-02-28": ("run", "selected"),
+        "main.sales.summary": ("run", "selected"),
+    }
 
 
 def gaps_of(root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> list[dict[str, str]]:

@@ -118,6 +118,8 @@ Task states are `succeeded`, `failed`, `blocked` (a dependency did not succeed),
 `not-run`. Independent branches keep running; `--fail-fast` stops new work. `--retries N` retries
 failing tasks (not `BricksmithError`s). `--concurrency` bounds parallel tasks. The report
 (`--report FILE`) is JSON; replay plans only failed, blocked and not-run tasks and needs new grants.
+A replay keeps the plan's periods: a dated plan replays the same `--period` (or `--today`), and a batch
+plan replays its period ends, running only the periods that did not succeed.
 
 ## In a task and in a job
 
