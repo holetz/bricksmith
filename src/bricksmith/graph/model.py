@@ -121,6 +121,23 @@ class Output:
 
 
 @dataclass(frozen=True)
+class ReadLevel:
+    """One level a read may fall back to: a deploy target and the physical name it gives each logical output."""
+
+    name: str
+    physical: Mapping[str, str] = field(default_factory=dict)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {"name": self.name, "physical": dict(sorted(self.physical.items()))}
+
+    @classmethod
+    def from_dict(cls, data: Mapping[str, Any]) -> ReadLevel:
+        """Rebuild a level from :meth:`to_dict` output."""
+        return cls(name=data["name"], physical=dict(data["physical"]))
+
+
+@dataclass(frozen=True)
 class Edge:
     """One read of ``consumer``.
 
@@ -228,6 +245,8 @@ class TaskGraph:
     edges: tuple[Edge, ...] = ()
     diagnostics: tuple[Diagnostic, ...] = ()
     root: Path | None = field(default=None, compare=False)  # the project root the graph was built for, when known
+    #: The active target first, then its ``read_fallback`` targets; empty when the target declares no fallback.
+    read_levels: tuple[ReadLevel, ...] = ()
 
     @property
     def errors(self) -> tuple[Diagnostic, ...]:
@@ -286,8 +305,10 @@ class TaskGraph:
         return tuple(ordered)
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; lists are already in stable order."""
+        """Return the serializable form; lists are already in stable order and ``read_levels`` appear only when set."""
+        levels = {"read_levels": [item.to_dict() for item in self.read_levels]} if self.read_levels else {}
         return {
+            **levels,
             "diagnostics": [item.to_dict() for item in self.diagnostics],
             "edges": [item.to_dict() for item in self.edges],
             "outputs": [item.to_dict() for item in self.outputs],
@@ -306,6 +327,7 @@ class TaskGraph:
             outputs=tuple(Output.from_dict(item) for item in data["outputs"]),
             edges=tuple(Edge.from_dict(item) for item in data["edges"]),
             diagnostics=tuple(Diagnostic.from_dict(item) for item in data["diagnostics"]),
+            read_levels=tuple(ReadLevel.from_dict(item) for item in data.get("read_levels", ())),
         )
 
     def to_json(self) -> str:
