@@ -34,3 +34,4 @@ hosts, profile names or identities.
 * [Bundle plan and apply evidence: free environment](bundle-plan-free.md) — Remote test evidence for reviewing a bundle deploy before applying it (spec 286, epic 281) on the free Databricks environment.
 * [Catalog live detail evidence: free environment](catalog-pages-free.md) — Remote test evidence for the metadata-only table detail read behind catalog render --live (spec 304) on the free Databricks environment.
 * [Genie quality gate evidence: free environment](genie-quality-free.md) — Remote test evidence for the Genie quality gate, bundle genie-test (spec 301, epic 281), on the free Databricks environment.
+* [Versioned documents evidence: free environment](documents-free.md) — Remote test evidence for publishing an issued document version to a volume without overwriting it (spec 314) on the free Databricks environment.
