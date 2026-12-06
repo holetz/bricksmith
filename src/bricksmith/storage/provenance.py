@@ -39,9 +39,10 @@ class WriteProvenance:
         """Return the facts keyed by field name."""
         return {name: getattr(self, name) for name in FIELDS}
 
-    def to_metadata(self) -> str:
-        """Return the stable ``userMetadata`` text."""
-        return json.dumps({"bricksmith": self.to_dict()}, sort_keys=True, separators=(",", ":"))
+    def to_metadata(self, extra: Mapping[str, object] | None = None) -> str:
+        """Return the stable ``userMetadata`` text; ``extra`` adds facts beside the four (e.g. a sandbox tag)."""
+        body = {**(extra or {}), **self.to_dict()}
+        return json.dumps({"bricksmith": body}, sort_keys=True, separators=(",", ":"))
 
     def properties(self) -> dict[str, str]:
         """Return the table properties that hold the latest write."""
