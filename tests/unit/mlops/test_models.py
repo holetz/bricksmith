@@ -89,6 +89,9 @@ class FakeTracking:
     def get_run(self, run_id: str) -> SimpleNamespace:
         return self.runs[run_id]
 
+    def set_tag(self, run_id: str, key: str, value: str) -> None:
+        self.runs[run_id].data.tags[key] = value
+
     def log_param(self, run_id: str, key: str, value: str) -> None:
         self.runs[run_id].data.params[key] = value
 

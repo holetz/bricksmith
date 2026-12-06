@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import hashlib
 from typing import TYPE_CHECKING
 
 import pytest
@@ -13,6 +14,7 @@ from bricksmith.io import (
     LimitExceededError,
     MaterializationPolicy,
     Materializer,
+    PermanentIoError,
     Table,
     files_api_client,
 )
@@ -20,6 +22,7 @@ from bricksmith.preflight import _managed_volume_type
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
     from bricksmith.clients import Clients
     from bricksmith.context import ExecutionContext
@@ -72,3 +75,29 @@ def test_checkpoint_export_and_cleanup_on_a_volume(volumes: tuple[str, str], rem
     assert mat.restore("run1", "t") == table
     assert mat.cleanup("run1") == 2
     assert mat.restore("run1", "t") is None
+
+
+def test_streamed_large_file_directories_and_recursive_delete(
+    volumes: tuple[str, str], remote_clients: Clients, tmp_path: Path
+) -> None:
+    store = ArtifactStore(volumes[0], files_api_client(remote_clients), max_bytes=1024)
+    size = 100 * 1024 * 1024
+    source = tmp_path / "big.bin"
+    block = hashlib.sha256(b"synthetic").digest() * 32768  # 1 MiB
+    with source.open("wb") as handle:
+        for _ in range(size // len(block)):
+            handle.write(block)
+    store.mkdir("stream/nested/deeper")
+    sent = store.upload_file("stream/nested/big.bin", source)
+    received = store.download_file("stream/nested/big.bin", tmp_path / "back" / "big.bin")
+    assert (sent.size, received.size) == (size, size)
+    assert sent.sha256 == received.sha256
+    assert {(e.name, e.is_dir) for e in store.list("stream", recursive=True)} == {
+        ("nested", True),
+        ("nested/deeper", True),
+        ("nested/big.bin", False),
+    }
+    with pytest.raises(PermanentIoError):
+        store.delete("stream")
+    store.delete("stream", recursive=True)
+    assert store.list("stream", recursive=True) == []
