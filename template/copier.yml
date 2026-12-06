@@ -1,0 +1,74 @@
+# Static copier template for a bricksmith project (decision 0005).
+# It carries structure, configuration and thin guidance only: no _tasks, _migrations or
+# extensions, and nothing here executes on render or update.
+_min_copier_version: "9.4.0"
+_subdirectory: project
+_templates_suffix: .jinja
+_answers_file: .copier-answers.yml
+_exclude:
+  - copier.yml
+  - copier.yaml
+  - "~*"
+  - "*.py[co]"
+  - __pycache__
+  - .git
+  - .DS_Store
+  - .env
+  - .venv
+  - .pytest_cache
+  - .ruff_cache
+
+# Workspace hosts, profile names and credentials are local configuration, never answers.
+project_name:
+  type: str
+  help: Project name (lowercase letters, digits and hyphens)
+  default: my-project
+  validator: >-
+    {% if not (project_name | regex_search('^[a-z][a-z0-9-]{1,39}$')) %}
+    Use lowercase letters, digits and hyphens, starting with a letter (2 to 40 characters).
+    {% endif %}
+
+logical_catalog:
+  type: str
+  help: Logical catalog name; the catalogs/ folder and the registry use it
+  default: main
+  validator: >-
+    {% if not (logical_catalog | regex_search('^[a-z][a-z0-9_]{0,39}$')) %}
+    Use lowercase letters, digits and underscores, starting with a letter.
+    {% endif %}
+
+logical_schema:
+  type: str
+  help: Logical schema name for the example tasks
+  default: demo
+  validator: >-
+    {% if not (logical_schema | regex_search('^[a-z][a-z0-9_]{0,39}$')) %}
+    Use lowercase letters, digits and underscores, starting with a letter.
+    {% endif %}
+
+scope_layout:
+  type: str
+  help: Share one schema between the example tasks or give each kind its own schema
+  choices:
+    Shared schema: shared
+    Dedicated schemas: dedicated
+  default: shared
+
+agent_integration:
+  type: str
+  help: Add thin guidance for an agent application
+  choices:
+    None: none
+    Claude Code: claude
+  default: none
+
+# Computed names, never asked and never saved.
+source_schema:
+  type: str
+  default: "{{ logical_schema }}{{ '_data' if scope_layout == 'dedicated' else '' }}"
+  when: false
+
+downstream_schema:
+  type: str
+  default: "{{ logical_schema }}{{ '_ml' if scope_layout == 'dedicated' else '' }}"
+  when: false
