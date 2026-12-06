@@ -1,4 +1,4 @@
-"""The model adapter protocol and the scikit-learn adapter.
+"""The model adapter protocol, the scikit-learn adapter and the adapter lookup.
 
 An adapter owns three explicit contracts over lists of row dicts: ``train`` (fit, never reads other data),
 ``evaluate`` (metrics of a fitted model on labelled rows) and ``predict`` (scores for unlabelled rows). It also
@@ -176,5 +176,9 @@ def get_adapter(name: str) -> ModelAdapter:
     """Return the built-in adapter called ``name``."""
     if name == "sklearn":
         return SklearnAdapter()
-    msg = f"unknown model adapter {name!r}; built-in: sklearn"
+    if name == "logit":
+        from bricksmith.mlops.glm import LogitAdapter  # noqa: PLC0415 - imports the adapter module only when chosen
+
+        return LogitAdapter()
+    msg = f"unknown model adapter {name!r}; built-in: logit, sklearn"
     raise ModelError(msg)
