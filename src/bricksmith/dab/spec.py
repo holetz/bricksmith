@@ -93,6 +93,7 @@ class BundleSettings:
     volumes: tuple[VolumeSpec, ...] = ()
     jobs: tuple[JobSpec, ...] = ()
     preserved: tuple[str, ...] = ()
+    genie_spaces: tuple[str, ...] = ()
 
 
 def _fail(where: str, message: str) -> ConfigError:
@@ -222,7 +223,7 @@ def _job(key: str, raw: object) -> JobSpec:
 
 
 _BUNDLE_KEYS = {"wheel", "environment_version", "compute", "manage_catalogs", "manage_schemas", "catalogs", "schemas"}
-_BUNDLE_KEYS |= {"volumes", "preserved"}
+_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces"}
 
 
 def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
@@ -257,6 +258,7 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         ),
         jobs=tuple(_job(key, raw) for key, raw in sorted(jobs.items())),
         preserved=_list(bundle, "preserved", "[bundle]"),
+        genie_spaces=_list(bundle, "genie_spaces", "[bundle]"),
     )
 
 
