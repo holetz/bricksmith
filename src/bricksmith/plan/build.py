@@ -117,13 +117,37 @@ def task_period(node: TaskNode, reference: date, *, lagged: bool) -> Period | No
     return shift_period(period, lag) if lagged and isinstance(lag, int) else period
 
 
-def _slice_options(node: TaskNode, period: Period | None) -> dict[str, object]:
-    """Return the write options: a period task replaces the rows whose period column holds its period end."""
+type Segments = tuple[tuple[str, tuple[str, ...]], ...]
+
+
+def _slice_options(node: TaskNode, period: Period | None, segments: Segments = ()) -> dict[str, object]:
+    """Return the write options: a period task replaces the rows whose period column holds its period end.
+
+    With ``segments`` it replaces only the rows that also hold one of the selected values of every
+    dimension: one slice per combination, in dimension order.
+    """
     options = dict(node.metadata)
     declared = options.pop("period", None)
     if period is not None and isinstance(declared, dict):
-        options["partitions"] = [{str(declared["column"]): period.key}]  # pyright: ignore[reportUnknownArgumentType]
+        slices: list[dict[str, object]] = [{str(declared["column"]): period.key}]  # pyright: ignore[reportUnknownArgumentType]
+        for dimension, values in segments:
+            slices = [{**item, dimension: value} for item in slices for value in values]
+        options["partitions"] = slices
     return options
+
+
+def _segment_issues(node: TaskNode, segments: Segments) -> list[Issue]:
+    """Return an error when a segmented period task's schema lacks a segment dimension."""
+    schema = node.metadata.get("schema")
+    columns = {str(c.get("name")) for c in schema if isinstance(c, dict)} if isinstance(schema, list) else set()  # pyright: ignore[reportUnknownVariableType, reportUnknownMemberType, reportUnknownArgumentType]
+    missing = [dimension for dimension, _ in segments if dimension not in columns]
+    if not missing:
+        return []
+    text = (
+        f"{node.id}: a segment rerun limits its period slice by {', '.join(missing)}, which its schema does not "
+        "declare; drop --segment or narrow the selection to tasks that carry the column"
+    )
+    return [Issue("segment_column_missing", ERROR, text, node.id)]
 
 
 def _binding(
@@ -146,6 +170,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
     issues: list[Issue],
     period: Period | None,
     bound: Mapping[str, tuple[str, str]],
+    segments: Segments = (),
 ) -> PlanEntry:
     physical = {o.name: o.physical for o in graph.outputs}
     reads = {
@@ -154,7 +179,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         if e.consumer == node.id and e.target is not None
     }
     operations = declared_operations(node)
-    options = _slice_options(node, period)
+    options = _slice_options(node, period, segments)
     if "foreign_keys" in options:
         options["foreign_keys"] = graph.foreign_keys(node.id)
     return PlanEntry(
@@ -176,6 +201,7 @@ def _entry(  # noqa: PLR0913 - the entry and where its issues go
         sinks=tuple(sorted(node.external_sinks)),
         ops=node.ops,
         period=period,
+        segments=segments,
     )
 
 
@@ -197,6 +223,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     present: Sequence[str] = (),
     force: bool = False,
     fallback: Mapping[str, str] | None = None,
+    segments: Mapping[str, Sequence[str]] | None = None,
 ) -> Plan:
     """Select ``roots`` (all tasks when empty), close them over data and ``after`` edges and decide each action.
 
@@ -218,6 +245,10 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     as :func:`bricksmith.plan.fallback.resolve_read_fallback` chose it; ``""`` records that no level had
     it. A read bound to a level satisfies the closure for its producer. Writes never fall back: a
     fallback for an output whose producer runs in the plan is an error.
+
+    ``segments`` (``{dimension: values}``, as :func:`bricksmith.params.parse_segments` returns it) limits
+    every period task that runs to the rows of its period holding the selected values; such a task must
+    declare each dimension in its schema, and a segment selection that runs no period task is an error.
     """
     selection = Selection(
         tuple(roots),
@@ -231,6 +262,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         present=tuple(sorted(present)),
         **_reference(graph, period, today, exact=period_exact),
         fallback=tuple(sorted((fallback or {}).items())),
+        segments=tuple((str(k), tuple(str(v) for v in values)) for k, values in sorted((segments or {}).items())),
     )
     fingerprint = graph_fingerprint(graph)
     if not graph.ok:
@@ -273,6 +305,9 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     issues.extend(found)
     issues.extend(_produced_fallback(graph, entries, selection.fallback))
     issues.extend(_closure_issues(entries, WARNING if partial else ERROR, _covered(graph, bound)))
+    if selection.segments and not any(e.action == RUN and e.period is not None for e in entries):
+        text = "a segment rerun limits period slices, but this selection runs no period task"
+        issues.append(Issue("segment_without_period_task", ERROR, text, ""))
     return Plan(selection, fingerprint, tuple(entries), tuple(issues))
 
 
@@ -293,7 +328,10 @@ def _entries_for(  # noqa: PLR0913 - the selection, its roots and the fallback-b
         by = "root" if task_id in root_ids else ("upstream" if task_id in upstream_of_roots else "downstream")
         resolved = _resolved_period(node, selection)
         action, reason = _action(node, is_root=task_id in root_ids, selection=selection, period=resolved)
-        entries.append(_entry(graph, node, action, reason, by, issues=found, period=resolved, bound=bound))
+        segments = selection.segments if action == RUN and resolved is not None else ()
+        found.extend(_segment_issues(node, segments))
+        entry = _entry(graph, node, action, reason, by, issues=found, period=resolved, bound=bound, segments=segments)
+        entries.append(entry)
         found.extend(_start_issues(node, action, resolved))
     return entries, found
 
@@ -516,6 +554,7 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         today=date.fromisoformat(s.today) if s.today else None,
         present=s.present,
         fallback=dict(s.fallback),
+        segments=dict(s.segments),
     )
 
 
@@ -532,6 +571,7 @@ def _options(s: Selection) -> dict[str, Any]:
         "done": s.done,
         "present": s.present,
         "fallback": dict(s.fallback),
+        "segments": dict(s.segments),
     }
 
 

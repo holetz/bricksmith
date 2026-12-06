@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
-from bricksmith.params import expand_periods, parse_date, parse_period_argument
+from bricksmith.params import expand_periods, parse_date, parse_period_argument, parse_segments
 from bricksmith.plan import (
     Authorization,
     Plan,
@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from bricksmith.plan import TableInspector
     from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.metrics import SparkMetrics
     from bricksmith.runner.periods import PeriodInspector
     from bricksmith.runner.report import RunReport
 
@@ -66,6 +67,14 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument("--force", action="store_true", help="plan every period even when --skip-present finds rows")
     parser.add_argument(
+        "--segment",
+        action="append",
+        default=[],
+        metavar="DIMENSION=VALUE[,VALUE]",
+        help="rebuild only these values of a period: each period task replaces the rows of its period holding them "
+        "(repeat for another dimension); the period is recorded as partial until a full run",
+    )
+    parser.add_argument(
         "--today",
         default="",
         metavar="DATE",
@@ -93,6 +102,12 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="do not inspect the declared inputs of each task before it runs (default: a task whose input is "
         "missing or empty for its period is blocked)",
+    )
+    parser.add_argument(
+        "--spark-metrics",
+        action="store_true",
+        help="record per-task Spark resource metrics (CPU time, I/O, shuffle, spill, stages) in the report; a "
+        "session without a classic SparkContext (serverless, Spark Connect) records why there are none",
     )
     parser.add_argument("--report", help="write the run report JSON to this file")
     parser.add_argument(
@@ -128,9 +143,12 @@ def presence_inspector(args: argparse.Namespace, table_io: TableIO | None) -> Pe
     """Return the inspector ``--skip-present`` consults (the given table I/O, else the Spark backend), else ``None``."""
     if not getattr(args, "skip_present", False) or getattr(args, "force", False):
         return None
-    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415 - only with --skip-present
+    from bricksmith.runner.partial import PartialAwareInspector, PartialLedger  # noqa: PLC0415 - only with --skip-present
+    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415
 
-    return inspector_of(table_io or default_table_io(context_from_args(args)))
+    inner = inspector_of(table_io or default_table_io(context_from_args(args)))
+    partial = PartialLedger.of_project(getattr(args, "project", ".")).periods()
+    return PartialAwareInspector(inner, partial) if partial else inner
 
 
 def gap_inspector(args: argparse.Namespace) -> PeriodInspector:
@@ -149,6 +167,10 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
     """
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
+    segments = parse_segments(getattr(args, "segment", None) or ())
+    if segments and getattr(args, "skip_present", False):
+        msg = "--segment rebuilds part of a period; it does not combine with --skip-present"
+        raise UsageError(msg)
     context = context_from_args(args)
     graph = load_graph(args.project, context=context)
     inspector = presence_inspector(args, table_io)
@@ -164,6 +186,7 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
         "partial": args.partial,
         "today": today,
         "inspector": inspector,
+        "segments": segments,
     }
     steps = period_steps(graph, getattr(args, "period", ""))
     batch = getattr(args, "batch", 0)
@@ -196,9 +219,10 @@ def selected_plans(args: argparse.Namespace, table_io: TableIO | None = None) ->
     """Return the reviewed ``--plan`` file, or the plans of the selection options."""
     if not args.plan:
         return plans_from_args(args, table_io)
-    if args.period or args.today or args.skip_present or args.batch:
+    if args.period or args.today or args.skip_present or args.batch or getattr(args, "segment", None):
         msg = (
-            "--period, --today, --skip-present, --batch select a new plan; a reviewed --plan already carries its period"
+            "--period, --today, --skip-present, --batch, --segment select a new plan; "
+            "a reviewed --plan already carries its period and segments"
         )
         raise UsageError(msg)
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
@@ -257,6 +281,13 @@ def _inspector(io: TableIO) -> InputInspector:
     return SparkInputInspector(lambda: io.spark)  # type: ignore[attr-defined]
 
 
+def spark_metrics_of(io: TableIO) -> SparkMetrics:
+    """Return the per-task metrics collector over the table I/O's Spark session (resolved when a task starts)."""
+    from bricksmith.runner.metrics import SparkMetrics  # noqa: PLC0415 - only with --spark-metrics
+
+    return SparkMetrics(lambda: io.spark)  # type: ignore[attr-defined]
+
+
 def past_durations(project: Path | str) -> dict[str, float] | None:
     """Return the task durations estimated from the project's run log, or ``None`` when it holds no success yet."""
     from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415 - only when a plan is applied
@@ -292,10 +323,17 @@ def apply_from_args(
         reprocess=reprocess_periods(getattr(args, "reprocess", None)),
         durations=past_durations(args.project),
         max_weight=getattr(args, "max_weight", None),
+        spark_metrics=spark_metrics_of(io) if getattr(args, "spark_metrics", False) else None,
     )
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
-    emit(args, report.to_dict(), run_summary(report))
+    summary = run_summary(report)
+    if not args.dry_run:
+        from bricksmith.runner.partial import PartialLedger, record_partial_periods  # noqa: PLC0415 - after a run
+
+        partial = record_partial_periods(reviewed, report, PartialLedger.of_project(args.project))
+        summary += "".join(f"\npartial    {p.task_id}  period {p.period}  {p.label()}" for p in partial)
+    emit(args, report.to_dict(), summary)
     return EXIT_OK if report.ok else EXIT_RUN_FAILED
 
 

@@ -106,6 +106,31 @@ bricksmith run gaps --period 2026-01-01..2026-12-31                       # list
   range whose slice holds no rows, ignoring periods before `period_start` (`--json` gives `{"gaps": [...]}`). It only
   reads, and exits `0` whether or not it finds gaps.
 
+### Segment reruns
+
+`--segment DIMENSION=VALUE[,VALUE]` (on `run plan`, `run apply`, `run validate-plan` and the deployed entrypoint)
+rebuilds only some values of a period, for example one region whose source was corrected:
+
+```bash
+bricksmith run plan --period 2026-04-15 --task '*.daily_visits' --segment region=north,south
+bricksmith run apply --period 2026-04-15 --task '*.daily_visits' --segment region=north,south
+```
+
+- Each period task that runs replaces only the rows of its period whose columns hold the selected values: its slice
+  lists one `{period column, dimension}` pair per value (repeat `--segment` for another dimension; the slices are
+  every combination). Each such task must declare every dimension in its schema, else the plan has the error
+  `segment_column_missing`; a selection that runs no period task is `segment_without_period_task`. Tasks without a
+  period run as usual. The plan records the segments, so a reviewed `--plan` takes no `--segment`, and
+  `--skip-present` does not combine with it.
+- The task builds only those rows. `ctx.read(name, segmented=True)` reads an input filtered to the selected values
+  on the dimensions the input carries (an input with none of them is refused); in a full run it reads every row.
+  `ctx.segments` gives the values. The write still checks that every built row lies in the listed slices.
+- After a run that is not `--dry-run`, each period a segment rerun rebuilt is recorded as partial, with the values
+  rebuilt so far, in `.bricksmith/periods/partial.json` under the project. The run summary prints a `partial` line for
+  it, `run gaps` lists it (`partial` in `--json`) and `--skip-present` plans it again. A successful run of that task
+  and period without `--segment` clears it. The ledger belongs to the project directory, like the run log: a full
+  run made from another checkout or a deployed job does not clear a local entry.
+
 ## Validating a task's schema before running it
 
 `run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,
@@ -161,6 +186,21 @@ A task may declare a weight in its sizes, `ops = {"weight": 2}` (an integer of a
 may start while a heavier one waits for room, and a task heavier than `N` runs alone. From Python, pass
 `durations=` (for example `bricksmith.runner.schedule.durations_from_runs(read_runs(path))`) and `max_weight=` to
 `run_plan`.
+
+## Per-task Spark resource metrics
+
+`--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
+run a Spark job group of its own for all its attempts and adds one `spark` row to its report entry and its
+`task_finished` event: task and run id, job group, attempts, seconds, executor `cpu_seconds` and `run_seconds`,
+`input_bytes`, `output_bytes`, `shuffle_read_bytes`, `shuffle_write_bytes`, `memory_spill_bytes`, `disk_spill_bytes`,
+and the `jobs` and `stages` that ran (skipped stages excluded). Concurrent tasks never mix their numbers: PySpark gives
+each worker thread its own job group. A run log keeps the rows beside the durations the scheduler estimates from;
+`rows_from_runs(read_runs(path))` reads them back, one per task run.
+
+The numbers come from the driver's status tracker and its Spark UI REST API, so they need a classic `SparkContext`
+with the UI on. On serverless compute or Spark Connect, or with the UI disabled, the row says `available: false` with
+the reason in `note` and carries no numbers; collecting never changes a task's state. Jobs a task starts from threads
+it creates itself are not attributed to it.
 
 ## In a task and in a job
 

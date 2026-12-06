@@ -29,6 +29,7 @@ hosts, profile names or identities.
 * [Portal evidence: free environment](portal-free.md) — Live proof of the project portal against a Databricks Free Edition workspace, driven end to end in Chromium (spec 249, epic 230).
 * [Class-based tasks evidence: free environment](class-based-tasks-free.md) — Remote test evidence for the class-based task changes (spec 182) on the free Databricks environment (spec 190).
 * [Volume streaming evidence: free environment](volume-streaming-free.md) — Remote test evidence for streamed volume transfers, recursive listing and deletion (spec 299) on the free Databricks environment.
+* [Workspace code backup evidence: free environment](workspace-code-backup-free.md) — Remote test evidence for archiving workspace code folders to a volume (spec 316) on the free Databricks environment.
 * [Project template evidence: local copier run](template-copier.md) — Local render and update evidence for the static copier template, with the proof that was not run.
 * [Release readiness: coverage matrix](release-readiness.md) — Dated coverage matrix of the library, template and plugin artifacts and of the free and corporate workspace capabilities, with what was not run.
 * [Bundle plan and apply evidence: free environment](bundle-plan-free.md) — Remote test evidence for reviewing a bundle deploy before applying it (spec 286, epic 281) on the free Databricks environment.

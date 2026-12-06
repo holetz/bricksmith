@@ -301,7 +301,7 @@ def _cluster_by(options: Mapping[str, object]) -> tuple[tuple[str, ...], bool]:
 def _partitions(
     options: Mapping[str, object], partition_by: tuple[str, ...]
 ) -> tuple[tuple[tuple[str, object], ...], ...]:
-    """Return the listed slice values: the ``partition_by`` columns, or one shared column set on any layout."""
+    """Return the listed slice values: one shared column set that includes every ``partition_by`` column."""
     raw = options.get("partitions")
     if raw is None:
         return ()
@@ -309,12 +309,13 @@ def _partitions(
         msg = "partitions must be a non-empty list of {column: value} mappings"
         raise _fail(msg)
     entries: list[dict[str, object]] = raw
-    columns = partition_by or tuple(sorted(_identifier(c, "partitions column") for c in entries[0]))
+    extra = sorted(_identifier(c, "partitions column") for c in entries[0] if c not in partition_by)
+    columns = (*partition_by, *extra)
     parts: list[tuple[tuple[str, object], ...]] = []
     for item in entries:
         if set(item) != set(columns):
-            what = "the partition_by columns" if partition_by else "the same columns"
-            msg = f"each partitions entry must give exactly {what}"
+            what = "every partition_by column and the same columns" if partition_by else "the same columns"
+            msg = f"each partitions entry must give {what}"
             raise _fail(msg)
         if not all(isinstance(v, str | int | bool) for v in item.values()):
             msg = "partition values must be strings, integers or booleans"
