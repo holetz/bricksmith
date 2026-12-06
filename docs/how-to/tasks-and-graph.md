@@ -56,6 +56,7 @@ tables is easier with the [table bases](writes.md), which own `build`, the schem
 The built-in bases are the data objects ([writes](writes.md)): `OverwriteTable`, `StaticTable`,
 `SliceTable`, `MergeTable`, `AppendTable`, `Scd2Table`, `View`, `MaterializedView`, `MetricView` and
 `SqlFunction`; the [feature store](feature-store.md)'s `FeatureTable`; the
+[Genie usage](genie-spaces.md#track-usage-and-feedback) base `GenieUsageTable`; the
 [model dataset](model-datasets.md) and [model](models.md) bases `ModelDataset`, `Train`, `Evaluate` and
 `Predict`; the monitor mixins `StabilityMonitor` ([stability](stability.md)) and `ModelMonitor`
 ([model monitoring](model-monitoring.md)); and the Databricks [workflow bases](bundles-and-jobs.md).
