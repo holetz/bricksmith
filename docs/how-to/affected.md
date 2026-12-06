@@ -62,6 +62,20 @@ Python module names come from the `python_roots` (by default `src` and the proje
 a quoted string equal to a module name (the form `importlib.import_module("pkg.mod")` and plugin lists take). An
 import built from a computed name is invisible; the fallback and the full suite cover it.
 
+## Select from a project description
+
+A project built on another task engine has no bricksmith task classes to discover. Pass its
+[project description](project-description.md) and the tasks come from it instead:
+
+```bash
+bricksmith tasks affected --base origin/main --description project.json
+bricksmith tasks list --affected --base origin/main --description project.json
+```
+
+A changed file selects the tasks whose `path` it is (or that import it), and everything downstream of them. A described
+task with no `path` is never selected by a file; it is reported as a finding. Nothing is imported from the project's
+task modules, and the result matches discovery on the same project.
+
 ## Configure it
 
 Everything is optional; the defaults are shown.

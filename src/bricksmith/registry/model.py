@@ -14,7 +14,8 @@ from bricksmith.registry.errors import fail
 
 FORMAT_VERSION = 1
 UNCLASSIFIED = "unclassified"
-_COLUMN_FIELDS = frozenset({"type", "description", "not_null", "checks", "sensitivity"})
+_STAMP_FIELDS = ("reviewed", "verified_against")
+_COLUMN_FIELDS = frozenset({"type", "description", "not_null", "checks", "sensitivity", "reviewed", "verified_against"})
 
 
 @dataclass(frozen=True)
@@ -27,6 +28,8 @@ class ColumnSpec:
     not_null: bool = False
     checks: tuple[str, ...] = ()
     sensitivity: str = UNCLASSIFIED
+    reviewed: str = ""
+    verified_against: str = ""
 
 
 @dataclass(frozen=True)
@@ -37,6 +40,8 @@ class TableSpec:
     description: str = ""
     grain: tuple[str, ...] = ()
     columns: dict[str, dict[str, Any]] = field(default_factory=dict)
+    reviewed: str = ""
+    verified_against: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,8 +106,23 @@ def _fields(data: dict[str, Any], where: str) -> dict[str, Any]:
                 validate_checks(where, value)
             except ConstraintSyntaxError as error:
                 fail(f"{where}: {error}")
+        if key in _STAMP_FIELDS:
+            _check_stamp(key, str(value), where)
         out[key] = value
     return out
+
+
+def _check_stamp(key: str, value: str, where: str) -> None:
+    """Validate a provenance stamp: ``reviewed`` is an ISO date, ``verified_against`` a commit and code location."""
+    from bricksmith.registry.provenance import parse_location  # noqa: PLC0415 - provenance imports this module
+
+    try:
+        if key == "reviewed":
+            dt.date.fromisoformat(value)
+        else:
+            parse_location(value)
+    except ValueError as error:
+        fail(f"{where}: invalid '{key}': {error}")
 
 
 _OVERRIDE_KEYS = ("table", "column", "type", "reason", "author", "expires")
@@ -142,7 +162,8 @@ def parse_registry(data: dict[str, Any], source: str = "registry") -> Registry:
     for table, entry in data.get("tables", {}).items():
         if len(table.split(".")) != 3:  # noqa: PLR2004 - catalog.schema.table
             fail(f"{source}: table '{table}' must be 'catalog.schema.table'")
-        _check_keys(entry, frozenset({"description", "grain", "columns"}), f"{source}: table {table}")
+        _check_keys(entry, frozenset({"description", "grain", "columns", *_STAMP_FIELDS}), f"{source}: table {table}")
+        stamps = _fields({k: v for k, v in entry.items() if k in _STAMP_FIELDS}, f"{source}: table {table}")
         grain = entry.get("grain", [])
         if not isinstance(grain, list) or not all(isinstance(item, str) for item in grain):
             fail(f"{source}: table {table}: 'grain' must be a list of strings")
@@ -150,7 +171,7 @@ def parse_registry(data: dict[str, Any], source: str = "registry") -> Registry:
             col: _fields(values, f"{source}: table {table}, column {col}")
             for col, values in entry.get("columns", {}).items()
         }
-        tables[table] = TableSpec(table, str(entry.get("description", "")), tuple(grain), overrides)
+        tables[table] = TableSpec(table, str(entry.get("description", "")), tuple(grain), overrides, **stamps)
     overrides = tuple(
         _parse_override(entry, f"{source}: override #{index}")
         for index, entry in enumerate(data.get("overrides", []), start=1)

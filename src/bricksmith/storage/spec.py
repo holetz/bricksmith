@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.storage.errors import WriteSpecError
+from bricksmith.storage.sql import literal, quote
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -171,6 +172,28 @@ class MetricViewSpec:
 
 
 @dataclass(frozen=True)
+class WriteSlice:
+    """The execution slice a write is narrowed to: the owning column and its values (empty: every value)."""
+
+    column: str
+    values: tuple[str, ...] = ()
+    dimension: str = ""
+    selection: str = ""
+
+    def predicate(self) -> str:
+        """Return the SQL predicate of the slice's rows, or ``""`` for ``all``."""
+        if not self.values:
+            return ""
+        return f"{quote(self.column)} IN ({', '.join(literal(v) for v in self.values)})"
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "column": self.column, "dimension": self.dimension, "selection": self.selection, "values": list(self.values)
+        }  # fmt: skip
+
+
+@dataclass(frozen=True)
 class WriteSpec:
     """Validated write metadata of one task output."""
 
@@ -200,6 +223,7 @@ class WriteSpec:
     returns: str = ""
     metric_view: MetricViewSpec | None = None
     definition: TableDefinition | None = None
+    slice: WriteSlice | None = None
     extra: dict[str, object] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, object]:
@@ -229,6 +253,7 @@ class WriteSpec:
             "valid_to": self.valid_to,
             "verify": self.verify,
             "window": self.window.to_dict() if self.window else None,
+            **({"slice": self.slice.to_dict()} if self.slice is not None else {}),
         }
 
 
@@ -257,6 +282,20 @@ def _columns(options: Mapping[str, object], name: str) -> tuple[str, ...]:
         msg = f"{name} lists a column twice"
         raise _fail(msg)
     return columns
+
+
+def _slice(options: Mapping[str, object]) -> WriteSlice | None:
+    """Return the execution slice the runner attached to the write options, if any."""
+    raw = options.get("slice")
+    if raw is None:
+        return None
+    values = raw.get("values") if isinstance(raw, dict) else None  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    if not isinstance(raw, dict) or not isinstance(values, list | tuple):
+        msg = "slice must be a mapping with column and values"
+        raise _fail(msg)
+    listed = tuple(str(v) for v in values)  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    column = _identifier(raw.get("column"), "slice column")  # pyright: ignore[reportUnknownMemberType]
+    return WriteSlice(column, listed, str(raw.get("dimension", "")), str(raw.get("selection", "")))  # pyright: ignore[reportUnknownMemberType, reportUnknownArgumentType]
 
 
 def _texts(options: Mapping[str, object], name: str) -> tuple[str, ...]:
@@ -489,6 +528,7 @@ def parse_write_spec(options: Mapping[str, object], operation: str | None = None
         returns=str(options.get("returns", "")),
         metric_view=_metric_view(options) if strategy == "metric_view" else None,
         definition=_definition(options) if strategy in TABLE_STRATEGIES else None,
+        slice=_slice(options) if strategy in TABLE_STRATEGIES else None,
     )
     if strategy == "replace_partitions":
         if not partition_by and window is None and not partitions:

@@ -99,6 +99,16 @@ def _sandbox_statement(target: str, tag: Mapping[str, str], strategy: str) -> st
     return f"ALTER {kind} {quote(target)} SET TBLPROPERTIES ({pairs})"
 
 
+def _slice_statement(target: str, opts: Mapping[str, object]) -> str:
+    """Return the ``ALTER`` that records the execution slice of a write as ``bricksmith.slice.*`` table properties."""
+    from bricksmith.runner.io import slice_properties  # noqa: PLC0415 - keep the import light
+
+    scope = opts.get("slice")
+    properties = slice_properties(scope if isinstance(scope, dict) else {})  # pyright: ignore[reportUnknownArgumentType]
+    pairs = ", ".join(f"{literal(key)} = {literal(value)}" for key, value in sorted(properties.items()))
+    return f"ALTER TABLE {quote(target)} SET TBLPROPERTIES ({pairs})"
+
+
 class SparkTableIO:
     """Table I/O over a Spark session (Databricks Connect, serverless) with the write strategies.
 
@@ -345,6 +355,8 @@ class SparkTableIO:
                     spark.sql(property_statement(physical, stamp))
                 if sandbox is not None:
                     spark.sql(_sandbox_statement(physical, sandbox, spec.strategy))
+                if spec.slice is not None:
+                    spark.sql(_slice_statement(physical, opts))
             for hook in self.post_hooks:
                 hook(event)
             if self.registry is not None and spec.strategy != "function":

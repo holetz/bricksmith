@@ -112,3 +112,14 @@ def test_publish_refuses_a_draft(tmp_path: Path, capsys: pytest.CaptureFixture[s
     assert code == EXIT_VALIDATION
     assert "only an issued document" in capsys.readouterr().out
     assert not (tmp_path / "v").exists()
+
+
+def test_render_shows_the_analysis_level(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    repo = Repo(tmp_path / "repo")
+    head = '+++\nversion = "1.0"\nstatus = "draft"\nowner = "t"\nsources = []\n'
+    path = repo.write("a.md", head + '[analysis]\ntype = "cohort"\nstate = "concluded"\nlevel = 1\n+++\nBody\n')
+    assert main(["documents", "render", str(path)]) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "validation level: 1 (exploratory)" in out
+    assert "Body" in out
+    assert main(["documents", "render", str(tmp_path / "none.md")]) == EXIT_USAGE

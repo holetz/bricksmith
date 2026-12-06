@@ -28,6 +28,13 @@ Options: `--project` (default `.`), `--registry` (optional), `--format markdown|
 - **Sensitivity coverage**: columns that are classified, unclassified or unknown (used but undefined).
 - **Diagnostics** of the graph, and registry tables that no task produces.
 
+## From a project description
+
+`bricksmith catalog render --description project.json` builds the same tables, lineage and sources from a
+[project description](project-description.md), with no task module and no `bricksmith.toml` needed. Models and graph
+diagnostics come from bricksmith's own task classes, so a description carries neither; a task with no `path` lists no
+source link.
+
 ## Browsable pages
 
 `--pages DIR` writes Markdown pages instead of the single report:

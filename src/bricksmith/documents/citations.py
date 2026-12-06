@@ -12,6 +12,7 @@ import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from bricksmith.documents.analysis import check_tests, validate_record
 from bricksmith.documents.model import Finding
 from bricksmith.errors import ConfigError
 
@@ -86,6 +87,8 @@ def check_documents(git: Git, documents: Iterable[Document], *, revision: str = 
     findings: list[Finding] = []
     for document in documents:
         findings.extend(document.findings)
+        findings.extend(validate_record(document))
+        findings.extend(check_tests(git, document, target=target))
         for citation in document.citations:
             finding = check_citation(git, citation, target=target, document=document.path.as_posix())
             if finding is not None:

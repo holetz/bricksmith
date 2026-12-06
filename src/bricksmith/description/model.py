@@ -15,7 +15,7 @@ describe itself to bricksmith's read-only tools without bricksmith's task classe
 
 The loader is strict: an unknown format, an unsupported version or an unknown key is refused, and every
 cross-reference must resolve. A change to the meaning or the required fields bumps :data:`DESCRIPTION_VERSION`;
-version 2 added the optional per-task ``history`` and version 1 documents still load.
+version 2 added the optional per-task ``history``, ``path`` and ``line``, and version 1 documents still load.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ FORMAT = "bricksmith.project-description"
 DESCRIPTION_VERSION = 2
 #: Every version :func:`parse_description` reads.
 SUPPORTED_VERSIONS: tuple[int, ...] = (1, 2)
-#: The first version whose tasks may carry ``history``.
+#: The first version whose tasks may carry ``history``, ``path`` and ``line``.
 HISTORY_SINCE = 2
 #: Edge kinds: a data read, an external input, a read of an earlier window or version, an ordering only.
 EDGE_KINDS = ("data", "external", "temporal", "after")
@@ -133,9 +133,10 @@ class Column:
 
 @dataclass(frozen=True)
 class DescribedTask:
-    """One runnable task: identity, logical outputs and, when measured, its expected duration in seconds.
+    """One runnable task: identity, outputs, optional source ``path`` and ``line``, duration and run history.
 
-    ``history`` holds the seconds of the task's successful runs, most recent first (version 2).
+    ``path`` (project-relative) and ``line`` locate the task's source; ``history`` holds the seconds of the task's
+    successful runs, most recent first. All three are keys of version 2 and later.
     """
 
     id: str
@@ -145,11 +146,19 @@ class DescribedTask:
     enabled: bool = True
     scope: str | None = None
     duration_seconds: float | None = None
+    path: str | None = None
+    line: int | None = None
     history: tuple[float, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form."""
+        """Return the serializable form; ``path`` and ``line`` are left out when the source does not say."""
+        source: dict[str, object] = {}
+        if self.path is not None:
+            source["path"] = self.path
+            if self.line is not None:
+                source["line"] = self.line
         return {
+            **source,
             "duration_seconds": self.duration_seconds,
             "enabled": self.enabled,
             "history": list(self.history),
@@ -162,8 +171,9 @@ class DescribedTask:
 
     @classmethod
     def from_dict(cls, value: object, where: str = "task", version: int = DESCRIPTION_VERSION) -> DescribedTask:
-        """Validate and rebuild a task; ``history`` is a key of version 2 and later only."""
-        optional = ("enabled", "scope", "duration_seconds", *(("history",) if version >= HISTORY_SINCE else ()))
+        """Validate and rebuild a task; ``history``, ``path`` and ``line`` are keys of version 2 and later only."""
+        later = ("history", "path", "line") if version >= HISTORY_SINCE else ()
+        optional = ("enabled", "scope", "duration_seconds", *later)
         data = _object(value, where, ("id", "name", "kind", "outputs"), optional)
         enabled = data.get("enabled", True)
         if not isinstance(enabled, bool):
@@ -174,6 +184,14 @@ class DescribedTask:
         if duration is not None and (not number or duration < 0):
             msg = f"{where}.duration_seconds must be a number of seconds, zero or more, or null"
             raise _fail(msg)
+        line = data.get("line")
+        if line is not None and (isinstance(line, bool) or not isinstance(line, int) or line < 1):
+            msg = f"{where}.line must be a whole number, one or more, or null"
+            raise _fail(msg)
+        path = _optional_text(data.get("path"), f"{where}.path")
+        if line is not None and path is None:
+            msg = f"{where}.line needs {where}.path"
+            raise _fail(msg)
         return cls(
             id=_text(data["id"], f"{where}.id"),
             name=_text(data["name"], f"{where}.name"),
@@ -182,6 +200,8 @@ class DescribedTask:
             enabled=enabled,
             scope=_optional_text(data.get("scope"), f"{where}.scope"),
             duration_seconds=None if duration is None else float(duration),
+            path=path,
+            line=line,
             history=_seconds_list(data.get("history", []), f"{where}.history"),
         )
 

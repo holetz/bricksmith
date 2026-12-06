@@ -1,4 +1,4 @@
-"""The ``documents`` command group: ``check``, ``affected`` and ``publish`` (preview unless ``--apply``)."""
+"""The ``documents`` command group: ``check``, ``affected``, ``render`` and ``publish`` (preview unless ``--apply``)."""
 
 from __future__ import annotations
 
@@ -64,6 +64,19 @@ def _affected(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if found and args.fail else EXIT_OK
 
 
+def _render(args: argparse.Namespace) -> int:
+    from bricksmith.documents.analysis import render  # noqa: PLC0415
+    from bricksmith.documents.model import parse_document  # noqa: PLC0415
+
+    path = Path(args.document)
+    if not path.is_file():
+        msg = f"{args.document} is not a file"
+        raise UsageError(msg)
+    text = render(parse_document(path))
+    emit(args, {"document": path.as_posix(), "text": text}, text)
+    return EXIT_OK
+
+
 def _store(args: argparse.Namespace) -> ArtifactStore:
     from bricksmith.io.volumes import ArtifactStore, FilesystemVolumeClient, files_api_client  # noqa: PLC0415
 
@@ -125,6 +138,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     changed.add_argument("--repo", default=".", help=repo_help)
     changed.add_argument("--fail", action="store_true", help="exit 4 when any document is affected")
     changed.set_defaults(handler=_affected)
+
+    show = commands.add_parser(
+        "render", help="print a document with its analysis record and validation level", parents=[global_parent()]
+    )
+    show.add_argument("document", help="the document file")
+    show.set_defaults(handler=_render)
 
     release = commands.add_parser(
         "publish", help="store an issued version in a volume, never overwriting", parents=[global_parent()]
