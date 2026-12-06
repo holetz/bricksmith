@@ -6,17 +6,19 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
-from bricksmith.dab import deploy
+from bricksmith.dab import deploy, guard
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
-from bricksmith.protection import require_origin
+from bricksmith.protection import protected_target, require_origin
 
 if TYPE_CHECKING:
     import argparse
 
+    from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
     from bricksmith.dab.model import JobResource, ResourceSet
+    from bricksmith.tasks.project import TargetNames
 
 
 def _assemble(args: argparse.Namespace) -> Assembly:
@@ -90,12 +92,32 @@ def _plan(args: argparse.Namespace) -> int:
     plan = parse_plan(document)
     warning = check_destroy(plan, args.on_destroy)
     if args.save:
-        deploy.save_plan(Path(args.save), document, project=project, target=target, profile=context.profile)
+        declared = protected_target(project, context)
+        revision = guard.head_revision(project) if declared else None
+        deploy.save_plan(
+            Path(args.save), document, project=project, target=target, profile=context.profile, revision=revision
+        )
     payload = plan.to_dict()
     payload["saved"] = args.save
     payload["warning"] = warning
     emit(args, payload, "\n".join([render_plan(plan), *([warning] if warning else [])]))
     return EXIT_OK
+
+
+def _guard_deploy(
+    project: Path, context: ExecutionContext, *, plan_revision: str | None, check_plan: bool = True
+) -> tuple[TargetNames, str] | None:
+    """Run the deploy guard when the context's target is protected; return what the marker needs afterwards."""
+    declared = protected_target(project, context)
+    if declared is None:
+        return None
+    head = guard.check_deploy(project, context, declared, plan_revision=plan_revision, check_plan=check_plan)
+    return declared, head
+
+
+def _record_deploy(project: Path, context: ExecutionContext, guarded: tuple[TargetNames, str] | None) -> None:
+    if guarded is not None:
+        guard.write_marker(project, context, *guarded)
 
 
 def _apply(args: argparse.Namespace) -> int:
@@ -123,8 +145,30 @@ def _apply(args: argparse.Namespace) -> int:
         emit(args, payload, text)
         return EXIT_OK
     require_origin(project, context, "deploy")
+    guarded = _guard_deploy(project, context, plan_revision=saved.revision)
     deploy.deploy_plan(saved.document, project, context, target, auto_approve=bool(reviewed.destructive))
+    _record_deploy(project, context, guarded)
     emit(args, payload, f"{render_plan(reviewed)}\napplied the saved plan")
+    return EXIT_OK
+
+
+def _status(args: argparse.Namespace) -> int:
+    from bricksmith.tasks.project import TargetNames, load_project  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    if not target:
+        msg = "select a target with --target or BRICKSMITH_TARGET"
+        raise UsageError(msg)
+    declared = load_project(project).targets.get(target) or TargetNames(name=target)
+    marker = guard.read_marker(project, context, declared)
+    payload: dict[str, object] = {"marker": marker.to_dict() if marker else None, "target": target}
+    if marker is None:
+        emit(args, payload, f"target {target}: no deploy recorded")
+        return EXIT_OK
+    text = f"target {target}: revision {marker.revision} (branch {marker.branch or '-'}, deployed {marker.deployed_at})"
+    emit(args, payload, text)
     return EXIT_OK
 
 
@@ -170,8 +214,10 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     if not args.apply:
         return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
     require_origin(project, context, "deploy")
+    guarded = _guard_deploy(project, context, plan_revision=None, check_plan=False)
     checks, created = preflight.create_folders(checks, workspace)
     deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
+    _record_deploy(project, context, guarded)
     payload["created_folders"] = created
     payload["applied"] = True
     return finish(EXIT_OK, "applied: deployed the plan above")
@@ -252,6 +298,13 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--allow-destroy", action="store_true", help="allow a saved plan that deletes or recreates a resource"
     )
     apply.set_defaults(handler=_apply)
+    status = commands.add_parser(
+        "status",
+        help="show the revision last deployed to the target, from its remote marker (read-only)",
+        parents=[global_parent()],
+    )
+    status.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    status.set_defaults(handler=_status)
     genie = commands.add_parser(
         "genie-preflight",
         help="check the tables, functions and folders declared Genie spaces need, then preview the bundle plan",
