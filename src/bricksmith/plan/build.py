@@ -242,6 +242,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         resolved = _resolved_period(node, selection)
         action, reason = _action(node, is_root=task_id in root_ids, selection=selection, period=resolved)
         entries.append(_entry(graph, node, action, reason, by, issues=issues, period=resolved))
+        issues.extend(_start_issues(node, action, resolved))
     issues.extend(_closure_issues(entries, WARNING if partial else ERROR))
     return Plan(selection, fingerprint, tuple(entries), tuple(issues))
 
@@ -276,6 +277,18 @@ def _action(node: TaskNode, *, is_root: bool, selection: Selection, period: Peri
     if period and selection.period_exact and period.key != selection.period:
         return SKIP, f"no {period.type} period ends on {selection.period}"
     return RUN, "selected"
+
+
+def _start_issues(node: TaskNode, action: str, period: Period | None) -> list[Issue]:
+    """Return an error when a period task would write a period that ends before its declared ``period_start``."""
+    declared = node.metadata.get("period")
+    start = declared.get("start") if isinstance(declared, dict) else None  # pyright: ignore[reportUnknownMemberType]
+    if action != RUN or period is None or not isinstance(start, str) or period.end >= date.fromisoformat(start):
+        return []
+    text = (
+        f"{node.id}: period {period.key} is before its period_start {start}; choose a period ending on or after {start}"
+    )
+    return [Issue("period_before_start", ERROR, text, node.id)]
 
 
 def _closure_issues(entries: list[PlanEntry], severity: str) -> list[Issue]:
