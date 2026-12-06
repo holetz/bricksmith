@@ -41,6 +41,27 @@ export default function Queue({ panel, view, tick }) {
 """
 
 
+#: How long a portal may take to start on a loaded machine before the harness gives up (seconds).
+STARTUP_SECONDS = 60
+
+
+def serve(server: uvicorn.Server, thread: threading.Thread) -> None:
+    """Start ``thread`` (running ``server``) and return once the server accepts connections.
+
+    Fails at once when the thread dies before starting, and after :data:`STARTUP_SECONDS` when it never starts.
+    """
+    thread.start()
+    deadline = time.monotonic() + STARTUP_SECONDS
+    while not server.started:
+        if not thread.is_alive():
+            msg = "the portal's server thread ended before it started"
+            raise RuntimeError(msg)
+        if time.monotonic() > deadline:
+            msg = f"the portal did not start within {STARTUP_SECONDS} s"
+            raise RuntimeError(msg)
+        time.sleep(0.02)
+
+
 class Point:
     """A fake entry point."""
 
@@ -115,13 +136,8 @@ class Harness:
 
     def start(self) -> Harness:
         """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the portal did not start"
-        raise RuntimeError(msg)
+        serve(self.server, self._thread)
+        return self
 
     def stop(self) -> None:
         """Stop serving."""
