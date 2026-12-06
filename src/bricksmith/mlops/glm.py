@@ -239,10 +239,10 @@ def _save_pyfunc(path: Path, params: str, features: Contract, rows: Sequence[Map
     from mlflow.models import infer_signature  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     from bricksmith.mlops import logit_pyfunc  # noqa: PLC0415
-    from bricksmith.mlops.adapter import feature_frame  # noqa: PLC0415
+    from bricksmith.mlops.adapter import feature_frame, isolated_model_environment  # noqa: PLC0415
 
     sample = feature_frame(features, rows[:5])
-    with tempfile.TemporaryDirectory(prefix="bricksmith-logit-") as tmp:
+    with tempfile.TemporaryDirectory(prefix="bricksmith-logit-") as tmp, isolated_model_environment():
         data = Path(tmp) / PARAMS_FILE
         data.write_text(params, encoding="utf-8")
         output = logit_pyfunc.load_pyfunc(str(data)).predict(sample)
