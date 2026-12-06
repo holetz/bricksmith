@@ -135,7 +135,11 @@ def test_render_is_deterministic_and_the_project_checks_pass(tmp_path: Path, lay
     for path in left:
         if path.name != ".copier-answers.yml":
             assert (first / path).read_bytes() == (second / path).read_bytes(), path
-    _run([sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-p", "no:randomly"], first)
+    _run(["git", "init", "-q"], first)
+    _git(first, "add", "-A")
+    _git(first, "commit", "-qm", "render")
+    result = _run([sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-p", "no:randomly"], first)
+    assert "skipped" not in result.stdout, result.stdout
 
 
 @pytest.mark.skipif(COPIER is None, reason="copier is not installed; real render/update proof not run")
