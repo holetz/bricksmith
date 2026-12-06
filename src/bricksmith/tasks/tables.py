@@ -330,28 +330,36 @@ def check_frame(task: str, schema: Mapping[str, str], frame: object) -> None:
 
     A declared type of ``""`` (a column that references the registry) is checked for presence only.
     """
-    from bricksmith.evolution.types import parse_type  # noqa: PLC0415 - keep the tasks import light
-
     dtypes = getattr(frame, "dtypes", None)
     if not isinstance(dtypes, list):
         msg = f"{task}: build must return a DataFrame with dtypes, got {type(frame).__name__}"
         raise ValidationError(msg)
-    built = {str(name): str(kind) for name, kind in dtypes}
-    missing = sorted(set(schema) - set(built))
-    extra = sorted(set(built) - set(schema))
-    wrong = [
-        f"{column} (declared {schema[column]}, built {built[column]})"
-        for column in schema
-        if column in built and schema[column] and parse_type(schema[column]) != parse_type(built[column])
-    ]
-    problems = [
-        f"{label}: {', '.join(items)}"
-        for label, items in (("missing", missing), ("wrong type", wrong), ("extra", extra))
-        if items
-    ]
+    problems = schema_problems(schema, {str(name): str(kind) for name, kind in dtypes})
     if problems:
         msg = f"{task}: the built frame does not match schema ({'; '.join(problems)})"
         raise ValidationError(msg)
+
+
+def schema_problems(expected: Mapping[str, str], built: Mapping[str, str], *, label: str = "declared") -> list[str]:
+    """Return the ``missing``, ``wrong type`` and ``extra`` columns of ``built`` against ``expected``, else ``[]``.
+
+    An expected type of ``""`` (a column that references the registry) is checked for presence only;
+    ``label`` names the expected side in the wrong-type text.
+    """
+    from bricksmith.evolution.types import parse_type  # noqa: PLC0415 - keep the tasks import light
+
+    missing = sorted(set(expected) - set(built))
+    extra = sorted(set(built) - set(expected))
+    wrong = [
+        f"{column} ({label} {expected[column]}, built {built[column]})"
+        for column in expected
+        if column in built and expected[column] and parse_type(expected[column]) != parse_type(built[column])
+    ]
+    return [
+        f"{name}: {', '.join(items)}"
+        for name, items in (("missing", missing), ("wrong type", wrong), ("extra", extra))
+        if items
+    ]
 
 
 class OverwriteTable(Table, builtin=True):
