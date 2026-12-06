@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Model scoring runs on the Spark executors: given a Spark DataFrame, `predict_task` scores batch-wise with `mapInPandas` (the
+  pinned version is loaded once on the driver, the output is lazy) and `evaluate_task` computes accuracy, AUC, KS, log loss,
+  positive rate and an optional score-band table with Spark aggregations, equal to the row-based result within 1e-9. Neither
+  collects the population to the driver; lists of rows keep the driver path. See [Models](docs/how-to/models.md).
 - Security: the OpenAI-compatible client no longer follows HTTP redirects. urllib re-issued a 301/302/303 answer to the
   `Location` host with the `Authorization: Bearer` header, so a redirecting endpoint received the key. Every HTTP call
   under `bricksmith.ai` (the client and `bricksmith ai proxy`) now sends through one non-following opener; a 3xx answer
