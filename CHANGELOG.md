@@ -7,6 +7,10 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
+  update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
+  row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
+  keeps the current one.
 - Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
   `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
   placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column
