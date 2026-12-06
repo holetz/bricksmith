@@ -1,6 +1,15 @@
-"""Operational observability and cost controls: events, reports, readiness, alerts and budgets."""
+"""Operational observability and cost controls: events, reports, readiness, alerts, budgets and code backup."""
 
 from bricksmith.ops.adapters import FileAdapter, LogAdapter, WebhookAdapter
+from bricksmith.ops.backup import (
+    BackupConfig,
+    BackupReport,
+    SdkWorkspaceSource,
+    WorkspaceObject,
+    WorkspaceSource,
+    plan_backup,
+    run_backup,
+)
 from bricksmith.ops.budgets import Budgets, DryRunExplanation, OpsConfig, TaskEstimate, explain_plan, load_ops_config
 from bricksmith.ops.errors import BudgetExceededError, OpsConfigError, StatisticalAlertError
 from bricksmith.ops.events import (
@@ -46,6 +55,8 @@ __all__ = [
     "ERROR_CLASSES",
     "AlertEvent",
     "AlertNotifier",
+    "BackupConfig",
+    "BackupReport",
     "BudgetExceededError",
     "Budgets",
     "DeliveryRecord",
@@ -66,12 +77,15 @@ __all__ = [
     "ReadinessReport",
     "RunDiagnosis",
     "RunEvents",
+    "SdkWorkspaceSource",
     "StatisticalAlertError",
     "TableInspector",
     "TableStats",
     "TaskDiagnosis",
     "TaskEstimate",
     "WebhookAdapter",
+    "WorkspaceObject",
+    "WorkspaceSource",
     "alerts_from_report",
     "build_ops_report",
     "classify_error",
@@ -83,9 +97,11 @@ __all__ = [
     "explain_plan",
     "load_ops_config",
     "notify_report",
+    "plan_backup",
     "recovery_guidance",
     "redact_text",
     "redact_value",
     "render_ops_report",
     "resource_usage",
+    "run_backup",
 ]
