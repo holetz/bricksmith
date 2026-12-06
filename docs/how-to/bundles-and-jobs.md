@@ -199,6 +199,40 @@ bricksmith = { path = "./bricksmith-<version>-py3-none-any.whl" }  # or a pinned
 Run `uv lock` in that directory before `databricks bundle deploy`. A wheel built from source changes hash on every
 build, so lock after each build; with a released version from an index the lock is committed.
 
+## Physical names per target
+
+One project deploys to several targets with different physical names; task ids never change. Declare a
+`[targets.<name>]` table in `bricksmith.toml` for each target whose names differ:
+
+```toml
+[mappings.catalogs]          # every target
+core = "core"
+
+[targets.dev]
+catalog_prefix = "dev_"      # prepended to every physical catalog
+schema_prefix = "{user}_"    # {user} and {branch} come from BRICKSMITH_USER / BRICKSMITH_BRANCH
+read_fallback = ["shared", "prod"]
+
+[targets.dev.mappings.schemas]
+sales = "sales_sandbox"
+
+[targets.shared.mappings.catalogs]
+core = "core_shared"
+
+[targets.prod]
+```
+
+The target is the one in force: `--target` or `BRICKSMITH_TARGET`. A name is resolved in this order: an
+explicit context mapping wins as written; otherwise the target's mapping, then `[mappings]`, then the logical
+name, with the target's prefix in front. Placeholder values are lowercased and every character outside
+`[a-z0-9_]` becomes `_`, so `BRICKSMITH_BRANCH=feature/ABC-1` gives `feature_abc_1`. A missing value fails
+with a configuration error. A target with no `[targets]` table, or no target at all, keeps the
+`[mappings]` names. `bricksmith bundle resources --target dev`, `bricksmith tasks graph --target dev` and
+`bricksmith run plan --target dev` all use the same names.
+
+`read_fallback` is opt-in and lists other declared targets in the order to read from. It affects only plans for
+that target; see [read fallback](running.md#reading-what-this-target-has-not-built).
+
 ## Inspect before deploying
 
 ```bash

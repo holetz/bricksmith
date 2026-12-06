@@ -16,6 +16,20 @@ if TYPE_CHECKING:
 
 PROJECT_FILE = "bricksmith.toml"
 DEFAULT_CATALOGS_ROOT = "catalogs"
+TARGET_NAME = re.compile(r"[a-z][a-z0-9_-]*")
+_TARGET_KEYS = {"catalog_prefix", "schema_prefix", "read_fallback", "mappings"}
+
+
+@dataclass(frozen=True)
+class TargetNames:
+    """How one deploy target changes physical names, and which targets its reads may fall back to."""
+
+    name: str
+    catalogs: Mapping[str, str] = field(default_factory=dict)
+    schemas: Mapping[str, str] = field(default_factory=dict)
+    catalog_prefix: str = ""
+    schema_prefix: str = ""
+    read_fallback: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -43,6 +57,7 @@ class Project:
     catalogs: Mapping[str, str] = field(default_factory=dict)
     schemas: Mapping[str, str] = field(default_factory=dict)
     exemptions: tuple[Exemption, ...] = ()
+    targets: Mapping[str, TargetNames] = field(default_factory=dict)
 
     @property
     def catalogs_path(self) -> Path:
@@ -66,6 +81,54 @@ def _names(data: Mapping[str, Any], key: str) -> dict[str, str]:
     return dict(sorted(table.items()))
 
 
+def _target(name: str, table: object) -> TargetNames:
+    where = f"{PROJECT_FILE}: [targets.{name}]"
+    if not TARGET_NAME.fullmatch(name):
+        msg = f"{where}: a target name must match [a-z][a-z0-9_-]*"
+        raise ConfigError(msg)
+    if not isinstance(table, dict):
+        msg = f"{where} must be a table"
+        raise ConfigError(msg)
+    unknown = sorted(set(table) - _TARGET_KEYS)
+    if unknown:
+        msg = f"{where}: unknown keys {', '.join(unknown)}; expected {', '.join(sorted(_TARGET_KEYS))}"
+        raise ConfigError(msg)
+    prefixes = {key: table.get(key, "") for key in ("catalog_prefix", "schema_prefix")}
+    if not all(isinstance(value, str) for value in prefixes.values()):
+        msg = f"{where}: catalog_prefix and schema_prefix must be strings"
+        raise ConfigError(msg)
+    fallback = table.get("read_fallback", [])
+    if not isinstance(fallback, list) or not all(isinstance(item, str) and item for item in fallback):
+        msg = f"{where}: read_fallback must be a list of target names"
+        raise ConfigError(msg)
+    mappings = table.get("mappings", {})
+    if not isinstance(mappings, dict) or set(mappings) - {"catalogs", "schemas"}:
+        msg = f"{where}: mappings holds only catalogs and schemas tables"
+        raise ConfigError(msg)
+    return TargetNames(
+        name=name,
+        catalogs=_names(mappings, "catalogs"),
+        schemas=_names(mappings, "schemas"),
+        catalog_prefix=str(prefixes["catalog_prefix"]),
+        schema_prefix=str(prefixes["schema_prefix"]),
+        read_fallback=tuple(fallback),
+    )
+
+
+def _targets(data: Mapping[str, Any]) -> dict[str, TargetNames]:
+    targets = {name: _target(name, table) for name, table in sorted(_table(data, "targets").items())}
+    for target in targets.values():
+        where = f"{PROJECT_FILE}: [targets.{target.name}] read_fallback"
+        for level in target.read_fallback:
+            if level == target.name or level not in targets:
+                msg = f"{where} names {level!r}, not another declared target"
+                raise ConfigError(msg)
+        if len(set(target.read_fallback)) != len(target.read_fallback):
+            msg = f"{where} repeats a target"
+            raise ConfigError(msg)
+    return targets
+
+
 def _exemption(entry: object) -> Exemption:
     if not isinstance(entry, dict):
         msg = f"{PROJECT_FILE}: each [[exemptions]] entry must be a table"
@@ -86,8 +149,8 @@ def _exemption(entry: object) -> Exemption:
 def load_project(root: Path | str = ".") -> Project:
     """Read ``bricksmith.toml`` under ``root``; a missing file yields the defaults.
 
-    Only the ``[tasks]``, ``[mappings]`` and ``[[exemptions]]`` tables are read here; other
-    capabilities own their own tables.
+    Only the ``[tasks]``, ``[mappings]``, ``[targets]`` and ``[[exemptions]]`` tables are read
+    here; other capabilities own their own tables.
     """
     base = Path(root)
     path = base / PROJECT_FILE
@@ -119,4 +182,5 @@ def load_project(root: Path | str = ".") -> Project:
         catalogs=_names(mappings, "catalogs"),
         schemas=_names(mappings, "schemas"),
         exemptions=tuple(_exemption(entry) for entry in exemptions),
+        targets=_targets(data),
     )
