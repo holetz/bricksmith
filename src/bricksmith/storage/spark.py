@@ -123,6 +123,15 @@ class SparkTableIO:
         """Return the table or view as a DataFrame; reading never writes."""
         return self.spark.table(physical)
 
+    def has_rows(self, physical: str, column: str, key: str) -> bool:
+        """Return whether ``physical`` exists and holds a row with ``column = key``; reading never writes."""
+        from bricksmith.storage.sql import equal  # noqa: PLC0415 - keep the import light
+
+        if not self.spark.catalog.tableExists(physical):
+            return False
+        sql = f"SELECT 1 FROM {quote(physical)} WHERE {equal(column, key)} LIMIT 1"
+        return bool(self.spark.sql(sql).collect())
+
     def explain(
         self, physical: str, data: object, *, operation: str, options: Mapping[str, object] | None = None
     ) -> WritePlan:

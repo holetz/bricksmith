@@ -155,6 +155,9 @@ class PlanSpendMonthly(SliceTable):
   month, 2026-11-30.
 - A run with `--period` uses that date for every period task, normalised to each task's period end, and does not
   apply `lag`. A range runs once per period; see [running](running.md#processing-periods).
+- `period_start` (an ISO date, optional) is where the task's data begins. A plan for a period that ends before it is
+  refused (`period_before_start`); the period that contains it is allowed. `period_start` needs `period`, and the
+  [backfill controls](running.md#backfill-controls) (`--skip-present`, `--batch`, `run gaps`) respect it.
 - `ctx.period` gives `start`, `end` (dates) and `key` (the ISO end date); it is `None` for tasks without `period`.
 
 The write is `INSERT INTO ... REPLACE WHERE <period_column> = '<end>'`, created from the declaration when the

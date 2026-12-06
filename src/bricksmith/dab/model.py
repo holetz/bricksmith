@@ -216,6 +216,19 @@ class JobResource(_Record):
 
 
 @dataclass(frozen=True)
+class GenieSpaceResource(_Record):
+    """A Genie space; ``serialized_space`` is the canonical JSON text of its body (see :mod:`bricksmith.dab.genie`)."""
+
+    key: str
+    title: str
+    warehouse_id: str
+    serialized_space: str
+    description: str = ""
+    parent_path: str = ""
+    targets: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ResourceSet(_Record):
     """Everything bricksmith defines natively, plus hand-written resources it must not touch."""
 
@@ -225,6 +238,7 @@ class ResourceSet(_Record):
     jobs: tuple[JobResource, ...] = ()
     preserved: tuple[str, ...] = ()
     target: str = ""
+    genie_spaces: tuple[GenieSpaceResource, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable snapshot, with its version."""

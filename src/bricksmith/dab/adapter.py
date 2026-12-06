@@ -19,7 +19,7 @@ from bricksmith.tasks.workflow import JOB_FIELDS
 if TYPE_CHECKING:
     from databricks.bundles.core import Bundle, Resources  # pyright: ignore[reportMissingImports]
 
-    from bricksmith.dab.model import JobResource, JobTask, ResourceSet
+    from bricksmith.dab.model import GenieSpaceResource, JobResource, JobTask, ResourceSet
 
 ENVIRONMENT_KEY = "bricksmith"
 #: Kinds that run code in the job's serverless environment and so name it.
@@ -122,6 +122,19 @@ def job_dict(job: JobResource) -> dict[str, Any]:
     return data
 
 
+def genie_dict(space: GenieSpaceResource) -> dict[str, Any]:
+    """Return the dictionary form of a Genie space (the shape ``GenieSpace.from_dict`` reads)."""
+    return _present(
+        {
+            "title": space.title,
+            "description": space.description,
+            "warehouse_id": space.warehouse_id,
+            "parent_path": space.parent_path,
+            "serialized_space": space.serialized_space,
+        }
+    )
+
+
 def _grants(owner: str) -> list[dict[str, Any]]:
     return [{"principal": owner, "privileges": ["ALL_PRIVILEGES"]}] if owner else []
 
@@ -134,6 +147,7 @@ def to_resources(resources: ResourceSet, project: Path | str = ".") -> Resources
     _require()
     from databricks.bundles.catalogs import Catalog  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
     from databricks.bundles.core import Location, Resources  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+    from databricks.bundles.genie_spaces import GenieSpace  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
     from databricks.bundles.jobs import Job  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
     from databricks.bundles.schemas import Schema  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
     from databricks.bundles.volumes import Volume  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
@@ -166,6 +180,8 @@ def to_resources(resources: ResourceSet, project: Path | str = ".") -> Resources
             native.add_volume(volume.key, Volume.from_dict(cast("Any", _present(data))), location=where)
     for job in resources.jobs:
         native.add_job(job.key, Job.from_dict(cast("Any", job_dict(job))), location=where)
+    for space in resources.genie_spaces:
+        native.add_genie_space(space.key, GenieSpace.from_dict(cast("Any", genie_dict(space))), location=where)
     return native
 
 
