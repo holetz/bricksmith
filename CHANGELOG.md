@@ -12,6 +12,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
   `--batch N` groups a `--period first..last` range into `ceil(periods / N)` plans, each period running oldest first.
   `bricksmith run gaps --period FIRST..LAST` lists the periods with no rows. See [Planning, running and replaying tasks](docs/how-to/running.md#backfill-controls).
+- `bricksmith schema guard --base <ref>` fails (exit 4) when a table task removes a column or makes a narrowing or
+  incompatible type change since a git ref without declaring it (`renames`, `destructive`, `narrowing`, `incompatible`).
+  It builds both declared snapshots statically, with no workspace access. See [Schema evolution](docs/how-to/schema-evolution.md).
+
 - A static copier template for new projects lives in `template/`: five neutral questions (project name, logical catalog and
   schema, shared or dedicated scopes, optional Claude Code guidance), a pinned `bricksmith` dependency, synthetic tasks and a
   registry seed. It runs nothing on render or update (no hooks, tasks or CI) and never renders `.env`. A real copier run rendered
