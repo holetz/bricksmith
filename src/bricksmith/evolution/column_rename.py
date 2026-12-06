@@ -29,6 +29,7 @@ from bricksmith.evolution.errors import SchemaSpecError
 from bricksmith.evolution.model import references, substitute
 from bricksmith.evolution.planner import COLUMN_MAPPING, fingerprint
 from bricksmith.evolution.relocate import running_dependents, table_exists, table_stats
+from bricksmith.evolution.types import Array, Map, Struct
 from bricksmith.storage.spec import ForeignKey
 from bricksmith.storage.sql import foreign_key_clause, literal, quote
 
@@ -483,17 +484,22 @@ class Rehearsal:
 
 
 def _has(schema: TableSchema, path: str) -> bool:
-    fields = schema.columns
-    parts = path.split(".")
-    for index, part in enumerate(parts):
-        found = next((f for f in fields if f.name.lower() == part.lower()), None)
+    """Whether ``path`` exists, through structs and the ``element``/``value`` of arrays and maps (case-insensitive)."""
+    parts, scope, index = path.split("."), schema.columns, 0
+    while True:
+        found = next((f for f in scope if f.name.lower() == parts[index].lower()), None)
         if found is None:
             return False
-        if index == len(parts) - 1:
+        index += 1
+        if index == len(parts):
             return True
-        dtype: Any = found.type
-        fields = getattr(dtype, "fields", None) or ()
-    return False
+        dtype = found.type
+        while index < len(parts) and isinstance(dtype, Array | Map) and parts[index] in {"element", "value"}:
+            dtype = dtype.element if isinstance(dtype, Array) else dtype.value
+            index += 1
+        if index == len(parts) or not isinstance(dtype, Struct):
+            return False
+        scope = dtype.fields
 
 
 def _count(spark: Any, name: str) -> int:  # noqa: ANN401 - Spark session

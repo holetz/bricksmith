@@ -530,3 +530,21 @@ def test_rename_columns_command_exits_4_on_a_refused_plan(
     assert "refused: c.s.orders" in capsys.readouterr().out
     assert main(["schema", "rename-columns", str(path), "--rehearse"]) == 4
     assert spark.changes == []
+
+
+def test_a_field_inside_an_array_of_structs_is_renamed_and_verified(tmp_path: Path) -> None:
+    item = {"struct": [{"name": "sku", "type": "string"}]}
+    live = TableSchema.from_dict(
+        {
+            "columns": [{"name": "id", "type": "bigint"}, {"name": "items", "type": {"array": item}}],
+            "properties": MAPPED,
+        }
+    )
+    spark = FakeSpark({ORDERS: live})
+    mapping = rename_map(tables={ORDERS: {"items.element.sku": "product_code"}})
+    plan = plan_live(spark, mapping, workspace=FakeWorkspace(), read=spark.read)
+    assert [o.description for o in plan.operations] == ["rename column items.element.sku to product_code"]
+    journal = RenameJournal.read(tmp_path / "j.json")
+    assert rehearse(spark, plan, journal, read=spark.read)[0].passed
+    apply_column_renames(spark, plan, journal, read=spark.read)
+    assert journal.table(ORDERS)["verified"] is True
