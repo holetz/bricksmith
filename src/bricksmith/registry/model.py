@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from bricksmith.registry.constraints import ConstraintSyntaxError, validate_checks
 from bricksmith.registry.errors import fail
 
 FORMAT_VERSION = 1
@@ -76,6 +77,11 @@ def _fields(data: dict[str, Any], where: str) -> dict[str, Any]:
             ok = isinstance(value, str)
         if not ok:
             fail(f"{where}: invalid value for '{key}'")
+        if key == "checks":
+            try:
+                validate_checks(where, value)
+            except ConstraintSyntaxError as error:
+                fail(f"{where}: {error}")
         out[key] = value
     return out
 

@@ -95,6 +95,26 @@ class Orders(MergeTable):
     foreign_keys = {"fk_orders_customer": {"columns": ["customer_id"], "references": "customers"}}
 ```
 
+### Key and constraint enforcement
+
+A declared `primary_key` is informational in Unity Catalog, so bricksmith enforces it on the input of every
+table strategy. Before anything is created or changed, the write plan checks that no primary-key column is null
+and that the key is unique in the input; a violation raises `WriteCheckError` and nothing is written. A strategy
+that already checks the same columns as `keys` (merge, append, scd2, `replace_partitions`) does not repeat the
+check. An scd2 key that spans the generated history columns is not an input property and is not checked.
+
+```python
+class LegacyExtract(OverwriteTable):
+    schema = {"id": "bigint", "v": "int"}
+    primary_key = ("id",)
+    enforce_primary_key = False  # opt this table out, for example while duplicates are being cleaned up
+```
+
+The [registry](registry.md)'s column `checks` and `not_null` are enforced the same way when the backend is built
+with a registry and a table mapping (`SparkTableIO(spark, registry=..., registry_tables=...)`); each one is a
+pre-write check in the plan. `enforce_registry_constraints = False` opts a table out. Only the input is checked:
+rows already in the target are not re-read.
+
 A missing table is created from the whole declaration in one write plan: a `CREATE TABLE` with the columns,
 their types, nullability and comments, the table comment, the primary key (its columns are made `NOT NULL`), the
 foreign keys, the properties and the `PARTITIONED BY` or `CLUSTER BY` clause, followed by one `ALTER TABLE ... ADD CONSTRAINT` per
