@@ -31,9 +31,10 @@ authority: current
 
 The error was `MlflowException: Failed to download artifacts from path 'model'`. MLflow's
 registration wrapper reported that it could not download the source model artifact to upload
-it to Unity Catalog. This is a reproduced failure, not a claim that Free Edition lacks model
-registration. The local suite passes its fake-client lifecycle tests, which do not replace this
-remote acceptance proof. BS-12 remains incomplete and its epic tasks stay unchecked.
+it to Unity Catalog. This is a reproduced failure; at the time it did not establish that Free Edition lacks model
+registration (see the closure section below, which later records the Free outcome as not
+supported and unproven). The local suite passes its fake-client lifecycle tests, which do not replace this
+remote acceptance proof. BS-12's remote lifecycle proof stays unproven; see the closure section.
 
 ## Cleanup
 
