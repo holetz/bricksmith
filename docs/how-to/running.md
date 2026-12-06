@@ -198,7 +198,7 @@ A project that declares `[slice]` must say, on every enabled task, how the task 
 
 ```python
 class DailyOrders(OverwriteTable):
-    slice_mode = "sliceable"            # or "combines-partitions" or "not-applicable"
+    slice_mode = "sliceable"  # or "combines-partitions" or "not-applicable"
 ```
 
 - `sliceable`: the task works on the slice's rows; its reads of declared tables are filtered and its writes narrowed,
