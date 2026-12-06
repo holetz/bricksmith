@@ -136,16 +136,34 @@ class SparkTableIO:
         self, physical: str, data: object, *, operation: str, options: Mapping[str, object] | None = None
     ) -> WritePlan:
         """Return the plan for a write without running any check or mutation."""
-        return self._prepare(physical, data, operation, dict(options or {})).plan
+        opts = self._resolved(physical, dict(options or {}))
+        return self._prepare(physical, data, operation, opts).plan
 
     def write(
         self, physical: str, data: object, *, operation: str, options: Mapping[str, object] | None = None
     ) -> None:
         """Apply the strategy: protection, validation and checks first, then one reported mutation."""
-        opts = dict(options or {})
+        opts = self._resolved(physical, dict(options or {}))
         prepared = self._prepare(physical, data, operation, opts)
         result = self._execute(physical, prepared, opts)
         self.results.append(result)
+
+    def _resolved(self, physical: str, opts: dict[str, object]) -> dict[str, object]:
+        """Return ``opts`` with the registry references of the declared schema filled in; unchanged without any."""
+        schema = opts.get("schema")
+        entries = [c for c in schema if isinstance(c, dict)] if isinstance(schema, list) else []
+        if not any(c.get("registry") is not None and not c.get("type") for c in entries):
+            return opts
+        if self.registry is None:
+            msg = f"{physical}: the schema references the registry but this backend has none"
+            raise WriteSpecError(msg)
+        from bricksmith.registry.references import resolve_schema  # noqa: PLC0415 - keep the root import light
+
+        resolved, unknown = resolve_schema(entries, self.registry, self._registry_table(physical, opts))
+        if unknown:
+            msg = f"{physical}: schema columns reference registry columns that do not exist: {unknown}"
+            raise WriteSpecError(msg)
+        return {**opts, "schema": resolved}
 
     def _prepare(self, physical: str, data: Any, operation: str, opts: dict[str, object]) -> Prepared:  # noqa: ANN401
         spec = parse_write_spec(opts, operation)
