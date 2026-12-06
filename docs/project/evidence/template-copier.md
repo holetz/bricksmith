@@ -27,7 +27,9 @@ environment. A separate check renders a project, edits a task, creates a local `
 second template version, runs `copier update --vcs-ref <tag>` and asserts that the task edit and
 `.env` survive while the template change arrives.
 
-Without `copier` on `PATH` the same command gives 9 passed and 5 skipped, which means the
+`copier` is in the development dependency group, so `uv sync` installs it and
+`scripts/verify_repo.sh` and CI run all 14 tests. Without `copier` on `PATH` (an environment
+lacking the development group) the same command gives 9 passed and 5 skipped, which means the
 render/update proof did not run.
 
 ## Not run

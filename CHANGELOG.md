@@ -11,6 +11,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   version suffixes and how to write table and column descriptions. An opt-in preset ships as data and loads by name:
   `bricksmith registry check --preset builtin:prefixed` (the neutral default is unchanged). See
   [Registry and naming checks](docs/how-to/registry.md).
+- Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
+  update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
+  row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
+  keeps the current one.
 - `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
   explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
   repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
