@@ -67,3 +67,12 @@ the run failed and raises a safe model error, retaining a lookup exception as it
 new offline regressions cover silent uploads, incomplete/complete nested payloads, safe transport
 errors, missing registration payloads and sources bound to the wrong run. These checks do not prove remote transport.
 No further diagnostic or lifecycle retry was run; BS-12 and the transport finding remain open.
+
+## Closure: not supported on Free (2026-12-05)
+
+Decision (epic 279, `## Design`, 2026-12-05, human): the Unity Catalog registration, alias and
+lifecycle proof for BS-12 closes as **not supported on Free**, because Free refuses to create a
+Unity Catalog model version. The result is recorded as **unproven**: no corporate run was made
+and no further remote diagnosis or retry was run. The failed 2026-10-14 run above remains the
+last remote evidence; the offline fail-closed regressions stay in place and do not stand in for
+the remote lifecycle proof.
