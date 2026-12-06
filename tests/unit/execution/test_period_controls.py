@@ -369,3 +369,55 @@ def test_replay_of_a_batch_plan_roots_on_task_ids(tmp_path: Path) -> None:
     replayed = replay_plan(plan, report, graph)
     assert not replayed.errors
     assert any(e.task_id == MONTHLY for e in replayed.entries)
+
+
+def gaps_of(root: Path, capsys: pytest.CaptureFixture[str], *extra: str) -> list[dict[str, str]]:
+    code = main(["run", "gaps", "--project", str(root), "--json", *extra])
+    assert code == EXIT_OK
+    return json.loads(capsys.readouterr().out)["gaps"]
+
+
+def test_gaps_lists_exactly_the_missing_periods(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, BATCH_PROJECT)
+    io = PresenceIO({(MONTHLY, "2026-02-28"), (MONTHLY, "2026-04-30")})
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: io)
+    found = gaps_of(root, capsys, "--period", "2026-01-01..2026-05-31")
+    assert [(g["task_id"], g["period"]) for g in found] == [
+        (MONTHLY, "2026-01-31"),
+        (MONTHLY, "2026-03-31"),
+        (MONTHLY, "2026-05-31"),
+    ]
+    assert {g["column"] for g in found} == {"closing"}
+    assert not io.writes
+    assert gaps_of(root, capsys, "--period", "2026-02-10..2026-02-20", "--task", "*.monthly_sales") == []
+
+
+def test_gaps_ignores_periods_before_the_declared_start(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, PROJECT)
+    io = PresenceIO(set())
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: io)
+    found = gaps_of(root, capsys, "--period", "2026-01-01..2026-05-31")
+    assert [g["period"] for g in found] == ["2026-03-31", "2026-04-30", "2026-05-31"]
+
+
+def test_gaps_prints_a_line_per_missing_period_or_says_none(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, OPEN_PROJECT)
+    io = PresenceIO({(MONTHLY, "2026-01-31")})
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: io)
+    assert main(["run", "gaps", "--project", str(root), "--period", "2026-01-01..2026-02-28"]) == EXIT_OK
+    assert capsys.readouterr().out.splitlines() == [f"{MONTHLY}  2026-02-28"]
+    assert main(["run", "gaps", "--project", str(root), "--period", "2026-01-01..2026-01-31"]) == EXIT_OK
+    assert capsys.readouterr().out.strip() == "no missing periods"
+
+
+def test_gaps_needs_a_range_and_an_inspecting_backend(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = write_project(tmp_path, OPEN_PROJECT)
+    assert main(["run", "gaps", "--project", str(root)]) == EXIT_USAGE
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: InMemoryTableIO())
+    assert main(["run", "gaps", "--project", str(root), "--period", "2026-01-01..2026-02-28"]) == EXIT_USAGE

@@ -106,6 +106,13 @@ def presence_inspector(args: argparse.Namespace, table_io: TableIO | None) -> Pe
     return inspector_of(table_io or default_table_io(context_from_args(args)))
 
 
+def gap_inspector(args: argparse.Namespace) -> PeriodInspector:
+    """Return the inspector ``run gaps`` reads with: the Spark backend of the explicit context."""
+    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415 - only for run gaps
+
+    return inspector_of(default_table_io(context_from_args(args)))
+
+
 def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -> tuple[tuple[Plan, ...], TaskGraph]:
     """Load the graph with the explicit context and build the plans of the selection options, one per period.
 
