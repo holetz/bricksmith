@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Offline catalog"
-description: "How to render an offline catalog of tables, models and lineage with bricksmith catalog render."
+description: "How to render an offline catalog of tables, models and lineage, as one report or as browsable pages, with bricksmith catalog render."
 resource: "src/bricksmith/catalogdocs/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-12-06T11:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -15,9 +15,10 @@ authority: current
 ```bash
 bricksmith catalog render --project . --registry registry/columns.toml            # Markdown to stdout
 bricksmith catalog render --project . --format json --output catalog.json         # JSON to a file
+bricksmith catalog render --project . --registry registry/columns.toml --pages docs/catalog   # browsable pages
 ```
 
-Options: `--project` (default `.`), `--registry` (optional), `--format markdown|json` (default `markdown`; the global `--json` also selects JSON), `--output PATH` and `--live` (see [Last writes](#last-writes)).
+Options: `--project` (default `.`), `--registry` (optional), `--format markdown|json` (default `markdown`; the global `--json` also selects JSON), `--output PATH`, `--pages DIR` and `--workspace-url URL` (see [Browsable pages](#browsable-pages)) and `--live` (see [Live metadata](#live-metadata)).
 
 ## What it reports
 
@@ -27,9 +28,29 @@ Options: `--project` (default `.`), `--registry` (optional), `--format markdown|
 - **Sensitivity coverage**: columns that are classified, unclassified or unknown (used but undefined).
 - **Diagnostics** of the graph, and registry tables that no task produces.
 
-## Last writes
+## Browsable pages
 
-With `--live` (and the explicit `--profile`/`--target` of the run context) the catalog also reads, per table, the task, run, plan fingerprint and code revision that produced its latest write, from the table's Delta history, and adds a `last_write` entry to the JSON and a **Last writes** table to the Markdown. Each is one read-only `DESCRIBE HISTORY`; a table that is missing or was never written by bricksmith is left out. Without `--live` nothing is read and the output is unchanged. See [Write provenance](writes.md#write-provenance).
+`--pages DIR` writes Markdown pages instead of the single report:
+
+- `DIR/index.md`: every schema with its table count, a **downstream index** (each table with its number of downstream consumers and upstream tables) and every external resource with the tasks that read it.
+- `DIR/schemas/<catalog>.<schema>.md`: the tables of one logical scope with status, downstream count and description.
+- `DIR/tables/<catalog>.<schema>.<table>.md`: description, physical name, status, grain and registry columns; the producing tasks with a link to each source file and line; upstream tables; external resources the producers read (found statically from `read_external`); and downstream consumers, grouped by consumer scope when there are more than ten.
+
+Source links are relative to the page, so they work wherever the pages and the project sit in the same repository. `--workspace-url https://<workspace>` adds a Catalog Explorer link per table (the render itself stays offline; without the option no link is written). Characters outside letters, digits, `.`, `_` and `-` in a page name become `_`.
+
+The pages are byte-identical for identical inputs. `tables/` and `schemas/` are generated: a page whose table or schema no longer exists is deleted there, and nothing else under `DIR` is touched. `--pages` cannot be combined with `--output` or JSON output.
+
+## Live metadata
+
+With `--live` (and the explicit `--profile`/`--target` of the run context) the catalog reads two things per table, both metadata only. A table that is missing or cannot be described is left out. Without `--live` nothing is read and the output is unchanged.
+
+### Last writes
+
+The task, run, plan fingerprint and code revision that produced the table's latest write, from one read-only `DESCRIBE HISTORY`, shown as a `last_write` entry in the JSON and a **Last writes** table in the Markdown. A table never written by bricksmith has none. See [Write provenance](writes.md#write-provenance).
+
+### Table detail
+
+Size in bytes, file count and partition columns, from one `DESCRIBE DETAIL` (table metadata only, never a data scan), shown as a `detail` entry in the JSON, a **Table details** table in the Markdown and on each table page.
 
 ## Incomplete metadata
 
@@ -50,6 +71,8 @@ report = build_catalog(load_graph("."), load_registry("registry/columns.toml"))
 print(to_markdown(report))
 ```
 
+`to_pages(report, source_root=..., workspace_url=...)` returns the pages as `{relative path: text}` without I/O, and `write_pages(directory, pages)` writes them; `bricksmith.catalogdocs.live.read_details(spark, physical_names)` reads the live detail for `build_catalog(..., details=...)`.
+
 ## Scope
 
-Apart from the opt-in `--live` read of each table's last write, the catalog is derived from project files only.
+Apart from the opt-in `--live` metadata reads, the catalog is derived from project files only.
