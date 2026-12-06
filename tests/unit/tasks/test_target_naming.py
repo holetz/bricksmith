@@ -130,3 +130,18 @@ def test_context_resolves_naming_values_through_the_layers() -> None:
     explicit = resolve_context(environ={"BRICKSMITH_USER": "env"}, naming={"user": "arg"})
     assert explicit.naming["user"] == "arg"
     assert "naming" not in resolve_context(environ={}).to_dict()
+
+
+def test_workitem_and_variant_placeholders_expand(tmp_path: Path) -> None:
+    text = '[targets.dev]\nschema_prefix = "{workitem}_"\n[targets.mid]\nschema_prefix = "{workitem}_{variant}_"\n'
+    project = load_project(_project(tmp_path, text))
+    values = {"workitem": "WI-42", "variant": "Blue/2"}
+    assert resolve_naming(project, "dev", values=values).physical("core.sales.t") == "core.wi_42_sales.t"
+    assert resolve_naming(project, "mid", values=values).schema("sales") == "wi_42_blue_2_sales"
+    with pytest.raises(ConfigError, match="BRICKSMITH_VARIANT"):
+        resolve_naming(project, "mid", values={"workitem": "x"})
+
+
+def test_context_reads_workitem_and_variant_from_the_environment() -> None:
+    ctx = resolve_context(environ={"BRICKSMITH_WORKITEM": "w1", "BRICKSMITH_VARIANT": "v1"})
+    assert dict(ctx.naming) == {"variant": "v1", "workitem": "w1"}
