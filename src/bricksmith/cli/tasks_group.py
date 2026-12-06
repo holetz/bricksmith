@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
@@ -11,6 +12,7 @@ if TYPE_CHECKING:
     import argparse
 
     from bricksmith.affected import AffectedReport
+    from bricksmith.description.model import ProjectDescription
     from bricksmith.graph import TaskGraph
 
 #: The report fields ``tasks affected --only`` prints one per line.
@@ -20,8 +22,23 @@ ONLY = ("tasks", "genie_spaces", "dashboards", "docs", "tests")
 def _graph(args: argparse.Namespace) -> TaskGraph:
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
+    description = _description(args)
+    if description is not None:
+        from bricksmith.description.graph import graph_from_description  # noqa: PLC0415
+
+        return graph_from_description(description)
+
     # Only an explicit --target changes names here; these commands stay offline and need no profile.
     return load_graph(args.project, context=context_from_args(args) if getattr(args, "target", None) else None)
+
+
+def _description(args: argparse.Namespace) -> ProjectDescription | None:
+    path = getattr(args, "description", None)
+    if path is None:
+        return None
+    from bricksmith.description import load_description  # noqa: PLC0415 - keeps parser construction light
+
+    return load_description(Path(path))
 
 
 def _affected_report(args: argparse.Namespace) -> AffectedReport:
@@ -30,6 +47,7 @@ def _affected_report(args: argparse.Namespace) -> AffectedReport:
     from bricksmith.affected import load_affected_settings, select_affected  # noqa: PLC0415
 
     settings = load_affected_settings(args.project)
+    description = _description(args)
     overrides = {
         field: tuple(values)
         for field, values in (
@@ -39,7 +57,7 @@ def _affected_report(args: argparse.Namespace) -> AffectedReport:
         )
         if values
     }
-    return select_affected(args.project, args.base, replace(settings, **overrides))
+    return select_affected(args.project, args.base, replace(settings, **overrides), description)
 
 
 def _list(args: argparse.Namespace) -> int:
@@ -133,6 +151,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
                 "--affected", action="store_true", help="list only the tasks the diff from --base affects"
             )
             command.add_argument("--base", help="git ref whose merge base with HEAD the working tree is compared with")
+            command.add_argument("--description", help="read the tasks from this project description, not discovery")
     diagram = commands.add_parser(
         "diagram", help="write the graph as one editable, self-contained HTML diagram", parents=[global_parent()]
     )
@@ -146,6 +165,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         parents=[global_parent()],
     )
     affected.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    affected.add_argument("--description", help="read the tasks from this project description JSON, not discovery")
     affected.add_argument("--base", required=True, help="git ref; the diff is the working tree against its merge base")
     affected.add_argument(
         "--only", choices=ONLY, help="print one kind, one per line (tests: the test roots when everything is selected)"
