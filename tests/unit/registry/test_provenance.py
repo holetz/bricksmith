@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import textwrap
 import tomllib
@@ -9,7 +10,15 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.registry import RegistryFormatError, coverage, parse_location, parse_registry
+from bricksmith.cli.main import main
+from bricksmith.registry import (
+    RegistryFormatError,
+    coverage,
+    default_preset,
+    parse_location,
+    parse_registry,
+    run_check,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -135,3 +144,73 @@ def test_coverage_counts_each_state(repo: tuple[Path, str]) -> None:
     data = coverage(_registry(verified=f"{commit}:src/orders.py"), root).to_dict()
     assert data["total"] == 1
     assert data["verified_percent"] == 100.0
+
+
+# --- registry check and the coverage command -----------------------------------------------------------------
+
+
+def test_check_fails_when_the_cited_code_changes(repo: tuple[Path, str]) -> None:
+    root, commit = repo
+    registry = _registry(verified=f"{commit}:src/orders.py")
+    assert run_check(registry, default_preset(), root=root).findings == ()
+    (root / "src" / "orders.py").write_text("changed\n", encoding="utf-8")
+    report = run_check(registry, default_preset(), root=root)
+    stale = [f for f in report.findings if f.rule == "provenance.stale"]
+    assert [(f.id, f.severity) for f in stale] == [("provenance.stale:column:order_id", "error")]
+    assert not report.ok
+
+
+def test_unverifiable_stamp_is_a_warning(repo: tuple[Path, str]) -> None:
+    root, _ = repo
+    report = run_check(_registry(verified="0000000:src/orders.py"), default_preset(), root=root)
+    assert [(f.rule, f.severity) for f in report.findings] == [("provenance.unverifiable", "warning")]
+    assert report.ok
+
+
+def test_check_without_a_root_skips_provenance(repo: tuple[Path, str]) -> None:
+    _, commit = repo
+    assert run_check(_registry(verified=f"{commit}:src/missing.py"), default_preset()).findings == ()
+
+
+def _cli_args(tmp_path: Path, root: Path, command: str, registry_text: str) -> list[str]:
+    (tmp_path / "columns.toml").write_text(registry_text, encoding="utf-8")
+    return [
+        "registry", command, "--json",
+        "--registry", str(tmp_path / "columns.toml"),
+        "--repo", str(root),
+    ]  # fmt: skip
+
+
+REGISTRY_TEXT = """
+version = 1
+[[columns]]
+name = "order_id"
+type = "bigint"
+description = "Order key."
+sensitivity = "internal"
+verified_against = "{commit}:src/orders.py"
+"""
+
+
+def test_cli_check_and_provenance_report(
+    repo: tuple[Path, str], tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, commit = repo
+    work = tmp_path_factory.mktemp("registry")
+    text = REGISTRY_TEXT.format(commit=commit)
+    check = [
+        *_cli_args(work, root, "check", text),
+        "--preset",
+        str(work / "none.toml"),
+        "--baseline",
+        str(work / "b.json"),
+    ]
+    assert main(check) == 0
+    capsys.readouterr()
+    (root / "src" / "orders.py").write_text("changed\n", encoding="utf-8")
+    assert main(check) == 4
+    capsys.readouterr()
+    assert main(_cli_args(work, root, "provenance", text)) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["counts"]["stale"] == 1
+    assert payload["entries"][0]["subject"] == "column:order_id"

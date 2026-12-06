@@ -11,6 +11,7 @@ from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError
 from bricksmith.registry.checks import load_baseline, run_check, write_baseline
 from bricksmith.registry.model import load_registry
 from bricksmith.registry.preset import default_preset, is_builtin, load_preset
+from bricksmith.registry.provenance import coverage
 
 if TYPE_CHECKING:
     import argparse
@@ -35,12 +36,18 @@ def _check(args: argparse.Namespace) -> int:
     today = dt.date.fromisoformat(args.today) if args.today else None
     graph = _graph(args.project, today) if args.project else None
     baseline = load_baseline(args.baseline)
-    report = run_check(registry, preset, baseline, today, graph)
+    report = run_check(registry, preset, baseline, today, graph, root=Path(args.repo))
     if args.write_baseline:
         write_baseline(args.baseline, report)
-        report = run_check(registry, preset, load_baseline(args.baseline), today, graph)
+        report = run_check(registry, preset, load_baseline(args.baseline), today, graph, root=Path(args.repo))
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _provenance(args: argparse.Namespace) -> int:
+    report = coverage(load_registry(args.registry), Path(args.repo))
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_OK
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -55,5 +62,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     check.add_argument("--project", help="also check the task graph of this project root (holding bricksmith.toml)")
     check.add_argument("--baseline", default="registry/baseline.json", help="ratchet baseline file")
     check.add_argument("--write-baseline", action="store_true", help="tolerate all current errors")
+    check.add_argument("--repo", default=".", help="repository root that the verified_against stamps cite")
     check.add_argument("--today", help="ISO date used for exception expiry (default: today, UTC)")
     check.set_defaults(handler=_check)
+    provenance = commands.add_parser(
+        "provenance", help="report which descriptions are reviewed and verified", parents=[global_parent()]
+    )
+    provenance.add_argument("--registry", default="registry/columns.toml", help="registry TOML file")
+    provenance.add_argument("--repo", default=".", help="repository root that the verified_against stamps cite")
+    provenance.set_defaults(handler=_provenance)

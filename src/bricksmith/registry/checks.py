@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Protocol
 from bricksmith.registry.errors import fail
 from bricksmith.registry.model import UNCLASSIFIED, ColumnSpec, Registry
 from bricksmith.registry.overrides import override_findings
+from bricksmith.registry.provenance import provenance_findings
 
 _CASE_PATTERNS = {
     "snake": r"[a-z][a-z0-9]*(_[a-z0-9]+)*",
@@ -22,7 +23,7 @@ _CASE_PATTERNS = {
     "camel": r"[a-z][a-zA-Z0-9]*",
     "pascal": r"[A-Z][a-zA-Z0-9]*",
 }
-_RULE_DEFAULTS = {"override.unused": "warning"}
+_RULE_DEFAULTS = {"override.unused": "warning", "provenance.unverifiable": "warning"}
 _TOKEN = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z0-9])")
 
 
@@ -162,7 +163,11 @@ def _table_findings(registry: Registry, preset: Preset, add: _Add) -> None:
 
 
 def _raw_findings(
-    registry: Registry, preset: Preset, graph: TaskGraph | None = None, today: dt.date | None = None
+    registry: Registry,
+    preset: Preset,
+    graph: TaskGraph | None = None,
+    today: dt.date | None = None,
+    root: Path | None = None,
 ) -> dict[str, tuple[str, str, str]]:
     """Collect ``id -> (rule, message, location)`` before severity, baseline and exceptions."""
     found: dict[str, tuple[str, str, str]] = {}
@@ -177,6 +182,8 @@ def _raw_findings(
         _check_column(add, spec, column, "columns", preset)
     _table_findings(registry, preset, add)
     override_findings(registry, today or dt.datetime.now(tz=dt.UTC).date(), add)
+    if root is not None:
+        provenance_findings(registry, root, add)
     if graph is not None:
         from bricksmith.registry.graph_checks import graph_findings  # noqa: PLC0415 - only when a graph is checked
 
@@ -229,19 +236,22 @@ def write_baseline(path: Path | str, report: CheckReport) -> None:
     Path(path).write_text(json.dumps({"version": 1, "findings": ids}, indent=2) + "\n", encoding="utf-8")
 
 
-def run_check(
+def run_check(  # noqa: PLR0913 - registry, preset, baseline, today, graph and the repository root are all inputs
     registry: Registry,
     preset: Preset,
     baseline: frozenset[str] = frozenset(),
     today: dt.date | None = None,
     graph: TaskGraph | None = None,
+    *,
+    root: Path | None = None,
 ) -> CheckReport:
     """Run every check offline. Baselined errors are tolerated, new ones fail, expired exceptions fail.
 
     With a ``graph``, the declared outputs and columns of its tasks are checked too (see ``graph_checks``).
+    With a repository ``root``, the ``verified_against`` stamps are compared with the code they cite.
     """
     today = today or dt.datetime.now(tz=dt.UTC).date()
-    raw = _raw_findings(registry, preset, graph, today)
+    raw = _raw_findings(registry, preset, graph, today, root)
     live: list[tuple[str, str]] = []  # (pattern, expires) of active exemptions
     expired: list[Finding] = []
     for exemption in preset.exemptions:
