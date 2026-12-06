@@ -1,0 +1,41 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  # The suite-time budget in seconds: the run fails when the whole suite takes longer.
+  SUITE_BUDGET_SECONDS: "1200"
+
+jobs:
+  suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync
+      - name: Whole suite under the time budget, with coverage
+        # `fail_under` in pyproject.toml is the coverage floor; the slowest tests are listed to explain a slow run.
+        run: timeout "${SUITE_BUDGET_SECONDS}s" uv run pytest -q --durations=10 --cov --cov-report=term --cov-report=json
+      - name: Ratchet the coverage floor
+        # The floor only moves up: when the measured total clears it by more than two points, raise `fail_under`.
+        run: |
+          uv run python - <<'PY'
+          import json
+          import tomllib
+
+          measured = json.load(open("coverage.json"))["totals"]["percent_covered"]
+          floor = tomllib.load(open("pyproject.toml", "rb"))["tool"]["coverage"]["report"]["fail_under"]
+          print(f"coverage {measured:.1f}% (floor {floor}%)")
+          if measured - floor > 2:
+              print(f"::warning::coverage {measured:.1f}% clears the floor {floor}%; raise fail_under in pyproject.toml")
+          PY
