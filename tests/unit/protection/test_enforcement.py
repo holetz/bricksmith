@@ -11,7 +11,7 @@ import pytest
 from bricksmith import protection
 from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
-from bricksmith.dab import deploy
+from bricksmith.dab import deploy, guard
 from bricksmith.graph import load_graph
 from bricksmith.plan import build_plan
 from bricksmith.protection import OriginError
@@ -133,6 +133,10 @@ def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
 def saved_plan(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     (tmp_path / "bricksmith.toml").write_text(TOML, encoding="utf-8")
     monkeypatch.setattr(deploy, "run_cli", Fake())
+    # The deploy guard has its own tests (tests/unit/dab/test_guard*.py); here only the origin is under test.
+    monkeypatch.setattr(guard, "head_revision", lambda _: "r1")
+    monkeypatch.setattr(guard, "check_deploy", lambda *_, **__: "r1")
+    monkeypatch.setattr(guard, "write_marker", lambda *_, **__: None)
     saved = tmp_path / "plan.json"
     args = ["--profile", "p", "--target", "prod", "bundle", "plan", "--project", str(tmp_path), "--save", str(saved)]
     assert main(args) == 0
