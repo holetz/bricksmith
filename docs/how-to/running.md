@@ -119,6 +119,20 @@ Task states are `succeeded`, `failed`, `blocked` (a dependency did not succeed),
 failing tasks (not `BricksmithError`s). `--concurrency` bounds parallel tasks. The report
 (`--report FILE`) is JSON; replay plans only failed, blocked and not-run tasks and needs new grants.
 
+## Scheduling order and weights
+
+When the project keeps a [run log](jobs-and-runs.md) (`<project>/.bricksmith/runlog/events.jsonl`), `apply`
+estimates each task's duration as the median of its successful runs among the 10 most recent, and starts the ready
+task with the longest remaining path first (its own estimate plus the longest chain of dependents after it). A task
+the log does not know takes the median of the known estimates. Without a log, ready tasks start in plan order. The
+order changes only how long a run takes, never what it does.
+
+A task may declare a weight in its sizes, `ops = {"weight": 2}` (an integer of at least 1, default 1).
+`--max-weight N` keeps the total weight of running tasks within `N`, beside `--concurrency`; a lighter ready task
+may start while a heavier one waits for room, and a task heavier than `N` runs alone. From Python, pass
+`durations=` (for example `bricksmith.runner.schedule.durations_from_runs(read_runs(path))`) and `max_weight=` to
+`run_plan`.
+
 ## In a task and in a job
 
 A task receives a context with `read`, `read_external`, `read_state`, `write(name, data,
