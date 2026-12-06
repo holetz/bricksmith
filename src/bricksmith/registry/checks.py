@@ -12,6 +12,7 @@ from typing import TYPE_CHECKING, Protocol
 
 from bricksmith.registry.errors import fail
 from bricksmith.registry.model import UNCLASSIFIED, ColumnSpec, Registry
+from bricksmith.registry.overrides import override_findings
 
 _CASE_PATTERNS = {
     "snake": r"[a-z][a-z0-9]*(_[a-z0-9]+)*",
@@ -21,6 +22,7 @@ _CASE_PATTERNS = {
     "camel": r"[a-z][a-zA-Z0-9]*",
     "pascal": r"[A-Z][a-zA-Z0-9]*",
 }
+_RULE_DEFAULTS = {"override.unused": "warning"}
 _TOKEN = re.compile(r"[A-Z]?[a-z0-9]+|[A-Z]+(?![a-z0-9])")
 
 
@@ -160,7 +162,7 @@ def _table_findings(registry: Registry, preset: Preset, add: _Add) -> None:
 
 
 def _raw_findings(
-    registry: Registry, preset: Preset, graph: TaskGraph | None = None
+    registry: Registry, preset: Preset, graph: TaskGraph | None = None, today: dt.date | None = None
 ) -> dict[str, tuple[str, str, str]]:
     """Collect ``id -> (rule, message, location)`` before severity, baseline and exceptions."""
     found: dict[str, tuple[str, str, str]] = {}
@@ -174,6 +176,7 @@ def _raw_findings(
     for column, spec in registry.columns.items():
         _check_column(add, spec, column, "columns", preset)
     _table_findings(registry, preset, add)
+    override_findings(registry, today or dt.datetime.now(tz=dt.UTC).date(), add)
     if graph is not None:
         from bricksmith.registry.graph_checks import graph_findings  # noqa: PLC0415 - only when a graph is checked
 
@@ -199,11 +202,11 @@ def _check_column(add: _Add, spec: ColumnSpec, subject: str, where: str, preset:
 
 
 def severity_for(rule: str, preset: Preset) -> str:
-    """Resolve a rule's severity: exact key, then the longest matching glob, else ``error``."""
+    """Resolve a rule's severity: exact key, then the longest matching glob, then the rule's default (``error``)."""
     if rule in preset.severity:
         return preset.severity[rule]
     matches = [key for key in preset.severity if fnmatch.fnmatchcase(rule, key)]
-    return preset.severity[max(matches, key=len)] if matches else "error"
+    return preset.severity[max(matches, key=len)] if matches else _RULE_DEFAULTS.get(rule, "error")
 
 
 def load_baseline(path: Path | str) -> frozenset[str]:
@@ -238,7 +241,7 @@ def run_check(
     With a ``graph``, the declared outputs and columns of its tasks are checked too (see ``graph_checks``).
     """
     today = today or dt.datetime.now(tz=dt.UTC).date()
-    raw = _raw_findings(registry, preset, graph)
+    raw = _raw_findings(registry, preset, graph, today)
     live: list[tuple[str, str]] = []  # (pattern, expires) of active exemptions
     expired: list[Finding] = []
     for exemption in preset.exemptions:
