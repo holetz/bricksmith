@@ -35,11 +35,13 @@ are local configuration and are never answers.
 ## What is rendered
 
 - `pyproject.toml` — exactly one runtime dependency, `bricksmith==0.1.0`, and `pytest` as a dev group.
-- `bricksmith.toml` — logical-to-physical catalog and schema mappings (identity by default).
+- `bricksmith.toml` — logical-to-physical catalog and schema mappings (identity by default) and the
+  `[hygiene]` table: the declared top-level folders and the size cap per tracked file.
 - `catalogs/<catalog>/<schema>/source.py` and `downstream.py` — synthetic tasks built on the public
   `Task` base; the downstream one reads the source output, so the graph has one edge.
 - `registry/columns.toml` — the registry the example tables use; table names match the tasks.
-- `tests/unit/test_project.py` — offline checks that the tasks are discovered and the registry validates.
+- `tests/unit/test_project.py` — offline checks that the tasks are discovered, the registry validates and,
+  once the project is a git repository, the [repository hygiene check](hygiene.md) passes.
 - `.env.example` and `.gitignore` — `.env` is ignored and never rendered; it survives updates.
 - `.copier-answers.yml` — the saved answers, which `copier update` needs.
 - `CLAUDE.md` — only with `agent_integration=claude`: pointers to the CLI and public contracts.
@@ -51,6 +53,7 @@ are local configuration and are never answers.
 uv sync
 uv run bricksmith tasks list
 uv run bricksmith registry check
+uv run bricksmith hygiene check
 uv run pytest
 ```
 
