@@ -23,6 +23,7 @@ bundle = ["databricks-bundles>=1.28"]
 mlops = ["mlflow", "scikit-learn"]
 features = ["databricks-feature-engineering"]
 feature-engines = ["numpy", "pyarrow"]
+glm = ["numpy"]
 postgres = [
     "psycopg[binary]>=3.3.6",
     "psycopg-pool>=3.2",
