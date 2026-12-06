@@ -48,8 +48,8 @@ def durations_from_runs(log: RunLog, *, runs: int = HISTORY_RUNS) -> dict[str, f
 def durations_from_description(description: ProjectDescription, *, runs: int = HISTORY_RUNS) -> dict[str, float]:
     """Return, per enabled task of a neutral description, its estimated seconds.
 
-    The median of the task's ``runs`` most recent ``history`` entries (its own, not the log's runs) when it has any, else its
-    ``duration_seconds``; a task with neither is left out, so the fallbacks of :func:`remaining_paths` apply. A
+    The median of the task's ``runs`` most recent ``history`` entries (its own, not the log's runs) when it has
+    any, else its ``duration_seconds``; a task with neither is left out, so the fallbacks of :func:`remaining_paths` apply. A
     description exported with :func:`history_from_runs` estimates what :func:`durations_from_runs` estimates.
     """
     estimates: dict[str, float] = {}
