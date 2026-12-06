@@ -47,7 +47,8 @@ Policies shared by every table: `on_empty` is `fail` (default), `skip` or `allow
 exclusive). `input_checks` and `target_checks` are SQL boolean expressions checked before and after the
 write ([quality](quality.md)); `evolution` and `maintenance` are the [schema evolution](schema-evolution.md)
 policies. Protected outputs (`protected = True`) need their grant; the check happens before anything is
-read or written.
+read or written. `require_inputs = False` and `optional_inputs = ("name", ...)` exempt a task, or single reads,
+from the [input guard](operations.md#input-guard) that blocks a task whose inputs are missing or empty.
 
 ## Layout, description and constraints
 
