@@ -45,6 +45,12 @@ The settings live in `pyproject.toml` under `[tool.ruff]`, `[tool.pyright]` and 
 This repository chains the four into one gate, `scripts/verify_repo.sh`; a project rendered from the
 [template](../how-to/template.md) gets the same commands.
 
+The gate also requires Playwright's Chromium, because the offline browser tests would otherwise skip in silence.
+`scripts/setup.sh` installs it once with `uv run playwright install --only-shell chromium`, into Playwright's own cache
+(`~/.cache/ms-playwright`, or `PLAYWRIGHT_BROWSERS_PATH`), never into the repository. Without it the gate stops at once
+and names that command. `BRICKSMITH_SKIP_BROWSER_TESTS=1 scripts/verify_repo.sh` is the explicit opt-out: the gate says
+the browser tests are opted out and they skip. A plain `uv run pytest` still skips them with the reason.
+
 ## Extras keep the import light
 
 `import bricksmith` loads no Spark, SDK or MLflow. Integrations that need a heavy third-party package are
