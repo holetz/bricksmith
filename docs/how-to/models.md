@@ -138,6 +138,32 @@ still read.
 `retire` exits 4 and refuses while an `Evaluate`/`Predict` task still resolves to a retiring version, by pin or by
 the current alias target; it removes aliases and marks versions retired but keeps training runs and artifacts.
 
+## Idempotent retrain
+
+Each training run makes a new MLflow run, and each registration makes a new version. A rerun with the same inputs
+piles up duplicates unless the caller removes the stale ones first:
+
+```python
+store = ModelStore.from_clients(clients)
+for stale in store.find_runs(experiment, bricksmith_model="churn_v1"):
+    store.delete_run(stale)  # drops the run's registered versions too
+run_id = train_model(store, adapter, spec, rows, experiment=experiment).run_id
+version = register_run(store, name, "churn_v1", run_id)
+```
+
+- `find_runs(experiment, **tags)` returns the ids of the active runs whose tags equal every given value, newest
+  first. An absent experiment returns `[]` and is not created. At least one tag is required, and a value with a
+  single quote is refused, so the search never widens beyond exact matches.
+- `delete_run(run_id, drop_versions=True, names=())` deletes the versions registered from the run, then the run, and
+  returns the deleted `(name, version)` pairs. Unity Catalog cannot search versions by run, so `create_version`
+  records each registered name on the run (`bricksmith_registered_models`); pass `names` for runs registered
+  without that tag. A version that carries an alias is refused (`model_in_use`) before anything is deleted: move the
+  alias or retire the version first. A run that no longer exists is a no-op; `drop_versions=False` keeps the
+  versions.
+
+Version deletion is proven with the offline fake only; Free Edition cannot register Unity Catalog versions, so the
+live proof covers run search and run deletion.
+
 ## Artifacts and migration
 
 Loading checks adapter, feature contract and python / scikit-learn / numpy major.minor against the recorded

@@ -18,11 +18,17 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.mlops.errors import ModelAmbiguousError, ModelError, ModelIncompatibleError, ModelNotFoundError
+from bricksmith.mlops.errors import (
+    ModelAmbiguousError,
+    ModelError,
+    ModelIncompatibleError,
+    ModelInUseError,
+    ModelNotFoundError,
+)
 from bricksmith.mlops.meta import FILE, ModelMetadata
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterable, Iterator
 
     from bricksmith.clients import Clients
     from bricksmith.context import ExecutionContext
@@ -32,6 +38,7 @@ TAG_STATE = "bricksmith_state"
 TAG_EVENTS = "bricksmith_events"  # legacy: every event in one JSON list, written before the bounded tags
 TAG_EVENT = "bricksmith_event_"
 TAG_HISTORY = "bricksmith_history_"
+TAG_REGISTERED = "bricksmith_registered_models"  # run tag: the registered models holding versions of the run
 ACTIVE, RETIRED = "active", "retired"
 MAX_EVENTS = 8
 MAX_TAG_VALUE = 256  # Unity Catalog caps every tag value at 256 characters
@@ -95,6 +102,11 @@ def _event_tags(tags: Mapping[str, str]) -> list[tuple[int, str, str]]:
     """Return ``(sequence, key, value)`` of the bounded event tags, oldest first."""
     found = [(k.removeprefix(TAG_EVENT), k, v) for k, v in tags.items() if k.startswith(TAG_EVENT)]
     return sorted((int(n), k, v) for n, k, v in found if n.isdigit())
+
+
+def _registered_names(run_tags: Mapping[str, str]) -> list[str]:
+    """Return the registered model names a run records in ``TAG_REGISTERED``."""
+    return [n for n in run_tags.get(TAG_REGISTERED, "").split(",") if n]
 
 
 def _is_missing(error: Exception) -> bool:
@@ -232,6 +244,77 @@ class ModelStore:
         self.client.set_terminated(run_id, "FINISHED")
         return run_id
 
+    def find_runs(self, experiment: str, **tags: str) -> list[str]:
+        """Return the ids of the active runs of ``experiment`` whose tags equal every given value, newest first.
+
+        An absent experiment returns ``[]`` and is not created. At least one tag is required, and a value holding a
+        single quote is refused, so the search can never widen beyond exact matches.
+        """
+        if not tags:
+            msg = "name at least one tag to find runs by"
+            raise ModelError(msg)
+        if any("'" in str(value) for value in tags.values()):
+            msg = "a run tag value to search for may not contain a single quote"
+            raise ModelError(msg)
+        found = self.client.get_experiment_by_name(experiment)
+        if found is None or getattr(found, "lifecycle_stage", "active") != "active":
+            return []
+        query = " AND ".join(f"tags.`{key}` = '{value}'" for key, value in sorted(tags.items()))
+        wanted = {key: str(value) for key, value in tags.items()}
+        ids: list[str] = []
+        token: str | None = None
+        while True:
+            page = self.client.search_runs(
+                [str(found.experiment_id)],
+                filter_string=query,
+                max_results=1000,
+                order_by=["attributes.start_time DESC"],
+                page_token=token,
+            )
+            for run in page:
+                held = dict(run.data.tags or {})
+                if all(held.get(key) == value for key, value in wanted.items()):
+                    ids.append(str(run.info.run_id))
+            token = getattr(page, "token", None)
+            if not token:
+                return ids
+
+    def delete_run(
+        self, run_id: str, *, drop_versions: bool = True, names: Iterable[str] = ()
+    ) -> list[tuple[str, int]]:
+        """Delete a run and, with ``drop_versions``, every registered version made from it first.
+
+        Unity Catalog cannot search versions by run, so the versions are looked up in the registered models the run
+        names in ``TAG_REGISTERED`` (written by ``create_version``) plus ``names``. Return the deleted versions as
+        ``(name, version)``. A version carrying an alias is refused before anything is deleted; a run that no longer
+        exists is a no-op.
+        """
+        try:
+            run = self.client.get_run(run_id)
+        except Exception as error:
+            if _is_missing(error):
+                return []
+            raise
+        dropped: list[tuple[str, int]] = []
+        if drop_versions:
+            models = {*_registered_names(dict(run.data.tags or {})), *names}
+            dropped = [
+                (name, int(item.version))
+                for name in sorted(models)
+                if self.registered(name) is not None
+                for item in self.client.search_model_versions(f"name = '{name}'")
+                if str(item.run_id) == run_id
+            ]
+            for name, version in dropped:
+                pinned = sorted(alias for alias, target in self.aliases(name).items() if target == version)
+                if pinned:
+                    msg = f"{name} v{version} of run {run_id} carries alias {', '.join(pinned)}; move it first"
+                    raise ModelInUseError(msg)
+            for name, version in dropped:
+                self.client.delete_model_version(name, str(version))
+        self.client.delete_run(run_id)
+        return dropped
+
     def _verify_upload(self, run_id: str, artifact_dir: Path, artifact_path: str) -> None:
         """Require every local payload file in the persisted run inventory before claiming success."""
         expected = {
@@ -303,6 +386,10 @@ class ModelStore:
     def create_version(self, name: str, model: str, run_id: str, tags: Mapping[str, str] | None = None) -> int:
         """Register ``runs:/<run>/model`` as a new version of ``name`` and wait until it is ready."""
         self.ensure_model(name, model)
+        # Recorded before the version exists: a failure leaves a name with no version, never an unfindable version.
+        known = _registered_names(dict(self.client.get_run(run_id).data.tags or {}))
+        if name not in known:
+            self.client.set_tag(run_id, TAG_REGISTERED, ",".join(sorted({*known, name})))
         merged = {TAG_MODEL: model, TAG_STATE: ACTIVE, **(tags or {})}
         created = self.client.create_model_version(name, f"runs:/{run_id}/model", run_id=run_id, tags=merged)
         version = int(created.version)
