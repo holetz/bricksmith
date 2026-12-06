@@ -30,10 +30,12 @@ postgres = [
 app = ["databricks-sdk", "fastapi", "uvicorn"]
 ai = ["databricks-sdk"]
 portal = ["databricks-sdk", "fastapi", "uvicorn"]
+mcp = ["databricks-sdk"]
 
 [project.scripts]
 bricksmith = "bricksmith.cli.main:main"
 bricksmith-run = "bricksmith.runner.entrypoint:main"
+bricksmith-mcp = "bricksmith.mcp.server:main"
 
 [build-system]
 requires = ["hatchling>=1.27"]
