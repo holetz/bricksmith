@@ -9,13 +9,14 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.sandbox.tag import PROPERTY_PREFIX as SANDBOX_PREFIX
 from bricksmith.storage.errors import EmptyInputError, UnsupportedError, WriteCheckError, WriteSpecError
 from bricksmith.storage.history import current_version
 from bricksmith.storage.plan import CHECK, GUARD, POST_CHECK, WritePlan, ensure_authorized, plan_write
 from bricksmith.storage.provenance import USER_METADATA_CONF, WriteProvenance, property_statement
 from bricksmith.storage.registry_sync import apply_registry_metadata
 from bricksmith.storage.spec import OBJECT_STRATEGIES, WriteSpec, parse_write_spec
-from bricksmith.storage.sql import INPUT, quote
+from bricksmith.storage.sql import INPUT, literal, quote
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
@@ -81,6 +82,21 @@ def _provenance(opts: Mapping[str, object]) -> WriteProvenance | None:
     """Return the provenance the runner attached to the write options, if any."""
     declared = opts.get("provenance")
     return WriteProvenance.from_mapping(declared) if isinstance(declared, dict) else None
+
+
+def _sandbox(opts: Mapping[str, object], strategy: str) -> dict[str, str] | None:
+    """Return the sandbox owner tag the runner attached, for tables and views (other objects take no properties)."""
+    declared = opts.get("sandbox")
+    if not isinstance(declared, dict) or (strategy in OBJECT_STRATEGIES and strategy != "view"):
+        return None
+    return {str(key): str(value) for key, value in declared.items()}
+
+
+def _sandbox_statement(target: str, tag: Mapping[str, str], strategy: str) -> str:
+    """Return the ``ALTER`` that stores the sandbox tag as ``bricksmith.sandbox.*`` properties of ``target``."""
+    kind = "VIEW" if strategy == "view" else "TABLE"
+    pairs = ", ".join(f"{literal(SANDBOX_PREFIX + key)} = {literal(value)}" for key, value in sorted(tag.items()))
+    return f"ALTER {kind} {quote(target)} SET TBLPROPERTIES ({pairs})"
 
 
 class SparkTableIO:
@@ -312,7 +328,8 @@ class SparkTableIO:
                 hook(event)
             self._report(plan)
             stamp = _provenance(opts) if data is not None and spec.strategy not in OBJECT_STRATEGIES else None
-            with self._commit_metadata(stamp):
+            sandbox = _sandbox(opts, spec.strategy)
+            with self._commit_metadata(stamp, sandbox):
                 if prepared.migration is not None and not prepared.migration.empty:
                     from bricksmith.evolution.apply import apply_plan  # noqa: PLC0415 - keep the root import light
 
@@ -326,6 +343,8 @@ class SparkTableIO:
                         self._check(step.sql, step.description, step.expect, view, post=True)
                 if stamp is not None:
                     spark.sql(property_statement(physical, stamp))
+                if sandbox is not None:
+                    spark.sql(_sandbox_statement(physical, sandbox, spec.strategy))
             for hook in self.post_hooks:
                 hook(event)
             if self.registry is not None and spec.strategy != "function":
@@ -338,27 +357,28 @@ class SparkTableIO:
         return WriteResult(physical, spec.strategy, "applied", "", before, current_version(spark, physical))
 
     @contextmanager
-    def _commit_metadata(self, stamp: WriteProvenance | None) -> Iterator[None]:
+    def _commit_metadata(self, stamp: WriteProvenance | None, sandbox: Mapping[str, str] | None) -> Iterator[None]:
         """Hold the session's Delta ``userMetadata`` on ``stamp`` while the write commits (one write at a time).
 
         The setting is session-wide, so writes that carry provenance take turns for the committing section only.
+        A ``sandbox`` owner tag rides beside the provenance under ``sandbox``.
         """
         if stamp is None:
             yield
             return
         with self._stamp_lock:
-            armed = self._arm(stamp)
+            armed = self._arm(stamp.to_metadata({"sandbox": dict(sandbox)} if sandbox else None))
             try:
                 yield
             finally:
                 if armed:
                     self.spark.conf.unset(USER_METADATA_CONF)
 
-    def _arm(self, stamp: WriteProvenance) -> bool:
+    def _arm(self, metadata: str) -> bool:
         """Set the commit metadata; ``False`` (once logged) where the session refuses the setting."""
         if not self._metadata_refused:
             try:
-                self.spark.conf.set(USER_METADATA_CONF, stamp.to_metadata())
+                self.spark.conf.set(USER_METADATA_CONF, metadata)
             except Exception as error:  # noqa: BLE001 - serverless refuses the setting with an AnalysisException
                 self._metadata_refused = True
                 first = str(error).strip().splitlines()[0][:200] if str(error).strip() else "refused"
