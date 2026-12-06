@@ -7,7 +7,8 @@ import pytest
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.stability.config import parse_config
 from bricksmith.monitor.stability.hook import Declaration, create_views, resolve
-from bricksmith.monitor.stability.tables import view_statements
+from bricksmith.monitor.stability.tables import SCHEMAS, view_statements
+from bricksmith.monitor.views import fingerprint, stamped
 
 OUTPUTS = {"orders": "main.sales.orders"}
 
@@ -18,6 +19,8 @@ class _Spark:
         self.fail_on = fail_on
 
     def sql(self, statement: str) -> None:
+        if statement.startswith("SHOW "):
+            return
         if self.fail_on and self.fail_on in statement:
             msg = "no such table"
             raise RuntimeError(msg)
@@ -49,7 +52,7 @@ def test_views_do_not_change_the_binning() -> None:
 def test_a_declaration_with_views_creates_every_view_in_its_scope() -> None:
     spark = _Spark()
     assert create_views(spark, _declaration(views=True)) == []
-    assert spark.statements == view_statements("main.sales")
+    assert spark.statements == [stamped(s, fingerprint(s, SCHEMAS)) for s in view_statements("main.sales")]
 
 
 def test_the_declared_scope_and_prefix_name_the_views() -> None:

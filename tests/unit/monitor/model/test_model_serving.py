@@ -37,6 +37,8 @@ class _Spark:
         self.fail_on = fail_on
 
     def sql(self, statement: str) -> None:
+        if statement.startswith("SHOW "):
+            return
         if self.fail_on and self.fail_on in statement:
             msg = "no such table"
             raise RuntimeError(msg)

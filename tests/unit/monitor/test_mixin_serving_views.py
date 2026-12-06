@@ -14,8 +14,9 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model import hook, parse_config
 from bricksmith.monitor.model.engine import Outcome
 from bricksmith.monitor.model.hook import Declaration, create_views, resolve
-from bricksmith.monitor.model.tables import KINDS, view_statements
+from bricksmith.monitor.model.tables import KINDS, SCHEMAS, view_statements
 from bricksmith.monitor.stability import hook as stability_hook
+from bricksmith.monitor.views import fingerprint, stamped
 from bricksmith.plan import build_plan
 
 if TYPE_CHECKING:
@@ -92,6 +93,8 @@ class _Spark:
         self.fail_on = fail_on
 
     def sql(self, statement: str) -> None:
+        if statement.startswith("SHOW "):
+            return
         if self.fail_on and self.fail_on in statement:
             msg = "no privilege"
             raise RuntimeError(msg)
@@ -105,7 +108,8 @@ def _declaration(**extra: Any) -> Declaration:  # noqa: ANN401 - declaration opt
 def test_a_declaration_with_views_creates_every_dashboard_view() -> None:
     spark = _Spark()
     assert create_views(spark, _declaration(views=True)) == []
-    assert spark.statements == view_statements("main.risk", "model_monitoring_")
+    expected = view_statements("main.risk", "model_monitoring_")
+    assert spark.statements == [stamped(s, fingerprint(s, SCHEMAS)) for s in expected]
 
 
 def test_without_views_or_spark_no_view_is_created() -> None:
@@ -116,7 +120,7 @@ def test_without_views_or_spark_no_view_is_created() -> None:
 
 
 def test_a_failed_view_is_reported_and_the_rest_still_run() -> None:
-    spark = _Spark(fail_on="model_monitoring_model_status AS")
+    spark = _Spark(fail_on="model_monitoring_model_status\n")
     errors = create_views(spark, _declaration(views=True))
     assert len(errors) == 1
     assert errors[0].startswith("main.risk.model_monitoring_model_status: no privilege")

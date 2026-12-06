@@ -108,6 +108,9 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   priority level, never the stage.
 - The monitoring app's Series tab no longer opens empty when the first column has no point for the first metric: a
   filter you have not picked defaults to a metric, segment and version that have points.
+- Parallel stability and model monitoring tasks that share a scope no longer replace dashboard views each other reads: a
+  run leaves a view that already carries the current definition (view property `bricksmith.definition`) untouched, and
+  retries a view or serving statement that meets a view mid-replacement.
 - Windows checkouts: `.gitattributes` keeps the monitoring app's static assets byte for byte as committed (a wheel
   built with `core.autocrlf` no longer ships vendored libraries that fail their manifest), and a project's `lib`-like
   folder without `__init__.py` is no longer hidden at run time by an installed directory of the same name (pywin32's
