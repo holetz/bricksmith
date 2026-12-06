@@ -388,10 +388,9 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         limit, max_weight, weights, remaining_paths(pending, durations) if durations is not None else None,
         {e.task_id: i for i, e in enumerate(plan.entries)},
     )  # fmt: skip
-    granted = frozenset((g.object, op) for g in plan.grants for op in g.operations)
     worker = _Worker(
-        Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream,
-        stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
+        Path(project_root), execution, table_io, _granted(plan), retry or RetryPolicy(), loader, sleep, externals,
+        stream, stream.run_id if stream else run_id or uuid.uuid4().hex, notifier, _policy(notify), tuple(reprocess),
         input_inspector=input_inspector, slices=period_slices(plan.entries),
         plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
         spark_metrics=spark_metrics,
@@ -400,6 +399,43 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     for entry in pending:
         results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, "run stopped after a failure")
     return _finish(plan, results, stream, dry_run=False, limit=limit)
+
+
+def task_worker(  # noqa: PLR0913 - the per-task settings of run_plan
+    plan: Plan,
+    *,
+    project_root: Path | str,
+    execution: ExecutionContext,
+    table_io: TableIO,
+    run_id: str,
+    retry: RetryPolicy | None = None,
+    loader: Loader = load_task_class,
+    sleep: Callable[[float], None] = time.sleep,
+    externals: ExternalProvider | None = None,
+    events: EventSink | None = None,
+    input_inspector: InputInspector | None = None,
+    revision: str | None = None,
+) -> Callable[[PlanEntry], TaskResult]:
+    """Return the callable that runs one entry of ``plan`` exactly as :func:`run_plan` does (retries, guards, events).
+
+    It is checked like :func:`run_plan` (no plan errors, grants authorized, a sandbox run has an owner). Every result
+    carries ``run_id``; with ``events`` each call emits that task's ``task_started``/``task_finished`` events.
+    """
+    if plan.errors:
+        msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
+        raise PlanError(msg)
+    check_authorization(plan)
+    commit, tag = _origin(project_root, execution, revision)
+    stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
+    return _Worker(
+        Path(project_root), execution, table_io, _granted(plan), retry or RetryPolicy(), loader, sleep, externals,
+        stream, run_id, input_inspector=input_inspector, slices=period_slices(plan.entries),
+        plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
+    )  # fmt: skip
+
+
+def _granted(plan: Plan) -> frozenset[tuple[str, str]]:
+    return frozenset((g.object, op) for g in plan.grants for op in g.operations)
 
 
 def _origin(
