@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import pytest
+import yaml
 
 TEMPLATE = Path(__file__).resolve().parents[3] / "template"
 PROJECT = TEMPLATE / "project"
@@ -16,8 +17,19 @@ COPIER = shutil.which("copier")
 
 QUESTIONS = ("project_name", "logical_catalog", "logical_schema", "scope_layout", "agent_integration")
 FORBIDDEN_KEYS = ("_tasks", "_migrations", "_jinja_extensions")
+RECIPES = {
+    "pull-request.yml": (
+        "ruff check",
+        "ruff format --check",
+        "pyright",
+        "tasks affected",
+        "run plan",
+        "bundle validate",
+    ),
+    "nightly.yml": ("schedule:", "SUITE_BUDGET_SECONDS", "--cov", "fail_under"),
+    "deploy.yml": ("schema guard", "bundle plan", "bundle apply", "environment:", "--apply"),
+}
 FORBIDDEN_PARTS = (
-    ".github",
     ".githooks",
     ".claude",
     ".codex",
@@ -57,11 +69,34 @@ def test_copier_configuration_declares_no_executable_surface() -> None:
     assert "_answers_file" in keys
 
 
-def test_template_ships_no_hooks_scripts_or_workflows() -> None:
+def test_template_ships_no_hooks_or_scripts_and_only_the_three_recipes_as_ci() -> None:
     for path in _files():
         parts = set(path.relative_to(TEMPLATE).parts)
         assert not parts & set(FORBIDDEN_PARTS), path
         assert path.suffix not in {".sh", ".ps1", ".bat"}, path
+    github = sorted(path.relative_to(PROJECT / ".github") for path in _files() if ".github" in path.parts)
+    assert [str(path) for path in github] == sorted(f"workflows/{name}" for name in RECIPES)
+
+
+@pytest.mark.parametrize("name", sorted(RECIPES))
+def test_each_recipe_parses_names_its_commands_and_pins_its_actions(name: str) -> None:
+    text = (PROJECT / ".github" / "workflows" / name).read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert workflow["jobs"]
+    for command in RECIPES[name]:
+        assert command in text, command
+    for action in re.findall(r"uses: (\S+)", text):
+        assert re.fullmatch(r"[\w./-]+@v\d+(\.\d+)*", action), action
+    assert "DATABRICKS_HOST: ${{ vars." in text or name != "deploy.yml"
+    assert "dapi" not in text
+
+
+def test_deploy_recipe_previews_unless_asked_and_runs_the_guard_before_the_plan() -> None:
+    text = (PROJECT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8")
+    assert text.index("schema guard") < text.index("bundle plan") < text.index("bundle apply")
+    assert "workflow_dispatch" in text
+    assert "--allow-destroy" in text
+    assert re.search(r'inputs\.apply \}\}" = "true"', text)
 
 
 def test_template_never_ships_a_local_env_file() -> None:
@@ -81,7 +116,7 @@ def test_one_runtime_dependency_pinned_to_the_library() -> None:
 
 
 def test_template_text_is_neutral() -> None:
-    pattern = re.compile(r"https?://|\.databricks\.com|dapi[0-9a-f]{8}|@[\w-]+\.\w+", flags=re.IGNORECASE)
+    pattern = re.compile(r"https?://|\.databricks\.com|dapi[0-9a-f]{8}|@[\w-]+\.[a-z]{2,}", flags=re.IGNORECASE)
     for path in _files():
         assert not pattern.search(path.read_text(encoding="utf-8")), path
 
@@ -140,6 +175,12 @@ def test_render_is_deterministic_and_the_project_checks_pass(tmp_path: Path, lay
     _git(first, "commit", "-qm", "render")
     result = _run([sys.executable, "-m", "pytest", "-q", "-rs", "-p", "no:cacheprovider", "-p", "no:randomly"], first)
     assert "skipped" not in result.stdout, result.stdout
+    # The commands of the pull-request recipe that need no workspace, run on the render.
+    _run([sys.executable, "-m", "ruff", "check", "--no-cache"], first)
+    _run([sys.executable, "-m", "ruff", "format", "--check", "--no-cache"], first)
+    _run([sys.executable, "-m", "pyright", "--pythonpath", sys.executable], first)
+    for command in (["bundle", "validate"], ["run", "plan"]):
+        _run([sys.executable, "-m", "bricksmith.cli.main", *command], first)
 
 
 @pytest.mark.skipif(COPIER is None, reason="copier is not installed; real render/update proof not run")
