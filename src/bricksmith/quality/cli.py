@@ -1,4 +1,4 @@
-"""The ``quality`` command group: ``compare`` two tables and run ``check`` declarations, with a gate exit code."""
+"""The ``quality`` command group: ``compare``, ``check`` and ``counterfactual``, each with a gate exit code."""
 
 from __future__ import annotations
 
@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
+from bricksmith.params import parse_date
 from bricksmith.quality.checks import evaluate_checks, load_checks
 from bricksmith.quality.compare import compare, plan_for_frames
 from bricksmith.quality.errors import QualityError
@@ -89,8 +90,63 @@ def _check(args: argparse.Namespace) -> int:
     return _finish(args, build_regression_report(args.name or args.table, checks=results, policy=policy))
 
 
+def _counterfactual_io(args: argparse.Namespace) -> tuple[Any, Any]:
+    """Return the table I/O and the versioned store of the explicit context (replaced by fakes in tests)."""
+    from bricksmith.experiments.spark import SparkExperimentStore  # noqa: PLC0415 - heavy integrations load where used
+    from bricksmith.runner.io import default_table_io  # noqa: PLC0415
+
+    context = context_from_args(args)
+    return default_table_io(context), SparkExperimentStore.for_context(context)
+
+
+def _counterfactual(args: argparse.Namespace) -> int:
+    from bricksmith.quality.counterfactual import run_counterfactual  # noqa: PLC0415 - loads the runner when used
+
+    table_io, store = _counterfactual_io(args)
+    result = run_counterfactual(
+        args.project,
+        task=args.task,
+        rev_a=args.rev_a,
+        rev_b=args.rev_b,
+        period=parse_date(args.period, "--period"),
+        context=context_from_args(args),
+        table_io=table_io,
+        store=store,
+        keys=args.key,
+        tolerances=dict(parse_tolerance(t) for t in args.tolerance),
+        default_tolerance=Tolerance(args.default_abs, args.default_rel),
+        policy=_policy(args.policy),
+        sample_limit=args.sample_limit,
+    )
+    if args.report_out:
+        Path(args.report_out).write_text(result.report.to_json() + "\n", encoding="utf-8")
+    emit(args, result.to_dict(), result.to_text())
+    return result.exit_code
+
+
+def _add_counterfactual(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    cmd = commands.add_parser(
+        "counterfactual",
+        help="run one task at two Git revisions on identical frozen inputs and compare what each writes",
+        parents=[global_parent()],
+    )
+    cmd.set_defaults(handler=_counterfactual)
+    cmd.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    cmd.add_argument("--task", required=True, help="task id (catalog.schema.task)")
+    cmd.add_argument("--rev-a", required=True, help="reference Git revision (commit, branch or tag)")
+    cmd.add_argument("--rev-b", required=True, help="candidate Git revision")
+    cmd.add_argument("--period", required=True, metavar="DATE", help="reference date both runs take (YYYY-MM-DD)")
+    cmd.add_argument("--key", action="append", default=[], help="comparison key column (default: the primary_key)")
+    cmd.add_argument("--tolerance", action="append", default=[], help="column=abs:N,rel:N (repeatable)")
+    cmd.add_argument("--default-abs", type=float, default=0.0, help="absolute tolerance for numeric columns")
+    cmd.add_argument("--default-rel", type=float, default=0.0, help="relative tolerance for numeric columns")
+    cmd.add_argument("--policy", help="JSON file with gate thresholds")
+    cmd.add_argument("--sample-limit", type=int, help="return at most N discrepancy samples (default: none)")
+    cmd.add_argument("--report-out", help="also write the stable JSON regression report to this file")
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``quality compare`` and ``quality check``."""
+    """Register ``quality compare``, ``quality check`` and ``quality counterfactual``."""
     group = subparsers.add_parser(
         "quality", help="data comparison, checks and regression gates", parents=[global_parent()]
     )
@@ -119,3 +175,4 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
             cmd.add_argument("--other", help="second table, for cardinality checks")
             cmd.add_argument("--checks", required=True, help="JSON or TOML file declaring the checks")
             cmd.add_argument("--allow-unavailable", action="store_true", help="do not fail on unavailable checks")
+    _add_counterfactual(commands)
