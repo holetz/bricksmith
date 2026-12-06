@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.mlops.errors import ModelError, ModelInUseError
-from bricksmith.mlops.store import ModelStore
+from bricksmith.mlops.store import TAG_REGISTERED, ModelStore
 from bricksmith.mlops.training import register_run, train_model
 from tests.unit.mlops.test_models import CHURN, NAME, FakeTracking, ThresholdAdapter, training_rows
 
@@ -86,9 +86,9 @@ class SearchingTracking(FakeTracking):
         return created
 
     def search_model_versions(self, query: str) -> list[SimpleNamespace]:
-        if query.startswith("run_id"):
-            run_id = query.split("'")[1]
-            return [v for _, v in sorted(self.versions.items()) if v.run_id == run_id]
+        if not query.startswith("name = "):  # the Unity Catalog registry accepts only the name filter
+            msg = f"INVALID_PARAMETER_VALUE: Unsupported filter query : `{query}`"
+            raise ValueError(msg)
         return super().search_model_versions(query)
 
     def active(self, experiment: str) -> list[str]:
@@ -191,3 +191,26 @@ def test_delete_run_keeps_versions_on_request_and_is_a_no_op_for_a_missing_run(t
     assert [v.version for v in store.versions(NAME)] == [1]
     assert client.active(EXPERIMENT) == []
     assert store.delete_run("run-gone") == []
+
+
+def test_create_version_records_each_registered_name_on_the_run_once(tmp_path: Path) -> None:
+    store, client = make(tmp_path)
+    run_id = train_model(store, ThresholdAdapter(), CHURN, training_rows(), experiment=EXPERIMENT).run_id
+    register_run(store, NAME, CHURN.model, run_id)
+    register_run(store, NAME, CHURN.model, run_id)
+    store.create_version("main.other.churn_v1", CHURN.model, run_id)
+    assert client.runs[run_id].data.tags[TAG_REGISTERED] == f"main.other.churn_v1,{NAME}"
+    assert store.delete_run(run_id) == [("main.other.churn_v1", 1), (NAME, 1), (NAME, 2)]
+    assert client.versions == {}
+
+
+def test_delete_run_finds_versions_of_an_untagged_run_through_names(tmp_path: Path) -> None:
+    store, client = make(tmp_path)
+    run_id = train_model(store, ThresholdAdapter(), CHURN, training_rows(), experiment=EXPERIMENT).run_id
+    register_run(store, NAME, CHURN.model, run_id)
+    del client.runs[run_id].data.tags[TAG_REGISTERED]  # registered by an earlier release
+    store.experiment_id(EXPERIMENT)
+    other = train_model(store, ThresholdAdapter(), CHURN, training_rows(), experiment=EXPERIMENT).run_id
+    assert store.delete_run(other, names=[NAME, "main.sandbox.absent"]) == []
+    assert store.delete_run(run_id, names=[NAME, "main.sandbox.absent"]) == [(NAME, 1)]
+    assert client.versions == {}
