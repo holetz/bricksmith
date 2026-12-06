@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from bricksmith.mlops.spec import ModelSpec
 
 TOLERANCE = 1e-9
+#: The run and version tag naming the segment a per-segment model was trained for.
+TAG_SEGMENT = "bricksmith_segment"
 PREDICTION_COLUMNS = ("score", "prediction", "model", "model_version")
 
 
@@ -80,11 +82,13 @@ def train_model(  # noqa: PLR0913 - one keyword per recorded kind of evidence
     datasets: Mapping[str, Mapping[str, Any]] | None = None,
     card: Mapping[str, str] | None = None,
     revision: str | None = None,
+    segment: str | None = None,
 ) -> TrainResult:
     """Validate the training dataset, fit on the ``train`` split, evaluate, and log everything to one run.
 
     ``datasets`` maps a role to ``{"fingerprint", "config", "inputs", "rows"}`` (BS-11 fingerprints and the
-    Delta table versions of the inputs). The model is not registered here.
+    Delta table versions of the inputs). With ``segment`` the run is one segment's model: it is tagged
+    ``bricksmith_segment`` and named after the segment. The model is not registered here.
     """
     check_card(card or {})
     check_rows_contract(spec, rows, labelled=True)
@@ -92,7 +96,8 @@ def train_model(  # noqa: PLR0913 - one keyword per recorded kind of evidence
     train_rows = [r for r in rows if r.get("split") == "train"]
     eval_rows = [r for r in rows if r.get("split") == "evaluation"]
     if not train_rows:
-        msg = f"model {spec.model}: the training dataset has no 'train' rows"
+        where = f" for segment {segment!r}" if segment else ""
+        msg = f"model {spec.model}: the training dataset has no 'train' rows{where}"
         raise ModelError(msg)
     parameters = dict(params or {})
     model = adapter.train(spec, train_rows, parameters)
@@ -128,11 +133,12 @@ def train_model(  # noqa: PLR0913 - one keyword per recorded kind of evidence
             "bricksmith_features": json.dumps(meta.to_dict()["features"], separators=(",", ":")),
             "bricksmith_datasets": json.dumps(meta.to_dict()["datasets"], sort_keys=True, separators=(",", ":"))[:5000],
             "bricksmith_dependencies": json.dumps(dict(meta.dependencies), sort_keys=True, separators=(",", ":")),
+            **({TAG_SEGMENT: segment} if segment else {}),
         }
         shown = {**{f"param_{k}": v for k, v in parameters.items()}, "adapter": adapter.name, "label": spec.label.name}
         run_id = store.log_run(
             experiment,
-            run_name=f"train-{spec.model}",
+            run_name=f"train-{spec.model}" + (f"-{segment}" if segment else ""),
             tags=tags,
             params=shown,
             metrics=_flatten(metrics),
@@ -142,13 +148,22 @@ def train_model(  # noqa: PLR0913 - one keyword per recorded kind of evidence
     return TrainResult(run_id, dataclasses.replace(meta, run_id=run_id), experiment)
 
 
-def register_run(store: ModelStore, name: str, model: str, run_id: str) -> int:
-    """Register the artifact of ``run_id`` as a new version of ``name``; the run must belong to identity ``model``."""
+def register_run(store: ModelStore, name: str, model: str, run_id: str, *, segment: str | None = None) -> int:
+    """Register the artifact of ``run_id`` as a new version of ``name``; the run must belong to identity ``model``.
+
+    The run's segment must be ``segment`` (both absent for an unsegmented model), and the version carries it.
+    """
     tags = dict(store.client.get_run(run_id).data.tags or {})
     if tags.get(TAG_MODEL) != model:
         msg = f"run {run_id} belongs to {tags.get(TAG_MODEL) or 'no bricksmith model'}, not {model!r}"
         raise ModelIncompatibleError(msg)
-    return store.create_version(name, model, run_id, {"bricksmith_run_id": run_id})
+    if tags.get(TAG_SEGMENT) != segment:
+        found = f"segment {tags[TAG_SEGMENT]!r}" if tags.get(TAG_SEGMENT) else "no segment"
+        wanted = f"segment {segment!r}" if segment else "no segment"
+        msg = f"run {run_id} was trained for {found}, not {wanted}"
+        raise ModelIncompatibleError(msg)
+    version_tags = {"bricksmith_run_id": run_id, **({TAG_SEGMENT: segment} if segment else {})}
+    return store.create_version(name, model, run_id, version_tags)
 
 
 def load_model(

@@ -533,7 +533,7 @@ class _Scanner:
         if not usable:
             return None
         try:
-            return declare(base, chain.mixins, snake_case(node.name), values)
+            return base.expand(declare(base, chain.mixins, snake_case(node.name), values), self.root)
         except ValidationError as error:
             self.report("invalid_declaration", ERROR, subject, error.message, (module.relative, node.lineno))
             return None
