@@ -23,4 +23,5 @@ GROUPS: tuple[str, ...] = (
     "bricksmith.powerbi.cli",
     "bricksmith.catalogdocs.cli",
     "bricksmith.features.cli",
+    "bricksmith.hygiene.cli",
 )
