@@ -124,7 +124,11 @@ def _train(args: argparse.Namespace) -> int:
         msg = "--apply needs --experiment <tracking experiment path>"
         raise UsageError(msg)
     report = apply_plan(
-        plan, found.graph, project_root=args.project, execution=found.context, table_io=default_table_io(found.context)
+        plan,
+        found.graph,
+        project_root=args.project,
+        execution=found.context,
+        table_io=default_table_io(found.context, project_root=args.project),
     )
     emit(args, report.to_dict(), "\n".join(f"{r}" for r in report.ids("succeeded")) + ("" if report.ok else "\nfailed"))
     return EXIT_OK if report.ok else EXIT_RUN_FAILED

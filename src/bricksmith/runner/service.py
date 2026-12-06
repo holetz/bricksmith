@@ -262,7 +262,7 @@ def apply_from_args(
     context = context_from_args(args)
     grants = grants_from(args.authorize)
     reviewed = plan.authorize(*grants) if grants else plan
-    io = table_io or default_table_io(context)
+    io = table_io or default_table_io(context, project_root=args.project)
     report = apply_plan(
         reviewed,
         graph,

@@ -19,6 +19,7 @@ from bricksmith.storage.sql import INPUT, quote
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
+    from pathlib import Path
 
     from bricksmith.context import ExecutionContext
     from bricksmith.evolution.planner import MigrationPlan
@@ -115,12 +116,23 @@ class SparkTableIO:
         self._metadata_refused = False
 
     @classmethod
-    def for_context(cls, context: ExecutionContext) -> SparkTableIO:
-        """Build the backend for ``context``; the session is created on first use."""
+    def for_context(cls, context: ExecutionContext, *, project_root: Path | str | None = None) -> SparkTableIO:
+        """Build the backend for ``context``; the session is created on first use.
+
+        With ``project_root``, the project's registry (``[registry]`` in ``bricksmith.toml``) is applied to
+        every write whose logical target the registry declares.
+        """
         from bricksmith.clients import Clients  # noqa: PLC0415 - keep import light
 
         clients = Clients(context)
-        return cls(clients.spark)
+        if project_root is None:
+            return cls(clients.spark)
+        from bricksmith.registry.project import project_registry  # noqa: PLC0415 - keep the root import light
+
+        registry = project_registry(project_root)
+        if registry is None:
+            return cls(clients.spark)
+        return cls(clients.spark, registry=registry, registry_tables={name: name for name in registry.tables})
 
     @property
     def spark(self) -> Any:  # noqa: ANN401 - Spark session
