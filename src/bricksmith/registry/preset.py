@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import tomllib
 from dataclasses import dataclass, field, replace
+from importlib import resources
 from pathlib import Path
 from typing import Any
 
@@ -138,8 +139,31 @@ def parse_preset(data: dict[str, Any], source: str = "preset") -> Preset:
     )
 
 
+BUILTIN_PREFIX = "builtin:"
+
+
+def builtin_presets() -> tuple[str, ...]:
+    """Names of the opt-in presets shipped with the library."""
+    folder = resources.files("bricksmith.registry") / "presets"
+    return tuple(sorted(item.name.removesuffix(".toml") for item in folder.iterdir() if item.name.endswith(".toml")))
+
+
+def is_builtin(path: Path | str) -> bool:
+    """Return True when ``path`` names a shipped preset (``builtin:<name>``)."""
+    return str(path).startswith(BUILTIN_PREFIX)
+
+
 def load_preset(path: Path | str) -> Preset:
-    """Read a preset TOML file."""
+    """Read a preset TOML file, or a shipped one named ``builtin:<name>``."""
+    if is_builtin(path):
+        name = str(path)[len(BUILTIN_PREFIX) :]
+        if name not in builtin_presets():
+            fail(f"{path}: unknown builtin preset (available: {list(builtin_presets())})")
+        text = (resources.files("bricksmith.registry") / "presets" / f"{name}.toml").read_text(encoding="utf-8")
+        try:
+            return parse_preset(tomllib.loads(text), str(path))
+        except tomllib.TOMLDecodeError as error:
+            fail(f"{path}: cannot read preset ({error})")
     target = Path(path)
     try:
         data = tomllib.loads(target.read_text(encoding="utf-8"))
