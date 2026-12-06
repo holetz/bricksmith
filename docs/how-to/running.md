@@ -32,6 +32,30 @@ whether it is protected. A [table base](writes.md) implies its operation; a plai
 `operations = (...)`, and `protected = True` protects its outputs. A plan with errors (unknown root, missing or
 disabled upstream, invalid graph) is shown but never starts.
 
+## Reading what this target has not built
+
+A dev run often reads an upstream table it has not built itself. When the active target declares
+`read_fallback` ([physical names per target](bundles-and-jobs.md#physical-names-per-target)), `run plan` and
+`run apply` (without `--plan`) check each data read whose producer does not run in the plan. They try the
+target's own table first, then each fallback target in order, and bind the read to the first table that exists:
+
+```bash
+BRICKSMITH_USER=ana bricksmith run plan --target dev --task core.sales.totals --no-upstream
+#   <- core_shared.sales.orders (read from shared)
+```
+
+- The plan JSON shows the choice on the read binding (`"level": "shared"`) and in `selection.fallback`. A read
+  bound this way satisfies the closure, so no `missing_upstream` error is reported for its producer.
+- If no level has the table, the read stays on the target's own name and the plan carries a
+  `fallback_unresolved` warning.
+- Writes never fall back. Targets always use the active target's names, and a fallback for an output that a task
+  of the plan writes is a `fallback_produced` error.
+- The check uses the workspace's Unity Catalog `tables.exists` (extra `sdk`) with the explicit context. In
+  Python, `resolve_read_fallback(plan, graph, inspector)` takes any `TableInspector`; `StaticInspector`
+  checks a fixed set of names offline.
+- A reviewed plan keeps the chosen levels, so `run apply --plan` checks nothing again. Changed names for a
+  level make the plan stale.
+
 ## Processing periods
 
 `--period` sets the reference date of [period tasks](writes.md#processing-periods) on `run plan`, `run apply`

@@ -10,15 +10,18 @@ from typing import TYPE_CHECKING
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
 from bricksmith.params import expand_periods, parse_date, parse_period_argument
-from bricksmith.plan import Authorization, Plan, build_plan
+from bricksmith.plan import Authorization, Plan, WorkspaceInspector, build_plan, resolve_read_fallback
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
     from datetime import date
 
+    from bricksmith.context import ExecutionContext
     from bricksmith.graph import TaskGraph
+    from bricksmith.plan import TableInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.report import RunReport
 
@@ -83,11 +86,20 @@ def period_steps(graph: TaskGraph, value: str) -> tuple[tuple[date | None, bool]
     return tuple((end, True) for end in ends)
 
 
+#: Builds the inspector a target with ``read_fallback`` probes when a plan is made; tests replace it.
+inspector_factory: Callable[[ExecutionContext], TableInspector] = WorkspaceInspector.from_context
+
+
 def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
-    """Load the graph with the explicit context and build the plans of the selection options, one per period."""
+    """Load the graph with the explicit context and build the plans of the selection options, one per period.
+
+    When the target declares ``read_fallback``, each plan's unproduced reads are bound to the first read
+    level whose table exists, probed through :data:`inspector_factory`.
+    """
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
-    graph = load_graph(args.project, context=context_from_args(args))
+    context = context_from_args(args)
+    graph = load_graph(args.project, context=context)
     today_text = getattr(args, "today", "").strip()
     today = parse_date(today_text, "--today") if today_text else None
     plans: tuple[Plan, ...] = tuple(
@@ -106,6 +118,9 @@ def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGra
         )
         for reference, exact in period_steps(graph, getattr(args, "period", ""))
     )
+    if graph.read_levels:
+        inspector = inspector_factory(context)
+        plans = tuple(resolve_read_fallback(plan, graph, inspector) for plan in plans)
     return plans, graph
 
 
@@ -251,6 +266,7 @@ def write_or_emit_plan(args: argparse.Namespace, plan: Plan, out: str | None) ->
         for e in plan.to_run
         for t in e.targets
     )
+    lines.extend(f"      <- {r.physical} (read from {r.level})" for e in plan.to_run for r in e.reads if r.level)
     lines.extend(f"{i.severity}[{i.code}]: {i.message}" for i in plan.issues)
     lines.append(f"fingerprint {plan.fingerprint}")
     if args.json:
