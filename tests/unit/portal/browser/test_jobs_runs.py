@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import socket
 import threading
 from datetime import timedelta
@@ -125,29 +126,33 @@ def test_both_panels_are_in_engineering_with_their_state_words(page: Page) -> No
         for a in page.page.locator(".nav-group a").all()
     }
     assert states == {"jobs": "attention", "runs": "attention"}
-    assert page.page.locator("[data-panel=jobs] .count").inner_text() == "1"
-    assert page.page.locator("[data-panel=runs] .count").inner_text() == "2"
+    expect(page.page.locator("[data-panel=jobs] .count")).to_have_text("1", use_inner_text=True)
+    expect(page.page.locator("[data-panel=runs] .count")).to_have_text("2", use_inner_text=True)
     assert page.console == []
 
 
 def test_the_jobs_screen_shows_jobs_runs_schedules_failures_source_and_cli(page: Page) -> None:
     page.sign_in("#/jobs")
     page.page.wait_for_selector("[data-test=jobs-table]")
-    assert page.page.locator("[data-test=profile]").inner_text() == "free"
-    assert page.page.locator("[data-test=bundle]").inner_text() == "demo"
+    expect(page.page.locator("[data-test=profile]")).to_have_text("free", use_inner_text=True)
+    expect(page.page.locator("[data-test=bundle]")).to_have_text("demo", use_inner_text=True)
     rows = page.page.locator("[data-test=jobs-table] tbody tr")
-    assert rows.count() == 2
+    expect(rows).to_have_count(2)
     daily = page.page.locator("[data-job='1']")
     assert daily.locator("td").nth(1).inner_text().split()[-1] == "failed"
-    assert daily.locator("[data-test=next-run]").inner_text() == "next 2026-03-05 09:30:00 UTC"
-    assert "databricks jobs run-now 1 --profile free" in daily.inner_text()
-    assert page.page.locator("[data-job='2'] [data-test=next-run]").inner_text() == "paused"
+    expect(daily.locator("[data-test=next-run]")).to_have_text("next 2026-03-05 09:30:00 UTC", use_inner_text=True)
+    expect(daily).to_contain_text("databricks jobs run-now 1 --profile free", use_inner_text=True)
+    expect(page.page.locator("[data-job='2'] [data-test=next-run]")).to_have_text("paused", use_inner_text=True)
     failure = page.page.locator("[data-test=failures] tbody tr")
-    assert failure.count() == 1
-    assert "task clean failed" in failure.inner_text()
-    assert "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free" in failure.inner_text()
-    assert page.page.locator("[data-test=source]").inner_text() == "Databricks Jobs API"
-    assert page.page.locator("[data-test=cli]").inner_text() == "databricks jobs list-runs --output json --profile free"
+    expect(failure).to_have_count(1)
+    expect(failure).to_contain_text("task clean failed", use_inner_text=True)
+    expect(failure).to_contain_text(
+        "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free", use_inner_text=True
+    )
+    expect(page.page.locator("[data-test=source]")).to_have_text("Databricks Jobs API", use_inner_text=True)
+    expect(page.page.locator("[data-test=cli]")).to_have_text(
+        "databricks jobs list-runs --output json --profile free", use_inner_text=True
+    )
     for state in page.page.locator("[data-run-state]").all():  # every state is a word, never colour alone
         assert state.inner_text().split()[-1] == state.get_attribute("data-run-state")
     page.shot("portal-jobs")
@@ -157,13 +162,15 @@ def test_the_jobs_screen_shows_jobs_runs_schedules_failures_source_and_cli(page:
 def test_the_runs_screen_draws_progress_timeline_and_critical_path(page: Page) -> None:
     page.sign_in("#/runs")
     page.page.wait_for_selector("[data-test=progress]")
-    assert page.page.locator("[data-test=run-id]").inner_text() == "r3"
-    assert page.page.locator("[data-test=done]").inner_text() == "1/2"
-    assert "clean" in page.page.locator("[data-test=stuck]").inner_text()
+    expect(page.page.locator("[data-test=run-id]")).to_have_text("r3", use_inner_text=True)
+    expect(page.page.locator("[data-test=done]")).to_have_text("1/2", use_inner_text=True)
+    expect(page.page.locator("[data-test=stuck]")).to_contain_text("clean", use_inner_text=True)
     expect(page.page.locator("[data-test=timeline] canvas")).to_be_visible()
     assert "critical path clean." in str(page.page.locator("[data-test=timeline]").get_attribute("aria-label"))
-    assert page.page.locator("[data-test=critical-path]").inner_text() == "◆ Critical path: clean"
-    assert page.page.locator("[data-test=source]").inner_text().startswith(".bricksmith/runlog/events.jsonl")
+    expect(page.page.locator("[data-test=critical-path]")).to_have_text("◆ Critical path: clean", use_inner_text=True)
+    expect(page.page.locator("[data-test=source]")).to_have_text(
+        re.compile(r"^\.bricksmith/runlog/events\.jsonl"), use_inner_text=True
+    )
     page.shot("portal-runs-current")
     assert page.console == []
 
@@ -174,22 +181,24 @@ def test_a_failed_run_is_chosen_and_its_tasks_filter_by_state_and_text(page: Pag
     page.page.select_option("[data-test=run-picker]", "r2")
     page.page.wait_for_url("**/#/runs/r2")
     expect(page.page.locator("[data-test=run-id]")).to_have_text("r2")
-    assert page.page.locator("[data-test=failed]").inner_text() == "failed: 1"
-    assert page.page.locator("[data-test=blocked]").inner_text() == "blocked: 1"
-    assert page.page.locator("[data-test=critical-path]").inner_text() == "◆ Critical path: clean → report"
+    expect(page.page.locator("[data-test=failed]")).to_have_text("failed: 1", use_inner_text=True)
+    expect(page.page.locator("[data-test=blocked]")).to_have_text("blocked: 1", use_inner_text=True)
+    expect(page.page.locator("[data-test=critical-path]")).to_have_text(
+        "◆ Critical path: clean → report", use_inner_text=True
+    )
     tasks = page.page.locator("[data-test=tasks] tbody tr")
-    assert tasks.count() == 3
+    expect(tasks).to_have_count(3)
     clean = page.page.locator("[data-task=clean]")
-    assert "◆" in clean.inner_text()
-    assert "bad rows" in clean.inner_text()
-    assert "report" in clean.locator("td").nth(7).inner_text()
+    expect(clean).to_contain_text("◆", use_inner_text=True)
+    expect(clean).to_contain_text("bad rows", use_inner_text=True)
+    expect(clean.locator("td").nth(7)).to_contain_text("report", use_inner_text=True)
     page.page.select_option("[data-test=state-filter]", "failed")
     expect(tasks).to_have_count(1)
-    assert page.page.locator("[data-test=shown]").inner_text() == "1 of 3 tasks"
+    expect(page.page.locator("[data-test=shown]")).to_have_text("1 of 3 tasks", use_inner_text=True)
     page.page.select_option("[data-test=state-filter]", "")
     page.page.fill("[data-test=text-filter]", "rep")
     expect(tasks).to_have_count(1)
-    assert tasks.first.get_attribute("data-task") == "report"
+    expect(tasks.first).to_have_attribute("data-task", "report")
     page.shot("portal-runs-failed")
     assert page.console == []
 
@@ -197,7 +206,7 @@ def test_a_failed_run_is_chosen_and_its_tasks_filter_by_state_and_text(page: Pag
 def test_a_trace_file_run_opens_by_route(page: Page) -> None:
     page.sign_in("#/runs/q7")
     expect(page.page.locator("[data-test=run-id]")).to_have_text("q7")
-    assert page.page.locator("[data-test=done]").inner_text() == "2/2"
-    assert page.page.locator("[data-task=a] td").nth(1).inner_text() == "ingest"
+    expect(page.page.locator("[data-test=done]")).to_have_text("2/2", use_inner_text=True)
+    expect(page.page.locator("[data-task=a] td").nth(1)).to_have_text("ingest", use_inner_text=True)
     expect(page.page.locator("[data-test=timeline] canvas")).to_be_visible()
     assert page.console == []

@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 import uvicorn
+from playwright.sync_api import expect
 
 from bricksmith.portal.bi.semantic import AlreadyRunning, Model
 from bricksmith.portal.config import PortalConfig
@@ -68,17 +69,13 @@ def test_the_dashboards_tab_shows_owner_and_the_freshness_of_every_source_table(
     page.sign_in("#/bi/dashboards")
     row = page.page.locator("[data-test=dashboard][data-id=d1]")
     row.wait_for()
-    assert "owner@example.com" in row.inner_text()
-    assert row.locator("[data-test=state]").inner_text() == "! stale"
-    assert (
-        row.locator("[data-test=table][data-name='main.sales.orders'] [data-test=table-state]").inner_text()
-        == "✓ fresh"
-    )
-    assert (
-        row.locator("[data-test=table][data-name='main.sales.items'] [data-test=table-state]").inner_text() == "! stale"
-    )
-    assert "view_in_schema" in row.locator("[data-test=unresolved]").inner_text()
-    assert "Source:" in page.page.locator("[data-test=screen-footer]").inner_text()
+    expect(row).to_contain_text("owner@example.com", use_inner_text=True)
+    expect(row.locator("[data-test=state]")).to_have_text("! stale", use_inner_text=True)
+    table = "[data-test=table][data-name='main.sales.{}'] [data-test=table-state]"
+    expect(row.locator(table.format("orders"))).to_have_text("✓ fresh", use_inner_text=True)
+    expect(row.locator(table.format("items"))).to_have_text("! stale", use_inner_text=True)
+    expect(row.locator("[data-test=unresolved]")).to_contain_text("view_in_schema", use_inner_text=True)
+    expect(page.page.locator("[data-test=screen-footer]")).to_contain_text("Source:", use_inner_text=True)
     page.shot("bi-dashboards")
     assert not page.console
 
@@ -87,15 +84,17 @@ def test_the_models_tab_shows_history_and_refresh_warns_when_already_running(pag
     page.sign_in("#/bi/models")
     sales = page.page.locator("[data-test=model][data-id=m1]")
     sales.wait_for()
-    assert sales.locator("[data-test=state]").inner_text() == "✓ fresh"
-    assert page.page.locator("[data-test=model][data-id=m2] [data-test=state]").inner_text() == "✕ failed"
+    expect(sales.locator("[data-test=state]")).to_have_text("✓ fresh", use_inner_text=True)
+    expect(page.page.locator("[data-test=model][data-id=m2] [data-test=state]")).to_have_text(
+        "✕ failed", use_inner_text=True
+    )
     sales.locator("[data-test=refresh-model]").click()
     page.page.wait_for_selector("[data-test=notice][data-kind=ok]")
     assert portal.provider.triggered == ["m1"]
     portal.provider.trigger_error = AlreadyRunning("m1")
     sales.locator("[data-test=refresh-model]").click()
     page.page.wait_for_selector("[data-test=notice][data-kind=warning]")
-    assert "already running" in page.page.locator("[data-test=notice]").inner_text()
+    expect(page.page.locator("[data-test=notice]")).to_contain_text("already running", use_inner_text=True)
     assert portal.provider.triggered == ["m1"]
     page.shot("bi-models")
     assert not page.console
@@ -104,4 +103,4 @@ def test_the_models_tab_shows_history_and_refresh_warns_when_already_running(pag
 def test_the_summary_in_the_header_counts_what_waits(page: Page) -> None:
     page.sign_in("#/bi")
     page.page.wait_for_selector("[data-test=dashboard]")
-    assert "1 with stale data" in page.page.locator("[data-test=summary-text]").inner_text()
+    expect(page.page.locator("[data-test=summary-text]")).to_contain_text("1 with stale data", use_inner_text=True)
