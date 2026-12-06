@@ -54,8 +54,17 @@ def test_a_task_without_a_source_keeps_the_old_form() -> None:
 )
 def test_a_bad_source_is_refused(extra: str, message: str) -> None:
     text = (
-        '{"format": "bricksmith.project-description", "version": 1, "tasks": [{"id": "a", "name": "a", "kind": "x", '
+        '{"format": "bricksmith.project-description", "version": 2, "tasks": [{"id": "a", "name": "a", "kind": "x", '
         f'"outputs": [], {extra}}}], "outputs": [], "edges": []}}'
     )
     with pytest.raises(ValidationError, match=message):
+        load_description(text)
+
+
+def test_source_keys_are_refused_in_a_version_1_document() -> None:
+    text = (
+        '{"format": "bricksmith.project-description", "version": 1, "tasks": [{"id": "a", "name": "a", "kind": "x", '
+        '"outputs": [], "path": "a.py"}], "outputs": [], "edges": []}'
+    )
+    with pytest.raises(ValidationError, match="unknown key"):
         load_description(text)

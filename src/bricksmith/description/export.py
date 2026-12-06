@@ -15,7 +15,7 @@ from bricksmith.description.model import (
 from bricksmith.errors import ValidationError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
@@ -42,21 +42,25 @@ def export_description(
     graph: TaskGraph,
     jobs: tuple[JobSpec, ...] = (),
     durations: Mapping[str, float] | None = None,
+    history: Mapping[str, Sequence[float]] | None = None,
 ) -> ProjectDescription:
-    """Describe a valid graph, its jobs and the expected seconds per task id in ``durations``.
+    """Describe a valid graph, its jobs, the expected seconds per task id and each task's run history.
 
-    Columns come from the producer's declared schema when it is the only producer and writes one output. A graph
-    with errors, or a duration for an unknown task, is refused.
+    ``durations`` maps a task id to expected seconds; ``history`` to the seconds of its successful runs, newest
+    first. Columns come from the producer's declared schema when it is the only producer and writes one output. A
+    graph with errors, or a duration or history for an unknown task, is refused.
     """
     if not graph.ok:
         msg = f"the task graph has {len(graph.errors)} error(s); run bricksmith tasks validate and fix them first"
         raise ValidationError(msg)
     nodes = {node.id: node for node in graph.tasks}
     seconds = dict(durations or {})
-    unknown = sorted(set(seconds) - set(nodes))
-    if unknown:
-        msg = f"durations name unknown task(s): {', '.join(unknown)}"
-        raise ValidationError(msg)
+    runs = {task_id: tuple(float(item) for item in values) for task_id, values in (history or {}).items()}
+    for what, named in (("durations", seconds), ("history", runs)):
+        unknown = sorted(set(named) - set(nodes))
+        if unknown:
+            msg = f"{what} name unknown task(s): {', '.join(unknown)}"
+            raise ValidationError(msg)
     tasks = tuple(
         DescribedTask(
             id=node.id,
@@ -68,6 +72,7 @@ def export_description(
             duration_seconds=float(seconds[node.id]) if node.id in seconds else None,
             path=node.path or None,
             line=node.line if node.path and node.line > 0 else None,
+            history=runs.get(node.id, ()),
         )
         for node in graph.tasks
     )
@@ -94,10 +99,11 @@ def export_project(
     *,
     context: ExecutionContext | None = None,
     durations: Mapping[str, float] | None = None,
+    history: Mapping[str, Sequence[float]] | None = None,
 ) -> ProjectDescription:
     """Load the project under ``root`` offline (its graph and ``[jobs]``) and describe it."""
     from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps the description import light
     from bricksmith.graph import load_graph  # noqa: PLC0415
 
     graph = load_graph(root, context=context)
-    return export_description(graph, load_settings(root).jobs, durations)
+    return export_description(graph, load_settings(root).jobs, durations, history)

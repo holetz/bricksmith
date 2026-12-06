@@ -67,7 +67,7 @@ def test_check_refuses_an_unknown_version(tmp_path: Path, capsys: pytest.Capture
     path.write_text(json.dumps({"format": "bricksmith.project-description", "version": 7}), encoding="utf-8")
     assert main(["project", "check", str(path), "--json"]) == EXIT_VALIDATION
     error = json.loads(capsys.readouterr().err)["error"]
-    assert "unsupported project description version 7; supported: 1" in error["message"]
+    assert "unsupported project description version 7; supported: 1, 2" in error["message"]
 
 
 def test_bad_durations_are_a_usage_error(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

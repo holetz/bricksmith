@@ -13,25 +13,28 @@ authority: current
 A project description is one JSON document that says what a project runs without naming bricksmith's task
 classes: its tasks, the logical outputs they write and the physical objects those map to, the edges between
 tasks with where each edge came from, the jobs that group them, the declared columns of each output and,
-optionally, how long each task is expected to take. A bricksmith project exports one; a project built on another
+optionally, how long each task is expected to take and how long its recent successful runs took. A bricksmith project exports one; a project built on another
 task engine can write one itself, so read-only tools can work from the description alone.
 
 ```bash
 bricksmith project export > project.json                        # this project, to standard output
 bricksmith project export --output project.json --durations seconds.json
+bricksmith project export --output project.json --history .bricksmith/runlog/events.jsonl
 bricksmith project check project.json                           # exit 4 when invalid or of an unknown version
 bricksmith project schema                                       # the JSON Schema below
 ```
 
 All three commands are offline and change no workspace. `--target` picks the deploy target whose physical names
 the export writes, as for `bricksmith tasks graph`. `--durations` is a JSON object of task id to expected seconds;
-a task it does not name exports `"duration_seconds": null`.
+a task it does not name exports `"duration_seconds": null`. `--history` reads a run log offline and writes each
+task's successful run seconds, newest first, as its `history`; tasks the project no longer has are dropped.
 
 ## What a description holds
 
 - **`tasks`** — `id` (unique), `name`, `kind` (free text: what the engine calls it), `outputs` (logical
-  names), `enabled` (default `true`), optional `scope`, `duration_seconds`, and the source `path` (project-relative)
-  with its `line`; `line` needs `path`. The export fills both.
+  names), `enabled` (default `true`), optional `scope`, `duration_seconds` and, from version 2, `history`: the seconds of the task's successful runs,
+  newest first (default empty). From version 2 a task may also carry its source `path` (project-relative) with its
+  `line`; `line` needs `path`. A bricksmith export fills both.
 - **`outputs`** — the logical `name`, the `physical` object it maps to, its `producers` (task ids) and its
   declared `columns` (`name`, `type`, optional `comment`). Empty `columns` means *undeclared*, not *no
   columns*.
@@ -59,19 +62,29 @@ The export refuses a graph with errors: run `bricksmith tasks validate` first.
 Every document carries `"format": "bricksmith.project-description"` and an integer `version`. The loader is
 strict: an unknown format, an unknown key at any level, a dangling task reference or a version outside the
 supported list is refused, naming the supported versions. A change to a field's meaning, or a new required field,
-publishes a new version with a migration note here; within a version, nothing changes. Supported: **1**.
+publishes a new version with a migration note here; within a version, nothing changes. Supported: **1, 2**.
 
-Migration note: task `path` and `line` were added to version 1 as optional keys, since a new optional field neither
-changes a meaning nor is required. A reader older than this addition refuses a document that carries them; a document
-without them reads the same as before.
+### Migration notes
+
+- **1 → 2.** Version 2 adds the optional task keys `history`, `path` and `line`. A version 1 document loads unchanged (its tasks have
+  no history) and is still checked as version 1, so it cannot carry them. Export and `to_dict` always write
+  version 2. A reader pinned to version 1 refuses a version 2 document; widen its supported list to read it.
+
+### Estimates from a description
+
+`bricksmith.runner.schedule.durations_from_description(description)` returns, per enabled task, the median of its
+10 most recent `history` entries, else its `duration_seconds`; a task with neither is left out. A description
+exported from a run log (`--history`) estimates the same durations as that run log, so schedule estimates and the
+load sheet work from a description alone.
 
 ## Who reads it
 
 `bricksmith tasks affected` and `tasks list --affected` ([Affected selection](affected.md)), `catalog render`
 ([Catalog](catalog.md)) and `bricksmith-mcp` ([MCP server](mcp-server.md)) each take `--description FILE` in place of
-task discovery. A description alone is enough: no task module has to be present.
+task discovery. A description alone is enough: no task module has to be present. Affected selection needs each task's
+`path` to map a changed file to it; a task without one is only selected downstream of another.
 
-## JSON Schema (version 1)
+## JSON Schema (version 2)
 
 The schema checks shape; the loader also checks cross-references (every producer, consumer and job task names a
 task of the same document).
@@ -80,7 +93,7 @@ task of the same document).
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. Cross-references (producers, consumers, job tasks) must name tasks of the same document.",
+  "description": "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. Cross-references (producers, consumers, job tasks) must name tasks of the same document. A task's history, path and line are keys of version 2 only; the loader refuses it in a version 1 document.",
   "properties": {
     "edges": {
       "items": {
@@ -234,6 +247,14 @@ task of the same document).
             "default": true,
             "type": "boolean"
           },
+          "history": {
+            "description": "Seconds of the task's successful runs, most recent first. Version 2 only.",
+            "items": {
+              "minimum": 0,
+              "type": "number"
+            },
+            "type": "array"
+          },
           "id": {
             "minLength": 1,
             "type": "string"
@@ -280,7 +301,10 @@ task of the same document).
       "type": "array"
     },
     "version": {
-      "const": 1
+      "enum": [
+        1,
+        2
+      ]
     }
   },
   "required": [

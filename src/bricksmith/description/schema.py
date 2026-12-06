@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import copy
 
-from bricksmith.description.model import DESCRIPTION_VERSION, EDGE_KINDS, FORMAT, ORIGINS
+from bricksmith.description.model import EDGE_KINDS, FORMAT, ORIGINS, SUPPORTED_VERSIONS
 
 _TEXT = {"type": "string", "minLength": 1}
 _TEXTS = {"type": "array", "items": _TEXT}
@@ -15,14 +15,15 @@ _SCHEMA: dict[str, object] = {
     "title": "bricksmith project description",
     "description": (
         "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. "
-        "Cross-references (producers, consumers, job tasks) must name tasks of the same document."
+        "Cross-references (producers, consumers, job tasks) must name tasks of the same document. "
+        "A task's history, path and line are keys of version 2 only; the loader refuses it in a version 1 document."
     ),
     "type": "object",
     "additionalProperties": False,
     "required": ["format", "version", "tasks", "outputs", "edges"],
     "properties": {
         "format": {"const": FORMAT},
-        "version": {"const": DESCRIPTION_VERSION},
+        "version": {"enum": list(SUPPORTED_VERSIONS)},
         "tasks": {
             "type": "array",
             "items": {
@@ -39,6 +40,11 @@ _SCHEMA: dict[str, object] = {
                     "duration_seconds": {"type": ["number", "null"], "minimum": 0},
                     "path": _TEXT,
                     "line": {"type": "integer", "minimum": 1},
+                    "history": {
+                        "description": "Seconds of the task's successful runs, most recent first. Version 2 only.",
+                        "type": "array",
+                        "items": {"type": "number", "minimum": 0},
+                    },
                 },
             },
         },
@@ -94,5 +100,5 @@ _SCHEMA: dict[str, object] = {
 
 
 def description_schema() -> dict[str, object]:
-    """Return a copy of the JSON Schema of :data:`~bricksmith.description.model.DESCRIPTION_VERSION`."""
+    """Return a copy of the JSON Schema of the current version; it accepts every supported version's shape."""
     return copy.deepcopy(_SCHEMA)
