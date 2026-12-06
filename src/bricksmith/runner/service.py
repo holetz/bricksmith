@@ -79,6 +79,12 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--dry-run", action="store_true", help="validate and list effects; execute nothing")
     parser.add_argument("--authorize", action="append", default=[], metavar="OBJECT:OP[,OP]", help="grant operations")
     parser.add_argument("--concurrency", type=int, help="maximum parallel tasks (default: the context's)")
+    parser.add_argument(
+        "--max-weight",
+        type=int,
+        metavar="N",
+        help="maximum total weight of the running tasks (each task's ops weight, default 1); a heavier task runs alone",
+    )
     parser.add_argument("--retries", type=int, default=0, help="extra attempts per failing task (default: 0)")
     parser.add_argument("--retry-delay", type=float, default=0.0, help="seconds before the first retry")
     parser.add_argument("--fail-fast", action="store_true", help="start no new task after a failure")
@@ -251,6 +257,14 @@ def _inspector(io: TableIO) -> InputInspector:
     return SparkInputInspector(lambda: io.spark)  # type: ignore[attr-defined]
 
 
+def past_durations(project: Path | str) -> dict[str, float] | None:
+    """Return the task durations estimated from the project's run log, or ``None`` when it holds no success yet."""
+    from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415 - only when a plan is applied
+    from bricksmith.runner.schedule import durations_from_runs  # noqa: PLC0415
+
+    return durations_from_runs(read_runs(Path(project) / DEFAULT_PATH)) or None
+
+
 def apply_from_args(
     args: argparse.Namespace,
     plan: Plan,
@@ -276,6 +290,8 @@ def apply_from_args(
         fail_fast=args.fail_fast,
         externals=externals,
         reprocess=reprocess_periods(getattr(args, "reprocess", None)),
+        durations=past_durations(args.project),
+        max_weight=getattr(args, "max_weight", None),
     )
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
