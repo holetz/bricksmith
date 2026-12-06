@@ -13,8 +13,9 @@ from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import EXIT_OK, EXIT_USAGE, ValidationError
 from bricksmith.graph import load_graph
-from bricksmith.plan import Plan, build_plan, validate_plan
+from bricksmith.plan import Plan, build_batch_plan, build_plan, validate_plan
 from bricksmith.runner import InMemoryTableIO, apply_plan, run_entrypoint
+from bricksmith.runner.replay import replay_plan
 from bricksmith.storage.spark import SparkTableIO
 from bricksmith.tasks import SliceTable
 
@@ -235,3 +236,136 @@ def test_the_spark_inspector_reads_one_filtered_row() -> None:
     missing = FakeSession(exists=False, rows=[(1,)])
     assert not SparkTableIO(missing).has_rows(MONTHLY, "closing", "2026-04-30")
     assert not missing.sql_text
+
+
+BATCH_PROJECT = """
+    from bricksmith.tasks import SliceTable, Task
+
+
+    class Frame:
+        dtypes = [("id", "bigint"), ("closing", "date")]
+
+
+    class Lookup(Task):
+        outputs = "lookup"
+        operations = ("overwrite",)
+
+        def run(self, ctx):
+            ctx.write("lookup", ctx.period)
+
+
+    class MonthlySales(SliceTable):
+        schema = {"id": "bigint", "closing": "date"}
+        partition_by = "closing"
+        period = "month_end"
+        reads = ("lookup",)
+
+        def build(self, ctx):
+            return Frame()
+
+
+    class Summary(Task):
+        outputs = "summary"
+        operations = ("overwrite",)
+        reads = ("monthly_sales",)
+
+        def run(self, ctx):
+            ctx.write("summary", None)
+"""
+RANGE = ("--period", "2026-01-01..2026-05-31")
+
+
+def batch_graph(root: Path) -> TaskGraph:
+    return load_graph(write_project(root, BATCH_PROJECT))
+
+
+def test_one_end_is_the_plain_range_step(tmp_path: Path) -> None:
+    graph = batch_graph(tmp_path)
+    plain = build_plan(graph, period=date(2026, 1, 31), period_exact=True)
+    assert build_batch_plan(graph, [date(2026, 1, 31)]) == plain
+
+
+def test_a_batch_plan_holds_one_entry_per_period_and_wires_dependencies(tmp_path: Path) -> None:
+    graph = batch_graph(tmp_path)
+    plan = build_batch_plan(graph, [date(2026, 1, 31), date(2026, 2, 28), date(2026, 3, 31)])
+    ids = [e.task_id for e in plan.entries]
+    assert ids == [
+        "main.sales.lookup",
+        f"{MONTHLY}@2026-01-31",
+        f"{MONTHLY}@2026-02-28",
+        f"{MONTHLY}@2026-03-31",
+        "main.sales.summary",
+    ]
+    deps = {e.task_id: e.depends_on for e in plan.entries}
+    assert deps[f"{MONTHLY}@2026-02-28"] == ("main.sales.lookup", f"{MONTHLY}@2026-01-31")
+    assert deps["main.sales.summary"] == (
+        f"{MONTHLY}@2026-01-31",
+        f"{MONTHLY}@2026-02-28",
+        f"{MONTHLY}@2026-03-31",
+    )
+    assert plan.selection.batch == ("2026-01-31", "2026-02-28", "2026-03-31")
+    assert not plan.selection.period
+    assert not plan.errors
+    assert [e.period.key for e in plan.entries if e.period] == ["2026-01-31", "2026-02-28", "2026-03-31"]
+
+
+def test_a_batch_plan_round_trips_validates_and_runs_every_period(tmp_path: Path) -> None:
+    graph = batch_graph(tmp_path)
+    plan = build_batch_plan(graph, [date(2026, 1, 31), date(2026, 2, 28), date(2026, 3, 31)])
+    reread = Plan.from_json(plan.to_json())
+    validate_plan(reread, graph)
+    io = PresenceIO(set())
+    report = apply_plan(reread, graph, project_root=tmp_path, execution=CTX, table_io=io)
+    assert report.ok
+    assert io.slices == [[{"closing": "2026-01-31"}], [{"closing": "2026-02-28"}], [{"closing": "2026-03-31"}]]
+    assert [r.period for r in report.results if r.period] == ["2026-01-31", "2026-02-28", "2026-03-31"]
+
+
+def test_a_batch_plan_skips_present_periods_and_stays_valid(tmp_path: Path) -> None:
+    graph = batch_graph(tmp_path)
+    io = PresenceIO({(MONTHLY, "2026-02-28")})
+    plan = build_batch_plan(graph, [date(2026, 1, 31), date(2026, 2, 28)], inspector=io)
+    states = {e.task_id: e.action for e in plan.entries}
+    assert states[f"{MONTHLY}@2026-02-28"] == "skip"
+    assert states[f"{MONTHLY}@2026-01-31"] == "run"
+    validate_plan(Plan.from_json(plan.to_json()), graph)
+
+
+@pytest.mark.parametrize(("batch", "plans"), [(1, 5), (2, 3), (3, 2), (5, 1), (9, 1)])
+def test_batch_yields_ceil_of_periods_over_n_plans(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], batch: int, plans: int
+) -> None:
+    root = write_project(tmp_path, BATCH_PROJECT)
+    assert main(["run", "plan", "--project", str(root), *RANGE, "--batch", str(batch), "--json"]) == EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    found = out if isinstance(out, list) else [out]
+    assert len(found) == plans
+
+
+def test_batch_applies_in_order_through_the_entrypoint(tmp_path: Path) -> None:
+    root = write_project(tmp_path, BATCH_PROJECT)
+    io = PresenceIO(set())
+    assert entrypoint(root, *RANGE, "--batch", "2", io=io) == EXIT_OK
+    assert [s[0]["closing"] for s in io.slices if isinstance(s, list)] == [
+        "2026-01-31",
+        "2026-02-28",
+        "2026-03-31",
+        "2026-04-30",
+        "2026-05-31",
+    ]
+
+
+@pytest.mark.parametrize("extra", [["--batch", "2", "--period", "2026-03-01"], ["--batch", "-1", *RANGE]])
+def test_batch_needs_a_positive_number_and_a_range(tmp_path: Path, extra: list[str]) -> None:
+    root = write_project(tmp_path, BATCH_PROJECT)
+    assert entrypoint(root, *extra, io=PresenceIO(set())) == EXIT_USAGE
+
+
+def test_replay_of_a_batch_plan_roots_on_task_ids(tmp_path: Path) -> None:
+    graph = batch_graph(tmp_path)
+    plan = build_batch_plan(graph, [date(2026, 1, 31), date(2026, 2, 28)])
+    io = PresenceIO(set())
+    report = apply_plan(plan, graph, project_root=tmp_path, execution=CTX, table_io=io, dry_run=True)
+    replayed = replay_plan(plan, report, graph)
+    assert not replayed.errors
+    assert any(e.task_id == MONTHLY for e in replayed.entries)

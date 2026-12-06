@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
 from bricksmith.params import expand_periods, parse_date, parse_period_argument
-from bricksmith.plan import Authorization, Plan, build_plan
+from bricksmith.plan import Authorization, Plan, build_batch_plan, build_plan
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
 
@@ -45,6 +45,13 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
         "--skip-present",
         action="store_true",
         help="skip a period task whose period already has rows in its table (reads the table; writes nothing)",
+    )
+    parser.add_argument(
+        "--batch",
+        type=int,
+        default=0,
+        metavar="N",
+        help="with a --period range: plan N periods per plan instead of one (ceil(periods/N) plans)",
     )
     parser.add_argument("--force", action="store_true", help="plan every period even when --skip-present finds rows")
     parser.add_argument(
@@ -110,23 +117,29 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
     inspector = presence_inspector(args, table_io)
     today_text = getattr(args, "today", "").strip()
     today = parse_date(today_text, "--today") if today_text else None
-    plans: tuple[Plan, ...] = tuple(
-        build_plan(
-            graph,
-            roots=args.task,
-            include=args.include,
-            exclude=args.exclude,
-            upstream=not args.no_upstream,
-            downstream=args.downstream,
-            include_static=args.include_static,
-            partial=args.partial,
-            period=reference,
-            period_exact=exact,
-            today=today,
-            inspector=inspector,
+    options: dict[str, Any] = {
+        "roots": args.task,
+        "include": args.include,
+        "exclude": args.exclude,
+        "upstream": not args.no_upstream,
+        "downstream": args.downstream,
+        "include_static": args.include_static,
+        "partial": args.partial,
+        "today": today,
+        "inspector": inspector,
+    }
+    steps = period_steps(graph, getattr(args, "period", ""))
+    batch = getattr(args, "batch", 0)
+    if batch < 0 or (batch and ".." not in getattr(args, "period", "")):
+        msg = "--batch takes a positive number and needs a --period range (first..last)"
+        raise UsageError(msg)
+    if batch:
+        groups = [steps[i : i + batch] for i in range(0, len(steps), batch)]
+        plans: tuple[Plan, ...] = tuple(
+            build_batch_plan(graph, [ref for ref, _ in group if ref is not None], **options) for group in groups
         )
-        for reference, exact in period_steps(graph, getattr(args, "period", ""))
-    )
+    else:
+        plans = tuple(build_plan(graph, period=reference, period_exact=exact, **options) for reference, exact in steps)
     return plans, graph
 
 
@@ -143,8 +156,10 @@ def selected_plans(args: argparse.Namespace, table_io: TableIO | None = None) ->
     """Return the reviewed ``--plan`` file, or the plans of the selection options."""
     if not args.plan:
         return plans_from_args(args, table_io)
-    if args.period or args.today or args.skip_present:
-        msg = "--period, --today and --skip-present select a new plan; a reviewed --plan already carries its periods"
+    if args.period or args.today or args.skip_present or args.batch:
+        msg = (
+            "--period, --today, --skip-present, --batch select a new plan; a reviewed --plan already carries its period"
+        )
         raise UsageError(msg)
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
@@ -255,8 +270,14 @@ def write_or_emit_plans(args: argparse.Namespace, plans: tuple[Plan, ...], out: 
         sys.stdout.write(json.dumps([plan.to_dict() for plan in plans], indent=2, sort_keys=True) + "\n")
         return
     for plan in plans:
-        sys.stdout.write(f"period {plan.selection.period}\n")
+        sys.stdout.write(f"period {_label(plan)}\n")
         write_or_emit_plan(args, plan, None)
+
+
+def _label(plan: Plan) -> str:
+    """Return the period of a plan, or the first and last end of a batch plan."""
+    batch = plan.selection.batch
+    return f"{batch[0]}..{batch[-1]}" if batch else plan.selection.period
 
 
 def write_or_emit_plan(args: argparse.Namespace, plan: Plan, out: str | None) -> None:

@@ -352,9 +352,69 @@ def _closure_issues(entries: list[PlanEntry], severity: str) -> list[Issue]:
     return issues
 
 
+def build_batch_plan(graph: TaskGraph, ends: Sequence[date], **options: Any) -> Plan:  # noqa: ANN401 - build_plan's
+    """Plan several period ends as ONE plan; ``options`` are the keyword settings of :func:`build_plan`.
+
+    Each end is planned as one step of a range (``period_exact``). Tasks without ``period`` appear once;
+    a period task appears once per end its period ends on, as ``<task id>@<period end>``. It depends on
+    its producers' entries up to its own end and on its own previous period, so periods run oldest first.
+    One end gives exactly that step's plan.
+    """
+    if len(ends) == 1:
+        return build_plan(graph, period=ends[0], period_exact=True, **options)
+    steps = [build_plan(graph, period=end, period_exact=True, **options) for end in ends]
+    first = steps[0]
+    if not first.entries:
+        return first
+    kept = _batch_entries(graph, steps, ends)
+    present = sorted({p for step in steps for p in step.selection.present})
+    selection = replace(first.selection, period="", period_exact=False, present=tuple(present))
+    selection = replace(selection, batch=tuple(end.isoformat() for end in ends))
+    closure = {"missing_upstream", "disabled_upstream", "nothing_to_run"}
+    seen: set[tuple[str, str, str]] = set()
+    issues: list[Issue] = []
+    for item in (i for step in steps for i in step.issues if i.code not in closure):
+        if (item.code, item.message, item.subject) not in seen:
+            seen.add((item.code, item.message, item.subject))
+            issues.append(item)
+    issues.extend(_closure_issues(kept, WARNING if first.selection.partial else ERROR))
+    return Plan(selection, first.graph_fingerprint, tuple(kept), tuple(issues))
+
+
+def _batch_entries(graph: TaskGraph, steps: Sequence[Plan], ends: Sequence[date]) -> list[PlanEntry]:
+    """Merge the per-end plans' entries in task order, renaming and rewiring the period tasks'."""
+    keys = [end.isoformat() for end in ends]
+    chosen: dict[str, list[tuple[str, PlanEntry]]] = {}
+    for task_id in (t for t in graph.order() if any(e.task_id == t for e in steps[0].entries)):
+        entries = [(key, step.entry(task_id)) for key, step in zip(keys, steps, strict=True)]
+        if entries[0][1].period is None:
+            chosen[task_id] = [(keys[-1], entries[0][1])]
+            continue
+        own = [(key, e) for key, e in entries if e.period is not None and e.period.key == key]
+        chosen[task_id] = [(key, replace(e, task_id=f"{task_id}@{key}")) for key, e in own] or [entries[0]]
+    merged: list[PlanEntry] = []
+    for pairs in chosen.values():
+        for index, (key, entry) in enumerate(pairs):
+            deps = [dep for p in entry.depends_on for dep in _batch_ids(chosen.get(p), key, p)]
+            if index and entry.period is not None:  # one period of a task at a time, oldest first
+                deps.append(pairs[index - 1][1].task_id)
+            merged.append(replace(entry, depends_on=tuple(deps)))
+    return merged
+
+
+def _batch_ids(pairs: list[tuple[str, PlanEntry]] | None, end: str, producer: str) -> list[str]:
+    """Return the ids a consumer ending at ``end`` waits for in place of ``producer``."""
+    if pairs is None:
+        return [producer]
+    ids = [entry.task_id for key, entry in pairs if key <= end]
+    return ids or [entry.task_id for _, entry in pairs]
+
+
 def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
     """Rebuild a plan from ``graph`` with the selection recorded in ``plan``."""
     s = plan.selection
+    if s.batch:
+        return build_batch_plan(graph, [date.fromisoformat(end) for end in s.batch], **_options(s))
     return build_plan(
         graph,
         roots=s.roots,
@@ -370,6 +430,21 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         today=date.fromisoformat(s.today) if s.today else None,
         present=s.present,
     )
+
+
+def _options(s: Selection) -> dict[str, Any]:
+    """Return the :func:`build_plan` keywords a recorded selection stands for, apart from its period."""
+    return {
+        "roots": s.roots,
+        "include": s.include,
+        "exclude": s.exclude,
+        "upstream": s.upstream,
+        "downstream": s.downstream,
+        "include_static": s.include_static,
+        "partial": s.partial,
+        "done": s.done,
+        "present": s.present,
+    }
 
 
 def validate_plan(plan: Plan, graph: TaskGraph) -> None:

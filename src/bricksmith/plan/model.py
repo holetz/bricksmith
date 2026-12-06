@@ -28,7 +28,8 @@ class Selection:
     ``period`` is the reference date given for the run (ISO, normalised per task, lag not applied);
     ``today`` is the date a plan without one resolved its period tasks from (lag applied);
     ``period_exact`` (one step of a range) skips a period task whose period does not end on ``period``;
-    ``present`` lists the ``task_id@period`` pairs skipped because the period already had rows.
+    ``present`` lists the ``task_id@period`` pairs skipped because the period already had rows;
+    ``batch`` lists the period ends (ISO) a batch plan holds, in order, and then ``period`` stays empty.
     """
 
     roots: tuple[str, ...] = ()
@@ -43,16 +44,19 @@ class Selection:
     today: str = ""
     period_exact: bool = False
     present: tuple[str, ...] = ()
+    batch: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form; the period fields appear only when set."""
         dates = {k: v for k, v in (("period", self.period), ("today", self.today)) if v}
         exact = {"period_exact": True} if self.period_exact else {}
         present = {"present": list(self.present)} if self.present else {}
+        batch = {"batch": list(self.batch)} if self.batch else {}
         return {
             **dates,
             **exact,
             **present,
+            **batch,
             "done": list(self.done),
             "downstream": self.downstream,
             "exclude": list(self.exclude),
@@ -79,6 +83,7 @@ class Selection:
             today=str(data.get("today", "")),
             period_exact=bool(data.get("period_exact", False)),
             present=tuple(data.get("present", ())),
+            batch=tuple(data.get("batch", ())),
         )
 
 
