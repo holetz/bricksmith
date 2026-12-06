@@ -78,17 +78,26 @@ def test_stale_sessions_are_pruned_and_fresh_ones_kept(tmp_path: Path) -> None:
     assert fresh.is_dir()
 
 
-def test_the_hook_sets_a_session_directory_under_the_checkout_root(tmp_path: Path) -> None:
+def test_the_hook_sets_a_session_directory_under_the_checkout_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_temp, patched_temp = Path(tempfile.gettempdir()), tmp_path / "tmp"
+    patched_temp.mkdir()
+    monkeypatch.setattr(tempfile, "tempdir", str(patched_temp))
     config = _config(tmp_path)
 
     pytest_configure(config)
 
     basetemp = Path(config.option.basetemp)
+    root = checkout_basetemp_root(tmp_path)
     try:
-        assert basetemp.parent == checkout_basetemp_root(tmp_path)
+        assert basetemp.parent == root
+        assert root.parent == patched_temp
         assert basetemp.is_dir()
     finally:
-        basetemp.rmdir()
+        remove_session_basetemp(basetemp)
+    assert not root.exists()
+    assert not (real_temp / root.name).exists()
 
 
 def test_an_explicit_basetemp_is_left_alone(tmp_path: Path) -> None:
