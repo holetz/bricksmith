@@ -1,4 +1,4 @@
-"""The ``schema`` command group: ``diff``, ``plan``, ``apply`` and ``maintain``."""
+"""The ``schema`` command group: ``diff``, ``plan``, ``apply``, ``guard`` and ``maintain``."""
 
 from __future__ import annotations
 
@@ -91,6 +91,14 @@ def _maintain(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _guard(args: argparse.Namespace) -> int:
+    from bricksmith.evolution.guard import guard  # noqa: PLC0415 - git and discovery only when guarding
+
+    report = guard(args.project, args.base)
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
 def _common(parser: argparse.ArgumentParser, *, policy: bool) -> None:
     parser.add_argument("table", help="three-part table name, or a Table task id when --declared is omitted")
     parser.add_argument("--declared", help="declaration file (.toml or .json); omit it to use the task's attributes")
@@ -117,6 +125,14 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     apply = commands.add_parser("apply", help="plan, apply and verify the migration", parents=[global_parent()])
     _common(apply, policy=True)
     apply.set_defaults(handler=_apply)
+    guard = commands.add_parser(
+        "guard",
+        help="fail a change that removes or retypes a published column without declaring it",
+        parents=[global_parent()],
+    )
+    guard.add_argument("--base", required=True, help="git ref to compare the working tree with (a branch, tag or sha)")
+    guard.add_argument("--project", default=".", help="project root (default: .)")
+    guard.set_defaults(handler=_guard)
     maintain = commands.add_parser("maintain", help="plan (and with --run, run) maintenance", parents=[global_parent()])
     _common(maintain, policy=False)
     maintain.add_argument("--only", action="append", choices=OPERATIONS, help="restrict to one operation (repeatable)")

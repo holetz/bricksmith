@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import textwrap
@@ -9,6 +10,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.errors import ValidationError
 from bricksmith.evolution import guard
 
@@ -145,3 +147,20 @@ def test_a_bad_ref_is_a_validation_error(tmp_path: Path) -> None:
     with pytest.raises(ValidationError, match="invalid base ref"):
         guard(root, "--output=x")
 
+
+def test_the_command_exits_4_on_a_violation_and_cleans_up(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = two_commits(tmp_path / "repo", BASE, '{"id": "bigint"}')
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    monkeypatch.setenv("TMPDIR", str(scratch))
+    monkeypatch.setattr("tempfile.tempdir", None)
+    assert main(["schema", "guard", "--base", "HEAD~1", "--project", str(root), "--json"]) == 4
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert {v["path"] for v in payload["violations"]} == {"amount", "note"}
+    assert list(scratch.iterdir()) == []
+    task(root, schema=BASE)
+    assert main(["schema", "guard", "--base", "HEAD", "--project", str(root)]) == 0
+    assert "ok" in capsys.readouterr().out
