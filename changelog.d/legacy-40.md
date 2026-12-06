@@ -1,0 +1,1 @@
+`bricksmith.tasks` no longer exports `make_declaration` or the mutable `BUILTIN_BASES` registry; they remain importable from `bricksmith.tasks.declaration` and `bricksmith.tasks.base` for internal use. The public surface is the task bases, `TaskDeclaration`, `TaskReads`, `READ_METHODS` and `variant_key`.
