@@ -16,9 +16,10 @@ from bricksmith.tasks.declaration import FIELDS, TaskDeclaration, make_declarati
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
+    from pathlib import Path
 
 #: The attributes a train, evaluate or predict task translates into its ``model_task`` options.
-MODEL_TASK_FIELDS = ("model", "spec", "adapter", "alias", "version", "params", "card", "scope")
+MODEL_TASK_FIELDS = ("model", "spec", "adapter", "alias", "version", "params", "card", "scope", "segmented")
 
 
 def _declare(
@@ -70,6 +71,8 @@ class _ModelTask(Task):
     ``adapter`` the model adapter (default ``sklearn``), ``params`` and ``card`` the training
     parameters and model card fields, and ``scope`` the logical ``catalog.schema`` the model is
     registered in (default: the output's scope). Evaluate and predict pin ``alias`` or ``version``.
+    ``segmented = True`` expands the task into one node per segment of the spec (variant ``segment``):
+    train and evaluate per segment with a model, predict per segment, pass-through segments included.
     """
 
     abstract = True
@@ -83,6 +86,7 @@ class _ModelTask(Task):
     params: ClassVar[Mapping[str, object] | None] = None
     card: ClassVar[Mapping[str, str] | None] = None
     scope: ClassVar[str | None] = None
+    segmented: ClassVar[bool | None] = None
 
     @classmethod
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
@@ -91,6 +95,17 @@ class _ModelTask(Task):
 
         declaration = _declare(cls, default_name, values, MODEL_TASK_KEY, {"role": kind_of(cls)})
         return _validated(declaration, parse_model_task)
+
+    @classmethod
+    def expand(cls, declaration: TaskDeclaration, root: Path) -> TaskDeclaration:
+        """Expand a ``segmented`` task into one variant per segment of its spec (resolved under ``root``)."""
+        from bricksmith.mlops.tasks import expand_segments  # noqa: PLC0415 - keep the tasks import light
+
+        try:
+            return expand_segments(declaration, root)
+        except ValidationError as error:
+            msg = f"{declaration.name}: {error.message}"
+            raise ValidationError(msg) from error
 
 
 class Train(_ModelTask, builtin=True):
