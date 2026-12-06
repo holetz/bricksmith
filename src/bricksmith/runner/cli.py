@@ -13,6 +13,7 @@ from bricksmith.runner.service import (
     apply_from_args,
     apply_plans,
     gap_inspector,
+    partial_store,
     plans_from_args,
     read_plan,
     selected_plans,
@@ -39,16 +40,21 @@ def _gaps(args: argparse.Namespace) -> int:
     from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.graph import load_graph  # noqa: PLC0415
     from bricksmith.params import parse_period_argument  # noqa: PLC0415
-    from bricksmith.runner.partial import PartialLedger  # noqa: PLC0415
     from bricksmith.runner.periods import find_gaps  # noqa: PLC0415
 
     graph = load_graph(args.project, context=context_from_args(args))
     window = parse_period_argument(args.period)
     gaps = find_gaps(graph, window, gap_inspector(args), args.task)
-    partial = PartialLedger.of_project(args.project).periods(window, args.task)
+    ledger = partial_store(args)
+    partial = ledger.periods(window, args.task)
     lines = [f"{g.task_id}  {g.period}" for g in gaps] or ["no missing periods"]
     lines += [f"{p.task_id}  {p.period}  partial {p.label()}" for p in partial]
-    payload = {"gaps": [g.to_dict() for g in gaps], "partial": [p.to_dict() for p in partial], "period": args.period}
+    payload = {
+        "gaps": [g.to_dict() for g in gaps],
+        "ledger": ledger.source,
+        "partial": [p.to_dict() for p in partial],
+        "period": args.period,
+    }
     emit(args, payload, "\n".join(lines))
     return EXIT_OK
 

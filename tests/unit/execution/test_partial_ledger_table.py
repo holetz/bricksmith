@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import json
+import re
 import textwrap
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
-from bricksmith.errors import ConfigError
+from bricksmith.errors import EXIT_OK, ConfigError
 from bricksmith.graph import load_graph
 from bricksmith.plan import build_plan
-from bricksmith.runner import InMemoryTableIO, apply_plan
+from bricksmith.runner import InMemoryTableIO, apply_plan, run_entrypoint
 from bricksmith.runner.partial import (
     PartialLedger,
     PartialPeriod,
@@ -46,45 +48,39 @@ class Catalog:
         return name in self.owner.created
 
 
+LITERAL = r"'((?:[^'\\]|\\.)*)'"
+
+
+def unquote(text: str) -> str:
+    return re.sub(r"\\(.)", r"\1", text)
+
+
 class TableSpark:
-    """A Spark stand-in that keeps the ledger rows and records every statement."""
+    """A Spark stand-in that applies the ledger's statements to rows and records every statement."""
 
     def __init__(self) -> None:
         self.statements: list[str] = []
         self.created: set[str] = set()
         self.rows: dict[tuple[str, str], dict[str, Any]] = {}
         self.catalog = Catalog(self)
-        self.pending: list[PartialPeriod] = []
-        self.dropped: list[str] = []
 
     def sql(self, statement: str) -> Rows:
         self.statements.append(statement)
         if statement.startswith("CREATE TABLE IF NOT EXISTS"):
             self.created.add(statement.split()[5].replace("`", ""))
         elif statement.startswith("MERGE INTO"):
-            for entry in self.pending:
-                row = entry.to_dict()
-                row["segments"] = json.dumps(row["segments"], sort_keys=True)
-                self.rows[(entry.task_id, entry.period)] = row
-            self.pending = []
+            values = [unquote(v) for v, _ in re.findall(LITERAL + r" AS `(\w+)`", statement)]
+            for i in range(0, len(values), 4):
+                row: dict[str, Any] = dict(
+                    zip(("task_id", "period", "physical", "segments"), values[i : i + 4], strict=True)
+                )
+                self.rows[(row["task_id"], row["period"])] = row
         elif statement.startswith("DELETE FROM"):
-            for key in self.dropped:
-                task, _, period = key.rpartition("@")
-                self.rows.pop((task, period), None)
-            self.dropped = []
+            for task, period in re.findall(rf"`task_id` = {LITERAL} AND `period` = {LITERAL}", statement):
+                self.rows.pop((unquote(task), unquote(period)), None)
         elif statement.startswith("SELECT"):
             return Rows(list(self.rows.values()))
         return Rows([])
-
-
-class RecordingLedger(TablePartialLedger):
-    """Feeds the fake session what each statement means, so reads return what was saved."""
-
-    def save(self, changed: Any, removed: Any) -> None:  # noqa: ANN401 - mirrors the store signature
-        spark: TableSpark = self.spark
-        spark.pending = list(changed.values())
-        spark.dropped = list(removed)
-        super().save(changed, removed)
 
 
 def entry(values: tuple[str, ...]) -> PartialPeriod:
@@ -130,7 +126,7 @@ def test_saving_nothing_runs_no_statement() -> None:
 
 def test_the_table_reads_back_what_was_saved() -> None:
     spark = TableSpark()
-    ledger = RecordingLedger(LEDGER, spark)
+    ledger = TablePartialLedger(LEDGER, spark)
     ledger.save({entry(("north", "south")).key: entry(("north", "south"))}, [])
     assert ledger.read() == {f"{TASK}@{APRIL}": entry(("north", "south"))}
     assert [p.key for p in ledger.periods()] == [f"{TASK}@{APRIL}"]
@@ -198,7 +194,7 @@ def _run(root: Path, ledger: TablePartialLedger, segments: dict[str, tuple[str, 
 def test_record_partial_periods_saves_only_the_keys_that_change(tmp_path: Path) -> None:
     root = write_project(tmp_path)
     spark = TableSpark()
-    ledger = RecordingLedger(LEDGER, spark)
+    ledger = TablePartialLedger(LEDGER, spark)
     _run(root, ledger, {"region": ("north",)})
     _run(root, ledger, {"region": ("south",)})
     assert ledger.read() == {f"{TASK}@{APRIL}": entry(("north", "south"))}
@@ -246,3 +242,97 @@ def test_ledger_setting_refuses_a_bad_value(tmp_path: Path, toml: str) -> None:
     (tmp_path / "bricksmith.toml").write_text(toml, encoding="utf-8")
     with pytest.raises(ConfigError, match=r"\[periods\]"):
         ledger_setting(tmp_path)
+
+
+SHARED = f'[periods]\npartial_ledger = "{LEDGER}"\n'
+ONLY = ["--task", TASK, "--no-upstream", "--period", "2026-04-15"]
+
+
+@pytest.fixture
+def spark(monkeypatch: pytest.MonkeyPatch) -> TableSpark:
+    session = TableSpark()
+    monkeypatch.setattr("bricksmith.runner.service.ledger_spark", lambda _context: session)
+    return session
+
+
+def test_apply_records_partial_periods_in_the_shared_table(tmp_path: Path, spark: TableSpark) -> None:
+    root = write_project(tmp_path, SHARED)
+    io = InMemoryTableIO()
+    assert run_entrypoint(["--project", str(root), *ONLY, "--segment", "region=north"], table_io=io) == EXIT_OK
+    assert spark.rows[(TASK, APRIL)]["segments"] == '{"region": ["north"]}'
+    assert not PartialLedger.of_project(root).path.exists()
+    assert run_entrypoint(["--project", str(root), *ONLY], table_io=io) == EXIT_OK
+    assert spark.rows == {}
+
+
+def test_the_table_name_maps_through_the_project_naming(tmp_path: Path, spark: TableSpark) -> None:
+    root = write_project(tmp_path, SHARED + '[mappings.catalogs]\nops = "ops_test"\n')
+    args = ["--project", str(root), *ONLY, "--segment", "region=north"]
+    assert run_entrypoint(args, table_io=InMemoryTableIO()) == EXIT_OK
+    assert spark.created == {"ops_test.state.partial_periods"}
+
+
+class SessionIO(InMemoryTableIO):
+    """In-memory I/O that carries a Spark session, like the Spark backend."""
+
+    def __init__(self, session: TableSpark) -> None:
+        super().__init__()
+        self.session = session
+
+    @property
+    def spark(self) -> TableSpark:
+        return self.session
+
+
+def test_apply_reuses_the_session_of_the_table_io(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bricksmith.runner.service.ledger_spark", lambda _context: pytest.fail("new session"))
+    root = write_project(tmp_path, SHARED)
+    session = TableSpark()
+    args = ["--project", str(root), *ONLY, "--segment", "region=north"]
+    assert run_entrypoint(args, table_io=SessionIO(session)) == EXIT_OK
+    assert (TASK, APRIL) in session.rows
+
+
+class PresenceIO(InMemoryTableIO):
+    """In-memory I/O whose every period slice holds rows."""
+
+    def has_rows(self, physical: str, column: str, key: str) -> bool:  # noqa: ARG002 - inspector interface
+        return True
+
+
+def _share_entry(spark: TableSpark) -> None:
+    TablePartialLedger(LEDGER, spark).save({entry(("north",)).key: entry(("north",))}, [])
+
+
+def test_gaps_lists_partial_periods_from_the_shared_table(
+    tmp_path: Path, spark: TableSpark, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, SHARED)
+    _share_entry(spark)
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: PresenceIO())
+    assert main(["run", "gaps", "--project", str(root), "--period", "2026-04-01..2026-04-30", "--json"]) == EXIT_OK
+    out = json.loads(capsys.readouterr().out)
+    assert out["ledger"] == LEDGER
+    assert out["partial"] == [{"period": APRIL, "physical": TASK, "segments": {"region": ["north"]}, "task_id": TASK}]
+
+
+def test_gaps_names_the_json_ledger_without_the_setting(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path)
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: PresenceIO())
+    assert main(["run", "gaps", "--project", str(root), "--period", "2026-04-01..2026-04-30", "--json"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["ledger"] == str(PartialLedger.of_project(root).path)
+
+
+def test_skip_present_replans_a_period_the_shared_table_marks_partial(
+    tmp_path: Path, spark: TableSpark, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, SHARED)
+    monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: PresenceIO())
+    args = ["run", "plan", "--project", str(root), *ONLY, "--skip-present", "--json"]
+    assert main(args) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["entries"][0]["action"] == "skip"
+    _share_entry(spark)
+    assert main(args) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["entries"][0]["action"] == "run"

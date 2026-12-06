@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.metrics import SparkMetrics
+    from bricksmith.runner.partial import PartialStore
     from bricksmith.runner.periods import PeriodInspector
     from bricksmith.runner.report import RunReport
 
@@ -139,15 +140,47 @@ def period_steps(graph: TaskGraph, value: str) -> tuple[tuple[date | None, bool]
 inspector_factory: Callable[[ExecutionContext], TableInspector] = WorkspaceInspector.from_context
 
 
+def _clients_spark(context: ExecutionContext) -> Any:  # noqa: ANN401 - a Spark session factory
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integrations load where used
+
+    return Clients(context).spark
+
+
+#: Returns the Spark session (or a factory for one) a table-backed partial-period ledger uses; tests replace it.
+ledger_spark: Callable[[ExecutionContext], Any] = _clients_spark
+
+
+def partial_store(args: argparse.Namespace, table_io: TableIO | None = None) -> PartialStore:
+    """Return the project's partial-period ledger: the table ``[periods] partial_ledger`` names, else the JSON file.
+
+    The logical table name resolves through the run's target naming, like a task output. The table ledger
+    reuses the Spark session of ``table_io`` when it has one, else :data:`ledger_spark` of the context.
+    """
+    from bricksmith.runner.partial import PartialLedger, TablePartialLedger, ledger_setting  # noqa: PLC0415
+
+    project = getattr(args, "project", ".")
+    name = ledger_setting(project)
+    if name is None:
+        return PartialLedger.of_project(project)
+    from bricksmith.graph.build import graph_naming  # noqa: PLC0415 - only with a table ledger
+    from bricksmith.tasks.project import load_project  # noqa: PLC0415
+
+    context = context_from_args(args)
+    physical = graph_naming(load_project(project), context).physical(name)
+    if table_io is not None and hasattr(type(table_io), "spark"):
+        return TablePartialLedger(physical, lambda: table_io.spark)  # type: ignore[attr-defined]
+    return TablePartialLedger(physical, ledger_spark(context))
+
+
 def presence_inspector(args: argparse.Namespace, table_io: TableIO | None) -> PeriodInspector | None:
     """Return the inspector ``--skip-present`` consults (the given table I/O, else the Spark backend), else ``None``."""
     if not getattr(args, "skip_present", False) or getattr(args, "force", False):
         return None
-    from bricksmith.runner.partial import PartialAwareInspector, PartialLedger  # noqa: PLC0415 - only with --skip-present
+    from bricksmith.runner.partial import PartialAwareInspector  # noqa: PLC0415 - only with --skip-present
     from bricksmith.runner.periods import inspector_of  # noqa: PLC0415
 
     inner = inspector_of(table_io or default_table_io(context_from_args(args)))
-    partial = PartialLedger.of_project(getattr(args, "project", ".")).periods()
+    partial = partial_store(args, table_io).periods()
     return PartialAwareInspector(inner, partial) if partial else inner
 
 
@@ -329,10 +362,12 @@ def apply_from_args(
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
     summary = run_summary(report)
     if not args.dry_run:
-        from bricksmith.runner.partial import PartialLedger, record_partial_periods  # noqa: PLC0415 - after a run
+        from bricksmith.runner.partial import record_partial_periods  # noqa: PLC0415 - after a run
 
-        partial = record_partial_periods(reviewed, report, PartialLedger.of_project(args.project))
+        ledger = partial_store(args, io)
+        partial = record_partial_periods(reviewed, report, ledger)
         summary += "".join(f"\npartial    {p.task_id}  period {p.period}  {p.label()}" for p in partial)
+        summary += f"\nledger     {ledger.source}" if partial else ""
     emit(args, report.to_dict(), summary)
     return EXIT_OK if report.ok else EXIT_RUN_FAILED
 
