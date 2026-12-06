@@ -14,6 +14,7 @@ kebab-case.
 * [decisions/](decisions/index.md) — architecture decision records: why a contract is the way it is
 * [project/](project/index.md) — the manual for this repository: development, tests, specifications, delivery and evidence
 * [vision/](vision/index.md) — direction, delivery waves and the product record
+* [glossary.md](glossary.md) — bricksmith terms, each linked to the how-to that explains it
 * [standards/](standards/index.md) — standards the project follows: the design source and its production rules
 
 ## Boundaries
