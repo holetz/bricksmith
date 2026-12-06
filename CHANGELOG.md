@@ -7,6 +7,12 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Large files move through volumes as streams. `ArtifactStore.upload_file` and `download_file` copy in 1 MiB chunks, never
+  load the file whole and return the byte count and SHA-256 (a download appears only once complete); `mkdir`,
+  `list(recursive=True)` and `delete(recursive=True)` work on both volume clients, and a custom byte-only client keeps
+  working for the byte calls. `ModelVolumePaths` gives a model its `tables`, `tracking` and `artifacts` subpaths and creates
+  them only for development environments. A Free Edition run moved a 100 MiB file with matching checksums. See
+  [External I/O](docs/how-to/external-io.md).
 - Data-modeling standards in `docs/standards/data-modeling/`: choosing a grain and keys, which table base fits which
   update pattern, stating and checking join cardinality, and collapsing a source to the target grain with the latest
   row and a tie-breaker instead of `max`. A synthetic test shows `max` keeping a stale row where latest-by-timestamp
