@@ -1,0 +1,80 @@
+---
+type: how-to
+title: "Select what a diff affects"
+description: "How to map the files a branch changed to the tasks downstream of them, the Genie spaces, dashboards and docs that read those tasks, and the test files that cover them, and what makes the selection fall back to everything."
+resource: "src/bricksmith/affected/**"
+timestamp: "2026-12-06T11:00:00-03:00"
+audience: both
+authority: current
+---
+
+# Select what a diff affects
+
+`bricksmith tasks affected --base REF` reads the working tree against the merge base of `REF` and `HEAD` (staged,
+unstaged and untracked files count) and prints what that diff reaches: the tasks whose code changed and every task
+downstream of them, the Genie spaces and dashboards that read an affected table, the docs that name one, and the test
+files that import or name the changed code. It is offline and static: git, the Python syntax tree and the task graph;
+nothing is imported from the project except the Genie space and dashboard declaration files, as `bundle validate`
+already does.
+
+```bash
+bricksmith tasks affected --base origin/main            # a readable report
+bricksmith tasks affected --base origin/main --json     # the full payload
+bricksmith tasks affected --base origin/main --only tests   # one test file per line
+bricksmith tasks list --affected --base origin/main     # the task list, filtered
+```
+
+A ref that does not resolve exits 4. The selection errs towards running more: a path no rule maps selects
+everything, and the full suite stays the gate of record.
+
+## How a changed path is classified
+
+Each changed path, in this order:
+
+1. an `ignore` glob selects nothing;
+2. `bricksmith.toml`, `pyproject.toml`, `uv.lock`, any `conftest.py` or a `global` glob selects everything;
+3. a deleted Python module selects everything (a deleted test file selects nothing);
+4. a Python file selects itself and every file that imports it, transitively;
+5. a file under a docs root selects that doc and the tests that name it;
+6. a file under a tests root selects the tests of its folder and below;
+7. a file inside a Python package counts as a change of that package's `__init__.py`;
+8. a file a test names (its path, its file name, or a string equal to one of its leading folders) selects that test;
+9. anything else selects everything, and the report says which path did it.
+
+A changed module that a `conftest.py` imports, directly or not, also selects everything: its fixtures reach every test.
+
+## What a selection reaches
+
+- **Tasks.** A task whose file is among the affected modules, then every consumer downstream of it over every edge
+  kind. Nothing upstream is selected.
+- **Genie spaces.** The spaces declared in the files of `[bundle] genie_spaces` that name an affected task as a
+  source, or a literal identifier equal to the physical name of an affected output, or whose file is affected.
+- **Dashboards.** Every module-level `Dashboard` in the files of `[affected] dashboards`, named `<file>:<variable>`,
+  whose dataset SQL holds a `{{placeholder}}` equal to the qualified or short logical name of an affected output, or
+  whose file is affected.
+- **Docs.** Markdown under the docs roots that changed, whose front matter `resource` glob matches a changed path, or
+  whose text names an affected task id or qualified output name.
+- **Tests.** Files named `test_*.py` or `*_test.py` under the tests roots that changed, are among the affected
+  modules, or name an affected task id or qualified output name.
+
+Python module names come from the `python_roots` (by default `src` and the project root), so `src/pkg/mod.py` is
+`pkg.mod`. Import statements anywhere in a file count, relative ones and those inside functions included, and so does
+a quoted string equal to a module name (the form `importlib.import_module("pkg.mod")` and plugin lists take). An
+import built from a computed name is invisible; the fallback and the full suite cover it.
+
+## Configure it
+
+Everything is optional; the defaults are shown.
+
+```toml
+[affected]
+docs = ["docs"]               # Markdown roots
+tests = ["tests"]             # test roots
+python_roots = ["src", "."]   # where module names start
+dashboards = []               # Python files declaring module-level Dashboard values
+global = []                   # globs whose change selects everything
+ignore = []                   # globs whose change selects nothing
+```
+
+`--python-root`, `--docs` and `--tests` (each repeatable) override the table for one run, for a repository with no
+`bricksmith.toml`.
