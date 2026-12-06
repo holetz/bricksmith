@@ -12,6 +12,10 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   deployed entrypoint plans a period whose slice already has rows as `skip`, reading the table and writing nothing.
   `--batch N` groups a `--period first..last` range into `ceil(periods / N)` plans, each period running oldest first.
   `bricksmith run gaps --period FIRST..LAST` lists the periods with no rows. See [Planning, running and replaying tasks](docs/how-to/running.md#backfill-controls).
+- Model scoring runs on the Spark executors: given a Spark DataFrame, `predict_task` scores batch-wise with `mapInPandas` (the
+  pinned version is loaded once on the driver, the output is lazy) and `evaluate_task` computes accuracy, AUC, KS, log loss,
+  positive rate and an optional score-band table with Spark aggregations, equal to the row-based result within 1e-9. Neither
+  collects the population to the driver; lists of rows keep the driver path. See [Models](docs/how-to/models.md).
 - `bricksmith schema guard --base <ref>` fails (exit 4) when a table task removes a column or makes a narrowing or
   incompatible type change since a git ref without declaring it (`renames`, `destructive`, `narrowing`, `incompatible`).
   It builds both declared snapshots statically, with no workspace access. See [Schema evolution](docs/how-to/schema-evolution.md).
