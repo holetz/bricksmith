@@ -12,6 +12,14 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `naming.redundant_word` and `registry.reference_unknown`. A `Table` schema entry can reference the registry
   (`{"registry": True}` or a column name) and inherits its type and comment when written with a registry. See
   [Registry and naming checks](docs/how-to/registry.md#check-the-task-graph).
+- Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
+  `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
+  placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column
+  its dataset does not select, a dataset or placeholder is unknown, ids repeat or the layout overlaps.
+  `dashboards.bundle.dashboard_resources` returns the bundle resource. The stability dashboard is re-expressed on it with
+  unchanged output (golden files). A Free Edition deploy created the dashboard, a second deploy changed nothing and the
+  destroy removed it. See [Dashboards as code](docs/how-to/dashboards-as-code.md).
+
 - Physical names per deploy target: `bricksmith.toml` gains `[targets.<name>]` tables with per-target
   `mappings.catalogs`/`mappings.schemas` overlays and `catalog_prefix`/`schema_prefix` (with `{user}` and `{branch}`
   from `BRICKSMITH_USER`/`BRICKSMITH_BRANCH`). The target in force (`--target`) selects them in the graph, plans and

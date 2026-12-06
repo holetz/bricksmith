@@ -7,7 +7,7 @@ refs="$(cat)"
 status=0
 printf '%s\n' "$refs" | while read -r _local_ref local_sha _remote_ref remote_sha; do
   [ -n "$local_sha" ] || continue
-  uv run python "$ROOT/scripts/leak_check.py" --push "$local_sha" "$remote_sha" || exit 1
+  uv run --no-project python "$ROOT/scripts/leak_check.py" --push "$local_sha" "$remote_sha" || exit 1
 done || status=1
 if [ "$status" -ne 0 ]; then
   echo "pre-push: push blocked by the leak gate." >&2
