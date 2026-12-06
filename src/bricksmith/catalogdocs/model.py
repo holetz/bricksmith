@@ -17,6 +17,42 @@ if TYPE_CHECKING:
 CATALOG_VERSION = 1
 DOCUMENTED = "documented"
 INCOMPLETE = "incomplete"
+#: Edge kinds that carry data from a table to the task reading it; ``external`` and ``after`` do not.
+_DATA_KINDS = frozenset({"data", "temporal"})
+
+
+@dataclass(frozen=True)
+class TableDetail:
+    """Storage metadata of one table, read from its metadata only (never from its data)."""
+
+    size_bytes: int
+    num_files: int
+    partition_columns: tuple[str, ...] = ()
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "num_files": self.num_files,
+            "partition_columns": list(self.partition_columns),
+            "size_bytes": self.size_bytes,
+        }
+
+
+@dataclass(frozen=True)
+class SourceDoc:
+    """Where a producing task is declared: its id, project-relative file and line."""
+
+    task: str
+    path: str
+    line: int
+
+
+@dataclass(frozen=True)
+class ExternalRead:
+    """A resource outside the project read by ``task``, found statically."""
+
+    resource: str
+    task: str
 
 
 @dataclass(frozen=True)
@@ -42,6 +78,11 @@ class TableDoc:
     grain: tuple[str, ...] = ()
     columns: tuple[ColumnDoc, ...] = ()
     last_write: WriteProvenance | None = None
+    sources: tuple[SourceDoc, ...] = ()
+    upstream: tuple[str, ...] = ()
+    external: tuple[ExternalRead, ...] = ()
+    downstream: tuple[str, ...] = ()
+    detail: TableDetail | None = None
 
 
 @dataclass(frozen=True)
@@ -110,16 +151,50 @@ def _table(name: str, physical: str, producers: tuple[str, ...], registry: Regis
     )
 
 
-def build_catalog(
-    graph: TaskGraph, registry: Registry | None = None, provenance: Mapping[str, WriteProvenance] | None = None
-) -> CatalogReport:
-    """Build the report from the graph and, when given, the registry and the last-write provenance by physical name.
+def _connections(graph: TaskGraph, table: TableDoc) -> TableDoc:
+    """Attach the producers' sources, upstream tables and external reads, and the table's downstream consumers."""
+    producers = set(table.producers)
+    nodes = {node.id: node for node in graph.tasks if node.id in producers}
+    sources = tuple(sorted((SourceDoc(n.id, n.path, n.line) for n in nodes.values()), key=lambda s: s.task))
+    upstream: set[str] = set()
+    external: set[ExternalRead] = set()
+    downstream: set[str] = set()
+    for edge in graph.edges:
+        if edge.consumer in producers:
+            if edge.kind in _DATA_KINDS and edge.target and edge.target != table.name:
+                upstream.add(edge.target)
+            elif edge.kind == "external":
+                external.add(ExternalRead(edge.target or edge.reference, edge.consumer))
+        elif edge.kind in _DATA_KINDS and edge.target == table.name:
+            downstream.add(edge.consumer)
+    return replace(
+        table,
+        sources=sources,
+        upstream=tuple(sorted(upstream)),
+        external=tuple(sorted(external, key=lambda x: (x.resource, x.task))),
+        downstream=tuple(sorted(downstream)),
+    )
 
-    Nothing here does I/O or reads data; ``provenance`` is whatever the caller already read.
+
+def build_catalog(
+    graph: TaskGraph,
+    registry: Registry | None = None,
+    provenance: Mapping[str, WriteProvenance] | None = None,
+    details: Mapping[str, TableDetail] | None = None,
+) -> CatalogReport:
+    """Build the report from the graph and, when given, the registry, last-write provenance and detail by physical name.
+
+    Nothing here does I/O or reads data; ``provenance`` and ``details`` are whatever the caller already read.
     """
-    tables = tuple(sorted((_table(o.name, o.physical, o.producers, registry) for o in graph.outputs), key=_name))
+    tables = tuple(
+        sorted(
+            (_connections(graph, _table(o.name, o.physical, o.producers, registry)) for o in graph.outputs), key=_name
+        )
+    )
     if provenance:
         tables = tuple(replace(t, last_write=provenance.get(t.physical)) for t in tables)
+    if details:
+        tables = tuple(replace(t, detail=details.get(t.physical)) for t in tables)
     keys = {k for t in tables if t.status == DOCUMENTED for k in (t.name, t.physical)}
     coverage = None
     if registry is not None:
