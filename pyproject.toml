@@ -129,6 +129,7 @@ markers = [
   "databricks: needs a Databricks workspace (Free Edition in CI)",
   "slow: builds and installs the package into clean environments",
   "docker: needs a local Docker daemon (disposable containers); skipped when unavailable",
+  "docs: the repository's own documentation (docs bundle pages and indexes, tutorials, standards, changelog fragments)",
 ]
 
 [tool.coverage.run]

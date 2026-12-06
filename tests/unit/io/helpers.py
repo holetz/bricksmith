@@ -3,16 +3,49 @@
 from __future__ import annotations
 
 import sqlite3
+import time
 from typing import TYPE_CHECKING
 
 from bricksmith.io import SqlConnector, SqlSink, SqlSource
 from bricksmith.io.errors import PermanentIoError, TransientIoError
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
     from pathlib import Path
 
     from bricksmith.io import Batch
+
+
+def wait_until_ready(  # noqa: PLR0913 - the clock and sleep are injected so the wait is testable offline
+    probe: Callable[[], None],
+    *,
+    timeout: float,
+    interval: float = 0.5,
+    retry: tuple[type[Exception], ...] = (Exception,),
+    alive: Callable[[], bool] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    sleep: Callable[[float], None] = time.sleep,
+) -> None:
+    """Call ``probe`` until it returns; retry errors in ``retry`` until ``timeout`` seconds pass.
+
+    ``alive`` returning false stops the wait at once (the service died). The deadline raises ``TimeoutError``
+    naming the elapsed seconds, chained from the probe's last error.
+    """
+    start = clock()
+    while True:
+        try:
+            probe()
+        except retry as error:
+            if alive is not None and not alive():
+                msg = "the service exited before it accepted connections"
+                raise RuntimeError(msg) from error
+            elapsed = clock() - start
+            if elapsed >= timeout:
+                msg = f"the service did not accept connections within {elapsed:.0f} s"
+                raise TimeoutError(msg) from error
+            sleep(interval)
+        else:
+            return
 
 
 def make_db(path: Path, ddl: str, rows: Sequence[tuple[object, ...]] | None = None, insert: str = "") -> str:

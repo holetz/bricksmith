@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.docs
+
 DOCS = Path(__file__).resolve().parents[2] / "docs"
 TUTORIALS = DOCS / "tutorials"
 PATH = (
