@@ -74,6 +74,7 @@ deploying, running and cleaning up a rendered project on Databricks. Template ta
 marketplace publication are separate release steps. See the
 [evidence](../project/evidence/template-copier.md).
 
-The unit tests in `tests/unit/template/` check the static rules always and run the real copier
-render and update proof only when `copier` is on `PATH`; otherwise those tests are skipped and
-the proof counts as not run.
+The unit tests in `tests/unit/template/` check the static rules and run the real copier render
+and update proof. `copier` is in the development dependency group, so `uv sync` installs it and
+the gate and CI run those tests. A checkout without the development group (so no `copier` on
+`PATH`) skips the five copier tests, and that proof then counts as not run.
