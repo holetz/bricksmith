@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 import textwrap
 from dataclasses import dataclass, field
 from datetime import date
@@ -15,7 +16,7 @@ from bricksmith.graph import load_graph
 from bricksmith.ops.events import MISSING_INPUT, PLATFORM
 from bricksmith.ops.report import diagnose
 from bricksmith.plan import build_plan
-from bricksmith.runner import InMemoryTableIO, run_plan
+from bricksmith.runner import InMemoryTableIO, run_plan, service
 from bricksmith.runner.inputs import InputState
 from bricksmith.runner.inputs_spark import SparkInputInspector
 from bricksmith.tasks import OverwriteTable
@@ -299,3 +300,47 @@ def test_the_spark_inspector_creates_the_session_on_first_use() -> None:
     assert inspector.inspect("c.s.t").has_rows
     assert inspector.inspect("c.s.t").has_rows
     assert len(made) == 1
+
+
+class _Report:
+    ok = True
+    results = ()
+
+    def to_dict(self) -> dict[str, object]:
+        return {"counts": {}}
+
+
+class _Plan:
+    def authorize(self, *_: object) -> _Plan:
+        return self
+
+
+def _apply(monkeypatch: pytest.MonkeyPatch, argv: list[str], table_io: object | None = None) -> dict[str, object]:
+    seen: dict[str, object] = {}
+
+    def fake_apply(*_: object, **options: object) -> _Report:
+        seen.update(options)
+        return _Report()
+
+    monkeypatch.setattr(service, "apply_plan", fake_apply)
+    monkeypatch.setattr(service, "context_from_args", lambda _: object())
+    monkeypatch.setattr(service, "default_table_io", lambda _: object())
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--json", action="store_true")
+    parser.add_argument("--project", default=".")
+    service.add_run_options(parser)
+    code = service.apply_from_args(parser.parse_args(argv), plan=_Plan(), graph=object(), table_io=table_io)  # type: ignore[arg-type]
+    assert code == 0
+    return seen
+
+
+def test_the_run_commands_guard_inputs_with_the_spark_inspector_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert isinstance(_apply(monkeypatch, [])["input_inspector"], SparkInputInspector)
+
+
+def test_no_input_check_turns_the_guard_off_for_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _apply(monkeypatch, ["--no-input-check"])["input_inspector"] is None
+
+
+def test_an_injected_table_backend_is_not_inspected_through_spark(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _apply(monkeypatch, [], table_io=InMemoryTableIO())["input_inspector"] is None
