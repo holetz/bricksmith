@@ -5,10 +5,11 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 import pytest
+from playwright.sync_api import expect
 
 from bricksmith.portal.registry import Registry
 from tests.unit.portal.browser.a11y import AllPanels, violations
-from tests.unit.portal.browser.conftest import Page
+from tests.unit.portal.browser.conftest import Page, new_context
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -28,18 +29,11 @@ def everything(tmp_path: Path) -> Iterator[AllPanels]:
 @pytest.fixture
 def screen(browser: Any, everything: AllPanels, tmp_path: Path) -> Iterator[Page]:  # noqa: ANN401
     """A signed-in page on the all-panels portal."""
-    context = browser.new_context(viewport={"width": 1280, "height": 860})
+    context = new_context(browser)
     page = Page(context, everything, tmp_path)
     page.sign_in()
     yield page
     context.close()
-
-
-def _settle(page: Page) -> None:
-    """Wait for the screen's own loading state to end (the screen shows data, an error or an empty state)."""
-    page.page.wait_for_function(
-        "() => !document.querySelector('[data-test=screen] [data-test=loading]:not([data-sample] *)')", timeout=30000
-    )
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
@@ -49,8 +43,8 @@ def test_every_builtin_screen_passes_the_check(screen: Page, panel_id: str, them
     screen.page.goto(f"{screen.portal.url}/#/{panel_id}")
     screen.page.reload()
     screen.page.wait_for_selector(f"[data-test=screen][data-panel={panel_id}]")
-    _settle(screen)
-    assert screen.page.locator("html").get_attribute("data-theme") == theme
+    screen.ready()
+    expect(screen.page.locator("html")).to_have_attribute("data-theme", theme)
     assert violations(screen.page) == []
 
 

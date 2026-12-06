@@ -35,9 +35,10 @@ def _store(args: argparse.Namespace) -> ExperimentStore:
 
 
 def _table_io(args: argparse.Namespace) -> object:
+    """Build the Spark table I/O for the explicit context, with the project's declared registry applied."""
     from bricksmith.runner.io import default_table_io  # noqa: PLC0415
 
-    return default_table_io(context_from_args(args))
+    return default_table_io(context_from_args(args), project_root=args.project)
 
 
 def _plan(args: argparse.Namespace) -> int:

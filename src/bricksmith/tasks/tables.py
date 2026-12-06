@@ -49,7 +49,7 @@ TABLE_FIELDS = (
 )
 #: Name-keyed attributes kept in declaration order, with the key a plain text value stands for.
 _ORDERED = {"schema": "type", "dimensions": "expr", "measures": "expr"}
-_COLUMN_KEYS = frozenset({"type", "nullable", "comment", "tags"})
+_COLUMN_KEYS = frozenset({"type", "nullable", "comment", "tags", "registry"})
 
 
 def _fail(subject: str, message: str) -> ValidationError:
@@ -73,15 +73,24 @@ def _column_type(column: str, spec: object, subject: str) -> str:
             msg = f"schema column {column!r} has unknown keys {extra}; use {', '.join(sorted(_COLUMN_KEYS))}"
             raise _fail(subject, msg)
         raw = spec.get("type")
+        reference = spec.get("registry")
+        if reference is not None and not (reference is True or (isinstance(reference, str) and reference.strip())):
+            msg = f"schema column {column!r}: registry must be True or the name of a registry column"
+            raise _fail(subject, msg)
+        if reference is not None and raw is None:
+            raw = ""  # the type is inherited from the registry
         if not isinstance(spec.get("nullable", True), bool) or not isinstance(spec.get("comment", ""), str):
             msg = f"schema column {column!r}: nullable must be True or False and comment text"
             raise _fail(subject, msg)
         _texts(spec.get("tags", {}), f"schema column {column!r} tags", subject)
     else:
         raw = None
-    if not isinstance(raw, str) or not raw.strip():
+    inherited = isinstance(spec, dict) and spec.get("registry") is not None and raw == ""
+    if not isinstance(raw, str) or (not raw.strip() and not inherited):
         msg = f"schema column {column!r} needs a type string or a mapping with a type"
         raise _fail(subject, msg)
+    if inherited:
+        return raw
     from bricksmith.evolution.types import parse_type  # noqa: PLC0415 - keep the tasks import light
 
     parse_type(raw)
@@ -89,9 +98,12 @@ def _column_type(column: str, spec: object, subject: str) -> str:
 
 
 def column_types(options: Mapping[str, object]) -> dict[str, str]:
-    """Return the declared ``options["schema"]`` (ordered ``{"name", "type", ...}`` entries) as name to type."""
+    """Return the declared ``options["schema"]`` (ordered ``{"name", "type", ...}`` entries) as name to type.
+
+    A column that only references the registry has no type of its own and maps to an empty string.
+    """
     columns = cast("list[Mapping[str, object]]", options.get("schema") or [])
-    return {str(column["name"]): str(column["type"]) for column in columns}
+    return {str(column["name"]): str(column.get("type", "")) for column in columns}
 
 
 def _check_schema(values: Mapping[str, object], subject: str) -> list[str]:
@@ -314,29 +326,40 @@ def _declare(
 
 
 def check_frame(task: str, schema: Mapping[str, str], frame: object) -> None:
-    """Fail when ``frame`` misses a declared column, has a wrong type or has an extra column."""
-    from bricksmith.evolution.types import parse_type  # noqa: PLC0415 - keep the tasks import light
+    """Fail when ``frame`` misses a declared column, has a wrong type or has an extra column.
 
+    A declared type of ``""`` (a column that references the registry) is checked for presence only.
+    """
     dtypes = getattr(frame, "dtypes", None)
     if not isinstance(dtypes, list):
         msg = f"{task}: build must return a DataFrame with dtypes, got {type(frame).__name__}"
         raise ValidationError(msg)
-    built = {str(name): str(kind) for name, kind in dtypes}
-    missing = sorted(set(schema) - set(built))
-    extra = sorted(set(built) - set(schema))
-    wrong = [
-        f"{column} (declared {schema[column]}, built {built[column]})"
-        for column in schema
-        if column in built and parse_type(schema[column]) != parse_type(built[column])
-    ]
-    problems = [
-        f"{label}: {', '.join(items)}"
-        for label, items in (("missing", missing), ("wrong type", wrong), ("extra", extra))
-        if items
-    ]
+    problems = schema_problems(schema, {str(name): str(kind) for name, kind in dtypes})
     if problems:
         msg = f"{task}: the built frame does not match schema ({'; '.join(problems)})"
         raise ValidationError(msg)
+
+
+def schema_problems(expected: Mapping[str, str], built: Mapping[str, str], *, label: str = "declared") -> list[str]:
+    """Return the ``missing``, ``wrong type`` and ``extra`` columns of ``built`` against ``expected``, else ``[]``.
+
+    An expected type of ``""`` (a column that references the registry) is checked for presence only;
+    ``label`` names the expected side in the wrong-type text.
+    """
+    from bricksmith.evolution.types import parse_type  # noqa: PLC0415 - keep the tasks import light
+
+    missing = sorted(set(expected) - set(built))
+    extra = sorted(set(built) - set(expected))
+    wrong = [
+        f"{column} ({label} {expected[column]}, built {built[column]})"
+        for column in expected
+        if column in built and expected[column] and parse_type(expected[column]) != parse_type(built[column])
+    ]
+    return [
+        f"{name}: {', '.join(items)}"
+        for name, items in (("missing", missing), ("wrong type", wrong), ("extra", extra))
+        if items
+    ]
 
 
 class OverwriteTable(Table, builtin=True):

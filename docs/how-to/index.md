@@ -21,6 +21,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Genie spaces as code](genie-spaces.md) — How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against.
 * [Governance](governance.md) — How to declare, plan and apply tags, grants and metadata for managed resources.
 * [Jobs and runs in the portal](jobs-and-runs.md) — How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline.
+* [Read-only MCP server](mcp-server.md) — How to register the read-only bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, run diagnosis, freshness and guarded query tools.
 * [Model datasets](model-datasets.md) — How to build population, feature, label and training or prediction datasets as ordinary tasks.
 * [Model development stages](model-development.md) — How to declare named samples, labels and an exclusion cascade, and build training and scoring ABTs and predictions from one spine.
 * [Model evaluation and technical documentation](model-evaluation.md) — How to evaluate a model on every sample and closing and render its technical document from a run's persisted artifacts.

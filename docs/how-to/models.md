@@ -3,7 +3,7 @@ type: how-to
 title: "Models: training, registry and lifecycle"
 description: "How to train, evaluate, register and promote models with ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-12-06T01:00:00-03:00"
+timestamp: "2026-12-06T11:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -47,7 +47,7 @@ The role is the base, not an attribute. The helpers take the running task (`self
 every model base replaces its outputs (`operations = ("overwrite",)`) unless the task declares others.
 
 - `model` is the explicit identity (it must match the spec); `adapter` picks the model adapter (default
-  `sklearn`). `scope` (optional, `catalog.schema`) fixes the registry location through the context mapping;
+  `sklearn`; `logit` is the [statistical model](#a-statistical-model-with-a-coefficient-table)). `scope` (optional, `catalog.schema`) fixes the registry location through the context mapping;
   otherwise the schema of the task's first output is used.
 - `Evaluate` and `Predict` tasks must name exactly one `alias` or `version`. Missing, both, or `latest`-style names are
   rejected when the project is read. Nothing resolves "latest" and nothing retrains as a fallback.
@@ -116,6 +116,29 @@ verified by downloading it from the run and comparing its bytes with the local f
 fails or differs still counts as not persisted. Unity Catalog registration on such a workspace stays
 unavailable, because the client-side copy lists the model directory.
 
+## A statistical model with a coefficient table
+
+`adapter = "logit"` fits a binomial GLM with a logit link (an intercept plus the features in contract order,
+booleans as 0/1) by Newton-Raphson on numpy. Install the `glm` extra (numpy); it needs neither scikit-learn nor
+statsmodels. Parameters: `max_iter` (default 100), `tol` (largest coefficient step that ends the fit, default
+1e-8) and `alpha` (confidence level `1 - alpha` of the intervals, default 0.05); any other key is refused.
+
+Inference is Wald: the standard errors are the square roots of the inverse Fisher information at the estimate,
+`z = estimate / std_error`, the p-value is two-sided normal and the interval is `estimate ± z(1 - alpha/2) ×
+std_error`. The artifact holds `logit_model.json` (terms, estimates, covariance, fit facts) and
+`coefficients.csv`:
+
+| term | estimate | std_error | z | p_value | ci_lower | ci_upper |
+| --- | --- | --- | --- | --- | --- | --- |
+
+Because the training run uploads the whole artifact directory, every run logs the coefficient table under
+`model/coefficients.csv`. Evaluation and prediction return the same metrics and outputs as the scikit-learn adapter.
+
+The fit refuses (`model_invalid`) one-class labels, data the features separate (a linear predictor beyond ±30, where
+coefficients have no finite estimate), collinear or constant features (singular information) and a fit that does
+not converge in `max_iter` steps. The artifact is not an MLflow model flavor: runs, metrics and the table are
+logged, but Unity Catalog registration, which expects an MLflow model with a signature, is unproven for it.
+
 ## Lifecycle (CLI)
 
 ```bash
@@ -171,7 +194,8 @@ dependencies. `predict_in_subprocess` does the same in a fresh interpreter. Afte
 `relog_model` re-logs a pinned version as a new version of the same identity, requires equal predictions on a
 sample, and never moves aliases; promote the new version deliberately.
 
-Limits: the training set is collected to the driver; the scikit-learn adapter takes numeric and boolean features.
+Limits: the training set is collected to the driver; the scikit-learn and logit adapters take numeric and boolean
+features.
 
 To evaluate every development sample and closing, and to render a technical document from the run's artifacts,
 see [model evaluation and technical documentation](model-evaluation.md).

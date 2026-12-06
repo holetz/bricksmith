@@ -1,4 +1,4 @@
-"""The ``bundle`` command group: offline ``resources`` and ``validate``, and the reviewed ``plan``."""
+"""The ``bundle`` command group: offline ``resources``/``validate``, reviewed ``plan``/``apply``, Genie checks."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import deploy
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
 
 if TYPE_CHECKING:
     import argparse
@@ -126,12 +126,96 @@ def _apply(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _genie_preflight(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_preflight as preflight  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    assembly = build_resources(project, target=target)
+    payload: dict[str, object] = {"applied": False, "created_folders": [], "plan": None, "spaces": []}
+    payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    spaces = assembly.resources.genie_spaces
+    if not spaces:
+        emit(args, payload, "no genie spaces are declared for this target; nothing to check")
+        return EXIT_OK
+    workspace = preflight.connect(context)
+    checks = preflight.check_spaces(spaces, workspace)
+    notes: list[str] = []
+    if args.inventory:
+        found = preflight.inventory(spaces, workspace.spaces())
+        payload["inventory"] = found.to_dict()
+        notes.append(found.text())
+
+    def finish(code: int, last: str) -> int:
+        payload["spaces"] = [check.to_dict() for check in checks]
+        emit(args, payload, "\n".join([*(check.text() for check in checks), *notes, last]))
+        return code
+
+    if any(check.blocked for check in checks):
+        return finish(EXIT_VALIDATION, "blocked: create the missing tables and functions, then run again")
+    document = deploy.fetch_plan(project, context, target)
+    plan = parse_plan(document)
+    payload["plan"] = plan.to_dict()
+    notes.append(render_plan(plan))
+    if plan.destructive and not args.allow_destroy:
+        names = ", ".join(f"{c.key} ({c.action})" for c in plan.destructive)
+        return finish(EXIT_VALIDATION, f"blocked: the plan deletes or recreates {names}; pass --allow-destroy")
+    if not args.apply:
+        return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
+    checks, created = preflight.create_folders(checks, workspace)
+    deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
+    payload["created_folders"] = created
+    payload["applied"] = True
+    return finish(EXIT_OK, "applied: deployed the plan above")
+
+
+def _genie_test(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
+
+    project = Path(args.project).resolve()
+    spec = quality.load_space(project, args.space)
+    if not spec.sample_questions and not args.benchmark:
+        msg = f"space {spec.key!r} declares no sample questions; add some or pass --benchmark"
+        raise UsageError(msg)
+    port = quality.connect(context_from_args(args))
+    space_id = quality.resolve_space(port, spec, args.space_id)
+    report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, spec.sample_questions))
+    if args.benchmark:
+        history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
+        report.benchmark = quality.run_benchmark(port, (spec.key, space_id), history, timeout=args.timeout)
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-test",
+        help="ask a declared Genie space's sample questions, check who ran the SQL and track benchmark regressions",
+        parents=[global_parent()],
+    )
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--space", required=True, help="key of the declared space ([bundle] genie_spaces)")
+    command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
+    command.add_argument("--benchmark", action="store_true", help="also run a benchmark evaluation and compare it")
+    command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<space>)")
+    command.add_argument(
+        "--timeout", type=float, default=1200.0, help="seconds to wait for the benchmark run (default: 1200)"
+    )
+    command.set_defaults(handler=_genie_test)
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``bundle resources`` and ``validate`` (offline) and ``plan`` (a read-only Databricks CLI call)."""
     group = subparsers.add_parser(
         "bundle", help="inspect and validate native bundle resources", parents=[global_parent()]
     )
     commands = group.add_subparsers(dest="command", required=True)
+    _register_genie_test(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
@@ -165,3 +249,13 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--allow-destroy", action="store_true", help="allow a saved plan that deletes or recreates a resource"
     )
     apply.set_defaults(handler=_apply)
+    genie = commands.add_parser(
+        "genie-preflight",
+        help="check the tables, functions and folders declared Genie spaces need, then preview the bundle plan",
+        parents=[global_parent()],
+    )
+    genie.add_argument("--project", default=".", help="root holding bricksmith.toml and databricks.yml (default: .)")
+    genie.add_argument("--apply", action="store_true", help="create missing folders and deploy (default: preview)")
+    genie.add_argument("--allow-destroy", action="store_true", help="allow a plan that deletes or recreates a resource")
+    genie.add_argument("--inventory", action="store_true", help="match the deployed spaces to the declarations")
+    genie.set_defaults(handler=_genie_preflight)

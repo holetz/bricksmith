@@ -324,7 +324,12 @@ def _apply(monkeypatch: pytest.MonkeyPatch, argv: list[str], table_io: object | 
 
     monkeypatch.setattr(service, "apply_plan", fake_apply)
     monkeypatch.setattr(service, "context_from_args", lambda _: object())
-    monkeypatch.setattr(service, "default_table_io", lambda _: object())
+
+    def fake_io(_: object, *, project_root: object = None) -> object:
+        seen["project_root"] = project_root
+        return object()
+
+    monkeypatch.setattr(service, "default_table_io", fake_io)
     parser = argparse.ArgumentParser()
     parser.add_argument("--json", action="store_true")
     parser.add_argument("--project", default=".")
@@ -340,6 +345,10 @@ def test_the_run_commands_guard_inputs_with_the_spark_inspector_by_default(monke
 
 def test_no_input_check_turns_the_guard_off_for_the_run(monkeypatch: pytest.MonkeyPatch) -> None:
     assert _apply(monkeypatch, ["--no-input-check"])["input_inspector"] is None
+
+
+def test_the_default_backend_gets_the_project_root_for_its_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert _apply(monkeypatch, ["--project", "proj"])["project_root"] == "proj"
 
 
 def test_an_injected_table_backend_is_not_inspected_through_spark(monkeypatch: pytest.MonkeyPatch) -> None:

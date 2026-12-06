@@ -3,7 +3,7 @@ type: how-to
 title: "Genie spaces as code"
 description: "How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
 resource: "src/bricksmith/dab/genie.py"
-timestamp: "2026-12-06T09:00:00-03:00"
+timestamp: "2026-12-06T10:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -88,3 +88,62 @@ deployed. Nothing is truncated silently.
 Deploying is the ordinary bundle flow: `bricksmith.dab:load_resources` adds each space with the `databricks-bundles`
 `add_genie_space` call, so it needs the `bundle` extra and a Databricks CLI that supports the `genie_spaces` resource.
 Preview with `bundle plan` and apply with `bundle apply` as described in [Bundles and jobs](bundles-and-jobs.md).
+
+## Check before deploying
+
+`bundle genie-preflight` checks what the declared spaces need in the workspace before anything is deployed. It
+renders the spaces for the selected target, so task sources are checked under their physical names:
+
+```bash
+bricksmith --profile <profile> --target dev bundle genie-preflight --project .               # preview
+bricksmith --profile <profile> --target dev bundle genie-preflight --project . --inventory   # plus deployed spaces
+bricksmith --profile <profile> --target dev bundle genie-preflight --project . --apply       # create folders, deploy
+```
+
+`--project` is the root that holds both `bricksmith.toml` and `databricks.yml`. The command runs in this order:
+
+1. Every table and SQL function a space names must exist in Unity Catalog. A missing one is listed under its space
+   and the command exits 4 before planning anything.
+2. Each `parent_path` folder is looked up. A missing folder is reported as "would create"; an empty `parent_path` uses
+   the workspace default, and a path holding a bundle variable (`${...}`) is reported unchecked and never created.
+3. The read-only `databricks bundle plan` runs and its changes are shown. A plan that deletes or recreates a resource
+   exits 4 unless `--allow-destroy` is given.
+4. Without `--apply` the command stops there: nothing is created and nothing is deployed. With `--apply` it creates the
+   missing folders and deploys exactly the plan it showed.
+
+`--inventory` lists the spaces the caller can see in the workspace and matches them to the declarations by title:
+matched, declared but not deployed, deployed but not declared, and ambiguous when two remote spaces share a declared
+title. The inventory only reports; it never deletes or renames a space. `--json` prints the same as one object with
+`spaces`, `plan`, `inventory`, `created_folders` and `applied`.
+
+The checks need the `sdk` extra and a profile allowed to read the catalogs and the workspace folders.
+
+## Test a deployed space
+
+`bricksmith bundle genie-test` is a quality gate for one declared space that is already deployed. It needs an explicit
+profile, because it asks the space questions as you:
+
+```bash
+bricksmith --profile <profile> bundle genie-test --project . --space sales               # sample questions
+bricksmith --profile <profile> bundle genie-test --project . --space sales --benchmark   # plus a benchmark run
+```
+
+The space is found by `--space-id`, or else as the one deployed space whose title equals the declared `title`; no match
+or several matches is a usage error that lists the candidates.
+
+- **Sample questions.** Each declared `sample_questions` entry is asked in a new conversation through the Genie
+  Conversation API. A question passes only when the answer executed a SQL statement and that statement `SUCCEEDED`; an
+  answer with text only, a failed message or a failed statement fails.
+- **Caller identity.** Each executed statement is looked up in query history and must have run as the identity that
+  asked (the profile's current user). Query history can lag, so the lookup is retried a few times; a statement that
+  never appears fails as `identity-unverified`, distinct from a statement that ran as someone else.
+- **Benchmarks.** `--benchmark` starts a benchmark evaluation of the space's benchmark questions, waits for it (at most
+  `--timeout` seconds, default 1200) and stores the result as `<UTC time>-<run id>.json` under `--history` (default
+  `.bricksmith/genie/<space>/`; commit it if the team should share the baseline). The platform's assessment of each
+  question is the verdict: `GOOD` is pass, `BAD` is fail, `NEEDS_REVIEW` is review. The run is compared question by
+  question, by question text, with the latest stored run that finished: a question that went from pass to fail is a
+  regression. Other changes, new questions and removed questions are listed without failing. A run that does not
+  finish `DONE` fails and is stored but never used as a baseline.
+
+Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts and each change. The checks call the
+Databricks SDK, so they need the `sdk` extra.

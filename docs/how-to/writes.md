@@ -29,7 +29,8 @@ class Totals(MergeTable):
         return orders.groupBy("customer").agg({"amount": "sum"}).withColumnRenamed("sum(amount)", "amount")
 ```
 
-`schema` maps each column to a type string or to `{"type", "nullable", "comment", "tags"}`, in the
+`schema` maps each column to a type string or to `{"type", "nullable", "comment", "tags", "registry"}` (`registry`
+inherits the type and comment from the [column registry](registry.md#schema-columns-that-reference-the-registry)), in the
 order of the table's columns. A table writes exactly one output. Overriding `run` is allowed when a
 task needs more than build, check and write.
 
@@ -110,10 +111,12 @@ class LegacyExtract(OverwriteTable):
     enforce_primary_key = False  # opt this table out, for example while duplicates are being cleaned up
 ```
 
-The [registry](registry.md)'s column `checks` and `not_null` are enforced the same way when the backend is built
-with a registry and a table mapping (`SparkTableIO(spark, registry=..., registry_tables=...)`); each one is a
-pre-write check in the plan. `enforce_registry_constraints = False` opts a table out. Only the input is checked:
-rows already in the target are not re-read.
+The [registry](registry.md)'s column `checks` and `not_null` are enforced the same way on every table the
+registry declares; each one is a pre-write check in the plan. `run apply`, `model train --apply` and
+`experiment run --apply` load the project's registry (`registry/columns.toml`, or the file `[registry]` names in
+`bricksmith.toml`) and match each write to the registry table of the task's logical output name, so the checks
+hold in every environment whatever the physical name. `enforce_registry_constraints = False` opts a table out; `[registry] writes = false` opts the
+project out. Only the input is checked: rows already in the target are not re-read.
 
 A missing table is created from the whole declaration in one write plan: a `CREATE TABLE` with the columns,
 their types, nullability and comments, the table comment, the primary key (its columns are made `NOT NULL`), the
@@ -258,6 +261,8 @@ then `run_plan(spark, plan_restore(target, version=...))` restores it, or re-run
 repeat-safe). `plan_retention`, `table_history` and `current_version` cover retention and history. Materialized
 views need compute that allows them; otherwise the write raises `UnsupportedError`.
 
-Pass `registry=` and `registry_tables={physical_or_logical: registry_table}` to `SparkTableIO` to apply registry
-comments and properties after each write while keeping unrelated table metadata. Inside a task the session is
+The runner's backend applies registry comments and properties after each write to a table the project registry
+declares, keeping unrelated table metadata. A backend you build yourself takes `registry=` and
+`registry_tables={physical_or_logical: registry_table}`, or `SparkTableIO.for_context(context, project_root=...)`
+to load the project's registry the same way the runner does. Inside a task the session is
 `ctx.io.spark`.

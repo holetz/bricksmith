@@ -106,6 +106,33 @@ bricksmith run gaps --period 2026-01-01..2026-12-31                       # list
   range whose slice holds no rows, ignoring periods before `period_start` (`--json` gives `{"gaps": [...]}`). It only
   reads, and exits `0` whether or not it finds gaps.
 
+## Validating a task's schema before running it
+
+`run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,
+without running Spark actions and without writing:
+
+```bash
+bricksmith run validate-plan --task main.sales.order_totals                 # one line per table task
+bricksmith run validate-plan --task main.sales.order_totals --timeout 30 --json
+```
+
+It takes the selection options of `run plan` and validates the tasks the selection names (every task without
+`--task`). For each table task it imports the module and calls `build(ctx)` with a context that reads the bound
+tables and refuses every write, then reads the returned frame's column types (Spark resolves them by analysis, no
+job). It reports:
+
+- `ok`: the built columns match the declared `schema` and, when the target table exists, the live table (the columns
+  a strategy generates, such as SCD2 validity columns, are ignored on the live side; an absent table is noted).
+- `mismatch`: the `missing`, `wrong type` and `extra` columns against the declared schema and against the live table,
+  in the same words a write's schema check uses.
+- `slow`: building the plan took longer than `--timeout` seconds (default `60`), a sign that `build` does real work
+  such as a `collect` or `count` while planning.
+- `failed` (import error, `build` raised, a write was attempted, or no DataFrame came back) and `skipped` (a task that
+  is not a table).
+
+It exits `0` when every task is `ok` or `skipped` and `4` otherwise. Validation trusts `build` to read only through
+`ctx`; a `build` that reaches Spark directly is not stopped from doing work, only flagged by the timeout.
+
 ## Authorization and stale plans
 
 Protected targets need an explicit `OBJECT:OPERATION` grant per object; authorizing an output does not
@@ -118,6 +145,22 @@ Task states are `succeeded`, `failed`, `blocked` (a dependency did not succeed),
 `not-run`. Independent branches keep running; `--fail-fast` stops new work. `--retries N` retries
 failing tasks (not `BricksmithError`s). `--concurrency` bounds parallel tasks. The report
 (`--report FILE`) is JSON; replay plans only failed, blocked and not-run tasks and needs new grants.
+A replay keeps the plan's periods: a dated plan replays the same `--period` (or `--today`), and a batch
+plan replays its period ends, running only the periods that did not succeed.
+
+## Scheduling order and weights
+
+When the project keeps a [run log](jobs-and-runs.md) (`<project>/.bricksmith/runlog/events.jsonl`), `apply`
+estimates each task's duration as the median of its successful runs among the 10 most recent, and starts the ready
+task with the longest remaining path first (its own estimate plus the longest chain of dependents after it). A task
+the log does not know takes the median of the known estimates. Without a log, ready tasks start in plan order. The
+order changes only how long a run takes, never what it does.
+
+A task may declare a weight in its sizes, `ops = {"weight": 2}` (an integer of at least 1, default 1).
+`--max-weight N` keeps the total weight of running tasks within `N`, beside `--concurrency`; a lighter ready task
+may start while a heavier one waits for room, and a task heavier than `N` runs alone. From Python, pass
+`durations=` (for example `bricksmith.runner.schedule.durations_from_runs(read_runs(path))`) and `max_weight=` to
+`run_plan`.
 
 ## In a task and in a job
 

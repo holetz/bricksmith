@@ -9,6 +9,7 @@ from bricksmith.errors import ConfigError, ValidationError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from pathlib import Path
 
     from bricksmith.context import ExecutionContext
 
@@ -98,8 +99,11 @@ class UnconfiguredTableIO:
         return ConfigError(f"no table I/O backend is configured; cannot reach {physical!r}")
 
 
-def default_table_io(context: ExecutionContext) -> TableIO:
-    """Return the Spark/Delta table I/O for ``context``; the session is created on first use."""
+def default_table_io(context: ExecutionContext, *, project_root: Path | str | None = None) -> TableIO:
+    """Return the Spark/Delta table I/O for ``context``; the session is created on first use.
+
+    With ``project_root``, the project's registry checks and comments apply to the writes it maps.
+    """
     from bricksmith.storage.spark import SparkTableIO  # noqa: PLC0415 - heavy integrations load where used
 
-    return SparkTableIO.for_context(context)
+    return SparkTableIO.for_context(context, project_root=project_root)

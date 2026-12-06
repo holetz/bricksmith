@@ -18,6 +18,7 @@ from bricksmith.portal.panel import Panel, PortalContext, Summary
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from tests.unit.portal.browser.harness import serve
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -122,13 +123,8 @@ class AssistantHarness:
 
     def start(self) -> AssistantHarness:
         """Serve in a thread and wait until the server accepts connections."""
-        self._thread.start()
-        for _ in range(200):
-            if self.server.started:
-                return self
-            time.sleep(0.05)
-        msg = "the portal did not start"
-        raise RuntimeError(msg)
+        serve(self.server, self._thread)
+        return self
 
     def stop(self) -> None:
         """Stop serving."""

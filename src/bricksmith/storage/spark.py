@@ -19,6 +19,7 @@ from bricksmith.storage.sql import INPUT, quote
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
+    from pathlib import Path
 
     from bricksmith.context import ExecutionContext
     from bricksmith.evolution.planner import MigrationPlan
@@ -115,12 +116,23 @@ class SparkTableIO:
         self._metadata_refused = False
 
     @classmethod
-    def for_context(cls, context: ExecutionContext) -> SparkTableIO:
-        """Build the backend for ``context``; the session is created on first use."""
+    def for_context(cls, context: ExecutionContext, *, project_root: Path | str | None = None) -> SparkTableIO:
+        """Build the backend for ``context``; the session is created on first use.
+
+        With ``project_root``, the project's registry (``[registry]`` in ``bricksmith.toml``) is applied to
+        every write whose logical target the registry declares.
+        """
         from bricksmith.clients import Clients  # noqa: PLC0415 - keep import light
 
         clients = Clients(context)
-        return cls(clients.spark)
+        if project_root is None:
+            return cls(clients.spark)
+        from bricksmith.registry.project import project_registry  # noqa: PLC0415 - keep the root import light
+
+        registry = project_registry(project_root)
+        if registry is None:
+            return cls(clients.spark)
+        return cls(clients.spark, registry=registry, registry_tables={name: name for name in registry.tables})
 
     @property
     def spark(self) -> Any:  # noqa: ANN401 - Spark session
@@ -147,16 +159,34 @@ class SparkTableIO:
         self, physical: str, data: object, *, operation: str, options: Mapping[str, object] | None = None
     ) -> WritePlan:
         """Return the plan for a write without running any check or mutation."""
-        return self._prepare(physical, data, operation, dict(options or {})).plan
+        opts = self._resolved(physical, dict(options or {}))
+        return self._prepare(physical, data, operation, opts).plan
 
     def write(
         self, physical: str, data: object, *, operation: str, options: Mapping[str, object] | None = None
     ) -> None:
         """Apply the strategy: protection, validation and checks first, then one reported mutation."""
-        opts = dict(options or {})
+        opts = self._resolved(physical, dict(options or {}))
         prepared = self._prepare(physical, data, operation, opts)
         result = self._execute(physical, prepared, opts)
         self.results.append(result)
+
+    def _resolved(self, physical: str, opts: dict[str, object]) -> dict[str, object]:
+        """Return ``opts`` with the registry references of the declared schema filled in; unchanged without any."""
+        schema = opts.get("schema")
+        entries = [c for c in schema if isinstance(c, dict)] if isinstance(schema, list) else []
+        if not any(c.get("registry") is not None and not c.get("type") for c in entries):
+            return opts
+        if self.registry is None:
+            msg = f"{physical}: the schema references the registry but this backend has none"
+            raise WriteSpecError(msg)
+        from bricksmith.registry.references import resolve_schema  # noqa: PLC0415 - keep the root import light
+
+        resolved, unknown = resolve_schema(entries, self.registry, self._registry_table(physical, opts))
+        if unknown:
+            msg = f"{physical}: schema columns reference registry columns that do not exist: {unknown}"
+            raise WriteSpecError(msg)
+        return {**opts, "schema": resolved}
 
     def _prepare(self, physical: str, data: Any, operation: str, opts: dict[str, object]) -> Prepared:  # noqa: ANN401
         spec = parse_write_spec(opts, operation)

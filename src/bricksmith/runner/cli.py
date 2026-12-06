@@ -1,7 +1,8 @@
-"""The ``run`` command group: ``plan``, ``apply``, ``gaps`` and ``replay``."""
+"""The ``run`` command group: ``plan``, ``apply``, ``gaps``, ``replay`` and ``validate-plan``."""
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, global_parent
@@ -64,8 +65,38 @@ def _replay(args: argparse.Namespace) -> int:
     return apply_from_args(args, plan, graph)
 
 
+def _validate_plan(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.runner.io import default_table_io  # noqa: PLC0415
+    from bricksmith.runner.validate import reader_for, validate_plan_schemas  # noqa: PLC0415
+
+    plans, _ = plans_from_args(args)
+    if any(plan.errors for plan in plans):
+        write_or_emit_plans(args, plans, None)
+        return EXIT_VALIDATION
+    context = context_from_args(args)
+    io = default_table_io(context, project_root=args.project)
+    reader = reader_for(io)
+    checks = [
+        check
+        for plan in plans
+        for check in validate_plan_schemas(plan, Path(args.project), context, io, reader=reader, timeout=args.timeout)
+    ]
+    lines: list[str] = []
+    for check in checks:
+        lines.append(f"{check.state:8} {check.task_id}  {check.reason}".rstrip())
+        lines.extend(f"         declared {problem}" for problem in check.declared)
+        lines.extend(f"         live {problem}" for problem in check.live)
+        if check.error:
+            lines.append(f"         {check.error['type']}: {check.error['message']}")
+    lines = lines or ["no table task to validate"]
+    ok = all(check.ok for check in checks)
+    emit(args, {"ok": ok, "tasks": [check.to_dict() for check in checks]}, "\n".join(lines))
+    return EXIT_OK if ok else EXIT_VALIDATION
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``run plan``, ``run apply``, ``run gaps`` and ``run replay``."""
+    """Register ``run plan``, ``run apply``, ``run gaps``, ``run replay`` and ``run validate-plan``."""
     group = subparsers.add_parser("run", help="plan, apply and replay task runs", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
 
@@ -100,3 +131,18 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     replay.add_argument("--apply", action="store_true", help="run the replay plan instead of only printing it")
     add_run_options(replay)
     replay.set_defaults(handler=_replay)
+
+    validate = commands.add_parser(
+        "validate-plan",
+        help="build each selected table's plan, compare its schema with the declared and live ones; writes nothing",
+        parents=[global_parent()],
+    )
+    add_selection_options(validate)
+    validate.add_argument(
+        "--timeout",
+        type=float,
+        default=60.0,
+        metavar="SECONDS",
+        help="flag a task whose plan takes longer than this to build: it does real work while planning (default: 60)",
+    )
+    validate.set_defaults(handler=_validate_plan)

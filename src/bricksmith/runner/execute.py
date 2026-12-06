@@ -28,6 +28,7 @@ from bricksmith.runner.context import TaskContext
 from bricksmith.runner.inputs import check_inputs, period_slices
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
+from bricksmith.runner.schedule import pick, remaining_paths, weight_of
 from bricksmith.storage.provenance import code_revision
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
@@ -299,6 +300,8 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     reprocess: Sequence[str] = (),
     input_inspector: InputInspector | None = None,
     revision: str | None = None,
+    durations: Mapping[str, float] | None = None,
+    max_weight: int | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -327,6 +330,11 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     Every table write records its task id, this run's id, the plan fingerprint and the code ``revision`` (default: the
     Git commit of ``project_root``, ``unknown`` without one) in the Delta commit ``userMetadata`` and the table's
     ``bricksmith.last_write.*`` properties.
+
+    With ``durations`` (estimated seconds per task id, e.g. :func:`bricksmith.runner.schedule.durations_from_runs`
+    over the run log) ready entries start in order of longest remaining path, ties in plan order; without, in plan
+    order. With ``max_weight`` the total ``weight`` of the running tasks (each task's ``ops`` weight, default 1)
+    stays within it; a task heavier than the limit runs alone.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -335,6 +343,9 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     limit = concurrency or execution.concurrency
     if limit < 1:
         msg = "concurrency must be at least 1"
+        raise ValidationError(msg)
+    if max_weight is not None and max_weight < 1:
+        msg = "max_weight must be at least 1"
         raise ValidationError(msg)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:
@@ -350,6 +361,11 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
             results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, "dry run", writes=effects)
         return _finish(plan, results, stream, dry_run=True, limit=limit)
 
+    weights = {e.task_id: weight_of(e) for e in pending}
+    schedule = _Schedule(
+        limit, max_weight, weights, remaining_paths(pending, durations) if durations is not None else None,
+        {e.task_id: i for i, e in enumerate(plan.entries)},
+    )  # fmt: skip
     granted = frozenset((g.object, op) for g in plan.grants for op in g.operations)
     worker = _Worker(
         Path(project_root), execution, table_io, granted, retry or RetryPolicy(), loader, sleep, externals, stream,
@@ -358,7 +374,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         plan_fingerprint=plan.fingerprint,
         revision=revision if revision is not None else code_revision(str(project_root)),
     )  # fmt: skip
-    _drive(worker, pending, results, {e.task_id for e in plan.entries}, limit, fail_fast=fail_fast)
+    _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
     for entry in pending:
         results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, "run stopped after a failure")
     return _finish(plan, results, stream, dry_run=False, limit=limit)
@@ -408,30 +424,46 @@ def apply_plan(
     return run_plan(plan, project_root=project_root, execution=execution, table_io=table_io, **options)  # type: ignore[arg-type]
 
 
+@dataclass(frozen=True)
+class _Schedule:
+    """The limits and the order ready entries start in (see :mod:`bricksmith.runner.schedule`)."""
+
+    limit: int
+    max_weight: int | None
+    weights: Mapping[str, int]
+    priority: Mapping[str, float] | None
+    order: Mapping[str, int]
+
+
 def _drive(  # noqa: PLR0913 - the scheduler's whole state
     worker: _Worker,
     pending: list[PlanEntry],
     results: dict[str, TaskResult],
     in_plan: set[str],
-    limit: int,
+    schedule: _Schedule,
     *,
     fail_fast: bool,
 ) -> None:
-    """Submit ready entries in plan order, at most ``limit`` at once, until nothing can start."""
-    running: set[Future[TaskResult]] = set()
+    """Submit the ready entries :func:`~bricksmith.runner.schedule.pick` chooses, until nothing can start."""
+    running: dict[Future[TaskResult], str] = {}
     stop = False
-    with ThreadPoolExecutor(max_workers=limit, thread_name_prefix="bricksmith-task") as pool:
+    with ThreadPoolExecutor(max_workers=schedule.limit, thread_name_prefix="bricksmith-task") as pool:
         while pending or running:
             _block(pending, results)
-            for entry in [e for e in pending if not stop and _ready(e, results, in_plan)]:
-                if len(running) >= limit:
-                    break
+            ready = [] if stop else [e for e in pending if _ready(e, results, in_plan)]
+            chosen = pick(
+                ready, running=len(running), running_weight=sum(schedule.weights[t] for t in running.values()),
+                limit=schedule.limit, max_weight=schedule.max_weight, priority=schedule.priority,
+                order=schedule.order,
+            )  # fmt: skip
+            for entry in chosen:
                 pending.remove(entry)
-                running.add(pool.submit(worker, entry))
+                running[pool.submit(worker, entry)] = entry.task_id
             if not running:
                 break
-            finished, running = wait(running, return_when=FIRST_COMPLETED)
+            finished, _ = wait(running, return_when=FIRST_COMPLETED)
             for future in finished:
+                del running[future]
                 result = future.result()
                 results[result.task_id] = result
                 stop = stop or (fail_fast and result.state == FAILED)
