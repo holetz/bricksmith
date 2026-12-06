@@ -5,6 +5,9 @@ profile`` or ``--profile``); without a profile, or without ``databricks-sdk`` (t
 ``unknown`` with the reason. The summary is ``attention`` while a run failed in the last 24 hours (each one an inbox
 item), ``running`` while a job's latest run is running, else ``ok``.
 
+Reads: ``jobs``, ``runs`` and ``diagnose`` (``?run_id=``: the failed tasks of a run of the bundle and the cleaned end
+of each traceback, the summary ``bricksmith ops diagnose --run-id`` prints).
+
 Two writes, at role ``operator`` and refused by a read-only portal: ``run-now`` (``{"job_id": n}``) starts one of the
 bundle's jobs and ``repair`` (``{"run_id": n}``) re-runs the failed tasks of one of their failed runs. Neither waits for
 the run; each answers the run (or repair) id with the equivalent ``databricks jobs`` command, which the screen shows in
@@ -19,6 +22,8 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
+from bricksmith.errors import ValidationError
+from bricksmith.ops.runs import diagnose_run
 from bricksmith.portal.jobsource import JobsSource, bundle_name
 from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
 
@@ -110,7 +115,7 @@ class Jobs(Panel):
 
     def reads(self) -> Mapping[str, Read]:
         """``jobs`` (every job with runs, schedules and failures) and ``runs`` (one job's recent runs)."""
-        return {"jobs": self.read_jobs, "runs": self.read_runs}
+        return {"jobs": self.read_jobs, "runs": self.read_runs, "diagnose": self.read_diagnose}
 
     def writes(self) -> Mapping[str, Action]:
         """Return ``run-now`` and ``repair``, both at role ``operator``."""
@@ -138,6 +143,16 @@ class Jobs(Panel):
     def read_jobs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the jobs, their runs, schedules and the 24-hour failures."""
         return self.jobs_source(ctx).jobs()
+
+    def read_diagnose(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the failed tasks and the end of each traceback of ``?run_id=`` (a run of one of the bundle's jobs)."""
+        run_id = _number(query.get("run_id"), "run_id")
+        source = self.jobs_source(ctx)
+        job_ids = {j["job_id"] for j in source.jobs()["jobs"]}
+        try:
+            return diagnose_run(source.workspace, run_id, job_ids=job_ids).to_dict()
+        except ValidationError as error:
+            raise Refused(404, str(error)) from None
 
     def read_runs(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the recent runs of ``?job_id=``."""

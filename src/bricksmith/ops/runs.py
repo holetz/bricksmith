@@ -10,10 +10,13 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ValidationError
 from bricksmith.ops.redact import redact_text
+
+if TYPE_CHECKING:
+    from collections.abc import Collection
 
 #: How many lines of a traceback the report keeps (its end, where the error is).
 TAIL_LINES = 12
@@ -134,8 +137,17 @@ def _output(workspace: Any, run_id: object) -> tuple[str, str, str]:  # noqa: AN
     return error, trace, logs
 
 
-def diagnose_run(workspace: Any, run_id: int) -> RunDiagnosis:  # noqa: ANN401 - a WorkspaceClient or a fake
-    """Fetch ``run_id`` (a job run or a task run) and diagnose each of its failed tasks."""
+def diagnose_run(
+    workspace: Any,  # noqa: ANN401 - a WorkspaceClient or a fake
+    run_id: int,
+    *,
+    job_ids: Collection[int] | None = None,
+) -> RunDiagnosis:
+    """Fetch ``run_id`` (a job run or a task run) and diagnose each of its failed tasks.
+
+    ``job_ids`` narrows the run to those jobs (the portal passes its bundle's); a run of another job is refused before
+    any output is read.
+    """
     if isinstance(run_id, bool) or not isinstance(run_id, int) or run_id <= 0:
         msg = "run id must be a positive number"
         raise ValidationError(msg)
@@ -144,6 +156,9 @@ def diagnose_run(workspace: Any, run_id: int) -> RunDiagnosis:  # noqa: ANN401 -
     except Exception as error:  # noqa: BLE001 - the SDK's not-found and permission errors become one clear refusal
         msg = f"cannot read run {run_id}: {clean_text(str(error), 200)}"
         raise ValidationError(msg) from None
+    if job_ids is not None and getattr(run, "job_id", None) not in job_ids:
+        msg = f"run {run_id} is not a run of this bundle's jobs"
+        raise ValidationError(msg)
     state = getattr(run, "state", None)
     result = _word(getattr(state, "result_state", None))
     life = _word(getattr(state, "life_cycle_state", None))
