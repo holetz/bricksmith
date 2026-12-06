@@ -83,8 +83,8 @@ def resolve_naming(
 ) -> Naming:
     """Return the naming of ``target``; a target the project does not declare names like no target.
 
-    ``values`` supplies the ``{user}`` and ``{branch}`` placeholders; ``catalogs``/``schemas`` are the
-    explicit mappings that override everything.
+    ``values`` supplies the ``{user}``, ``{branch}``, ``{workitem}`` and ``{variant}`` placeholders;
+    ``catalogs``/``schemas`` are the explicit mappings that override everything.
     """
     declared = project.targets.get(target or "") or TargetNames(name=target or "")
     where = f"{PROJECT_FILE}: [targets.{declared.name}]"
