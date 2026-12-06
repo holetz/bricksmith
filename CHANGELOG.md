@@ -7,6 +7,11 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Write provenance: every table write the runner makes records its task id, run id, plan fingerprint and code revision
+  in the Delta commit `userMetadata` and in `bricksmith.last_write.*` table properties. `catalog render --live` shows each
+  table's last write, and `bricksmith.storage.read_provenance` reads it. Databricks serverless refuses the commit-metadata
+  setting, so there the properties commit is the record (its history entry lists the properties). See
+  [Writing tables](docs/how-to/writes.md#write-provenance) and [Offline catalog](docs/how-to/catalog.md#last-writes).
 - Physical names per deploy target: `bricksmith.toml` gains `[targets.<name>]` tables with per-target
   `mappings.catalogs`/`mappings.schemas` overlays and `catalog_prefix`/`schema_prefix` (with `{user}` and `{branch}`
   from `BRICKSMITH_USER`/`BRICKSMITH_BRANCH`). The target in force (`--target`) selects them in the graph, plans and
