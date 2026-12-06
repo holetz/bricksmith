@@ -3,7 +3,7 @@ type: how-to
 title: "Tasks and the dependency graph"
 description: "How to declare tasks and how bricksmith builds their dependency graph."
 resource: "src/bricksmith/tasks/**, src/bricksmith/graph/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-12-06T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -185,3 +185,26 @@ bricksmith tasks validate --project .        # exit code 4 when the graph has er
 In Python, `bricksmith.graph.load_graph(".")` returns the same `TaskGraph`. It keeps every task,
 output, edge and diagnostic even when the project is invalid, and `order()` gives a deterministic
 run order. See the [specification](https://github.com/holetz/bricksmith/blob/quenching/specs/archive/9.md) for the diagnostic codes.
+
+## Draw the graph
+
+```bash
+bricksmith tasks diagram --project . --output task-graph.html
+```
+
+`tasks diagram` writes one self-contained HTML file: data, styles and script are inline, so it opens
+offline in any browser and can be shared as a single file. Tasks sit in layer columns: a task's
+column is the length of its longest chain of data and `after` predecessors (temporal reads never
+move it, and tasks caught in a cycle share the column after the deepest one). A read no task
+produces, an external resource or an unresolved reference, is a dashed source node in the first
+column. Ordering (`after`) edges are dashed and temporal edges dotted; hover an edge for its
+reference.
+
+In the page, drag nodes to rearrange them and double-click a node to annotate it. **Save**
+downloads the page with the positions and notes inside it; **Export SVG** and **Export JSON** download
+the drawing or the graph with its state; **Reset layout** puts every node back in its column.
+
+The file carries a digest of its own content. Re-running the command replaces a file it generated
+and nobody changed, but refuses (exit code 4) a file that was edited and saved, or that it did not
+write, so annotations are never lost by accident. Pass `--force` to replace it anyway; the command
+never merges an edited file's positions or notes into the new render.
