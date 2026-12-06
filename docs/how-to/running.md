@@ -106,6 +106,31 @@ bricksmith run gaps --period 2026-01-01..2026-12-31                       # list
   range whose slice holds no rows, ignoring periods before `period_start` (`--json` gives `{"gaps": [...]}`). It only
   reads, and exits `0` whether or not it finds gaps.
 
+### Segment reruns
+
+`--segment DIMENSION=VALUE[,VALUE]` (on `run plan`, `run apply`, `run validate-plan` and the deployed entrypoint)
+rebuilds only some values of a period, for example one region whose source was corrected:
+
+```bash
+bricksmith run plan --period 2026-04-15 --task '*.daily_visits' --segment region=north,south
+bricksmith run apply --period 2026-04-15 --task '*.daily_visits' --segment region=north,south
+```
+
+- Each period task that runs replaces only the rows of its period whose columns hold the selected values: its slice
+  lists one `{period column, dimension}` pair per value (repeat `--segment` for another dimension; the slices are
+  every combination). Each such task must declare every dimension in its schema, else the plan has the error
+  `segment_column_missing`; a selection that runs no period task is `segment_without_period_task`. Tasks without a
+  period run as usual. The plan records the segments, so a reviewed `--plan` takes no `--segment`, and
+  `--skip-present` does not combine with it.
+- The task builds only those rows. `ctx.read(name, segmented=True)` reads an input filtered to the selected values
+  on the dimensions the input carries (an input with none of them is refused); in a full run it reads every row.
+  `ctx.segments` gives the values. The write still checks that every built row lies in the listed slices.
+- After a run that is not `--dry-run`, each period a segment rerun rebuilt is recorded as partial, with the values
+  rebuilt so far, in `.bricksmith/periods/partial.json` under the project. The run summary prints a `partial` line for
+  it, `run gaps` lists it (`partial` in `--json`) and `--skip-present` plans it again. A successful run of that task
+  and period without `--segment` clears it. The ledger belongs to the project directory, like the run log: a full
+  run made from another checkout or a deployed job does not clear a local entry.
+
 ## Validating a task's schema before running it
 
 `run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,
