@@ -10,8 +10,9 @@ from typing import TYPE_CHECKING
 from bricksmith.graph.model import AFTER, Edge, Output, TaskGraph, TaskNode, resolve_foreign_keys
 from bricksmith.tasks.declaration import DATA, EXTERNAL, PLACEHOLDER, VariantValue, variant_key
 from bricksmith.tasks.diagnostics import ERROR, EXEMPT, WARNING, Diagnostic
-from bricksmith.tasks.discovery import DECLARED, Discovery, ReadSite, TaskDefinition, discover
+from bricksmith.tasks.discovery import DECLARED, INFERRED, Discovery, ReadSite, SqlSite, TaskDefinition, discover
 from bricksmith.tasks.project import Exemption, Project, load_project
+from bricksmith.tasks.sqltext import placeholders, table_references
 
 if TYPE_CHECKING:
     import re
@@ -30,6 +31,7 @@ class _Builder:
         self.diagnostics: list[Diagnostic] = []
         self.nodes: dict[str, TaskNode] = {}
         self.reads: dict[str, tuple[ReadSite, ...]] = {}
+        self.sql: dict[str, tuple[SqlSite, ...]] = {}
         self.producers: dict[str, list[str]] = defaultdict(list)
         self.edges: set[Edge] = set()
 
@@ -87,6 +89,7 @@ class _Builder:
         self.reads[task_id] = tuple(
             replace(site, reference=self._render(site.reference, variant, missing)) for site in definition.reads
         )
+        self.sql[task_id] = definition.sql
         if missing:
             message = f"names use placeholders that no variant parameter supplies: {', '.join(sorted(missing))}"
             self.report("unknown_placeholder", task_id, message, node)
@@ -167,6 +170,68 @@ class _Builder:
             self.edges.add(
                 Edge(node.id, site.reference, site.kind, site.provenance, target, producer, site.path, site.line)
             )
+
+    # -- SQL text ------------------------------------------------------------------------------
+
+    def sql_dependencies(self, outputs: tuple[Output, ...]) -> None:
+        """Infer reads from the literal SQL of SQL objects and check them against what each task declares."""
+        logical = {output.name.casefold(): output for output in outputs}
+        physical = {output.physical.casefold(): output for output in outputs}
+        declared = {(edge.consumer, edge.producer) for edge in self.edges if edge.producer}
+        for task_id in sorted(self.nodes):
+            node = self.nodes[task_id]
+            seen: set[str] = set()
+            for site in self.sql.get(task_id, ()):
+                for name in placeholders(site.text):
+                    self._placeholder(node, site, name)
+                for reference in table_references(site.text):
+                    qualified = self._target(node, reference)
+                    key = qualified.casefold()
+                    output = logical.get(key) or physical.get(key)
+                    if output is None or key in seen:
+                        continue
+                    seen.add(key)
+                    self._sql_read(node, site, qualified, output, declared)
+
+    def _sql_read(
+        self, node: TaskNode, site: SqlSite, spelled: str, output: Output, declared: set[tuple[str, str | None]]
+    ) -> None:
+        producers = [item for item in output.producers if item != node.id]
+        subject = f"{node.id} -> {output.name}"
+        if producers and not any((node.id, item) in declared for item in producers):
+            message = (
+                f"the SQL reads {spelled}, an output of {', '.join(producers)}, without declaring it; "
+                "add it to reads or write {{ref:<output>}}"
+            )
+            self.diagnostics.append(Diagnostic("sql_undeclared_read", ERROR, subject, message, site.path, site.line))
+            for producer in producers:
+                edge = Edge(node.id, spelled, DATA, INFERRED, output.name, producer, site.path, site.line)
+                self.edges.add(edge)
+        if output.physical != output.name:
+            where = "physical" if spelled.casefold() == output.physical.casefold() else "logical"
+            message = (
+                f"the SQL hard-codes the {where} name {spelled}, which differs per target; "
+                f"write {{{{ref:{output.name}}}}} so the run supplies the physical name"
+            )
+            self.diagnostics.append(
+                Diagnostic("sql_hardcoded_physical", WARNING, subject, message, site.path, site.line)
+            )
+
+    def _placeholder(self, node: TaskNode, site: SqlSite, name: str) -> None:
+        """Resolve ``{{ref:name}}`` to a task output and add the inferred data edge the run binds it through."""
+        target = self._target(node, name)
+        if target not in self.producers:
+            task = name if name in self.nodes else f"{node.scope}.{name}"
+            outputs = self.nodes[task].outputs if task in self.nodes else ()
+            if len(outputs) != 1:
+                message = f"{{{{ref:{name}}}}} names no output or single-output task of {node.scope}"
+                subject = f"{node.id} -> {name}"
+                self.diagnostics.append(Diagnostic("sql_unknown_ref", ERROR, subject, message, site.path, site.line))
+                return
+            target = outputs[0]
+        for producer in self.producers[target]:
+            edge = Edge(node.id, name, DATA, INFERRED, target, producer, site.path, site.line)
+            self.edges.add(edge)
 
     def foreign_keys(self, outputs: tuple[Output, ...]) -> None:
         """Report every foreign key whose referenced table does not declare the referenced primary key."""
@@ -288,6 +353,7 @@ def build_graph(
             builder.add(definition, variant)
     outputs = builder.outputs()
     builder.connect()
+    builder.sql_dependencies(outputs)
     builder.foreign_keys(outputs)
     builder.cycles()
     found = sorted({*discovery.diagnostics, *builder.diagnostics})

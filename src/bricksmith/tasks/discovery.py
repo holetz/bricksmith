@@ -181,25 +181,29 @@ def _text(node: ast.expr, names: Mapping[str, str]) -> str | None:
     Handles string constants, f-strings, concatenation, ``%`` formatting, the common text methods
     (``strip``, ``format``, ...), ``textwrap.dedent`` and names bound to such text.
     """
+    result: str | None = None
     if isinstance(node, ast.Constant):
-        return node.value if isinstance(node.value, str) else None
-    if isinstance(node, ast.Name):
-        return names.get(node.id)
-    if isinstance(node, ast.JoinedStr):
+        result = node.value if isinstance(node.value, str) else None
+    elif isinstance(node, ast.Name):
+        result = names.get(node.id)
+    elif isinstance(node, ast.JoinedStr):
         parts = [_text(item, names) if isinstance(item, ast.Constant) else DYNAMIC for item in node.values]
-        return "".join(part or "" for part in parts)
-    if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
+        result = "".join(part or "" for part in parts)
+    elif isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Mod)):
         left = _text(node.left, names)
-        if left is None:
-            return None
         right = _text(node.right, names) if isinstance(node.op, ast.Add) else ""
-        return None if right is None else left + right
-    if isinstance(node, ast.Call):
-        func = node.func
-        if isinstance(func, ast.Attribute) and func.attr in _TEXT_METHODS:
-            return _text(func.value, names)
-        if _dotted(func) in {"dedent", "textwrap.dedent", "inspect.cleandoc"} and node.args:
-            return _text(node.args[0], names)
+        result = None if left is None or right is None else left + right
+    elif isinstance(node, ast.Call):
+        result = _call_text(node, names)
+    return result
+
+
+def _call_text(node: ast.Call, names: Mapping[str, str]) -> str | None:
+    func = node.func
+    if isinstance(func, ast.Attribute) and func.attr in _TEXT_METHODS:
+        return _text(func.value, names)
+    if _dotted(func) in {"dedent", "textwrap.dedent", "inspect.cleandoc"} and node.args:
+        return _text(node.args[0], names)
     return None
 
 
@@ -661,10 +665,11 @@ class _Scanner:
 
     @staticmethod
     def _sql(chain: _Chain) -> tuple[SqlSite, ...]:
-        """Collect the literal text every ``return`` of a SQL object's ``build`` produces."""
-        if chain.base is None or getattr(chain.base, "write_strategy", "") not in _SQL_STRATEGIES:
-            return ()
-        if "build" not in chain.methods:
+        """Collect the literal SQL of a SQL object: what ``build`` returns, or a metric view's literal sources."""
+        strategy = getattr(chain.base, "write_strategy", "") if chain.base is not None else ""
+        if strategy == "metric_view":
+            return _metric_sql(chain)
+        if strategy not in _SQL_STRATEGIES or "build" not in chain.methods:
             return ()
         owner, method = chain.methods["build"]
         constants = _bound_texts(
@@ -679,6 +684,48 @@ class _Scanner:
             if text
         }
         return tuple(sorted(sites))
+
+
+def _as_query(source: str) -> str:
+    """Return ``source`` as a query: a bare table name becomes ``SELECT * FROM <name>``."""
+    words = source.split(None, 1)
+    return (
+        source
+        if not words or words[0].lower().lstrip("(") in {"select", "with", "from", ""}
+        else f"SELECT * FROM {source.strip()}"  # noqa: S608 - analysed, never executed
+    )
+
+
+def _metric_sql(chain: _Chain) -> tuple[SqlSite, ...]:
+    """Return the literal ``source``, join ``source`` and ``filter`` text of a metric view.
+
+    ``source_output`` and join ``output`` are task outputs the run resolves, so they are not SQL text.
+    """
+    sites: list[SqlSite] = []
+
+    def literal(name: str) -> tuple[_Module, ast.expr, object] | None:
+        if name not in chain.assigned:
+            return None
+        owner, expression = chain.assigned[name]
+        try:
+            return owner, expression, ast.literal_eval(expression)
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
+            return None
+
+    found = literal("source")
+    if found is not None and isinstance(found[2], str) and not literal("source_output"):
+        sites.append(SqlSite(_as_query(found[2]), found[0].relative, found[1].lineno))
+    found = literal("joins")
+    if found is not None and isinstance(found[2], (list, tuple)):
+        sites.extend(
+            SqlSite(_as_query(join["source"]), found[0].relative, found[1].lineno)
+            for join in found[2]
+            if isinstance(join, dict) and isinstance(join.get("source"), str) and "output" not in join
+        )
+    found = literal("filter")
+    if found is not None and isinstance(found[2], str):
+        sites.append(SqlSite(found[2], found[0].relative, found[1].lineno))
+    return tuple(sorted(sites))
 
 
 def _candidates(project: Project) -> Iterator[Path]:
