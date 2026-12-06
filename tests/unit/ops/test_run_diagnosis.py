@@ -118,3 +118,27 @@ def test_unreadable_or_invalid_run_ids_are_refused() -> None:
         diagnose_run(workspace({}, {}), 9)
     with pytest.raises(ValidationError, match="positive"):
         diagnose_run(workspace({}, {}), 0)
+
+
+def _cli(monkeypatch: pytest.MonkeyPatch, ws: Any) -> Any:  # noqa: ANN401
+    from bricksmith.cli.main import main  # noqa: PLC0415
+
+    monkeypatch.setattr("bricksmith.ops.cli.default_workspace", lambda _a: ws)
+    return main
+
+
+def test_cli_run_id_prints_text_and_json(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    ws = workspace(job_run(), {12: NS(error="boom", error_trace=TRACE, logs=""), 13: RuntimeError("x")})
+    main = _cli(monkeypatch, ws)
+    assert main(["--env", "free", "--profile", "p", "ops", "diagnose", "--run-id", "10"]) == 0
+    assert "task train" in capsys.readouterr().out
+    assert main(["--json", "--env", "free", "--profile", "p", "ops", "diagnose", "--run-id", "10"]) == 0
+    assert json.loads(capsys.readouterr().out)["failed_tasks"][0]["task_key"] == "train"
+
+
+def test_cli_run_id_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
+    main = _cli(monkeypatch, workspace({}, {}))
+    base = ["--env", "free", "--profile", "p", "ops", "diagnose"]
+    assert main([*base, "--run-id", "10", "--task", "x"]) == 2
+    assert main([*base]) == 2
+    assert main([*base, "--run-id", "99"]) != 0
