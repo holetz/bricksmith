@@ -1,0 +1,1 @@
+Replay keeps the plan's periods. `bricksmith run replay` of a plan made with `--period` or `--today` now plans the same periods for the tasks it redoes instead of today's. A batch plan replays as a batch over its period ends, and periods that succeeded are skipped (`done` accepts `task_id@period`). See [Planning, running and replaying tasks](docs/how-to/running.md#results).
