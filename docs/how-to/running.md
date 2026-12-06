@@ -187,6 +187,21 @@ may start while a heavier one waits for room, and a task heavier than `N` runs a
 `durations=` (for example `bricksmith.runner.schedule.durations_from_runs(read_runs(path))`) and `max_weight=` to
 `run_plan`.
 
+## Per-task Spark resource metrics
+
+`--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
+run a Spark job group of its own for all its attempts and adds one `spark` row to its report entry and its
+`task_finished` event: task and run id, job group, attempts, seconds, executor `cpu_seconds` and `run_seconds`,
+`input_bytes`, `output_bytes`, `shuffle_read_bytes`, `shuffle_write_bytes`, `memory_spill_bytes`, `disk_spill_bytes`,
+and the `jobs` and `stages` that ran (skipped stages excluded). Concurrent tasks never mix their numbers: PySpark gives
+each worker thread its own job group. A run log keeps the rows beside the durations the scheduler estimates from;
+`rows_from_runs(read_runs(path))` reads them back, one per task run.
+
+The numbers come from the driver's status tracker and its Spark UI REST API, so they need a classic `SparkContext`
+with the UI on. On serverless compute or Spark Connect, or with the UI disabled, the row says `available: false` with
+the reason in `note` and carries no numbers; collecting never changes a task's state. Jobs a task starts from threads
+it creates itself are not attributed to it.
+
 ## In a task and in a job
 
 A task receives a context with `read`, `read_external`, `read_state`, `write(name, data,

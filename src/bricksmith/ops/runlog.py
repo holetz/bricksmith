@@ -108,14 +108,18 @@ class TaskRecord:
     blocked_by: tuple[str, ...] = ()
     targets: tuple[str, ...] = ()
     blocks: tuple[str, ...] = ()
+    spark: dict[str, Any] | None = None
 
     def payload(self) -> dict[str, Any]:
-        """Return the task as JSON-able fields."""
-        return {
+        """Return the task as JSON-able fields; ``spark`` only when the run collected resource metrics."""
+        data = {
             "task_id": self.task_id, "state": self.state, "started": self.started, "finished": self.finished,
             "attempts": self.attempts, "seconds": self.seconds, "error": self.error,
             "blocked_by": list(self.blocked_by), "targets": list(self.targets), "blocks": list(self.blocks),
         }  # fmt: skip
+        if self.spark:
+            data["spark"] = dict(self.spark)
+        return data
 
 
 @dataclass
@@ -201,6 +205,8 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
         task.error = dict(data["error"]) if data.get("error") else None
         task.blocked_by = tuple(fields.get("blocked_by") or ())
         task.targets = tuple(data.get("targets") or ())
+        spark = fields.get("spark")
+        task.spark = dict(spark) if isinstance(spark, dict) else task.spark
     run.started = run.started or time
 
 

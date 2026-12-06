@@ -31,6 +31,7 @@ if TYPE_CHECKING:
     from bricksmith.plan import TableInspector
     from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.metrics import SparkMetrics
     from bricksmith.runner.periods import PeriodInspector
     from bricksmith.runner.report import RunReport
 
@@ -101,6 +102,12 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help="do not inspect the declared inputs of each task before it runs (default: a task whose input is "
         "missing or empty for its period is blocked)",
+    )
+    parser.add_argument(
+        "--spark-metrics",
+        action="store_true",
+        help="record per-task Spark resource metrics (CPU time, I/O, shuffle, spill, stages) in the report; a "
+        "session without a classic SparkContext (serverless, Spark Connect) records why there are none",
     )
     parser.add_argument("--report", help="write the run report JSON to this file")
     parser.add_argument(
@@ -274,6 +281,13 @@ def _inspector(io: TableIO) -> InputInspector:
     return SparkInputInspector(lambda: io.spark)  # type: ignore[attr-defined]
 
 
+def spark_metrics_of(io: TableIO) -> SparkMetrics:
+    """Return the per-task metrics collector over the table I/O's Spark session (resolved when a task starts)."""
+    from bricksmith.runner.metrics import SparkMetrics  # noqa: PLC0415 - only with --spark-metrics
+
+    return SparkMetrics(lambda: io.spark)  # type: ignore[attr-defined]
+
+
 def past_durations(project: Path | str) -> dict[str, float] | None:
     """Return the task durations estimated from the project's run log, or ``None`` when it holds no success yet."""
     from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415 - only when a plan is applied
@@ -309,6 +323,7 @@ def apply_from_args(
         reprocess=reprocess_periods(getattr(args, "reprocess", None)),
         durations=past_durations(args.project),
         max_weight=getattr(args, "max_weight", None),
+        spark_metrics=spark_metrics_of(io) if getattr(args, "spark_metrics", False) else None,
     )
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
