@@ -13,7 +13,8 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.params import Period
     from bricksmith.plan import PlanEntry, Target
-    from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.io import ExternalProvider, Segments, TableIO
+    from bricksmith.slicing import ExecutionSlice
 
 
 class TaskContext:
@@ -67,15 +68,29 @@ class TaskContext:
         return dict(self.entry.segments)
 
     @property
+    def slice(self) -> ExecutionSlice | None:
+        """Return the execution slice of this run (``None`` when the project declares none)."""
+        return self.execution.slice
+
+    @property
     def variant(self) -> Mapping[str, object]:
         """Return the variant parameters of this task."""
         return self.entry.variant
 
+    def _sliced(self, *names: str) -> tuple[tuple[str, tuple[str, ...]], ...]:
+        """Return the ``(column, values)`` filter of the execution slice for a declared table, else nothing."""
+        chosen = self.execution.slice
+        column = chosen.column_of(*names) if chosen is not None and not chosen.everything else None
+        return ((column, chosen.values),) if chosen is not None and column is not None else ()
+
     def _read(self, kind: str, name: str, *, segmented: bool = False) -> object:
         for binding in self.entry.reads:
             if binding.kind == kind and binding.reference == name:
+                filters = self._sliced(binding.reference, binding.physical)
                 if segmented and self.entry.segments:
-                    return self._read_segment(binding.physical)
+                    filters += self.entry.segments
+                if filters:
+                    return self._read_segment(binding.physical, filters)
                 return self.io.read(binding.physical)
         msg = f"{self.task_id} read {kind} {name!r}, which the plan did not bind to this task"
         raise ValidationError(msg)
@@ -88,19 +103,20 @@ class TaskContext:
         msg = f"{self.task_id} resolved {name!r}, which the plan did not bind to this task"
         raise ValidationError(msg)
 
-    def _read_segment(self, physical: str) -> object:
+    def _read_segment(self, physical: str, filters: Segments) -> object:
         reader = getattr(self.io, "read_segment", None)
         if not callable(reader):
             backend = type(self.io).__name__
             msg = f"{backend} cannot read by segment; read {physical!r} whole or use a backend with read_segment"
             raise ConfigError(msg)
-        return reader(physical, self.entry.segments)
+        return reader(physical, filters)
 
     def read(self, name: str, *, segmented: bool = False) -> object:
         """Read an output of another task.
 
-        With ``segmented`` in a segment rerun, only the rows whose segment columns hold the run's values
-        are read (a table with none of the segment columns is refused); in a full run it reads every row.
+        A table the project declares under ``[slice.tables]`` is read filtered to the execution slice's values
+        (whole under ``all``). With ``segmented`` in a segment rerun, only the rows whose segment columns hold the
+        run's values are read (a table with none of the segment columns is refused); in a full run it reads every row.
         """
         return self._read(DATA, name, segmented=segmented)
 
@@ -136,7 +152,11 @@ class TaskContext:
         raise ValidationError(msg)
 
     def write(self, name: str, data: object, *, operation: str | None = None) -> None:
-        """Write ``data`` to the task's own target ``name`` with a declared ``operation`` (default: the first)."""
+        """Write ``data`` to the task's own target ``name`` with a declared ``operation`` (default: the first).
+
+        A target the project declares under ``[slice.tables]`` carries the execution slice as the ``slice`` option:
+        the backend replaces only the slice's rows, refuses rows outside it and records the scope on the table.
+        """
         target = self._target(name)
         chosen = operation or target.operations[0]
         if chosen not in target.operations:
@@ -151,5 +171,10 @@ class TaskContext:
             options["provenance"] = dict(self._provenance)
         if self._sandbox is not None:
             options["sandbox"] = dict(self._sandbox)
+        scope = self.execution.slice
+        names = (target.name, target.name.rsplit(".", 1)[-1], target.physical)
+        column = scope.column_of(*names) if scope is not None else None
+        if scope is not None and column is not None:
+            options["slice"] = scope.scope(column)
         self.io.write(target.physical, data, operation=chosen, options=options)
         self.writes.append((target.physical, chosen))
