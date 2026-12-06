@@ -29,6 +29,7 @@ workspace client is built on the first workspace tool call.
 | Option | Meaning |
 | --- | --- |
 | `--project DIR` | project root holding `bricksmith.toml` (default `.`) |
+| `--description FILE` | a [project description](project-description.md) read instead of discovering task modules; `graph_lookup`, `lineage_lookup` and `catalog_lookup` answer from it (read on every call, so edits are seen); the registry still comes from `--project` |
 | `--env`, `--env-file`, `--profile`, `--target` | the explicit context of the workspace tools, resolved as by the CLI (see [Context and command line](context-and-cli.md)) |
 | `--warehouse ID` | SQL warehouse of `table_freshness` and `query` (default `$BRICKSMITH_WAREHOUSE_ID`) |
 

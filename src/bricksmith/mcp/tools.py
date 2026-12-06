@@ -77,7 +77,12 @@ class Tool:
         return dict(arguments)
 
 
-def _graph(project: Path) -> TaskGraph:
+def _graph(project: Path, description: Path | None = None) -> TaskGraph:
+    if description is not None:
+        from bricksmith.description import load_description  # noqa: PLC0415 - read per call, so edits are seen
+        from bricksmith.description.graph import graph_from_description  # noqa: PLC0415
+
+        return graph_from_description(load_description(description))
     from bricksmith.graph import load_graph  # noqa: PLC0415 - loaded per call, so project edits are seen
 
     if not (project / "bricksmith.toml").is_file():
@@ -104,9 +109,9 @@ def _table_name(graph: TaskGraph, name: str) -> str:
     raise ValidationError(msg)
 
 
-def graph_lookup(project: Path, arguments: Arguments) -> dict[str, Any]:
+def graph_lookup(project: Path, arguments: Arguments, description: Path | None = None) -> dict[str, Any]:
     """Return one task's node with its upstream and downstream tasks, or the task list without ``task``."""
-    graph = _graph(project)
+    graph = _graph(project, description)
     task = arguments.get("task")
     if task is None:
         return {
@@ -124,9 +129,9 @@ def graph_lookup(project: Path, arguments: Arguments) -> dict[str, Any]:
     }
 
 
-def lineage_lookup(project: Path, arguments: Arguments) -> dict[str, Any]:
+def lineage_lookup(project: Path, arguments: Arguments, description: Path | None = None) -> dict[str, Any]:
     """Return the producers and consumers of one table, by logical or physical name."""
-    graph = _graph(project)
+    graph = _graph(project, description)
     name = _table_name(graph, str(arguments["table"]))
     output = next(o for o in graph.outputs if o.name == name)
     consumers = {e.consumer for e in graph.edges if e.target == name}
@@ -142,13 +147,13 @@ def lineage_lookup(project: Path, arguments: Arguments) -> dict[str, Any]:
     }
 
 
-def catalog_lookup(project: Path, arguments: Arguments) -> dict[str, Any]:
+def catalog_lookup(project: Path, arguments: Arguments, description: Path | None = None) -> dict[str, Any]:
     """Return one table's catalog entry (registry columns when a registry is found), or the table list."""
     from bricksmith.catalogdocs import build_catalog, to_dict  # noqa: PLC0415 - loaded where used
     from bricksmith.registry import load_registry  # noqa: PLC0415
     from bricksmith.registry.project import project_registry  # noqa: PLC0415
 
-    graph = _graph(project)
+    graph = _graph(project, description)
     path = arguments.get("registry")
     registry = load_registry(project / path) if path else project_registry(project)
     report = to_dict(build_catalog(graph, registry))
@@ -164,22 +169,23 @@ def catalog_lookup(project: Path, arguments: Arguments) -> dict[str, Any]:
     return {"registry_loaded": report["registry_loaded"], **entry}
 
 
-def offline_tools(project: Path | str) -> tuple[Tool, ...]:
-    """Return the tools that read only the project files under ``project``."""
+def offline_tools(project: Path | str, description: Path | str | None = None) -> tuple[Tool, ...]:
+    """Return the tools that read only the project files under ``project``, or the ``description`` when given."""
     root = Path(project)
+    source = None if description is None else Path(description)
     return (
         Tool(
             "graph_lookup",
             "Read the project's task dependency graph: one task's node, upstream and downstream tasks and reads, or "
             "every task with the run order and diagnostics when no task is given. Offline; task modules are never run.",
             {"task": {"type": "string", "description": "task id (catalog.schema.name); omit to list every task"}},
-            lambda a: graph_lookup(root, a),
+            lambda a: graph_lookup(root, a, source),
         ),
         Tool(
             "lineage_lookup",
             "Find the tasks that write and read one table, and the tables upstream and downstream of it. Offline.",
             {"table": {"type": "string", "description": "logical (catalog.schema.name) or physical table name"}},
-            lambda a: lineage_lookup(root, a),
+            lambda a: lineage_lookup(root, a, source),
             required=("table",),
         ),
         Tool(
@@ -193,7 +199,7 @@ def offline_tools(project: Path | str) -> tuple[Tool, ...]:
                     "description": "registry file relative to the project (default: the project's [registry] file)",
                 },
             },
-            lambda a: catalog_lookup(root, a),
+            lambda a: catalog_lookup(root, a, source),
         ),
     )
 
