@@ -12,6 +12,11 @@ Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the
   `naming.redundant_word` and `registry.reference_unknown`. A `Table` schema entry can reference the registry
   (`{"registry": True}` or a column name) and inherits its type and comment when written with a registry. See
   [Registry and naming checks](docs/how-to/registry.md#check-the-task-graph).
+- `bricksmith ops diagnose --run-id N` diagnoses a failed Databricks job run (or one task run) from its id with the
+  explicit profile: it reads each failed task's output, strips terminal colour codes, rewrites workspace paths to
+  repo-relative ones, redacts secrets and prints the end of each traceback (`--json` for machines). The portal's Jobs
+  screen shows the same summary through a Diagnose button on each failed run (read-only, bundle runs only). The
+  report-based `--report-in ... --task` form is unchanged. See [Operations](docs/how-to/operations.md).
 - Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
   `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
   placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column

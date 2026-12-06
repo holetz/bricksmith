@@ -204,3 +204,33 @@ def test_a_read_only_portal_and_a_viewer_never_start_a_run(panel: Jobs, fake: Fa
         operator = {**viewer, TOKEN_HEADER: "good-op", EMAIL_HEADER: "op@example.com"}
         assert client.post("/api/panels/jobs/repair", headers=operator, json={"run_id": 11}).status_code == 200
     assert fake.started == [("repair", 11)]
+
+
+def _with_run_output(fake: FakeJobs) -> None:
+    """Teach the fake the two read calls the diagnosis makes: run 11 failed in task ``clean``."""
+    failed = SimpleNamespace(life_cycle_state="TERMINATED", result_state="FAILED", state_message="")
+    task = SimpleNamespace(task_key="clean", run_id=111, state=failed)
+    runs = {
+        11: SimpleNamespace(run_id=11, job_id=1, state=failed, tasks=[task], run_page_url=""),
+        30: SimpleNamespace(run_id=30, job_id=3, state=failed, tasks=[task], run_page_url=""),
+    }
+    fake.get_run = lambda run_id: runs[run_id]  # type: ignore[attr-defined]
+    trace = '\x1b[31mKeyError\x1b[0m File "/Workspace/Users/u@example.com/.bundle/demo/dev/files/src/a/b.py", line 3'
+    fake.get_run_output = lambda **_kw: SimpleNamespace(error="KeyError: x", error_trace=trace, logs="")  # type: ignore[attr-defined]
+
+
+def test_diagnose_read_summarises_a_failed_run_of_the_bundle(client: TestClient, fake: FakeJobs) -> None:
+    _with_run_output(fake)
+    found = client.get("/api/panels/jobs/diagnose?run_id=11", headers=BEARER)
+    assert found.status_code == 200
+    data = found.json()
+    assert data["state"] == "failed"
+    assert data["failed_tasks"][0]["task_key"] == "clean"
+    assert data["failed_tasks"][0]["traceback"] == 'KeyError File "src/a/b.py", line 3'
+
+
+def test_diagnose_read_refuses_foreign_runs_and_bad_ids(client: TestClient, fake: FakeJobs) -> None:
+    _with_run_output(fake)
+    assert client.get("/api/panels/jobs/diagnose?run_id=30", headers=BEARER).status_code == 404
+    assert client.get("/api/panels/jobs/diagnose?run_id=abc", headers=BEARER).status_code == 400
+    assert "Diagnose" in client.get("/screens/jobs.js", headers=BEARER).text
