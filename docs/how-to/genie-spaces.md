@@ -169,8 +169,8 @@ from bricksmith.tasks import GenieUsageTable
 
 class GenieMessages(GenieUsageTable):
     usage = "messages"
-    usage_spaces = ("<space-id>",)        # empty: every space the job identity can see
-    usage_conversations = 50              # recent conversations read per space
+    usage_spaces = ("<space-id>",)  # empty: every space the job identity can see
+    usage_conversations = 50  # recent conversations read per space
 
 
 class GenieFeedback(GenieUsageTable):
@@ -180,7 +180,7 @@ class GenieFeedback(GenieUsageTable):
 
 class GenieBenchmarks(GenieUsageTable):
     usage = "benchmarks"
-    usage_history = ".bricksmith/genie"   # every <space>/<time>-<run>.json below it
+    usage_history = ".bricksmith/genie"  # every <space>/<time>-<run>.json below it
 
 
 class GenieCost(GenieUsageTable):
