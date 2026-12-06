@@ -774,6 +774,7 @@ above zero:
 ```python
 from bricksmith.monitor.stability.bundle import stability_alerts
 
+
 def load_resources(bundle):
     return stability_alerts(
         dataset_catalog="${var.dataset_catalog}",
