@@ -136,8 +136,26 @@ Because the training run uploads the whole artifact directory, every run logs th
 
 The fit refuses (`model_invalid`) one-class labels, data the features separate (a linear predictor beyond ±30, where
 coefficients have no finite estimate), collinear or constant features (singular information) and a fit that does
-not converge in `max_iter` steps. The artifact is not an MLflow model flavor: runs, metrics and the table are
-logged, but Unity Catalog registration, which expects an MLflow model with a signature, is unproven for it.
+not converge in `max_iter` steps.
+
+### Register and score a logit model
+
+With mlflow installed (the `mlops` extra, which any registration needs), the saved artifact is also an MLflow
+`python_function` model: an `MLmodel` with a signature (the contract features in order as inputs; `score` double and
+`prediction` long as outputs), the parameters as the flavor's data and a self-contained loader module
+(`logit_pyfunc`, numpy and pandas only) as its code, so the version loads where bricksmith is not installed.
+`bricksmith model register` registers it like a scikit-learn model, and a registered version scores three ways:
+
+- bricksmith's own path (`predict_rows`, `evaluate_rows`, the `Predict` task, Spark `predict_frame`), which loads
+  `logit_model.json` with numpy;
+- `mlflow.pyfunc.load_model("models:/<name>/<version>")` or
+  `mlflow.pyfunc.spark_udf(spark, "models:/<name>/<version>", result_type="score double, prediction bigint")`;
+- `predict_in_subprocess(store, resolved, rows, adapter="logit")`, a fresh interpreter that refuses an artifact
+  trained with another adapter.
+
+Proven offline: the flavor and its signature, scoring parity between the adapter and `mlflow.pyfunc`, registration and
+fresh-process scoring on a local MLflow registry, and `spark_udf` scoring on local Spark. Unity Catalog registration
+on a real workspace is unproven: Free Edition cannot register a model version.
 
 ## Lifecycle (CLI)
 
