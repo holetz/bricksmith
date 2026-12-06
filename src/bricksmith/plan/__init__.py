@@ -8,6 +8,13 @@ from bricksmith.plan.build import (
     plan_again,
     validate_plan,
 )
+from bricksmith.plan.fallback import (
+    StaticInspector,
+    TableInspector,
+    WorkspaceInspector,
+    fallback_candidates,
+    resolve_read_fallback,
+)
 from bricksmith.plan.model import (
     PLAN_VERSION,
     Authorization,
@@ -27,11 +34,16 @@ __all__ = [
     "PlanEntry",
     "ReadBinding",
     "Selection",
+    "StaticInspector",
+    "TableInspector",
     "Target",
+    "WorkspaceInspector",
     "build_plan",
     "check_authorization",
     "declared_operations",
+    "fallback_candidates",
     "graph_fingerprint",
     "plan_again",
+    "resolve_read_fallback",
     "validate_plan",
 ]

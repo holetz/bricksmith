@@ -27,7 +27,9 @@ class Selection:
 
     ``period`` is the reference date given for the run (ISO, normalised per task, lag not applied);
     ``today`` is the date a plan without one resolved its period tasks from (lag applied);
-    ``period_exact`` (one step of a range) skips a period task whose period does not end on ``period``.
+    ``period_exact`` (one step of a range) skips a period task whose period does not end on ``period``;
+    ``fallback`` pairs each logical output a read fell back for with the read level chosen for it
+    (``""`` when no level had the table).
     """
 
     roots: tuple[str, ...] = ()
@@ -41,14 +43,17 @@ class Selection:
     period: str = ""
     today: str = ""
     period_exact: bool = False
+    fallback: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; the period fields appear only when set."""
+        """Return the serializable form; the period and fallback fields appear only when set."""
         dates = {k: v for k, v in (("period", self.period), ("today", self.today)) if v}
         exact = {"period_exact": True} if self.period_exact else {}
+        fallback = {"fallback": dict(self.fallback)} if self.fallback else {}
         return {
             **dates,
             **exact,
+            **fallback,
             "done": list(self.done),
             "downstream": self.downstream,
             "exclude": list(self.exclude),
@@ -74,6 +79,7 @@ class Selection:
             period=str(data.get("period", "")),
             today=str(data.get("today", "")),
             period_exact=bool(data.get("period_exact", False)),
+            fallback=tuple(sorted(dict(data.get("fallback") or {}).items())),
         )
 
 
@@ -113,20 +119,25 @@ class Target:
 
 @dataclass(frozen=True)
 class ReadBinding:
-    """A read a task may perform: the reference used in code and the physical object behind it."""
+    """A read a task may perform: the reference used in code and the physical object behind it.
+
+    ``level`` names the deploy target the read was bound to when the read fallback decided it.
+    """
 
     reference: str
     kind: str
     physical: str
+    level: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form."""
-        return {"kind": self.kind, "physical": self.physical, "reference": self.reference}
+        """Return the serializable form; ``level`` appears only when set."""
+        level = {"level": self.level} if self.level else {}
+        return {**level, "kind": self.kind, "physical": self.physical, "reference": self.reference}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ReadBinding:
         """Rebuild a binding from :meth:`to_dict` output."""
-        return cls(data["reference"], data["kind"], data["physical"])
+        return cls(data["reference"], data["kind"], data["physical"], str(data.get("level", "")))
 
 
 @dataclass(frozen=True)
