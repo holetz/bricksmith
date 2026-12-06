@@ -64,14 +64,12 @@ def contract_of(spec: ModelSpec) -> tuple[tuple[str, str], ...]:
     return tuple((f.name, f.type) for f in spec.features)
 
 
-def feature_frame(features: Contract, rows: Sequence[Mapping[str, Any]]) -> Any:  # noqa: ANN401
-    """Build a pandas frame in contract order and types; missing columns, nulls and string features are rejected."""
-    import pandas as pd  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
-
+def check_feature_rows(features: Contract, rows: Sequence[Mapping[str, Any]], *, adapter: str) -> None:
+    """Reject non-numeric features, and rows that lack a feature or hold a null one."""
     names = [n for n, _ in features]
     for name, kind in features:
         if kind not in NUMERIC:
-            msg = f"the scikit-learn adapter supports numeric and boolean features; {name} is {kind}"
+            msg = f"the {adapter} adapter supports numeric and boolean features; {name} is {kind}"
             raise FeatureContractError(msg)
     for index, row in enumerate(rows):
         missing = [n for n in names if n not in row]
@@ -82,6 +80,14 @@ def feature_frame(features: Contract, rows: Sequence[Mapping[str, Any]]) -> Any:
         if nulls:
             msg = f"row {index} has null features: {', '.join(nulls)}"
             raise FeatureContractError(msg)
+
+
+def feature_frame(features: Contract, rows: Sequence[Mapping[str, Any]]) -> Any:  # noqa: ANN401
+    """Build a pandas frame in contract order and types; missing columns, nulls and string features are rejected."""
+    import pandas as pd  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+    check_feature_rows(features, rows, adapter="scikit-learn")
+    names = [n for n, _ in features]
     dtypes = {"int": "int32", "bigint": "int64", "smallint": "int16", "tinyint": "int8", "float": "float32"}
     frame = pd.DataFrame({n: [r[n] for r in rows] for n in names}, columns=pd.Index(names))
     return frame.astype({n: dtypes.get(k, "bool" if k == "boolean" else "float64") for n, k in features})
@@ -95,6 +101,22 @@ def _auc(labels: Sequence[int], scores: Sequence[float]) -> float | None:
         return None
     wins = sum((p > n) + 0.5 * (p == n) for p in pos for n in neg)
     return wins / (len(pos) * len(neg))
+
+
+def binary_metrics(labels: Sequence[int], outputs: Sequence[Mapping[str, Any]]) -> dict[str, float | None]:
+    """Return accuracy, ROC AUC (None with one class), log loss, positive rate and row count of scored rows."""
+    scores = [o["score"] for o in outputs]
+    eps = 1e-15
+    pairs = zip(scores, labels, strict=True)
+    loss = -sum(math.log(min(max(s if y else 1 - s, eps), 1)) for s, y in pairs) / len(labels)
+    correct = sum(o["prediction"] == y for o, y in zip(outputs, labels, strict=True))
+    return {
+        "accuracy": correct / len(labels),
+        "auc": _auc(labels, scores),
+        "log_loss": loss,
+        "positive_rate": sum(labels) / len(labels),
+        "rows": float(len(labels)),
+    }
 
 
 class SklearnAdapter:
@@ -122,21 +144,7 @@ class SklearnAdapter:
         self, model: object, features: Contract, label: str, rows: Sequence[Mapping[str, Any]]
     ) -> dict[str, float | None]:
         """Return accuracy, ROC AUC (None with one class), log loss and the positive rate."""
-        labels = [int(r[label]) for r in rows]
-        out = self.predict(model, features, rows)
-        scores = [o["score"] for o in out]
-        eps = 1e-15
-        loss = -sum(math.log(min(max(s if y else 1 - s, eps), 1)) for s, y in zip(scores, labels, strict=True)) / len(
-            labels
-        )
-        correct = sum(o["prediction"] == y for o, y in zip(out, labels, strict=True))
-        return {
-            "accuracy": correct / len(labels),
-            "auc": _auc(labels, scores),
-            "log_loss": loss,
-            "positive_rate": sum(labels) / len(labels),
-            "rows": float(len(labels)),
-        }
+        return binary_metrics([int(r[label]) for r in rows], self.predict(model, features, rows))
 
     def predict(self, model: object, features: Contract, rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
         """Return the positive-class probability and the 0.5-threshold class for each row."""
