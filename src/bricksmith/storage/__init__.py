@@ -9,6 +9,7 @@ from bricksmith.storage.history import (
     table_history,
 )
 from bricksmith.storage.plan import Step, WritePlan, ensure_authorized, plan_write, scd2_invariant_steps
+from bricksmith.storage.provenance import WriteProvenance, read_all, read_provenance
 from bricksmith.storage.registry_sync import apply_registry_metadata, plan_registry_metadata
 from bricksmith.storage.scd2 import scd2_violations
 from bricksmith.storage.spark import HookEvent, SparkTableIO, WriteResult
@@ -24,6 +25,7 @@ __all__ = [
     "Window",
     "WriteCheckError",
     "WritePlan",
+    "WriteProvenance",
     "WriteResult",
     "WriteSpec",
     "WriteSpecError",
@@ -35,6 +37,8 @@ __all__ = [
     "plan_restore",
     "plan_retention",
     "plan_write",
+    "read_all",
+    "read_provenance",
     "run_plan",
     "scd2_invariant_steps",
     "scd2_violations",
