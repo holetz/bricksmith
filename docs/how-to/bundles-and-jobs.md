@@ -243,7 +243,7 @@ core = "core"
 
 [targets.dev]
 catalog_prefix = "dev_"      # prepended to every physical catalog
-schema_prefix = "{user}_"    # {user} and {branch} come from BRICKSMITH_USER / BRICKSMITH_BRANCH
+schema_prefix = "{user}_"    # {user}, {branch}, {workitem} and {variant} come from BRICKSMITH_<NAME>
 read_fallback = ["shared", "prod"]
 
 [targets.dev.mappings.schemas]
@@ -258,7 +258,9 @@ core = "core_shared"
 The target is the one in force: `--target` or `BRICKSMITH_TARGET`. A name is resolved in this order: an
 explicit context mapping wins as written; otherwise the target's mapping, then `[mappings]`, then the logical
 name, with the target's prefix in front. Placeholder values are lowercased and every character outside
-`[a-z0-9_]` becomes `_`, so `BRICKSMITH_BRANCH=feature/ABC-1` gives `feature_abc_1`. A missing value fails
+`[a-z0-9_]` becomes `_`, so `BRICKSMITH_BRANCH=feature/ABC-1` gives `feature_abc_1`. `{workitem}` and `{variant}`
+(`BRICKSMITH_WORKITEM`, `BRICKSMITH_VARIANT`) let a chain such as `read_fallback = ["variant", "prod"]` name each level
+per work item and variant; the plan prints which level every input is read from. A missing value fails
 with a configuration error. A target with no `[targets]` table, or no target at all, keeps the
 `[mappings]` names. `bricksmith bundle resources --target dev`, `bricksmith tasks graph --target dev` and
 `bricksmith run plan --target dev` all use the same names.

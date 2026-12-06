@@ -105,3 +105,40 @@ def test_a_target_without_fallback_never_builds_an_inspector(
     plan = json.loads(capsys.readouterr().out)
     assert {i["code"] for i in plan["issues"]} == {"missing_upstream"}
     assert "fallback" not in plan["selection"]
+
+
+def test_a_three_level_chain_with_work_item_and_variant_names_resolves_offline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = project(tmp_path)
+    (root / "bricksmith.toml").write_text(
+        textwrap.dedent(
+            """
+            [targets.dev]
+            schema_prefix = "{workitem}_"
+            read_fallback = ["variant", "prod"]
+
+            [targets.variant]
+            schema_prefix = "{workitem}_{variant}_"
+
+            [targets.prod]
+            """
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("BRICKSMITH_WORKITEM", "WI-7")
+    monkeypatch.setenv("BRICKSMITH_VARIANT", "blue")
+    monkeypatch.setattr(
+        service, "inspector_factory", lambda _: StaticInspector.of(["core.wi_7_blue_sales.orders", "core.sales.orders"])
+    )
+    assert main([*plan_args(root, "--target", "dev"), "--json"]) == EXIT_OK
+    plan = json.loads(capsys.readouterr().out)
+    entry = next(e for e in plan["entries"] if e["task_id"] == "core.sales.totals")
+    assert entry["reads"] == [
+        {"kind": "data", "level": "variant", "physical": "core.wi_7_blue_sales.orders", "reference": "orders"}
+    ]
+    assert [t["physical"] for t in entry["targets"]] == ["core.wi_7_sales.totals"]
+    assert plan["selection"]["fallback"] == {"core.sales.orders": "variant"}
+
+    assert main(plan_args(root, "--target", "dev")) == EXIT_OK
+    assert "<- core.wi_7_blue_sales.orders (read from variant)" in capsys.readouterr().out
