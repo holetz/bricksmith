@@ -23,6 +23,7 @@ from bricksmith.errors import ConfigError
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
+    from bricksmith.description.model import ProjectDescription
     from bricksmith.graph import TaskGraph
 
 PROJECT_FILE = "bricksmith.toml"
@@ -360,17 +361,35 @@ def _named(text: str, terms: Iterable[str]) -> bool:
 
 
 def select_from(
-    root: Path | str, changes: ChangeSet, files: Sequence[str], settings: AffectedSettings
+    root: Path | str,
+    changes: ChangeSet,
+    files: Sequence[str],
+    settings: AffectedSettings,
+    description: ProjectDescription | None = None,
 ) -> AffectedReport:
-    """Map ``changes`` to what they affect in the project under ``root``, whose files are ``files``."""
+    """Map ``changes`` to what they affect in the project under ``root``, whose files are ``files``.
+
+    A ``description`` replaces task discovery: the graph comes from it and no task module is imported.
+    """
     from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when the selection runs
 
     project = Path(root).resolve()
     selection = _Selection(project, changes, files, settings)
     affected = selection.run()
     everything = bool(selection.reasons)
-    graph = load_graph(project)
     findings = selection.findings
+    if description is None:
+        graph = load_graph(project)
+    else:
+        from bricksmith.description.graph import graph_from_description  # noqa: PLC0415 - only for a description
+
+        graph = graph_from_description(description)
+        unplaced = sorted(task.id for task in description.tasks if task.path is None)
+        if unplaced:
+            findings.append(
+                f"{len(unplaced)} described task(s) have no path, so no changed file selects them directly: "
+                + ", ".join(unplaced)
+            )
     spaces = _genie(project, findings)
     dashboards = _dashboards(project, settings.dashboards, findings)
     if everything:
@@ -417,18 +436,24 @@ def select_from(
     )
 
 
-def select_affected(root: Path | str, base: str, settings: AffectedSettings | None = None) -> AffectedReport:
+def select_affected(
+    root: Path | str,
+    base: str,
+    settings: AffectedSettings | None = None,
+    description: ProjectDescription | None = None,
+) -> AffectedReport:
     """Select what the working tree under ``root`` affects against the merge base of ``base`` and ``HEAD``.
 
     Each changed path is classified in this order: an ``ignore`` glob selects nothing; ``bricksmith.toml``,
     ``pyproject.toml``, ``uv.lock``, a ``conftest.py`` or a ``global`` glob selects everything, as does a deleted
     module; a Python file selects the files that import it, transitively; a file under a docs root selects that doc;
     a file under a tests root selects the tests of its folder; a file inside a Python package counts as a change of
-    the package; a file a test names selects that test; anything else selects everything.
+    the package; a file a test names selects that test; anything else selects everything. With a ``description`` the
+    tasks come from it instead of discovery.
     """
     project = Path(root).resolve()
     chosen = settings if settings is not None else load_affected_settings(project)
-    return select_from(project, changed_paths(project, base), project_files(project), chosen)
+    return select_from(project, changed_paths(project, base), project_files(project), chosen, description)
 
 
 __all__ = [

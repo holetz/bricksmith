@@ -55,12 +55,18 @@ def _render(args: argparse.Namespace) -> int:
     if args.pages and (args.output or args.format == "json" or args.json):
         msg = "--pages writes Markdown pages; it cannot be combined with --output, --format json or --json"
         raise UsageError(msg)
-    config = Path(args.project) / "bricksmith.toml"
-    if not config.is_file():
-        msg = f"{config} not found: --project must be a project root holding bricksmith.toml"
-        raise ConfigError(msg)
     registry = load_registry(args.registry) if args.registry else None
-    graph = load_graph(args.project, today=_CATALOG_DATE)
+    if args.description:
+        from bricksmith.description import load_description  # noqa: PLC0415
+        from bricksmith.description.graph import graph_from_description  # noqa: PLC0415
+
+        graph = graph_from_description(load_description(Path(args.description)))
+    else:
+        config = Path(args.project) / "bricksmith.toml"
+        if not config.is_file():
+            msg = f"{config} not found: --project must be a project root holding bricksmith.toml"
+            raise ConfigError(msg)
+        graph = load_graph(args.project, today=_CATALOG_DATE)
     provenance, details = _live(args, graph) if args.live else (None, None)
     report = build_catalog(graph, registry, provenance, details)
     if args.pages:
@@ -84,6 +90,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     commands = group.add_subparsers(dest="command", required=True)
     render = commands.add_parser("render", help="render the catalog as Markdown or JSON", parents=[global_parent()])
     render.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    render.add_argument(
+        "--description",
+        help="read tasks, outputs and edges from this project description JSON instead of discovering task modules",
+    )
     render.add_argument("--registry", help="column registry TOML; absent means incomplete metadata")
     render.add_argument("--format", choices=("markdown", "json"), default="markdown")
     render.add_argument(

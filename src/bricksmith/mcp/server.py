@@ -129,6 +129,10 @@ def build_parser() -> argparse.ArgumentParser:
     """Return the ``bricksmith-mcp`` argument parser."""
     parser = argparse.ArgumentParser(prog="bricksmith-mcp", description="Read-only MCP server (stdio) over bricksmith.")
     parser.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    parser.add_argument(
+        "--description",
+        help="project description JSON read instead of discovering task modules (the registry stays from --project)",
+    )
     parser.add_argument("--env", help="environment to activate for the workspace tools (default: free)")
     parser.add_argument("--env-file", help="dotenv file to load explicitly")
     parser.add_argument("--profile", help="Databricks profile (overrides the environment's)")
@@ -155,7 +159,7 @@ def build_tools(args: argparse.Namespace) -> list[Tool]:
     """Return the tools this server exposes for the parsed arguments; nothing connects here."""
     from bricksmith.mcp.workspace import Workspace, workspace_tools  # noqa: PLC0415 - keeps the module light
 
-    return [*offline_tools(args.project), *workspace_tools(Workspace(_client(args), args.warehouse))]
+    return [*offline_tools(args.project, args.description), *workspace_tools(Workspace(_client(args), args.warehouse))]
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -33,7 +33,8 @@ task's successful run seconds, newest first, as its `history`; tasks the project
 
 - **`tasks`** — `id` (unique), `name`, `kind` (free text: what the engine calls it), `outputs` (logical
   names), `enabled` (default `true`), optional `scope`, `duration_seconds` and, from version 2, `history`: the seconds of the task's successful runs,
-  newest first (default empty).
+  newest first (default empty). From version 2 a task may also carry its source `path` (project-relative) with its
+  `line`; `line` needs `path`. A bricksmith export fills both.
 - **`outputs`** — the logical `name`, the `physical` object it maps to, its `producers` (task ids) and its
   declared `columns` (`name`, `type`, optional `comment`). Empty `columns` means *undeclared*, not *no
   columns*.
@@ -65,8 +66,8 @@ publishes a new version with a migration note here; within a version, nothing ch
 
 ### Migration notes
 
-- **1 → 2.** Version 2 adds the optional task key `history`. A version 1 document loads unchanged (its tasks have
-  no history) and is still checked as version 1, so it cannot carry `history`. Export and `to_dict` always write
+- **1 → 2.** Version 2 adds the optional task keys `history`, `path` and `line`. A version 1 document loads unchanged (its tasks have
+  no history) and is still checked as version 1, so it cannot carry them. Export and `to_dict` always write
   version 2. A reader pinned to version 1 refuses a version 2 document; widen its supported list to read it.
 
 ### Estimates from a description
@@ -75,6 +76,13 @@ publishes a new version with a migration note here; within a version, nothing ch
 10 most recent `history` entries, else its `duration_seconds`; a task with neither is left out. A description
 exported from a run log (`--history`) estimates the same durations as that run log, so schedule estimates and the
 load sheet work from a description alone.
+
+## Who reads it
+
+`bricksmith tasks affected` and `tasks list --affected` ([Affected selection](affected.md)), `catalog render`
+([Catalog](catalog.md)) and `bricksmith-mcp` ([MCP server](mcp-server.md)) each take `--description FILE` in place of
+task discovery. A description alone is enough: no task module has to be present. Affected selection needs each task's
+`path` to map a changed file to it; a task without one is only selected downstream of another.
 
 ## JSON Schema (version 2)
 
@@ -85,7 +93,7 @@ task of the same document).
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "additionalProperties": false,
-  "description": "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. Cross-references (producers, consumers, job tasks) must name tasks of the same document. A task's history is a key of version 2 only; the loader refuses it in a version 1 document.",
+  "description": "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. Cross-references (producers, consumers, job tasks) must name tasks of the same document. A task's history, path and line are keys of version 2 only; the loader refuses it in a version 1 document.",
   "properties": {
     "edges": {
       "items": {
@@ -255,6 +263,10 @@ task of the same document).
             "minLength": 1,
             "type": "string"
           },
+          "line": {
+            "minimum": 1,
+            "type": "integer"
+          },
           "name": {
             "minLength": 1,
             "type": "string"
@@ -265,6 +277,10 @@ task of the same document).
               "type": "string"
             },
             "type": "array"
+          },
+          "path": {
+            "minLength": 1,
+            "type": "string"
           },
           "scope": {
             "minLength": 1,

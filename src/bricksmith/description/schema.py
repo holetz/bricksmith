@@ -16,7 +16,7 @@ _SCHEMA: dict[str, object] = {
     "description": (
         "A project's tasks, logical outputs, edges and jobs, independent of the engine that runs them. "
         "Cross-references (producers, consumers, job tasks) must name tasks of the same document. "
-        "A task's history is a key of version 2 only; the loader refuses it in a version 1 document."
+        "A task's history, path and line are keys of version 2 only; the loader refuses it in a version 1 document."
     ),
     "type": "object",
     "additionalProperties": False,
@@ -38,6 +38,8 @@ _SCHEMA: dict[str, object] = {
                     "enabled": {"type": "boolean", "default": True},
                     "scope": _NULLABLE_TEXT,
                     "duration_seconds": {"type": ["number", "null"], "minimum": 0},
+                    "path": _TEXT,
+                    "line": {"type": "integer", "minimum": 1},
                     "history": {
                         "description": "Seconds of the task's successful runs, most recent first. Version 2 only.",
                         "type": "array",
