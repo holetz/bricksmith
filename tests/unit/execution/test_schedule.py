@@ -9,12 +9,13 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.context import ExecutionContext
-from bricksmith.errors import ValidationError
+from bricksmith.errors import EXIT_OK, ValidationError
 from bricksmith.graph import load_graph
-from bricksmith.ops.runlog import parse_runs
+from bricksmith.ops.runlog import DEFAULT_PATH, parse_runs
 from bricksmith.plan import PlanEntry, build_plan
-from bricksmith.runner import InMemoryTableIO, run_plan
+from bricksmith.runner import InMemoryTableIO, RunReport, run_plan, service
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.schedule import DEFAULT_SECONDS, durations_from_runs, pick, remaining_paths, weight_of
 
@@ -229,3 +230,32 @@ def test_run_plan_refuses_a_bad_weight_limit_or_weight(tmp_path: Path) -> None:
         run_plan(plan, project_root=root, execution=CTX, table_io=InMemoryTableIO(), max_weight=0)
     with pytest.raises(ValidationError, match="weight"):
         run_plan(plan, project_root=root, execution=CTX, table_io=InMemoryTableIO())
+
+
+# --- CLI -----------------------------------------------------------------------------------------------------------
+
+
+def test_apply_reads_the_run_log_and_passes_max_weight(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = write_project(tmp_path / "project", {"a.py": task_file("a"), "b.py": task_file("b", reads="a_t")})
+    assert service.past_durations(root) is None  # no run log yet
+    store = root / DEFAULT_PATH
+    store.parent.mkdir(parents=True)
+    store.write_text("\n".join(log_lines([(tid("a"), "succeeded", 3.0), (tid("b"), "succeeded", 8.0)])) + "\n")
+    assert service.past_durations(root) == {tid("a"): 3.0, tid("b"): 8.0}
+
+    seen: dict[str, object] = {}
+
+    def fake_apply(plan: Plan, _graph: object, **options: object) -> RunReport:
+        seen.update(options)
+        return RunReport(plan.fingerprint, dry_run=True, concurrency=1, results=())
+
+    monkeypatch.setattr(service, "apply_plan", fake_apply)
+    plan_file = tmp_path / "plan.json"
+    plan_file.write_text(plan_of(root).to_json(), encoding="utf-8")
+    args = ["--json", "run", "apply", "--project", str(root), "--plan", str(plan_file), "--max-weight", "4"]
+    assert main(args) == EXIT_OK
+    capsys.readouterr()
+    assert seen["max_weight"] == 4
+    assert seen["durations"] == {tid("a"): 3.0, tid("b"): 8.0}
