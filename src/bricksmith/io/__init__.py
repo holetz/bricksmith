@@ -13,6 +13,7 @@ from bricksmith.io.credentials import (
     WorkspaceSource,
     chain_resolver,
 )
+from bricksmith.io.database import ColumnInfo, DatabaseConnector
 from bricksmith.io.errors import (
     IoError,
     LimitExceededError,
@@ -21,6 +22,7 @@ from bricksmith.io.errors import (
     SecretError,
     TransientIoError,
 )
+from bricksmith.io.jdbc import JdbcPartitioning, SparkJdbcSource
 from bricksmith.io.materialize import MaterializationPolicy, Materializer
 from bricksmith.io.resources import ExternalResources, IoLink, io_lineage
 from bricksmith.io.secrets import Redactor, SecretRef, workspace_resolver
@@ -53,8 +55,10 @@ __all__ = [
     "Batch",
     "BookmarkState",
     "BookmarkStore",
+    "ColumnInfo",
     "CredentialChain",
     "CredentialSource",
+    "DatabaseConnector",
     "EnvSource",
     "ExternalResources",
     "FileBookmarkStore",
@@ -64,6 +68,7 @@ __all__ = [
     "IoError",
     "IoLink",
     "IoRetry",
+    "JdbcPartitioning",
     "KeyringSource",
     "LimitExceededError",
     "Limits",
@@ -77,6 +82,7 @@ __all__ = [
     "SecretRef",
     "Sink",
     "Source",
+    "SparkJdbcSource",
     "SqlConnector",
     "SqlSink",
     "SqlSource",

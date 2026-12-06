@@ -2,6 +2,8 @@
 763c68885d94d5f1a0cf254e4237608c8a0854f9:tests/unit/io/test_secrets.py:generic-api-key:32
 # Content hash of common/access.py in the quenching deploy manifest; the file name trips the rule.
 7b286a23765eaddc8979fd8168774f9ead61a86c:.agents/.quenching-deploy.json:generic-api-key:55
+# Synthetic token in the Spark JDBC secret-handling tests; not a credential.
+592b6a3b7ec7395d2c1a9e3e5110658fb726eacd:tests/unit/io/test_jdbc.py:generic-api-key:19
 # Synthetic dedupe key of the alert-card golden files (spec 325); not a credential.
 dff56d0f5019e5d4ff3aa57046ecbfb229f9823d:tests/fixtures/ops/chat_card_full.json:generic-api-key:2
 dff56d0f5019e5d4ff3aa57046ecbfb229f9823d:tests/fixtures/ops/chat_card_bounded.json:generic-api-key:2

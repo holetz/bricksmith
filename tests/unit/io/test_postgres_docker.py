@@ -119,3 +119,26 @@ def test_interrupted_transfer_then_replay_is_exactly_once(postgres: dict[str, ob
     assert again.rows == 0
     assert password not in repr(report.to_dict())
     admin.close()
+
+
+def test_introspection_and_guarded_delete(postgres: dict[str, object]) -> None:
+    psycopg = pytest.importorskip("psycopg")
+    connector = SqlConnector(psycopg.connect, postgres, paramstyle="format")
+    assert connector.dialect == "ansi"
+    admin = psycopg.connect(**postgres)  # type: ignore[arg-type]
+    admin.execute("CREATE TABLE crates (id BIGINT PRIMARY KEY, bay TEXT NOT NULL, tag TEXT)")
+    admin.execute("INSERT INTO crates VALUES (1, 'a', NULL), (2, 'a', 'x'), (3, 'b', NULL)")
+    admin.commit()
+    try:
+        assert connector.table_exists("crates")
+        assert connector.table_exists("public.crates")
+        assert not connector.table_exists("absent")
+        assert [(c.name, c.type, c.nullable) for c in connector.columns("crates")] == [
+            ("id", "bigint", False), ("bay", "text", False), ("tag", "text", True),
+        ]  # fmt: skip
+        assert connector.delete_where("crates", {"bay": "a", "tag": None}) == 1
+        assert admin.execute("SELECT id FROM crates ORDER BY id").fetchall() == [(2,), (3,)]
+    finally:
+        admin.execute("DROP TABLE crates")
+        admin.commit()
+        admin.close()

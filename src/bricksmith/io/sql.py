@@ -10,11 +10,19 @@ from __future__ import annotations
 
 import contextlib
 import json
-import re
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ValidationError
 from bricksmith.io.contracts import Batch, Managed, classify
+from bricksmith.io.database import (
+    ColumnInfo,
+    check_dialect,
+    delete_statement,
+    has_table,
+    infer_dialect,
+    quote_identifier,
+    read_columns,
+)
 from bricksmith.io.errors import IoError
 from bricksmith.io.secrets import Redactor, describe_params, resolve_params
 
@@ -24,25 +32,16 @@ if TYPE_CHECKING:
     from bricksmith.io.secrets import SecretResolver
 
 LEDGER = "bricksmith_io_ledger"
-_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)?")
 _PLACEHOLDERS = {"qmark": "?", "format": "%s"}
 
 
-def quote_identifier(name: str) -> str:
-    """Return ``name`` (``table`` or ``schema.table``) double-quoted; anything else is rejected."""
-    if not _IDENT.fullmatch(name):
-        msg = f"{name!r} is not a plain identifier (letters, digits, underscore, optional schema prefix)"
-        raise ValidationError(msg)
-    return ".".join(f'"{part}"' for part in name.split("."))
-
-
 class SqlConnector:
-    """Opens DB-API connections with secrets resolved at point of use.
+    """Opens DB-API connections with secrets resolved at point of use; a :class:`DatabaseConnector`.
 
     Resolved values are never kept except inside the :class:`Redactor`, which only scrubs text.
     """
 
-    def __init__(
+    def __init__(  # noqa: PLR0913 - one keyword per connection setting
         self,
         driver: Callable[..., Any],
         params: Mapping[str, object],
@@ -50,8 +49,13 @@ class SqlConnector:
         paramstyle: str = "qmark",
         resolver: SecretResolver | None = None,
         redactor: Redactor | None = None,
+        dialect: str | None = None,
     ) -> None:
-        """Bind a ``connect`` callable, its keyword ``params`` and the driver's ``paramstyle`` (qmark or format)."""
+        """Bind a ``connect`` callable, its keyword ``params`` and the driver's ``paramstyle`` (qmark or format).
+
+        ``dialect`` (``sqlite`` or ``ansi``) picks the introspection queries; it is inferred from the
+        driver's module when omitted.
+        """
         if paramstyle not in _PLACEHOLDERS:
             msg = f"paramstyle must be one of {sorted(_PLACEHOLDERS)}"
             raise ValidationError(msg)
@@ -61,6 +65,7 @@ class SqlConnector:
         self.placeholder = _PLACEHOLDERS[paramstyle]
         self._resolver = resolver
         self.redactor = redactor or Redactor()
+        self.dialect = check_dialect(dialect) if dialect is not None else infer_dialect(driver)
 
     def connect(self) -> Any:  # noqa: ANN401 - a DB-API connection has no common static type
         """Resolve secrets and open a connection; failures are classified and scrubbed."""
@@ -75,6 +80,56 @@ class SqlConnector:
     def describe(self) -> dict[str, object]:
         """Return the parameters for reports, with references and credential-like names masked."""
         return describe_params(self._params)
+
+    def _session[T](self, action: Callable[[Any], T]) -> T:
+        """Run ``action`` on a fresh connection, commit, and close; roll back and classify on failure."""
+        conn = self.connect()
+        try:
+            result = action(conn)
+            conn.commit()
+        except Exception as error:
+            with contextlib.suppress(Exception):  # the original failure is what matters
+                conn.rollback()
+            if isinstance(error, (IoError, ValidationError)):
+                raise
+            raise classify(error, self.redactor.scrub) from None
+        finally:
+            with contextlib.suppress(Exception):  # closing a broken connection is best effort
+                conn.close()
+        return result
+
+    def table_exists(self, table: str) -> bool:
+        """Whether ``table`` (``table`` or ``schema.table``) exists as a table or view."""
+        quote_identifier(table)
+        return self._session(lambda conn: has_table(conn, self.dialect, table, self.placeholder))
+
+    def columns(self, table: str) -> tuple[ColumnInfo, ...]:
+        """Return the columns of ``table`` in declared order (name, declared type, nullable); empty when absent."""
+        quote_identifier(table)
+        return self._session(lambda conn: read_columns(conn, self.dialect, table, self.placeholder))
+
+    def delete_where(self, table: str, equals: Mapping[str, object]) -> int:
+        """Delete the rows of ``table`` matching every ``column = value`` in one transaction; return the count.
+
+        A ``None`` value matches ``IS NULL``. An empty ``equals`` is refused, so this never empties a table,
+        and every column must exist (a database that reads an unknown quoted name as text cannot widen it).
+        """
+        sql, args = delete_statement(table, equals, self.placeholder)
+
+        def run(conn: Any) -> int:  # noqa: ANN401 - DB-API connection
+            known = {column.name for column in read_columns(conn, self.dialect, table, self.placeholder)}
+            unknown = sorted(set(equals) - known)
+            if not known or unknown:
+                msg = f"delete_where on {table!r}: unknown table or columns {unknown or sorted(equals)}"
+                raise ValidationError(msg)
+            cursor = conn.cursor()
+            try:
+                cursor.execute(sql, args)
+                return int(cursor.rowcount)
+            finally:
+                cursor.close()
+
+        return self._session(run)
 
 
 class _SqlAdapter(Managed):
