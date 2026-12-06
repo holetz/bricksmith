@@ -40,7 +40,7 @@ def run_entrypoint(
     parser.add_argument("--plan", help="reviewed plan file; without it the selection options build one")
     try:
         args = parser.parse_args(args_list)
-        plans, graph = selected_plans(args)
+        plans, graph = selected_plans(args, table_io)
         return apply_plans(args, plans, graph, table_io, externals)
     except BricksmithError as error:
         emit_error(error, as_json="--json" in args_list)

@@ -27,7 +27,8 @@ class Selection:
 
     ``period`` is the reference date given for the run (ISO, normalised per task, lag not applied);
     ``today`` is the date a plan without one resolved its period tasks from (lag applied);
-    ``period_exact`` (one step of a range) skips a period task whose period does not end on ``period``.
+    ``period_exact`` (one step of a range) skips a period task whose period does not end on ``period``;
+    ``present`` lists the ``task_id@period`` pairs skipped because the period already had rows.
     """
 
     roots: tuple[str, ...] = ()
@@ -41,14 +42,17 @@ class Selection:
     period: str = ""
     today: str = ""
     period_exact: bool = False
+    present: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form; the period fields appear only when set."""
         dates = {k: v for k, v in (("period", self.period), ("today", self.today)) if v}
         exact = {"period_exact": True} if self.period_exact else {}
+        present = {"present": list(self.present)} if self.present else {}
         return {
             **dates,
             **exact,
+            **present,
             "done": list(self.done),
             "downstream": self.downstream,
             "exclude": list(self.exclude),
@@ -74,6 +78,7 @@ class Selection:
             period=str(data.get("period", "")),
             today=str(data.get("today", "")),
             period_exact=bool(data.get("period_exact", False)),
+            present=tuple(data.get("present", ())),
         )
 
 

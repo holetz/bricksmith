@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
@@ -29,6 +30,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.graph import TaskGraph, TaskNode
+    from bricksmith.runner.periods import PeriodInspector
 
 DEFAULT_OPERATION = "write"
 
@@ -177,6 +179,9 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     period: date | None = None,
     period_exact: bool = False,
     today: date | None = None,
+    inspector: PeriodInspector | None = None,
+    present: Sequence[str] = (),
+    force: bool = False,
 ) -> Plan:
     """Select ``roots`` (all tasks when empty), close them over data and ``after`` edges and decide each action.
 
@@ -189,7 +194,9 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     variant. ``include``/``exclude`` filter the closure (roots too). Disabled tasks, static tasks that
     are not roots (unless ``include_static``), ``done`` tasks and workflow tasks (which run only in a
     deployed job) are listed as ``skip`` with a reason.
-    An incomplete closure is an error issue unless ``partial`` downgrades it to a warning. The plan is
+    With an ``inspector`` a period task whose period already has rows is skipped (unless ``force``); the
+    skipped ``task_id@period`` pairs are kept in the selection, and ``present`` replays them without the
+    inspector. An incomplete closure is an error issue unless ``partial`` downgrades it to a warning. The plan is
     always returned, never raised for project findings; ``plan.errors`` tells whether it can be applied.
     """
     selection = Selection(
@@ -201,6 +208,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         include_static,
         partial,
         tuple(sorted(done)),
+        present=tuple(sorted(present)),
         **_reference(graph, period, today, exact=period_exact),
     )
     fingerprint = graph_fingerprint(graph)
@@ -233,18 +241,31 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     if not selected and not issues:
         issues.append(Issue("empty_selection", ERROR, "the selection matches no task", ""))
 
+    order = [task_id for task_id in graph.order() if task_id in selected]
+    entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection)
+    written = _present_periods(graph, entries, inspector) if inspector is not None and not force else []
+    if written:
+        selection = replace(selection, present=tuple(sorted({*selection.present, *written})))
+        entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection)
+    issues.extend(found)
+    issues.extend(_closure_issues(entries, WARNING if partial else ERROR))
+    return Plan(selection, fingerprint, tuple(entries), tuple(issues))
+
+
+def _entries_for(
+    graph: TaskGraph, order: Sequence[str], root_ids: set[str], upstream_of_roots: set[str], selection: Selection
+) -> tuple[list[PlanEntry], list[Issue]]:
+    """Return the plan entries of the selected tasks in ``order`` and the issues their declarations raise."""
     entries: list[PlanEntry] = []
-    for task_id in graph.order():
-        if task_id not in selected:
-            continue
+    found: list[Issue] = []
+    for task_id in order:
         node = graph.task(task_id)
         by = "root" if task_id in root_ids else ("upstream" if task_id in upstream_of_roots else "downstream")
         resolved = _resolved_period(node, selection)
         action, reason = _action(node, is_root=task_id in root_ids, selection=selection, period=resolved)
-        entries.append(_entry(graph, node, action, reason, by, issues=issues, period=resolved))
-        issues.extend(_start_issues(node, action, resolved))
-    issues.extend(_closure_issues(entries, WARNING if partial else ERROR))
-    return Plan(selection, fingerprint, tuple(entries), tuple(issues))
+        entries.append(_entry(graph, node, action, reason, by, issues=found, period=resolved))
+        found.extend(_start_issues(node, action, resolved))
+    return entries, found
 
 
 def _reference(graph: TaskGraph, period: date | None, today: date | None, *, exact: bool) -> dict[str, Any]:
@@ -274,9 +295,30 @@ def _action(node: TaskNode, *, is_root: bool, selection: Selection, period: Peri
         return SKIP, "static output; not recomputed"
     if node.kind in JOB_FIELDS:
         return SKIP, f"{node.kind} workflow task; runs only in a deployed job"
-    if period and selection.period_exact and period.key != selection.period:
-        return SKIP, f"no {period.type} period ends on {selection.period}"
-    return RUN, "selected"
+    reason = _period_skip(node, selection, period)
+    return (SKIP, reason) if reason else (RUN, "selected")
+
+
+def _period_skip(node: TaskNode, selection: Selection, period: Period | None) -> str:
+    """Return why a period task does not run for ``period`` (not this step's, or already written), else ``""``."""
+    if period is None:
+        return ""
+    if selection.period_exact and period.key != selection.period:
+        return f"no {period.type} period ends on {selection.period}"
+    return f"period {period.key} already has rows" if f"{node.id}@{period.key}" in selection.present else ""
+
+
+def _present_periods(graph: TaskGraph, entries: Sequence[PlanEntry], inspector: PeriodInspector) -> list[str]:
+    """Return the ``task_id@period`` of every period task about to run whose slice already has rows."""
+    found: list[str] = []
+    for entry in entries:
+        declared = graph.task(entry.task_id).metadata.get("period")
+        if entry.action != RUN or entry.period is None or not entry.targets or not isinstance(declared, dict):
+            continue
+        column = str(declared["column"])  # pyright: ignore[reportUnknownArgumentType]
+        if inspector.has_rows(entry.targets[0].physical, column, entry.period.key):
+            found.append(f"{entry.task_id}@{entry.period.key}")
+    return found
 
 
 def _start_issues(node: TaskNode, action: str, period: Period | None) -> list[Issue]:
@@ -326,6 +368,7 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         period=date.fromisoformat(s.period) if s.period else None,
         period_exact=s.period_exact,
         today=date.fromisoformat(s.today) if s.today else None,
+        present=s.present,
     )
 
 

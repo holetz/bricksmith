@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 
     from bricksmith.graph import TaskGraph
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.periods import PeriodInspector
     from bricksmith.runner.report import RunReport
 
 
@@ -40,6 +41,12 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
         help="reference date for period tasks (YYYY-MM-DD, normalised per task, lag not applied) or a range run "
         "once per period end, oldest first; default or empty: today, each task shifted back its lag",
     )
+    parser.add_argument(
+        "--skip-present",
+        action="store_true",
+        help="skip a period task whose period already has rows in its table (reads the table; writes nothing)",
+    )
+    parser.add_argument("--force", action="store_true", help="plan every period even when --skip-present finds rows")
     parser.add_argument(
         "--today",
         default="",
@@ -83,11 +90,24 @@ def period_steps(graph: TaskGraph, value: str) -> tuple[tuple[date | None, bool]
     return tuple((end, True) for end in ends)
 
 
-def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
-    """Load the graph with the explicit context and build the plans of the selection options, one per period."""
+def presence_inspector(args: argparse.Namespace, table_io: TableIO | None) -> PeriodInspector | None:
+    """Return the inspector ``--skip-present`` consults (the given table I/O, else the Spark backend), else ``None``."""
+    if not getattr(args, "skip_present", False) or getattr(args, "force", False):
+        return None
+    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415 - only with --skip-present
+
+    return inspector_of(table_io or default_table_io(context_from_args(args)))
+
+
+def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -> tuple[tuple[Plan, ...], TaskGraph]:
+    """Load the graph with the explicit context and build the plans of the selection options, one per period.
+
+    ``--skip-present`` inspects ``table_io`` (default: the Spark backend of the context) for written periods.
+    """
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
     graph = load_graph(args.project, context=context_from_args(args))
+    inspector = presence_inspector(args, table_io)
     today_text = getattr(args, "today", "").strip()
     today = parse_date(today_text, "--today") if today_text else None
     plans: tuple[Plan, ...] = tuple(
@@ -103,6 +123,7 @@ def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGra
             period=reference,
             period_exact=exact,
             today=today,
+            inspector=inspector,
         )
         for reference, exact in period_steps(graph, getattr(args, "period", ""))
     )
@@ -118,12 +139,12 @@ def plan_from_args(args: argparse.Namespace) -> tuple[Plan, TaskGraph]:
     return plans[0], graph
 
 
-def selected_plans(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
+def selected_plans(args: argparse.Namespace, table_io: TableIO | None = None) -> tuple[tuple[Plan, ...], TaskGraph]:
     """Return the reviewed ``--plan`` file, or the plans of the selection options."""
     if not args.plan:
-        return plans_from_args(args)
-    if args.period or args.today:
-        msg = "--period and --today select a new plan; a reviewed --plan already carries its period"
+        return plans_from_args(args, table_io)
+    if args.period or args.today or args.skip_present:
+        msg = "--period, --today and --skip-present select a new plan; a reviewed --plan already carries its periods"
         raise UsageError(msg)
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
