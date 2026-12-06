@@ -3,7 +3,7 @@ type: how-to
 title: "Models: training, registry and lifecycle"
 description: "How to train, evaluate, register and promote models with ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-11-28T18:00:00-03:00"
+timestamp: "2026-12-06T01:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -63,6 +63,41 @@ every model base replaces its outputs (`operations = ("overwrite",)`) unless the
   write the score-band summary (`band, lower, upper, rows, events, event_rate`, equal-width bands on `[0, 1]`). A
   list of rows keeps the driver path and the adapter's own metrics. The cumulative KS/AUC window runs over the
   distinct scores, which is far smaller than the population but is single-partition.
+
+## One model per segment
+
+Set `segmented = True` on a `Train`, `Evaluate` or `Predict` task to train and serve one model per segment of the
+spec. Discovery expands the task into one node per segment through the ordinary variant mechanism: the node id is
+`<catalog>.<schema>.<task>[segment=<name>]`, and `{segment}` in `outputs` gives each node its own table.
+
+```python
+class OrdersTrain(Train):
+    outputs = "orders_runs_{segment}"
+    model = "orders_v1"
+    spec = "models/orders_v1.toml"
+    segmented = True
+
+    def run(self, ctx):
+        train_task(ctx, self, ctx.read("orders_training"), ctx.read("orders_provenance"), output="orders_runs_{segment}")
+```
+
+- `Train` and `Evaluate` get a node per segment with a model; `Predict` gets a node per segment, including the
+  segments declared `passthrough = true` in the spec ([model datasets](model-datasets.md)). A pass-through node
+  resolves no model and writes the segment's rows with null `score`, `prediction` and `model_version`, so the
+  segment outputs share one schema.
+- The helpers read the segment from the node, keep only the rows whose `segment` column (written by
+  `build_population`) equals it, and render `{segment}` in the output names they are given. Rows outside every
+  segment (null `segment`) are not scored by a segmented task.
+- Each segment is registered as its own model, `<catalog>.<schema>.<model>__<segment>`, with the same
+  `bricksmith_model` identity, so aliases and versions are pinned per segment. Runs and versions carry the tag
+  `bricksmith_segment`; the train record has a `segment` column.
+- The model commands take `--segment <name>` for a segmented model and refuse without it:
+  `bricksmith model train --model orders_v1 --segment north` plans that segment's train node, and `register`
+  refuses a run trained for another segment (or for none).
+- `segmented` cannot be combined with `variants`, and a spec with no segment to expand (or only pass-through
+  segments, for train and evaluate) is reported as `invalid_declaration` when the project is read. Renaming a
+  segment changes its node ids and its registered name.
+- When the table I/O has no Spark session (a local run on `InMemoryTableIO`), the helpers write plain rows.
 
 ## What a run records
 
