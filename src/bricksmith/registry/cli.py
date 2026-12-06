@@ -11,6 +11,7 @@ from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError
 from bricksmith.registry.checks import load_baseline, run_check, write_baseline
 from bricksmith.registry.model import load_registry
 from bricksmith.registry.preset import default_preset, is_builtin, load_preset
+from bricksmith.registry.suggest import DEFAULT_LIMIT, DEFAULT_MIN_SCORE, suggest
 
 if TYPE_CHECKING:
     import argparse
@@ -43,8 +44,16 @@ def _check(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
 
+def _suggest(args: argparse.Namespace) -> int:
+    result = suggest(
+        load_registry(args.registry), args.name, args.description, limit=args.limit, min_score=args.min_score
+    )
+    emit(args, result.to_dict(), result.to_text())
+    return EXIT_OK
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``registry check``, which runs offline with no Spark."""
+    """Register ``registry check`` and ``registry suggest``, which run offline with no Spark."""
     group = subparsers.add_parser("registry", help="column registry and naming checks", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
     check = commands.add_parser("check", help="check the registry offline", parents=[global_parent()])
@@ -57,3 +66,14 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     check.add_argument("--write-baseline", action="store_true", help="tolerate all current errors")
     check.add_argument("--today", help="ISO date used for exception expiry (default: today, UTC)")
     check.set_defaults(handler=_check)
+    suggest_command = commands.add_parser(
+        "suggest", help="find existing registry equivalents before adding a name", parents=[global_parent()]
+    )
+    suggest_command.add_argument("--registry", default="registry/columns.toml", help="registry TOML file")
+    suggest_command.add_argument("--name", required=True, help="the proposed column or table name")
+    suggest_command.add_argument("--description", default="", help="what the proposed name means")
+    suggest_command.add_argument("--limit", type=int, default=DEFAULT_LIMIT, help="most candidates to list")
+    suggest_command.add_argument(
+        "--min-score", type=float, default=DEFAULT_MIN_SCORE, help="best score at or above which the decision is reuse"
+    )
+    suggest_command.set_defaults(handler=_suggest)
