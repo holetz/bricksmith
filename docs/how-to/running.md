@@ -106,6 +106,33 @@ bricksmith run gaps --period 2026-01-01..2026-12-31                       # list
   range whose slice holds no rows, ignoring periods before `period_start` (`--json` gives `{"gaps": [...]}`). It only
   reads, and exits `0` whether or not it finds gaps.
 
+## Validating a task's schema before running it
+
+`run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,
+without running Spark actions and without writing:
+
+```bash
+bricksmith run validate-plan --task main.sales.order_totals                 # one line per table task
+bricksmith run validate-plan --task main.sales.order_totals --timeout 30 --json
+```
+
+It takes the selection options of `run plan` and validates the tasks the selection names (every task without
+`--task`). For each table task it imports the module and calls `build(ctx)` with a context that reads the bound
+tables and refuses every write, then reads the returned frame's column types (Spark resolves them by analysis, no
+job). It reports:
+
+- `ok`: the built columns match the declared `schema` and, when the target table exists, the live table (the columns
+  a strategy generates, such as SCD2 validity columns, are ignored on the live side; an absent table is noted).
+- `mismatch`: the `missing`, `wrong type` and `extra` columns against the declared schema and against the live table,
+  in the same words a write's schema check uses.
+- `slow`: building the plan took longer than `--timeout` seconds (default `60`), a sign that `build` does real work
+  such as a `collect` or `count` while planning.
+- `failed` (import error, `build` raised, a write was attempted, or no DataFrame came back) and `skipped` (a task that
+  is not a table).
+
+It exits `0` when every task is `ok` or `skipped` and `4` otherwise. Validation trusts `build` to read only through
+`ctx`; a `build` that reaches Spark directly is not stopped from doing work, only flagged by the timeout.
+
 ## Authorization and stale plans
 
 Protected targets need an explicit `OBJECT:OPERATION` grant per object; authorizing an output does not
