@@ -12,8 +12,9 @@ authority: current
 
 `template/` is a [copier](https://copier.readthedocs.io/) template for a new bricksmith data
 project ([decision 0005](../decisions/0005-copier-template.md)). It is **static**: it renders
-files and nothing else. It ships no hooks, scripts, CI workflow, copier `_tasks`, `_migrations`
-or extensions, so rendering or updating a project executes nothing from the template.
+files and nothing else. It ships no hooks, scripts, copier `_tasks`, `_migrations` or extensions, so
+rendering or updating a project executes nothing from the template. Its only CI surface is the three
+workflow recipes below, which run in the generated project's own CI, never at render time.
 
 ## Render a project
 
@@ -42,10 +43,30 @@ are local configuration and are never answers.
 - `registry/columns.toml` — the registry the example tables use; table names match the tasks.
 - `tests/unit/test_project.py` — offline checks that the tasks are discovered, the registry validates and,
   once the project is a git repository, the [repository hygiene check](hygiene.md) passes.
+- `.github/workflows/` — the [CI recipes](#ci-recipes): `pull-request.yml`, `nightly.yml` and `deploy.yml`.
 - `.env.example` and `.gitignore` — `.env` is ignored and never rendered; it survives updates.
 - `.copier-answers.yml` — the saved answers, which `copier update` needs.
 - `CLAUDE.md` — only with `agent_integration=claude`: pointers to the CLI and public contracts.
   The Claude Code plugin is planned and installed separately; no skill body is copied.
+
+## CI recipes
+
+Each recipe is a static workflow, edited like any other file and merged by `copier update`. `.github` is declared in
+the `[hygiene]` folders. Workspace hosts and credentials are never rendered: the deploy recipe reads
+`DATABRICKS_HOST` from the environment's variables and `DATABRICKS_TOKEN` from its secrets.
+
+- **`pull-request.yml`** — `ruff check`, `ruff format --check`, `pyright`, the tests the diff affects
+  (`bricksmith tasks affected --base origin/<base> --only tests`, falling back to the whole suite when the selection
+  is empty), then an offline plan: `bricksmith bundle validate` and `bricksmith run plan`, which read no workspace.
+- **`nightly.yml`** — a schedule and manual dispatch that run the whole suite under pytest-cov. The suite-time budget
+  is `SUITE_BUDGET_SECONDS`, enforced with `timeout`; the coverage ratchet is `fail_under` in `pyproject.toml`, and a
+  run that clears it by more than two points warns so the floor is raised, never lowered silently.
+- **`deploy.yml`** — manual dispatch with a `target`, run inside the protected environment of the same name: the schema
+  guard against the previous commit, `bundle plan --save`, then `bundle apply`, which only previews unless the `apply`
+  input is set. A plan that deletes or recreates a resource fails unless `allow_destroy` is set.
+
+The template test runs the lint, format, type and offline-plan commands on a real render. The deploy recipe's
+live run needs a workspace and stays unproven here.
 
 ## Set up and update
 
