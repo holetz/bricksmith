@@ -5,6 +5,7 @@ imported by the caller or lazily through ``bricksmith.clients``.
 """
 
 from bricksmith.io.contracts import Batch, IoRetry, Limits, Sink, Source, Table, classify, is_transient
+from bricksmith.io.database import ColumnInfo, DatabaseConnector
 from bricksmith.io.errors import (
     IoError,
     LimitExceededError,
@@ -45,6 +46,8 @@ __all__ = [
     "Batch",
     "BookmarkState",
     "BookmarkStore",
+    "ColumnInfo",
+    "DatabaseConnector",
     "ExternalResources",
     "FileBookmarkStore",
     "FileTransfer",
