@@ -3,15 +3,20 @@
 The fit is Newton-Raphson (iteratively reweighted least squares) on numpy, installed by the ``glm`` extra. Inference
 is Wald: standard errors from the inverse Fisher information, two-sided normal p-values and confidence intervals.
 The saved artifact holds the parameters (``logit_model.json``) and the coefficient table (``coefficients.csv``), so
-a training run logs the table with the model. numpy is imported inside the methods that use it.
+a training run logs the table with the model. With mlflow installed the artifact is also an MLflow ``python_function``
+model (loader :mod:`bricksmith.mlops.logit_pyfunc`, with a signature), so a version registers and scores through
+``mlflow.pyfunc``. numpy and mlflow are imported inside the functions that use them.
 """
 
 from __future__ import annotations
 
 import csv
+import importlib.util
 import json
 import math
+import tempfile
 from dataclasses import dataclass
+from pathlib import Path
 from statistics import NormalDist
 from typing import TYPE_CHECKING, Any
 
@@ -21,7 +26,6 @@ from bricksmith.mlops.meta import capture_runtime
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
-    from pathlib import Path
 
     from bricksmith.mlops.adapter import Contract
     from bricksmith.mlops.spec import ModelSpec
@@ -200,12 +204,19 @@ class LogitAdapter:
         scores = _sigmoid(_design(features, rows) @ np.array(fitted.estimates))
         return [{"score": float(s), "prediction": int(s >= 0.5)} for s in scores]  # noqa: PLR2004
 
-    def save(self, model: object, path: Path, features: Contract, rows: Sequence[Mapping[str, Any]]) -> None:  # noqa: ARG002
-        """Write the parameters and the coefficient table into the directory ``path`` (no signature example needed)."""
+    def save(self, model: object, path: Path, features: Contract, rows: Sequence[Mapping[str, Any]]) -> None:
+        """Write the parameters and the coefficient table into the directory ``path``.
+
+        With mlflow installed the directory is also an MLflow ``python_function`` model (``rows`` give the signature
+        example), so a registered version carries a signature and scores through ``mlflow.pyfunc``.
+        """
         fitted = _fitted(model)
-        path.mkdir(parents=True, exist_ok=True)
         payload = {**fitted.to_dict(), "features": [{"name": n, "type": t} for n, t in features]}
-        (path / PARAMS_FILE).write_text(json.dumps(payload, indent=2, sort_keys=True), encoding="utf-8")
+        text = json.dumps(payload, indent=2, sort_keys=True)
+        if importlib.util.find_spec("mlflow") is not None:
+            _save_pyfunc(path, text, features, rows)
+        path.mkdir(parents=True, exist_ok=True)
+        (path / PARAMS_FILE).write_text(text, encoding="utf-8")
         with (path / TABLE_FILE).open("w", encoding="utf-8", newline="") as handle:
             writer = csv.DictWriter(handle, fieldnames=TABLE_COLUMNS, lineterminator="\n")
             writer.writeheader()
@@ -218,6 +229,31 @@ class LogitAdapter:
     def dependencies(self) -> dict[str, str]:
         """Return interpreter and library versions."""
         return capture_runtime()
+
+
+def _save_pyfunc(path: Path, params: str, features: Contract, rows: Sequence[Mapping[str, Any]]) -> None:
+    """Write the ``python_function`` flavor: the loader module as code, ``params`` as data, an inferred signature."""
+    from importlib import metadata  # noqa: PLC0415
+
+    import mlflow.pyfunc  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+    from mlflow.models import infer_signature  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+    from bricksmith.mlops import logit_pyfunc  # noqa: PLC0415
+    from bricksmith.mlops.adapter import feature_frame  # noqa: PLC0415
+
+    sample = feature_frame(features, rows[:5])
+    with tempfile.TemporaryDirectory(prefix="bricksmith-logit-") as tmp:
+        data = Path(tmp) / PARAMS_FILE
+        data.write_text(params, encoding="utf-8")
+        output = logit_pyfunc.load_pyfunc(str(data)).predict(sample)
+        mlflow.pyfunc.save_model(
+            str(path),
+            loader_module=logit_pyfunc.__name__.rsplit(".", 1)[-1],
+            code_paths=[logit_pyfunc.__file__],
+            data_path=str(data),
+            signature=infer_signature(sample, output),
+            pip_requirements=[f"{n}=={metadata.version(n)}" for n in ("mlflow", "numpy", "pandas")],
+        )
 
 
 def _fitted(model: object) -> LogitModel:

@@ -25,6 +25,9 @@ def run(request: dict) -> dict:
     resolved = ResolvedModel(request["name"], request["model"], int(request["version"]), "", (), "active")
     with tempfile.TemporaryDirectory(prefix="bricksmith-worker-") as tmp:
         path, meta = store.fetch(resolved, Path(tmp))
+        if meta.adapter != adapter.name:
+            msg = f"{resolved.name} v{resolved.version} needs adapter {meta.adapter!r}, not {adapter.name!r}"
+            raise ModelIncompatibleError(msg)
         problems = check_runtime(meta.dependencies, adapter.dependencies())
         if problems:
             msg = "not compatible with this runtime: " + "; ".join(problems)
