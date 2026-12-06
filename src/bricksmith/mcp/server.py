@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
 from typing import TYPE_CHECKING, Any, TextIO
 
@@ -15,7 +16,7 @@ from bricksmith.errors import BricksmithError
 from bricksmith.mcp.tools import ArgumentError, Tool, offline_tools
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Sequence
+    from collections.abc import Callable, Iterable, Sequence
 
 #: Protocol revisions this server speaks, newest first; a client asking another one gets the newest.
 PROTOCOL_VERSIONS = ("2025-06-18", "2025-03-26", "2024-11-05")
@@ -128,12 +129,33 @@ def build_parser() -> argparse.ArgumentParser:
     """Return the ``bricksmith-mcp`` argument parser."""
     parser = argparse.ArgumentParser(prog="bricksmith-mcp", description="Read-only MCP server (stdio) over bricksmith.")
     parser.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    parser.add_argument("--env", help="environment to activate for the workspace tools (default: free)")
+    parser.add_argument("--env-file", help="dotenv file to load explicitly")
+    parser.add_argument("--profile", help="Databricks profile (overrides the environment's)")
+    parser.add_argument("--target", help="bundle target")
+    parser.add_argument(
+        "--warehouse",
+        default=os.environ.get("BRICKSMITH_WAREHOUSE_ID"),
+        help="SQL warehouse id for table_freshness and query (default: $BRICKSMITH_WAREHOUSE_ID)",
+    )
     return parser
 
 
+def _client(args: argparse.Namespace) -> Callable[[], Any]:
+    def build() -> Any:  # noqa: ANN401 - a WorkspaceClient
+        from bricksmith.cli.common import context_from_args  # noqa: PLC0415 - resolved on first workspace call
+        from bricksmith.clients import Clients  # noqa: PLC0415
+
+        return Clients(context_from_args(args)).workspace()
+
+    return build
+
+
 def build_tools(args: argparse.Namespace) -> list[Tool]:
-    """Return the tools this server exposes for the parsed arguments."""
-    return list(offline_tools(args.project))
+    """Return the tools this server exposes for the parsed arguments; nothing connects here."""
+    from bricksmith.mcp.workspace import Workspace, workspace_tools  # noqa: PLC0415 - keeps the module light
+
+    return [*offline_tools(args.project), *workspace_tools(Workspace(_client(args), args.warehouse))]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
