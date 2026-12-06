@@ -6,6 +6,7 @@ lives in [vision/](../vision/index.md).
 
 ## Subtopics
 
+* [code/](code/index.md) — Spark performance, code conventions, AI coding guidelines, validation and Delta/Unity Catalog pitfalls
 * [data-modeling/](data-modeling/index.md) — grain and keys, table types, joins and cardinality, collapsing a source to the grain
 * [design/](design/index.md) — the design source (`.design/tokens.json`), the brand narrative and the production gate for generated artifacts
 * [naming/](naming/index.md) — column and table naming conventions, description writing and the opt-in `builtin:prefixed` preset
@@ -36,4 +37,14 @@ lives in [vision/](../vision/index.md).
 | [column-names.md](naming/column-names.md) | Role and type prefixes for column names, and the order of the name's parts |
 | [descriptions.md](naming/descriptions.md) | How to write table and column descriptions that people and text-to-SQL tools can use |
 | [table-names.md](naming/table-names.md) | Table-type prefixes and version suffixes for table names |
+
+### code/
+
+| Doc | Covers |
+| --- | --- |
+| [ai-coding.md](code/ai-coding.md) | How to use an AI coding assistant on a bricksmith project so its changes stay small, proven and reviewable |
+| [conventions.md](code/conventions.md) | How project code is laid out, named, typed and kept importable in a bricksmith project |
+| [delta-pitfalls.md](code/delta-pitfalls.md) | Table operations whose side effects on history, access policies and schema surprise people, and the safe way to do each |
+| [spark-performance.md](code/spark-performance.md) | Five rules that keep Spark jobs from moving, recomputing or scanning more data than they need |
+| [validation.md](code/validation.md) | How a change to project code is proven before it merges: local gate, synthetic tests and live proofs |
 <!-- END GENERATED -->
