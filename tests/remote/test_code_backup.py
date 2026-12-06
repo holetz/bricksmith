@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.clients import import_extra
 from bricksmith.io import ArtifactStore, files_api_client
 from bricksmith.ops import BackupConfig, SdkWorkspaceSource, plan_backup, run_backup
 from bricksmith.preflight import _managed_volume_type
@@ -24,21 +25,22 @@ if TYPE_CHECKING:
 @pytest.fixture
 def code_folder(remote_clients: Clients) -> Iterator[str]:
     """Create a throwaway workspace folder with code, a binary and a hidden folder; delete it afterwards."""
-    from databricks.sdk.service.workspace import ImportFormat, Language  # noqa: PLC0415 - remote-only dependency
+    workspace_service = import_extra("databricks.sdk.service.workspace", "sdk")
+    import_format, language = workspace_service.ImportFormat, workspace_service.Language
 
     workspace = remote_clients.workspace()
     me = workspace.current_user.me().user_name
     folder = f"/Users/{me}/bricksmith_backup_{uuid.uuid4().hex[:10]}"
     workspace.workspace.mkdirs(f"{folder}/.hidden")
     try:
-        workspace.workspace.upload(f"{folder}/main.py", b"print('backup')\n", format=ImportFormat.AUTO)
-        workspace.workspace.upload(f"{folder}/data.bin", b"\x00\x01", format=ImportFormat.AUTO)
-        workspace.workspace.upload(f"{folder}/.hidden/tool.py", b"x = 1\n", format=ImportFormat.AUTO)
+        workspace.workspace.upload(f"{folder}/main.py", b"print('backup')\n", format=import_format.AUTO)
+        workspace.workspace.upload(f"{folder}/data.bin", b"\x00\x01", format=import_format.AUTO)
+        workspace.workspace.upload(f"{folder}/.hidden/tool.py", b"x = 1\n", format=import_format.AUTO)
         workspace.workspace.upload(
             f"{folder}/flow",
             b"# Databricks notebook source\nvalue = 41 + 1\n",
-            format=ImportFormat.SOURCE,
-            language=Language.PYTHON,
+            format=import_format.SOURCE,
+            language=language.PYTHON,
         )
         yield folder
     finally:
