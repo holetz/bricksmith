@@ -353,7 +353,7 @@ class StaticTable(Table, builtin=True):
 
 
 #: The ``SliceTable`` attributes of a processing period; they travel as ``options["period"]``.
-_PERIOD_FIELDS = ("period", "lag", "period_column")
+_PERIOD_FIELDS = ("period", "lag", "period_column", "period_start")
 
 
 def _period_option(values: Mapping[str, object], subject: str) -> dict[str, object]:
@@ -382,7 +382,16 @@ def _period_option(values: Mapping[str, object], subject: str) -> dict[str, obje
     if layout and layout != [column]:
         msg = f"a period table partitioned by {layout} must be partitioned by period_column {column!r} alone"
         raise _fail(subject, msg)
-    return {"column": column, "lag": lag, "type": period_type}
+    period: dict[str, object] = {"column": column, "lag": lag, "type": period_type}
+    start = values.get("period_start")
+    if start is not None:
+        from bricksmith.params import parse_date  # noqa: PLC0415 - keep the tasks import light
+
+        try:
+            period["start"] = parse_date(start, "period_start").isoformat()  # pyright: ignore[reportArgumentType]
+        except ValidationError as error:
+            raise _fail(subject, error.message) from error
+    return period
 
 
 class SliceTable(Table, builtin=True):
@@ -393,7 +402,8 @@ class SliceTable(Table, builtin=True):
     With ``period`` (``day``, ``week_end``, ``month_end``, ``quarter_end`` or ``year_end``) the run
     computes the slice: the rows whose ``period_column`` (default: the single ``partition_by``
     column) equals the end of the task's period, ``lag`` periods (default 1) before the reference
-    date's period when no period is given.
+    date's period when no period is given. ``period_start`` (an ISO date) is where the task's data
+    begins: a plan for a period that ends before it is refused.
     """
 
     declaration_fields = (*Table.declaration_fields, "partitions", "window", "late_input", *_PERIOD_FIELDS)
@@ -404,14 +414,16 @@ class SliceTable(Table, builtin=True):
     period: ClassVar[str | None] = None
     lag: ClassVar[int] = 1
     period_column: ClassVar[str | None] = None
+    period_start: ClassVar[str | None] = None
 
     @classmethod
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
         """Validate the slice; a period slice is declared with a sample slice and carries ``options["period"]``."""
         if values.get("period") is None:
-            if values.get("period_column") is not None:
-                msg = "period_column needs period"
-                raise _fail(str(values.get("name") or default_name), msg)
+            for field_name in ("period_column", "period_start"):
+                if values.get(field_name) is not None:
+                    msg = f"{field_name} needs period"
+                    raise _fail(str(values.get("name") or default_name), msg)
             declaration = super().declare(default_name, values)
             options = {k: v for k, v in declaration.options.items() if k not in _PERIOD_FIELDS}
             return replace(declaration, options=options)

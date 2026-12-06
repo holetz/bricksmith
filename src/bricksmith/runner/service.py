@@ -5,12 +5,19 @@ from __future__ import annotations
 import json
 import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
 from bricksmith.params import expand_periods, parse_date, parse_period_argument
-from bricksmith.plan import Authorization, Plan, WorkspaceInspector, build_plan, resolve_read_fallback
+from bricksmith.plan import (
+    Authorization,
+    Plan,
+    WorkspaceInspector,
+    build_batch_plan,
+    build_plan,
+    resolve_read_fallback,
+)
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
 
@@ -24,6 +31,7 @@ if TYPE_CHECKING:
     from bricksmith.plan import TableInspector
     from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.periods import PeriodInspector
     from bricksmith.runner.report import RunReport
 
 
@@ -44,6 +52,19 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
         help="reference date for period tasks (YYYY-MM-DD, normalised per task, lag not applied) or a range run "
         "once per period end, oldest first; default or empty: today, each task shifted back its lag",
     )
+    parser.add_argument(
+        "--skip-present",
+        action="store_true",
+        help="skip a period task whose period already has rows in its table (reads the table; writes nothing)",
+    )
+    parser.add_argument(
+        "--batch",
+        type=int,
+        default=0,
+        metavar="N",
+        help="with a --period range: plan N periods per plan instead of one (ceil(periods/N) plans)",
+    )
+    parser.add_argument("--force", action="store_true", help="plan every period even when --skip-present finds rows")
     parser.add_argument(
         "--today",
         default="",
@@ -97,9 +118,26 @@ def period_steps(graph: TaskGraph, value: str) -> tuple[tuple[date | None, bool]
 inspector_factory: Callable[[ExecutionContext], TableInspector] = WorkspaceInspector.from_context
 
 
-def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
+def presence_inspector(args: argparse.Namespace, table_io: TableIO | None) -> PeriodInspector | None:
+    """Return the inspector ``--skip-present`` consults (the given table I/O, else the Spark backend), else ``None``."""
+    if not getattr(args, "skip_present", False) or getattr(args, "force", False):
+        return None
+    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415 - only with --skip-present
+
+    return inspector_of(table_io or default_table_io(context_from_args(args)))
+
+
+def gap_inspector(args: argparse.Namespace) -> PeriodInspector:
+    """Return the inspector ``run gaps`` reads with: the Spark backend of the explicit context."""
+    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415 - only for run gaps
+
+    return inspector_of(default_table_io(context_from_args(args)))
+
+
+def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -> tuple[tuple[Plan, ...], TaskGraph]:
     """Load the graph with the explicit context and build the plans of the selection options, one per period.
 
+    ``--skip-present`` inspects ``table_io`` (default: the Spark backend of the context) for written periods.
     When the target declares ``read_fallback``, each plan's unproduced reads are bound to the first read
     level whose table exists, probed through :data:`inspector_factory`.
     """
@@ -107,27 +145,35 @@ def plans_from_args(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGra
 
     context = context_from_args(args)
     graph = load_graph(args.project, context=context)
+    inspector = presence_inspector(args, table_io)
     today_text = getattr(args, "today", "").strip()
     today = parse_date(today_text, "--today") if today_text else None
-    plans: tuple[Plan, ...] = tuple(
-        build_plan(
-            graph,
-            roots=args.task,
-            include=args.include,
-            exclude=args.exclude,
-            upstream=not args.no_upstream,
-            downstream=args.downstream,
-            include_static=args.include_static,
-            partial=args.partial,
-            period=reference,
-            period_exact=exact,
-            today=today,
+    options: dict[str, Any] = {
+        "roots": args.task,
+        "include": args.include,
+        "exclude": args.exclude,
+        "upstream": not args.no_upstream,
+        "downstream": args.downstream,
+        "include_static": args.include_static,
+        "partial": args.partial,
+        "today": today,
+        "inspector": inspector,
+    }
+    steps = period_steps(graph, getattr(args, "period", ""))
+    batch = getattr(args, "batch", 0)
+    if batch < 0 or (batch and ".." not in getattr(args, "period", "")):
+        msg = "--batch takes a positive number and needs a --period range (first..last)"
+        raise UsageError(msg)
+    if batch:
+        groups = [steps[i : i + batch] for i in range(0, len(steps), batch)]
+        plans: tuple[Plan, ...] = tuple(
+            build_batch_plan(graph, [ref for ref, _ in group if ref is not None], **options) for group in groups
         )
-        for reference, exact in period_steps(graph, getattr(args, "period", ""))
-    )
+    else:
+        plans = tuple(build_plan(graph, period=reference, period_exact=exact, **options) for reference, exact in steps)
     if graph.read_levels:
-        inspector = inspector_factory(context)
-        plans = tuple(resolve_read_fallback(plan, graph, inspector) for plan in plans)
+        tables = inspector_factory(context)
+        plans = tuple(resolve_read_fallback(plan, graph, tables) for plan in plans)
     return plans, graph
 
 
@@ -140,12 +186,14 @@ def plan_from_args(args: argparse.Namespace) -> tuple[Plan, TaskGraph]:
     return plans[0], graph
 
 
-def selected_plans(args: argparse.Namespace) -> tuple[tuple[Plan, ...], TaskGraph]:
+def selected_plans(args: argparse.Namespace, table_io: TableIO | None = None) -> tuple[tuple[Plan, ...], TaskGraph]:
     """Return the reviewed ``--plan`` file, or the plans of the selection options."""
     if not args.plan:
-        return plans_from_args(args)
-    if args.period or args.today:
-        msg = "--period and --today select a new plan; a reviewed --plan already carries its period"
+        return plans_from_args(args, table_io)
+    if args.period or args.today or args.skip_present or args.batch:
+        msg = (
+            "--period, --today, --skip-present, --batch select a new plan; a reviewed --plan already carries its period"
+        )
         raise UsageError(msg)
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
@@ -265,8 +313,14 @@ def write_or_emit_plans(args: argparse.Namespace, plans: tuple[Plan, ...], out: 
         sys.stdout.write(json.dumps([plan.to_dict() for plan in plans], indent=2, sort_keys=True) + "\n")
         return
     for plan in plans:
-        sys.stdout.write(f"period {plan.selection.period}\n")
+        sys.stdout.write(f"period {_label(plan)}\n")
         write_or_emit_plan(args, plan, None)
+
+
+def _label(plan: Plan) -> str:
+    """Return the period of a plan, or the first and last end of a batch plan."""
+    batch = plan.selection.batch
+    return f"{batch[0]}..{batch[-1]}" if batch else plan.selection.period
 
 
 def write_or_emit_plan(args: argparse.Namespace, plan: Plan, out: str | None) -> None:

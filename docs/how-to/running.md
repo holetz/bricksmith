@@ -80,6 +80,32 @@ next day still writes the period that was reviewed. Every plan entry, dry-run li
 resolved period. A range prints one plan per period (`--json` gives a list); `--out` and `--report` keep one
 period at a time, and a reviewed `--plan` already carries its period, so it takes no `--period`.
 
+### Backfill controls
+
+Three options and one command make a long range cheaper and safer to run:
+
+```bash
+bricksmith run plan --period 2026-01-01..2026-12-31 --skip-present        # periods that already have rows are skipped
+bricksmith run plan --period 2026-01-01..2026-12-31 --skip-present --force  # plan every period anyway
+bricksmith run apply --period 2026-01-01..2026-12-31 --batch 4            # three plans of up to four periods
+bricksmith run gaps --period 2026-01-01..2026-12-31                       # list the periods with no rows
+```
+
+- `--skip-present` reads each period task's table (nothing is written) and plans a period whose slice already has at
+  least one row as `skip`, with the reason `period <end> already has rows`. `--force` plans them anyway. The skipped
+  periods are recorded in the plan's selection, so a reviewed plan applied later is not stale. The backend must be
+  able to inspect tables: the default Spark backend does; a fake without `has_rows` is refused. A reviewed `--plan`
+  takes neither option.
+- `--batch N` (with a `first..last` range) groups the range's period ends into `ceil(periods / N)` plans of up to `N`
+  periods each. Inside a batch plan a period task appears once per period as `<task id>@<period end>` (a batch of one
+  keeps the plain id), waits for its previous period so periods run oldest first, and tasks without `period` appear
+  once. Plans apply in order and stop at the first that does not succeed; `--report` still keeps one run.
+- A task's `period_start` (an ISO date, see [writes](writes.md#processing-periods)) refuses periods that end before it
+  with `period_before_start`.
+- `run gaps --period FIRST..LAST [--task PATTERN]` lists, per period task and oldest first, the periods ending in the
+  range whose slice holds no rows, ignoring periods before `period_start` (`--json` gives `{"gaps": [...]}`). It only
+  reads, and exits `0` whether or not it finds gaps.
+
 ## Authorization and stale plans
 
 Protected targets need an explicit `OBJECT:OPERATION` grant per object; authorizing an output does not

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import textwrap
 from dataclasses import replace
+from datetime import date
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
@@ -16,6 +17,7 @@ from bricksmith.plan import (
     Plan,
     StaticInspector,
     WorkspaceInspector,
+    build_batch_plan,
     build_plan,
     fallback_candidates,
     graph_fingerprint,
@@ -148,6 +150,17 @@ def test_a_reviewed_fallback_plan_validates_offline_and_round_trips(tmp_path: Pa
     assert again == plan
     assert '"level": "prod"' in plan.to_json()
     validate_plan(again, graph)
+
+
+def test_a_batch_plan_binds_its_reads_and_replays_offline(tmp_path: Path) -> None:
+    graph = dev_graph(project(tmp_path))
+    batch = build_batch_plan(graph, [date(2026, 1, 31), date(2026, 2, 28)], roots=["core.sales.totals"], upstream=False)
+    assert {i.code for i in batch.errors} == {"missing_upstream"}
+    plan = resolve_read_fallback(batch, graph, StaticInspector.of([PROD_ORDERS, PROD_RATES]))
+    assert plan.errors == ()
+    assert plan.selection.batch == ("2026-01-31", "2026-02-28")
+    assert reads(plan) == {"orders": (PROD_ORDERS, "prod"), "rates": (PROD_RATES, "prod")}
+    validate_plan(Plan.from_json(plan.to_json()), graph)
 
 
 def test_a_changed_level_name_makes_the_plan_stale(tmp_path: Path) -> None:

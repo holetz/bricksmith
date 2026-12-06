@@ -69,7 +69,7 @@ class WorkspaceInspector:
 
 def fallback_candidates(plan: Plan, graph: TaskGraph) -> tuple[str, ...]:
     """Return the logical outputs that running tasks read but no running task of ``plan`` produces, sorted."""
-    running = {entry.task_id for entry in plan.entries if entry.action == RUN}
+    running = {entry.task_id.partition("@")[0] for entry in plan.entries if entry.action == RUN}  # batch: task@period
     found = {
         edge.target
         for edge in graph.edges

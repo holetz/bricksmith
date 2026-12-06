@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import hashlib
 import json
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
@@ -30,6 +31,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.graph import TaskGraph, TaskNode
+    from bricksmith.runner.periods import PeriodInspector
 
 DEFAULT_OPERATION = "write"
 
@@ -191,6 +193,9 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     period: date | None = None,
     period_exact: bool = False,
     today: date | None = None,
+    inspector: PeriodInspector | None = None,
+    present: Sequence[str] = (),
+    force: bool = False,
     fallback: Mapping[str, str] | None = None,
 ) -> Plan:
     """Select ``roots`` (all tasks when empty), close them over data and ``after`` edges and decide each action.
@@ -204,7 +209,9 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     variant. ``include``/``exclude`` filter the closure (roots too). Disabled tasks, static tasks that
     are not roots (unless ``include_static``), ``done`` tasks and workflow tasks (which run only in a
     deployed job) are listed as ``skip`` with a reason.
-    An incomplete closure is an error issue unless ``partial`` downgrades it to a warning. The plan is
+    With an ``inspector`` a period task whose period already has rows is skipped (unless ``force``); the
+    skipped ``task_id@period`` pairs are kept in the selection, and ``present`` replays them without the
+    inspector. An incomplete closure is an error issue unless ``partial`` downgrades it to a warning. The plan is
     always returned, never raised for project findings; ``plan.errors`` tells whether it can be applied.
 
     ``fallback`` maps a logical output to the read level (``graph.read_levels``) its data reads bind to,
@@ -221,6 +228,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         include_static,
         partial,
         tuple(sorted(done)),
+        present=tuple(sorted(present)),
         **_reference(graph, period, today, exact=period_exact),
         fallback=tuple(sorted((fallback or {}).items())),
     )
@@ -256,18 +264,38 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
 
     bound, fallback_issues = _bound_reads(graph, selection.fallback)
     issues.extend(fallback_issues)
+    order = [task_id for task_id in graph.order() if task_id in selected]
+    entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection, bound=bound)
+    written = _present_periods(graph, entries, inspector) if inspector is not None and not force else []
+    if written:
+        selection = replace(selection, present=tuple(sorted({*selection.present, *written})))
+        entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection, bound=bound)
+    issues.extend(found)
+    issues.extend(_produced_fallback(graph, entries, selection.fallback))
+    issues.extend(_closure_issues(entries, WARNING if partial else ERROR, _covered(graph, bound)))
+    return Plan(selection, fingerprint, tuple(entries), tuple(issues))
+
+
+def _entries_for(  # noqa: PLR0913 - the selection, its roots and the fallback-bound reads
+    graph: TaskGraph,
+    order: Sequence[str],
+    root_ids: set[str],
+    upstream_of_roots: set[str],
+    selection: Selection,
+    *,
+    bound: Mapping[str, tuple[str, str]],
+) -> tuple[list[PlanEntry], list[Issue]]:
+    """Return the plan entries of the selected tasks in ``order`` and the issues their declarations raise."""
     entries: list[PlanEntry] = []
-    for task_id in graph.order():
-        if task_id not in selected:
-            continue
+    found: list[Issue] = []
+    for task_id in order:
         node = graph.task(task_id)
         by = "root" if task_id in root_ids else ("upstream" if task_id in upstream_of_roots else "downstream")
         resolved = _resolved_period(node, selection)
         action, reason = _action(node, is_root=task_id in root_ids, selection=selection, period=resolved)
-        entries.append(_entry(graph, node, action, reason, by, issues=issues, period=resolved, bound=bound))
-    issues.extend(_produced_fallback(graph, entries, selection.fallback))
-    issues.extend(_closure_issues(entries, WARNING if partial else ERROR, _covered(graph, bound)))
-    return Plan(selection, fingerprint, tuple(entries), tuple(issues))
+        entries.append(_entry(graph, node, action, reason, by, issues=found, period=resolved, bound=bound))
+        found.extend(_start_issues(node, action, resolved))
+    return entries, found
 
 
 def _bound_reads(
@@ -296,7 +324,7 @@ def _produced_fallback(
     graph: TaskGraph, entries: list[PlanEntry], fallback: tuple[tuple[str, str], ...]
 ) -> list[Issue]:
     """Refuse a fallback for an output a task of this plan writes: writes, and reads of them, never fall back."""
-    running = {e.task_id for e in entries if e.action == RUN}
+    running = {e.task_id.partition("@")[0] for e in entries if e.action == RUN}  # a batch entry is task@period
     producers = {o.name: o.producers for o in graph.outputs}
     return [
         Issue(
@@ -350,9 +378,42 @@ def _action(node: TaskNode, *, is_root: bool, selection: Selection, period: Peri
         return SKIP, "static output; not recomputed"
     if node.kind in JOB_FIELDS:
         return SKIP, f"{node.kind} workflow task; runs only in a deployed job"
-    if period and selection.period_exact and period.key != selection.period:
-        return SKIP, f"no {period.type} period ends on {selection.period}"
-    return RUN, "selected"
+    reason = _period_skip(node, selection, period)
+    return (SKIP, reason) if reason else (RUN, "selected")
+
+
+def _period_skip(node: TaskNode, selection: Selection, period: Period | None) -> str:
+    """Return why a period task does not run for ``period`` (not this step's, or already written), else ``""``."""
+    if period is None:
+        return ""
+    if selection.period_exact and period.key != selection.period:
+        return f"no {period.type} period ends on {selection.period}"
+    return f"period {period.key} already has rows" if f"{node.id}@{period.key}" in selection.present else ""
+
+
+def _present_periods(graph: TaskGraph, entries: Sequence[PlanEntry], inspector: PeriodInspector) -> list[str]:
+    """Return the ``task_id@period`` of every period task about to run whose slice already has rows."""
+    found: list[str] = []
+    for entry in entries:
+        declared = graph.task(entry.task_id).metadata.get("period")
+        if entry.action != RUN or entry.period is None or not entry.targets or not isinstance(declared, dict):
+            continue
+        column = str(declared["column"])  # pyright: ignore[reportUnknownArgumentType]
+        if inspector.has_rows(entry.targets[0].physical, column, entry.period.key):
+            found.append(f"{entry.task_id}@{entry.period.key}")
+    return found
+
+
+def _start_issues(node: TaskNode, action: str, period: Period | None) -> list[Issue]:
+    """Return an error when a period task would write a period that ends before its declared ``period_start``."""
+    declared = node.metadata.get("period")
+    start = declared.get("start") if isinstance(declared, dict) else None  # pyright: ignore[reportUnknownMemberType]
+    if action != RUN or period is None or not isinstance(start, str) or period.end >= date.fromisoformat(start):
+        return []
+    text = (
+        f"{node.id}: period {period.key} is before its period_start {start}; choose a period ending on or after {start}"
+    )
+    return [Issue("period_before_start", ERROR, text, node.id)]
 
 
 def _closure_issues(entries: list[PlanEntry], severity: str, covered: Mapping[str, set[str]]) -> list[Issue]:
@@ -362,7 +423,7 @@ def _closure_issues(entries: list[PlanEntry], severity: str, covered: Mapping[st
         if item.action != RUN:
             continue
         for producer in item.depends_on:
-            if producer in covered.get(item.task_id, ()):
+            if producer.partition("@")[0] in covered.get(item.task_id.partition("@")[0], ()):
                 continue
             found = planned.get(producer)
             if found is None:
@@ -376,9 +437,70 @@ def _closure_issues(entries: list[PlanEntry], severity: str, covered: Mapping[st
     return issues
 
 
+def build_batch_plan(graph: TaskGraph, ends: Sequence[date], **options: Any) -> Plan:  # noqa: ANN401 - build_plan's
+    """Plan several period ends as ONE plan; ``options`` are the keyword settings of :func:`build_plan`.
+
+    Each end is planned as one step of a range (``period_exact``). Tasks without ``period`` appear once;
+    a period task appears once per end its period ends on, as ``<task id>@<period end>``. It depends on
+    its producers' entries up to its own end and on its own previous period, so periods run oldest first.
+    One end gives exactly that step's plan.
+    """
+    if len(ends) == 1:
+        return build_plan(graph, period=ends[0], period_exact=True, **options)
+    steps = [build_plan(graph, period=end, period_exact=True, **options) for end in ends]
+    first = steps[0]
+    if not first.entries:
+        return first
+    kept = _batch_entries(graph, steps, ends)
+    present = sorted({p for step in steps for p in step.selection.present})
+    selection = replace(first.selection, period="", period_exact=False, present=tuple(present))
+    selection = replace(selection, batch=tuple(end.isoformat() for end in ends))
+    closure = {"missing_upstream", "disabled_upstream", "nothing_to_run"}
+    seen: set[tuple[str, str, str]] = set()
+    issues: list[Issue] = []
+    for item in (i for step in steps for i in step.issues if i.code not in closure):
+        if (item.code, item.message, item.subject) not in seen:
+            seen.add((item.code, item.message, item.subject))
+            issues.append(item)
+    bound, _ = _bound_reads(graph, first.selection.fallback)
+    issues.extend(_closure_issues(kept, WARNING if first.selection.partial else ERROR, _covered(graph, bound)))
+    return Plan(selection, first.graph_fingerprint, tuple(kept), tuple(issues))
+
+
+def _batch_entries(graph: TaskGraph, steps: Sequence[Plan], ends: Sequence[date]) -> list[PlanEntry]:
+    """Merge the per-end plans' entries in task order, renaming and rewiring the period tasks'."""
+    keys = [end.isoformat() for end in ends]
+    chosen: dict[str, list[tuple[str, PlanEntry]]] = {}
+    for task_id in (t for t in graph.order() if any(e.task_id == t for e in steps[0].entries)):
+        entries = [(key, step.entry(task_id)) for key, step in zip(keys, steps, strict=True)]
+        if entries[0][1].period is None:
+            chosen[task_id] = [(keys[-1], entries[0][1])]
+            continue
+        own = [(key, e) for key, e in entries if e.period is not None and e.period.key == key]
+        chosen[task_id] = [(key, replace(e, task_id=f"{task_id}@{key}")) for key, e in own] or [entries[0]]
+    merged: list[PlanEntry] = []
+    for pairs in chosen.values():
+        for index, (key, entry) in enumerate(pairs):
+            deps = [dep for p in entry.depends_on for dep in _batch_ids(chosen.get(p), key, p)]
+            if index and entry.period is not None:  # one period of a task at a time, oldest first
+                deps.append(pairs[index - 1][1].task_id)
+            merged.append(replace(entry, depends_on=tuple(deps)))
+    return merged
+
+
+def _batch_ids(pairs: list[tuple[str, PlanEntry]] | None, end: str, producer: str) -> list[str]:
+    """Return the ids a consumer ending at ``end`` waits for in place of ``producer``."""
+    if pairs is None:
+        return [producer]
+    ids = [entry.task_id for key, entry in pairs if key <= end]
+    return ids or [entry.task_id for _, entry in pairs]
+
+
 def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
     """Rebuild a plan from ``graph`` with the selection recorded in ``plan``."""
     s = plan.selection
+    if s.batch:
+        return build_batch_plan(graph, [date.fromisoformat(end) for end in s.batch], **_options(s))
     return build_plan(
         graph,
         roots=s.roots,
@@ -392,8 +514,25 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         period=date.fromisoformat(s.period) if s.period else None,
         period_exact=s.period_exact,
         today=date.fromisoformat(s.today) if s.today else None,
+        present=s.present,
         fallback=dict(s.fallback),
     )
+
+
+def _options(s: Selection) -> dict[str, Any]:
+    """Return the :func:`build_plan` keywords a recorded selection stands for, apart from its period."""
+    return {
+        "roots": s.roots,
+        "include": s.include,
+        "exclude": s.exclude,
+        "upstream": s.upstream,
+        "downstream": s.downstream,
+        "include_static": s.include_static,
+        "partial": s.partial,
+        "done": s.done,
+        "present": s.present,
+        "fallback": dict(s.fallback),
+    }
 
 
 def validate_plan(plan: Plan, graph: TaskGraph) -> None:

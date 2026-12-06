@@ -55,6 +55,14 @@ every model base replaces its outputs (`operations = ("overwrite",)`) unless the
 - `predict_task` writes `<key>, <snapshot>, score, prediction, model, model_version`; `evaluate_task` writes
   `model, model_version, split, metric, value`; `train_task` writes one run record (run id, registered name,
   training fingerprint, metrics, code revision). Monitoring consumes the prediction table.
+- **Scoring runs on the executors.** When the task reads a Spark DataFrame, `predict_task` loads the pinned version
+  once on the driver and scores batch-wise with `mapInPandas`; the output is lazy and the population is never
+  collected (the returned count is the input count). `evaluate_task` scores the same way and computes `accuracy`,
+  `auc`, `ks`, `log_loss`, `positive_rate` and `rows` with Spark aggregations, equal to the row-based result within
+  1e-9; `ks` and `auc` are empty when a class is absent. Pass `bands_output="<table>"` (and `bands=10`) to also
+  write the score-band summary (`band, lower, upper, rows, events, event_rate`, equal-width bands on `[0, 1]`). A
+  list of rows keeps the driver path and the adapter's own metrics. The cumulative KS/AUC window runs over the
+  distinct scores, which is far smaller than the population but is single-partition.
 
 ## What a run records
 
