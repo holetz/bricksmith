@@ -116,6 +116,12 @@ class _Selection:
                     self.owner[node.id] = spec.key
 
 
+def job_members(graph: TaskGraph, specs: tuple[JobSpec, ...]) -> dict[str, tuple[str, ...]]:
+    """Return each job's task ids as the bundle selects them: enabled tasks its patterns pick, minus exclusions."""
+    selection = _Selection(graph, specs, Findings())
+    return {key: tuple(node.id for node in nodes) for key, nodes in selection.members.items()}
+
+
 def _contract_kind(value: str) -> tuple[str, str]:
     kind, _, argument = value.partition(":")
     return kind, argument
