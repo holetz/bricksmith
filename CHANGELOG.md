@@ -7,6 +7,13 @@ release version as a level-two heading (`## 0.1.0`); security fixes link their a
 
 Nothing has been released yet. See the [roadmap](docs/vision/roadmap.md) for the delivery waves.
 
+- Dashboards as code for any project. `bricksmith.dashboards` declares an AI/BI dashboard in Python (datasets whose SQL uses
+  `{{logical}}` table placeholders, filter, counter, table, chart and text widgets, pages on a grid) and `render` resolves the
+  placeholders per deploy target, derives stable widget ids and fails with a `ValidationError` when a widget reads a column
+  its dataset does not select, a dataset or placeholder is unknown, ids repeat or the layout overlaps.
+  `dashboards.bundle.dashboard_resources` returns the bundle resource. The stability dashboard is re-expressed on it with
+  unchanged output (golden files). A Free Edition deploy created the dashboard, a second deploy changed nothing and the
+  destroy removed it. See [Dashboards as code](docs/how-to/dashboards-as-code.md).
 - A Genie space is declared in Python (`GenieSpaceSpec` in the files listed by `[bundle] genie_spaces`) and rendered as a
   `genie_spaces` bundle resource: table sources by task id resolve to the physical names of the project mappings, and the
   serialized body is canonical (sorted arrays, content-derived ids), so rendering twice is byte-identical. Declarations
