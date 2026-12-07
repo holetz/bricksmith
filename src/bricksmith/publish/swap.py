@@ -192,7 +192,20 @@ def _undo(
 
 
 #: The destination states a rollback acts on: published ones, and undos that failed earlier.
-_ROLLBACKABLE = (PUBLISHED, UNDO_FAILED)
+ROLLBACKABLE = (PUBLISHED, UNDO_FAILED)
+
+
+def check_rollbackable(record: PublishRecord) -> None:
+    """Refuse a record a rollback cannot act on: an already rolled back group, or one left ``publishing``."""
+    if record.outcome == ROLLED_BACK:
+        msg = f"group {record.group} is already rolled back; nothing to restore"
+        raise PlanError(msg)
+    if record.outcome not in {PUBLISHED, ROLLBACK_INCOMPLETE}:
+        msg = (
+            f"the publish record of group {record.group} says {record.outcome!r}, not a finished publication; "
+            "inspect the tables and the record by hand"
+        )
+        raise PlanError(msg)
 
 
 def rollback(
@@ -205,18 +218,10 @@ def rollback(
     that finishes it by hand and the rest still run. A record whose outcome is ``rolled_back`` has nothing to undo,
     and one still ``publishing`` was left by a process that died, with states nobody can trust: both are refused.
     """
-    if record.outcome == ROLLED_BACK:
-        msg = f"group {record.group} is already rolled back; nothing to restore"
-        raise PlanError(msg)
-    if record.outcome not in {PUBLISHED, ROLLBACK_INCOMPLETE}:
-        msg = (
-            f"the publish record of group {record.group} says {record.outcome!r}, not a finished publication; "
-            "inspect the tables and the record by hand"
-        )
-        raise PlanError(msg)
+    check_rollbackable(record)
     emit = on_record or (lambda _record: None)
     for index in reversed(range(len(record.destinations))):
-        if record.destinations[index].state in _ROLLBACKABLE:
+        if record.destinations[index].state in ROLLBACKABLE:
             record = _restore_one(record, index, backend)
             emit(record)
     incomplete = any(item.state == UNDO_FAILED for item in record.destinations)
