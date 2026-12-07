@@ -242,7 +242,7 @@ from pathlib import Path
 from bricksmith.quality.measures import read_revisions, record_revision
 
 ledger = Path("quality/revisions.json")
-record_revision(ledger, "main.sales.totals", "2026-11", 1250.0, version=42)              # preview: returns the row
+record_revision(ledger, "main.sales.totals", "2026-11", 1250.0, version=42)  # preview: returns the row
 record_revision(ledger, "main.sales.totals", "2026-11", 1250.0, version=42, apply=True)  # appends it
 report = read_revisions(ledger)
 ```
