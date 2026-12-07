@@ -568,7 +568,7 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab import genie_rehearsal as rehearsal  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
-    from bricksmith.dab.genie import benchmark_keys  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.genie import benchmark_id_keys, benchmark_keys  # noqa: PLC0415 - keeps parser construction light
 
     context = context_from_args(args)
     project = Path(args.project).resolve()
@@ -594,7 +594,8 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
         raise UsageError(msg)
     label = args.label or target or "local"
     title = rehearsal.rehearsal_title(resource.title, label)
-    keys = benchmark_keys(quality.load_space(project, resource.key))
+    declared = quality.load_space(project, resource.key)
+    keys = benchmark_keys(declared)
     if not args.apply:
         payload = {"applied": False, "benchmarks": sorted(keys.values()), "space": resource.key, "title": title}
         text = f"preview: would create or adopt {title!r} and compare it with {resource.title!r}; nothing was called"
@@ -604,8 +605,8 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
     plan = rehearsal.plan_rehearsal(resource, label, [(item.id, item.title) for item in port.spaces()])
     history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key / "rehearsal"
     report = rehearsal.rehearse(
-        port, resource, plan, history, warehouse_id=warehouse, keys=keys, keep=args.keep, timeout=args.timeout,
-        revision=_revision(project, args.revision), target=target or "",
+        port, resource, plan, history, warehouse_id=warehouse, keys=keys, id_keys=benchmark_id_keys(declared),
+        keep=args.keep, timeout=args.timeout, revision=_revision(project, args.revision), target=target or "",
     )  # fmt: skip
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
