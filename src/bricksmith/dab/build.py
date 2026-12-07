@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from bricksmith.dab.genie import load_specs, render_space
 from bricksmith.dab.jobs import Findings, assemble_jobs
 from bricksmith.dab.model import CatalogResource, ResourceSet, SchemaResource, VolumeResource
+from bricksmith.dab.paths import apply_paths
 from bricksmith.dab.spec import ScopeOptions, load_settings
 from bricksmith.dab.units import (
     assign,
@@ -193,7 +194,7 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
         findings.error("preserved_collision", entry, "a hand-written resource has the same key as a Python-defined one")
     genie_spaces = tuple(
         space
-        for spec in load_specs(project.root, settings.genie_spaces, findings)
+        for spec in apply_paths(settings, load_specs(project.root, settings.genie_spaces, findings), findings)
         if (space := render_space(spec, graph, findings)) is not None
     )
     owners = assign(
