@@ -3,11 +3,15 @@
 from __future__ import annotations
 
 import textwrap
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
-from bricksmith.dab import build_resources
+import pytest
+
+from bricksmith.dab import ResourceSet, adapter, build_resources
 from bricksmith.dab.spec import load_settings
 from bricksmith.dab.units import UnitContract, job_units
+from bricksmith.errors import ValidationError
 from bricksmith.graph import load_graph
 
 if TYPE_CHECKING:
@@ -179,3 +183,55 @@ def test_a_project_without_units_has_no_order(tmp_path: Path) -> None:
     assembly = build_resources(write_project(tmp_path, with_contract("run_job:load")))
     assert assembly.ok, [d.text() for d in assembly.errors]
     assert (assembly.contracts, assembly.unit_after, assembly.unit_order, assembly.started) == ((), {}, (), {})
+
+
+def run_job_fields(resources: ResourceSet) -> list[object]:
+    return [
+        adapter.job_dict(job)["tasks"][index]["run_job_task"]["job_id"]
+        for job in resources.jobs
+        for index, task in enumerate(job.tasks)
+        if task.kind == "run_job"
+    ]
+
+
+def test_a_started_job_of_another_unit_renders_the_id_resolved_by_name(tmp_path: Path) -> None:
+    serve = build_resources(write_project(tmp_path, with_contract("run_job:load") + UNITS), unit="serve")
+    assert run_job_fields(serve.resources) == ["${resources.jobs.load.id}"]
+    assert "job_id" not in serve.resources.to_json()  # the snapshot keeps the job key, never an id
+    bound = adapter.bind_started_jobs(serve.resources, serve.started, {"load": 4242})
+    assert run_job_fields(bound) == [4242]
+    with pytest.raises(ValidationError, match=r"starts jobs other units deploy \(load\)"):
+        adapter.bind_started_jobs(serve.resources, serve.started, {})
+
+
+def test_a_run_job_inside_the_bundle_keeps_its_reference(tmp_path: Path) -> None:
+    assembly = build_resources(write_project(tmp_path, with_contract("run_job:load")))
+    assert run_job_fields(adapter.bind_started_jobs(assembly.resources, assembly.started, {})) == [
+        "${resources.jobs.load.id}"
+    ]
+
+
+@pytest.mark.parametrize("raw", ["not json", '["load"]', '{"load": "4242"}', '{"load": true}'])
+def test_malformed_resolved_ids_are_refused(raw: str) -> None:
+    with pytest.raises(ValidationError, match=adapter.JOB_IDS_ENV):
+        adapter.resolved_job_ids({adapter.JOB_IDS_ENV: raw})
+
+
+def test_resolved_ids_are_read_from_the_environment() -> None:
+    assert adapter.resolved_job_ids({}) == {}
+    assert adapter.resolved_job_ids({adapter.JOB_IDS_ENV: '{"load": 7}'}) == {"load": 7}
+
+
+def test_load_resources_binds_the_resolved_ids_or_refuses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = write_project(tmp_path, with_contract("run_job:load") + UNITS)
+    (root / "units" / "serve").mkdir(parents=True)
+    seen: list[ResourceSet] = []
+    monkeypatch.setattr(adapter, "_require", lambda: None)
+    monkeypatch.setattr(adapter, "to_resources", lambda resources, _project: seen.append(resources))
+    bundle = cast("Any", SimpleNamespace(target=None))
+    monkeypatch.delenv(adapter.JOB_IDS_ENV, raising=False)
+    with pytest.raises(ValidationError, match="bricksmith bundle plan --unit"):
+        adapter.load_resources(bundle, root / "units" / "serve")
+    monkeypatch.setenv(adapter.JOB_IDS_ENV, '{"load": 31}')
+    adapter.load_resources(bundle, root / "units" / "serve")
+    assert run_job_fields(seen[0]) == [31]

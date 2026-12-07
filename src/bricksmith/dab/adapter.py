@@ -6,6 +6,9 @@ rest of :mod:`bricksmith.dab` works without it.
 
 from __future__ import annotations
 
+import json
+import os
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -19,6 +22,8 @@ from bricksmith.tasks.project import PROJECT_FILE
 from bricksmith.tasks.workflow import JOB_FIELDS
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
     from databricks.bundles.core import Bundle, Resources  # pyright: ignore[reportMissingImports]
 
     from bricksmith.dab.model import ClusterResource, GenieSpaceResource, JobResource, JobTask, ResourceSet
@@ -28,6 +33,11 @@ ENVIRONMENT_KEY = "bricksmith"
 ENVIRONMENT_KINDS = frozenset({KIND_BRICKSMITH, "notebook", "python_script", "python_wheel", "spark_jar", "dbt"})
 #: Kinds that run code on the job's classic cluster: the serverless kinds plus ``spark_submit``.
 CLUSTER_KINDS = ENVIRONMENT_KINDS | {"spark_submit"}
+#: The environment variable ``bricksmith bundle plan``/``apply`` set for the CLI: a JSON object mapping the name of
+#: each job another deployment unit deploys, and this unit starts, to the id it resolved to at deploy time.
+JOB_IDS_ENV = "BRICKSMITH_JOB_IDS"
+#: The payload key a run-job task carries once its job, deployed by another unit, has been resolved to an id.
+RESOLVED_JOB_ID = "job_id"
 
 
 def _require() -> None:
@@ -78,7 +88,8 @@ def _task(task: JobTask, job: JobResource) -> dict[str, Any]:  # noqa: C901
             "parameters": list(task.parameters),
         }
     elif task.kind == KIND_RUN_JOB:
-        fields["run_job_task"] = {"job_id": f"${{resources.jobs.{task.job}.id}}"}
+        resolved = task.payload.get(RESOLVED_JOB_ID)
+        fields["run_job_task"] = {"job_id": resolved if resolved is not None else f"${{resources.jobs.{task.job}.id}}"}
     elif task.kind == KIND_FOR_EACH and task.inner is not None:
         fields["for_each_task"] = {**task.payload, "task": _task(task.inner, job)}
     elif task.kind in JOB_FIELDS and task.kind != KIND_FOR_EACH:
@@ -241,6 +252,48 @@ def _present(data: dict[str, Any]) -> dict[str, Any]:
     return {key: value for key, value in data.items() if value not in (None, [], "")}
 
 
+def resolved_job_ids(environ: Mapping[str, str] | None = None) -> dict[str, int]:
+    """Read the job ids ``bricksmith bundle plan``/``apply`` resolved by name from :data:`JOB_IDS_ENV`."""
+    raw = (os.environ if environ is None else environ).get(JOB_IDS_ENV, "")
+    if not raw:
+        return {}
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, dict) or not all(
+        isinstance(name, str) and isinstance(value, int) and not isinstance(value, bool) for name, value in data.items()
+    ):
+        msg = f"{JOB_IDS_ENV} must be a JSON object mapping job names to job ids"
+        raise ValidationError(msg)
+    return cast("dict[str, int]", data)
+
+
+def bind_started_jobs(resources: ResourceSet, started: Mapping[str, str], ids: Mapping[str, int]) -> ResourceSet:
+    """Point every run-job task that starts a job of another unit at the id its name resolved to.
+
+    ``started`` maps those job keys to their names; a name ``ids`` lacks is refused, so a unit never deploys a
+    reference to a job that is not there.
+    """
+    missing = sorted({name for name in started.values() if name not in ids})
+    if missing:
+        names = ", ".join(missing)
+        msg = (
+            f"this unit starts jobs other units deploy ({names}), resolved by name at deploy time; "
+            "deploy it with `bricksmith bundle plan --unit <unit> --save <file>` and `bricksmith bundle apply <file>`"
+        )
+        raise ValidationError(msg)
+
+    def bind(task: JobTask) -> JobTask:
+        inner = bind(task.inner) if task.inner is not None else None
+        if task.kind == KIND_RUN_JOB and task.job in started:
+            return replace(task, payload={**task.payload, RESOLVED_JOB_ID: ids[started[task.job]]}, inner=inner)
+        return replace(task, inner=inner)
+
+    jobs = tuple(replace(job, tasks=tuple(bind(task) for task in job.tasks)) for job in resources.jobs)
+    return replace(resources, jobs=jobs)
+
+
 def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
     """Return the project's native bundle resources for ``bundle.target``.
 
@@ -248,7 +301,8 @@ def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
     The project is the bundle root (the working directory the CLI runs in); in a project with deployment
     units, the bundle root is a unit's declared ``root`` and only that unit's resources are added. An
     invalid project raises :class:`ValidationError` listing every error, so nothing is deployed. Only
-    resources are added; hand-written resources are never read, changed or removed.
+    resources are added; hand-written resources are never read, changed or removed. A job of another unit
+    this unit starts is referenced by the id :data:`JOB_IDS_ENV` resolved from its name.
     """
     _require()
     root, unit = locate(project)
@@ -261,4 +315,7 @@ def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
         details = "; ".join(item.text() for item in assembly.errors)
         msg = f"bundle resources are invalid ({len(assembly.errors)} error(s)): {details}"
         raise ValidationError(msg)
-    return to_resources(assembly.resources, root)
+    resources = assembly.resources
+    if assembly.started:
+        resources = bind_started_jobs(resources, assembly.started, resolved_job_ids())
+    return to_resources(resources, root)
