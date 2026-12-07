@@ -1,0 +1,1 @@
+One command runs every applicable panel validator: `bricksmith panel check` combines the consumption boundary, the fidelity sheet, the numbers contract and the report-file validators in one JSON report. `not_verified` is listed and never read as passed; `--strict` exits 3 on it, and a failed validator exits 4. See [Panel check](docs/how-to/panel-check.md).
