@@ -256,3 +256,36 @@ def test_the_loader_reads_the_kept_addresses(tmp_path: Path, monkeypatch: pytest
     monkeypatch.setenv(adapter.UNIT_KEEP_ENV, '{"jobs.report": 1}')
     with pytest.raises(ValidationError, match="JSON list of resource addresses"):
         adapter.load_resources(bundle, root / "units" / "ingest")
+
+
+def test_a_project_with_no_units_moves_out_of_the_project_root_without_recreations(tmp_path: Path) -> None:
+    root = write_project(tmp_path, TWO_UNITS)
+    settings = load_settings(root)
+    assembly = build_resources(root)
+    result = migrate.plan(migrate.project_before(assembly), assembly, settings.units, settings.adopt)
+    assert {m.source for m in result.moves} == {migrate.PROJECT_UNIT}
+    assert {m.destination for m in result.moves} == {"ingest", "serve"}
+    assert result.recreations == ()
+    unbinds = [s for s in result.steps if s.action == migrate.UNBIND]
+    assert unbinds
+    assert {(s.unit, s.root) for s in unbinds} == {(migrate.PROJECT_UNIT, ".")}
+    assert [s.action for s in result.steps] == [migrate.UNBIND] * len(unbinds) + [migrate.BIND] * len(unbinds)
+    assert migrate.PROJECT_UNIT not in result.deploy
+    assert "the project-root bundle is retired" in result.text()
+
+
+def test_the_project_root_loader_refuses_unless_a_migration_lists_what_it_unbinds(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path, TWO_UNITS)
+    seen: list[ResourceSet] = []
+    monkeypatch.setattr(adapter, "_require", lambda: None)
+    monkeypatch.setattr(adapter, "to_resources", lambda resources, project: seen.append(resources))  # noqa: ARG005
+    bundle = cast("Any", SimpleNamespace(target=None))
+    monkeypatch.delenv(adapter.UNIT_KEEP_ENV, raising=False)
+    with pytest.raises(ValidationError, match="deploy from a unit's bundle root"):
+        adapter.load_resources(bundle, root)
+    monkeypatch.setenv(adapter.UNIT_KEEP_ENV, json.dumps(["jobs.report", "schemas.main_sales"]))
+    adapter.load_resources(bundle, root)
+    assert [{j.key for j in resources.jobs} for resources in seen] == [{"report"}]
+    assert {s.key for s in seen[0].schemas if s.managed} == {"main_sales"}
