@@ -25,7 +25,10 @@ _MERGES = frozenset({"merge", "scd2"})
 _INT_KEYS = ("max_concurrency", "max_transfer_bytes", "max_scan_bytes", "max_maintenance_ops")
 #: Monthly spend limits the portal's Costs screen compares with the billing system tables (not enforced by a run).
 _SPEND_KEYS = ("max_monthly_dbus", "max_monthly_cost")
-_BUDGET_KEYS = (*_INT_KEYS, *_SPEND_KEYS)
+#: The per-run cost ceiling and the alert factor over a declared estimate (checked by ``ops.run_cost``).
+_RUN_COST_KEYS = ("max_run_cost", "run_cost_alert_factor")
+DEFAULT_RUN_COST_FACTOR = 1.5
+_BUDGET_KEYS = (*_INT_KEYS, *_SPEND_KEYS, *_RUN_COST_KEYS)
 
 
 @dataclass(frozen=True)
@@ -40,6 +43,10 @@ class Budgets:
     max_monthly_dbus: float | None = None
     #: Monthly money limit in the list-price currency of the billing tables; read by the Costs screen.
     max_monthly_cost: float | None = None
+    #: Ceiling for the measured cost of one run, in the list-price currency; ``ops`` alerts above it.
+    max_run_cost: float | None = None
+    #: Alert when the measured run cost exceeds the declared estimate by this factor (greater than 1).
+    run_cost_alert_factor: float = DEFAULT_RUN_COST_FACTOR
 
 
 @dataclass(frozen=True)
@@ -95,9 +102,15 @@ def parse_ops_config(data: Mapping[str, Any]) -> OpsConfig:
         raise OpsConfigError(msg)
     ints = {k: _positive(v, f"ops.budgets.{k}") for k, v in raw.items() if k in _INT_KEYS}
     spend = {k: _amount(v, f"ops.budgets.{k}") for k, v in raw.items() if k in _SPEND_KEYS}
+    run_cost = {k: _amount(v, f"ops.budgets.{k}") for k, v in raw.items() if k in _RUN_COST_KEYS}
+    factor = run_cost.get("run_cost_alert_factor", DEFAULT_RUN_COST_FACTOR)
+    if factor <= 1:
+        msg = f"{PROJECT_FILE}: ops.budgets.run_cost_alert_factor must be greater than 1"
+        raise OpsConfigError(msg)
     budgets = Budgets(
         ints.get("max_concurrency"), ints.get("max_transfer_bytes"), ints.get("max_scan_bytes"),
         ints.get("max_maintenance_ops"), spend.get("max_monthly_dbus"), spend.get("max_monthly_cost"),
+        run_cost.get("max_run_cost"), factor,
     )  # fmt: skip
     estimates = {str(task): _estimate(v, f"ops.estimates.{task}") for task, v in dict(ops.get("estimates", {})).items()}
     try:
