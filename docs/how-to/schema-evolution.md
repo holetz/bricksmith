@@ -95,6 +95,16 @@ for machine output). The base is extracted with `git archive` into a temporary d
 | `renames` entry whose source is missing or whose target already exists in the base | fails (`invalid_rename`) |
 | a task removed from the project | listed as informational, never fails |
 
+### Views and their consumers
+
+The guard also compares the view tasks (`View`, `MaterializedView`, `MetricView`). A view that disappears from the project
+(a rename is a removal plus a new name) fails as `renamed_view` for every task read that still names it, so a consumer
+can no longer keep serving an old object silently. Dashboards are declared in Python, so the guard never imports them:
+pass their reads in a JSON file, `bricksmith schema guard --base origin/main --consumers consumers.json`, where each
+label maps to the logical names it reads, for example `{"dashboard:sales": ["orders_view"]}`.
+`bricksmith.dashboards.reads(dashboard)` returns those names for a declared dashboard. A view removed with no consumer
+left is informational; updating the consumer (or restoring the name) clears the failure.
+
 A task whose declaration cannot be read at HEAD but existed at the base fails as `invalid_declaration`, so a broken
 file cannot hide a drop. Tasks are matched by task id, so a table that moves to another physical name is not a drop.
 
