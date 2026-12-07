@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.dab import ResourceSet
+from bricksmith.dab.adapter import genie_dict
 from bricksmith.dab.genie import GeniePermission, GenieSpaceSpec, TableSource, render_space
 from bricksmith.dab.jobs import Findings
 from bricksmith.graph import load_graph
@@ -93,3 +94,53 @@ def test_an_old_snapshot_without_permissions_still_loads(tmp_path: Path) -> None
     for item in data["genie_spaces"]:  # type: ignore[union-attr]
         item.pop("permissions")
     assert ResourceSet.from_dict(data).genie_spaces[0].permissions == ()
+
+
+def test_genie_dict_renders_the_permissions_block(tmp_path: Path) -> None:
+    resource, _ = render(tmp_path, spec(permissions=(OWNER, REPORTER, ANALYSTS)))
+    assert genie_dict(resource)["permissions"] == [
+        {"level": "CAN_RUN", "group_name": "analysts"},
+        {"level": "CAN_RUN", "service_principal_name": "00000000-0000-0000-0000-000000000001"},
+        {"level": "CAN_MANAGE", "user_name": "owner@example.com"},
+    ]
+
+
+def test_genie_dict_without_permissions_is_unchanged(tmp_path: Path) -> None:
+    resource, _ = render(tmp_path, spec())
+    assert "permissions" not in genie_dict(resource)
+
+
+SPACE_FILE = """
+from bricksmith.dab.genie import GeniePermission, GenieSpaceSpec, TableSource
+
+SALES = GenieSpaceSpec(
+    key="sales",
+    title="Sales",
+    warehouse_id="w1",
+    sources=(TableSource(identifier="main.sales.orders"),),
+    permissions=(
+        GeniePermission("CAN_RUN", group="analysts"),
+        GeniePermission("CAN_MANAGE", service_principal="00000000-0000-0000-0000-000000000002"),
+    ),
+)
+"""
+
+
+def test_the_native_bundle_resource_carries_the_permissions(tmp_path: Path) -> None:
+    pytest.importorskip("databricks.bundles")
+    from databricks.bundles.core import Bundle  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
+
+    from bricksmith.dab import load_resources  # noqa: PLC0415
+
+    (tmp_path / "catalogs").mkdir()
+    (tmp_path / "genie").mkdir()
+    (tmp_path / "genie" / "sales.py").write_text(SPACE_FILE, encoding="utf-8")
+    (tmp_path / "bricksmith.toml").write_text(
+        '[tasks]\nroot = "catalogs"\n[bundle]\ngenie_spaces = ["genie/sales.py"]\n', encoding="utf-8"
+    )
+    native: Any = load_resources(Bundle(target="dev"), tmp_path)
+    found = [item.as_dict() for item in native.genie_spaces["sales"].permissions]
+    assert found == [
+        {"level": "CAN_RUN", "group_name": "analysts"},
+        {"level": "CAN_MANAGE", "service_principal_name": "00000000-0000-0000-0000-000000000002"},
+    ]
