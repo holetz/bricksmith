@@ -234,6 +234,40 @@ class JobResource(_Record):
     budget_policy_id: str = ""
 
 
+#: The permission levels a Genie space accepts, lowest first.
+GENIE_LEVELS = ("CAN_VIEW", "CAN_RUN", "CAN_EDIT", "CAN_MANAGE")
+
+
+@dataclass(frozen=True)
+class GeniePermission(_Record):
+    """One principal's level on a Genie space; exactly one of ``group``, ``user`` and ``service_principal`` is set.
+
+    ``service_principal`` is the application id. ``api_caller`` marks a service principal that calls the Genie API
+    (an app, a scheduled report), so cost reports can tell it from human users.
+    """
+
+    level: str
+    group: str = ""
+    user: str = ""
+    service_principal: str = ""
+    api_caller: bool = False
+
+    @property
+    def identity(self) -> str:
+        """The identity kind: ``group``, ``user`` or ``service_principal`` (the first one set)."""
+        return next((kind for kind in ("group", "user", "service_principal") if getattr(self, kind)), "")
+
+    @property
+    def principal(self) -> str:
+        """The principal's name: group name, user name or service principal application id."""
+        return getattr(self, self.identity) if self.identity else ""
+
+    @property
+    def consumer(self) -> bool:
+        """Whether the principal can ask the space questions (``CAN_RUN`` or above)."""
+        return self.level in GENIE_LEVELS[1:]
+
+
 @dataclass(frozen=True)
 class GenieSpaceResource(_Record):
     """A Genie space; ``serialized_space`` is the canonical JSON text of its body (see :mod:`bricksmith.dab.genie`)."""
@@ -245,6 +279,7 @@ class GenieSpaceResource(_Record):
     description: str = ""
     parent_path: str = ""
     targets: tuple[str, ...] = ()
+    permissions: tuple[GeniePermission, ...] = ()
 
 
 @dataclass(frozen=True)

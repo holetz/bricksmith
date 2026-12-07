@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Final
 
-from bricksmith.dab.model import GenieSpaceResource
+from bricksmith.dab.model import GENIE_LEVELS, GeniePermission, GenieSpaceResource
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -243,6 +243,7 @@ class GenieSpaceSpec:
     instruction (``instructions_uid`` keeps its deployed id). ``functions`` are Unity Catalog function identifiers.
     ``filters``, ``expressions`` and ``measures`` are SQL expressions, ``mcp_connections`` Agent mode tools and
     ``extra`` serialized fields the model does not represent. ``targets`` limits the deploy targets.
+    ``permissions`` are the principals' levels on the space, rendered into the bundle resource.
     """
 
     key: str
@@ -265,6 +266,7 @@ class GenieSpaceSpec:
     mcp_connections: tuple[McpConnection, ...] = ()
     instructions_uid: str = ""
     extra: tuple[ExtraField, ...] = ()
+    permissions: tuple[GeniePermission, ...] = ()
 
 
 def space_id(space_key: str, kind: str, *parts: str) -> str:
@@ -678,6 +680,25 @@ class _Render:
         if len(spec.description.encode()) > MAX_DESCRIPTION_BYTES:
             self.fail("genie_limit", f"description is over {MAX_DESCRIPTION_BYTES} bytes")
 
+    def permissions(self) -> tuple[GeniePermission, ...]:
+        seen: set[tuple[str, str]] = set()
+        for item in self.spec.permissions:
+            named = [kind for kind in ("group", "user", "service_principal") if getattr(item, kind)]
+            if item.level not in GENIE_LEVELS:
+                self.fail("genie_permission", f"level {item.level!r} is not one of {', '.join(GENIE_LEVELS)}")
+            if len(named) != 1:
+                self.fail("genie_permission", "a permission names exactly one of group, user and service_principal")
+                continue
+            if (item.identity, item.principal) in seen:
+                self.fail("genie_permission", f"{item.identity} {item.principal!r} is declared twice")
+            seen.add((item.identity, item.principal))
+            if item.api_caller and item.identity != "service_principal":
+                self.fail(
+                    "genie_permission",
+                    f"api_caller is set on {item.identity} {item.principal!r}; only a service_principal calls the API",
+                )
+        return tuple(sorted(self.spec.permissions, key=lambda item: (item.identity, item.principal, item.level)))
+
 
 def item_key(item: Any) -> str | None:  # noqa: ANN401 - any JSON value
     """Return the selector value of an array item: its first :data:`SELECTORS` field, else ``None``."""
@@ -732,6 +753,7 @@ def render_space(spec: GenieSpaceSpec, graph: TaskGraph, findings: Findings) -> 
     """Return the resource for ``spec``, or ``None`` after recording every error in ``findings``."""
     render = _Render(spec, graph, findings)
     render.header()
+    permissions = render.permissions()
     body = render.body()
     if render.failed:
         return None
@@ -743,6 +765,7 @@ def render_space(spec: GenieSpaceSpec, graph: TaskGraph, findings: Findings) -> 
         description=spec.description,
         parent_path=spec.parent_path,
         targets=spec.targets,
+        permissions=permissions,
     )
 
 
