@@ -94,9 +94,10 @@ def _maintain(args: argparse.Namespace) -> int:
 
 
 def _guard(args: argparse.Namespace) -> int:
-    from bricksmith.evolution.guard import guard  # noqa: PLC0415 - git and discovery only when guarding
+    from bricksmith.evolution.guard import guard, load_consumers  # noqa: PLC0415 - git and discovery only when guarding
 
-    report = guard(args.project, args.base)
+    consumers = load_consumers(args.consumers) if args.consumers else None
+    report = guard(args.project, args.base, consumers)
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
@@ -231,11 +232,15 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     apply.set_defaults(handler=_apply)
     guard = commands.add_parser(
         "guard",
-        help="fail a change that removes or retypes a published column without declaring it",
+        help="fail a change that removes or retypes a published column, or removes a view a consumer still reads",
         parents=[global_parent()],
     )
     guard.add_argument("--base", required=True, help="git ref to compare the working tree with (a branch, tag or sha)")
     guard.add_argument("--project", default=".", help="project root (default: .)")
+    guard.add_argument(
+        "--consumers",
+        help='JSON file mapping a consumer label to the logical names it reads, e.g. {"dashboard:sales": ["orders"]}',
+    )
     guard.set_defaults(handler=_guard)
     maintain = commands.add_parser("maintain", help="plan (and with --run, run) maintenance", parents=[global_parent()])
     _common(maintain, policy=False)

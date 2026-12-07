@@ -129,6 +129,30 @@ counted as passed. Exit `0` means no failure, `4` at least one failure and `3` a
 `[consumption]` table included); `--json` prints the structured report and `--project` selects the root. The SQL is read
 at token level, so a table function or a name built at run time is not reported.
 
+## One dashboard per target
+
+A dashboard need not exist only in production. Bind each deploy target with `DashboardTarget` and build the resource
+for the target being deployed:
+
+```python
+from bricksmith.dashboards import DashboardTarget, target_dashboard_resources
+
+BINDINGS = {
+    "dev": DashboardTarget("dev_catalog", "sales", names={"orders": "orders_dev"}, warehouse_id="${var.warehouse_id}"),
+    "prod": DashboardTarget("prod_catalog", "sales", names={"orders": "orders"}, production=True),
+}
+
+
+def load_resources(bundle):
+    return target_dashboard_resources(DASHBOARD, bundle.target, BINDINGS, key="sales")
+```
+
+Each target renders the dashboard against its own tables, catalog, schema and warehouse. A target that is not
+`production` gets its own display name (`<title> (<target>)`, or the binding's `display_name`), so a development deploy
+never replaces the production dashboard; the resource `key` stays the stable identity. An unbound target fails with the
+list of declared ones. Nothing is deployed by this code: preview with `databricks bundle validate`. When a view the
+dashboard reads is renamed, [`schema guard --consumers`](schema-evolution.md#views-and-their-consumers) fails the change.
+
 ## The stability dashboard
 
 `bricksmith.monitor.stability.dashboard.declaration()` returns the stability dashboard as a `Dashboard`, with one

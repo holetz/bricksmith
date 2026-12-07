@@ -8,6 +8,7 @@ incompatible type change, is a violation unless the task declares it through its
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tarfile
 import tempfile
@@ -22,12 +23,16 @@ from bricksmith.evolution.errors import SchemaSpecError
 from bricksmith.evolution.types import INCOMPATIBLE, NARROW
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable, Mapping
+
     from bricksmith.graph.model import TaskGraph
 
 DROPPED = "dropped_column"
 RETYPED = "retyped_column"
 INVALID_RENAME = "invalid_rename"
 INVALID_DECLARATION = "invalid_declaration"
+RENAMED_VIEW = "renamed_view"
+VIEW_KINDS = ("view", "materialized_view", "metric_view")
 _GIT_TIMEOUT = 60
 
 
@@ -62,6 +67,7 @@ class GuardReport:
     compared: tuple[str, ...] = ()
     violations: tuple[Violation, ...] = ()
     removed_tables: tuple[str, ...] = field(default=())
+    removed_views: tuple[str, ...] = field(default=())
 
     @property
     def ok(self) -> bool:
@@ -75,6 +81,7 @@ class GuardReport:
             "compared": list(self.compared),
             "ok": self.ok,
             "removed_tables": list(self.removed_tables),
+            "removed_views": list(self.removed_views),
             "violations": [v.to_dict() for v in self.violations],
         }
 
@@ -82,6 +89,7 @@ class GuardReport:
         """Return a short human summary."""
         lines = [f"{v.task}: {v.message}" for v in self.violations]
         lines += [f"{name}: table removed from the project (informational)" for name in self.removed_tables]
+        lines += [f"{name}: view removed from the project (informational)" for name in self.removed_views]
         verdict = "ok" if self.ok else f"{len(self.violations)} undeclared change(s)"
         lines.append(f"compared {len(self.compared)} table task(s) against {self.base}: {verdict}")
         return "\n".join(lines)
@@ -101,6 +109,65 @@ def declared_snapshot(graph: TaskGraph) -> tuple[dict[str, Declaration], dict[st
         except (SchemaSpecError, ValidationError) as error:
             errors[node.id] = getattr(error, "message", str(error))
     return found, errors
+
+
+def view_outputs(graph: TaskGraph) -> frozenset[str]:
+    """Return the logical outputs of every view task (a view, a materialized view or a metric view)."""
+    return frozenset(output for node in graph.tasks if node.kind in VIEW_KINDS for output in node.outputs)
+
+
+def _names(reference: str, view: str) -> bool:
+    return reference == view or view.endswith(f".{reference}")
+
+
+def view_violations(
+    base_views: Iterable[str],
+    head: TaskGraph,
+    consumers: Mapping[str, Iterable[str]] | None = None,
+) -> tuple[tuple[Violation, ...], tuple[str, ...]]:
+    """Return the violations of views that left the project while a consumer still names them, and the unused ones.
+
+    A consumer is a task read in ``head`` or an entry of ``consumers`` (a label mapped to the logical names it reads).
+    A view that disappears with no consumer left is only informational.
+    """
+    present = view_outputs(head)
+    reads = [(edge.consumer, edge.reference, "task read") for edge in head.edges if edge.kind == "data"]
+    reads += [(label, name, "declared consumer") for label, names in (consumers or {}).items() for name in names]
+    found: list[Violation] = []
+    gone: list[str] = []
+    for view in sorted(set(base_views) - present):
+        users = [(who, how) for who, reference, how in reads if _names(reference, view)]
+        gone.append(view)
+        found.extend(
+            Violation(
+                who,
+                RENAMED_VIEW,
+                view,
+                view,
+                None,
+                f"view {view} was removed or renamed but this {how} still names it",
+            )
+            for who, how in sorted(set(users))
+        )
+    named = {violation.path for violation in found}
+    return tuple(found), tuple(view for view in gone if view not in named)
+
+
+def load_consumers(path: Path | str) -> dict[str, list[str]]:
+    """Read a ``--consumers`` JSON file: a mapping of consumer label to the logical names it reads."""
+    file = Path(path)
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        msg = f"cannot read consumers file {file.name}: {error}"
+        raise ValidationError(msg) from error
+    valid = isinstance(data, dict) and all(
+        isinstance(names, list) and all(isinstance(name, str) for name in names) for names in data.values()
+    )
+    if not valid:
+        msg = f"{file.name} must map each consumer label to a list of logical names"
+        raise ValidationError(msg)
+    return {str(label): list(names) for label, names in data.items()}
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
@@ -178,13 +245,24 @@ def _task_violations(task: str, base: Declaration, head: Declaration) -> list[Vi
     return found
 
 
-def guard(root: Path | str, base_ref: str) -> GuardReport:
-    """Compare the project under ``root`` with its state at the git ``base_ref``."""
+def guard(root: Path | str, base_ref: str, consumers: Mapping[str, Iterable[str]] | None = None) -> GuardReport:
+    """Compare the project under ``root`` with its state at the git ``base_ref``.
+
+    Besides published columns, a view that disappears while a task read or an entry of ``consumers`` (a label mapped
+    to the logical names it reads, such as :func:`bricksmith.dashboards.reads`) still names it is a violation.
+    """
     from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when the guard runs
 
     project = Path(root).resolve()
     with tempfile.TemporaryDirectory(prefix="bricksmith-guard-") as scratch:
         sha = extract_ref(project, base_ref, Path(scratch))
-        base, _ = declared_snapshot(load_graph(Path(scratch) / "tree"))
-    head, head_errors = declared_snapshot(load_graph(project))
-    return compare_snapshots(base, head, head_errors, f"{base_ref} ({sha[:7]})")
+        base_graph = load_graph(Path(scratch) / "tree")
+        base, _ = declared_snapshot(base_graph)
+        base_views = view_outputs(base_graph)
+    head_graph = load_graph(project)
+    head, head_errors = declared_snapshot(head_graph)
+    report = compare_snapshots(base, head, head_errors, f"{base_ref} ({sha[:7]})")
+    violations, removed_views = view_violations(base_views, head_graph, consumers)
+    return GuardReport(
+        report.base, report.compared, (*report.violations, *violations), report.removed_tables, removed_views
+    )
