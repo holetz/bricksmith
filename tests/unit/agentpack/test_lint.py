@@ -65,6 +65,11 @@ def test_clean_pack_exits_ok(tmp_path: Path, parser) -> None:  # noqa: ANN001
     assert report.to_dict()["findings"] == []
 
 
+def test_placeholder_stands_for_a_numeric_argument(tmp_path: Path, parser) -> None:  # noqa: ANN001
+    _skill(tmp_path, "bricksmith ops diagnose --run-id <run-id> --json")
+    assert lint_pack(tmp_path, parser).ok
+
+
 def test_one_skill_directory_is_a_root(tmp_path: Path, parser) -> None:  # noqa: ANN001
     skill = _skill(tmp_path, "bricksmith registry check --json")
     assert lint_pack(skill, parser).ok

@@ -32,6 +32,7 @@ _DONE = re.compile(r"^Done when: exit \d+\.$")
 _ON_EXIT = re.compile(r"^On exit \d+: \S.*$")
 _LINK = re.compile(r"\]\(([^)\s]+)\)")
 _PLACEHOLDER = re.compile(r"<[A-Za-z0-9._-]+>")
+_DUMMY = "1"  # a placeholder's parse value: valid for string, path, int and float arguments alike
 _SHELL_OPERATOR = re.compile(r"[|&;<>`]|\$\(")
 _FENCE = "```"
 
@@ -185,7 +186,7 @@ class _Linter:
         if not tokens or tokens[0] != "bricksmith":
             self.add("AP005", flow, number, "the command must be a 'bricksmith <group> <command>' call")
             return []
-        args = [_PLACEHOLDER.sub("x", token) for token in tokens[1:]]
+        args = [_PLACEHOLDER.sub(_DUMMY, token) for token in tokens[1:]]
         path = _command_path(self.parser, args)
         if path is None:
             self.add("AP005", flow, number, f"not a registered command: {' '.join(tokens[:3])}")
