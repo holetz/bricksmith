@@ -14,3 +14,6 @@ __pycache__/
 build/
 dist/
 .databricks/
+
+# A deploy plan saved with `bundle plan --save`
+deploy-plan.json
