@@ -16,7 +16,7 @@ from bricksmith.dashboards.model import (
     Table,
     Text,
 )
-from bricksmith.dashboards.render import check, render, to_json
+from bricksmith.dashboards.render import check, reads, render, to_json
 from bricksmith.dashboards.targets import DashboardTarget, resolve_target, target_dashboard_resources
 
 __all__ = [
@@ -31,6 +31,7 @@ __all__ = [
     "Table",
     "Text",
     "check",
+    "reads",
     "render",
     "resolve_target",
     "target_dashboard_resources",
