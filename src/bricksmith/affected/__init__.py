@@ -14,6 +14,7 @@ from bricksmith.affected.select import (
     load_affected_settings,
     select_affected,
     select_from,
+    spaces_reading,
 )
 from bricksmith.affected.units import UnitHit, UnitsReport, select_units
 
@@ -32,4 +33,5 @@ __all__ = [
     "select_affected",
     "select_from",
     "select_units",
+    "spaces_reading",
 ]
