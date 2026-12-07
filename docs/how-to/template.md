@@ -68,7 +68,10 @@ the `[hygiene]` folders. Workspace hosts and credentials are never rendered: the
   is read; live metadata is the separate `--live` layer.
 - **`deploy.yml`** — manual dispatch with a `target`, run inside the protected environment of the same name: the schema
   guard against the previous commit, `bundle plan --save`, then `bundle apply`, which only previews unless the `apply`
-  input is set. A plan that deletes or recreates a resource fails unless `allow_destroy` is set.
+  input is set. A plan that deletes or recreates a resource fails unless `allow_destroy` is set. The plan is saved to
+  `$RUNNER_TEMP/deploy-plan.json`, outside the checkout, and the checkout fetches the full history: the
+  [deploy guard](bundles-and-jobs.md#deploy-guard) refuses a tree with untracked files and must find the deployed
+  revision among the head's ancestors. The rendered `.gitignore` also ignores a `deploy-plan.json` saved locally.
 - **`genie-benchmarks.yml`** — on a pull request, `bricksmith tasks affected --only genie_spaces` selects the Genie
   agents the diff touches; each one is rehearsed with `bundle genie-rehearse --apply` (label `pr-<number>`, revision
   the head commit) inside the `genie-rehearsal` environment, whose `DATABRICKS_HOST` variable, `DATABRICKS_TOKEN`

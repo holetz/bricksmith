@@ -350,6 +350,61 @@ A space whose `warehouse_id` is a bundle variable needs `--warehouse-id` for the
 read. Runs are stored under `.bricksmith/genie/<space>/rehearsal/candidate` and `.../published`; `--json` prints both
 benchmarks and every change. A project with no published space has nothing to compare with, and the report says so.
 
+## Promote to a protected target
+
+On a [protected target](bundles-and-jobs.md#deploy-guard), `bundle apply --apply` and `bundle genie-preflight --apply`
+change an agent only when a rehearsal of the revision being deployed passed. Two optional keys tune the gate:
+
+```toml
+[targets.prod]
+protected = true
+origins = ["svc-pipeline"]
+branch = "main"
+genie_min_pass_rate = 0.9      # share of graded benchmarks that must pass (GOOD); NEEDS_REVIEW counts as not passing
+genie_recreate = ["sales"]     # agents whose recreation is a declared migration
+```
+
+After the deploy guard passes, each declared agent is compared with the target's **ledger**: a JSON file in the
+workspace beside the deploy marker (`<marker>.genie.json`, default
+`/Shared/.bricksmith/deployed/<project-dir>-<target>.genie.json`) holding the last five deployed bodies of every agent,
+each stamped with the revision that deployed it. An agent whose title and serialized body match the latest entry is
+unchanged and needs nothing. A changed agent, or one the ledger has never seen, needs **rehearsal evidence**: the latest
+finished candidate run under `.bricksmith/genie/<space>/rehearsal/candidate` whose revision is `HEAD` and whose target is
+the protected target. Produce it at that revision with:
+
+```bash
+bricksmith --profile <profile> --target prod bundle genie-rehearse --project . --space sales --apply
+```
+
+The evidence passes when the run graded at least one benchmark, no question that passed in the published agent during
+the same rehearsal fails in the candidate, and the pass rate meets `genie_min_pass_rate` when declared. Otherwise
+nothing is deployed and the command exits 4 with `genie_gate_refused`, naming each agent and reason. Keep `.bricksmith/`
+in `.gitignore` (the template does), because the deploy guard refuses untracked files.
+
+A plan that deletes or recreates an agent (a key or folder change) loses its id, conversations and monitoring history,
+so on a protected target it is refused unless the key is listed in `genie_recreate`; `--allow-destroy` is still needed.
+Remove the entry once the migration is deployed.
+
+After a gated deploy the ledger gains one entry per changed agent. The first guarded deploy after upgrading has no
+ledger yet, so every agent needs a rehearsal once. The ledger holds SQL and instructions, never credentials; restrict
+its folder like the marker's.
+
+### Roll back an agent
+
+`bundle genie-rollback` restores an earlier body from the ledger through the Genie API:
+
+```bash
+bricksmith --profile <profile> --target prod bundle genie-rollback --project . --space sales            # preview
+bricksmith --profile <profile> --target prod bundle genie-rollback --project . --space sales --apply
+```
+
+The preview lists the recorded bodies, oldest first, marking the current one and the one to restore: the previous
+entry, or the latest earlier entry deployed at `--to <revision>` (a prefix works). With `--apply` the origin check runs,
+the space is found by the current title (exactly one, else pass `--space-id`), its body and title are replaced, and a
+`rollback` entry is added to the ledger. A body whose warehouse is a bundle variable needs `--warehouse-id`. The bundle
+still declares the newer body, so revert the declaration too: the next deploy brings the declared body back through the
+gate. Gating on Agent mode benchmarks is unproven while the public evaluation API grades chat mode only.
+
 ## Test a deployed space
 
 `bricksmith bundle genie-test` is a quality gate for one declared space that is already deployed. It needs an explicit
@@ -426,7 +481,7 @@ writes nothing.
 | `usage` | One row per | Source |
 |---|---|---|
 | `messages` | message: space, conversation, created time, status, `failed`, rating, `has_sql` | the Genie API, the recent conversations of each space |
-| `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer) | the Genie API and the portal's triage log |
+| `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer, corrected SQL, instruction line) | the Genie API and the portal's triage log |
 | `benchmarks` | question of each stored benchmark run: verdict, run time, assessment, reasons, generated SQL, `manual`, `mode`, `revision`, `target` and `regression` | the runs `bundle genie-test --benchmark`, `genie-rehearse` or a scheduled `usage_run_benchmarks` task store |
 | `cost` | warehouse, day and SKU: usage quantity and list cost | `system.billing.usage` joined with `system.billing.list_prices` |
 
@@ -461,7 +516,7 @@ Relative paths resolve against the run's working directory. Cost counts every qu
 warehouses dedicated to Genie, or read the number as an upper bound.
 
 **Message text stays out by default.** The question, the answer, the generated SQL (it can quote values a user typed),
-the triage note and the triage question excerpt are written as null. Benchmark rows are not message text: their
+the triage note, the triage question excerpt, the corrected SQL and the proposed instruction line are written as null. Benchmark rows are not message text: their
 question and generated SQL answer an authored benchmark, so the `benchmarks` kind writes them without this policy. To keep them, set `usage_include_text = True` and
 list the restricted scopes in `usage_text_scopes = ("<catalog>.<schema>",)`. Text then goes only to a target whose
 `catalog.schema` is in that list. A target outside the list refuses to run before anything is read, so text never lands
@@ -479,6 +534,44 @@ It reads the four tables through their logical names (`genie_messages`, `genie_f
 Deploy it with `dashboard_resources(usage_dashboard(), dataset_catalog=..., dataset_schema=..., names=...)`.
 
 The Genie client comes from the `sdk` extra and Spark from the job; the collectors import neither until a task builds.
+
+## Turn triaged feedback into proposed changes
+
+The portal's Genie screen triages a wrong or unanswered message into a class and a decision. A triage can also carry
+the fix: the **corrected SQL** that answers the question and one **instruction line** for the agent. Both are stored in
+the triage log and, through a `feedback` usage table, in a table everyone reads.
+
+`bundle genie-propose` turns the latest `fix` triage of each message into proposed changes to the declaration. It is
+offline: it reads the declaration and the triage rows, and never calls the workspace.
+
+```bash
+bricksmith bundle genie-propose sales --space-id <space-id>                 # preview, writes nothing
+bricksmith bundle genie-propose sales --space-id <space-id> --apply         # write genie/sales.py
+bricksmith bundle genie-propose sales --space-id <space-id> --feedback feedback.jsonl \
+    --messages messages.jsonl --max-age-days 7                              # shared table rows, backlog age
+```
+
+| Triage | Proposal |
+|---|---|
+| corrected SQL with a question | a new `Benchmark(question, sql)` |
+| corrected SQL, class `source-field`, `grain-measure`, `filter-value` or `join` | also an `ExampleSql(question, sql)` |
+| instruction line | a line appended to `instructions` |
+| class `out-of-scope`, `missing-data` or `ground-truth`, or no SQL and no line | skipped, with the reason |
+
+The triage comes from `--triage FILE` (the log, default `[portal.genie] triage_path`) or `--feedback FILE` (rows of the
+`feedback` usage table, `.csv` or `.jsonl`). `--space-id` names the deployed agent the rows refer to; `sales` is the
+declared key. A question already benchmarked, an example already declared and a line already present are skipped, so
+running the command again proposes nothing new.
+
+**`--apply` edits the file where the agent is declared.** It inserts the new items into the `benchmarks=`,
+`examples=` and `instructions=` tuples of the `GenieSpaceSpec(...)` call (adding a missing keyword and import), and
+keeps the rest of the file, comments included. Before writing, it imports the edited text and refuses unless it
+declares exactly the agent plus the proposals; a field that is not a tuple literal is refused too, and you add the
+printed Python by hand. Review the diff, run your formatter, and run `bundle genie-check` before deploying.
+
+**Thumbs-down backlog.** With `--messages` (rows of the `messages` usage table) the command also reports the negative
+ratings nobody triaged for that agent: how many, and the oldest age in days. `--max-age-days` is the service level:
+the command exits 4 when an untriaged thumbs-down is older, so a scheduled job can alert on it.
 
 ## Monitor answer quality and drift
 

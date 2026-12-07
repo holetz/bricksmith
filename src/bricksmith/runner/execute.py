@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from bricksmith.runner.inputs import InputInspector, InputProblem
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.metrics import SparkMetrics
+    from bricksmith.runner.milestones import MilestoneGate
     from bricksmith.sandbox.tag import SandboxTag
     from bricksmith.tasks.base import Task
 
@@ -404,6 +405,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     origin_lookup: PrincipalLookup | None = None,
     ceiling: float | None = None,
     clock: Callable[[], float] = time.monotonic,
+    milestones: MilestoneGate | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -452,6 +454,11 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     With a ``ceiling`` (seconds, e.g. a load sheet's) no task starts once that much time has passed on ``clock`` since
     the run began: the tasks still pending end ``not-run`` with the reason ``ceiling of N s reached``. A running task
     is not interrupted.
+
+    With ``milestones`` (:class:`bricksmith.runner.milestones.MilestoneGate`) a real run starts only when every
+    required milestone stands for the gate's period; otherwise
+    :class:`~bricksmith.runner.milestones.MilestonesMissingError` names the missing ones and no task runs. A dry run is
+    not gated: it writes nothing.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -459,6 +466,8 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     check_authorization(plan)
     limit = concurrency or execution.concurrency
     _check_limits(limit, max_weight, ceiling)
+    if milestones is not None and not dry_run:
+        milestones.require()
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:

@@ -38,6 +38,8 @@ function TriageForm({ space, conversation, message, classes, onDone }) {
   const [cls, setCls] = useState(current.class || "");
   const [decision, setDecision] = useState(current.decision || "backlog");
   const [note, setNote] = useState(current.note || "");
+  const [sql, setSql] = useState(current.sql || "");
+  const [instruction, setInstruction] = useState(current.instruction || "");
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState(null);
   const run = async (fn) => {
@@ -56,7 +58,7 @@ function TriageForm({ space, conversation, message, classes, onDone }) {
     return run(async () => {
       const done = await api(`${BASE}/triage`, { method: "POST", body: {
         space: space.id, conversation: conversation.id, message: message.id, class: cls, decision, note,
-        question: message.question } });
+        question: message.question, sql, instruction } });
       setNotice({ text: done.row.spec ? `Saved; spec #${done.row.spec} captured.` : "Saved." });
       onDone();
     });
@@ -68,6 +70,8 @@ function TriageForm({ space, conversation, message, classes, onDone }) {
     <label>Decision <select value=${decision} data-test="triage-decision" onChange=${(e) => setDecision(e.target.value)}>
       ${["fix", "backlog", "discard"].map((d) => html`<option value=${d}>${d}</option>`)}</select></label>
     <label>Note <textarea rows="2" value=${note} data-test="triage-note" onInput=${(e) => setNote(e.target.value)} /></label>
+    <label>Corrected SQL <textarea rows="3" value=${sql} data-test="triage-sql" onInput=${(e) => setSql(e.target.value)} /></label>
+    <label>Instruction line <input value=${instruction} data-test="triage-instruction" onInput=${(e) => setInstruction(e.target.value)} /></label>
     <button type="submit" class="btn" disabled=${busy || !cls} data-test="triage-save">Save triage</button>
     <button type="button" class="btn" disabled=${busy} data-test="triage-suggest" onClick=${suggest}>Suggest class</button>
     ${notice ? html`<p role=${notice.error ? "alert" : "status"} data-test="triage-notice">${notice.text}</p>` : null}

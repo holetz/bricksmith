@@ -1,6 +1,8 @@
 """Triage of Genie messages: the closed set of classes and decisions, and the append-only local log.
 
-A triage row says why a message was wrong or unanswered (``cls``) and what to do about it (``decision``). Rows are only
+A triage row says why a message was wrong or unanswered (``cls``) and what to do about it (``decision``). It may carry
+the fix itself: ``sql`` is the corrected SQL a reviewer wrote for the question and ``instruction`` one instruction line
+they propose; ``bundle genie-propose`` turns both into proposed changes to the agent declaration. Rows are only
 appended; the latest row of a message is its current triage, and every earlier row stays as history.
 """
 
@@ -75,7 +77,7 @@ class TriageStore:
 
 def make_row(  # noqa: PLR0913 - the fields of one row
     *, space: str, conversation: str, message: str, cls: str, decision: str, note: str, spec: str, by: str,
-    question: str = "",
+    question: str = "", sql: str = "", instruction: str = "",
 ) -> dict[str, Any]:  # fmt: skip
     """Return a validated row; raise :class:`ValueError` naming the bad field."""
     if cls not in CLASSES:
@@ -84,12 +86,14 @@ def make_row(  # noqa: PLR0913 - the fields of one row
     if decision not in DECISIONS:
         msg = f"decision must be one of {', '.join(DECISIONS)}"
         raise ValueError(msg)
-    if len(note) > MAX_NOTE:
-        msg = f"note is longer than {MAX_NOTE} characters"
-        raise ValueError(msg)
+    for name, value in (("note", note), ("sql", sql), ("instruction", instruction)):
+        if len(value) > MAX_NOTE:
+            msg = f"{name} is longer than {MAX_NOTE} characters"
+            raise ValueError(msg)
     return {
         "at": now(), "space": space, "conversation": conversation, "message": message, "class": cls,
         "decision": decision, "note": note, "spec": spec, "by": by, "question": question[:300],
+        "sql": sql, "instruction": instruction,
     }  # fmt: skip
 
 

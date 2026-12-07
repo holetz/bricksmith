@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -109,6 +110,70 @@ def test_deploy_recipe_previews_unless_asked_and_runs_the_guard_before_the_plan(
     assert "workflow_dispatch" in text
     assert "--allow-destroy" in text
     assert re.search(r'inputs\.apply \}\}" = "true"', text)
+
+
+def _deploy_steps() -> list[dict[str, Any]]:
+    workflow = yaml.safe_load((PROJECT / ".github" / "workflows" / "deploy.yml").read_text(encoding="utf-8"))
+    return workflow["jobs"]["deploy"]["steps"]
+
+
+def test_deploy_recipe_keeps_the_saved_plan_outside_the_checkout() -> None:
+    runs = {str(step.get("name")): str(step.get("run", "")) for step in _deploy_steps()}
+    for name, command in (("Plan", "bundle plan"), ("Apply", "bundle apply")):
+        line = next(line for line in runs[name].splitlines() if command in line)
+        plans = re.findall(r'"?(\S*deploy-plan\.json)"?', line)
+        assert plans == ["$RUNNER_TEMP/deploy-plan.json"], (name, line)
+
+
+def test_the_template_ignores_a_plan_saved_at_the_project_root(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    shutil.copy(PROJECT / ".gitignore", project / ".gitignore")
+    _run(["git", "init", "-q"], project)
+    (project / "deploy-plan.json").write_text("{}", encoding="utf-8")
+    assert _run(["git", "check-ignore", "deploy-plan.json"], project).stdout.strip() == "deploy-plan.json"
+
+
+def test_the_template_ignores_the_proof_ledger_and_no_other_local_state(tmp_path: Path) -> None:
+    project = tmp_path / "project"
+    project.mkdir()
+    shutil.copy(PROJECT / ".gitignore", project / ".gitignore")
+    _run(["git", "init", "-q"], project)
+    ledger = project / ".bricksmith" / "proofs" / "ledger.json"
+    sibling = project / ".bricksmith" / "runlog" / "events.jsonl"
+    for path in (ledger, sibling):
+        path.parent.mkdir(parents=True)
+        path.write_text("{}", encoding="utf-8")
+    ignored = subprocess.run(
+        ["git", "check-ignore", ".bricksmith/proofs/ledger.json", ".bricksmith/runlog/events.jsonl"],
+        cwd=project,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ignored.stdout.splitlines() == [".bricksmith/proofs/ledger.json"]
+
+
+def test_the_deploy_checkout_resolves_a_marker_older_than_the_previous_commit(tmp_path: Path) -> None:
+    checkout = next(step for step in _deploy_steps() if str(step.get("uses", "")).startswith("actions/checkout@"))
+    depth = int(checkout.get("with", {}).get("fetch-depth", 1))
+    origin = tmp_path / "origin"
+    origin.mkdir()
+    _run(["git", "init", "-q"], origin)
+    for name in ("deployed", "second", "head"):
+        (origin / name).write_text(name, encoding="utf-8")
+        _git(origin, "add", name)
+        _git(origin, "commit", "-qm", name)
+    deployed = _run(["git", "rev-list", "--max-parents=0", "HEAD"], origin).stdout.strip()
+    shallow = ["--depth", str(depth)] if depth else []
+    _run(["git", "clone", "-q", *shallow, origin.as_uri(), str(tmp_path / "ci")], tmp_path)
+    ancestry = subprocess.run(
+        ["git", "merge-base", "--is-ancestor", deployed, "HEAD"],  # the deploy guard's backward-move check
+        cwd=tmp_path / "ci",
+        capture_output=True,
+        check=False,
+    )
+    assert ancestry.returncode == 0, f"fetch-depth {depth} cannot resolve a marker two commits back"
 
 
 def test_genie_recipe_rehearses_only_the_affected_agents_with_read_only_permissions() -> None:
