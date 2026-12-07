@@ -340,18 +340,20 @@ def check_frame(task: str, schema: Mapping[str, str], frame: object) -> None:
         raise ValidationError(msg)
 
 
-def schema_problems(expected: Mapping[str, str], built: Mapping[str, str], *, label: str = "declared") -> list[str]:
+def schema_problems(
+    expected: Mapping[str, str], built: Mapping[str, str], *, label: str = "declared", found_label: str = "built"
+) -> list[str]:
     """Return the ``missing``, ``wrong type`` and ``extra`` columns of ``built`` against ``expected``, else ``[]``.
 
     An expected type of ``""`` (a column that references the registry) is checked for presence only;
-    ``label`` names the expected side in the wrong-type text.
+    ``label`` names the expected side and ``found_label`` the compared side in the wrong-type text.
     """
     from bricksmith.evolution.types import parse_type  # noqa: PLC0415 - keep the tasks import light
 
     missing = sorted(set(expected) - set(built))
     extra = sorted(set(built) - set(expected))
     wrong = [
-        f"{column} ({label} {expected[column]}, built {built[column]})"
+        f"{column} ({label} {expected[column]}, {found_label} {built[column]})"
         for column in expected
         if column in built and expected[column] and parse_type(expected[column]) != parse_type(built[column])
     ]

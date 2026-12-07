@@ -40,6 +40,7 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.plan import Plan, PlanEntry
     from bricksmith.runner.io import TableIO
+    from bricksmith.runner.queue_preflight import QueuePreflight
 
 PENDING = "pending"
 CLAIMED = "claimed"
@@ -171,14 +172,22 @@ def _result_json(result: TaskResult) -> str:
     return json.dumps(result.to_dict(), sort_keys=True, separators=(",", ":"), default=str)
 
 
-def freeze_plan(
-    plan: Plan, store: QueueStore, run_id: str, *, durations: Mapping[str, float] | None = None, now: float = 0.0
+def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
+    plan: Plan,
+    store: QueueStore,
+    run_id: str,
+    *,
+    durations: Mapping[str, float] | None = None,
+    now: float = 0.0,
+    preflight: QueuePreflight | None = None,
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
     Run entries start ``pending``; a skipped entry is ``skipped`` with its reason. With ``durations`` each row's
     priority is its longest remaining path. A run already frozen from the same plan is left as it is (a restart);
-    one frozen from another plan fingerprint is refused, as is a plan with errors.
+    one frozen from another plan fingerprint is refused, as is a plan with errors. With ``preflight``, a new queue
+    opens only when the plan passes it (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise,
+    with no row written); a restart does not run it again.
     """
     if plan.errors:
         msg = "the plan has errors and cannot be queued: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -189,6 +198,8 @@ def freeze_plan(
     store.ensure()
     found = store.rows(run_id)
     if not found:
+        if preflight is not None:
+            preflight.require(plan)
         runnable = [e for e in plan.entries if e.action == RUN]
         priority = remaining_paths(runnable, durations) if durations is not None else {}
         in_plan = {e.task_id for e in plan.entries}

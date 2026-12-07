@@ -1,4 +1,4 @@
-"""The ``run`` command group: ``plan``, ``apply``, ``submit``, ``gaps``, ``replay`` and ``validate-plan``."""
+"""The ``run`` command group: plan, apply, submit, gaps, replay, validate-plan and preflight."""
 
 from __future__ import annotations
 
@@ -30,7 +30,10 @@ from bricksmith.runner.service import (
 if TYPE_CHECKING:
     import argparse
 
+    from bricksmith.context import ExecutionContext
+    from bricksmith.plan import Plan
     from bricksmith.runner.proof import LadderResult
+    from bricksmith.runner.queue_preflight import ConnectionAccess
     from bricksmith.runner.submit import SubmitRequest
 
 
@@ -218,6 +221,45 @@ def _validate_plan(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_VALIDATION
 
 
+def _preflight(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.runner.io import default_table_io  # noqa: PLC0415
+    from bricksmith.runner.queue_preflight import PreflightReport, preflight_plan  # noqa: PLC0415
+    from bricksmith.runner.validate import reader_for  # noqa: PLC0415
+
+    plans, _ = plans_from_args(args)
+    if any(plan.errors for plan in plans):
+        write_or_emit_plans(args, plans, None)
+        return EXIT_VALIDATION
+    context = context_from_args(args)
+    reader = reader_for(default_table_io(context, project_root=args.project))
+    access = _connection_access(context) if any(_externals(plan) for plan in plans) else None
+    reports = [preflight_plan(plan, reader=reader, access=access) for plan in plans]
+    report = PreflightReport(
+        tuple(finding for item in reports for finding in item.findings),
+        tuple(dict.fromkeys(side for item in reports for side in item.not_checked)),
+    )
+    emit(args, report.to_dict(), "\n".join(report.lines()))
+    return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _externals(plan: Plan) -> bool:
+    from bricksmith.tasks.declaration import EXTERNAL  # noqa: PLC0415
+
+    return any(read.kind == EXTERNAL for entry in plan.to_run for read in entry.reads)
+
+
+def _connection_access(context: ExecutionContext) -> ConnectionAccess | None:
+    """Return the workspace's connection access, or ``None`` (reported as not checked) without a workspace."""
+    from bricksmith.errors import ConfigError, MissingExtraError  # noqa: PLC0415
+    from bricksmith.runner import queue_preflight_uc  # noqa: PLC0415 - the SDK loads only here
+
+    try:
+        return queue_preflight_uc.connect(context)
+    except (ConfigError, MissingExtraError):
+        return None
+
+
 def _waive_option(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--waive-proof",
@@ -229,7 +271,7 @@ def _waive_option(parser: argparse.ArgumentParser) -> None:
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``run plan``, ``run apply``, ``run submit``, ``run gaps``, ``run replay`` and ``run validate-plan``."""
+    """Register ``run plan``, ``apply``, ``submit``, ``gaps``, ``replay``, ``validate-plan`` and ``preflight``."""
     group = subparsers.add_parser("run", help="plan, apply and replay task runs", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
 
@@ -320,3 +362,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="flag a task whose plan takes longer than this to build: it does real work while planning (default: 60)",
     )
     validate.set_defaults(handler=_validate_plan)
+
+    preflight = commands.add_parser(
+        "preflight",
+        help="before a queue opens: compare declared output schemas with existing tables and check that the run "
+        "identity may use every external connection the plan reads; metadata only, writes nothing",
+        parents=[global_parent()],
+    )
+    add_selection_options(preflight)
+    preflight.set_defaults(handler=_preflight)
