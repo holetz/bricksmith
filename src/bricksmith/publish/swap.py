@@ -1,0 +1,236 @@
+"""Swap a group's consumed tables to their staging tables, and undo every swap already made when one fails.
+
+The previous version of every destination is read and recorded before the first swap. Swaps run in
+plan order; when one raises, every destination already published (and the failing one, when its
+version moved) is undone in reverse order: restored to its recorded version, or dropped when it did not
+exist before. The contract is all or back for any failure the process sees; consumers may read a mix
+of old and new tables while the swaps run, because the platform offers no multi-table transaction.
+"""
+
+from __future__ import annotations
+
+import copy
+import logging
+import threading
+from dataclasses import replace
+from typing import TYPE_CHECKING, Protocol
+
+from bricksmith.errors import PlanError, ValidationError
+from bricksmith.publish.plan import (
+    DROPPED,
+    PENDING,
+    PUBLISHED,
+    PUBLISHING,
+    RESTORED,
+    ROLLBACK_INCOMPLETE,
+    ROLLED_BACK,
+    UNCHANGED,
+    UNDO_FAILED,
+    DestinationRecord,
+    PublishPlan,
+    PublishRecord,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from bricksmith.runner.io import InMemoryTableIO
+
+LOG = logging.getLogger(__name__)
+
+
+class Publisher(Protocol):
+    """The table operations a publication needs; :class:`bricksmith.publish.spark.SparkPublisher` is the Delta one."""
+
+    def exists(self, physical: str) -> bool:
+        """Tell whether the table exists."""
+        ...
+
+    def version(self, physical: str) -> int | None:
+        """Return the table's current version, or ``None`` when it does not exist or has no history."""
+        ...
+
+    def swap(self, staging: str, consumed: str) -> None:
+        """Replace ``consumed`` with the content of ``staging`` as a new version (create it when absent)."""
+        ...
+
+    def restore(self, consumed: str, version: int) -> None:
+        """Return ``consumed`` to ``version``."""
+        ...
+
+    def drop(self, physical: str) -> None:
+        """Drop the table when it exists."""
+        ...
+
+    def undo_statement(self, consumed: str, version: int | None) -> str:
+        """Return the statement that undoes a publication of ``consumed`` by hand."""
+        ...
+
+
+def _message(error: Exception) -> str:
+    return f"{type(error).__name__}: {error}"
+
+
+def publish(
+    plan: PublishPlan,
+    backend: Publisher,
+    *,
+    on_record: Callable[[PublishRecord], None] | None = None,
+    drop_staging: bool = False,
+) -> PublishRecord:
+    """Publish every destination of ``plan`` or none; return the record of what happened.
+
+    ``on_record`` receives the record before the first swap and after every change, so a process that
+    dies midway still leaves the versions to restore. Nothing changes when a staging table is missing or
+    an existing destination has no version to return to. With ``drop_staging`` the staging tables are
+    dropped once every swap succeeded; a failed drop is noted in the record and undoes nothing.
+    """
+    emit = on_record or (lambda _record: None)
+    record = _prepare(plan, backend)
+    emit(record)
+    for index, item in enumerate(plan.destinations):
+        try:
+            backend.swap(item.staging, item.consumed)
+        except Exception as error:  # noqa: BLE001 - any failure of a swap undoes the group
+            LOG.warning("publishing %s failed; undoing the group: %s", item.consumed, error)
+            record = replace(record, error=f"{item.consumed}: {_message(error)}")
+            return _undo(record, index, backend, emit)
+        record = record.with_destination(index, state=PUBLISHED)
+        emit(record)
+    record = replace(record, outcome=PUBLISHED)
+    if drop_staging:
+        record = replace(record, error=_drop_staging(plan, backend))
+    emit(record)
+    return record
+
+
+def _prepare(plan: PublishPlan, backend: Publisher) -> PublishRecord:
+    """Check every staging table and destination, then return the record of the versions before publication."""
+    missing = [d.staging for d in plan.destinations if not backend.exists(d.staging)]
+    if missing:
+        msg = f"staging tables missing, nothing published: {', '.join(missing)}"
+        raise PlanError(msg)
+    items: list[DestinationRecord] = []
+    for d in plan.destinations:
+        version = backend.version(d.consumed)
+        if version is None and backend.exists(d.consumed):
+            msg = f"{d.consumed} exists but has no table history to return to; nothing published"
+            raise PlanError(msg)
+        items.append(DestinationRecord(d.consumed, d.staging, d.task_id, version))
+    return PublishRecord(plan.plan_fingerprint, plan.group, PUBLISHING, tuple(items))
+
+
+def _moved(backend: Publisher, item: DestinationRecord) -> bool:
+    """Tell whether a destination whose swap failed may have changed (when unsure, it did)."""
+    try:
+        return backend.version(item.consumed) != item.previous_version
+    except Exception:  # noqa: BLE001 - an unreadable version is undone rather than trusted
+        return True
+
+
+def _undo(
+    record: PublishRecord, failed: int, backend: Publisher, emit: Callable[[PublishRecord], None]
+) -> PublishRecord:
+    """Undo the destinations published before ``failed`` (and ``failed`` itself when it moved), newest first."""
+    undo = list(range(failed))
+    if _moved(backend, record.destinations[failed]):
+        undo.append(failed)
+    for index in reversed(undo):
+        item = record.destinations[index]
+        try:
+            if item.previous_version is None:
+                backend.drop(item.consumed)
+                state = DROPPED
+            else:
+                backend.restore(item.consumed, item.previous_version)
+                state = RESTORED
+            record = record.with_destination(index, state=state)
+        except Exception as error:  # noqa: BLE001 - one failed undo must not stop the others
+            LOG.error("undoing %s failed: %s", item.consumed, error)  # noqa: TRY400 - the record keeps the error
+            statement = backend.undo_statement(item.consumed, item.previous_version)
+            record = record.with_destination(index, state=UNDO_FAILED, error=_message(error), undo=statement)
+        emit(record)
+    for index, item in enumerate(record.destinations):
+        if item.state == PENDING:
+            record = record.with_destination(index, state=UNCHANGED)
+    incomplete = any(item.state == UNDO_FAILED for item in record.destinations)
+    record = replace(record, outcome=ROLLBACK_INCOMPLETE if incomplete else ROLLED_BACK)
+    emit(record)
+    return record
+
+
+def _drop_staging(plan: PublishPlan, backend: Publisher) -> str:
+    """Drop every staging table; return a note naming those that could not be dropped."""
+    left: list[str] = []
+    for item in plan.destinations:
+        try:
+            backend.drop(item.staging)
+        except Exception as error:  # noqa: BLE001 - the publication stands; the staging table stays
+            left.append(f"{item.staging} ({_message(error)})")
+    return f"staging tables not dropped: {', '.join(left)}" if left else ""
+
+
+class InMemoryPublisher:
+    """A :class:`Publisher` over an :class:`~bricksmith.runner.InMemoryTableIO`'s tables, with a version history.
+
+    A table's history starts when its version is first read; every swap and restore adds a version.
+    """
+
+    def __init__(self, io: InMemoryTableIO) -> None:
+        """Publish within the tables of ``io``."""
+        self.io = io
+        self.history: dict[str, list[object]] = {}
+        self.calls: list[tuple[str, ...]] = []
+        self._lock = threading.Lock()
+
+    def _sync(self, physical: str) -> list[object]:
+        versions = self.history.setdefault(physical, [])
+        current = self.io.tables[physical]
+        if not versions or versions[-1] != current:
+            versions.append(copy.deepcopy(current))
+        return versions
+
+    def exists(self, physical: str) -> bool:
+        """Tell whether ``physical`` is one of the tables."""
+        return physical in self.io.tables
+
+    def version(self, physical: str) -> int | None:
+        """Return the index of the table's current content in its history, or ``None`` when it does not exist."""
+        with self._lock:
+            if physical not in self.io.tables:
+                return None
+            return len(self._sync(physical)) - 1
+
+    def swap(self, staging: str, consumed: str) -> None:
+        """Copy ``staging`` onto ``consumed`` as a new version."""
+        with self._lock:
+            self.calls.append(("swap", staging, consumed))
+            if staging not in self.io.tables:
+                msg = f"table {staging!r} does not exist"
+                raise ValidationError(msg)
+            if consumed in self.io.tables:
+                self._sync(consumed)
+            self.io.tables[consumed] = copy.deepcopy(self.io.tables[staging])
+            self._sync(consumed)
+
+    def restore(self, consumed: str, version: int) -> None:
+        """Return ``consumed`` to the content of ``version`` (a new version)."""
+        with self._lock:
+            self.calls.append(("restore", consumed, str(version)))
+            versions = self.history.get(consumed, [])
+            if not 0 <= version < len(versions):
+                msg = f"{consumed} has no version {version}"
+                raise ValidationError(msg)
+            self.io.tables[consumed] = copy.deepcopy(versions[version])
+            self._sync(consumed)
+
+    def drop(self, physical: str) -> None:
+        """Remove ``physical`` and its history."""
+        with self._lock:
+            self.calls.append(("drop", physical))
+            self.io.tables.pop(physical, None)
+            self.history.pop(physical, None)
+
+    def undo_statement(self, consumed: str, version: int | None) -> str:
+        """Describe the undo of ``consumed``."""
+        return f"drop {consumed}" if version is None else f"restore {consumed} to version {version}"
