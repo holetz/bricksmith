@@ -478,7 +478,8 @@ def _genie_test(args: argparse.Namespace) -> int:
         raise UsageError(msg)
     port = quality.connect(context_from_args(args))
     space_id = quality.resolve_space(port, spec, args.space_id)
-    report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, spec.sample_questions))
+    questions = [item if isinstance(item, str) else item.question for item in spec.sample_questions]
+    report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, questions))
     if args.benchmark:
         history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
         report.benchmark = quality.run_benchmark(
@@ -534,6 +535,69 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
 
+def _genie_import(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_import as importer  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.jobs import Findings  # noqa: PLC0415
+
+    project = Path(args.project).resolve()
+    if bool(args.agent) == bool(args.file):
+        msg = "name exactly one of an agent id and --file"
+        raise UsageError(msg)
+    if args.file:
+        try:
+            document = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            msg = f"cannot read {args.file}: {error}"
+            raise UsageError(msg) from error
+        origin = f"file {Path(args.file).name}"
+    else:
+        document = importer.connect(context_from_args(args)).read(args.agent)
+        origin = f"space {args.agent}"
+    findings = Findings()
+    spec = importer.import_space(document, findings, args.key) if isinstance(document, dict) else None
+    if not isinstance(document, dict):
+        findings.error("genie_import_shape", args.key or "agent", "the document is not a JSON object")
+    payload: dict[str, object] = {"applied": False, "findings": [item.to_dict() for item in findings.items]}
+    lines = [item.text() for item in findings.items]
+    if spec is None:
+        emit(args, payload, "\n".join([*lines, "blocked: the agent cannot be imported"]))
+        return EXIT_VALIDATION
+    output = (project / (args.output or f"genie/{spec.key}.py")).resolve()
+    if not output.is_relative_to(project) or output.suffix != ".py":
+        msg = f"--output must be a .py file inside the project ({project})"
+        raise UsageError(msg)
+    source = importer.to_python(spec, origin)
+    relative = output.relative_to(project).as_posix()
+    payload.update(key=spec.key, output=relative, source=source)
+    if not args.apply:
+        emit(args, payload, "\n".join([*lines, source, f"preview: nothing written (pass --apply to write {relative})"]))
+        return EXIT_OK
+    if output.exists():
+        msg = f"{relative} already exists; choose another --output or remove it first"
+        raise UsageError(msg)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(source, encoding="utf-8")
+    payload["applied"] = True
+    text = f"wrote {relative}; list it under [bundle] genie_spaces in bricksmith.toml to deploy it"
+    emit(args, payload, "\n".join([*lines, text]))
+    return EXIT_OK
+
+
+def _register_genie_import(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-import",
+        help="write a declaration from a deployed Genie agent (preview by default; never writes to the workspace)",
+        parents=[global_parent()],
+    )
+    command.add_argument("agent", nargs="?", help="id of the deployed agent (space id) to read")
+    command.add_argument("--file", help="a saved Get Genie Space response or serialized_space body (no workspace call)")
+    command.add_argument("--project", default=".", help="project root the declaration is written under (default: .)")
+    command.add_argument("--key", help="resource key of the declaration (default: derived from the title)")
+    command.add_argument("--output", help="project-relative .py file to write (default: genie/<key>.py)")
+    command.add_argument("--apply", action="store_true", help="write the file (default: preview)")
+    command.set_defaults(handler=_genie_import)
+
+
 def _register_genie_rehearse(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     command = commands.add_parser(
         "genie-rehearse",
@@ -582,6 +646,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     commands = group.add_subparsers(dest="command", required=True)
     _register_genie_test(commands)
     _register_genie_rehearse(commands)
+    _register_genie_import(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),

@@ -182,9 +182,10 @@ def ambiguities(created: Iterable[str], found: Inventory, spaces: Iterable[Genie
 
 
 def named_objects(space: GenieSpaceResource) -> tuple[tuple[str, ...], tuple[str, ...]]:
-    """Return the sorted table and function identifiers a rendered space names."""
+    """Return the sorted table (and metric view) and function identifiers a rendered space names."""
     body = json.loads(space.serialized_space)
-    tables = {entry["identifier"] for entry in body.get("data_sources", {}).get("tables", ())}
+    sources = body.get("data_sources", {})
+    tables = {entry["identifier"] for kind in ("tables", "metric_views") for entry in sources.get(kind, ())}
     functions = {entry["identifier"] for entry in body.get("instructions", {}).get("sql_functions", ())}
     return tuple(sorted(tables)), tuple(sorted(functions))
 
