@@ -400,10 +400,29 @@ bricksmith bundle units migrate --from before.json --apply
   `not run`. Rerun `--apply`, or bind what is left by hand with `bundle adopt`.
 - Do **not** deploy the source unit before migrating: its deploy would delete what moves. Afterwards, deploy each
   affected unit in the printed order (`bundle plan --unit U --save F`, then `bundle apply F`).
-- A `before.json` without units is refused: moving a project-root bundle into units is not supported. Whether the CLI
+- A `before.json` without units is refused: for a project that deployed as one bundle, use `--from-project` (below). Whether the CLI
   binds catalogs and Genie spaces is **unproven** until it runs on a workspace. Moving a job by unbind and bind is
   proven on the free workspace ([evidence](../project/evidence/units-free.md)): the job keeps its remote id. `unbind`
   takes no `--auto-approve`; `bind` does.
+
+#### A project that has no units yet
+
+A project adopting units for the first time has no `bundle units --json` to save. Declare the units in
+`bricksmith.toml` (and give each its bundle root file), then take the project-root bundle as the source:
+
+```bash
+bricksmith bundle units migrate --from-project           # preview: every deployed resource moves out of the root
+bricksmith bundle units migrate --from-project --apply
+```
+
+- The working tree stands for what the root bundle deployed: each address the target deploys moves from the
+  project-root bundle (`(project)`, root `.`) to the unit that owns it now. An address the root never deployed fails to
+  resolve before the first unbind (exit 4).
+- Every **unbind** runs in the project root, where `BRICKSMITH_UNIT_KEEP` makes the loader declare exactly the
+  addresses being released (outside a migration the project root of a project with units still refuses); then each
+  **bind** runs in its unit. `--from` and `--from-project` are exclusive and one is required; the preview is the
+  default and `--apply` is the only way anything is called.
+- The project-root bundle is retired: never deploy it again. Deploy each unit in the printed order.
 
 ## Declare the monitoring app
 

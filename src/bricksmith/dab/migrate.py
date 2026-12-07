@@ -30,6 +30,9 @@ if TYPE_CHECKING:
 OFFLINE = frozenset({"catalog", "schema", "volume", "declared"})
 UNBIND = "unbind"
 BIND = "bind"
+#: The pseudo-unit that names the project-root bundle of a project that declared no units: every address the working
+#: tree owns was deployed by it, from the project root.
+PROJECT_UNIT = "(project)"
 
 
 @dataclass(frozen=True)
@@ -131,6 +134,8 @@ class Migration:
         lines += [f"create {a} in {u} (its next deploy creates it)" for a, u in self.creates]
         lines += [f"remove {a} from {u} (its next deploy deletes it)" for a, u in self.removals]
         lines += [f"step {index}: {step.text()}" for index, step in enumerate(self.steps, 1)]
+        if any(move.source == PROJECT_UNIT for move in self.moves):
+            lines.append("the project-root bundle is retired by this migration: never deploy it again")
         if self.deploy:
             lines.append(f"then deploy: {', '.join(self.deploy)} (bundle plan --unit U --save F, then bundle apply F)")
         lines.append(f"recreations: {len(self.recreations)}")
@@ -184,6 +189,15 @@ def parse_before(units: Sequence[object], path: Path | str = "--from") -> Before
     return Before(owners, roots)
 
 
+def project_before(assembly: Assembly) -> Before:
+    """Return the ownership of a project with no units: the project-root bundle owns every address of ``assembly``.
+
+    The working tree stands for what that bundle deployed; an address it never deployed fails to resolve at
+    ``--apply`` before the first unbind.
+    """
+    return Before(dict.fromkeys(assembly.owners, PROJECT_UNIT), {PROJECT_UNIT: "."})
+
+
 def _deployed(assembly: Assembly) -> dict[str, str]:
     """Map every address the selected target deploys to the offline identity its kind binds by."""
     resources = assembly.resources
@@ -215,6 +229,7 @@ def plan(
     ``units`` are the units declared now and ``adopted`` the ``[adopt]`` ids by address. An address the selected
     target does not deploy moves nothing there. A move is a recreation when its kind has no bind identity (a
     hand-written ``preserved`` entry) or when its source unit is no longer declared, so its unbind cannot run.
+    The project-root bundle (:data:`PROJECT_UNIT`) is a source whose root always exists.
     """
     after = {address: owner.unit for address, owner in assembly.owners.items()}
     roots = {unit.name: unit.root for unit in units}
@@ -228,7 +243,7 @@ def plan(
         why = ""
         if found is None:
             why = "a hand-written resource has no bind identity"
-        elif source not in roots:
+        elif source not in roots and source != PROJECT_UNIT:
             why = f"source unit {source} is no longer declared, so nothing can unbind it"
         source_root = roots.get(source) or before.roots.get(source, "")
         moves.append(Move(address, source, source_root, destination, roots[destination], found, why))
