@@ -607,6 +607,10 @@ error says the deploy happened and the marker is stale. Previews never read git 
 `bricksmith bundle status --target prod` (`--json` for the payload): it prints the revision, branch and time of the
 last guarded deploy, or `no deploy recorded`.
 
+A protected target that deploys Genie agents may also declare `genie_min_pass_rate` (a number from 0 to 1) and
+`genie_recreate` (a list of agent keys); both are refused on an unprotected target. They drive the benchmark gate,
+the ledger and rollback described in [Promote to a protected target](genie-spaces.md#promote-to-a-protected-target).
+
 ## Limit compute per target and origin
 
 A target can declare which compute it allows, for everyone and per caller:
