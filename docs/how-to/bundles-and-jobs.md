@@ -329,7 +329,9 @@ pin (`version=1.4.0`, and `version`/`artifact` in `--json`).
 "catalogs" = "my_project/catalogs"
 ```
 
-The artifact carries bricksmith tasks only. Notebook, script and other workflow tasks that point at workspace files
+The pin and the `package:<name>` reference deploy on the free workspace, but running a job from a wheel in a volume
+on its serverless compute is **unproven**: the run was refused at library installation
+([evidence](../project/evidence/units-free.md)). The artifact carries bricksmith tasks only. Notebook, script and other workflow tasks that point at workspace files
 still need those files synced into the unit's bundle. To see which units a branch reaches, run
 `bricksmith tasks affected --base origin/main --units` ([select what a diff affects](affected.md#name-the-deployment-units-a-diff-reaches)).
 
@@ -399,7 +401,9 @@ bricksmith bundle units migrate --from before.json --apply
 - Do **not** deploy the source unit before migrating: its deploy would delete what moves. Afterwards, deploy each
   affected unit in the printed order (`bundle plan --unit U --save F`, then `bundle apply F`).
 - A `before.json` without units is refused: moving a project-root bundle into units is not supported. Whether the CLI
-  binds catalogs and Genie spaces is **unproven** until it runs on a workspace.
+  binds catalogs and Genie spaces is **unproven** until it runs on a workspace. Moving a job by unbind and bind is
+  proven on the free workspace ([evidence](../project/evidence/units-free.md)): the job keeps its remote id. `unbind`
+  takes no `--auto-approve`; `bind` does.
 
 ## Declare the monitoring app
 

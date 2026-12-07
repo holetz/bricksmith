@@ -311,8 +311,8 @@ def execute(  # noqa: PLR0913 - the scope and the loader environment are explici
         if step.action == UNBIND:
             args, keep = ["bundle", "deployment", "unbind", key], releases[step.unit]
         else:
-            args, keep = ["bundle", "deployment", "bind", key, ids[step.address]], ()
-        args += ["--auto-approve", *deploy.scope_flags(context, target)]
+            args, keep = ["bundle", "deployment", "bind", key, ids[step.address], "--auto-approve"], ()
+        args += deploy.scope_flags(context, target)
         env = {**deploy.child_environment(context), **environment(step.unit, keep)}
         result = deploy.run_cli(args, project / step.root, env)
         if result.returncode == 0:
