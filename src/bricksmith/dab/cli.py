@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -104,10 +105,31 @@ def _units(args: argparse.Namespace) -> int:
     lines: list[str] = []
     for unit in units:
         owned = [(address, owner.reason) for address, owner in assembly.owners.items() if owner.unit == unit.name]
-        listed.append({"name": unit.name, "owns": [{"address": a, "reason": r} for a, r in owned], "root": unit.root})
-        lines += [f"unit {unit.name}  root={unit.root}", *(f"  {a}  ({r})" for a, r in owned)]
+        after = list(assembly.unit_after.get(unit.name, ()))
+        listed.append(
+            {
+                "after": after,
+                "name": unit.name,
+                "owns": [{"address": a, "reason": r} for a, r in owned],
+                "root": unit.root,
+            }
+        )
+        head = f"unit {unit.name}  root={unit.root}" + (f"  after={','.join(after)}" if after else "")
+        lines += [head, *(f"  {a}  ({r})" for a, r in owned)]
+    lines += [
+        f"contract {c.kind}: jobs.{c.consumer} ({c.unit}) -> jobs.{c.producer} ({c.producer_unit})"
+        for c in assembly.contracts
+    ]
+    if assembly.unit_order:
+        lines.append(f"deploy order: {', '.join(assembly.unit_order)}")
     lines += [item.text() for item in assembly.diagnostics]
-    payload = {"diagnostics": [i.to_dict() for i in assembly.diagnostics], "ok": assembly.ok, "units": listed}
+    payload = {
+        "contracts": [c.to_dict() for c in assembly.contracts],
+        "diagnostics": [i.to_dict() for i in assembly.diagnostics],
+        "ok": assembly.ok,
+        "order": list(assembly.unit_order),
+        "units": listed,
+    }
     emit(args, payload, "\n".join(lines))
     return EXIT_OK if assembly.ok else EXIT_VALIDATION
 
@@ -153,6 +175,22 @@ def _check_foreign(plan: BundlePlan, project: Path, target: str | None, unit: st
         raise ValidationError(msg)
 
 
+def _loader_env(project: Path, context: ExecutionContext, target: str | None, unit: str | None) -> dict[str, str]:
+    """Resolve, by name, the jobs of other units that ``unit`` starts; return the loader's environment."""
+    if unit is None:
+        return {}
+    from bricksmith.dab.adapter import JOB_IDS_ENV  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    assembly = build_resources(project, target=target, unit=unit)
+    wanted = {
+        name: owner.unit if (owner := assembly.owners.get(f"jobs.{key}")) else "(no owner)"
+        for key, name in assembly.started.items()
+    }
+    ids = deploy.resolve_jobs(wanted, context)
+    return {JOB_IDS_ENV: json.dumps(ids, sort_keys=True)} if ids else {}
+
+
 def _plan(args: argparse.Namespace) -> int:
     context = context_from_args(args)
     project = Path(args.project).resolve()
@@ -162,7 +200,8 @@ def _plan(args: argparse.Namespace) -> int:
         names = ", ".join(u.name for u in units)
         msg = f"this project declares deployment units ({names}); plan one with --unit"
         raise UsageError(msg)
-    document = deploy.fetch_plan(_bundle_root(project, args.unit), context, target)
+    loader = _loader_env(project, context, target, args.unit)
+    document = deploy.fetch_plan(_bundle_root(project, args.unit), context, target, loader)
     plan = parse_plan(document)
     if args.unit is not None:
         _check_foreign(plan, project, target, args.unit)
@@ -198,6 +237,21 @@ def _guard_deploy(
     return declared, head
 
 
+def _check_job_compute(project: Path, context: ExecutionContext, target: str | None, unit: str | None) -> None:
+    """Refuse a deploy whose jobs run on compute the target's policy does not allow (read only with a policy)."""
+    from bricksmith.compute_policy import check_computes, has_policy, job_compute  # noqa: PLC0415 - keeps parser light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    if not has_policy(project, context):
+        return
+    assembly = build_resources(project, target=target, unit=unit)
+    if not assembly.ok:
+        msg = "the bundle has errors, so its compute cannot be checked against the target's compute policy"
+        raise ValidationError(msg)
+    jobs = assembly.resources.jobs
+    check_computes(project, context, [job_compute(job.cluster.key if job.cluster else None) for job in jobs])
+
+
 def _record_deploy(project: Path, context: ExecutionContext, guarded: tuple[TargetNames, str] | None) -> None:
     if guarded is not None:
         guard.write_marker(project, context, *guarded)
@@ -216,7 +270,8 @@ def _apply(args: argparse.Namespace) -> int:
     project = Path(args.project or saved.project).resolve()
     bundle_root = _bundle_root(project, saved.unit)
     reviewed = parse_plan(saved.document)
-    check_fresh(reviewed, parse_plan(deploy.fetch_plan(bundle_root, context, target)))
+    loader = _loader_env(project, context, target, saved.unit)
+    check_fresh(reviewed, parse_plan(deploy.fetch_plan(bundle_root, context, target, loader)))
     if reviewed.destructive and not args.allow_destroy:
         names = ", ".join(f"{c.key} ({c.action})" for c in reviewed.destructive)
         msg = f"the saved plan deletes or recreates {names}; pass --allow-destroy together with --apply to deploy it"
@@ -230,8 +285,11 @@ def _apply(args: argparse.Namespace) -> int:
         emit(args, payload, text)
         return EXIT_OK
     require_origin(project, context, "deploy")
+    _check_job_compute(project, context, target, saved.unit)
     guarded = _guard_deploy(project, context, plan_revision=saved.revision)
-    deploy.deploy_plan(saved.document, bundle_root, context, target, auto_approve=bool(reviewed.destructive))
+    deploy.deploy_plan(
+        saved.document, bundle_root, context, target, auto_approve=bool(reviewed.destructive), extra_env=loader
+    )
     _record_deploy(project, context, guarded)
     emit(args, payload, f"{render_plan(reviewed)}\napplied the saved plan")
     return EXIT_OK
@@ -299,6 +357,7 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     if not args.apply:
         return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
     require_origin(project, context, "deploy")
+    _check_job_compute(project, context, target, None)
     guarded = _guard_deploy(project, context, plan_revision=None, check_plan=False)
     checks, created = preflight.create_folders(checks, workspace)
     deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))

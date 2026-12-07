@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-12-06T21:00:00-03:00"
+timestamp: "2026-12-06T23:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -237,6 +237,41 @@ targets:
 from the project root of a project with units, it refuses. Moving a resource from one unit to another recreates it:
 the plan's destroy policy blocks that until you review it.
 
+### Contracts between units
+
+A unit deploys whole resources, so an edge crosses units only between jobs of different units: a task that reads a
+producer running in another unit's job. Such an edge needs one of the [cross-job contracts](#splitting-work-across-jobs),
+or validation fails with `cross_unit_edge` ([decision 0034](../decisions/0034-cross-unit-contracts.md)):
+
+```toml
+[jobs.report.contracts]
+"main.raw.*"     = "run_job:load"   # start the other unit's job by name
+"main.ref.codes" = "trigger"        # wait for a table the other unit writes
+"main.sales.fx"  = "external"       # an input this unit acknowledges and does not produce
+```
+
+Inside one bundle `external` still cannot cover a bricksmith job; across units it is the acknowledged input.
+
+A started job of another unit is resolved **by name at deploy time**: `bricksmith bundle plan --unit` and
+`bundle apply` look the job up in the workspace of the selected profile and hand its id to the resource loader. No
+id is written to a project file, and the unit root's `databricks.yml` stays the static file above. A copy that a
+development-mode target deployed for you (`[dev <you>] <name>`) wins over the exact name; no match fails with the
+unit to deploy first, and two jobs with the same name fail until the name is unique. A raw `databricks bundle deploy`
+of a unit that starts another unit's job refuses, pointing to `bricksmith bundle plan --unit`.
+
+Deploy order follows `run_job` contracts: a unit deploys after the units whose jobs it starts. `trigger` and
+`external` are met at run time and impose no order, and units that start each other's jobs fail with `unit_cycle`.
+`bricksmith bundle units` shows each unit's `after` units, every contract between units and the deploy order:
+
+```text
+unit ingest  root=units/ingest
+  jobs.load  (1 of 1 tasks)
+unit serve  root=units/serve  after=ingest
+  jobs.report  (1 of 1 tasks)
+contract run_job: jobs.report (serve) -> jobs.load (ingest)
+deploy order: ingest, serve
+```
+
 ## Declare the monitoring app
 
 The monitoring workspace app (`bricksmith app`) is a Databricks App declared from Python too. Add
@@ -419,3 +454,27 @@ After `databricks bundle deploy` succeeds the marker is rewritten with the new r
 error says the deploy happened and the marker is stale. Previews never read git or the marker. Read the marker with
 `bricksmith bundle status --target prod` (`--json` for the payload): it prints the revision, branch and time of the
 last guarded deploy, or `no deploy recorded`.
+
+## Limit compute per target and origin
+
+A target can declare which compute it allows, for everyone and per caller:
+
+```toml
+[targets.prod]
+compute = ["serverless"]                                  # allowed for every caller
+[targets.prod.origin_compute]
+"svc-pipeline" = ["serverless", "job-cluster:*"]          # replaces the list above for this origin
+```
+
+Compute names are `serverless`, `cluster:<id>` (the context's compute) and `job-cluster:<key>` (a job's declared
+[classic cluster](#classic-job-clusters)); an entry matches exactly or with `*`. Lists must not be empty. A target with
+neither key has no policy, and an `origin_compute` list for one origin leaves other origins on `compute`.
+
+- A real run (`bricksmith run apply`, `run_plan`) checks its context's compute; `bundle apply --apply` and the Genie
+  preflight deploy check the compute of every job they deploy. Plans, previews and dry runs never refuse, so a
+  violation shows before it blocks. A refusal exits 4 (`compute_not_allowed`) and names the compute, the origin when
+  one applied and the allowed list.
+- The origin is read from the workspace like [a protected target's](#protect-a-target), and only when the target
+  declares `origin_compute`; an identity that cannot be read is refused (exit 3), never allowed.
+- The check lives in the library, so it holds for every caller (a person, an agent, any harness); a hook is only a
+  faster message. Workspace cluster policies stay a workspace concern.

@@ -16,6 +16,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Dashboards as code](dashboards-as-code.md) — How to declare an AI/BI dashboard in Python for any project, resolve its table names per deploy target, have widget fields checked against dataset columns at render, and ship it as a bundle resource.
 * [Project doctor](doctor.md) — How to check a machine and project for missing prerequisites, an editable install pointing at another tree, lock drift and unknown environment keys with bricksmith doctor, which diagnoses and never installs.
 * [Versioned documents traceable to code](documents.md) — How to give a Markdown document a version, status, owner and sources, check its citations path@sha:lines against git, list the documents a diff affects and publish an issued version to a volume without ever overwriting it.
+* [Self-contained HTML reports with a sensitive-column barrier](html-reports.md) — How to build tables and charts into one offline HTML file with bricksmith.reports, bind every column to the registry, and have a column classified sensitive refused unless a recorded, expiring decision releases it.
 * [Isolated experiments](experiments.md) — How to try a change in an isolated experiment revision without touching baseline outputs.
 * [External inputs, connectors and volume artifacts](external-io.md) — How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts.
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.
@@ -41,6 +42,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Comparing data and checking quality](quality.md) — How to compare data and check quality with offline plans and bounded samples.
 * [Registry and naming checks](registry.md) — How to validate a column registry and naming rules offline.
 * [Planning, running and replaying tasks](running.md) — How to plan, run and replay tasks from a readable execution plan.
+* [Publishing a staged run](publishing.md) — How to publish the tables of a staged run to their consumed names as one group, together or not at all, with the previous versions recorded first and every swap undone when one fails.
 * [Schema evolution and maintenance](schema-evolution.md) — How to declare a target table, plan its Delta migration and run maintenance.
 * [Data stability](stability.md) — How to declare data-stability checks on tasks and read their dashboard-ready results.
 * [Tasks and the dependency graph](tasks-and-graph.md) — How to declare tasks and how bricksmith builds their dependency graph.
