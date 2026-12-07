@@ -9,8 +9,10 @@ so a restarted run continues; another plan under the same run id is refused.
 lease (a compare-and-set guarded by "pending, or claimed with an expired lease", confirmed by reading back the fresh
 fencing token it wrote), runs it with the task worker :func:`bricksmith.runner.execute.run_plan` uses, renews the lease
 from a heartbeat thread while it runs and stores the result fenced by the token. A worker that vanishes leaves its row
-claimed; once the lease expires another worker reclaims it, and the stale worker can neither renew nor finish it. The
-worker returns when no entry is pending or claimed. :func:`queue_report` rebuilds the run's
+claimed; once the lease expires another worker reclaims it, and the stale worker can neither renew nor finish it. A
+row whose claim is lost a second time is not reclaimed again: it becomes ``suspect`` and runs alone, once (no other
+row is claimed while it waits or runs); a suspect whose claim is lost again fails with ``suspect_lost``. The
+worker returns when every entry is finished. :func:`queue_report` rebuilds the run's
 :class:`~bricksmith.runner.report.RunReport` from the rows.
 
 Every row carries its origin: ``queue`` for a result a worker stored, or an operator mark of
@@ -58,6 +60,8 @@ SUCCEEDED = "succeeded"
 FAILED = "failed"
 BLOCKED = "blocked"
 SKIPPED = "skipped"
+#: A row whose claim was lost twice: it waits to run alone, once.
+SUSPECT = "suspect"
 #: The states a row never leaves.
 TERMINAL = (SUCCEEDED, FAILED, BLOCKED, SKIPPED)
 #: The origin of a row a worker stored, or that nobody marked.
@@ -67,13 +71,17 @@ OUTSIDE = "outside"
 #: The origin of a task an operator took out of this run.
 EXCLUDED = "excluded"
 #: The fields :meth:`QueueStore.mark` may change.
-MARKABLE = frozenset({"state", "result", "origin", "owner", "token", "lease_until", "claims"})
+MARKABLE = frozenset({"state", "result", "origin", "owner", "token", "lease_until", "claims", "reclaims", "suspect"})
 #: The default lease of a claim, in seconds.
 LEASE_SECONDS = 300.0
 #: The exit code of a worker process whose timed-out task did not stop: restart a worker; the lease expires on its own.
 EXIT_TASK_STILL_RUNNING = 75
 #: The error code of a task result that exceeded its ceiling.
 TASK_TIMEOUT = "task_timeout"
+#: The reclaim that would make a row suspect instead: a claim lost this many times is not taken over again.
+SUSPECT_RECLAIMS = 2
+#: The error code of a suspect whose claim was lost again.
+SUSPECT_LOST = "suspect_lost"
 
 
 class QueueConflictError(BricksmithError):
@@ -107,10 +115,26 @@ class QueueRow:
     updated: float = 0.0
     origin: str = QUEUE
     opened: float = 0.0
+    reclaims: int = 0
+    suspect: bool = False
 
     def claimable(self, now: float) -> bool:
-        """Tell whether a worker may claim the row now: pending, or claimed under an expired lease."""
-        return self.state == PENDING or (self.state == CLAIMED and self.lease_until < now)
+        """Tell whether a worker may claim the row now.
+
+        Pending or suspect, or claimed under an expired lease when taking it over is not its
+        :data:`SUSPECT_RECLAIMS`-th reclaim and the row is not a suspect already.
+        """
+        if self.state in (PENDING, SUSPECT):
+            return True
+        return self.lost(now) and not self.suspect and self.reclaims + 1 < SUSPECT_RECLAIMS
+
+    def lost(self, now: float) -> bool:
+        """Tell whether the row is claimed under a lease that expired before ``now``."""
+        return self.state == CLAIMED and self.lease_until < now
+
+    def live(self, now: float) -> bool:
+        """Tell whether the row is claimed under a lease still running at ``now``."""
+        return self.state == CLAIMED and self.lease_until >= now
 
 
 class QueueStore(Protocol):
@@ -129,7 +153,10 @@ class QueueStore(Protocol):
         ...
 
     def claim(self, row: QueueRow, *, now: float, owner: str, fence: str, lease_until: float) -> None:
-        """Mark the row claimed by ``owner`` under ``fence`` when it is claimable at ``now``; else change nothing."""
+        """Mark the row claimed by ``owner`` under ``fence`` when :meth:`QueueRow.claimable` at ``now``; else nothing.
+
+        Taking over an expired claim counts one more ``reclaims``.
+        """
         ...
 
     def renew(self, row: QueueRow, *, fence: str, lease_until: float, now: float) -> None:
@@ -189,7 +216,7 @@ class MemoryQueueStore:
             if current is not None and current.claimable(now):
                 self._rows[key] = replace(
                     current, state=CLAIMED, owner=owner, token=fence, lease_until=lease_until,
-                    claims=current.claims + 1, updated=now,
+                    claims=current.claims + 1, reclaims=current.reclaims + (current.state == CLAIMED), updated=now,
                 )  # fmt: skip
 
     def renew(self, row: QueueRow, *, fence: str, lease_until: float, now: float) -> None:
@@ -361,7 +388,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     timed_out: list[str] = []
     while True:
         rows = _checked_rows(plan, store, run_id)
-        if _settle_blocked(store, rows, clock()):
+        if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
             continue
         if all(r.state in TERMINAL for r in rows):
             return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out))
@@ -412,9 +439,45 @@ def _settle_blocked(store: QueueStore, rows: Sequence[QueueRow], now: float) -> 
     return found
 
 
+def lost_claim(row: QueueRow, *, immediate: bool = False) -> dict[str, object] | None:
+    """Return the changes that settle the lost claim ``row``, or ``None`` when another worker may simply take it over.
+
+    A suspect fails with :data:`SUSPECT_LOST`; a claim lost for the :data:`SUSPECT_RECLAIMS`-th time (or at once with
+    ``immediate``, the reaper's rule) becomes ``suspect`` with its owner, token and lease cleared.
+    """
+    if row.suspect:
+        message = "its claim was lost again while it ran alone as a suspect"
+        error = {"code": SUSPECT_LOST, "message": message, "type": "SuspectLost"}
+        result = TaskResult(row.task_id, FAILED, message, attempts=row.claims, error=error)
+        return {"state": FAILED, "result": _result_json(result), "owner": "", "token": "", "lease_until": 0.0}
+    if immediate or row.reclaims + 1 >= SUSPECT_RECLAIMS:
+        return {
+            "state": SUSPECT, "suspect": True, "reclaims": row.reclaims + 1, "owner": "", "token": "",
+            "lease_until": 0.0,
+        }  # fmt: skip
+    return None
+
+
+def settle_lost(store: QueueStore, rows: Sequence[QueueRow], now: float) -> bool:
+    """Settle every lost claim that may not be taken over (:func:`lost_claim`); tell whether one was written."""
+    found = False
+    for row in rows:
+        changes = lost_claim(row) if row.lost(now) else None
+        if changes is not None:
+            store.mark(row, changes=changes, now=now)
+            found = True
+    return found
+
+
 def _ready(rows: Sequence[QueueRow], now: float) -> list[QueueRow]:
+    """Return the rows a worker may claim now, best first; a suspect runs alone, so it waits for no live claim."""
+    if any(r.suspect and r.live(now) for r in rows):
+        return []
     states = {r.task_id: r.state for r in rows}
     ready = [r for r in rows if r.claimable(now) and all(states.get(d) in (SUCCEEDED, SKIPPED) for d in r.depends_on)]
+    suspects = [r for r in ready if r.state == SUSPECT]
+    if suspects:
+        ready = [] if any(r.live(now) for r in rows) else suspects
     return sorted(ready, key=lambda r: (-r.priority, r.position))
 
 
@@ -478,9 +541,9 @@ class _Lease:
         return mine is not None and mine.token == fence and mine.state == state
 
     def release(self, row: QueueRow, fence: str) -> None:
-        """Give the claim up at once: a fenced renewal to a lease already expired, so the next claim may take it."""
-        now = self.clock()
-        self.store.renew(row, fence=fence, lease_until=now - 1.0, now=now)
+        """Give the claim up at once: store the row back as waiting under the fence; the next claim is no reclaim."""
+        waiting = SUSPECT if row.suspect else PENDING
+        self.store.finish(row, fence=fence, state=waiting, result="", now=self.clock())
 
 
 @dataclass(frozen=True)
@@ -573,6 +636,9 @@ __all__ = [
     "QUEUE",
     "SKIPPED",
     "SUCCEEDED",
+    "SUSPECT",
+    "SUSPECT_LOST",
+    "SUSPECT_RECLAIMS",
     "TASK_TIMEOUT",
     "TERMINAL",
     "MemoryQueueStore",
@@ -583,7 +649,9 @@ __all__ = [
     "WorkerSummary",
     "default_worker_id",
     "freeze_plan",
+    "lost_claim",
     "markable_changes",
     "queue_report",
     "run_worker",
+    "settle_lost",
 ]

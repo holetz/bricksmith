@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.errors import ValidationError
-from bricksmith.runner.queue import FAILED, OUTSIDE, PENDING, QUEUE, SUCCEEDED, QueueRow
+from bricksmith.runner.queue import FAILED, OUTSIDE, PENDING, QUEUE, SUCCEEDED, SUSPECT, SUSPECT_RECLAIMS, QueueRow
 from bricksmith.runner.queue_delta import COLUMNS, DeltaQueueStore
 
 if TYPE_CHECKING:
@@ -97,3 +97,46 @@ def test_rows_read_the_origin_and_open_time_and_default_them_on_an_older_table()
 
     assert (marked.origin, marked.opened) == (OUTSIDE, 7.0)
     assert (older.origin, older.opened) == (QUEUE, 0.0)
+
+
+def test_a_claim_takes_over_only_a_lost_claim_that_is_no_suspect_and_counts_the_reclaim() -> None:
+    sql = Recording()
+    row = QueueRow("run-1", "main.flow.a", 0, 0.0, (), "fp")
+
+    DeltaQueueStore(sql, TABLE).claim(row, now=5.0, owner="w1", fence="f1", lease_until=35.0)
+
+    [(statement, params)] = sql.calls
+    assert "reclaims = coalesce(reclaims, 0) + CASE WHEN state = 'claimed' THEN 1 ELSE 0 END" in statement
+    assert statement.index("reclaims =") < statement.index("state = 'claimed', owner")
+    assert "state IN ('pending', 'suspect')" in statement
+    assert "AND NOT coalesce(suspect, false) AND coalesce(reclaims, 0) + 1 < CAST(:reclaims AS INT)" in statement
+    assert params["reclaims"] == SUSPECT_RECLAIMS
+
+
+def test_rows_read_reclaims_and_suspect_and_default_them_on_an_older_table() -> None:
+    base = {
+        "run_id": "run-1", "position": 0, "priority": 0.0, "depends_on": "[]", "plan_fingerprint": "fp",
+        "owner": "", "token": "", "lease_until": 0.0, "claims": 2, "result": "", "updated": 1.0,
+    }  # fmt: skip
+    sql = Recording(
+        rows=[
+            {**base, "task_id": "main.flow.a", "state": SUSPECT, "reclaims": 2, "suspect": True},
+            {**base, "task_id": "main.flow.b", "state": PENDING, "reclaims": None, "suspect": None},
+        ]
+    )
+
+    suspect, older = DeltaQueueStore(sql, TABLE).rows("run-1")
+
+    assert (suspect.state, suspect.reclaims, suspect.suspect) == (SUSPECT, 2, True)
+    assert (older.reclaims, older.suspect) == (0, False)
+
+
+def test_a_mark_casts_reclaims_and_suspect() -> None:
+    sql = Recording()
+    row = QueueRow("run-1", "main.flow.a", 0, 0.0, (), "fp", state="claimed", updated=3.0)
+
+    DeltaQueueStore(sql, TABLE).mark(row, changes={"state": SUSPECT, "suspect": True, "reclaims": 2}, now=4.0)
+
+    [(statement, _)] = sql.calls
+    assert "reclaims = CAST(:set_reclaims AS INT)" in statement
+    assert "suspect = CAST(:set_suspect AS BOOLEAN)" in statement
