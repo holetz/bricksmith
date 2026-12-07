@@ -350,6 +350,61 @@ A space whose `warehouse_id` is a bundle variable needs `--warehouse-id` for the
 read. Runs are stored under `.bricksmith/genie/<space>/rehearsal/candidate` and `.../published`; `--json` prints both
 benchmarks and every change. A project with no published space has nothing to compare with, and the report says so.
 
+## Promote to a protected target
+
+On a [protected target](bundles-and-jobs.md#deploy-guard), `bundle apply --apply` and `bundle genie-preflight --apply`
+change an agent only when a rehearsal of the revision being deployed passed. Two optional keys tune the gate:
+
+```toml
+[targets.prod]
+protected = true
+origins = ["svc-pipeline"]
+branch = "main"
+genie_min_pass_rate = 0.9      # share of graded benchmarks that must pass (GOOD); NEEDS_REVIEW counts as not passing
+genie_recreate = ["sales"]     # agents whose recreation is a declared migration
+```
+
+After the deploy guard passes, each declared agent is compared with the target's **ledger**: a JSON file in the
+workspace beside the deploy marker (`<marker>.genie.json`, default
+`/Shared/.bricksmith/deployed/<project-dir>-<target>.genie.json`) holding the last five deployed bodies of every agent,
+each stamped with the revision that deployed it. An agent whose title and serialized body match the latest entry is
+unchanged and needs nothing. A changed agent, or one the ledger has never seen, needs **rehearsal evidence**: the latest
+finished candidate run under `.bricksmith/genie/<space>/rehearsal/candidate` whose revision is `HEAD` and whose target is
+the protected target. Produce it at that revision with:
+
+```bash
+bricksmith --profile <profile> --target prod bundle genie-rehearse --project . --space sales --apply
+```
+
+The evidence passes when the run graded at least one benchmark, no question that passed in the published agent during
+the same rehearsal fails in the candidate, and the pass rate meets `genie_min_pass_rate` when declared. Otherwise
+nothing is deployed and the command exits 4 with `genie_gate_refused`, naming each agent and reason. Keep `.bricksmith/`
+in `.gitignore` (the template does), because the deploy guard refuses untracked files.
+
+A plan that deletes or recreates an agent (a key or folder change) loses its id, conversations and monitoring history,
+so on a protected target it is refused unless the key is listed in `genie_recreate`; `--allow-destroy` is still needed.
+Remove the entry once the migration is deployed.
+
+After a gated deploy the ledger gains one entry per changed agent. The first guarded deploy after upgrading has no
+ledger yet, so every agent needs a rehearsal once. The ledger holds SQL and instructions, never credentials; restrict
+its folder like the marker's.
+
+### Roll back an agent
+
+`bundle genie-rollback` restores an earlier body from the ledger through the Genie API:
+
+```bash
+bricksmith --profile <profile> --target prod bundle genie-rollback --project . --space sales            # preview
+bricksmith --profile <profile> --target prod bundle genie-rollback --project . --space sales --apply
+```
+
+The preview lists the recorded bodies, oldest first, marking the current one and the one to restore: the previous
+entry, or the latest earlier entry deployed at `--to <revision>` (a prefix works). With `--apply` the origin check runs,
+the space is found by the current title (exactly one, else pass `--space-id`), its body and title are replaced, and a
+`rollback` entry is added to the ledger. A body whose warehouse is a bundle variable needs `--warehouse-id`. The bundle
+still declares the newer body, so revert the declaration too: the next deploy brings the declared body back through the
+gate. Gating on Agent mode benchmarks is unproven while the public evaluation API grades chat mode only.
+
 ## Test a deployed space
 
 `bricksmith bundle genie-test` is a quality gate for one declared space that is already deployed. It needs an explicit
