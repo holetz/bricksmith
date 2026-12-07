@@ -185,20 +185,28 @@ def _check_foreign(plan: BundlePlan, project: Path, target: str | None, unit: st
         raise ValidationError(msg)
 
 
-def _loader_env(project: Path, context: ExecutionContext, target: str | None, unit: str | None) -> dict[str, str]:
-    """Resolve, by name, the jobs of other units that ``unit`` starts; return the loader's environment."""
+def _loader_env(
+    project: Path, context: ExecutionContext, target: str | None, unit: str | None, keep: tuple[str, ...] = ()
+) -> dict[str, str]:
+    """Resolve, by name, the jobs of other units that ``unit`` starts; return the loader's environment.
+
+    ``keep`` lists the addresses a unit migration unbinds from ``unit``: the loader still declares them.
+    """
     if unit is None:
         return {}
-    from bricksmith.dab.adapter import JOB_IDS_ENV  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.adapter import JOB_IDS_ENV, UNIT_KEEP_ENV  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
-    assembly = build_resources(project, target=target, unit=unit)
+    assembly = build_resources(project, target=target, unit=unit, keep=keep)
     wanted = {
         name: owner.unit if (owner := assembly.owners.get(f"jobs.{key}")) else "(no owner)"
         for key, name in assembly.started.items()
     }
     ids = deploy.resolve_jobs(wanted, context)
-    return {JOB_IDS_ENV: json.dumps(ids, sort_keys=True)} if ids else {}
+    env = {JOB_IDS_ENV: json.dumps(ids, sort_keys=True)} if ids else {}
+    if keep:
+        env[UNIT_KEEP_ENV] = json.dumps(list(keep))
+    return env
 
 
 def _budget_warnings(
@@ -471,6 +479,61 @@ def _adopt(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if any(o != "bound" for o in outcomes.values()) else EXIT_OK
 
 
+def _migrate(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_preflight, migrate  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    before = migrate.read_before(Path(args.from_file))
+    units = _check_unit(project, None)
+    if not units:
+        msg = "the working tree declares no deployment units: there is no unit to move resources into"
+        raise ConfigError(msg)
+    assembly = build_resources(project, target=target)
+    payload: dict[str, object] = {"applied": False, "diagnostics": [i.to_dict() for i in assembly.diagnostics]}
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    adopted = load_settings(project).adopt
+    migration = migrate.plan(before, assembly, units, adopted)
+    payload.update(migration.to_dict(), outcomes=[])
+    lines = [migration.text()]
+    if migration.recreations:
+        lines.append("blocked: these moves would be recreated, not moved; nothing was unbound (see recreated above)")
+        emit(args, payload, "\n".join(lines))
+        return EXIT_VALIDATION
+    if not args.apply:
+        lines.append("preview: nothing unbound or bound (pass --apply)")
+        emit(args, payload, "\n".join(lines))
+        return EXIT_OK
+    require_origin(project, context, "deploy")
+    ids = migrate.resolve(
+        migration,
+        assembly,
+        adopted,
+        job_ids=lambda wanted: deploy.resolve_jobs(wanted, context),
+        remote=lambda: genie_preflight.connect(context).spaces(),
+    )
+    outcomes = migrate.execute(
+        migration,
+        project,
+        ids,
+        context,
+        target,
+        environment=lambda unit, keep: _loader_env(project, context, target, unit, keep),
+    )
+    payload.update(applied=True, outcomes=[{**step.to_dict(), "outcome": outcome} for step, outcome in outcomes])
+    lines += [f"{step.action} {step.address}: {outcome}" for step, outcome in outcomes]
+    failed = any(outcome not in {"unbound", "bound"} for _, outcome in outcomes)
+    if failed:
+        lines.append("stopped: rerun `bundle units migrate --apply`, or bind what is left by hand (`bundle adopt`)")
+    emit(args, payload, "\n".join(lines))
+    return EXIT_VALIDATION if failed else EXIT_OK
+
+
 def _assemble_for(args: argparse.Namespace, project: Path, target: str | None) -> Assembly:
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
@@ -653,6 +716,26 @@ def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentP
     command.set_defaults(handler=_genie_test)
 
 
+def _register_units_migrate(units: argparse.ArgumentParser) -> None:
+    commands = units.add_subparsers(dest="units_command", required=False)
+    migrate = commands.add_parser(
+        "migrate",
+        help="move resources between units by unbind and bind, from a saved `bundle units --json`; previews unless "
+        "--apply",
+        parents=[global_parent()],
+    )
+    migrate.add_argument(
+        "--from", dest="from_file", required=True, metavar="FILE", help="`bundle units --json` saved before the change"
+    )
+    migrate.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    migrate.add_argument(
+        "--apply",
+        action="store_true",
+        help="run `databricks bundle deployment unbind` and `bind` in order (default: preview)",
+    )
+    migrate.set_defaults(handler=_migrate)
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``bundle resources`` and ``validate`` (offline) and ``plan`` (a read-only Databricks CLI call)."""
     group = subparsers.add_parser(
@@ -671,6 +754,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
         if name != "units":
             command.add_argument("--unit", help="only the resources this deployment unit owns ([units.<name>])")
+        else:
+            _register_units_migrate(command)
         command.set_defaults(handler=handler)
     plan = commands.add_parser(
         "plan",

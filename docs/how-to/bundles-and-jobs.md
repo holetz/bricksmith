@@ -368,6 +368,39 @@ names the id. A space with no match is left for the deploy to create. Adoption k
 moving an existing remote folder is out of scope. Binding a Genie space needs a Databricks CLI whose
 `bundle deployment bind` supports `genie_spaces`: that is **unproven** until it runs on a workspace.
 
+### Moving resources between units
+
+Splitting a unit, or moving tasks to another unit, changes which unit owns a job, a schema or a space. Deploying that
+as is would delete the resource from the source unit and create it again in the destination. Move the deployment
+state instead, with the Databricks CLI's own unbind and bind
+([decision 0037](../decisions/0037-unit-migration.md)):
+
+```bash
+git checkout <deployed revision>
+bricksmith bundle units --json > before.json             # the ownership that is deployed now
+git checkout <new revision>
+bricksmith bundle units migrate --from before.json       # preview: moves, ordered steps, recreations
+bricksmith bundle units migrate --from before.json --apply
+```
+
+- A **move** is an address whose unit changed. An address only in the working tree is created by its unit's next
+  deploy; one only in `before.json` is deleted by its unit's next deploy (and `bundle plan` still guards that).
+- The preview lists each move, the ordered steps and `recreations: N`. A move is a recreation when it cannot be
+  unbound and bound: a hand-written `preserved` entry, or a source unit that is no longer declared. With any
+  recreation the command exits 4 and `--apply` refuses.
+- Steps run in order: every **unbind** in the source unit's root (`databricks bundle deployment unbind`), then every
+  **bind** in the destination's root, following the deploy order. While unbinding, bricksmith sets
+  `BRICKSMITH_UNIT_KEEP` so the source unit still declares what it releases; the remote resource is untouched.
+- A job binds by its deployed name, a Genie space by its `[adopt]` id or exact title, a schema, volume or catalog by
+  its full name. `--apply` resolves every one before the first unbind: a missing or ambiguous name stops it with
+  nothing run (exit 4).
+- A refused step stops the run; the report shows each step as `unbound`, `bound`, `failed (exit N): …` or
+  `not run`. Rerun `--apply`, or bind what is left by hand with `bundle adopt`.
+- Do **not** deploy the source unit before migrating: its deploy would delete what moves. Afterwards, deploy each
+  affected unit in the printed order (`bundle plan --unit U --save F`, then `bundle apply F`).
+- A `before.json` without units is refused: moving a project-root bundle into units is not supported. Whether the CLI
+  binds catalogs and Genie spaces is **unproven** until it runs on a workspace.
+
 ## Declare the monitoring app
 
 The monitoring workspace app (`bricksmith app`) is a Databricks App declared from Python too. Add

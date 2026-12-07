@@ -36,6 +36,9 @@ CLUSTER_KINDS = ENVIRONMENT_KINDS | {"spark_submit"}
 #: The environment variable ``bricksmith bundle plan``/``apply`` set for the CLI: a JSON object mapping the name of
 #: each job another deployment unit deploys, and this unit starts, to the id it resolved to at deploy time.
 JOB_IDS_ENV = "BRICKSMITH_JOB_IDS"
+#: The environment variable ``bricksmith bundle units migrate`` sets while it unbinds: a JSON list of the addresses
+#: the source unit no longer owns but still declares, so the Databricks CLI can find what it unbinds.
+UNIT_KEEP_ENV = "BRICKSMITH_UNIT_KEEP"
 #: The payload key a run-job task carries once its job, deployed by another unit, has been resolved to an id.
 RESOLVED_JOB_ID = "job_id"
 
@@ -271,6 +274,21 @@ def resolved_job_ids(environ: Mapping[str, str] | None = None) -> dict[str, int]
     return cast("dict[str, int]", data)
 
 
+def kept_addresses(environ: Mapping[str, str] | None = None) -> tuple[str, ...]:
+    """Read the addresses a unit keeps while a migration unbinds them, from :data:`UNIT_KEEP_ENV`."""
+    raw = (os.environ if environ is None else environ).get(UNIT_KEEP_ENV, "")
+    if not raw:
+        return ()
+    try:
+        data = json.loads(raw)
+    except json.JSONDecodeError:
+        data = None
+    if not isinstance(data, list) or not all(isinstance(item, str) for item in data):
+        msg = f"{UNIT_KEEP_ENV} must be a JSON list of resource addresses"
+        raise ValidationError(msg)
+    return tuple(cast("list[str]", data))
+
+
 def bind_started_jobs(resources: ResourceSet, started: Mapping[str, str], ids: Mapping[str, int]) -> ResourceSet:
     """Point every run-job task that starts a job of another unit at the id its name resolved to.
 
@@ -304,7 +322,8 @@ def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
     units, the bundle root is a unit's declared ``root`` and only that unit's resources are added. An
     invalid project raises :class:`ValidationError` listing every error, so nothing is deployed. Only
     resources are added; hand-written resources are never read, changed or removed. A job of another unit
-    this unit starts is referenced by the id :data:`JOB_IDS_ENV` resolved from its name.
+    this unit starts is referenced by the id :data:`JOB_IDS_ENV` resolved from its name. A unit also declares the
+    addresses :data:`UNIT_KEEP_ENV` lists, which a unit migration is unbinding from it.
     """
     _require()
     root, unit = locate(project)
@@ -312,7 +331,8 @@ def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
         names = ", ".join(f"{u.name} ({u.root})" for u in units)
         msg = f"this project declares deployment units; deploy from a unit's bundle root: {names}"
         raise ValidationError(msg)
-    assembly = build_resources(root, target=bundle.target, unit=unit)
+    keep = kept_addresses() if unit is not None else ()
+    assembly = build_resources(root, target=bundle.target, unit=unit, keep=keep)
     if not assembly.ok:
         details = "; ".join(item.text() for item in assembly.errors)
         msg = f"bundle resources are invalid ({len(assembly.errors)} error(s)): {details}"

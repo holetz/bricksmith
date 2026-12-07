@@ -196,12 +196,22 @@ def _structure(assigner: _Assigner, resources: ResourceSet, in_scopes: Callable[
             assigner.vote(f"catalogs.{catalog.key}", in_scopes(scopes), "tasks")
 
 
-def unit_slice(resources: ResourceSet, owners: Mapping[str, Owner], unit: str) -> ResourceSet:
-    """Return the resources ``unit`` owns, plus the referenced (unmanaged) entries every unit may read."""
+def unit_slice(
+    resources: ResourceSet, owners: Mapping[str, Owner], unit: str, *, keep: Iterable[str] = ()
+) -> ResourceSet:
+    """Return the resources ``unit`` owns, plus the referenced (unmanaged) entries every unit may read.
+
+    ``keep`` adds addresses another unit owns now: a unit migration still declares in its source unit what that
+    unit unbinds, so the Databricks CLI can find it there.
+    """
+    kept = set(keep)
+
+    def held(address: str) -> bool:
+        owner = owners.get(address)
+        return address in kept or (owner is not None and owner.unit == unit)
 
     def mine(kind: str, key: str) -> bool:
-        owner = owners.get(f"{kind}.{key}")
-        return owner is not None and owner.unit == unit
+        return held(f"{kind}.{key}")
 
     return replace(
         resources,
@@ -210,7 +220,7 @@ def unit_slice(resources: ResourceSet, owners: Mapping[str, Owner], unit: str) -
         volumes=tuple(v for v in resources.volumes if not v.managed or mine("volumes", v.key)),
         jobs=tuple(j for j in resources.jobs if mine("jobs", j.key)),
         genie_spaces=tuple(g for g in resources.genie_spaces if mine("genie_spaces", g.key)),
-        preserved=tuple(p for p in resources.preserved if (o := owners.get(p)) is not None and o.unit == unit),
+        preserved=tuple(p for p in resources.preserved if held(p)),
     )
 
 
