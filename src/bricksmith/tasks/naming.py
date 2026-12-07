@@ -28,7 +28,8 @@ def _expand(prefix: str, values: Mapping[str, str], where: str) -> str:
     def substitute(match: re.Match[str]) -> str:
         key = match.group(1)
         if key not in NAMING_KEYS:
-            msg = f"{where}: unknown placeholder {{{key}}}; use {{user}} or {{branch}}"
+            *others, last = (f"{{{name}}}" for name in NAMING_KEYS)
+            msg = f"{where}: unknown placeholder {{{key}}}; use {', '.join(others)} or {last}"
             raise ConfigError(msg)
         value = safe_value(values.get(key, ""))
         if not value:

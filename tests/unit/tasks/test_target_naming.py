@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.context import resolve_context
+from bricksmith.context import NAMING_KEYS, resolve_context
 from bricksmith.errors import ConfigError
 from bricksmith.tasks.naming import read_levels, resolve_naming, safe_value
 from bricksmith.tasks.project import load_project
@@ -84,6 +84,13 @@ def test_unknown_placeholder_is_refused(tmp_path: Path) -> None:
     project = load_project(_project(tmp_path, '[targets.dev]\ncatalog_prefix = "{team}_"\n'))
     with pytest.raises(ConfigError, match="unknown placeholder"):
         resolve_naming(project, "dev")
+
+
+def test_unknown_placeholder_error_lists_every_naming_key(tmp_path: Path) -> None:
+    project = load_project(_project(tmp_path, '[targets.dev]\ncatalog_prefix = "{wrk}_"\n'))
+    with pytest.raises(ConfigError, match="unknown placeholder") as caught:
+        resolve_naming(project, "dev")
+    assert all(f"{{{key}}}" in str(caught.value) for key in NAMING_KEYS)
 
 
 def test_read_levels_follow_the_declared_order(tmp_path: Path) -> None:
