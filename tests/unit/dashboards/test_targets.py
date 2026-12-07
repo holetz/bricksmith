@@ -56,4 +56,4 @@ def test_the_resource_is_built_for_the_target() -> None:
     resources = target_dashboard_resources(_declared(), "dev", BINDINGS, key="sales")
     resource = resources.dashboards["sales"]
     assert resource.display_name == "Sales (dev)"
-    assert json.loads(resource.serialized_dashboard) == render(_declared(), {"orders": "orders_dev"})
+    assert json.loads(str(resource.serialized_dashboard)) == render(_declared(), {"orders": "orders_dev"})
