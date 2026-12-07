@@ -5,7 +5,9 @@ each example and benchmark statement must parse as one query and read only the s
 snapshot its qualified column references must exist. The benchmark lint reads the declaration itself, so it also sees
 a space the renderer refused. Every finding has a stable ``genie_check_*`` code.
 
-Standard library only: tables are read with :func:`bricksmith.tasks.sqltext.table_references`, never guessed.
+The offline checks are standard library only: tables are read with
+:func:`bricksmith.tasks.sqltext.table_references`, never guessed. :func:`explain_sql` is the one opt-in workspace
+call: ``EXPLAIN`` on a warehouse, through an :class:`Explainer` port (the SDK is loaded only by :func:`connect`).
 """
 
 from __future__ import annotations
@@ -14,16 +16,17 @@ import json
 import re
 from collections import defaultdict
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from bricksmith.dab.genie import MAX_BENCHMARKS
-from bricksmith.errors import UsageError
+from bricksmith.errors import UsageError, ValidationError
 from bricksmith.tasks.sqltext import table_references
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
     from pathlib import Path
 
+    from bricksmith.context import ExecutionContext
     from bricksmith.dab.genie import GenieSpaceSpec
     from bricksmith.dab.jobs import Findings
 
@@ -35,6 +38,7 @@ MAX_PHRASINGS: Final = 4
 PARSE: Final = "genie_check_sql_parse"
 UNKNOWN_TABLE: Final = "genie_check_unknown_table"
 UNKNOWN_COLUMN: Final = "genie_check_unknown_column"
+EXPLAIN: Final = "genie_check_explain"
 BENCHMARK_LIMIT: Final = "genie_check_benchmark_limit"
 BENCHMARK_FEW: Final = "genie_check_benchmark_few"
 BENCHMARK_PHRASINGS: Final = "genie_check_benchmark_phrasings"
@@ -247,6 +251,60 @@ def _check_columns(key: str, block: SqlBlock, columns: Mapping[str, frozenset[st
             key,
             f"the SQL of {block.where} reads {qualifier}.{column}: {table} has no column {column!r}",
         )
+
+
+class Explainer(Protocol):
+    """Plans one statement on a warehouse without running it for results."""
+
+    def explain(self, sql: str, parameters: Mapping[str, str | None]) -> str | None:
+        """Return why ``EXPLAIN <sql>`` failed, or ``None`` when the warehouse planned it."""
+        ...
+
+
+def explain_sql(key: str, body: Mapping[str, Any], explainer: Explainer, findings: Findings) -> int:
+    """Record a ``genie_check_explain`` finding for every statement the warehouse cannot plan; return how many ran.
+
+    A statement that does not parse offline is left to :func:`check_sql` and never sent.
+    """
+    ran = 0
+    for block in sql_blocks(body):
+        if parse_problem(block.sql):
+            continue
+        ran += 1
+        problem = explainer.explain(block.sql.strip().rstrip(";"), dict(block.parameters))
+        if problem:
+            findings.error(EXPLAIN, key, f"the warehouse cannot plan the SQL of {block.where}: {problem}")
+    return ran
+
+
+#: Markers of a plan that the warehouse returned instead of failing the ``EXPLAIN`` statement.
+_PLAN_ERRORS = ("Error occurred during query planning", "AnalysisException")
+
+
+class SqlExplainer:
+    """:class:`Explainer` over a statement runner (``run(statement, params) -> rows``); its errors become findings."""
+
+    def __init__(self, runner: Any) -> None:  # noqa: ANN401 - a SqlRunner or a fake
+        """Keep the runner that executes ``EXPLAIN`` on the warehouse."""
+        self.runner = runner
+
+    def explain(self, sql: str, parameters: Mapping[str, str | None]) -> str | None:
+        """Return the warehouse's error for ``EXPLAIN <sql>``, from a failed statement or an error plan."""
+        try:
+            rows = self.runner.run(f"EXPLAIN {sql}", parameters)
+        except ValidationError as error:
+            return error.message
+        plan = "\n".join(str(value) for row in rows for value in row.values())
+        marker = next((item for item in _PLAN_ERRORS if item in plan), "")
+        return " ".join(plan[plan.index(marker) :].split()) if marker else None
+
+
+def connect(context: ExecutionContext, warehouse_id: str) -> Explainer:
+    """Build the SDK-backed explainer for ``context`` on ``warehouse_id`` (the ``sdk`` extra is imported here)."""
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration loaded where used
+    from bricksmith.monitor.stability.sql import SqlRunner  # noqa: PLC0415
+
+    return SqlExplainer(SqlRunner(Clients(context).workspace(), warehouse_id, timeout_seconds=300))
 
 
 def read_columns(path: Path) -> dict[str, frozenset[str]]:
