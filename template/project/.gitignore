@@ -17,3 +17,6 @@ dist/
 
 # A deploy plan saved with `bundle plan --save`
 deploy-plan.json
+
+# The local proof ledger of `run apply` (plan and slice proofs, waivers)
+.bricksmith/proofs/
