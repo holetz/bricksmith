@@ -52,6 +52,7 @@ if TYPE_CHECKING:
     from bricksmith.plan import Plan, PlanEntry
     from bricksmith.runner.ceiling import TaskCeilings
     from bricksmith.runner.io import TableIO
+    from bricksmith.runner.milestones import MilestoneGate
     from bricksmith.runner.queue_preflight import QueuePreflight
 
 PENDING = "pending"
@@ -262,6 +263,7 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     preflight: QueuePreflight | None = None,
     runlog: Path | None = None,
     alive: Callable[[str], bool | None] | None = None,
+    milestones: MilestoneGate | None = None,
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
@@ -271,7 +273,10 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     same plan is left as it is (a restart); one frozen from another plan fingerprint is refused, as is a plan with
     errors. With ``preflight``, a new queue opens only when the plan passes it
     (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise, with no row written); a restart does
-    not run it again.
+    not run it again. With ``milestones`` (:class:`~bricksmith.runner.milestones.MilestoneGate`), a new queue opens only
+    when every required milestone stands for the gate's period
+    (:class:`~bricksmith.runner.milestones.MilestonesMissingError` names the missing ones, with no row written); it is
+    checked before the preflight, and a restart does not check it again.
 
     Opening and adopting both run the reaper (:func:`bricksmith.runner.queue_reap.reap_queue`, applied at ``now``):
     claims of dead workers go to ``suspect`` and, with ``runlog`` (the project's run log store), run records whose
@@ -288,6 +293,8 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     store.ensure()
     found = store.rows(run_id)
     if not found:
+        if milestones is not None:
+            milestones.require()
         if preflight is not None:
             preflight.require(plan)
         runnable = [e for e in plan.entries if e.action == RUN]
