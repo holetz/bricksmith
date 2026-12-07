@@ -36,13 +36,14 @@ class TaskResult:
     period: str = ""
     spark: Mapping[str, Any] | None = None
     representative: bool = True
+    origin: str = ""
 
     def __post_init__(self) -> None:
         """Round the duration so reports compare equal after a JSON round trip."""
         object.__setattr__(self, "seconds", round(self.seconds, 3))
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; monitoring, engines, ``period``, ``spark`` and a false ``representative``."""
+        """Return the serializable form; the optional fields (monitoring, ``period``, ``origin``...) only when set."""
         data: dict[str, object] = {
             "attempts": self.attempts,
             "blocked_by": list(self.blocked_by),
@@ -65,6 +66,8 @@ class TaskResult:
             data["spark"] = dict(self.spark)
         if not self.representative:
             data["representative"] = False
+        if self.origin:
+            data["origin"] = self.origin
         return data
 
     @classmethod
@@ -85,6 +88,7 @@ class TaskResult:
             period=str(data.get("period", "")),
             spark=dict(data["spark"]) if data.get("spark") else None,
             representative=bool(data.get("representative", True)),
+            origin=str(data.get("origin", "")),
         )
 
 

@@ -20,8 +20,11 @@ from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.queue import (
     BLOCKED,
     CLAIMED,
+    EXCLUDED,
     FAILED,
+    OUTSIDE,
     PENDING,
+    QUEUE,
     SKIPPED,
     SUCCEEDED,
     MemoryQueueStore,
@@ -190,6 +193,47 @@ def test_settle_only_changes_a_pending_row(tmp_path: Path) -> None:
     assert [r.state for r in store.rows("run-1")][:2] == [CLAIMED, BLOCKED]
 
 
+def test_freeze_records_the_open_time_and_the_queue_origin(tmp_path: Path) -> None:
+    plan = plan_of(diamond(tmp_path))
+    before = time.time()
+
+    stamped = freeze_plan(plan, MemoryQueueStore(), "run-1", now=42.0)
+    clocked = freeze_plan(plan, MemoryQueueStore(), "run-1")
+
+    assert {(r.opened, r.origin) for r in stamped} == {(42.0, QUEUE)}
+    assert all(before <= r.opened <= time.time() for r in clocked)
+
+
+def test_a_mark_applies_only_while_the_row_is_as_it_was_read(tmp_path: Path) -> None:
+    store = MemoryQueueStore()
+    rows = freeze_plan(plan_of(diamond(tmp_path)), store, "run-1", now=1.0)
+    read = rows[0]
+
+    store.mark(read, changes={"state": SUCCEEDED, "origin": OUTSIDE, "result": "done"}, now=5.0)
+    store.mark(read, changes={"state": SKIPPED, "origin": EXCLUDED}, now=6.0)
+
+    stored = store.rows("run-1")[0]
+    assert (stored.state, stored.origin, stored.result, stored.updated) == (SUCCEEDED, OUTSIDE, "done", 5.0)
+
+
+def test_a_mark_never_changes_a_row_claimed_since_it_was_read(tmp_path: Path) -> None:
+    store = MemoryQueueStore()
+    read = freeze_plan(plan_of(diamond(tmp_path)), store, "run-1", now=1.0)[0]
+    store.claim(read, now=2.0, owner="w1", fence="t1", lease_until=9.0)
+
+    store.mark(read, changes={"state": SUCCEEDED, "origin": OUTSIDE}, now=3.0)
+
+    assert (store.rows("run-1")[0].state, store.rows("run-1")[0].origin) == (CLAIMED, QUEUE)
+
+
+def test_a_mark_refuses_a_field_it_may_not_change(tmp_path: Path) -> None:
+    store = MemoryQueueStore()
+    read = freeze_plan(plan_of(diamond(tmp_path)), store, "run-1")[0]
+
+    with pytest.raises(ValidationError, match="depends_on"):
+        store.mark(read, changes={"depends_on": ()}, now=1.0)
+
+
 # --- the report --------------------------------------------------------------------------------------------------
 
 
@@ -208,6 +252,21 @@ def test_the_report_reads_finished_rows_and_marks_the_rest_not_run(tmp_path: Pat
     assert report.results[0].state == SUCCEEDED
     assert report.results[0].seconds == 0.5
     assert {r.state for r in report.results[1:]} == {"not-run"}
+
+
+def test_the_report_carries_a_marked_origin(tmp_path: Path) -> None:
+    plan = plan_of(diamond(tmp_path))
+    store = MemoryQueueStore()
+    read = freeze_plan(plan, store, "run-1", now=1.0)[0]
+    result = json.dumps(TaskResult(read.task_id, SUCCEEDED, "written by hand").to_dict())
+    store.mark(read, changes={"state": SUCCEEDED, "origin": OUTSIDE, "result": result}, now=2.0)
+
+    report = queue_report(plan, store, "run-1")
+
+    assert report.results[0].origin == OUTSIDE
+    assert report.to_dict()["results"][0]["origin"] == OUTSIDE  # type: ignore[index]
+    assert type(report).from_dict(report.to_dict()).results[0].origin == OUTSIDE
+    assert "origin" not in report.results[1].to_dict()
 
 
 # --- workers -----------------------------------------------------------------------------------------------------
