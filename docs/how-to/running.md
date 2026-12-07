@@ -557,6 +557,80 @@ prove nothing, so rerun or reopen the task instead. `DeltaQueueStore.ensure` add
 to a queue table created by an older version. The marks are proven with synthetic tasks on the in-process store and
 a history double; there is no `bricksmith` command for them yet.
 
+### Deterministic failures, suspect tasks and attempt budgets
+
+Some failures are the same on every attempt: a permission the run identity lacks, a column that does not resolve, a
+null in a not-null column, a value too long for its column. Retrying them only spends compute, so the retry loop
+(in `run_plan` and in every queue worker) fails such a task on its first attempt with the error code
+`deterministic_error`, naming the condition, and writes no `task_retry` event. The condition is read from the
+engine's error (`getCondition()` or `getErrorClass()`, else a leading `[CONDITION]` in the message) and matched
+against `DETERMINISTIC_CONDITIONS` in `bricksmith.runner.retry_class`; an entry also matches its sub-conditions
+(`UNRESOLVED_COLUMN` matches `UNRESOLVED_COLUMN.WITH_SUGGESTION`). A project adds its own conditions in
+`bricksmith.toml`, and `bricksmith run` uses the extended list:
+
+```toml
+[run]
+deterministic_errors = ["DELTA_SCHEMA_CHANGE_DETECTED"]
+```
+
+Any other error keeps the retry policy. A worker that dies while running a task is different: the task may be what
+kills it. A row whose claim was taken over once after its lease expired is taken over again as usual; when its claim
+is lost a second time the row goes to the state `suspect` instead. A suspect runs **alone, once**: no worker claims
+another row while a suspect waits for the live claims to end or runs, and a suspect whose claim is lost again fails
+with the error code `suspect_lost` and blocks its dependents. A claim released by a ceiling for its next attempt
+(see above) goes back to pending and does not count as a lost claim. `DeltaQueueStore.ensure` adds the `reclaims`
+and `suspect` columns to an older queue table.
+
+Pass `budget` to `run_worker` to bound the attempts of a run (both default to unbounded):
+
+```python
+from bricksmith.runner.queue import AttemptBudget
+
+summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io,
+                     budget=AttemptBudget(task=3, queue=200))
+```
+
+A claim beyond `task` fails the task with the error code `attempts_exhausted` without running it. Once the claims of
+all the run's rows reach `queue`, the worker claims nothing more and returns with `summary.exhausted` set, leaving
+the remaining tasks pending for an operator to look at.
+
+### Reaping dead workers and the queue commands
+
+A worker that died leaves its row claimed and its run record `running` in the run log. `run_started` and
+`task_started` events carry the emitting `process` (`<host>-<pid>`), and the reaper uses it:
+
+```python
+from bricksmith.ops.runlog import DEFAULT_PATH
+from bricksmith.runner.queue_reap import queue_status, reap_queue
+
+reap = reap_queue(store, run_id, runlog=root / DEFAULT_PATH)  # a preview
+reap_queue(store, run_id, runlog=root / DEFAULT_PATH, apply=True)
+```
+
+A claim is dead when its lease expired, or when its owner is a process of this host that no longer exists; a process
+of another host cannot be probed and relies on its lease. Each dead claim goes to `suspect` (a suspect already lost
+fails `suspect_lost`). With a run log the reaper also closes, with one `run_finished` event of the state
+`abandoned`, the run's record when no claim of its queue stays live, and every other running record whose processes
+are all known to have ended. A later start of the same run returns its record to `running`. Every row change is a
+conditional update, so a heartbeat that arrives meanwhile wins. `freeze_plan` runs the reaper, applied, when a queue
+opens and when a restart adopts it (pass `runlog=` to close run records too).
+
+From the command line, over the queue table through a SQL warehouse (`--warehouse`) or the context's Spark session:
+
+```bash
+bricksmith queue status --table main.ops.task_queue --run-id "$RUN"            # counts, live claims, suspects, the reap it would apply
+bricksmith queue status --table main.ops.task_queue --run-id "$RUN" --reap     # apply the reap, then report
+bricksmith queue reopen --table main.ops.task_queue --run-id "$RUN" --failed --blocked          # preview
+bricksmith queue reopen --table main.ops.task_queue --run-id "$RUN" --failed --blocked --apply  # back to pending
+```
+
+`queue status` writes nothing without `--reap`; `--budget CLAIMS` shows the run's claims against a queue budget and
+`--project` names the project whose run log the reaper closes records in. `queue reopen` returns every failed and/or
+blocked task to pending, with claims, reclaims, the suspect flag and results cleared (`reopen_states` in
+`bricksmith.runner.queue_marks`), and writes only with `--apply`. Both take `--json`. These behaviors are proven with
+synthetic tasks on the in-process store, SQL-shape tests of the Delta statements and two worker processes on local
+Spark with Delta; they are not yet proven on a Databricks workspace.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
