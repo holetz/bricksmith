@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.dab import genie_grants as grants_check
 from bricksmith.dab.genie import serialize
 from bricksmith.dab.model import GeniePermission, GenieSpaceResource
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 ANALYSTS = GeniePermission("CAN_RUN", group="analysts")
 VIEWER = GeniePermission("CAN_VIEW", user="viewer@example.com")
@@ -232,3 +236,96 @@ def test_sdk_adapter_counts_the_users_group_for_users_and_groups_only() -> None:
     assert adapter.warehouse_levels("w1", "a@example.com", "user") == {"CAN_USE", "CAN_MANAGE"}
     assert adapter.warehouse_levels("w1", "analysts", "group") == {"CAN_USE"}
     assert adapter.warehouse_levels("w1", "sp-1", "service_principal") == {"CAN_VIEW"}
+
+
+SPACES = """
+from bricksmith.dab.genie import GeniePermission, GenieSpaceSpec, TableSource
+
+SALES = GenieSpaceSpec(
+    key="sales",
+    title="Sales questions",
+    warehouse_id="w1",
+    sources=(TableSource(task="main.sales.orders"),),
+    permissions=(
+        GeniePermission("CAN_RUN", group="analysts"),
+        GeniePermission("CAN_MANAGE", user="owner@example.com"),
+        GeniePermission("CAN_RUN", service_principal="sp-1", api_caller=True),
+    ),
+)
+"""
+
+TASK = """
+from bricksmith.tasks import Task
+class Orders(Task):
+    outputs = "orders"
+    def run(self, ctx): ...
+"""
+
+
+@pytest.fixture
+def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
+        monkeypatch.delenv(key, raising=False)
+    for relative, text in {"catalogs/main/sales/orders.py": TASK, "genie/spaces.py": SPACES}.items():
+        path = tmp_path / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    toml = '[tasks]\nroot = "catalogs"\n[bundle]\ngenie_spaces = ["genie/spaces.py"]\n'
+    toml += '[mappings.catalogs]\nmain = "dev_main"\n'
+    (tmp_path / "bricksmith.toml").write_text(toml, encoding="utf-8")
+    return tmp_path
+
+
+def run_cli(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], fake: FakeGrants, *flags: str
+) -> tuple[int, str]:
+    monkeypatch.setattr(grants_check, "connect", lambda context: fake)  # noqa: ARG005
+    code = main(["--profile", "p", "bundle", "genie-grants", "--project", str(root), *flags])
+    return code, capsys.readouterr().out
+
+
+def granted(*principals: str) -> FakeGrants:
+    uc = {("catalog", "dev_main"): {"USE_CATALOG"}, ("schema", "dev_main.sales"): {"USE_SCHEMA"}}
+    uc[("table", "dev_main.sales.orders")] = {"SELECT"}
+    return FakeGrants(
+        {name: {key: set(value) for key, value in uc.items()} for name in principals},
+        {name: {"CAN_USE"} for name in principals},
+    )
+
+
+def test_cli_reports_a_missing_grant_and_exits_4(
+    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = granted("analysts", "owner@example.com", "sp-1")
+    fake.uc["analysts"][("table", "dev_main.sales.orders")] = set()
+    code, out = run_cli(declared, monkeypatch, capsys, fake, "--json")
+    assert code == 4
+    [found] = json.loads(out)["spaces"]
+    assert [(item["code"], item["principal"], item["securable"]) for item in found["findings"]] == [
+        ("genie-grant-select", "analysts", "dev_main.sales.orders")
+    ]
+    assert {item["principal"]: item["api_caller"] for item in found["principals"]} == {
+        "analysts": False,
+        "owner@example.com": False,
+        "sp-1": True,
+    }
+    assert {item["identity"] for item in found["principals"]} == {"group", "user", "service_principal"}
+
+
+def test_cli_text_passes_when_every_consumer_holds_the_grants(
+    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, out = run_cli(declared, monkeypatch, capsys, granted("analysts", "owner@example.com", "sp-1"))
+    assert code == 0
+    assert "service_principal sp-1: CAN_RUN, api caller" in out
+    assert out.rstrip().endswith("ok: every consumer holds the grants")
+
+
+def test_cli_without_spaces_needs_no_workspace(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "catalogs").mkdir()
+    (tmp_path / "bricksmith.toml").write_text('[tasks]\nroot = "catalogs"\n', encoding="utf-8")
+    monkeypatch.setattr(grants_check, "connect", lambda context: pytest.fail("no workspace"))  # noqa: ARG005
+    assert main(["--profile", "p", "bundle", "genie-grants", "--project", str(tmp_path)]) == 0
+    assert "nothing to check" in capsys.readouterr().out

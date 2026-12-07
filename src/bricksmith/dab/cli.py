@@ -432,6 +432,30 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     return finish(EXIT_OK, "applied: deployed the plan above")
 
 
+def _genie_grants(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_grants  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    assembly = build_resources(project, target=args.target or context.bundle_target)
+    payload: dict[str, object] = {"spaces": []}
+    payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    spaces = assembly.resources.genie_spaces
+    if not spaces:
+        emit(args, payload, "no genie spaces are declared for this target; nothing to check")
+        return EXIT_OK
+    checks = genie_grants.check_grants(spaces, genie_grants.connect(context))
+    payload["spaces"] = [check.to_dict() for check in checks]
+    missing = sum(len(check.findings) for check in checks)
+    last = f"missing grants: {missing}; nothing was granted" if missing else "ok: every consumer holds the grants"
+    emit(args, payload, "\n".join([*(check.text() for check in checks), last]))
+    return EXIT_VALIDATION if missing else EXIT_OK
+
+
 def _revision(project: Path, given: str | None) -> str:
     """Return ``given``, else the project's git head, else empty (a project outside a checkout has none)."""
     if given:
@@ -817,3 +841,10 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     genie.add_argument("--allow-destroy", action="store_true", help="allow a plan that deletes or recreates a resource")
     genie.add_argument("--inventory", action="store_true", help="match the deployed spaces to the declarations")
     genie.set_defaults(handler=_genie_preflight)
+    grants = commands.add_parser(
+        "genie-grants",
+        help="check that the consumers of declared Genie spaces hold the grants their answers need (read-only)",
+        parents=[global_parent()],
+    )
+    grants.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    grants.set_defaults(handler=_genie_grants)
