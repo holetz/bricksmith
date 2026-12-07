@@ -4,7 +4,8 @@ A migration compares two ownership maps of one project: **before**, the ``bundle
 revision currently deployed, and **after**, the ownership the working tree computes now. Every address whose unit
 changed is a :class:`Move`; it carries the identity ``bundle deployment bind`` needs, derived offline from the current
 assembly. :func:`plan` orders the steps and counts the moves that would be recreated instead of moved; nothing here
-calls a workspace.
+calls a workspace. :func:`resolve` and :func:`execute` are the ``--apply`` half: every identity resolves before the
+first unbind, and the Databricks CLI's own ``bundle deployment unbind``/``bind`` move the state.
 """
 
 from __future__ import annotations
@@ -13,12 +14,14 @@ import json
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from bricksmith.errors import ConfigError
+from bricksmith.dab import adopt, deploy
+from bricksmith.errors import ConfigError, ValidationError
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
     from pathlib import Path
 
+    from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
     from bricksmith.dab.spec import UnitSpec
 
@@ -243,3 +246,79 @@ def plan(
     affected = {unit for move in moves for unit in (move.source, move.destination) if unit in roots}
     deploy = tuple(sorted(affected, key=lambda name: (position.get(name, last), name)))
     return Migration(tuple(moves), creates, removals, steps, deploy)
+
+
+def resolve(
+    migration: Migration,
+    assembly: Assembly,
+    adopted: Mapping[str, str],
+    *,
+    job_ids: Callable[[Mapping[str, str]], Mapping[str, int]],
+    remote: Callable[[], Iterable[tuple[str, str]]],
+) -> dict[str, str]:
+    """Return the remote id of every movable resource, by address, before anything is unbound.
+
+    ``job_ids`` resolves job names (mapped to the unit that deploys them) to ids and refuses a missing or repeated
+    name; ``remote`` lists ``(space id, title)`` of the workspace's Genie spaces and runs only when a space binds by
+    title. A space no remote title matches, or several do, is a :class:`ValidationError` naming every one.
+    """
+    movable = [move for move in migration.moves if not move.recreation and move.identity is not None]
+    ids = {move.address: move.identity.value for move in movable if move.identity and move.identity.offline}
+    wanted = {m.identity.value: m.destination for m in movable if m.identity and m.identity.how == "name"}
+    resolved = job_ids(wanted) if wanted else {}
+    ids.update({m.address: str(resolved[m.identity.value]) for m in movable if m.identity and m.identity.how == "name"})
+    titled = {m.key for m in movable if m.identity and m.identity.how == "title"}
+    if not titled:
+        return ids
+    spaces = [space for space in assembly.resources.genie_spaces if space.key in titled]
+    problems: list[str] = []
+    for found in adopt.match(spaces, adopted, remote()):
+        if found.bindable:
+            ids[found.address] = found.ids[0]
+        else:
+            problems.append(found.text())
+    if problems:
+        msg = f"cannot resolve every moved resource, so nothing was unbound: {'; '.join(problems)}"
+        raise ValidationError(msg)
+    return ids
+
+
+def execute(  # noqa: PLR0913 - the scope and the loader environment are explicit
+    migration: Migration,
+    project: Path,
+    ids: Mapping[str, str],
+    context: ExecutionContext,
+    target: str | None,
+    *,
+    environment: Callable[[str, tuple[str, ...]], Mapping[str, str]],
+) -> tuple[tuple[Step, str], ...]:
+    """Run every step in order with the Databricks CLI and return each step's outcome; stop at the first refusal.
+
+    An unbind runs in the source unit's root with the loader keeping what that unit releases; ``environment(unit,
+    keep)`` returns the loader's variables for a unit. Steps after a refusal are ``not run``.
+    """
+    releases: dict[str, tuple[str, ...]] = {}
+    for step in migration.steps:
+        if step.action == UNBIND:
+            releases[step.unit] = (*releases.get(step.unit, ()), step.address)
+    outcomes: list[tuple[Step, str]] = []
+    failed = False
+    for step in migration.steps:
+        if failed:
+            outcomes.append((step, "not run"))
+            continue
+        key = step.address.split(".", 1)[1]
+        if step.action == UNBIND:
+            args, keep = ["bundle", "deployment", "unbind", key], releases[step.unit]
+        else:
+            args, keep = ["bundle", "deployment", "bind", key, ids[step.address]], ()
+        args += ["--auto-approve", *deploy.scope_flags(context, target)]
+        env = {**deploy.child_environment(context), **environment(step.unit, keep)}
+        result = deploy.run_cli(args, project / step.root, env)
+        if result.returncode == 0:
+            outcomes.append((step, "unbound" if step.action == UNBIND else "bound"))
+            continue
+        failed = True
+        detail = (result.stderr or result.stdout).strip().splitlines()
+        outcomes.append((step, f"failed (exit {result.returncode}): {detail[-1] if detail else 'no output'}"))
+    return tuple(outcomes)
