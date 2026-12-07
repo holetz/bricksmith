@@ -1,0 +1,245 @@
+"""Move resources between deployment units by unbinding them from one unit's state and binding them into another's.
+
+A migration compares two ownership maps of one project: **before**, the ``bundle units --json`` payload saved at the
+revision currently deployed, and **after**, the ownership the working tree computes now. Every address whose unit
+changed is a :class:`Move`; it carries the identity ``bundle deployment bind`` needs, derived offline from the current
+assembly. :func:`plan` orders the steps and counts the moves that would be recreated instead of moved; nothing here
+calls a workspace.
+"""
+
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from bricksmith.errors import ConfigError
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+    from pathlib import Path
+
+    from bricksmith.dab.build import Assembly
+    from bricksmith.dab.spec import UnitSpec
+
+#: How a move's remote id is known: offline (``catalog``, ``schema``, ``volume``, a ``declared`` Genie id) or
+#: resolved at apply time (a job ``name``, a Genie space ``title``).
+OFFLINE = frozenset({"catalog", "schema", "volume", "declared"})
+UNBIND = "unbind"
+BIND = "bind"
+
+
+@dataclass(frozen=True)
+class Identity:
+    """What ``bundle deployment bind`` binds a move to: a known id, or a name or title resolved at apply time."""
+
+    how: str
+    value: str
+
+    @property
+    def offline(self) -> bool:
+        """Whether ``value`` already is the remote id."""
+        return self.how in OFFLINE
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the machine-readable form."""
+        return {"how": self.how, "value": self.value}
+
+
+@dataclass(frozen=True)
+class Move:
+    """A resource whose owner changed from ``source`` to ``destination``; ``recreation`` says why it cannot move."""
+
+    address: str
+    source: str
+    source_root: str
+    destination: str
+    destination_root: str
+    identity: Identity | None
+    recreation: str = ""
+
+    @property
+    def key(self) -> str:
+        """The bundle resource key the CLI's bind and unbind take (``nightly`` for ``jobs.nightly``)."""
+        return self.address.split(".", 1)[1]
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the machine-readable form."""
+        return {
+            "address": self.address,
+            "destination": self.destination,
+            "destination_root": self.destination_root,
+            "identity": self.identity.to_dict() if self.identity else None,
+            "recreation": self.recreation or None,
+            "source": self.source,
+            "source_root": self.source_root,
+        }
+
+
+@dataclass(frozen=True)
+class Step:
+    """One CLI call of the migration: unbind ``address`` from ``unit``'s state, or bind it into it."""
+
+    action: str
+    address: str
+    unit: str
+    root: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the machine-readable form."""
+        return {"action": self.action, "address": self.address, "root": self.root, "unit": self.unit}
+
+    def text(self) -> str:
+        """Return the plan line."""
+        return f"{self.action} {self.address}  {'from' if self.action == UNBIND else 'into'} {self.unit} ({self.root})"
+
+
+@dataclass(frozen=True)
+class Migration:
+    """The moves between units, the addresses only one side has, the ordered steps and the units to deploy after."""
+
+    moves: tuple[Move, ...]
+    creates: tuple[tuple[str, str], ...]
+    removals: tuple[tuple[str, str], ...]
+    steps: tuple[Step, ...]
+    deploy: tuple[str, ...]
+
+    @property
+    def recreations(self) -> tuple[Move, ...]:
+        """The moves an unbind and bind cannot carry: the deploy would recreate them."""
+        return tuple(move for move in self.moves if move.recreation)
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the machine-readable form."""
+        return {
+            "creates": [{"address": a, "unit": u} for a, u in self.creates],
+            "deploy": list(self.deploy),
+            "moves": [move.to_dict() for move in self.moves],
+            "recreations": len(self.recreations),
+            "removals": [{"address": a, "unit": u} for a, u in self.removals],
+            "steps": [step.to_dict() for step in self.steps],
+        }
+
+    def text(self) -> str:
+        """Return the human-readable preview."""
+        lines = ["do not deploy a source unit before the migration: its deploy would delete what it moves"]
+        lines += [f"move {m.address}: {m.source} -> {m.destination}" for m in self.moves]
+        lines += [f"  recreated: {m.address} ({m.recreation})" for m in self.recreations]
+        lines += [f"create {a} in {u} (its next deploy creates it)" for a, u in self.creates]
+        lines += [f"remove {a} from {u} (its next deploy deletes it)" for a, u in self.removals]
+        lines += [f"step {index}: {step.text()}" for index, step in enumerate(self.steps, 1)]
+        if self.deploy:
+            lines.append(f"then deploy: {', '.join(self.deploy)} (bundle plan --unit U --save F, then bundle apply F)")
+        lines.append(f"recreations: {len(self.recreations)}")
+        return "\n".join(lines)
+
+
+@dataclass(frozen=True)
+class Before:
+    """The ownership saved before the change: every address's unit, and each unit's bundle root."""
+
+    owners: Mapping[str, str]
+    roots: Mapping[str, str]
+
+
+def _invalid(path: Path | str, why: str) -> ConfigError:
+    return ConfigError(f"{path} is not a `bundle units --json` payload: {why}")
+
+
+def read_before(path: Path) -> Before:
+    """Read a saved ``bundle units --json`` payload; one without units, or of another shape, is a config error."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        msg = f"cannot read a `bundle units --json` payload from {path}"
+        raise ConfigError(msg) from None
+    units = data.get("units") if isinstance(data, dict) else None
+    if not isinstance(units, list) or not units:
+        msg = f"{path} declares no deployment units: moving resources out of a project-root bundle is not supported"
+        raise ConfigError(msg)
+    return parse_before(units, path)
+
+
+def parse_before(units: Sequence[object], path: Path | str = "--from") -> Before:
+    """Return the ownership a payload's ``units`` list carries; an address owned twice is a configuration error."""
+    owners: dict[str, str] = {}
+    roots: dict[str, str] = {}
+    for unit in units:
+        name = unit.get("name") if isinstance(unit, dict) else None
+        root = unit.get("root") if isinstance(unit, dict) else None
+        owns = unit.get("owns") if isinstance(unit, dict) else None
+        if not isinstance(name, str) or not isinstance(root, str) or not isinstance(owns, list):
+            raise _invalid(path, "every unit needs a name, a root and an owns list")
+        roots[name] = root
+        for item in owns:
+            address = item.get("address") if isinstance(item, dict) else None
+            if not isinstance(address, str) or "." not in address:
+                raise _invalid(path, f"unit {name} owns an entry without an address")
+            if address in owners:
+                raise _invalid(path, f"units {owners[address]} and {name} both own {address}")
+            owners[address] = name
+    return Before(owners, roots)
+
+
+def _deployed(assembly: Assembly) -> dict[str, str]:
+    """Map every address the selected target deploys to the offline identity its kind binds by."""
+    resources = assembly.resources
+    found: dict[str, str] = {}
+    found.update({f"catalogs.{c.key}": c.name for c in resources.catalogs if c.managed})
+    found.update({f"schemas.{s.key}": f"{s.catalog}.{s.name}" for s in resources.schemas if s.managed})
+    found.update({f"volumes.{v.key}": f"{v.catalog}.{v.schema}.{v.name}" for v in resources.volumes if v.managed})
+    found.update({f"jobs.{j.key}": j.name for j in resources.jobs})
+    found.update({f"genie_spaces.{g.key}": g.title for g in resources.genie_spaces})
+    found.update(dict.fromkeys(resources.preserved, ""))
+    return found
+
+
+def identity(address: str, value: str, adopted: Mapping[str, str]) -> Identity | None:
+    """Return the bind identity of ``address`` (``value`` is its name, title or full name); ``None`` when unbindable."""
+    kind = address.split(".", 1)[0]
+    if kind == "genie_spaces":
+        explicit = adopted.get(address)
+        return Identity("declared", explicit) if explicit else Identity("title", value)
+    how = {"catalogs": "catalog", "schemas": "schema", "volumes": "volume", "jobs": "name"}.get(kind)
+    return Identity(how, value) if how and value else None
+
+
+def plan(
+    before: Before, assembly: Assembly, units: Sequence[UnitSpec], adopted: Mapping[str, str] | None = None
+) -> Migration:
+    """Compare ``before`` with the current ownership of ``assembly`` (built for one target, not sliced to a unit).
+
+    ``units`` are the units declared now and ``adopted`` the ``[adopt]`` ids by address. An address the selected
+    target does not deploy moves nothing there. A move is a recreation when its kind has no bind identity (a
+    hand-written ``preserved`` entry) or when its source unit is no longer declared, so its unbind cannot run.
+    """
+    after = {address: owner.unit for address, owner in assembly.owners.items()}
+    roots = {unit.name: unit.root for unit in units}
+    deployed = _deployed(assembly)
+    moves: list[Move] = []
+    for address in sorted(set(before.owners) & set(after)):
+        source, destination = before.owners[address], after[address]
+        if source == destination or address not in deployed:
+            continue
+        found = identity(address, deployed[address], adopted or {})
+        why = ""
+        if found is None:
+            why = "a hand-written resource has no bind identity"
+        elif source not in roots:
+            why = f"source unit {source} is no longer declared, so nothing can unbind it"
+        source_root = roots.get(source) or before.roots.get(source, "")
+        moves.append(Move(address, source, source_root, destination, roots[destination], found, why))
+    creates = tuple((a, after[a]) for a in sorted(set(after) - set(before.owners)))
+    removals = tuple((a, before.owners[a]) for a in sorted(set(before.owners) - set(after)))
+    position = {name: index for index, name in enumerate(assembly.unit_order)}
+    last = len(position)
+    movable = [move for move in moves if not move.recreation]
+    unbinds = sorted(movable, key=lambda m: (m.source, m.address))
+    binds = sorted(movable, key=lambda m: (position.get(m.destination, last), m.destination, m.address))
+    steps = (
+        *(Step(UNBIND, m.address, m.source, m.source_root) for m in unbinds),
+        *(Step(BIND, m.address, m.destination, m.destination_root) for m in binds),
+    )
+    affected = {unit for move in moves for unit in (move.source, move.destination) if unit in roots}
+    deploy = tuple(sorted(affected, key=lambda name: (position.get(name, last), name)))
+    return Migration(tuple(moves), creates, removals, steps, deploy)
