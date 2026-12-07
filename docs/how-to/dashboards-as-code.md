@@ -129,6 +129,30 @@ counted as passed. Exit `0` means no failure, `4` at least one failure and `3` a
 `[consumption]` table included); `--json` prints the structured report and `--project` selects the root. The SQL is read
 at token level, so a table function or a name built at run time is not reported.
 
+## One dashboard per target
+
+A dashboard need not exist only in production. Bind each deploy target with `DashboardTarget` and build the resource
+for the target being deployed:
+
+```python
+from bricksmith.dashboards import DashboardTarget, target_dashboard_resources
+
+BINDINGS = {
+    "dev": DashboardTarget("dev_catalog", "sales", names={"orders": "orders_dev"}, warehouse_id="${var.warehouse_id}"),
+    "prod": DashboardTarget("prod_catalog", "sales", names={"orders": "orders"}, production=True),
+}
+
+
+def load_resources(bundle):
+    return target_dashboard_resources(DASHBOARD, bundle.target, BINDINGS, key="sales")
+```
+
+Each target renders the dashboard against its own tables, catalog, schema and warehouse. A target that is not
+`production` gets its own display name (`<title> (<target>)`, or the binding's `display_name`), so a development deploy
+never replaces the production dashboard; the resource `key` stays the stable identity. An unbound target fails with the
+list of declared ones. Nothing is deployed by this code: preview with `databricks bundle validate`. When a view the
+dashboard reads is renamed, [`schema guard --consumers`](schema-evolution.md#views-and-their-consumers) fails the change.
+
 ## The stability dashboard
 
 `bricksmith.monitor.stability.dashboard.declaration()` returns the stability dashboard as a `Dashboard`, with one
@@ -136,3 +160,34 @@ placeholder per dataset; `dashboard_definition` renders it, and its output is pi
 `tests/fixtures/dashboards/`. See [Data stability](stability.md) for its pages and its bundle resource.
 The Lakeview widget spec versions the renderer emits are pinned in `bricksmith.dashboards.render.LVDASH_VERSION`; the
 workspace validates the format on deploy.
+
+## Map requested elements to built ones
+
+Structural checks cannot tell whether the built panel is what was asked. A fidelity sheet lists each requested element
+and the built element that satisfies it; `bricksmith fidelity check` compares the sheet with the dashboard offline and
+read-only:
+
+```toml
+version = 1
+dashboard = "dashboards/sales.py"      # module-level Dashboard values are read
+
+[[element]]
+requested = "Total revenue"            # the name the requester used
+built = "overview/Revenue"             # <page name>/<widget name, or title>
+```
+
+A built element's id is `<page name>/<widget name>`; without a `name`, a counter, table or chart uses its title, a text
+box its first line and a filter `dataset.column`. Set `name` on a widget for an id that survives a retitle. A built id
+that appears twice is a load error. Rules:
+
+| Rule | Fails when |
+| --- | --- |
+| `fidelity.unmapped` | a requested element has an empty `built` |
+| `fidelity.unknown_built` | `built` names an element the dashboard does not contain |
+| `fidelity.unrequested` | a built element is mapped by no requested element |
+| `fidelity.duplicate_requested` | the same request is listed twice |
+| `fidelity.shared_built` | two requests map to the same built element |
+
+The verdict is `passed` or `failed`. Exit `0` means passed, `4` at least one finding and `3` a sheet or import error;
+`--sheet` selects the file (default `fidelity.toml`), `--project` the root and `--json` prints the structured report.
+Images are not compared: the sheet proves the mapping, not the look.

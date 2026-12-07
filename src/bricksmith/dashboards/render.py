@@ -115,6 +115,11 @@ def placeholders(sql: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(_PLACEHOLDER.findall(sql)))
 
 
+def reads(dashboard: Dashboard) -> tuple[str, ...]:
+    """Return the logical names every dataset of ``dashboard`` reads, in order of first use and without duplicates."""
+    return tuple(dict.fromkeys(name for dataset in dashboard.datasets for name in placeholders(dataset.sql)))
+
+
 def _slug(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", text.lower()).strip("_")
 
@@ -387,6 +392,7 @@ __all__ = [
     "check",
     "dataset_columns",
     "placeholders",
+    "reads",
     "render",
     "resolve_sql",
     "select_columns",

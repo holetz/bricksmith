@@ -9,12 +9,14 @@ over the rule and carries its justification; anything with no basis (a Genie spa
 
 from __future__ import annotations
 
+import heapq
 from collections import Counter
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bricksmith.dab.jobs import _matches, job_members
+from bricksmith.dab.jobs import Findings, _flatten, _matches, job_members
+from bricksmith.dab.model import KIND_RUN_JOB
 from bricksmith.dab.spec import load_settings
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.project import PROJECT_FILE
@@ -22,8 +24,8 @@ from bricksmith.tasks.project import PROJECT_FILE
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
-    from bricksmith.dab.jobs import Findings
-    from bricksmith.dab.model import ResourceSet
+    from bricksmith.dab.jobs import JobEdge
+    from bricksmith.dab.model import JobResource, ResourceSet
     from bricksmith.dab.spec import BundleSettings, UnitSpec
     from bricksmith.graph import TaskGraph
 
@@ -125,6 +127,29 @@ def _task_units(graph: TaskGraph, units: tuple[UnitSpec, ...], findings: Finding
     return owners
 
 
+def job_units(graph: TaskGraph, settings: BundleSettings) -> dict[str, str]:
+    """Return the unit of every job the ownership rules place, before the jobs are assembled.
+
+    The rules are :func:`assign`'s for jobs: a ``jobs.<key>`` override (the first unit declaring it), else
+    the unit holding strictly most of the job's selected tasks. A tie or a job with no task is left out;
+    :func:`assign` reports it.
+    """
+    if not settings.units:
+        return {}
+    tasks = _task_units(graph, settings.units, Findings())
+    overrides: dict[str, str] = {}
+    for unit in settings.units:
+        for address in unit.owns:
+            overrides.setdefault(address, unit.name)
+    placed: dict[str, str] = {}
+    for key, members in job_members(graph, settings.jobs).items():
+        winner = _majority(tasks[t] for t in members if t in tasks)
+        unit = overrides.get(f"jobs.{key}") or (winner[0] if winner else None)
+        if unit:
+            placed[key] = unit
+    return placed
+
+
 def assign(graph: TaskGraph, settings: BundleSettings, resources: ResourceSet, findings: Findings) -> dict[str, Owner]:
     """Return the owner of every deployable address of ``resources`` (the unfiltered set).
 
@@ -182,6 +207,88 @@ def unit_slice(resources: ResourceSet, owners: Mapping[str, Owner], unit: str) -
         genie_spaces=tuple(g for g in resources.genie_spaces if mine("genie_spaces", g.key)),
         preserved=tuple(p for p in resources.preserved if (o := owners.get(p)) is not None and o.unit == unit),
     )
+
+
+@dataclass(frozen=True, order=True)
+class UnitContract:
+    """A contract between jobs of two units: ``consumer`` (in ``unit``) needs ``producer`` (in ``producer_unit``)."""
+
+    unit: str
+    producer_unit: str
+    kind: str
+    consumer: str
+    producer: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the machine-readable form."""
+        return {
+            "consumer": f"jobs.{self.consumer}",
+            "kind": self.kind,
+            "producer": f"jobs.{self.producer}",
+            "producer_unit": self.producer_unit,
+            "unit": self.unit,
+        }
+
+
+def unit_contracts(edges: Iterable[JobEdge], owners: Mapping[str, Owner]) -> tuple[UnitContract, ...]:
+    """Return the cross-job contracts whose two jobs belong to different units, sorted."""
+    found: set[UnitContract] = set()
+    for edge in edges:
+        mine, theirs = owners.get(f"jobs.{edge.consumer}"), owners.get(f"jobs.{edge.producer}")
+        if mine and theirs and mine.unit != theirs.unit:
+            found.add(UnitContract(mine.unit, theirs.unit, edge.kind, edge.consumer, edge.producer))
+    return tuple(sorted(found))
+
+
+def deploy_order(
+    units: Iterable[str], contracts: Iterable[UnitContract], findings: Findings
+) -> tuple[dict[str, tuple[str, ...]], tuple[str, ...]]:
+    """Return the units each unit deploys after, and a deploy order; a cycle is a ``unit_cycle`` error.
+
+    Only ``run_job`` contracts order units: the started job must exist for its id to resolve at deploy
+    time. ``trigger`` and ``external`` contracts are met at run time and impose no order.
+    """
+    names = sorted(units)
+    after = {name: {c.producer_unit for c in contracts if c.kind == "run_job" and c.unit == name} for name in names}
+    waiting = {name: set(needs) for name, needs in after.items()}
+    ready = [name for name, needs in waiting.items() if not needs]
+    heapq.heapify(ready)
+    order: list[str] = []
+    while ready:
+        current = heapq.heappop(ready)
+        order.append(current)
+        del waiting[current]
+        for name, needs in waiting.items():
+            if current in needs:
+                needs.discard(current)
+                if not needs:
+                    heapq.heappush(ready, name)
+    if waiting:
+        findings.error("unit_cycle", min(waiting), f"units start each other's jobs: {_cycle(waiting, min(waiting))}")
+    return {name: tuple(sorted(needs)) for name, needs in after.items()}, tuple(order)
+
+
+def _cycle(after: Mapping[str, set[str]], start: str) -> str:
+    """Return one cycle from ``start`` as ``a -> b -> a``; every unit in ``after`` still needs one of them."""
+    path = [start]
+    while True:
+        current = min(after[path[-1]])
+        if current in path:
+            return " -> ".join([*path[path.index(current) :], current])
+        path.append(current)
+
+
+def started_jobs(resources: ResourceSet, jobs: Iterable[JobResource]) -> dict[str, str]:
+    """Return the jobs a unit slice starts but does not hold, by key, with the name they deploy under."""
+    held = {job.key for job in resources.jobs}
+    names = {job.key: job.name for job in jobs}
+    started = {
+        task.job
+        for job in resources.jobs
+        for task in _flatten(job.tasks)
+        if task.kind == KIND_RUN_JOB and task.job not in held and task.job in names
+    }
+    return {key: names[key] for key in sorted(started)}
 
 
 def require_unit(settings: BundleSettings, unit: str | None) -> UnitSpec | None:

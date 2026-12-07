@@ -6,6 +6,7 @@ import fnmatch
 import hashlib
 import heapq
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.dab.model import (
@@ -93,6 +94,18 @@ class Findings:
         self.items.append(Diagnostic(code, WARNING, subject, message))
 
 
+@dataclass(frozen=True)
+class JobEdge:
+    """A cross-job contract: job ``consumer`` needs job ``producer`` through ``kind``.
+
+    ``kind`` is ``run_job``, ``trigger`` or ``external``.
+    """
+
+    consumer: str
+    producer: str
+    kind: str
+
+
 class _Selection:
     """The graph tasks each job runs, and which job owns each task."""
 
@@ -168,6 +181,24 @@ def _check_options(spec: JobSpec, settings: BundleSettings, findings: Findings) 
         findings.error("invalid_parameter", key, error.message)
 
 
+class _Units:
+    """The deployment unit of each job (empty without units) and the cross-job contracts found while assembling."""
+
+    def __init__(self, unit_of_job: Mapping[str, str], edges: list[JobEdge]) -> None:
+        self.unit_of_job = unit_of_job
+        self.edges = edges
+
+    def crossing(self, consumer: str, producer: str) -> tuple[str, str] | None:
+        """Return the two units when both jobs have one and they differ."""
+        mine, theirs = self.unit_of_job.get(consumer), self.unit_of_job.get(producer)
+        return (mine, theirs) if mine and theirs and mine != theirs else None
+
+    def record(self, consumer: str, producer: str, kind: str) -> None:
+        edge = JobEdge(consumer, producer, kind)
+        if edge not in self.edges:
+            self.edges.append(edge)
+
+
 class _JobBuilder:
     """Assembles and checks one job."""
 
@@ -179,6 +210,7 @@ class _JobBuilder:
         specs: Mapping[str, JobSpec],
         settings: BundleSettings,
         findings: Findings,
+        units: _Units,
     ) -> None:
         self.spec = spec
         self.graph = graph
@@ -186,6 +218,7 @@ class _JobBuilder:
         self.specs = specs
         self.settings = settings
         self.findings = findings
+        self.units = units
         self.inner = self.iterated(selection.members[spec.key])
         nested = {node.id for node in self.inner.values()}
         self.members = [node for node in selection.members[spec.key] if node.id not in nested]
@@ -264,33 +297,50 @@ class _JobBuilder:
             self.findings.error("disabled_producer", subject, f"{node.id} needs {producer_id}, which is disabled")
             return
         if not contract:
-            if producer.static:
-                return
-            if owner:
-                message = (
-                    f"{node.id} reads {producer_id}, which runs in job {owner}; declare a run_job or trigger contract"
-                )
-                self.findings.error("cross_job_edge", subject, message)
-            else:
-                message = (
-                    f"{node.id} needs {producer_id}, which no job selected; "
-                    "add it to the selection or declare an external contract"
-                )
-                self.findings.error("missing_producer", subject, message)
+            if not producer.static:
+                self.uncontracted(node, producer_id, owner, subject)
             return
         kind, argument = _contract_kind(contract)
         if kind == "run_job":
             self.run_job_contract(node, producer_id, owner, argument, subject)
         elif kind == "trigger":
             self.trigger_contract(producer_id, subject)
-        elif kind == "external":
             if owner:
-                message = f"{producer_id} runs in job {owner}; an external contract cannot cover another bricksmith job"
-                self.findings.error("cross_job_edge", subject, message)
+                self.units.record(self.spec.key, owner, "trigger")
+        elif kind == "external":
+            self.external_contract(producer_id, owner, subject)
         else:
             self.findings.error(
                 "contract_invalid", subject, f"contract {contract!r} must be run_job:<job>, trigger or external"
             )
+
+    def uncontracted(self, node: TaskNode, producer_id: str, owner: str | None, subject: str) -> None:
+        """Report an edge to a producer outside the job that no contract covers."""
+        if owner and (crossing := self.units.crossing(self.spec.key, owner)):
+            message = (
+                f"{node.id} (unit {crossing[0]}) reads {producer_id}, which runs in job {owner} of unit "
+                f"{crossing[1]}; declare a run_job, trigger or external contract"
+            )
+            self.findings.error("cross_unit_edge", subject, message)
+        elif owner:
+            message = f"{node.id} reads {producer_id}, which runs in job {owner}; declare a run_job or trigger contract"
+            self.findings.error("cross_job_edge", subject, message)
+        else:
+            message = (
+                f"{node.id} needs {producer_id}, which no job selected; "
+                "add it to the selection or declare an external contract"
+            )
+            self.findings.error("missing_producer", subject, message)
+
+    def external_contract(self, producer_id: str, owner: str | None, subject: str) -> None:
+        """Accept an external producer, or one in a job of another deployment unit (acknowledged as external)."""
+        if not owner:
+            return
+        if self.units.crossing(self.spec.key, owner):
+            self.units.record(self.spec.key, owner, "external")
+            return
+        message = f"{producer_id} runs in job {owner}; an external contract cannot cover another bricksmith job"
+        self.findings.error("cross_job_edge", subject, message)
 
     def run_job_contract(self, node: TaskNode, producer_id: str, owner: str | None, job: str, subject: str) -> None:
         target = self.specs.get(job)
@@ -315,6 +365,7 @@ class _JobBuilder:
         if not existing and step_key not in self.extra:
             self.extra[step_key] = JobTask(step_key, KIND_RUN_JOB, job=job)
         self.add_dep(node.id, Dependency(step_key))
+        self.units.record(self.spec.key, job, "run_job")
 
     def trigger_contract(self, producer_id: str, subject: str) -> None:
         produced = {output.physical.casefold() for output in self.graph.outputs if producer_id in output.producers}
@@ -375,6 +426,8 @@ class _JobBuilder:
                 self.findings.error("invalid_step", subject, f"run_job task references unknown job {job!r}")
             elif job == self.spec.key:
                 self.findings.error("job_cycle", subject, "a job cannot run itself")
+            else:
+                self.units.record(self.spec.key, job, "run_job")
         inner = self.inner.get(node.id)
         return JobTask(
             key=self.keys[node.id],
@@ -541,16 +594,28 @@ def _job_cycles(specs: Mapping[str, JobSpec], jobs: list[JobResource], findings:
         visit(key, ())
 
 
-def assemble_jobs(
-    graph: TaskGraph, specs: tuple[JobSpec, ...], settings: BundleSettings, findings: Findings
+def assemble_jobs(  # noqa: PLR0913 - the unit map and the edge sink are keyword-only
+    graph: TaskGraph,
+    specs: tuple[JobSpec, ...],
+    settings: BundleSettings,
+    findings: Findings,
+    *,
+    unit_of_job: Mapping[str, str] | None = None,
+    edges: list[JobEdge] | None = None,
 ) -> tuple[JobResource, ...]:
-    """Assemble and validate every declared job; problems go to ``findings`` (nothing is raised)."""
+    """Assemble and validate every declared job; problems go to ``findings`` (nothing is raised).
+
+    ``unit_of_job`` maps a job key to its deployment unit: an edge between jobs of different units is
+    ``cross_unit_edge`` without a contract, and an ``external`` contract may cover it. Every cross-job
+    contract is appended to ``edges``.
+    """
     by_key = {spec.key: spec for spec in specs}
+    units = _Units(unit_of_job or {}, edges if edges is not None else [])
     selection = _Selection(graph, specs, findings)
     jobs: list[JobResource] = []
     for spec in specs:
         _check_options(spec, settings, findings)
-        builder = _JobBuilder(spec, graph, selection, by_key, settings, findings)
+        builder = _JobBuilder(spec, graph, selection, by_key, settings, findings, units)
         builder.assign_keys()
         tasks = builder.tasks()
         if not tasks:

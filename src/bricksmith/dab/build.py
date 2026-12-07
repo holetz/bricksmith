@@ -10,7 +10,15 @@ from bricksmith.dab.genie import load_specs, render_space
 from bricksmith.dab.jobs import Findings, assemble_jobs
 from bricksmith.dab.model import CatalogResource, ResourceSet, SchemaResource, VolumeResource
 from bricksmith.dab.spec import ScopeOptions, load_settings
-from bricksmith.dab.units import assign, require_unit, unit_slice
+from bricksmith.dab.units import (
+    assign,
+    deploy_order,
+    job_units,
+    require_unit,
+    started_jobs,
+    unit_contracts,
+    unit_slice,
+)
 from bricksmith.graph import load_graph
 from bricksmith.graph.build import graph_naming
 from bricksmith.tasks.diagnostics import ERROR, Diagnostic
@@ -21,8 +29,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.dab.jobs import JobEdge
     from bricksmith.dab.spec import BundleSettings
-    from bricksmith.dab.units import Owner
+    from bricksmith.dab.units import Owner, UnitContract
     from bricksmith.graph import TaskGraph
     from bricksmith.tasks.naming import Naming
     from bricksmith.tasks.project import Project
@@ -37,13 +46,19 @@ class Assembly:
     """The outcome of building resources: the set (complete even when invalid) and every finding.
 
     ``owners`` maps every address of the project to its deployment unit (empty without units);
-    ``unit`` names the unit ``resources`` was sliced to, or is empty.
+    ``unit`` names the unit ``resources`` was sliced to, or is empty. ``contracts`` are the cross-job
+    contracts between units, ``unit_after`` the units each unit deploys after and ``unit_order`` a deploy
+    order. ``started`` maps the jobs of other units the slice starts, by key, to the name they resolve by.
     """
 
     resources: ResourceSet
     diagnostics: tuple[Diagnostic, ...]
     owners: Mapping[str, Owner] = field(default_factory=dict)
     unit: str = ""
+    contracts: tuple[UnitContract, ...] = ()
+    unit_after: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    unit_order: tuple[str, ...] = ()
+    started: Mapping[str, str] = field(default_factory=dict)
 
     @property
     def errors(self) -> tuple[Diagnostic, ...]:
@@ -161,7 +176,8 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
             findings.error("invalid_graph", item.subject, f"{item.code}: {item.message}")
     naming = graph_naming(project, context, target)
     catalogs, schemas, volumes = _structure(graph, settings, naming, findings)
-    jobs = assemble_jobs(graph, settings.jobs, settings, findings)
+    edges: list[JobEdge] = []
+    jobs = assemble_jobs(graph, settings.jobs, settings, findings, unit_of_job=job_units(graph, settings), edges=edges)
     for entry in settings.preserved:
         if not _PRESERVED.fullmatch(entry):
             findings.error("invalid_preserved", entry, "preserved entries look like 'jobs.legacy_export'")
@@ -200,9 +216,17 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
         target=target or "",
         genie_spaces=tuple(g for g in genie_spaces if _visible(g.targets, target)),
     )
+    contracts = unit_contracts(edges, owners)
+    unit_after, unit_order = (
+        deploy_order((u.name for u in settings.units), contracts, findings) if settings.units else ({}, ())
+    )
+    started: dict[str, str] = {}
     if unit is not None:
         resources = unit_slice(resources, owners, unit)
-    return Assembly(resources, tuple(sorted(findings.items)), owners, unit or "")
+        started = started_jobs(resources, jobs)
+    return Assembly(
+        resources, tuple(sorted(findings.items)), owners, unit or "", contracts, unit_after, unit_order, started
+    )
 
 
 def build_resources(
