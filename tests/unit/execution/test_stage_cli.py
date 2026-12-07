@@ -10,7 +10,8 @@ import pytest
 
 from bricksmith.cli.main import main
 from bricksmith.errors import EXIT_OK, EXIT_USAGE, StalePlanError
-from bricksmith.runner import InMemoryTableIO, run_entrypoint
+from bricksmith.runner import InMemoryTableIO, run_entrypoint, service
+from bricksmith.runner.load import LoadSheet
 from bricksmith.runner.service import check_staging_rule, read_plan
 
 if TYPE_CHECKING:
@@ -121,3 +122,66 @@ def test_a_dry_staged_run_seeds_nothing(root: Path, capsys: pytest.CaptureFixtur
     assert code == EXIT_OK
     assert io.staged == []
     assert "staged     " not in capsys.readouterr().out
+
+
+def staged_sheet(root: Path) -> Path:
+    plan = root / "plan.json"
+    assert main(["run", "plan", "--project", str(root), "--task", ZONES, "--stage", "--out", str(plan)]) == EXIT_OK
+    sheet = root / "sheet.json"
+    loaded = LoadSheet("run", "fits", (), (read_plan(str(plan)),), ceiling_seconds=600)
+    sheet.write_text(loaded.to_json(), encoding="utf-8")
+    return sheet
+
+
+def restage(root: Path) -> None:
+    (root / "bricksmith.toml").write_text('[staging]\nschema_suffix = "_other"\n', encoding="utf-8")
+
+
+def test_a_staged_load_sheet_applies_while_the_staging_rule_holds(root: Path) -> None:
+    sheet = staged_sheet(root)
+    io = consumed()
+    assert run_entrypoint(["--project", str(root), "--sheet", str(sheet), "--no-input-check"], table_io=io) == EXIT_OK
+    assert io.tables[ZONES_WIP] == [{"zone": "east", "visits": 10}]
+
+
+def test_a_changed_staging_rule_makes_a_staged_load_sheet_stale(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sheet = staged_sheet(root)
+    restage(root)
+    capsys.readouterr()
+    io = consumed()
+    code = run_entrypoint(["--project", str(root), "--sheet", str(sheet), "--no-input-check"], table_io=io)
+    assert code == StalePlanError.exit_code
+    assert "stale_plan" in capsys.readouterr().err
+    assert set(io.tables) == {RAW, ZONES}
+    applied = consumed()
+    monkeypatch.setattr(service, "default_table_io", lambda *_args, **_kwargs: applied)
+    args = ["run", "apply", "--project", str(root), "--sheet", str(sheet), "--no-input-check"]
+    assert main(args) == StalePlanError.exit_code
+    assert "stale_plan" in capsys.readouterr().err
+    assert set(applied.tables) == {RAW, ZONES}
+
+
+def test_stage_does_not_combine_with_a_load_sheet(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    sheet = staged_sheet(root)
+    capsys.readouterr()
+    args = ["--project", str(root), "--sheet", str(sheet), "--stage", "--no-input-check"]
+    assert run_entrypoint(args, table_io=consumed()) == EXIT_USAGE
+    assert "--stage" in capsys.readouterr().err
+
+
+def test_run_submit_refuses_a_stale_staged_load_sheet_before_any_remote_call(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sheet = staged_sheet(root)
+    restage(root)
+    capsys.readouterr()
+
+    def prepare(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a stale sheet reached prepare_submit")
+
+    monkeypatch.setattr("bricksmith.runner.submit.prepare_submit", prepare)
+    args = ["run", "submit", "--project", str(root), "--target", "dev", "--sheet", str(sheet), "--apply"]
+    assert main(args) == StalePlanError.exit_code
+    assert "stale_plan" in capsys.readouterr().err
