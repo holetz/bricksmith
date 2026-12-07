@@ -2,23 +2,28 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, global_parent
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
 from bricksmith.runner.service import (
     add_run_options,
     add_selection_options,
+    add_sheet_options,
     apply_from_args,
     apply_plans,
     gap_inspector,
+    load_sheet_from_args,
     partial_store,
     plans_from_args,
     read_plan,
     selected_plans,
+    sheet_plans,
     write_or_emit_plan,
     write_or_emit_plans,
+    write_or_emit_sheet,
 )
 
 if TYPE_CHECKING:
@@ -26,12 +31,24 @@ if TYPE_CHECKING:
 
 
 def _plan(args: argparse.Namespace) -> int:
+    if args.sheet:
+        write_or_emit_sheet(args, load_sheet_from_args(args), args.out)
+        return EXIT_OK
+    if args.budget is not None:
+        msg = "--budget and --margin judge a load sheet; add --sheet"
+        raise UsageError(msg)
     plans, _ = plans_from_args(args)
     write_or_emit_plans(args, plans, args.out)
     return EXIT_VALIDATION if any(plan.errors for plan in plans) else EXIT_OK
 
 
 def _apply(args: argparse.Namespace) -> int:
+    if args.sheet:
+        sheet, graph = sheet_plans(args)
+        if sheet.verdict != "run":
+            sys.stderr.write(f"the load sheet says {sheet.verdict}: {sheet.reason}; plan the load again\n")
+            return EXIT_VALIDATION
+        return apply_plans(args, sheet.plans, graph, ceiling=sheet.ceiling_seconds)
     plans, graph = selected_plans(args)
     return apply_plans(args, plans, graph)
 
@@ -115,13 +132,20 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "plan", help="select tasks and print the reviewed plan; executes nothing", parents=[global_parent()]
     )
     add_selection_options(plan)
-    plan.add_argument("--out", help="also write the plan JSON to this file")
+    add_sheet_options(plan)
+    plan.add_argument("--out", help="also write the plan JSON (the load sheet JSON with --sheet) to this file")
     plan.set_defaults(handler=_plan)
 
     apply = commands.add_parser("apply", help="validate and run a plan (or a selection)", parents=[global_parent()])
     add_selection_options(apply)
     add_run_options(apply)
     apply.add_argument("--plan", help="reviewed plan file; without it the selection options build one")
+    apply.add_argument(
+        "--sheet",
+        metavar="FILE",
+        help="a load sheet saved by run plan --sheet --out: runs its plans when its verdict is run, starting no task "
+        "after its ceiling",
+    )
     apply.set_defaults(handler=_apply)
 
     gaps = commands.add_parser(
