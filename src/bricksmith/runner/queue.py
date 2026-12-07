@@ -82,6 +82,8 @@ TASK_TIMEOUT = "task_timeout"
 SUSPECT_RECLAIMS = 2
 #: The error code of a suspect whose claim was lost again.
 SUSPECT_LOST = "suspect_lost"
+#: The error code of a task claimed more often than its attempt budget allows.
+ATTEMPTS_EXHAUSTED = "attempts_exhausted"
 
 
 class QueueConflictError(BricksmithError):
@@ -319,16 +321,40 @@ def _row(  # noqa: PLR0913 - one row's inputs
 
 
 @dataclass(frozen=True)
+class AttemptBudget:
+    """How many claims a run may spend: ``task`` per row, ``queue`` over all its rows; ``None`` is unbounded."""
+
+    task: int | None = None
+    queue: int | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a budget below one claim."""
+        if any(value is not None and value < 1 for value in (self.task, self.queue)):
+            msg = "an attempt budget needs task >= 1 and queue >= 1 when set"
+            raise ValidationError(msg)
+
+    def queue_spent(self, rows: Sequence[QueueRow]) -> bool:
+        """Tell whether the run's claims reached the queue budget."""
+        return self.queue is not None and sum(r.claims for r in rows) >= self.queue
+
+    def task_spent(self, row: QueueRow) -> bool:
+        """Tell whether the claim just taken on ``row`` is beyond the task budget."""
+        return self.task is not None and row.claims > self.task
+
+
+@dataclass(frozen=True)
 class WorkerSummary:
     """What one worker did: the tasks it ran to a stored result, those whose lease it lost, those that timed out.
 
-    A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``.
+    A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``. ``exhausted`` tells that
+    the worker stopped because the run reached its queue attempt budget, leaving the rest unfinished.
     """
 
     worker_id: str
     ran: tuple[str, ...] = ()
     lost: tuple[str, ...] = ()
     timed_out: tuple[str, ...] = ()
+    exhausted: bool = False
 
 
 def default_worker_id() -> str:
@@ -352,6 +378,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     ceilings: TaskCeilings | None = None,
     cancel: Callable[[str], object] | None = None,
     exit_process: Callable[[int], object] = os._exit,
+    budget: AttemptBudget | None = None,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -371,6 +398,10 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     Still running: the worker calls ``exit_process(EXIT_TASK_STILL_RUNNING)`` (default :func:`os._exit`), so no second
     attempt ever starts in a process where the first may still write; should that call return,
     :class:`TaskStillRunningError` is raised. A claim past ``max_attempts`` fails without running.
+
+    With ``budget`` a claim beyond :attr:`AttemptBudget.task` fails the task with the error code
+    ``attempts_exhausted`` without running it, and once the run's claims reach :attr:`AttemptBudget.queue` the worker
+    claims nothing more and returns with ``exhausted`` set.
     """
     from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
 
@@ -392,27 +423,54 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
             continue
         if all(r.state in TERMINAL for r in rows):
             return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out))
+        if budget is not None and budget.queue_spent(rows):
+            return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out), exhausted=True)
         claimed = lease.claim(rows)
         if claimed is None:
             wait(poll_seconds)
             continue
         row, fence = claimed
+        if budget is not None and budget.task_spent(row):
+            (ran if lease.finish(row, fence, _exhausted(row.task_id, budget)) else lost).append(row.task_id)
+            continue
         entry = entries[row.task_id]
         if ceilings is None:
             result = lease.hold(row, fence, lambda e=entry: execute(e))
         else:
             attempt = _bounded(lease, row, fence, lambda e=entry: execute(e), ceilings, cancel)
-            if attempt.timed_out:
-                timed_out.append(row.task_id)
-            if not attempt.stopped:
-                exit_process(EXIT_TASK_STILL_RUNNING)
-                msg = f"{row.task_id} exceeded its ceiling and did not stop; this process must not claim again"
-                raise TaskStillRunningError(msg)
-            if attempt.result is None:
-                lease.release(row, fence)
+            result = _settle_attempt(lease, row, fence, attempt, timed_out, exit_process)
+            if result is None:
                 continue
-            result = attempt.result
         (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
+
+
+def _settle_attempt(  # noqa: PLR0913, PLR0917 - the claim, its bounded attempt and the worker's tallies
+    lease: _Lease,
+    row: QueueRow,
+    fence: str,
+    attempt: _Attempt,
+    timed_out: list[str],
+    exit_process: Callable[[int], object],
+) -> TaskResult | None:
+    """Return the bounded attempt's result to store, or ``None`` once the claim was released for the next attempt.
+
+    An attempt that did not stop ends the process (:data:`EXIT_TASK_STILL_RUNNING`), or raises when that returns.
+    """
+    if attempt.timed_out:
+        timed_out.append(row.task_id)
+    if not attempt.stopped:
+        exit_process(EXIT_TASK_STILL_RUNNING)
+        msg = f"{row.task_id} exceeded its ceiling and did not stop; this process must not claim again"
+        raise TaskStillRunningError(msg)
+    if attempt.result is None:
+        lease.release(row, fence)
+    return attempt.result
+
+
+def _exhausted(task_id: str, budget: AttemptBudget) -> TaskResult:
+    message = f"claimed more than its budget of {budget.task} attempts"
+    error = {"code": ATTEMPTS_EXHAUSTED, "message": message, "type": "AttemptsExhausted"}
+    return TaskResult(task_id, FAILED, message, attempts=budget.task or 0, error=error)
 
 
 def _checked_rows(plan: Plan, store: QueueStore, run_id: str) -> list[QueueRow]:
@@ -624,6 +682,7 @@ def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
 
 
 __all__ = [
+    "ATTEMPTS_EXHAUSTED",
     "BLOCKED",
     "CLAIMED",
     "EXCLUDED",
@@ -641,6 +700,7 @@ __all__ = [
     "SUSPECT_RECLAIMS",
     "TASK_TIMEOUT",
     "TERMINAL",
+    "AttemptBudget",
     "MemoryQueueStore",
     "QueueConflictError",
     "QueueRow",
