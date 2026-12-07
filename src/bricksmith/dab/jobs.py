@@ -620,9 +620,11 @@ def assemble_jobs(  # noqa: PLR0913 - the unit map and the edge sink are keyword
         tasks = builder.tasks()
         if not tasks:
             findings.error("empty_job", spec.key, "the job selects no task")
-        if any(t.kind == KIND_BRICKSMITH for t in tasks) and not settings.wheel:
+        if any(t.kind == KIND_BRICKSMITH for t in tasks) and not settings.wheel and settings.artifact is None:
             findings.error(
-                "missing_wheel", spec.key, "bricksmith tasks need [bundle] wheel (the wheel is the dependency)"
+                "missing_wheel",
+                spec.key,
+                "bricksmith tasks need [bundle] wheel or [bundle.artifact] (the wheel is the dependency)",
             )
         _check_serverless_tasks(spec, tasks, settings, findings)
         jobs.append(builder.resource(tasks))

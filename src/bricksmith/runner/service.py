@@ -21,6 +21,7 @@ from bricksmith.plan import (
 )
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
+from bricksmith.runner.project_ref import project_root
 from bricksmith.slicing import ALL, KEY_SLICE, with_slice
 
 if TYPE_CHECKING:
@@ -42,7 +43,12 @@ if TYPE_CHECKING:
 
 def add_selection_options(parser: argparse.ArgumentParser) -> None:
     """Add the options that select tasks for a plan."""
-    parser.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    parser.add_argument(
+        "--project",
+        default=".",
+        type=project_root,
+        help="project root holding bricksmith.toml, or package:<name> for one inside an installed package (default: .)",
+    )
     parser.add_argument("--task", action="append", default=[], help="root task id or pattern (default: all)")
     parser.add_argument("--include", action="append", default=[], help="keep only tasks matching this pattern")
     parser.add_argument("--exclude", action="append", default=[], help="drop tasks matching this pattern")

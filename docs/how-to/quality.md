@@ -3,7 +3,7 @@ type: how-to
 title: "Comparing data and checking quality"
 description: "How to compare data and check quality with offline plans and bounded samples."
 resource: "src/bricksmith/quality/**"
-timestamp: "2026-12-06T21:10:00-03:00"
+timestamp: "2026-12-06T23:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -151,6 +151,58 @@ tables only and exits like the other gates: 0 pass, 4 fail; an unavailable measu
 `--allow-unavailable`, and is reported as unavailable either way. From Python, `evaluate_contract(source, contract)`
 takes any source with `version(table)` and `rows(sql)` (`SparkNumbersSource(spark)` for a session), and
 `evidence.to_check_results()` feeds `build_regression_report`, which is how a publication gate consumes it.
+
+## Publication gate
+
+After a [staged run](running.md#staged-runs) the gate decides whether the staged tables may be published. It combines
+three things you already have, declared per table or per group of tables: the quality checks, the
+[stability](stability.md) light and the [numbers contract](#numbers-contract). It reads staging tables only and
+changes nothing in the workspace.
+
+```toml
+name = "sales"
+
+[[gate]]
+name = "orders"                     # a gate with one table; several tables form a group
+tables = ["core.sales.orders"]      # consumed names; the staging names come from [staging] (or --output)
+stability = "yellow"                # the worst light allowed: "green" or "yellow"; red never passes
+numbers = "numbers.toml"            # a numbers contract, path relative to this file
+
+[[gate.check]]
+kind = "nullability"
+columns = ["id"]
+```
+
+```bash
+bricksmith quality gate --declaration gate.toml --report-out gate-report.json
+```
+
+Groups are declared freely: any set of tables can share a gate, and a table belongs to at most one. Outputs of the
+run that no gate names form the default group of all outputs and are *not verified* ("no gate declared"), so a
+forgotten table never passes silently. `--output CONSUMED=STAGING` (repeatable) names the staged outputs of a run
+explicitly instead of deriving them from `[staging]`; `--project` points at the project root.
+
+Each table gets one verdict:
+
+- `passed`: every requirement of its gate passed;
+- `failed`: a check failed, the light is above the allowed one, or a numbers measure is outside its tolerance;
+- `not_verified`: something could not be checked: the staged table cannot be read, a check lacks a column, the
+  stability light cannot be read (no results for the dataset, or none that an `accepted` mark leaves in), a measure
+  cannot be pinned, or no gate is declared. It is never read as passed.
+
+The gate is `held` (exit 4) when any table failed, or when any is not verified unless `--allow-unverified` is given;
+the report still lists the not-verified tables either way. Otherwise it is `publishable` (exit 0).
+
+The stability light is read for the dataset named by the staged table (override it with `stability_dataset`) from the
+`results` table given with `--stability-results`: only the latest judged period counts, results held out by an
+`accepted` mark are ignored, and the worst status wins. Numbers evidence is evaluated once per gate and attributed to
+each of its tables, naming the table versions both sides were pinned to. Without a stability results table or with a
+dataset it does not hold, the light is not verified.
+
+`--report-out` writes the stable JSON report (no timestamps, with a fingerprint that `GateReport.from_dict` checks).
+From Python: `load_gate_declaration`, `evaluate_gate(declaration, outputs, source, numbers_source)`, with any source
+that offers `data(table)` and `light(dataset)` (`SparkGateSource` in `bricksmith.quality.gate_sources` for a session).
+Holding a run, releasing it and publishing the staged tables are separate steps that read this report.
 
 ## Compare a code change on identical frozen inputs
 

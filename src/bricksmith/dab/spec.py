@@ -18,6 +18,10 @@ if TYPE_CHECKING:
 NAME = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 DEFAULT_ENVIRONMENT_VERSION = "3"
 COMPUTE_SERVERLESS = "serverless"
+VERSION_PLACEHOLDER = "{version}"
+#: A version a unit pins: starts with a digit, then the characters of a PEP 440 or local version.
+VERSION = re.compile(r"[0-9][0-9A-Za-z.!+_-]*")
+PACKAGE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True)
@@ -112,6 +116,22 @@ class UnitSpec:
     root: str
     select: tuple[str, ...]
     owns: Mapping[str, str] = field(default_factory=dict)
+    version: str = ""
+
+
+@dataclass(frozen=True)
+class ArtifactSpec:
+    """The project's versioned code artifact: the package carrying the project and where each version is published.
+
+    ``source`` holds ``{version}``, replaced by the version a unit pins: a wheel path or a pip requirement.
+    """
+
+    package: str
+    source: str
+
+    def reference(self, version: str) -> str:
+        """Return the dependency of ``version``."""
+        return self.source.replace(VERSION_PLACEHOLDER, version)
 
 
 @dataclass(frozen=True)
@@ -131,6 +151,7 @@ class BundleSettings:
     preserved: tuple[str, ...] = ()
     genie_spaces: tuple[str, ...] = ()
     units: tuple[UnitSpec, ...] = ()
+    artifact: ArtifactSpec | None = None
 
 
 def _fail(where: str, message: str) -> ConfigError:
@@ -297,7 +318,7 @@ def _cluster(key: str, raw: object) -> ClusterSpec:
     )
 
 
-_UNIT_KEYS = {"root", "select", "owns"}
+_UNIT_KEYS = {"root", "select", "owns", "version"}
 #: A resource address: ``<type>.<key>``, the ``preserved`` grammar and a plan key without ``resources.``.
 ADDRESS = re.compile(r"[a-z_]+\.[A-Za-z0-9_]+")
 
@@ -323,7 +344,10 @@ def _unit(name: str, raw: object) -> UnitSpec:
             raise _fail(where, f"owns key {address!r} must be a resource address like 'jobs.nightly'")
         if not reason.strip():
             raise _fail(where, f"owns {address!r} needs a justification")
-    return UnitSpec(name=name, root=_unit_root(name, table, where), select=select, owns=owns)
+    version = _text(table, "version", where)
+    if version and not VERSION.fullmatch(version):
+        raise _fail(where, f"version {version!r} must start with a digit and hold no spaces")
+    return UnitSpec(name=name, root=_unit_root(name, table, where), select=select, owns=owns, version=version)
 
 
 def _units(data: Mapping[str, Any]) -> tuple[UnitSpec, ...]:
@@ -343,7 +367,29 @@ def _units(data: Mapping[str, Any]) -> tuple[UnitSpec, ...]:
 
 
 _BUNDLE_KEYS = {"wheel", "environment_version", "compute", "manage_catalogs", "manage_schemas", "catalogs", "schemas"}
-_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces", "clusters"}
+_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces", "clusters", "artifact"}
+_ARTIFACT_KEYS = {"package", "source"}
+
+
+def _artifact(bundle: Mapping[str, Any], units: tuple[UnitSpec, ...]) -> ArtifactSpec | None:
+    """Read ``[bundle.artifact]``; it needs units, and a unit's ``version`` needs it."""
+    where = "[bundle.artifact]"
+    if "artifact" not in bundle:
+        pinned = next((unit.name for unit in units if unit.version), None)
+        if pinned is not None:
+            where = f"[units.{pinned}]"
+            raise _fail(where, "version pins the code artifact; declare [bundle.artifact]")
+        return None
+    table = _table(bundle["artifact"], where)
+    _check_keys(table, _ARTIFACT_KEYS, where)
+    package, source = _text(table, "package", where), _text(table, "source", where)
+    if not PACKAGE.fullmatch(package):
+        raise _fail(where, "package must name the import package that carries bricksmith.toml")
+    if VERSION_PLACEHOLDER not in source:
+        raise _fail(where, f"source must hold {VERSION_PLACEHOLDER}, replaced by the version each unit pins")
+    if not units:
+        raise _fail(where, "the code artifact is pinned per deployment unit; declare [units]")
+    return ArtifactSpec(package, source)
 
 
 def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
@@ -364,6 +410,7 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         if not NAME.fullmatch(key):
             where = "[bundle.clusters]"
             raise _fail(where, f"cluster key {key!r} must match {NAME.pattern}")
+    units = _units(data)
     return BundleSettings(
         wheel=_text(bundle, "wheel", "[bundle]"),
         environment_version=_text(bundle, "environment_version", "[bundle]", DEFAULT_ENVIRONMENT_VERSION),
@@ -385,7 +432,8 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         jobs=tuple(_job(key, raw) for key, raw in sorted(jobs.items())),
         preserved=_list(bundle, "preserved", "[bundle]"),
         genie_spaces=_list(bundle, "genie_spaces", "[bundle]"),
-        units=_units(data),
+        units=units,
+        artifact=_artifact(bundle, units),
     )
 
 

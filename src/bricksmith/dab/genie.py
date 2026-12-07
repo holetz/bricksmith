@@ -38,6 +38,7 @@ MAX_DESCRIPTION_BYTES: Final = 16_384
 RELATIONSHIPS: Final = ("ONE_TO_ONE", "ONE_TO_MANY", "MANY_TO_ONE", "MANY_TO_MANY")
 _KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _IDENTIFIER = re.compile(r"[^.\s]+\.[^.\s]+\.[^.\s]+")
+_BENCHMARK_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
 _ID_LENGTH = 32
 
 
@@ -88,10 +89,15 @@ class JoinSpec:
 
 @dataclass(frozen=True)
 class Benchmark:
-    """A benchmark question and the SQL whose result is the right answer."""
+    """A benchmark question and the SQL whose result is the right answer.
+
+    ``id`` is an optional stable identifier: the rendered id and the stored verdict key derive from it, so rewording
+    the question or editing the SQL keeps the benchmark's identity. Without it the id derives from the content.
+    """
 
     question: str
     sql: str
+    id: str = ""
 
 
 @dataclass(frozen=True)
@@ -121,6 +127,11 @@ def space_id(space_key: str, kind: str, *parts: str) -> str:
     """Return the stable 32-character lowercase hex id of one item, derived from its content."""
     digest = hashlib.sha256("\x00".join([space_key, kind, *parts]).encode()).hexdigest()
     return digest[:_ID_LENGTH]
+
+
+def benchmark_keys(spec: GenieSpaceSpec) -> dict[str, str]:
+    """Return question text -> stable key: the declared ``id`` when the benchmark has one, else the question itself."""
+    return {item.question: item.id or item.question for item in spec.benchmarks}
 
 
 def _lines(text: str) -> list[str]:
@@ -291,13 +302,12 @@ class _Render:
             body["join_specs"] = joins
         return body
 
-    def benchmark(self, item: Benchmark) -> dict[str, Any]:
-        content = self.text(item.sql, f"the SQL of benchmark {item.question!r}")
-        return {
-            "id": self.new_id("benchmark", item.question, item.sql),
-            "question": self.text(item.question, "a benchmark question"),
-            "answer": [{"format": "SQL", "content": content}],
-        }
+    def benchmark_id(self, item: Benchmark) -> str:
+        if not item.id:
+            return self.new_id("benchmark", item.question, item.sql)
+        if not _BENCHMARK_ID.fullmatch(item.id):
+            self.fail("genie_benchmark", f"benchmark id {item.id!r} must match {_BENCHMARK_ID.pattern}")
+        return self.new_id("benchmark-id", item.id)
 
     def questions(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
         samples = [
@@ -306,7 +316,7 @@ class _Render:
         ]
         benchmarks = [
             {
-                "id": self.new_id("benchmark", item.question, item.sql),
+                "id": self.benchmark_id(item),
                 "question": self.text(item.question, "a benchmark question"),
                 "answer": [
                     {"format": "SQL", "content": self.text(item.sql, f"the SQL of benchmark {item.question!r}")}
