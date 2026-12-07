@@ -2,15 +2,21 @@
 
 from __future__ import annotations
 
+import argparse
+import json
 import re
 import textwrap
 from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.dab import build_resources
+from bricksmith.cli.main import main
+from bricksmith.dab import build_resources, units
 from bricksmith.dab.jobs import PROJECT_ROOT_REF
 from bricksmith.errors import ConfigError
+from bricksmith.runner import project_ref
+from bricksmith.runner.project_ref import project_root
+from bricksmith.runner.service import add_selection_options
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -62,6 +68,12 @@ def write_project(root: Path, toml: str) -> Path:
         path.write_text(HEADER + text, encoding="utf-8")
     (root / "bricksmith.toml").write_text(textwrap.dedent(toml), encoding="utf-8")
     return root
+
+
+def run_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser()
+    add_selection_options(parser)
+    return parser
 
 
 def codes(assembly: Assembly) -> set[str]:
@@ -122,3 +134,35 @@ def test_a_unit_running_bricksmith_tasks_must_pin(tmp_path: Path) -> None:
 def test_a_malformed_pin_is_refused(tmp_path: Path, toml: str, message: str) -> None:
     with pytest.raises(ConfigError, match=re.escape(message)):
         build_resources(write_project(tmp_path, toml))
+
+
+def test_the_runner_resolves_a_project_inside_an_installed_package(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    package = write_project(tmp_path / "site" / "shop", JOBS)
+    (package / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.syspath_prepend(str(tmp_path / "site"))
+    assert project_root("package:shop") == str(package)
+    assert project_root("some/dir") == "some/dir"
+    (tmp_path / "site" / "empty").mkdir()
+    (tmp_path / "site" / "empty" / "__init__.py").write_text("", encoding="utf-8")
+    with pytest.raises(ConfigError, match=re.escape("holds no bricksmith.toml")):
+        project_root("package:empty")
+    with pytest.raises(ConfigError, match="no installed regular package"):
+        project_root("package:absent_package_405")
+    args = run_parser().parse_args(["--project", "package:shop"])
+    assert args.project == str(package)
+
+
+def test_bundle_units_shows_each_pin(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = write_project(tmp_path, JOBS.replace("[jobs.load]", ARTIFACT + "\n[jobs.load]") + UNITS)
+    assert main(["--json", "bundle", "units", "--project", str(root)]) == 0
+    listed = {unit["name"]: unit for unit in json.loads(capsys.readouterr().out)["units"]}
+    assert listed["ingest"]["version"] == "1.4.0"
+    assert listed["ingest"]["artifact"] == "/Volumes/ops/release/wheels/shop-1.4.0-py3-none-any.whl"
+    assert main(["bundle", "units", "--project", str(root)]) == 0
+    assert "unit serve  root=units/serve  version=1.3.2" in capsys.readouterr().out
+
+
+def test_the_bundle_layer_and_the_runner_agree_on_the_package_prefix() -> None:
+    assert units.PACKAGE_PREFIX == project_ref.PACKAGE_PREFIX
