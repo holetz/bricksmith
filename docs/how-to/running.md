@@ -632,6 +632,58 @@ blocked task to pending, with claims, reclaims, the suspect flag and results cle
 synthetic tasks on the in-process store, SQL-shape tests of the Delta statements and two worker processes on local
 Spark with Delta; they are not yet proven on a Databricks workspace.
 
+### Milestones that open the stages of a periodic run
+
+The stages of a periodic close (inputs accepted, figures reviewed, results published, ...) are opened by people. A
+milestone ledger records each opening: the period, the milestone, who declared it, when, and the evidence. The ledger
+is append-only: a mistaken declaration is cancelled by appending an `undo` entry that names it, never by changing or
+deleting a row. Milestone names are the project's own; the library treats them as opaque strings.
+
+```python
+from bricksmith.runner.milestones import MilestoneGate, declare, undo
+from bricksmith.runner.milestones_delta import DeltaMilestoneLedger
+from bricksmith.runner.queue_delta import SparkStatements
+
+ledger = DeltaMilestoneLedger(SparkStatements(spark), "main.ops.milestones")  # or delta.`/absolute/path`
+declare(ledger, "2026-11", "inputs-ready", author=me, evidence="every input landed", apply=True)
+undo(ledger, "2026-11", "inputs-ready", author=me, reason="a late file", apply=True)  # appends; stops counting
+
+gate = MilestoneGate(ledger, "2026-11", ("inputs-ready", "reviewed"))
+freeze_plan(plan, store, run_id, milestones=gate)  # raises MilestonesMissingError, writes no row
+run_plan(plan, project_root=root, execution=ctx, table_io=io, milestones=gate)  # same refusal, no task runs
+```
+
+`declare` and `undo` return the entry they would append and write it only with `apply=True`. Declaring a milestone
+that already stands, or undoing one that does not, is refused (`MilestoneError`, exit 4 on the command line). A
+milestone may be declared again after an undo. An undo cancels the declaration it names, whatever the clocks of the
+two people say.
+
+`MilestoneGate.require()` raises `MilestonesMissingError` with every required milestone that does not stand for the
+period (`missing`). `freeze_plan` checks it only when the queue is new, before the preflight and before any row is
+written; a restart of an open queue does not check again. `run_plan` checks it before any task runs; a dry run is
+not gated.
+
+`DeltaMilestoneLedger.ensure` creates the table with `delta.appendOnly = true`, so Delta itself rejects every `UPDATE`
+and `DELETE` on it, and refuses an existing table without that property (`ConfigError`) instead of adopting it.
+`MemoryMilestoneLedger` keeps the entries in process and has no way to change or remove one.
+
+From the command line, over the ledger table through a SQL warehouse (`--warehouse`) or the context's Spark session:
+
+```bash
+bricksmith milestone declare --table main.ops.milestones --period 2026-11 --milestone inputs-ready \
+  --evidence "every input landed"            # preview
+bricksmith milestone declare ... --apply     # append
+bricksmith milestone undo --table main.ops.milestones --period 2026-11 --milestone inputs-ready \
+  --reason "a late file" --apply
+bricksmith milestone status --table main.ops.milestones --period 2026-11 --require inputs-ready --require reviewed
+```
+
+The author defaults to the workspace identity of the selected context; `--author` names another. `milestone status`
+lists the period's entries and the milestones that stand, and exits 4 naming every `--require` that is missing, so a
+script can gate a stage on it. All three take `--json`. The ledger is proven with synthetic entries on the in-process
+store, SQL-shape tests of the Delta statements, and a local Spark session with Delta that shows `UPDATE` and `DELETE`
+rejected; it is not yet proven on a Databricks workspace.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
