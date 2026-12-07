@@ -13,7 +13,7 @@ from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from bricksmith.catalogdocs import TableDetail, build_catalog, to_dict, to_json, to_markdown
-from bricksmith.cli.main import main
+from bricksmith.cli.main import build_parser, main
 from bricksmith.errors import EXIT_CONFIG, EXIT_OK
 from bricksmith.graph import load_graph
 from bricksmith.registry import parse_registry
@@ -250,6 +250,16 @@ def test_last_write_provenance_is_shown_only_when_given(tmp_path: Path) -> None:
     assert to_json(report) == to_json(build_catalog(graph, registry(), {physical: stamp}))  # type: ignore[arg-type]
 
 
+def _fake_context(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Patch the CLI context resolver once every command group is imported.
+
+    Group modules bind ``context_from_args`` at import time, so a group first imported while the patch is active would
+    keep the fake after the test and break later tests that run the real resolver.
+    """
+    build_parser()
+    monkeypatch.setattr("bricksmith.cli.common.context_from_args", lambda _args: object())
+
+
 def test_live_flag_reads_provenance_through_the_selected_workspace(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -269,7 +279,7 @@ def test_live_flag_reads_provenance_through_the_selected_workspace(
 
     monkeypatch.setattr("bricksmith.storage.provenance.read_all", fake_read_all)
     monkeypatch.setattr("bricksmith.clients.Clients", FakeClients)
-    monkeypatch.setattr("bricksmith.cli.common.context_from_args", lambda _args: object())
+    _fake_context(monkeypatch)
     root = project(tmp_path)
     assert main(["catalog", "render", "--project", str(root), "--format", "json", "--live"]) == EXIT_OK
     assert '"run-9"' in capsys.readouterr().out and len(seen) == 1
@@ -315,7 +325,7 @@ def test_live_flag_reads_detail_from_metadata_only(
             return spark
 
     monkeypatch.setattr("bricksmith.clients.Clients", FakeClients)
-    monkeypatch.setattr("bricksmith.cli.common.context_from_args", lambda _args: object())
+    _fake_context(monkeypatch)
     assert main(["catalog", "render", "--project", str(root), "--format", "json", "--live"]) == EXIT_OK
     data = json.loads(capsys.readouterr().out)
     described = {t["name"]: t["detail"] for t in data["tables"] if "detail" in t}
