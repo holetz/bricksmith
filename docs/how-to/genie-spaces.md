@@ -141,6 +141,11 @@ databricks bundle deployment bind sales <space id>
 Bind it, run the preflight again, and the plan updates the space instead of creating a second one. Nothing is bound,
 renamed or deleted by bricksmith.
 
+When two or more deployed spaces already carry the declared title and the plan would `create` the declared space, the
+command also exits 4 and lists every candidate id (`ambiguities` in `--json`). Databricks does not keep titles unique,
+so bricksmith cannot choose for you: keep one space, delete or rename the others in the workspace, and run the
+`bind` call above with the id you kept. A declared space the plan only updates is never blocked by this check.
+
 ## Rehearse a candidate before the published space changes
 
 `bundle genie-rehearse` benchmarks the declared (candidate) space in a throwaway rehearsal space and compares it with
