@@ -16,7 +16,7 @@ from bricksmith.dab.build import build_resources
 from bricksmith.dab.jobs import ENTRY_POINT, PACKAGE
 from bricksmith.dab.model import KIND_BRICKSMITH, KIND_FOR_EACH, KIND_RUN_JOB
 from bricksmith.dab.spec import load_settings
-from bricksmith.dab.units import locate
+from bricksmith.dab.units import locate, unit_slice
 from bricksmith.errors import MissingExtraError, ValidationError
 from bricksmith.tasks.project import PROJECT_FILE
 from bricksmith.tasks.workflow import JOB_FIELDS
@@ -317,6 +317,16 @@ def bind_started_jobs(resources: ResourceSet, started: Mapping[str, str], ids: M
     return replace(resources, jobs=jobs)
 
 
+def _project_root_keeping(root: Path, bundle: Bundle, keep: tuple[str, ...]) -> Resources:
+    """Declare only the addresses a migration unbinds from the project-root bundle of a project that now has units."""
+    assembly = build_resources(root, target=bundle.target)
+    if not assembly.ok:
+        details = "; ".join(item.text() for item in assembly.errors)
+        msg = f"bundle resources are invalid ({len(assembly.errors)} error(s)): {details}"
+        raise ValidationError(msg)
+    return to_resources(unit_slice(assembly.resources, assembly.owners, "", keep=keep), root)
+
+
 def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
     """Return the project's native bundle resources for ``bundle.target``.
 
@@ -326,15 +336,20 @@ def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
     invalid project raises :class:`ValidationError` listing every error, so nothing is deployed. Only
     resources are added; hand-written resources are never read, changed or removed. A job of another unit
     this unit starts is referenced by the id :data:`JOB_IDS_ENV` resolved from its name. A unit also declares the
-    addresses :data:`UNIT_KEEP_ENV` lists, which a unit migration is unbinding from it.
+    addresses :data:`UNIT_KEEP_ENV` lists, which a unit migration is unbinding from it. The project root of a
+    project with units refuses, except while a migration lists the addresses it unbinds from the project-root bundle:
+    it then declares exactly those.
     """
     _require()
     root, unit = locate(project)
+    keep = kept_addresses()
     if unit is None and (units := load_settings(root).units):
-        names = ", ".join(f"{u.name} ({u.root})" for u in units)
-        msg = f"this project declares deployment units; deploy from a unit's bundle root: {names}"
-        raise ValidationError(msg)
-    keep = kept_addresses() if unit is not None else ()
+        if not keep:
+            names = ", ".join(f"{u.name} ({u.root})" for u in units)
+            msg = f"this project declares deployment units; deploy from a unit's bundle root: {names}"
+            raise ValidationError(msg)
+        return _project_root_keeping(root, bundle, keep)
+    keep = keep if unit is not None else ()
     assembly = build_resources(root, target=bundle.target, unit=unit, keep=keep)
     if not assembly.ok:
         details = "; ".join(item.text() for item in assembly.errors)
