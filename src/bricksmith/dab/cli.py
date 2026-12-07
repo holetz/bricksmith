@@ -12,7 +12,7 @@ from bricksmith.dab.genie_preflight import adoptions, ambiguities
 from bricksmith.dab.paths import identity_notes
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError, UsageError, ValidationError
 from bricksmith.protection import protected_target, require_origin
 
 if TYPE_CHECKING:
@@ -424,6 +424,16 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     return finish(EXIT_OK, "applied: deployed the plan above")
 
 
+def _revision(project: Path, given: str | None) -> str:
+    """Return ``given``, else the project's git head, else empty (a project outside a checkout has none)."""
+    if given:
+        return given
+    try:
+        return guard.head_revision(project)
+    except ConfigError:
+        return ""
+
+
 def _adopt(args: argparse.Namespace) -> int:
     from bricksmith.dab import adopt, genie_preflight  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
@@ -476,15 +486,17 @@ def _genie_test(args: argparse.Namespace) -> int:
     if not spec.sample_questions and not args.benchmark:
         msg = f"space {spec.key!r} declares no sample questions; add some or pass --benchmark"
         raise UsageError(msg)
-    port = quality.connect(context_from_args(args))
+    context = context_from_args(args)
+    port = quality.connect(context)
     space_id = quality.resolve_space(port, spec, args.space_id)
     questions = [item if isinstance(item, str) else item.question for item in spec.sample_questions]
     report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, questions))
     if args.benchmark:
         history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
         report.benchmark = quality.run_benchmark(
-            port, (spec.key, space_id), history, timeout=args.timeout, keys=benchmark_keys(spec)
-        )
+            port, (spec.key, space_id), history, timeout=args.timeout, keys=benchmark_keys(spec),
+            revision=_revision(project, args.revision), target=args.target or context.bundle_target or "",
+        )  # fmt: skip
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
@@ -529,8 +541,9 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
     plan = rehearsal.plan_rehearsal(resource, label, [(item.id, item.title) for item in port.spaces()])
     history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key / "rehearsal"
     report = rehearsal.rehearse(
-        port, resource, plan, history, warehouse_id=warehouse, keys=keys, keep=args.keep, timeout=args.timeout
-    )
+        port, resource, plan, history, warehouse_id=warehouse, keys=keys, keep=args.keep, timeout=args.timeout,
+        revision=_revision(project, args.revision), target=target or "",
+    )  # fmt: skip
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
@@ -615,6 +628,7 @@ def _register_genie_rehearse(commands: argparse._SubParsersAction[argparse.Argum
         "--apply", action="store_true", help="create the rehearsal space and run it (default: preview)"
     )
     command.add_argument("--history", help="where runs are stored (default: .bricksmith/genie/<space>/rehearsal)")
+    command.add_argument("--revision", help="revision stamped on the stored runs (default: the project's git HEAD)")
     command.add_argument(
         "--timeout", type=float, default=1200.0, help="seconds to wait per benchmark run (default: 1200)"
     )
@@ -632,6 +646,7 @@ def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentP
     command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
     command.add_argument("--benchmark", action="store_true", help="also run a benchmark evaluation and compare it")
     command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<space>)")
+    command.add_argument("--revision", help="revision stamped on the stored run (default: the project's git HEAD)")
     command.add_argument(
         "--timeout", type=float, default=1200.0, help="seconds to wait for the benchmark run (default: 1200)"
     )

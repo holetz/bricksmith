@@ -22,6 +22,7 @@ from bricksmith.tasks.genie_usage import SCHEMAS, TEXT_COLUMNS
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
+    from bricksmith.dab.genie_quality import GenieQualityPort
     from bricksmith.dashboards import Dashboard
     from bricksmith.portal.genie.api import GenieApi
     from bricksmith.portal.genie.models import Message
@@ -49,11 +50,17 @@ def _now() -> datetime:
 
 @dataclass(frozen=True)
 class UsageSources:
-    """Where the rows come from: a Genie API, a SQL runner returning row mappings, and the clock."""
+    """Where the rows come from: a Genie API, a SQL runner returning row mappings, and the clock.
+
+    ``quality`` is the benchmark eval-run port a ``usage_run_benchmarks`` task evaluates through, and ``target`` the
+    bundle target its stored runs are stamped with.
+    """
 
     genie: Callable[[], GenieApi] | None = None
     sql: Callable[[str], Sequence[Mapping[str, Any]]] | None = None
     now: Callable[[], datetime] = field(default=_now)
+    quality: Callable[[], GenieQualityPort] | None = None
+    target: str = ""
 
 
 def default_sources(ctx: TaskContext, options: Mapping[str, Any]) -> UsageSources:
@@ -72,8 +79,20 @@ def default_sources(ctx: TaskContext, options: Mapping[str, Any]) -> UsageSource
             raise ValidationError(msg)
         return [row.asDict() for row in spark.sql(text).collect()]
 
+    def quality() -> GenieQualityPort:
+        from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration loaded where used
+        from bricksmith.dab.genie_quality import SdkGenieQuality  # noqa: PLC0415 - loaded where used
+
+        return SdkGenieQuality(Clients(ctx.execution).workspace())
+
     needs_genie = options["kind"] in ("messages", "feedback")
-    return UsageSources(genie=genie if needs_genie else None, sql=sql if options["kind"] == "cost" else None)
+    runs = bool(options.get("run_benchmarks"))
+    return UsageSources(
+        genie=genie if needs_genie else None,
+        sql=sql if options["kind"] == "cost" else None,
+        quality=quality if runs else None,
+        target=(ctx.execution.bundle_target or "") if runs else "",
+    )
 
 
 # -- the text policy -------------------------------------------------------------------------------------------------
@@ -216,29 +235,69 @@ def _run_at(path: Path) -> datetime | None:
         return None
 
 
-def benchmark_rows(history: Path, options: Mapping[str, Any], *, loaded_at: datetime) -> list[dict]:
-    """Return one ``benchmarks`` row per question of each run stored under ``history`` (searched recursively).
-
-    A run that never finished carries no verdicts and adds no row; a file that is not a stored run is skipped.
-    """
-    spaces = set(options.get("spaces") or ())
-    rows: list[dict[str, Any]] = []
+def _stored_runs(history: Path) -> list[tuple[datetime | None, Path, dict[str, Any]]]:
+    """Return ``(run time, path, run)`` for each stored run under ``history``, oldest first; other files are skipped."""
+    runs: list[tuple[datetime | None, Path, dict[str, Any]]] = []
     for path in sorted(history.rglob("*.json")) if history.is_dir() else []:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        if not isinstance(data, dict) or "run_id" not in data:
+        if isinstance(data, dict) and "run_id" in data:
+            runs.append((_run_at(path), path, data))
+    return sorted(runs, key=lambda item: (item[0] or datetime.min.replace(tzinfo=UTC), str(item[1])))
+
+
+def _detail(result: object, name: str) -> Any:  # noqa: ANN401 - one stored JSON value
+    return result.get(name) if isinstance(result, dict) else None
+
+
+def benchmark_rows(history: Path, options: Mapping[str, Any], *, loaded_at: datetime) -> list[dict]:
+    """Return one ``benchmarks`` row per question of each run stored under ``history`` (searched recursively).
+
+    A run that never finished carries no verdicts and adds no row; a file that is not a stored run is skipped. A row is
+    a ``regression`` when its question passed in the previous finished run of the same space and fails in this one.
+    Runs stored before the details existed leave the detail columns null.
+    """
+    spaces = set(options.get("spaces") or ())
+    previous: dict[str, dict[str, str]] = {}
+    rows: list[dict[str, Any]] = []
+    for run_at, _path, data in _stored_runs(history):
+        space_id = str(data.get("space_id", ""))
+        verdicts = {str(k): str(v) for k, v in dict(data.get("verdicts") or {}).items()}
+        before = previous.get(space_id or str(data.get("space", "")), {})
+        if verdicts:
+            previous[space_id or str(data.get("space", ""))] = verdicts
+        if spaces and space_id not in spaces:
             continue
-        if spaces and str(data.get("space_id", "")) not in spaces:
-            continue
-        for question, verdict in sorted(dict(data.get("verdicts") or {}).items()):
+        results = dict(data.get("results") or {})
+        for question, verdict in sorted(verdicts.items()):
+            detail = results.get(question)
+            reasons = _detail(detail, "reasons")
             rows.append({
-                "space": str(data.get("space", "")), "space_id": str(data.get("space_id", "")),
-                "run_id": str(data["run_id"]), "run_at": _run_at(path), "status": str(data.get("status", "")),
-                "question": str(question), "verdict": str(verdict), "loaded_at": loaded_at,
+                "space": str(data.get("space", "")), "space_id": space_id, "run_id": str(data["run_id"]),
+                "run_at": run_at, "status": str(data.get("status", "")), "question": question, "verdict": verdict,
+                "assessment": _detail(detail, "assessment"),
+                "reasons": ",".join(str(item) for item in reasons) if isinstance(reasons, list) else None,
+                "sql": _detail(detail, "sql") or None, "manual": _detail(detail, "manual"),
+                "mode": data.get("mode"), "revision": data.get("revision") or None,
+                "target": data.get("target") or None,
+                "regression": before.get(question) == "pass" and verdict == "fail", "loaded_at": loaded_at,
             })  # fmt: skip
     return rows
+
+
+def run_benchmarks(options: Mapping[str, Any], sources: UsageSources) -> None:
+    """Run one benchmark evaluation per declared space id, each stored under ``<history>/<space id>``."""
+    if sources.quality is None:
+        msg = "usage_run_benchmarks needs a benchmark eval-run source"
+        raise ValidationError(msg)
+    from bricksmith.dab.genie_quality import run_benchmark  # noqa: PLC0415 - loaded where used
+
+    port = sources.quality()
+    history = Path(str(options["history"]))
+    for space in options["spaces"]:
+        run_benchmark(port, (space, space), history / space, target=sources.target, now=sources.now)
 
 
 def cost_sql(warehouses: Sequence[str], days: int) -> str:
@@ -280,6 +339,8 @@ def collect(options: Mapping[str, Any], sources: UsageSources, physical: str) ->
         triage = read_triage(str(options.get("triage") or ""))
         return feedback_rows(sources.genie(), triage, options, text=text, loaded_at=loaded_at)  # type: ignore[misc]
     if kind == "benchmarks":
+        if options.get("run_benchmarks"):
+            run_benchmarks(options, sources)
         return benchmark_rows(Path(str(options["history"])), options, loaded_at=loaded_at)
     if sources.sql is None:
         msg = "the Genie usage cost table needs a SQL source"
@@ -334,7 +395,8 @@ _DASHBOARD_SQL = {
         "Benchmark runs",
         (
             "SELECT run_at, space, SUM(CASE WHEN verdict = 'pass' THEN 1 ELSE 0 END) AS passed, "
-            "SUM(CASE WHEN verdict = 'fail' THEN 1 ELSE 0 END) AS failed, COUNT(*) AS questions "
+            "SUM(CASE WHEN verdict = 'fail' THEN 1 ELSE 0 END) AS failed, "
+            "SUM(CASE WHEN verdict = 'review' THEN 1 ELSE 0 END) AS review, COUNT(*) AS questions "
             "FROM {{{{{benchmarks}}}}} GROUP BY run_at, space"
         ),
     ),
@@ -385,7 +447,13 @@ def usage_dashboard(
         "Quality",
         (
             Place(Table("triage", ("triage_class", "decision", "entries"), "Triage"), 0, 0, 6, 4),
-            Place(Chart("benchmarks", "run_at", ("passed", "failed"), "Benchmark runs", aggregate="SUM"), 0, 4, 6, 4),
+            Place(
+                Chart("benchmarks", "run_at", ("passed", "failed", "review"), "Benchmark runs", aggregate="SUM"),
+                0,
+                4,
+                6,
+                4,
+            ),
         ),
     )
     spend = Page(
@@ -414,6 +482,7 @@ __all__ = [
     "message_rows",
     "parse_time",
     "read_triage",
+    "run_benchmarks",
     "text_allowed",
     "usage_dashboard",
 ]

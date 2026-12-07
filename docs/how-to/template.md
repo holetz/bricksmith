@@ -43,7 +43,8 @@ are local configuration and are never answers.
 - `registry/columns.toml` — the registry the example tables use; table names match the tasks.
 - `tests/unit/test_project.py` — offline checks that the tasks are discovered, the registry validates and,
   once the project is a git repository, the [repository hygiene check](hygiene.md) passes.
-- `.github/workflows/` — the [CI recipes](#ci-recipes): `pull-request.yml`, `nightly.yml`, `catalog.yml` and `deploy.yml`.
+- `.github/workflows/` — the [CI recipes](#ci-recipes): `pull-request.yml`, `nightly.yml`, `catalog.yml`, `deploy.yml`
+  and `genie-benchmarks.yml`.
 - `.env.example` and `.gitignore` — `.env` is ignored and never rendered; it survives updates.
 - `.copier-answers.yml` — the saved answers, which `copier update` needs.
 - `CLAUDE.md` — only with `agent_integration=claude`: pointers to the CLI and public contracts.
@@ -68,12 +69,18 @@ the `[hygiene]` folders. Workspace hosts and credentials are never rendered: the
 - **`deploy.yml`** — manual dispatch with a `target`, run inside the protected environment of the same name: the schema
   guard against the previous commit, `bundle plan --save`, then `bundle apply`, which only previews unless the `apply`
   input is set. A plan that deletes or recreates a resource fails unless `allow_destroy` is set.
+- **`genie-benchmarks.yml`** — on a pull request, `bricksmith tasks affected --only genie_spaces` selects the Genie
+  agents the diff touches; each one is rehearsed with `bundle genie-rehearse --apply` (label `pr-<number>`, revision
+  the head commit) inside the `genie-rehearsal` environment, whose `DATABRICKS_HOST` variable, `DATABRICKS_TOKEN`
+  secret and `GENIE_REHEARSAL_TARGET` variable select the workspace and target. A regression fails the check; the
+  stored runs are uploaded as the `genie-benchmarks` artifact. Nothing runs when no agent is affected. See
+  [Genie spaces as code](genie-spaces.md#benchmark-in-ci-and-on-a-schedule).
 
 After the first push, `bricksmith ci doctor` asks GitHub whether the pull-request check is actually required on the
 protected branch; see [CI doctor](ci-doctor.md).
 
-The template test runs the lint, format, type and offline-plan commands on a real render. The deploy recipe's
-live run needs a workspace and stays unproven here.
+The template test runs the lint, format, type and offline-plan commands on a real render. The deploy and Genie
+benchmark recipes' live runs need a workspace and stay unproven here.
 
 ## Set up and update
 
