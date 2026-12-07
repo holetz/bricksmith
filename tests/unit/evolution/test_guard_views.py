@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+import json
 import textwrap
 from typing import TYPE_CHECKING
 
+import pytest
+
+from bricksmith.cli.main import main
 from bricksmith.dashboards import Counter, Dashboard, Dataset, Page, Place, reads
-from bricksmith.evolution import guard
+from bricksmith.errors import ValidationError
+from bricksmith.evolution import guard, load_consumers
 
 from .test_guard import git
 
@@ -98,3 +103,26 @@ def test_updating_the_consumer_clears_the_violation(tmp_path: Path) -> None:
     rename(root)
     write(root, "report", READER.format(read="orders_current"))
     assert guard(root, "HEAD").ok
+
+
+def test_the_command_reads_a_consumers_file(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "repo").mkdir()
+    root = project(tmp_path / "repo", reader=False)
+    rename(root)
+    consumers = tmp_path / "consumers.json"
+    consumers.write_text(json.dumps({"dashboard:sales": ["orders_view"]}), encoding="utf-8")
+    argv = ["schema", "guard", "--base", "HEAD", "--project", str(root), "--json"]
+    assert main(argv) == 0
+    capsys.readouterr()
+    assert main([*argv, "--consumers", str(consumers)]) == 4
+    payload = json.loads(capsys.readouterr().out)
+    assert [v["kind"] for v in payload["violations"]] == ["renamed_view"]
+
+
+def test_a_malformed_consumers_file_is_refused(tmp_path: Path) -> None:
+    bad = tmp_path / "bad.json"
+    bad.write_text('{"dashboard": "orders"}', encoding="utf-8")
+    with pytest.raises(ValidationError, match="logical names"):
+        load_consumers(bad)
+    with pytest.raises(ValidationError, match="cannot read"):
+        load_consumers(tmp_path / "missing.json")

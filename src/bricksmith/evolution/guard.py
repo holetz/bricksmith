@@ -8,6 +8,7 @@ incompatible type change, is a violation unless the task declares it through its
 
 from __future__ import annotations
 
+import json
 import subprocess
 import tarfile
 import tempfile
@@ -150,6 +151,23 @@ def view_violations(
         )
     named = {violation.path for violation in found}
     return tuple(found), tuple(view for view in gone if view not in named)
+
+
+def load_consumers(path: Path | str) -> dict[str, list[str]]:
+    """Read a ``--consumers`` JSON file: a mapping of consumer label to the logical names it reads."""
+    file = Path(path)
+    try:
+        data = json.loads(file.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as error:
+        msg = f"cannot read consumers file {file.name}: {error}"
+        raise ValidationError(msg) from error
+    valid = isinstance(data, dict) and all(
+        isinstance(names, list) and all(isinstance(name, str) for name in names) for names in data.values()
+    )
+    if not valid:
+        msg = f"{file.name} must map each consumer label to a list of logical names"
+        raise ValidationError(msg)
+    return {str(label): list(names) for label, names in data.items()}
 
 
 def _git(root: Path, *args: str) -> subprocess.CompletedProcess[bytes]:
