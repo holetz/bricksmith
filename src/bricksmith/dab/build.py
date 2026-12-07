@@ -10,7 +10,7 @@ from bricksmith.dab.genie import load_specs, render_space
 from bricksmith.dab.jobs import Findings, assemble_jobs
 from bricksmith.dab.model import CatalogResource, ResourceSet, SchemaResource, VolumeResource
 from bricksmith.dab.spec import ScopeOptions, load_settings
-from bricksmith.dab.units import assign, require_unit, unit_slice
+from bricksmith.dab.units import assign, job_units, require_unit, unit_slice
 from bricksmith.graph import load_graph
 from bricksmith.graph.build import graph_naming
 from bricksmith.tasks.diagnostics import ERROR, Diagnostic
@@ -21,6 +21,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.dab.jobs import JobEdge
     from bricksmith.dab.spec import BundleSettings
     from bricksmith.dab.units import Owner
     from bricksmith.graph import TaskGraph
@@ -161,7 +162,8 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
             findings.error("invalid_graph", item.subject, f"{item.code}: {item.message}")
     naming = graph_naming(project, context, target)
     catalogs, schemas, volumes = _structure(graph, settings, naming, findings)
-    jobs = assemble_jobs(graph, settings.jobs, settings, findings)
+    edges: list[JobEdge] = []
+    jobs = assemble_jobs(graph, settings.jobs, settings, findings, unit_of_job=job_units(graph, settings), edges=edges)
     for entry in settings.preserved:
         if not _PRESERVED.fullmatch(entry):
             findings.error("invalid_preserved", entry, "preserved entries look like 'jobs.legacy_export'")

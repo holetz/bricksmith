@@ -14,7 +14,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bricksmith.dab.jobs import _matches, job_members
+from bricksmith.dab.jobs import Findings, _matches, job_members
 from bricksmith.dab.spec import load_settings
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.project import PROJECT_FILE
@@ -22,7 +22,6 @@ from bricksmith.tasks.project import PROJECT_FILE
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
-    from bricksmith.dab.jobs import Findings
     from bricksmith.dab.model import ResourceSet
     from bricksmith.dab.spec import BundleSettings, UnitSpec
     from bricksmith.graph import TaskGraph
@@ -123,6 +122,29 @@ def _task_units(graph: TaskGraph, units: tuple[UnitSpec, ...], findings: Finding
         else:
             owners[node.id] = matched[0]
     return owners
+
+
+def job_units(graph: TaskGraph, settings: BundleSettings) -> dict[str, str]:
+    """Return the unit of every job the ownership rules place, before the jobs are assembled.
+
+    The rules are :func:`assign`'s for jobs: a ``jobs.<key>`` override (the first unit declaring it), else
+    the unit holding strictly most of the job's selected tasks. A tie or a job with no task is left out;
+    :func:`assign` reports it.
+    """
+    if not settings.units:
+        return {}
+    tasks = _task_units(graph, settings.units, Findings())
+    overrides: dict[str, str] = {}
+    for unit in settings.units:
+        for address in unit.owns:
+            overrides.setdefault(address, unit.name)
+    placed: dict[str, str] = {}
+    for key, members in job_members(graph, settings.jobs).items():
+        winner = _majority(tasks[t] for t in members if t in tasks)
+        unit = overrides.get(f"jobs.{key}") or (winner[0] if winner else None)
+        if unit:
+            placed[key] = unit
+    return placed
 
 
 def assign(graph: TaskGraph, settings: BundleSettings, resources: ResourceSet, findings: Findings) -> dict[str, Owner]:
