@@ -11,7 +11,7 @@ from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
 if TYPE_CHECKING:
     import argparse
 
-    from bricksmith.affected import AffectedReport
+    from bricksmith.affected import AffectedReport, AffectedSettings
     from bricksmith.description.model import ProjectDescription
     from bricksmith.graph import TaskGraph
 
@@ -41,13 +41,12 @@ def _description(args: argparse.Namespace) -> ProjectDescription | None:
     return load_description(Path(path))
 
 
-def _affected_report(args: argparse.Namespace) -> AffectedReport:
+def _affected_settings(args: argparse.Namespace) -> AffectedSettings:
     from dataclasses import replace  # noqa: PLC0415 - keeps parser construction light
 
-    from bricksmith.affected import load_affected_settings, select_affected  # noqa: PLC0415
+    from bricksmith.affected import load_affected_settings  # noqa: PLC0415
 
     settings = load_affected_settings(args.project)
-    description = _description(args)
     overrides = {
         field: tuple(values)
         for field, values in (
@@ -57,7 +56,13 @@ def _affected_report(args: argparse.Namespace) -> AffectedReport:
         )
         if values
     }
-    return select_affected(args.project, args.base, replace(settings, **overrides), description)
+    return replace(settings, **overrides)
+
+
+def _affected_report(args: argparse.Namespace) -> AffectedReport:
+    from bricksmith.affected import select_affected  # noqa: PLC0415 - keeps parser construction light
+
+    return select_affected(args.project, args.base, _affected_settings(args), _description(args))
 
 
 def _list(args: argparse.Namespace) -> int:
@@ -121,7 +126,20 @@ def _diagram(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _affected_units(args: argparse.Namespace) -> int:
+    from bricksmith.affected import select_units  # noqa: PLC0415 - keeps parser construction light
+
+    if args.only or getattr(args, "description", None):
+        msg = "--units does not combine with --only or --description"
+        raise UsageError(msg)
+    report = select_units(args.project, args.base, _affected_settings(args))
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_OK
+
+
 def _affected(args: argparse.Namespace) -> int:
+    if args.units:
+        return _affected_units(args)
     report = _affected_report(args)
     if args.only:
         items = report.test_roots if args.only == "tests" and report.everything else getattr(report, args.only)
@@ -169,6 +187,9 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     affected.add_argument("--base", required=True, help="git ref; the diff is the working tree against its merge base")
     affected.add_argument(
         "--only", choices=ONLY, help="print one kind, one per line (tests: the test roots when everything is selected)"
+    )
+    affected.add_argument(
+        "--units", action="store_true", help="name the deployment units the diff reaches, with the reasons"
     )
     affected.add_argument("--python-root", action="append", help="directory module names start from (repeatable)")
     affected.add_argument("--docs", action="append", help="docs root (repeatable; overrides [affected] docs)")

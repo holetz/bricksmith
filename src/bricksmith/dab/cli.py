@@ -94,6 +94,7 @@ def _resources(args: argparse.Namespace) -> int:
 
 def _units(args: argparse.Namespace) -> int:
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415
 
     units = _check_unit(args.project, None)
     if not units:
@@ -101,20 +102,25 @@ def _units(args: argparse.Namespace) -> int:
         emit(args, payload, "no deployment units declared: the project is one bundle")
         return EXIT_OK
     assembly = build_resources(args.project, target=args.target)
+    pinned = load_settings(args.project).artifact
     listed: list[dict[str, object]] = []
     lines: list[str] = []
     for unit in units:
         owned = [(address, owner.reason) for address, owner in assembly.owners.items() if owner.unit == unit.name]
         after = list(assembly.unit_after.get(unit.name, ()))
+        artifact = pinned.reference(unit.version) if pinned and unit.version else ""
         listed.append(
             {
                 "after": after,
+                "artifact": artifact,
                 "name": unit.name,
                 "owns": [{"address": a, "reason": r} for a, r in owned],
                 "root": unit.root,
+                "version": unit.version,
             }
         )
         head = f"unit {unit.name}  root={unit.root}" + (f"  after={','.join(after)}" if after else "")
+        head += f"  version={unit.version}" if unit.version else ""
         lines += [head, *(f"  {a}  ({r})" for a, r in owned)]
     lines += [
         f"contract {c.kind}: jobs.{c.consumer} ({c.unit}) -> jobs.{c.producer} ({c.producer_unit})"

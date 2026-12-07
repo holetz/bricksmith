@@ -25,6 +25,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Governance](governance.md) — How to declare, plan and apply tags, grants and metadata for managed resources.
 * [CI doctor](ci-doctor.md) — How to ask GitHub whether the checks of the pull-request gate are required on the protected branch with bricksmith ci doctor, and how to read its three verdicts.
 * [Repository hygiene check](hygiene.md) — How to check a project repository for oversized files, notebooks with saved outputs, awkward paths, force-added ignored files and undeclared top-level folders with bricksmith hygiene check.
+* [Report-file validators](report-files.md) — How to validate a finished JSON report file with bricksmith report-file: schema, unique references, fields that exist in a model and parity between two files, each answering passed, failed or not verified with the reason.
 * [Jobs and runs in the portal](jobs-and-runs.md) — How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline.
 * [Read-only MCP server](mcp-server.md) — How to register the read-only bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, run diagnosis, freshness and guarded query tools.
 * [Model datasets](model-datasets.md) — How to build population, feature, label and training or prediction datasets as ordinary tasks.
@@ -42,6 +43,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Comparing data and checking quality](quality.md) — How to compare data and check quality with offline plans and bounded samples.
 * [Registry and naming checks](registry.md) — How to validate a column registry and naming rules offline.
 * [Planning, running and replaying tasks](running.md) — How to plan, run and replay tasks from a readable execution plan.
+* [Publishing a staged run](publishing.md) — How to publish the tables of a staged run to their consumed names as one group, together or not at all, with the previous versions recorded first and every swap undone when one fails.
 * [Schema evolution and maintenance](schema-evolution.md) — How to declare a target table, plan its Delta migration and run maintenance.
 * [Data stability](stability.md) — How to declare data-stability checks on tasks and read their dashboard-ready results.
 * [Tasks and the dependency graph](tasks-and-graph.md) — How to declare tasks and how bricksmith builds their dependency graph.

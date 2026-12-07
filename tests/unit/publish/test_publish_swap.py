@@ -1,0 +1,151 @@
+"""Publishing a group: every swap or none, with an injected failure in the middle of the group."""
+
+from __future__ import annotations
+
+import pytest
+
+from bricksmith.errors import PlanError
+from bricksmith.publish import Destination, PublishPlan, PublishRecord
+from bricksmith.publish.swap import InMemoryPublisher, publish
+from bricksmith.runner import InMemoryTableIO
+
+NAMES = ("orders", "totals", "zones")
+OLD = {f"lab.shop.{n}": [{"table": n, "rows": "old"}] for n in NAMES}
+NEW = {f"lab.shop_wip.{n}": [{"table": n, "rows": "new"}] for n in NAMES}
+PLAN = PublishPlan(
+    "fingerprint", "all", tuple(Destination(f"lab.shop.{n}", f"lab.shop_wip.{n}", f"task.{n}", n) for n in NAMES)
+)
+
+
+class Failing(InMemoryPublisher):
+    """Raises on the swap (after writing, with ``partial``) or on the undo of the named tables."""
+
+    def __init__(
+        self, io: InMemoryTableIO, *, swap: str = "", partial: bool = False, restore: str = "", drop: str = ""
+    ) -> None:
+        super().__init__(io)
+        self.fail_swap, self.partial, self.fail_restore, self.fail_drop = swap, partial, restore, drop
+
+    def swap(self, staging: str, consumed: str) -> None:
+        if consumed == self.fail_swap:
+            if self.partial:
+                super().swap(staging, consumed)
+            msg = f"injected failure publishing {consumed}"
+            raise RuntimeError(msg)
+        super().swap(staging, consumed)
+
+    def restore(self, consumed: str, version: int) -> None:
+        if consumed == self.fail_restore:
+            msg = "injected restore failure"
+            raise RuntimeError(msg)
+        super().restore(consumed, version)
+
+    def drop(self, physical: str) -> None:
+        if physical == self.fail_drop:
+            msg = "injected drop failure"
+            raise RuntimeError(msg)
+        super().drop(physical)
+
+
+def tables(**extra: object) -> InMemoryTableIO:
+    return InMemoryTableIO({**OLD, **NEW, **extra})
+
+
+def states(record: PublishRecord) -> list[str]:
+    return [d.state for d in record.destinations]
+
+
+def test_a_successful_publication_swaps_every_destination() -> None:
+    io = tables()
+    record = publish(PLAN, InMemoryPublisher(io))
+    assert record.outcome == "published"
+    assert states(record) == ["published"] * 3
+    assert all(io.tables[f"lab.shop.{n}"] == NEW[f"lab.shop_wip.{n}"] for n in NAMES)
+    assert [d.previous_version for d in record.destinations] == [0, 0, 0]
+
+
+def test_an_injected_failure_in_the_middle_leaves_every_destination_at_its_previous_version() -> None:
+    io = tables()
+    backend = Failing(io, swap="lab.shop.totals")
+    record = publish(PLAN, backend)
+    assert record.outcome == "rolled_back"
+    assert {n: io.tables[n] for n in OLD} == OLD
+    assert states(record) == ["restored", "unchanged", "unchanged"]
+    assert "injected failure publishing lab.shop.totals" in record.error
+    assert ("swap", "lab.shop_wip.zones", "lab.shop.zones") not in backend.calls
+    assert backend.version("lab.shop.orders") == 2  # published as 1, restored as 2 with version 0's content
+
+
+def test_a_failing_swap_that_changed_its_table_is_undone_too() -> None:
+    io = tables()
+    record = publish(PLAN, Failing(io, swap="lab.shop.totals", partial=True))
+    assert record.outcome == "rolled_back"
+    assert {n: io.tables[n] for n in OLD} == OLD
+    assert states(record) == ["restored", "restored", "unchanged"]
+
+
+def test_a_destination_that_did_not_exist_is_dropped_by_the_undo() -> None:
+    io = tables()
+    del io.tables["lab.shop.orders"]
+    record = publish(PLAN, Failing(io, swap="lab.shop.zones"))
+    assert record.outcome == "rolled_back"
+    assert record.destinations[0].previous_version is None
+    assert states(record) == ["dropped", "restored", "unchanged"]
+    assert "lab.shop.orders" not in io.tables
+    assert io.tables["lab.shop.totals"] == OLD["lab.shop.totals"]
+
+
+def test_a_failed_undo_is_recorded_and_the_other_undos_still_run() -> None:
+    io = tables()
+    record = publish(PLAN, Failing(io, swap="lab.shop.zones", restore="lab.shop.orders"))
+    assert record.outcome == "rollback_incomplete"
+    orders, totals, _ = record.destinations
+    assert (orders.state, orders.undo) == ("undo_failed", "restore lab.shop.orders to version 0")
+    assert "injected restore failure" in orders.error
+    assert totals.state == "restored"
+    assert io.tables["lab.shop.totals"] == OLD["lab.shop.totals"]
+
+
+def test_the_record_holds_every_previous_version_before_the_first_swap() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    backend.swap("lab.shop_wip.totals", "lab.shop.totals")  # totals already has a history: versions 0 and 1
+    seen: list[PublishRecord] = []
+    publish(PLAN, backend, on_record=seen.append)
+    first = seen[0]
+    assert first.outcome == "publishing"
+    assert states(first) == ["pending"] * 3
+    assert [d.previous_version for d in first.destinations] == [0, 1, 0]
+    assert seen[-1].outcome == "published"
+    assert len(seen) == 5  # before, after each of three swaps, at the end
+
+
+def test_a_missing_staging_table_or_a_destination_without_history_changes_nothing() -> None:
+    io = tables()
+    del io.tables["lab.shop_wip.zones"]
+    backend = InMemoryPublisher(io)
+    with pytest.raises(PlanError, match=r"staging tables missing.*lab\.shop_wip\.zones"):
+        publish(PLAN, backend)
+    assert backend.calls == []
+
+    class NoHistory(InMemoryPublisher):
+        def version(self, physical: str) -> int | None:
+            return None if physical == "lab.shop.totals" else super().version(physical)
+
+    unversioned = NoHistory(tables())
+    with pytest.raises(PlanError, match="no table history"):
+        publish(PLAN, unversioned)
+    assert unversioned.calls == []
+
+
+def test_drop_staging_drops_only_after_every_swap_succeeded() -> None:
+    io = tables()
+    record = publish(PLAN, Failing(io, swap="lab.shop.zones"), drop_staging=True)
+    assert record.outcome == "rolled_back"
+    assert all(name in io.tables for name in NEW)
+
+    io = tables()
+    record = publish(PLAN, Failing(io, drop="lab.shop_wip.totals"), drop_staging=True)
+    assert record.outcome == "published"
+    assert set(io.tables) == {*OLD, "lab.shop_wip.totals"}
+    assert record.error.startswith("staging tables not dropped: lab.shop_wip.totals")
