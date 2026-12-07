@@ -431,7 +431,8 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     Before any claim the worker compares its code revision (``options['revision']``, else the Git commit of
     ``project_root``) with the one the queue opened with, and follows ``revision_policy`` (default ``refuse``) when they
     differ (:func:`bricksmith.runner.queue_revision.decide`): refused, it returns at once with no claim; adopted, it
-    runs the frozen rows with ``plan``'s entries. The decision is logged and returned on ``WorkerSummary.revision``.
+    runs the frozen rows with ``plan``'s entries; pinned, with the opening revision's plan and code. The decision is
+    logged and returned on ``WorkerSummary.revision``.
     """
     from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
     from bricksmith.runner.queue_revision import decide  # noqa: PLC0415 - the policy imports this module
@@ -445,7 +446,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     setup = decide(store.rows(run_id), plan, project_root, running=running, worker=owner, policy=revision_policy)
     if setup.decision.refused:
         return WorkerSummary(owner, revision=setup.decision)
-    plan, project_root = setup.plan, setup.root
+    plan, project_root, options["revision"] = setup.plan, setup.root, setup.revision
     entries = {e.task_id: e for e in plan.entries}
     execute = task_worker(
         plan, project_root=project_root, execution=execution, table_io=table_io, run_id=run_id, **options

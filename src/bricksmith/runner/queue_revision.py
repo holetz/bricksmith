@@ -9,7 +9,11 @@ and the project's :class:`RevisionPolicy`:
 - a worker on another revision (an ``unknown`` or ``+dirty`` revision counts as another) follows the policy:
   ``refuse`` (the default) returns without claiming; ``adopt-if-compatible`` runs the frozen rows with the worker's
   own plan and code when every frozen task, its action and its dependencies are unchanged in that plan (tasks the
-  new plan adds are allowed and not queued), and refuses otherwise.
+  new plan adds are allowed and not queued), and refuses otherwise; ``pin`` resolves the opening revision through
+  the policy's ``artifact`` to :class:`PinnedRevision` (that revision's plan and the directory of its code, such as
+  an unpacked versioned wheel) and runs the frozen rows from it, stamping the opening revision as provenance. A pin
+  is refused when the opening revision is ``unknown`` or ``+dirty``, when ``artifact`` fails, or when the pinned
+  plan is not the frozen one.
 
 The decision is logged once per worker on the ``bricksmith.runner.queue`` logger and returned on
 :attr:`bricksmith.runner.queue.WorkerSummary.revision`.
@@ -24,9 +28,10 @@ from typing import TYPE_CHECKING
 from bricksmith.errors import ValidationError
 from bricksmith.plan.model import RUN
 from bricksmith.runner.queue import SKIPPED
+from bricksmith.storage.provenance import UNKNOWN
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
     from pathlib import Path
 
     from bricksmith.plan import Plan
@@ -36,14 +41,18 @@ if TYPE_CHECKING:
 REFUSE = "refuse"
 #: Policy: a worker on another revision runs the frozen rows when its plan still contains them unchanged.
 ADOPT_IF_COMPATIBLE = "adopt-if-compatible"
+#: Policy: a worker on another revision runs the frozen rows from the opening revision's artifact.
+PIN = "pin"
 #: The policies a project may declare.
-POLICIES = (REFUSE, ADOPT_IF_COMPATIBLE)
+POLICIES = (REFUSE, ADOPT_IF_COMPATIBLE, PIN)
 #: Decision: the queue recorded no revision, so no policy applies.
 LEGACY = "legacy"
 #: Decision: the worker runs the revision the queue opened with.
 SAME = "same"
 #: Decision: the worker runs the frozen rows with its own plan and code.
 ADOPTED = "adopted"
+#: Decision: the worker runs the frozen rows from the opening revision's artifact.
+PINNED = "pinned"
 #: Decision: the worker claims nothing.
 REFUSED = "refused"
 
@@ -51,15 +60,30 @@ _LOG = logging.getLogger("bricksmith.runner.queue")
 
 
 @dataclass(frozen=True)
+class PinnedRevision:
+    """The opening revision as a worker can run it: its plan and the directory its task code loads from."""
+
+    plan: Plan
+    root: Path | str
+
+
+@dataclass(frozen=True)
 class RevisionPolicy:
-    """What a worker on another code revision than its queue's does: ``mode`` is one of :data:`POLICIES`."""
+    """What a worker on another code revision than its queue's does: ``mode`` is one of :data:`POLICIES`.
+
+    ``artifact`` resolves a revision to its :class:`PinnedRevision`; ``pin`` needs it.
+    """
 
     mode: str = REFUSE
+    artifact: Callable[[str], PinnedRevision] | None = None
 
     def __post_init__(self) -> None:
-        """Refuse an unknown mode."""
+        """Refuse an unknown mode, and a pin with nothing to resolve the opening revision."""
         if self.mode not in POLICIES:
             msg = f"unknown revision policy {self.mode!r}; choose one of {', '.join(POLICIES)}"
+            raise ValidationError(msg)
+        if self.mode == PIN and self.artifact is None:
+            msg = "the pin revision policy needs an artifact resolver"
             raise ValidationError(msg)
 
 
@@ -89,12 +113,16 @@ class RevisionDecision:
 
 @dataclass(frozen=True)
 class WorkerSetup:
-    """What a worker runs after its decision: the plan, the code root and the fingerprint its rows must carry."""
+    """What a worker runs after its decision.
+
+    The plan, the code root, the fingerprint its rows must carry and the revision its writes record.
+    """
 
     decision: RevisionDecision
     plan: Plan
     root: Path | str
     fingerprint: str
+    revision: str
 
 
 def compatibility(rows: Sequence[QueueRow], plan: Plan) -> str:
@@ -130,10 +158,14 @@ def decide(  # noqa: PLR0913 - the queue, the worker and the policy
     opened = rows[0].revision if rows else ""
     fingerprint = rows[0].plan_fingerprint if rows else plan.fingerprint
 
-    def setup(action: str, reason: str = "", *, adopt: bool = False) -> WorkerSetup:
+    def setup(
+        action: str, reason: str = "", *, adopt: bool = False, pinned: PinnedRevision | None = None
+    ) -> WorkerSetup:
         decision = RevisionDecision(worker, opened, running, chosen.mode, action, reason)
         _log(decision)
-        return WorkerSetup(decision, plan, root, fingerprint if adopt else plan.fingerprint)
+        if pinned is not None:
+            return WorkerSetup(decision, pinned.plan, pinned.root, fingerprint, opened)
+        return WorkerSetup(decision, plan, root, fingerprint if adopt else plan.fingerprint, running)
 
     if not opened:
         return setup(LEGACY)
@@ -142,7 +174,23 @@ def decide(  # noqa: PLR0913 - the queue, the worker and the policy
     if chosen.mode == ADOPT_IF_COMPATIBLE:
         reason = compatibility(rows, plan)
         return setup(REFUSED, reason) if reason else setup(ADOPTED, adopt=True)
+    if chosen.mode == PIN and chosen.artifact is not None:
+        pinned, reason = _pin(chosen.artifact, opened, fingerprint)
+        return setup(PINNED, pinned=pinned) if pinned is not None else setup(REFUSED, reason)
     return setup(REFUSED, "the policy refuses another revision")
+
+
+def _pin(artifact: Callable[[str], PinnedRevision], opened: str, fingerprint: str) -> tuple[PinnedRevision | None, str]:
+    """Return the opening revision's artifact, or ``None`` and why it cannot be pinned."""
+    if opened == UNKNOWN or opened.endswith("+dirty"):
+        return None, f"the opening revision {opened} cannot be pinned"
+    try:
+        pinned = artifact(opened)
+    except Exception as error:  # noqa: BLE001 - any resolver failure refuses the pin, with its cause
+        return None, f"the artifact of {opened} could not be resolved: {error}"
+    if pinned.plan.fingerprint != fingerprint:
+        return None, f"the artifact of {opened} plans another run than the frozen one"
+    return pinned, ""
 
 
 def _log(decision: RevisionDecision) -> None:
@@ -158,10 +206,13 @@ __all__ = [
     "ADOPTED",
     "ADOPT_IF_COMPATIBLE",
     "LEGACY",
+    "PIN",
+    "PINNED",
     "POLICIES",
     "REFUSE",
     "REFUSED",
     "SAME",
+    "PinnedRevision",
     "RevisionDecision",
     "RevisionPolicy",
     "WorkerSetup",
