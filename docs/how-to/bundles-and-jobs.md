@@ -237,6 +237,41 @@ targets:
 from the project root of a project with units, it refuses. Moving a resource from one unit to another recreates it:
 the plan's destroy policy blocks that until you review it.
 
+### Contracts between units
+
+A unit deploys whole resources, so an edge crosses units only between jobs of different units: a task that reads a
+producer running in another unit's job. Such an edge needs one of the [cross-job contracts](#splitting-work-across-jobs),
+or validation fails with `cross_unit_edge` ([decision 0034](../decisions/0034-cross-unit-contracts.md)):
+
+```toml
+[jobs.report.contracts]
+"main.raw.*"     = "run_job:load"   # start the other unit's job by name
+"main.ref.codes" = "trigger"        # wait for a table the other unit writes
+"main.sales.fx"  = "external"       # an input this unit acknowledges and does not produce
+```
+
+Inside one bundle `external` still cannot cover a bricksmith job; across units it is the acknowledged input.
+
+A started job of another unit is resolved **by name at deploy time**: `bricksmith bundle plan --unit` and
+`bundle apply` look the job up in the workspace of the selected profile and hand its id to the resource loader. No
+id is written to a project file, and the unit root's `databricks.yml` stays the static file above. A copy that a
+development-mode target deployed for you (`[dev <you>] <name>`) wins over the exact name; no match fails with the
+unit to deploy first, and two jobs with the same name fail until the name is unique. A raw `databricks bundle deploy`
+of a unit that starts another unit's job refuses, pointing to `bricksmith bundle plan --unit`.
+
+Deploy order follows `run_job` contracts: a unit deploys after the units whose jobs it starts. `trigger` and
+`external` are met at run time and impose no order, and units that start each other's jobs fail with `unit_cycle`.
+`bricksmith bundle units` shows each unit's `after` units, every contract between units and the deploy order:
+
+```text
+unit ingest  root=units/ingest
+  jobs.load  (1 of 1 tasks)
+unit serve  root=units/serve  after=ingest
+  jobs.report  (1 of 1 tasks)
+contract run_job: jobs.report (serve) -> jobs.load (ingest)
+deploy order: ingest, serve
+```
+
 ## Declare the monitoring app
 
 The monitoring workspace app (`bricksmith app`) is a Databricks App declared from Python too. Add
