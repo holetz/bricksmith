@@ -5,19 +5,22 @@ from __future__ import annotations
 import json
 import textwrap
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from bricksmith.cli.main import main
-from bricksmith.dab import migrate
+from bricksmith.dab import adapter, migrate
 from bricksmith.dab.build import build_resources
 from bricksmith.dab.spec import UnitSpec, load_settings
-from bricksmith.errors import ConfigError
+from bricksmith.errors import ConfigError, ValidationError
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from pathlib import Path
+
+    from bricksmith.dab.model import ResourceSet
 
 TASKS = {
     "catalogs/main/raw/pull.py": 'class Pull(Task):\n    outputs = "a"\n    def run(self, ctx): ...\n',
@@ -227,3 +230,29 @@ def test_a_payload_without_units_or_of_another_shape_is_refused(tmp_path: Path, 
     path.write_text(content, encoding="utf-8")
     with pytest.raises(ConfigError, match=message):
         migrate.read_before(path)
+
+
+def test_a_unit_keeps_the_addresses_it_is_unbinding(tmp_path: Path) -> None:
+    root = write_project(tmp_path, TWO_UNITS)
+    plain = build_resources(root, unit="ingest").resources
+    kept = build_resources(root, unit="ingest", keep=("jobs.report", "schemas.main_sales")).resources
+    assert {j.key for j in plain.jobs} == {"load"}
+    assert {j.key for j in kept.jobs} == {"load", "report"}
+    assert {s.key for s in kept.schemas if s.managed} == {s.key for s in plain.schemas if s.managed} | {"main_sales"}
+    assert build_resources(root, keep=("jobs.report",)).resources == build_resources(root).resources
+
+
+def test_the_loader_reads_the_kept_addresses(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = write_project(tmp_path, TWO_UNITS)
+    (root / "units" / "ingest").mkdir(parents=True)
+    seen: list[ResourceSet] = []
+    monkeypatch.setattr(adapter, "_require", lambda: None)
+    monkeypatch.setattr(adapter, "to_resources", lambda resources, project: seen.append(resources))  # noqa: ARG005
+    bundle = cast("Any", SimpleNamespace(target=None))
+    adapter.load_resources(bundle, root / "units" / "ingest")
+    monkeypatch.setenv(adapter.UNIT_KEEP_ENV, json.dumps(["jobs.report"]))
+    adapter.load_resources(bundle, root / "units" / "ingest")
+    assert [{j.key for j in resources.jobs} for resources in seen] == [{"load"}, {"load", "report"}]
+    monkeypatch.setenv(adapter.UNIT_KEEP_ENV, '{"jobs.report": 1}')
+    with pytest.raises(ValidationError, match="JSON list of resource addresses"):
+        adapter.load_resources(bundle, root / "units" / "ingest")
