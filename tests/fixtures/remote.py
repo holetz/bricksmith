@@ -17,7 +17,7 @@ import pytest
 
 from bricksmith.clients import Clients
 from bricksmith.context import ExecutionContext, resolve_context
-from bricksmith.env import load_dotenv
+from bricksmith.env import KEY_RUN_REMOTE_TESTS, load_dotenv
 from bricksmith.preflight import (
     _managed_volume_type,  # pyright: ignore[reportPrivateUsage]
     create_owned_schema,
@@ -28,7 +28,7 @@ from bricksmith.preflight import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-OPT_IN = "BRICKSMITH_RUN_REMOTE_TESTS"
+OPT_IN = KEY_RUN_REMOTE_TESTS
 ROOT = Path(__file__).resolve().parents[2]
 
 
