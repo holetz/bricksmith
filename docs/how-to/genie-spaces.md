@@ -168,6 +168,46 @@ deployed. Nothing is truncated silently.
 | An extra field that is not JSON, names a modeled field, is already rendered or reaches no object | `genie_extra` |
 | A declaration file outside the project, missing, failing to import or defining no space | `genie_load` |
 
+## Check the SQL and benchmarks offline
+
+`bundle genie-check` reads the example SQL, the benchmark SQL and the benchmark list of every declared space before
+anything is deployed. It renders the spaces for the selected target, so each source is checked under its physical name:
+a query that names `main.sales.orders` where the target maps it to `dev_main.sales.orders` is reported.
+
+```bash
+bricksmith --target dev bundle genie-check --project .                                  # offline, no workspace
+bricksmith --target dev bundle genie-check --project . --columns columns.json           # plus column references
+bricksmith --profile <profile> --target dev bundle genie-check --project . --explain --warehouse-id <id>
+```
+
+Every example and benchmark statement must be one query (`SELECT`, `WITH`, `VALUES` or `TABLE`) and read only the
+space's own table and metric view sources. `--columns` takes a JSON object of table identifier to column names; with it,
+a qualified reference such as `o.discount` whose table lacks the column is an error. Unqualified columns are never
+guessed.
+
+`--explain` also runs `EXPLAIN` for every statement on the named warehouse, which catches what the offline reading
+cannot (types, functions, unqualified columns). Nothing runs for results. It needs `--warehouse-id`, an explicit
+`--profile` (the `DEFAULT` profile is never used) and the `sdk` extra; an example's parameters are passed their first
+default value, or NULL.
+
+The benchmark lint follows the guidance for benchmarks: phrasings that share the same SQL are one question, a space needs
+at least five questions and each question two to four phrasings, and the SQL is the ground truth. It reads the
+declaration itself, so a space over the 500 limit is reported here as well as by `genie_limit`.
+
+| Check | Severity | Code |
+|---|---|---|
+| A statement that does not parse: an unterminated string or comment, unbalanced parentheses, several statements, not a query | error | `genie_check_sql_parse` |
+| A table that is not a source of the space | error | `genie_check_unknown_table` |
+| With `--columns`, a qualified column its table lacks | error | `genie_check_unknown_column` |
+| With `--explain`, a statement the warehouse cannot plan | error | `genie_check_explain` |
+| More than 500 benchmark phrasings | error | `genie_check_benchmark_limit` |
+| Fewer than five distinct benchmark questions | warning | `genie_check_benchmark_few` |
+| A question with fewer than two or more than four phrasings | warning | `genie_check_benchmark_phrasings` |
+| Ground truth that needs manual review: no SQL, or SQL using `current_date`, `current_timestamp`, `now`, `rand`, `random` or `uuid` | warning | `genie_check_benchmark_review` |
+
+An error exits 4; warnings alone exit 0. `--json` prints `ok`, `explained` (the statements sent to `EXPLAIN`),
+`spaces` (each with its `findings`) and the build's `diagnostics`.
+
 ## Deploy
 
 Deploying is the ordinary bundle flow: `bricksmith.dab:load_resources` adds each space with the `databricks-bundles`
