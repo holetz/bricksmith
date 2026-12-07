@@ -10,6 +10,7 @@ GROUPS: tuple[str, ...] = (
     "bricksmith.description.cli",
     "bricksmith.runner.cli",
     "bricksmith.runner.queue_cli",
+    "bricksmith.runner.milestone_cli",
     "bricksmith.publish.cli",
     "bricksmith.dab.cli",
     "bricksmith.evolution.cli",

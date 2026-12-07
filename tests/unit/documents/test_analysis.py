@@ -14,13 +14,17 @@ from tests.unit.documents.gitrepo import Repo
 if TYPE_CHECKING:
     from pathlib import Path
 
-TESTS = "def test_ratio():\n    pass\n\n\nclass TestX:\n    async def test_nested(self):\n        pass\n"
+TESTS = (
+    "def test_ratio():\n    pass\n\n\ndef _helper():\n    pass\n\n\n"
+    "class TestX:\n    async def test_nested(self):\n        pass\n\n    def test_inner():\n        pass\n"
+)
 
 
 @pytest.fixture
 def repo(tmp_path: Path) -> Repo:
     repo = Repo(tmp_path / "repo")
     repo.write("tests/test_calc.py", TESTS)
+    repo.write("src/calc.py", "def test_like():\n    pass\n")
     repo.commit()
     return repo
 
@@ -58,6 +62,23 @@ def test_missing_cited_test_and_file_fail(repo: Repo) -> None:
         ("test-missing-file", "tests/no.py::t"),
         ("test-citation-syntax", "bad"),
     ]
+
+
+@pytest.mark.parametrize(
+    ("cited", "code"),
+    [
+        ("tests/test_calc.py::NoSuchClass::test_nested", "test-missing"),
+        ("tests/test_calc.py::TestX::test_ratio", "test-missing"),
+        ("tests/test_calc.py::_helper", "test-not-a-test"),
+        ("src/calc.py::test_like", "test-not-a-test"),
+    ],
+)
+def test_citation_that_is_not_a_collected_test_fails(repo: Repo, cited: str, code: str) -> None:
+    assert _codes(repo, GOOD.replace(CITED, cited)) == [(code, cited)]
+
+
+def test_a_method_cited_through_its_class_passes(repo: Repo) -> None:
+    assert _codes(repo, GOOD.replace("test_ratio", "TestX::test_inner")) == []
 
 
 def test_a_test_removed_later_fails(repo: Repo) -> None:
@@ -98,4 +119,5 @@ def test_render_shows_level_and_what_it_allows(repo: Repo) -> None:
 
 def test_parse_test() -> None:
     assert parse_test("a/b.py::c") == ("a/b.py", "c")
+    assert parse_test("a/b.py::C::d") == ("a/b.py", "d")
     assert parse_test("a/b.py") is None
