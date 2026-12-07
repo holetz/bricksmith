@@ -21,6 +21,7 @@ from bricksmith.ops.events import (
     TASK_STARTED,
     RunEvents,
 )
+from bricksmith.ops.runlog import process_identity
 from bricksmith.plan import PlanEntry, check_authorization, validate_plan
 from bricksmith.plan.build import DEFAULT_OPERATION
 from bricksmith.plan.model import RUN
@@ -28,7 +29,13 @@ from bricksmith.runner.context import TaskContext
 from bricksmith.runner.inputs import check_inputs, period_slices
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
-from bricksmith.runner.retry_class import diagnosis, is_out_of_memory
+from bricksmith.runner.retry_class import (
+    DETERMINISTIC_CONDITIONS,
+    deterministic_condition,
+    deterministic_diagnosis,
+    diagnosis,
+    is_out_of_memory,
+)
 from bricksmith.runner.schedule import pick, remaining_paths, weight_of
 from bricksmith.storage.provenance import code_revision
 from bricksmith.tasks.declaration import COMBINES_PARTITIONS, SLICEABLE
@@ -57,11 +64,16 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True)
 class RetryPolicy:
-    """Attempts per task and the wait before each retry; ``BricksmithError`` failures are never retried."""
+    """Attempts per task and the wait before each retry.
+
+    ``BricksmithError``, out-of-memory and deterministic failures (an error condition in ``deterministic``, by default
+    :data:`~bricksmith.runner.retry_class.DETERMINISTIC_CONDITIONS`) are never retried.
+    """
 
     max_attempts: int = 1
     delay: float = 0.0
     backoff: float = 2.0
+    deterministic: tuple[str, ...] = DETERMINISTIC_CONDITIONS
 
     def __post_init__(self) -> None:
         """Reject a policy that would never run a task."""
@@ -146,7 +158,10 @@ class _Worker:
         while True:
             attempts += 1
             if events:
-                events.emit(TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry))
+                events.emit(
+                    TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry),
+                    fields={"process": process_identity()},
+                )  # fmt: skip
             provenance = {
                 "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision,
                 **_coverage(entry, self.execution),
@@ -160,7 +175,12 @@ class _Worker:
                 with collecting() as choices:
                     cls().run(ctx)
             except Exception as error:  # noqa: BLE001 - task code may raise anything
-                if is_out_of_memory(error) or attempts >= self.retry.max_attempts or isinstance(error, BricksmithError):
+                if (
+                    is_out_of_memory(error)
+                    or attempts >= self.retry.max_attempts
+                    or isinstance(error, BricksmithError)
+                    or deterministic_condition(error, self.retry.deterministic) is not None
+                ):
                     return self._raised(entry, error, ctx, attempts, started, _engines(choices))
                 if events:
                     events.emit(
@@ -180,12 +200,16 @@ class _Worker:
         started: float,
         engines: tuple[Mapping[str, object], ...],
     ) -> TaskResult:
-        """Return the ``failed`` result of a task whose error ends its attempts; memory gets its own diagnosis."""
-        memory = is_out_of_memory(error)
+        """Return the ``failed`` result of a task whose error ends its attempts, diagnosing memory and determinism."""
+        if is_out_of_memory(error):
+            reason, record = "out of memory", diagnosis(error, self.execution.compute, attempts)
+        elif (condition := deterministic_condition(error, self.retry.deterministic)) is not None:
+            reason, record = "deterministic failure", deterministic_diagnosis(error, condition, attempts)
+        else:
+            reason, record = "task raised", _error(error)
         return TaskResult(
-            entry.task_id, FAILED, "out of memory" if memory else "task raised", attempts,
-            diagnosis(error, self.execution.compute, attempts) if memory else _error(error), (), tuple(ctx.writes),
-            time.monotonic() - started, feature_engines=engines,
+            entry.task_id, FAILED, reason, attempts, record, (), tuple(ctx.writes), time.monotonic() - started,
+            feature_engines=engines,
         )  # fmt: skip
 
     def _seed(self, entry: PlanEntry, started: float) -> TaskResult | None:
@@ -438,7 +462,9 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:
-        stream.emit(RUN_STARTED, fields={"concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries)})
+        stream.emit(RUN_STARTED, fields={
+            "concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries), "process": process_identity(),
+        })  # fmt: skip
     results: dict[str, TaskResult] = {}
     pending = [e for e in plan.entries if e.action == RUN]
     for entry in plan.entries:

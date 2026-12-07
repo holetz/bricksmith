@@ -14,6 +14,8 @@ changed meanwhile refuses the rest and names what was already written.
   and leave the marked task alone; one still blocked by another failure is blocked again by the worker.
 - :func:`reopen` returns a finished task (``succeeded``, ``failed``, ``blocked`` or an ``excluded`` skip) and every
   finished descendant to ``pending``, with claims and results cleared; it refuses while any of them is claimed.
+- :func:`reopen_states` returns every ``failed`` and/or ``blocked`` task of the run to ``pending`` the same way; it
+  needs no plan, since the rows carry their dependencies.
 """
 
 from __future__ import annotations
@@ -66,6 +68,7 @@ MARKABLE_STATES = (PENDING, FAILED, BLOCKED)
 FINISHED = (SUCCEEDED, FAILED, BLOCKED)
 _RESET: Mapping[str, object] = {
     "state": PENDING, "owner": "", "token": "", "lease_until": 0.0, "claims": 0, "result": "", "origin": QUEUE,
+    "reclaims": 0, "suspect": False,
 }  # fmt: skip
 _UNBLOCK: Mapping[str, object] = {"state": PENDING, "result": "", "origin": QUEUE}
 
@@ -246,6 +249,33 @@ def reopen(  # noqa: PLR0913 - the queue, the task and the operator's inputs
     return _write(store, "reopen", run_id, task_id, "", changes, (), apply=apply, clock=clock)
 
 
+def reopen_states(  # noqa: PLR0913 - the queue, the states to reopen and the operator's inputs
+    store: QueueStore,
+    run_id: str,
+    *,
+    failed: bool = True,
+    blocked: bool = True,
+    apply: bool = False,
+    clock: Callable[[], float] = time.time,
+) -> QueueMark:
+    """Return every ``failed`` (with ``failed``) and ``blocked`` (with ``blocked``) task of ``run_id`` to ``pending``.
+
+    Claims, reclaims, the suspect flag, results and origin are cleared, as :func:`reopen` does; dependents are written
+    first. Refused without either state, or for a run that is not queued.
+    """
+    states = tuple(state for state, wanted in ((FAILED, failed), (BLOCKED, blocked)) if wanted)
+    if not states:
+        msg = "reopen needs failed, blocked or both"
+        raise QueueMarkError(msg)
+    rows = store.rows(run_id)
+    if not rows:
+        msg = f"run {run_id} is not queued"
+        raise QueueMarkError(msg)
+    targets = sorted((r for r in rows if r.state in states), key=lambda r: -r.position)
+    changes = tuple((r, dict(_RESET)) for r in targets)
+    return _write(store, "reopen", run_id, "", "/".join(states), changes, (), apply=apply, clock=clock)
+
+
 def _rows(plan: Plan, store: QueueStore, run_id: str) -> list[QueueRow]:
     rows = store.rows(run_id)
     if not rows:
@@ -385,4 +415,5 @@ __all__ = [
     "mark_excluded",
     "mark_outside",
     "reopen",
+    "reopen_states",
 ]

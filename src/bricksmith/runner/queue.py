@@ -9,8 +9,10 @@ so a restarted run continues; another plan under the same run id is refused.
 lease (a compare-and-set guarded by "pending, or claimed with an expired lease", confirmed by reading back the fresh
 fencing token it wrote), runs it with the task worker :func:`bricksmith.runner.execute.run_plan` uses, renews the lease
 from a heartbeat thread while it runs and stores the result fenced by the token. A worker that vanishes leaves its row
-claimed; once the lease expires another worker reclaims it, and the stale worker can neither renew nor finish it. The
-worker returns when no entry is pending or claimed. :func:`queue_report` rebuilds the run's
+claimed; once the lease expires another worker reclaims it, and the stale worker can neither renew nor finish it. A
+row whose claim is lost a second time is not reclaimed again: it becomes ``suspect`` and runs alone, once (no other
+row is claimed while it waits or runs); a suspect whose claim is lost again fails with ``suspect_lost``. The
+worker returns when every entry is finished. :func:`queue_report` rebuilds the run's
 :class:`~bricksmith.runner.report.RunReport` from the rows.
 
 Every row carries its origin: ``queue`` for a result a worker stored, or an operator mark of
@@ -58,6 +60,8 @@ SUCCEEDED = "succeeded"
 FAILED = "failed"
 BLOCKED = "blocked"
 SKIPPED = "skipped"
+#: A row whose claim was lost twice: it waits to run alone, once.
+SUSPECT = "suspect"
 #: The states a row never leaves.
 TERMINAL = (SUCCEEDED, FAILED, BLOCKED, SKIPPED)
 #: The origin of a row a worker stored, or that nobody marked.
@@ -67,13 +71,19 @@ OUTSIDE = "outside"
 #: The origin of a task an operator took out of this run.
 EXCLUDED = "excluded"
 #: The fields :meth:`QueueStore.mark` may change.
-MARKABLE = frozenset({"state", "result", "origin", "owner", "token", "lease_until", "claims"})
+MARKABLE = frozenset({"state", "result", "origin", "owner", "token", "lease_until", "claims", "reclaims", "suspect"})
 #: The default lease of a claim, in seconds.
 LEASE_SECONDS = 300.0
 #: The exit code of a worker process whose timed-out task did not stop: restart a worker; the lease expires on its own.
 EXIT_TASK_STILL_RUNNING = 75
 #: The error code of a task result that exceeded its ceiling.
 TASK_TIMEOUT = "task_timeout"
+#: The reclaim that would make a row suspect instead: a claim lost this many times is not taken over again.
+SUSPECT_RECLAIMS = 2
+#: The error code of a suspect whose claim was lost again.
+SUSPECT_LOST = "suspect_lost"
+#: The error code of a task claimed more often than its attempt budget allows.
+ATTEMPTS_EXHAUSTED = "attempts_exhausted"
 
 
 class QueueConflictError(BricksmithError):
@@ -107,10 +117,26 @@ class QueueRow:
     updated: float = 0.0
     origin: str = QUEUE
     opened: float = 0.0
+    reclaims: int = 0
+    suspect: bool = False
 
     def claimable(self, now: float) -> bool:
-        """Tell whether a worker may claim the row now: pending, or claimed under an expired lease."""
-        return self.state == PENDING or (self.state == CLAIMED and self.lease_until < now)
+        """Tell whether a worker may claim the row now.
+
+        Pending or suspect, or claimed under an expired lease when taking it over is not its
+        :data:`SUSPECT_RECLAIMS`-th reclaim and the row is not a suspect already.
+        """
+        if self.state in (PENDING, SUSPECT):
+            return True
+        return self.lost(now) and not self.suspect and self.reclaims + 1 < SUSPECT_RECLAIMS
+
+    def lost(self, now: float) -> bool:
+        """Tell whether the row is claimed under a lease that expired before ``now``."""
+        return self.state == CLAIMED and self.lease_until < now
+
+    def live(self, now: float) -> bool:
+        """Tell whether the row is claimed under a lease still running at ``now``."""
+        return self.state == CLAIMED and self.lease_until >= now
 
 
 class QueueStore(Protocol):
@@ -129,7 +155,10 @@ class QueueStore(Protocol):
         ...
 
     def claim(self, row: QueueRow, *, now: float, owner: str, fence: str, lease_until: float) -> None:
-        """Mark the row claimed by ``owner`` under ``fence`` when it is claimable at ``now``; else change nothing."""
+        """Mark the row claimed by ``owner`` under ``fence`` when :meth:`QueueRow.claimable` at ``now``; else nothing.
+
+        Taking over an expired claim counts one more ``reclaims``.
+        """
         ...
 
     def renew(self, row: QueueRow, *, fence: str, lease_until: float, now: float) -> None:
@@ -189,7 +218,7 @@ class MemoryQueueStore:
             if current is not None and current.claimable(now):
                 self._rows[key] = replace(
                     current, state=CLAIMED, owner=owner, token=fence, lease_until=lease_until,
-                    claims=current.claims + 1, updated=now,
+                    claims=current.claims + 1, reclaims=current.reclaims + (current.state == CLAIMED), updated=now,
                 )  # fmt: skip
 
     def renew(self, row: QueueRow, *, fence: str, lease_until: float, now: float) -> None:
@@ -231,6 +260,8 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     durations: Mapping[str, float] | None = None,
     now: float | None = None,
     preflight: QueuePreflight | None = None,
+    runlog: Path | None = None,
+    alive: Callable[[str], bool | None] | None = None,
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
@@ -241,6 +272,11 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     errors. With ``preflight``, a new queue opens only when the plan passes it
     (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise, with no row written); a restart does
     not run it again.
+
+    Opening and adopting both run the reaper (:func:`bricksmith.runner.queue_reap.reap_queue`, applied at ``now``):
+    claims of dead workers go to ``suspect`` and, with ``runlog`` (the project's run log store), run records whose
+    process ended are closed as ``abandoned``. ``alive`` replaces the process probe
+    (:func:`~bricksmith.runner.queue_reap.process_alive`).
     """
     if plan.errors:
         msg = "the plan has errors and cannot be queued: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -268,7 +304,10 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     if other or {r.task_id for r in found} != {e.task_id for e in plan.entries}:
         msg = f"run {run_id} is queued from another plan; plan again or use a new run id"
         raise PlanError(msg)
-    return found
+    from bricksmith.runner.queue_reap import process_alive, reap_queue  # noqa: PLC0415 - the reaper imports this module
+
+    reap = reap_queue(store, run_id, now=stamp, alive=alive or process_alive, runlog=runlog, apply=True)
+    return store.rows(run_id) if reap.changes else found
 
 
 def _row(  # noqa: PLR0913 - one row's inputs
@@ -292,16 +331,40 @@ def _row(  # noqa: PLR0913 - one row's inputs
 
 
 @dataclass(frozen=True)
+class AttemptBudget:
+    """How many claims a run may spend: ``task`` per row, ``queue`` over all its rows; ``None`` is unbounded."""
+
+    task: int | None = None
+    queue: int | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a budget below one claim."""
+        if any(value is not None and value < 1 for value in (self.task, self.queue)):
+            msg = "an attempt budget needs task >= 1 and queue >= 1 when set"
+            raise ValidationError(msg)
+
+    def queue_spent(self, rows: Sequence[QueueRow]) -> bool:
+        """Tell whether the run's claims reached the queue budget."""
+        return self.queue is not None and sum(r.claims for r in rows) >= self.queue
+
+    def task_spent(self, row: QueueRow) -> bool:
+        """Tell whether the claim just taken on ``row`` is beyond the task budget."""
+        return self.task is not None and row.claims > self.task
+
+
+@dataclass(frozen=True)
 class WorkerSummary:
     """What one worker did: the tasks it ran to a stored result, those whose lease it lost, those that timed out.
 
-    A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``.
+    A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``. ``exhausted`` tells that
+    the worker stopped because the run reached its queue attempt budget, leaving the rest unfinished.
     """
 
     worker_id: str
     ran: tuple[str, ...] = ()
     lost: tuple[str, ...] = ()
     timed_out: tuple[str, ...] = ()
+    exhausted: bool = False
 
 
 def default_worker_id() -> str:
@@ -325,6 +388,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     ceilings: TaskCeilings | None = None,
     cancel: Callable[[str], object] | None = None,
     exit_process: Callable[[int], object] = os._exit,
+    budget: AttemptBudget | None = None,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -344,6 +408,10 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     Still running: the worker calls ``exit_process(EXIT_TASK_STILL_RUNNING)`` (default :func:`os._exit`), so no second
     attempt ever starts in a process where the first may still write; should that call return,
     :class:`TaskStillRunningError` is raised. A claim past ``max_attempts`` fails without running.
+
+    With ``budget`` a claim beyond :attr:`AttemptBudget.task` fails the task with the error code
+    ``attempts_exhausted`` without running it, and once the run's claims reach :attr:`AttemptBudget.queue` the worker
+    claims nothing more and returns with ``exhausted`` set.
     """
     from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
 
@@ -361,31 +429,58 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     timed_out: list[str] = []
     while True:
         rows = _checked_rows(plan, store, run_id)
-        if _settle_blocked(store, rows, clock()):
+        if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
             continue
         if all(r.state in TERMINAL for r in rows):
             return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out))
+        if budget is not None and budget.queue_spent(rows):
+            return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out), exhausted=True)
         claimed = lease.claim(rows)
         if claimed is None:
             wait(poll_seconds)
             continue
         row, fence = claimed
+        if budget is not None and budget.task_spent(row):
+            (ran if lease.finish(row, fence, _exhausted(row.task_id, budget)) else lost).append(row.task_id)
+            continue
         entry = entries[row.task_id]
         if ceilings is None:
             result = lease.hold(row, fence, lambda e=entry: execute(e))
         else:
             attempt = _bounded(lease, row, fence, lambda e=entry: execute(e), ceilings, cancel)
-            if attempt.timed_out:
-                timed_out.append(row.task_id)
-            if not attempt.stopped:
-                exit_process(EXIT_TASK_STILL_RUNNING)
-                msg = f"{row.task_id} exceeded its ceiling and did not stop; this process must not claim again"
-                raise TaskStillRunningError(msg)
-            if attempt.result is None:
-                lease.release(row, fence)
+            result = _settle_attempt(lease, row, fence, attempt, timed_out, exit_process)
+            if result is None:
                 continue
-            result = attempt.result
         (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
+
+
+def _settle_attempt(  # noqa: PLR0913, PLR0917 - the claim, its bounded attempt and the worker's tallies
+    lease: _Lease,
+    row: QueueRow,
+    fence: str,
+    attempt: _Attempt,
+    timed_out: list[str],
+    exit_process: Callable[[int], object],
+) -> TaskResult | None:
+    """Return the bounded attempt's result to store, or ``None`` once the claim was released for the next attempt.
+
+    An attempt that did not stop ends the process (:data:`EXIT_TASK_STILL_RUNNING`), or raises when that returns.
+    """
+    if attempt.timed_out:
+        timed_out.append(row.task_id)
+    if not attempt.stopped:
+        exit_process(EXIT_TASK_STILL_RUNNING)
+        msg = f"{row.task_id} exceeded its ceiling and did not stop; this process must not claim again"
+        raise TaskStillRunningError(msg)
+    if attempt.result is None:
+        lease.release(row, fence)
+    return attempt.result
+
+
+def _exhausted(task_id: str, budget: AttemptBudget) -> TaskResult:
+    message = f"claimed more than its budget of {budget.task} attempts"
+    error = {"code": ATTEMPTS_EXHAUSTED, "message": message, "type": "AttemptsExhausted"}
+    return TaskResult(task_id, FAILED, message, attempts=budget.task or 0, error=error)
 
 
 def _checked_rows(plan: Plan, store: QueueStore, run_id: str) -> list[QueueRow]:
@@ -412,9 +507,45 @@ def _settle_blocked(store: QueueStore, rows: Sequence[QueueRow], now: float) -> 
     return found
 
 
+def lost_claim(row: QueueRow, *, immediate: bool = False) -> dict[str, object] | None:
+    """Return the changes that settle the lost claim ``row``, or ``None`` when another worker may simply take it over.
+
+    A suspect fails with :data:`SUSPECT_LOST`; a claim lost for the :data:`SUSPECT_RECLAIMS`-th time (or at once with
+    ``immediate``, the reaper's rule) becomes ``suspect`` with its owner, token and lease cleared.
+    """
+    if row.suspect:
+        message = "its claim was lost again while it ran alone as a suspect"
+        error = {"code": SUSPECT_LOST, "message": message, "type": "SuspectLost"}
+        result = TaskResult(row.task_id, FAILED, message, attempts=row.claims, error=error)
+        return {"state": FAILED, "result": _result_json(result), "owner": "", "token": "", "lease_until": 0.0}
+    if immediate or row.reclaims + 1 >= SUSPECT_RECLAIMS:
+        return {
+            "state": SUSPECT, "suspect": True, "reclaims": row.reclaims + 1, "owner": "", "token": "",
+            "lease_until": 0.0,
+        }  # fmt: skip
+    return None
+
+
+def settle_lost(store: QueueStore, rows: Sequence[QueueRow], now: float) -> bool:
+    """Settle every lost claim that may not be taken over (:func:`lost_claim`); tell whether one was written."""
+    found = False
+    for row in rows:
+        changes = lost_claim(row) if row.lost(now) else None
+        if changes is not None:
+            store.mark(row, changes=changes, now=now)
+            found = True
+    return found
+
+
 def _ready(rows: Sequence[QueueRow], now: float) -> list[QueueRow]:
+    """Return the rows a worker may claim now, best first; a suspect runs alone, so it waits for no live claim."""
+    if any(r.suspect and r.live(now) for r in rows):
+        return []
     states = {r.task_id: r.state for r in rows}
     ready = [r for r in rows if r.claimable(now) and all(states.get(d) in (SUCCEEDED, SKIPPED) for d in r.depends_on)]
+    suspects = [r for r in ready if r.state == SUSPECT]
+    if suspects:
+        ready = [] if any(r.live(now) for r in rows) else suspects
     return sorted(ready, key=lambda r: (-r.priority, r.position))
 
 
@@ -478,9 +609,9 @@ class _Lease:
         return mine is not None and mine.token == fence and mine.state == state
 
     def release(self, row: QueueRow, fence: str) -> None:
-        """Give the claim up at once: a fenced renewal to a lease already expired, so the next claim may take it."""
-        now = self.clock()
-        self.store.renew(row, fence=fence, lease_until=now - 1.0, now=now)
+        """Give the claim up at once: store the row back as waiting under the fence; the next claim is no reclaim."""
+        waiting = SUSPECT if row.suspect else PENDING
+        self.store.finish(row, fence=fence, state=waiting, result="", now=self.clock())
 
 
 @dataclass(frozen=True)
@@ -561,6 +692,7 @@ def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
 
 
 __all__ = [
+    "ATTEMPTS_EXHAUSTED",
     "BLOCKED",
     "CLAIMED",
     "EXCLUDED",
@@ -573,8 +705,12 @@ __all__ = [
     "QUEUE",
     "SKIPPED",
     "SUCCEEDED",
+    "SUSPECT",
+    "SUSPECT_LOST",
+    "SUSPECT_RECLAIMS",
     "TASK_TIMEOUT",
     "TERMINAL",
+    "AttemptBudget",
     "MemoryQueueStore",
     "QueueConflictError",
     "QueueRow",
@@ -583,7 +719,9 @@ __all__ = [
     "WorkerSummary",
     "default_worker_id",
     "freeze_plan",
+    "lost_claim",
     "markable_changes",
     "queue_report",
     "run_worker",
+    "settle_lost",
 ]
