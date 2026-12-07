@@ -25,13 +25,17 @@ class ArgumentError(ValueError):
 
 @dataclass(frozen=True)
 class Tool:
-    """One read-only tool: its name, description, JSON input schema and handler."""
+    """One read-only tool: its name, description, JSON input schema and handler.
+
+    ``idempotent`` is false for a tool whose repeated call leaves a new trace (a Genie conversation), never a write.
+    """
 
     name: str
     description: str
     properties: Mapping[str, Mapping[str, Any]]
     handler: Handler
     required: tuple[str, ...] = ()
+    idempotent: bool = True
 
     @property
     def input_schema(self) -> dict[str, Any]:
@@ -51,7 +55,7 @@ class Tool:
             "name": self.name,
             "description": self.description,
             "inputSchema": self.input_schema,
-            "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True},
+            "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": self.idempotent},
         }
 
     def check(self, arguments: object) -> dict[str, Any]:
