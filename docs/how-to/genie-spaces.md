@@ -158,7 +158,12 @@ needs an explicit profile and:
    to the candidate body, otherwise one is created (the label defaults to the target; two spaces with the same title
    block the run);
 2. benchmarks the rehearsal space and, when one is deployed under the declared title, the published space;
-3. compares verdicts by stable benchmark key: a question that passes in the published space and fails in the candidate
+3. compares verdicts by stable benchmark key. The eval results carry only the question text, so the published run is
+   keyed through the published space's own benchmark ids, read from its serialized body
+   (`genie.get_space(include_serialized_space=True)`, which needs CAN EDIT): a benchmark reworded since the deploy still
+   meets its candidate by `id`. A benchmark with no `id`, or an unreadable body (reported as a note, matching by
+   question text), can only meet by text; a key present in only one run is listed as an `unmatched` finding and does not
+   fail the run. Reading the serialized body on the free tier is unproven here. A question that passes in the published space and fails in the candidate
    is a regression and the command exits 4, as does a run that does not finish `DONE`;
 4. trashes the rehearsal space unless `--keep` is given, even when a benchmark fails.
 
