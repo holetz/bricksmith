@@ -219,11 +219,14 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     keys: Mapping[str, str] | None = None,
     keep: bool = False,
     timeout: float = 1200.0,
+    revision: str = "",
+    target: str = "",
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> RehearsalReport:
     """Create or adopt the rehearsal space, benchmark it and the published space, compare, and trash the rehearsal.
 
-    Results are stored under ``history/candidate`` and ``history/published``. The published space is only read.
+    Results are stored under ``history/candidate`` and ``history/published``, stamped with ``revision`` and ``target``.
+    The published space is only read.
     """
     report = RehearsalReport(plan)
     if not plan.ready:
@@ -235,14 +238,17 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     else:
         rehearsal_id = port.create(space, plan.title, warehouse_id)
     report.rehearsal_id = rehearsal_id
+
+    def bench(space_id: str, folder: str) -> BenchmarkResult:
+        return run_benchmark(
+            port, (space.key, space_id), history / folder,
+            timeout=timeout, keys=keys, revision=revision, target=target, now=now,
+        )  # fmt: skip
+
     try:
-        report.candidate = run_benchmark(
-            port, (space.key, rehearsal_id), history / "candidate", timeout=timeout, keys=keys, now=now
-        )
+        report.candidate = bench(rehearsal_id, "candidate")
         if plan.published_id:
-            report.published = run_benchmark(
-                port, (space.key, plan.published_id), history / "published", timeout=timeout, keys=keys, now=now
-            )
+            report.published = bench(plan.published_id, "published")
         if report.candidate.status == DONE and (report.published is None or report.published.status == DONE):
             report.comparison = compare_candidate(
                 report.published.verdicts if report.published else None, report.candidate.verdicts

@@ -13,7 +13,7 @@ import pytest
 
 from bricksmith.cli.main import main
 from bricksmith.dab import genie_rehearsal as rehearsal
-from bricksmith.dab.genie_quality import Answer, EvalRun, RemoteSpace
+from bricksmith.dab.genie_quality import Answer, EvalResult, EvalRun, RemoteSpace
 from bricksmith.dab.genie_rehearsal import SdkRehearsal
 from bricksmith.dab.model import GenieSpaceResource
 from bricksmith.errors import ConfigError, UsageError
@@ -56,8 +56,8 @@ class FakePort:
     def eval_run(self, space_id: str, run_id: str) -> EvalRun:
         return EvalRun(run_id, "DONE")
 
-    def eval_results(self, space_id: str, run_id: str) -> list[tuple[str, str]]:
-        return self.verdicts[space_id]
+    def eval_results(self, space_id: str, run_id: str) -> list[EvalResult]:
+        return [EvalResult(*item) for item in self.verdicts[space_id]]
 
     def create(self, space: GenieSpaceResource, title: str, warehouse_id: str) -> str:
         self.calls.append(("create", title))
@@ -121,6 +121,15 @@ def test_stable_keys_compare_a_reworded_question(tmp_path: Path) -> None:
     keys = {"old wording": "orders", "new wording": "orders"}
     report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", keys=keys, now=lambda: NOW)
     assert [c.question for c in report.comparison.regressions] == ["orders"]
+
+
+def test_both_runs_are_stamped_with_revision_and_target(tmp_path: Path) -> None:
+    port = FakePort({"p": [("a", "GOOD")], "r-new": [("a", "GOOD")]})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])
+    rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", revision="abc", target="dev", now=lambda: NOW)
+    for folder in ("candidate", "published"):
+        stored = json.loads(next((tmp_path / folder).glob("*.json")).read_text(encoding="utf-8"))
+        assert (stored["revision"], stored["target"], stored["mode"]) == ("abc", "dev", "chat")
 
 
 def test_without_a_published_space_nothing_is_compared(tmp_path: Path) -> None:

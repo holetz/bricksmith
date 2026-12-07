@@ -13,7 +13,7 @@ import pytest
 from bricksmith.cli.main import main
 from bricksmith.dab import genie_quality as quality
 from bricksmith.dab.genie import GenieSpaceSpec
-from bricksmith.dab.genie_quality import Answer, EvalRun, RemoteSpace, SdkGenieQuality
+from bricksmith.dab.genie_quality import Answer, EvalResult, EvalRun, RemoteSpace, SdkGenieQuality
 from bricksmith.errors import ConfigError, UsageError, ValidationError
 
 if TYPE_CHECKING:
@@ -30,7 +30,7 @@ class FakePort:
         answers: dict[str, Answer] | None = None,
         identities: dict[str, list[str | None]] | None = None,
         runs: list[str] | None = None,
-        results: list[tuple[str, str]] | None = None,
+        results: list[tuple[str, str]] | list[EvalResult] | None = None,
     ) -> None:
         self.answers = answers or {}
         self.identities = identities or {}
@@ -64,8 +64,8 @@ class FakePort:
     def eval_run(self, space_id: str, run_id: str) -> EvalRun:
         return EvalRun(run_id, self.runs.pop(0) if len(self.runs) > 1 else self.runs[0])
 
-    def eval_results(self, space_id: str, run_id: str) -> list[tuple[str, str]]:
-        return self.results
+    def eval_results(self, space_id: str, run_id: str) -> list[EvalResult]:
+        return [item if isinstance(item, EvalResult) else EvalResult(*item) for item in self.results]
 
 
 def ok(statement: str) -> Answer:
@@ -235,6 +235,46 @@ def test_benchmark_that_does_not_finish_fails_and_is_not_compared(tmp_path: Path
     assert [c.question for c in after.regressions] == ["a"]
 
 
+def test_benchmark_stores_details_revision_target_and_mode(tmp_path: Path) -> None:
+    results = [
+        EvalResult("a", "GOOD", sql="SELECT 1"),
+        EvalResult("b", "BAD", reasons=("RESULT_MISSING_ROWS",), sql="SELECT 2", manual=True),
+        EvalResult("c", "NEEDS_REVIEW"),
+        EvalResult("d", "", status="EVALUATION_FAILED"),
+    ]
+    clock = Clock()
+    result = quality.run_benchmark(
+        FakePort(results=results), ("sales", "s1"), tmp_path, revision="abc123", target="prod",
+        clock=clock, sleep=clock.sleep, now=lambda: datetime(2026, 1, 1, tzinfo=UTC),
+    )  # fmt: skip
+    stored = json.loads(next(tmp_path.glob("*.json")).read_text(encoding="utf-8"))
+    assert (stored["revision"], stored["target"], stored["mode"]) == ("abc123", "prod", "chat")
+    assert stored["verdicts"] == {"a": "pass", "b": "fail", "c": "review", "d": "fail"}
+    assert stored["results"]["b"] == {
+        "assessment": "BAD", "manual": True, "question": "b", "reasons": ["RESULT_MISSING_ROWS"], "sql": "SELECT 2",
+        "status": "DONE", "verdict": "fail",
+    }  # fmt: skip
+    assert stored["results"]["d"]["status"] == "EVALUATION_FAILED"
+    assert result.needs_review == ("c",)
+    assert result.to_dict()["counts"] == {"fail": 2, "pass": 1, "review": 1}
+    assert result.to_dict()["needs_review"] == ["c"]
+    report = quality.Report("sales", "s1", benchmark=result)
+    assert "review 'c': NEEDS_REVIEW, not counted as a pass" in report.to_text()
+
+
+def test_review_is_never_a_pass_and_a_failed_question_regresses(tmp_path: Path) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    bench(FakePort(results=[("a", "GOOD"), ("b", "GOOD")]), tmp_path, start)
+    second = bench(
+        FakePort(results=[EvalResult("a", "NEEDS_REVIEW"), EvalResult("b", "GOOD", status="EVALUATION_FAILED")]),
+        tmp_path,
+        start + timedelta(hours=1),
+    )
+    assert [c.question for c in second.regressions] == ["b"]
+    assert second.to_dict()["counts"]["pass"] == 0
+    assert not second.ok
+
+
 def test_report_text_and_json() -> None:
     report = quality.Report("sales", "s1", samples=[quality.SampleResult("q", ok=False, reason="statement FAILED")])
     assert not report.ok
@@ -295,10 +335,20 @@ class FakeGenie:
         return SimpleNamespace(eval_results=[SimpleNamespace(result_id="r3", question="c")], next_page_token=None)
 
     def genie_get_eval_result_details(self, space_id: str, run_id: str, result_id: str) -> Any:  # noqa: ANN401
+        sql = SimpleNamespace(response="SELECT 1", response_type=SimpleNamespace(value="SQL"))
+        text = SimpleNamespace(response="One.", response_type=SimpleNamespace(value="TEXT"))
         return {
-            "r1": SimpleNamespace(assessment=SimpleNamespace(value="GOOD"), manual_assessment=False),
-            "r2": SimpleNamespace(assessment=SimpleNamespace(value="BAD"), manual_assessment=True),
-            "r3": SimpleNamespace(assessment=SimpleNamespace(value="NEEDS_REVIEW"), manual_assessment=None),
+            "r1": SimpleNamespace(
+                assessment=SimpleNamespace(value="GOOD"), manual_assessment=False, actual_response=[text, sql]
+            ),
+            "r2": SimpleNamespace(
+                assessment=SimpleNamespace(value="BAD"),
+                manual_assessment=True,
+                assessment_reasons=[SimpleNamespace(value="EMPTY_RESULT"), SimpleNamespace(value="LLM_JUDGE_OTHER")],
+            ),
+            "r3": SimpleNamespace(
+                assessment=None, manual_assessment=None, eval_run_status=SimpleNamespace(value="EVALUATION_FAILED")
+            ),
         }[result_id]
 
 
@@ -335,7 +385,11 @@ def test_sdk_adapter_maps_the_workspace_client() -> None:
     assert port.executed_as("absent") is None
     assert port.start_eval("s1") == "e1"
     assert port.eval_run("s1", "e1") == EvalRun("e1", "DONE")
-    assert port.eval_results("s1", "e1") == [("a", "GOOD"), ("b", "BAD"), ("c", "NEEDS_REVIEW")]
+    assert port.eval_results("s1", "e1") == [
+        EvalResult("a", "GOOD", sql="SELECT 1"),
+        EvalResult("b", "BAD", reasons=("EMPTY_RESULT", "LLM_JUDGE_OTHER"), manual=True),
+        EvalResult("c", "", status="EVALUATION_FAILED"),
+    ]
 
 
 def test_sdk_adapter_reports_a_failed_message_without_a_query() -> None:
