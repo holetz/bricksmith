@@ -28,6 +28,7 @@ from bricksmith.runner.context import TaskContext
 from bricksmith.runner.inputs import check_inputs, period_slices
 from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
+from bricksmith.runner.retry_class import diagnosis, is_out_of_memory
 from bricksmith.runner.schedule import pick, remaining_paths, weight_of
 from bricksmith.storage.provenance import code_revision
 from bricksmith.tasks.declaration import COMBINES_PARTITIONS, SLICEABLE
@@ -159,11 +160,8 @@ class _Worker:
                 with collecting() as choices:
                     cls().run(ctx)
             except Exception as error:  # noqa: BLE001 - task code may raise anything
-                if attempts >= self.retry.max_attempts or isinstance(error, BricksmithError):
-                    return TaskResult(
-                        entry.task_id, FAILED, "task raised", attempts, _error(error), (), tuple(ctx.writes),
-                        time.monotonic() - started, feature_engines=_engines(choices),
-                    )  # fmt: skip
+                if is_out_of_memory(error) or attempts >= self.retry.max_attempts or isinstance(error, BricksmithError):
+                    return self._raised(entry, error, ctx, attempts, started, _engines(choices))
                 if events:
                     events.emit(
                         TASK_RETRY, task_id=entry.task_id, attempt=attempts, error=error, targets=_targets(entry)
@@ -172,6 +170,23 @@ class _Worker:
                 wait_for *= self.retry.backoff
             else:
                 return self._observe(cls, entry, ctx, attempts, started, engines=_engines(choices))
+
+    def _raised(  # noqa: PLR0913, PLR0917 - the facts of one failed attempt
+        self,
+        entry: PlanEntry,
+        error: Exception,
+        ctx: TaskContext,
+        attempts: int,
+        started: float,
+        engines: tuple[Mapping[str, object], ...],
+    ) -> TaskResult:
+        """Return the ``failed`` result of a task whose error ends its attempts; memory gets its own diagnosis."""
+        memory = is_out_of_memory(error)
+        return TaskResult(
+            entry.task_id, FAILED, "out of memory" if memory else "task raised", attempts,
+            diagnosis(error, self.execution.compute, attempts) if memory else _error(error), (), tuple(ctx.writes),
+            time.monotonic() - started, feature_engines=engines,
+        )  # fmt: skip
 
     def _seed(self, entry: PlanEntry, started: float) -> TaskResult | None:
         """Copy each staged target's consumed table to its staging name before the task runs; a failure fails it."""
