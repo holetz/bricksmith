@@ -287,9 +287,9 @@ class SdkRehearsal(SdkGenieQuality):
 
 
 def connect(context: ExecutionContext) -> RehearsalPort:
-    """Build the SDK adapter for the context's explicit profile (never a fallback profile)."""
-    if context.profile is None:
-        msg = "genie-rehearse --apply needs an explicit Databricks profile: pass --profile"
+    """Build the SDK adapter for the context's explicit profile or workspace host (never a fallback profile)."""
+    if context.profile is None and context.host is None:
+        msg = "genie-rehearse --apply needs an explicit Databricks profile or workspace host: pass --profile"
         raise ConfigError(msg)
     from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration loaded where used
 

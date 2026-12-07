@@ -6,8 +6,8 @@ from __future__ import annotations
 import json
 import textwrap
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
-from typing import TYPE_CHECKING
 
 import pytest
 
@@ -17,9 +17,6 @@ from bricksmith.dab.genie_quality import Answer, EvalResult, EvalRun, RemoteSpac
 from bricksmith.dab.genie_rehearsal import SdkRehearsal
 from bricksmith.dab.model import GenieSpaceResource
 from bricksmith.errors import ConfigError, UsageError
-
-if TYPE_CHECKING:
-    from pathlib import Path
 
 SPACE = GenieSpaceResource(key="sales", title="Sales", warehouse_id="w", serialized_space='{"version":2}')
 NOW = datetime(2026, 1, 1, tzinfo=UTC)
@@ -192,9 +189,9 @@ def test_sdk_adapter_maps_the_three_writes() -> None:
     assert genie.calls[2] == ("trash", ("s9",), {})
 
 
-def test_connect_needs_an_explicit_profile() -> None:
-    with pytest.raises(ConfigError, match="explicit Databricks profile"):
-        rehearsal.connect(SimpleNamespace(profile=None))  # type: ignore[arg-type]
+def test_connect_needs_an_explicit_profile_or_host() -> None:
+    with pytest.raises(ConfigError, match="explicit Databricks profile or workspace host"):
+        rehearsal.connect(SimpleNamespace(profile=None, host=None))  # type: ignore[arg-type]
 
 
 # -- the command -----------------------------------------------------------------------------------------------------
@@ -264,7 +261,11 @@ def test_cli_apply_reports_a_regression_with_exit_4_and_trashes_the_rehearsal(
     assert payload["regressions"] == 1
     assert payload["changes"][0]["question"] == "orders"  # the stable id, not the wording
     assert port.calls == [("create", "Sales [rehearsal: local]"), ("trash", "r-new")]
-    assert (tmp_path / ".bricksmith" / "genie" / "sales" / "rehearsal" / "candidate").is_dir()
+    candidate = tmp_path / ".bricksmith" / "genie" / "sales" / "rehearsal" / "candidate"
+    assert json.loads(next(candidate.glob("*.json")).read_text(encoding="utf-8"))["revision"] == ""
+    assert command(*args, "--revision", "abc", "--target", "pr") == 4
+    stamps = {(data["revision"], data["target"]) for data in map(json.loads, map(Path.read_text, candidate.glob("*")))}
+    assert ("abc", "pr") in stamps
 
 
 def test_cli_refuses_a_variable_warehouse_unless_one_is_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

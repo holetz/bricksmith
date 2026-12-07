@@ -400,9 +400,21 @@ def test_sdk_adapter_reports_a_failed_message_without_a_query() -> None:
     assert port.ask("s1", "q") == Answer("FAILED", error="no warehouse")
 
 
-def test_connect_needs_an_explicit_profile() -> None:
-    with pytest.raises(ConfigError, match="explicit Databricks profile"):
-        quality.connect(SimpleNamespace(profile=None))  # type: ignore[arg-type]
+def test_connect_needs_an_explicit_profile_or_host(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ConfigError, match="explicit Databricks profile or workspace host"):
+        quality.connect(SimpleNamespace(profile=None, host=None))  # type: ignore[arg-type]
+
+    class FakeClients:
+        def __init__(self, context: object) -> None:
+            self.context = context
+
+        def workspace(self) -> object:
+            return "client"
+
+    monkeypatch.setattr("bricksmith.clients.Clients", FakeClients)
+    port = quality.connect(SimpleNamespace(profile=None, host="https://ci.example.test"))  # type: ignore[arg-type]
+    assert isinstance(port, SdkGenieQuality)
+    assert port.client == "client"
 
 
 # -- the command -----------------------------------------------------------------------------------------------------
@@ -459,6 +471,33 @@ def test_cli_runs_samples_and_benchmark(
     assert payload["samples"][0]["ok"] is True
     assert payload["benchmark"]["regressions"] == 1
     assert port.asked == [("x", "How many orders?")]
+
+
+def test_cli_stamps_the_stored_run_with_revision_and_target(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = project(tmp_path)
+    port = FakePort(
+        answers={"How many orders?": ok("st1")}, identities={"st1": [ME]}, results=[("Order count", "GOOD")]
+    )
+    args = ["--project", str(root), "--space", "sales", "--benchmark", "--revision", "r1", "--target", "prod"]
+    assert run(monkeypatch, port, *args) == 0
+    stored = json.loads(next((root / ".bricksmith" / "genie" / "sales").glob("*.json")).read_text(encoding="utf-8"))
+    assert (stored["revision"], stored["target"]) == ("r1", "prod")
+    assert (
+        run(
+            monkeypatch,
+            port,
+            "--project",
+            str(root),
+            "--space",
+            "sales",
+            "--benchmark",
+            "--history",
+            str(tmp_path / "h2"),
+        )
+        == 0
+    )
+    stored = json.loads(next((tmp_path / "h2").glob("*.json")).read_text(encoding="utf-8"))
+    assert stored["revision"] == ""  # the project is not a git checkout
 
 
 def test_cli_fails_a_sample_and_refuses_bad_input(
