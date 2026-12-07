@@ -265,7 +265,10 @@ task of the same document).
           },
           "line": {
             "minimum": 1,
-            "type": "integer"
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "name": {
             "minLength": 1,
@@ -280,7 +283,10 @@ task of the same document).
           },
           "path": {
             "minLength": 1,
-            "type": "string"
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "scope": {
             "minLength": 1,

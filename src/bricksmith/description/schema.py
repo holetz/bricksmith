@@ -38,8 +38,8 @@ _SCHEMA: dict[str, object] = {
                     "enabled": {"type": "boolean", "default": True},
                     "scope": _NULLABLE_TEXT,
                     "duration_seconds": {"type": ["number", "null"], "minimum": 0},
-                    "path": _TEXT,
-                    "line": {"type": "integer", "minimum": 1},
+                    "path": _NULLABLE_TEXT,
+                    "line": {"type": ["integer", "null"], "minimum": 1},
                     "history": {
                         "description": "Seconds of the task's successful runs, most recent first. Version 2 only.",
                         "type": "array",
