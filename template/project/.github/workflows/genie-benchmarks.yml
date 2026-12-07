@@ -1,0 +1,64 @@
+name: genie-benchmarks
+
+# Benchmarks every Genie agent a pull request touches: each affected agent is rehearsed in a throwaway
+# space built from the pull request's declaration and compared with the published agent. A question
+# that passes in the published agent and fails in the candidate fails the check; NEEDS_REVIEW is
+# reported apart and never counts as a pass. A pull request that touches no agent runs nothing.
+# Production regression runs on a schedule as a job task (a `benchmarks` usage table with
+# `usage_run_benchmarks = True`), not here.
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: genie-benchmarks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  rehearse:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The environment carries the rehearsal workspace: its host is a variable and its token a secret,
+    # never a tracked value. The rehearsal target names the bundle target the agents are declared for.
+    environment: genie-rehearsal
+    env:
+      BRICKSMITH_ENVIRONMENT: ci
+      BRICKSMITH_CI_WORKSPACE_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+      REHEARSAL_TARGET: ${{ vars.GENIE_REHEARSAL_TARGET }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync
+      - name: Affected agents
+        id: affected
+        # A selection that fails selects nothing here, so a broken selection never spends a benchmark.
+        run: |
+          spaces="$(uv run bricksmith tasks affected --base "origin/${{ github.base_ref }}" --only genie_spaces)" || spaces=""
+          echo "spaces=$(echo $spaces)" >> "$GITHUB_OUTPUT"
+      - name: Rehearse and benchmark
+        if: steps.affected.outputs.spaces != ''
+        run: |
+          status=0
+          # The Genie calls need the Databricks SDK, the library's `sdk` extra; it is added for this step only.
+          for space in ${{ steps.affected.outputs.spaces }}; do
+            uv run --with databricks-sdk bricksmith --target "$REHEARSAL_TARGET" bundle genie-rehearse --space "$space" \
+              --label "pr-${{ github.event.pull_request.number }}" --revision "${{ github.event.pull_request.head.sha }}" \
+              --apply || status=1
+          done
+          exit "$status"
+      - name: Keep the stored runs
+        if: always() && steps.affected.outputs.spaces != ''
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: genie-benchmarks
+          path: .bricksmith/genie/
+          if-no-files-found: ignore
