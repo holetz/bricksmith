@@ -510,6 +510,7 @@ class _JobBuilder:
             tags=dict(spec.tags),
             targets=spec.targets,
             cluster=_cluster_resource(cluster) if cluster else None,
+            budget_policy_id=spec.budget_policy,
         )
 
 

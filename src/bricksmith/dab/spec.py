@@ -98,6 +98,7 @@ class JobSpec:
     targets: tuple[str, ...] = ()
     environment: str = ""
     cluster: str = ""
+    budget_policy: str = ""
 
 
 @dataclass(frozen=True)
@@ -221,7 +222,7 @@ def _volume(key: str, raw: object) -> VolumeSpec:
 _JOB_KEYS = {"name", "select", "exclude", "contracts", "schedule", "timezone", "paused", "trigger_tables"}
 _JOB_KEYS |= {"trigger_condition", "trigger_min_seconds", "trigger_wait_seconds", "notify_start", "notify_success"}
 _JOB_KEYS |= {"notify_failure", "run_as_user", "run_as_service_principal", "max_concurrent_runs", "timeout_seconds"}
-_JOB_KEYS |= {"max_retries", "parameters", "tags", "targets", "environment", "cluster"}
+_JOB_KEYS |= {"max_retries", "parameters", "tags", "targets", "environment", "cluster", "budget_policy"}
 
 
 def _job(key: str, raw: object) -> JobSpec:
@@ -257,6 +258,7 @@ def _job(key: str, raw: object) -> JobSpec:
         targets=_list(table, "targets", where),
         environment=_text(table, "environment", where),
         cluster=_text(table, "cluster", where),
+        budget_policy=_text(table, "budget_policy", where),
     )
 
 
