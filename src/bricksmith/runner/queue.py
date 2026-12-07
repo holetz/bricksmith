@@ -260,6 +260,8 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     durations: Mapping[str, float] | None = None,
     now: float | None = None,
     preflight: QueuePreflight | None = None,
+    runlog: Path | None = None,
+    alive: Callable[[str], bool | None] | None = None,
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
@@ -270,6 +272,11 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     errors. With ``preflight``, a new queue opens only when the plan passes it
     (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise, with no row written); a restart does
     not run it again.
+
+    Opening and adopting both run the reaper (:func:`bricksmith.runner.queue_reap.reap_queue`, applied at ``now``):
+    claims of dead workers go to ``suspect`` and, with ``runlog`` (the project's run log store), run records whose
+    process ended are closed as ``abandoned``. ``alive`` replaces the process probe
+    (:func:`~bricksmith.runner.queue_reap.process_alive`).
     """
     if plan.errors:
         msg = "the plan has errors and cannot be queued: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -297,7 +304,10 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     if other or {r.task_id for r in found} != {e.task_id for e in plan.entries}:
         msg = f"run {run_id} is queued from another plan; plan again or use a new run id"
         raise PlanError(msg)
-    return found
+    from bricksmith.runner.queue_reap import process_alive, reap_queue  # noqa: PLC0415 - the reaper imports this module
+
+    reap = reap_queue(store, run_id, now=stamp, alive=alive or process_alive, runlog=runlog, apply=True)
+    return store.rows(run_id) if reap.changes else found
 
 
 def _row(  # noqa: PLR0913 - one row's inputs
