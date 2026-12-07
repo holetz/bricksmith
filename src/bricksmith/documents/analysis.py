@@ -7,6 +7,7 @@ how far its result can be trusted (``level``, 1 to 4) and which named tests prov
 
 from __future__ import annotations
 
+import ast
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -25,8 +26,8 @@ LEVELS: dict[int, tuple[str, str]] = {
     4: ("verified", "rely on the result for a decision or publication; its examples are proven by cited tests"),
 }
 _REPRODUCED, _REVIEWED, _VERIFIED = 2, 3, 4
-_REPRODUCED, _REVIEWED, _VERIFIED = 2, 3, 4
-_TEST = re.compile(r"(?P<path>[^\s:@`]+)::(?:[A-Za-z_]\w*::)*(?P<name>[A-Za-z_]\w*)")
+_TEST = re.compile(r"(?P<path>[^\s:@`]+)::(?P<classes>(?:[A-Za-z_]\w*::)*)(?P<name>[A-Za-z_]\w*)")
+_TEST_FILE = re.compile(r"(?:test_\w*|\w*_test)\.py")
 
 
 @dataclass(frozen=True)
@@ -78,8 +79,32 @@ def record(document: Document) -> Record | None:
 
 def parse_test(text: str) -> tuple[str, str] | None:
     """Return ``(path, name)`` of a test citation ``path::name`` (or ``path::Class::name``), else ``None``."""
+    parts = _parts(text)
+    return (parts[0], parts[2]) if parts else None
+
+
+def _parts(text: str) -> tuple[str, tuple[str, ...], str] | None:
+    """Return ``(path, classes, name)`` of a test citation, else ``None``."""
     match = _TEST.fullmatch(text.strip())
-    return (match["path"], match["name"]) if match else None
+    if match is None:
+        return None
+    return match["path"], tuple(match["classes"].split("::")[:-1]), match["name"]
+
+
+def _resolve(content: bytes, classes: tuple[str, ...], test: str) -> str | None:
+    """Return why ``classes`` and ``test`` do not resolve to a function in the parsed file, else ``None``."""
+    try:
+        body = ast.parse(content).body
+    except (SyntaxError, ValueError):
+        return "does not parse"
+    for name in classes:
+        cls = next((n for n in body if isinstance(n, ast.ClassDef) and n.name == name), None)
+        if cls is None:
+            return f"defines no class {name}"
+        body = cls.body
+    if any(isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef) and n.name == test for n in body):
+        return None
+    return f"defines no test named {test}" + (f" in {'::'.join(classes)}" if classes else "")
 
 
 def validate_record(document: Document) -> list[Finding]:
@@ -123,27 +148,34 @@ def _minimums(name: str, found: Record) -> list[Finding]:
 
 
 def check_tests(git: Git, document: Document, *, target: str) -> list[Finding]:
-    """Return the findings of the cited tests: each must exist, by name, in its file at the ``target`` commit."""
+    """Return the findings of the cited tests: each a ``test*`` function, in its cited classes, in a test file."""
     found = record(document)
     if found is None:
         return []
     name = document.path.as_posix()
     findings: list[Finding] = []
     for cited in found.tests:
-        parsed = parse_test(cited)
+        parsed = _parts(cited)
         if parsed is None:
             message = "a test citation looks like path::name or path::Class::name"
             findings.append(Finding(name, "test-citation-syntax", cited, message))
             continue
-        path, test = parsed
+        path, classes, test = parsed
         blob = git.blob(target, path)
         if blob is None:
             findings.append(Finding(name, "test-missing-file", cited, f"{path} does not exist at the checked revision"))
             continue
+        if _TEST_FILE.fullmatch(path.rsplit("/", 1)[-1]) is None:
+            message = f"{path} is not a test file (test_*.py or *_test.py)"
+            findings.append(Finding(name, "test-not-a-test", cited, message))
+            continue
+        if not test.startswith("test"):
+            findings.append(Finding(name, "test-not-a-test", cited, f"{test} is not a test function (test*)"))
+            continue
         _, content = git.run("cat-file", "blob", blob)
-        pattern = rf"^\s*(?:async\s+)?def\s+{re.escape(test)}\s*\("
-        if re.search(pattern, content.decode("utf-8", "replace"), re.MULTILINE) is None:
-            findings.append(Finding(name, "test-missing", cited, f"{path} defines no test named {test}"))
+        problem = _resolve(content, classes, test)
+        if problem is not None:
+            findings.append(Finding(name, "test-missing", cited, f"{path} {problem}"))
     return findings
 
 
