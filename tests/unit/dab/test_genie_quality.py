@@ -195,6 +195,22 @@ def test_benchmark_stores_runs_and_fails_only_on_pass_to_fail(tmp_path: Path) ->
     assert second.to_dict()["counts"] == {"fail": 2, "pass": 2, "review": 1}
 
 
+def test_benchmark_verdicts_are_keyed_by_the_stable_id(tmp_path: Path) -> None:
+    start = datetime(2026, 1, 1, tzinfo=UTC)
+    clock = Clock()
+
+    def run(results: list[tuple[str, str]], keys: dict[str, str], when: datetime) -> quality.BenchmarkResult:
+        return quality.run_benchmark(
+            FakePort(results=results), ("sales", "s1"), tmp_path,
+            keys=keys, clock=clock, sleep=clock.sleep, now=lambda: when,
+        )  # fmt: skip
+
+    run([("old wording", "GOOD"), ("plain", "GOOD")], {"old wording": "orders"}, start)
+    second = run([("new wording", "BAD"), ("plain", "GOOD")], {"new wording": "orders"}, start + timedelta(hours=1))
+    assert [(c.question, c.before, c.after) for c in second.changes] == [("orders", "pass", "fail")]
+    assert len(second.regressions) == 1
+
+
 def test_benchmark_compares_with_the_latest_run(tmp_path: Path) -> None:
     start = datetime(2026, 1, 1, tzinfo=UTC)
     bench(FakePort(results=[("a", "GOOD")]), tmp_path, start)
