@@ -268,5 +268,8 @@ this session took as the delegated owner; specs in flight at the deadline, as `c
 state; second stalls; and the tokens the run spent per model and agent type, read with
 `components_read(verb="session_cost")` and never summed across tiers; and the
 conductor's own `cq` share, `cqShell` against `cqMcp` and the `fellToShell` verbs, read from
-`components_read(verb="session_digest")`.
+`components_read(verb="session_digest")`. The report ends on `report-mold.md` §The residual sheet,
+printed ready since no human is in the run: every stall, `continue`, `needs-human` NOTE, open PR and
+owed cleanup is a `D<n>` with option A recommended and the exact next command, per
+[questions.md](.agents/quenching/references/specs-develop/questions.md) §The residual sheet.
 **Done when:** the report is printed.

@@ -120,4 +120,8 @@ TOKENS: <worker tokens, with its model tier>
 NOTE: <one line, only if state is not done>
 ```
 
+A `needs-human:` or `needs-merge:` NOTE keeps the worker's compact sheet form
+(`needs-human: D1 <question> | A (recomendada): <option> — <why> | B: <option> | próximo: <exact command>`,
+per `questions.md` §The residual sheet), and one you write takes the same form.
+
 Totals: `SPECS: n done / m total · TOKENS: <per model, never one sum> · AUDIT: clean | <what was found> · BUDGET: within | over <…> | not measured`.
