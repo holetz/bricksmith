@@ -19,6 +19,7 @@ from bricksmith.dab.genie import (
     GenieSpaceSpec,
     JoinSpec,
     TableSource,
+    benchmark_keys,
     render_space,
     space_id,
 )
@@ -295,3 +296,36 @@ def test_adapter_adds_a_native_genie_space(tmp_path: Path) -> None:
     assert json.loads(space.serialized_space)["version"] == 2
     again: Any = load_resources(Bundle(target="dev"), root)
     assert again.genie_spaces["sales"].serialized_space == space.serialized_space
+
+
+def _ids(root: Path, **changes: Any) -> dict[str, str]:  # noqa: ANN401 - field overrides for one declaration
+    resource, errors = render(root, spec(**changes))
+    assert not errors
+    questions = json.loads(resource.serialized_space)["benchmarks"]["questions"]
+    return {q["question"][0]: q["id"] for q in questions}
+
+
+def test_benchmark_id_survives_edits_and_reordering(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    first = _ids(
+        root, benchmarks=(Benchmark("How many orders?", "SELECT 1", id="orders"), Benchmark("Top?", "SELECT 2"))
+    )
+    edited = _ids(
+        root, benchmarks=(Benchmark("Top?", "SELECT 2"), Benchmark("Order count", "SELECT COUNT(*)", id="orders"))
+    )
+    assert first["How many orders?"] == edited["Order count"]
+    assert first["Top?"] == edited["Top?"]  # without an id the content hash is unchanged
+
+
+def test_benchmark_ids_are_validated_and_unique(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    _, errors = render(root, spec(benchmarks=(Benchmark("q", "SELECT 1", id="1 bad"),)))
+    assert any(e.startswith("genie_benchmark") for e in errors)
+    twice = (Benchmark("a", "SELECT 1", id="same"), Benchmark("b", "SELECT 2", id="same"))
+    _, errors = render(root, spec(benchmarks=twice))
+    assert any(e.startswith("genie_duplicate") for e in errors)
+
+
+def test_benchmark_keys_use_the_id_else_the_question() -> None:
+    declared_spec = spec(benchmarks=(Benchmark("a", "SELECT 1", id="k"), Benchmark("b", "SELECT 2")))
+    assert benchmark_keys(declared_spec) == {"a": "k", "b": "b"}
