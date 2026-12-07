@@ -355,3 +355,15 @@ def test_plan_that_would_duplicate_a_deployed_space_is_blocked_with_the_bind_com
 def test_creating_a_space_nobody_deployed_is_not_an_adoption() -> None:
     found = preflight.inventory([space("a", "A")], [("x", "Other")])
     assert preflight.adoptions(["a"], found, [space("a", "A")]) == []
+
+
+def test_metric_views_are_checked_like_tables() -> None:
+    body = {
+        "version": 2,
+        "data_sources": {"tables": [{"identifier": "a.b.t"}], "metric_views": [{"identifier": "a.b.kpis"}]},
+    }
+    space = GenieSpaceResource(key="k", title="K", warehouse_id="w", serialized_space=json.dumps(body))
+    assert preflight.named_objects(space) == (("a.b.kpis", "a.b.t"), ())
+    checks = preflight.check_spaces([space], FakeWorkspace({"a.b.t"}))
+    assert checks[0].missing_tables == ("a.b.kpis",)
+    assert checks[0].blocked
