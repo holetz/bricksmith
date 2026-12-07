@@ -54,6 +54,10 @@ class Publisher(Protocol):
         """Replace ``consumed`` with the content of ``staging`` as a new version (create it when absent)."""
         ...
 
+    def retention_days(self, physical: str) -> float | None:
+        """Return how many days the table keeps its history, or ``None`` when that cannot be read."""
+        ...
+
     def restore(self, consumed: str, version: int) -> None:
         """Return ``consumed`` to ``version``."""
         ...
@@ -77,16 +81,19 @@ def publish(
     *,
     on_record: Callable[[PublishRecord], None] | None = None,
     drop_staging: bool = False,
+    min_retention_days: int | None = None,
 ) -> PublishRecord:
     """Publish every destination of ``plan`` or none; return the record of what happened.
 
     ``on_record`` receives the record before the first swap and after every change, so a process that
     dies midway still leaves the versions to restore. Nothing changes when a staging table is missing or
     an existing destination has no version to return to. With ``drop_staging`` the staging tables are
-    dropped once every swap succeeded; a failed drop is noted in the record and undoes nothing.
+    dropped once every swap succeeded; a failed drop is noted in the record and undoes nothing. With
+    ``min_retention_days``, an existing destination whose history is kept for less (or unreadably) refuses
+    the publication before any swap, because a rollback could not reach its recorded version.
     """
     emit = on_record or (lambda _record: None)
-    record = _prepare(plan, backend)
+    record = _prepare(plan, backend, min_retention_days)
     emit(record)
     for index, item in enumerate(plan.destinations):
         try:
@@ -104,12 +111,37 @@ def publish(
     return record
 
 
-def _prepare(plan: PublishPlan, backend: Publisher) -> PublishRecord:
+def _short_retention(plan: PublishPlan, backend: Publisher, minimum: int) -> list[str]:
+    """Name the existing destinations whose history is kept for less than ``minimum`` days, or unreadably."""
+    short: list[str] = []
+    for d in plan.destinations:
+        if not backend.exists(d.consumed):
+            continue
+        try:
+            days = backend.retention_days(d.consumed)
+        except Exception:  # noqa: BLE001 - an unreadable retention is refused rather than trusted
+            days = None
+        if days is None:
+            short.append(f"{d.consumed} (retention unreadable)")
+        elif days < minimum:
+            short.append(f"{d.consumed} ({days:g} days)")
+    return short
+
+
+def _prepare(plan: PublishPlan, backend: Publisher, min_retention_days: int | None = None) -> PublishRecord:
     """Check every staging table and destination, then return the record of the versions before publication."""
     missing = [d.staging for d in plan.destinations if not backend.exists(d.staging)]
     if missing:
         msg = f"staging tables missing, nothing published: {', '.join(missing)}"
         raise PlanError(msg)
+    if min_retention_days is not None:
+        short = _short_retention(plan, backend, min_retention_days)
+        if short:
+            msg = (
+                f"table history is retained for less than the declared {min_retention_days} days, "
+                f"nothing published: {', '.join(short)}"
+            )
+            raise PlanError(msg)
     items: list[DestinationRecord] = []
     for d in plan.destinations:
         version = backend.version(d.consumed)
@@ -180,6 +212,7 @@ class InMemoryPublisher:
         """Publish within the tables of ``io``."""
         self.io = io
         self.history: dict[str, list[object]] = {}
+        self.retention: dict[str, float] = {}
         self.calls: list[tuple[str, ...]] = []
         self._lock = threading.Lock()
 
@@ -200,6 +233,10 @@ class InMemoryPublisher:
             if physical not in self.io.tables:
                 return None
             return len(self._sync(physical)) - 1
+
+    def retention_days(self, physical: str) -> float | None:
+        """Return the retention set in :attr:`retention` (30 days by default), or ``None`` when absent."""
+        return self.retention.get(physical, 30.0) if physical in self.io.tables else None
 
     def swap(self, staging: str, consumed: str) -> None:
         """Copy ``staging`` onto ``consumed`` as a new version."""

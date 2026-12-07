@@ -149,3 +149,46 @@ def test_drop_staging_drops_only_after_every_swap_succeeded() -> None:
     assert record.outcome == "published"
     assert set(io.tables) == {*OLD, "lab.shop_wip.totals"}
     assert record.error.startswith("staging tables not dropped: lab.shop_wip.totals")
+
+
+def test_a_destination_retained_for_less_than_declared_refuses_publication_before_any_swap() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    backend.retention["lab.shop.totals"] = 2.0
+    with pytest.raises(PlanError, match=r"retained for less than the declared 7 days.*lab\.shop\.totals \(2 days\)"):
+        publish(PLAN, backend, min_retention_days=7)
+    assert backend.calls == []
+    assert {n: io.tables[n] for n in OLD} == OLD
+
+
+def test_a_retention_equal_to_or_above_the_declared_one_publishes() -> None:
+    backend = InMemoryPublisher(tables())
+    backend.retention.update({"lab.shop.orders": 7.0, "lab.shop.totals": 90.0})
+    assert publish(PLAN, backend, min_retention_days=7).outcome == "published"
+
+
+def test_a_destination_that_does_not_exist_yet_is_not_checked_for_retention() -> None:
+    io = tables()
+    del io.tables["lab.shop.orders"]
+    assert publish(PLAN, InMemoryPublisher(io), min_retention_days=7).outcome == "published"
+
+
+class Unreadable(InMemoryPublisher):
+    def retention_days(self, physical: str) -> float | None:
+        if physical == "lab.shop.zones":
+            msg = "cannot read properties"
+            raise RuntimeError(msg)
+        return None if physical == "lab.shop.totals" else 30.0
+
+
+def test_a_retention_that_cannot_be_read_refuses_publication() -> None:
+    backend = Unreadable(tables())
+    with pytest.raises(PlanError) as error:
+        publish(PLAN, backend, min_retention_days=7)
+    assert "lab.shop.totals (retention unreadable)" in str(error.value)
+    assert "lab.shop.zones (retention unreadable)" in str(error.value)
+    assert backend.calls == []
+
+
+def test_without_a_declared_minimum_retention_is_not_read() -> None:
+    assert publish(PLAN, Unreadable(tables())).outcome == "published"

@@ -12,6 +12,7 @@ from bricksmith.publish.plan import (
     PublishRecord,
     build_publish_plan,
     load_groups,
+    load_min_retention_days,
     parse_groups,
 )
 
@@ -24,5 +25,6 @@ __all__ = [
     "PublishRecord",
     "build_publish_plan",
     "load_groups",
+    "load_min_retention_days",
     "parse_groups",
 ]
