@@ -191,6 +191,20 @@ class SparkTableIO:
         sql = f"SELECT 1 FROM {quote(physical)} WHERE {equal(column, key)} LIMIT 1"
         return bool(self.spark.sql(sql).collect())
 
+    def stage(self, source: str, staging: str) -> None:
+        """Replace ``staging`` with a deep clone of ``source`` (or drop it when ``source`` does not exist).
+
+        The staging schema is created first when missing. A staged run calls this before a task writes
+        ``staging``, so merges, appends and narrowed replaces apply to a full copy of the consumed table.
+        """
+        schema = staging.rsplit(".", 1)[0]
+        self.spark.sql(f"CREATE SCHEMA IF NOT EXISTS {quote(schema)}")
+        if self.spark.catalog.tableExists(source):
+            self.spark.sql(f"CREATE OR REPLACE TABLE {quote(staging)} DEEP CLONE {quote(source)}")
+        else:
+            self.spark.sql(f"DROP TABLE IF EXISTS {quote(staging)}")
+        LOG.info("staged %s from %s", staging, source)
+
     def explain(
         self, physical: str, data: object, *, operation: str, options: Mapping[str, object] | None = None
     ) -> WritePlan:
