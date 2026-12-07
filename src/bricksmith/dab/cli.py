@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import budget, deploy, guard
 from bricksmith.dab.genie_preflight import adoptions
+from bricksmith.dab.paths import identity_notes
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
@@ -247,7 +248,9 @@ def _plan(args: argparse.Namespace) -> int:
     payload["unit"] = args.unit
     payload["warning"] = warning
     payload["budget_policies"] = budget_checks
-    notes = [*([warning] if warning else []), *budget_warnings]
+    identity = identity_notes(plan)
+    payload.update(identity.payload())
+    notes = [*identity.lines(), *([warning] if warning else []), *budget_warnings]
     emit(args, payload, "\n".join([render_plan(plan), *notes]))
     return EXIT_OK
 
@@ -417,6 +420,49 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     return finish(EXIT_OK, "applied: deployed the plan above")
 
 
+def _adopt(args: argparse.Namespace) -> int:
+    from bricksmith.dab import adopt, genie_preflight  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    _check_unit(project, args.unit)
+    assembly = _assemble_for(args, project, target)
+    payload: dict[str, object] = {"applied": False, "bound": {}, "matches": [], "unit": args.unit}
+    payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    spaces = assembly.resources.genie_spaces
+    if not spaces:
+        emit(args, payload, "no genie spaces to adopt")
+        return EXIT_OK
+    matches = adopt.match(spaces, load_settings(project).adopt, genie_preflight.connect(context).spaces())
+    payload["matches"] = [item.to_dict() for item in matches]
+    lines = [item.text() for item in matches]
+    if any(item.how == adopt.AMBIGUOUS for item in matches):
+        lines.append("blocked: declare the id to bind in [adopt], or give the space a unique title")
+        emit(args, payload, "\n".join(lines))
+        return EXIT_VALIDATION
+    if not args.apply:
+        lines.append("preview: nothing bound (pass --apply)")
+        emit(args, payload, "\n".join(lines))
+        return EXIT_OK
+    require_origin(project, context, "deploy")
+    outcomes = adopt.bind(matches, _bundle_root(project, args.unit), context, target)
+    payload.update(applied=True, bound=outcomes)
+    lines.extend(f"{address}: {outcome}" for address, outcome in outcomes.items())
+    emit(args, payload, "\n".join(lines))
+    return EXIT_VALIDATION if any(o != "bound" for o in outcomes.values()) else EXIT_OK
+
+
+def _assemble_for(args: argparse.Namespace, project: Path, target: str | None) -> Assembly:
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    return build_resources(project, target=target, unit=args.unit)
+
+
 def _genie_test(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.genie import benchmark_keys  # noqa: PLC0415 - keeps parser construction light
@@ -580,6 +626,17 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     status.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     status.set_defaults(handler=_status)
+    adopt = commands.add_parser(
+        "adopt",
+        help="bind existing workspace Genie spaces instead of duplicating them; previews unless --apply",
+        parents=[global_parent()],
+    )
+    adopt.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    adopt.add_argument("--unit", help="adopt the spaces this deployment unit owns ([units.<name>])")
+    adopt.add_argument(
+        "--apply", action="store_true", help="run `databricks bundle deployment bind` (default: preview)"
+    )
+    adopt.set_defaults(handler=_adopt)
     genie = commands.add_parser(
         "genie-preflight",
         help="check the tables, functions and folders declared Genie spaces need, then preview the bundle plan",
