@@ -61,6 +61,14 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "status": "string",
         "question": "string",
         "verdict": "string",
+        "assessment": "string",
+        "reasons": "string",
+        "sql": "string",
+        "manual": "boolean",
+        "mode": "string",
+        "revision": "string",
+        "target": "string",
+        "regression": "boolean",
         "loaded_at": "timestamp",
     },
     "cost": {
@@ -103,6 +111,7 @@ _USAGE_FIELDS = (
     "usage_history",
     "usage_warehouses",
     "usage_cost_days",
+    "usage_run_benchmarks",
 )
 _SCOPE = re.compile(r"^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$")
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -160,6 +169,14 @@ def usage_options(values: Mapping[str, object]) -> dict[str, object]:
     if kind == "benchmarks" and not options["history"]:
         msg = "usage = 'benchmarks' needs usage_history: the directory bundle genie-test stores runs in"
         raise ValidationError(msg)
+    run_benchmarks = values.get("usage_run_benchmarks") or False
+    if not isinstance(run_benchmarks, bool):
+        msg = f"usage_run_benchmarks must be True or False, got {run_benchmarks!r}"
+        raise ValidationError(msg)
+    if run_benchmarks and (kind != "benchmarks" or not options["spaces"]):
+        msg = "usage_run_benchmarks needs usage = 'benchmarks' and usage_spaces: the space ids to evaluate"
+        raise ValidationError(msg)
+    options["run_benchmarks"] = run_benchmarks
     warehouses = _names(values.get("usage_warehouses") or [], "usage_warehouses", _ID)
     if kind == "cost" and not warehouses:
         msg = "usage = 'cost' needs usage_warehouses: the SQL warehouse ids the spaces run on"
@@ -177,7 +194,9 @@ class GenieUsageTable(MergeTable, builtin=True):
     answer, SQL, triage note) stays null unless ``usage_include_text`` is true and the target's ``catalog.schema`` is
     one of ``usage_text_scopes``; text requested for any other target refuses. ``usage_triage`` is the portal's triage
     log, ``usage_history`` the benchmark history directory and ``usage_warehouses`` with ``usage_cost_days`` the
-    warehouse usage counted as cost. Relative paths resolve against the working directory.
+    warehouse usage counted as cost. ``usage_run_benchmarks`` makes a ``benchmarks`` task first run one benchmark
+    evaluation per ``usage_spaces`` id into ``usage_history`` (the scheduled regression run). Relative paths resolve
+    against the working directory.
     """
 
     declaration_fields = (*MergeTable.declaration_fields, *_USAGE_FIELDS)
@@ -191,6 +210,7 @@ class GenieUsageTable(MergeTable, builtin=True):
     usage_history: ClassVar[str | None] = None
     usage_warehouses: ClassVar[Sequence[str]] = ()
     usage_cost_days: ClassVar[int | None] = None
+    usage_run_benchmarks: ClassVar[bool] = False
 
     @classmethod
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
