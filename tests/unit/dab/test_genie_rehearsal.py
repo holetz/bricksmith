@@ -13,6 +13,7 @@ import pytest
 
 from bricksmith.cli.main import main
 from bricksmith.dab import genie_rehearsal as rehearsal
+from bricksmith.dab.genie import Benchmark, GenieSpaceSpec, benchmark_id_keys, benchmark_keys
 from bricksmith.dab.genie_quality import Answer, EvalRun, RemoteSpace
 from bricksmith.dab.genie_rehearsal import SdkRehearsal
 from bricksmith.dab.model import GenieSpaceResource
@@ -34,6 +35,7 @@ class FakePort:
         self.calls: list[tuple[str, str]] = []
         self.runs = 0
         self.run_space: dict[str, str] = {}
+        self.ids: dict[str, dict[str, str]] | None = {}
 
     def current_user(self) -> str:
         return "me"
@@ -68,6 +70,12 @@ class FakePort:
 
     def trash(self, space_id: str) -> None:
         self.calls.append(("trash", space_id))
+
+    def benchmark_ids(self, space_id: str) -> dict[str, str]:
+        if self.ids is None:
+            msg = "needs CAN EDIT"
+            raise PermissionError(msg)
+        return self.ids.get(space_id, {})
 
 
 def test_title_is_sanitized_and_empty_labels_are_refused() -> None:
@@ -123,6 +131,36 @@ def test_stable_keys_compare_a_reworded_question(tmp_path: Path) -> None:
     assert [c.question for c in report.comparison.regressions] == ["orders"]
 
 
+def test_published_run_is_keyed_by_its_own_benchmark_ids(tmp_path: Path) -> None:
+    declared = GenieSpaceSpec(
+        "sales", "Sales", "w", benchmarks=(Benchmark("Total revenue per month?", "SELECT 1", id="revenue"),)
+    )
+    rendered = next(iter(benchmark_id_keys(declared)))
+    port = FakePort({"p": [("Total revenue per month?", "GOOD")], "r-new": [("revenue", "BAD")]})
+    port.ids = {"p": {"Total revenue per month?": rendered}}
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])
+    keys = benchmark_keys(declared)
+    keys["revenue"] = "revenue"  # the candidate was reworded to "revenue"
+    report = rehearsal.rehearse(
+        port, SPACE, plan, tmp_path, warehouse_id="w", keys=keys, id_keys=benchmark_id_keys(declared), now=lambda: NOW
+    )
+    assert [(c.question, c.before, c.after) for c in report.comparison.regressions] == [("revenue", "pass", "fail")]
+    assert report.comparison.unmatched == ()
+    assert not report.ok
+
+
+def test_unmatched_pair_is_a_finding_and_an_unreadable_body_falls_back_to_text(tmp_path: Path) -> None:
+    port = FakePort({"p": [("old", "GOOD")], "r-new": [("new", "GOOD")]})
+    port.ids = None
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])
+    report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", id_keys={}, now=lambda: NOW)
+    assert report.ok  # reported, not failed
+    assert report.comparison.unmatched == ("new", "old")
+    assert report.to_dict()["unmatched"] == ["new", "old"]
+    assert "finding unmatched benchmark 'old'" in report.to_text()
+    assert "could not be read" in report.notes[0]
+
+
 def test_without_a_published_space_nothing_is_compared(tmp_path: Path) -> None:
     port = FakePort({"r-new": [("a", "BAD")]})
     plan = rehearsal.plan_rehearsal(SPACE, "dev", [])
@@ -162,6 +200,21 @@ class Genie:
 
     def trash_space(self, *args: object) -> None:
         self.calls.append(("trash", args, {}))
+
+
+def test_sdk_adapter_reads_benchmark_ids_from_the_serialized_body() -> None:
+    body = json.dumps(
+        {"benchmarks": {"questions": [{"id": "i1", "question": ["a\n", "b"]}, {"id": "", "question": ["x"]}]}}
+    )
+    asked: list[object] = []
+
+    def get_space(_space_id: str, **kwargs: object) -> object:
+        asked.append(kwargs)
+        return SimpleNamespace(serialized_space=body)
+
+    adapter = SdkRehearsal(SimpleNamespace(genie=SimpleNamespace(get_space=get_space)))
+    assert adapter.benchmark_ids("p") == {"a\nb": "i1"}
+    assert asked == [{"include_serialized_space": True}]
 
 
 def test_sdk_adapter_maps_the_three_writes() -> None:
