@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bricksmith.context import ExecutionContext
+from bricksmith.errors import ConfigError
 from bricksmith.graph import load_graph
 from bricksmith.plan import build_plan
 from bricksmith.runner import InMemoryTableIO, RetryPolicy, apply_plan
@@ -17,6 +18,7 @@ from bricksmith.runner.retry_class import (
     deterministic_condition,
     error_condition,
 )
+from bricksmith.runner.service import deterministic_conditions
 from bricksmith.tasks import Task
 
 if TYPE_CHECKING:
@@ -135,3 +137,26 @@ def test_a_condition_matches_whole_segments_only() -> None:
     assert deterministic_condition(EngineError("UNRESOLVED_COLUMNS_EXTRA")) is None
     assert deterministic_condition(RuntimeError("no condition at all")) is None
     assert error_condition(RuntimeError("no condition at all")) is None
+
+
+def test_the_project_extends_the_list_in_bricksmith_toml(tmp_path: Path) -> None:
+    (tmp_path / "bricksmith.toml").write_text('[run]\ndeterministic_errors = ["my_rule"]\n', encoding="utf-8")
+
+    conditions = deterministic_conditions(tmp_path)
+
+    assert conditions[: len(DETERMINISTIC_CONDITIONS)] == DETERMINISTIC_CONDITIONS
+    assert conditions[-1] == "MY_RULE"
+
+
+def test_without_a_setting_the_default_list_holds(tmp_path: Path) -> None:
+    assert deterministic_conditions(tmp_path) == DETERMINISTIC_CONDITIONS
+    (tmp_path / "bricksmith.toml").write_text("[project]\nname = 'x'\n", encoding="utf-8")
+    assert deterministic_conditions(tmp_path) == DETERMINISTIC_CONDITIONS
+
+
+@pytest.mark.parametrize("value", ['"ONE"', "[1]", '[""]'])
+def test_a_malformed_setting_is_refused(tmp_path: Path, value: str) -> None:
+    (tmp_path / "bricksmith.toml").write_text(f"[run]\ndeterministic_errors = {value}\n", encoding="utf-8")
+
+    with pytest.raises(ConfigError, match="deterministic_errors"):
+        deterministic_conditions(tmp_path)
