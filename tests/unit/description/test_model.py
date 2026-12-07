@@ -119,6 +119,19 @@ def test_the_schema_names_every_field_the_writer_emits() -> None:
     assert description_schema() is not schema
 
 
+def test_null_task_path_and_line_load_and_validate_against_the_schema() -> None:
+    from jsonschema import Draft202012Validator  # noqa: PLC0415 - a dev dependency, used only here
+
+    data = document()
+    for task in data["tasks"]:
+        task["path"] = None
+        task["line"] = None
+    loaded = parse_description(data)
+    assert all(task.path is None and task.line is None for task in loaded.tasks)
+    errors = [error.message for error in Draft202012Validator(description_schema()).iter_errors(data)]
+    assert errors == []
+
+
 def test_history_round_trips_at_version_two() -> None:
     description = ProjectDescription(
         tasks=(DescribedTask("a", "a", "table", history=(3.0, 4.5)),), outputs=(), edges=()
