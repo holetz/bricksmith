@@ -17,11 +17,12 @@ from bricksmith.protection import protected_target, require_origin
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
     from bricksmith.dab.genie_preflight import Inventory
+    from bricksmith.dab.genie_quality import GenieQualityPort
     from bricksmith.dab.model import GenieSpaceResource, JobResource, ResourceSet
     from bricksmith.dab.plan import BundlePlan
     from bricksmith.dab.spec import UnitSpec
@@ -298,6 +299,42 @@ def _record_deploy(project: Path, context: ExecutionContext, guarded: tuple[Targ
         guard.write_marker(project, context, *guarded)
 
 
+def _gate_genie(  # noqa: PLR0913 - one gate over the guarded deploy, its plan and the payload it fills
+    project: Path,
+    context: ExecutionContext,
+    guarded: tuple[TargetNames, str] | None,
+    plan: BundlePlan,
+    payload: dict[str, object],
+    *,
+    target: str | None,
+    unit: str | None,
+) -> Callable[[], None]:
+    """Refuse a protected deploy whose Genie changes lack a passing rehearsal; return what records them afterwards."""
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    if guarded is None or not load_settings(project).genie_spaces:
+        return lambda: None
+    from datetime import UTC, datetime  # noqa: PLC0415 - only a guarded Genie deploy needs the clock
+
+    from bricksmith.dab import genie_promotion as promotion  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    declared, head = guarded
+    assembly = build_resources(project, target=target, unit=unit)
+    if not assembly.ok:
+        msg = "the bundle has errors, so its Genie agents cannot be checked against the promotion gate"
+        raise ValidationError(msg)
+    spaces = assembly.resources.genie_spaces
+    ledger = promotion.read_ledger(project, context, declared)
+    results = promotion.check_gate(project, spaces, ledger, revision=head, declared=declared)
+    payload["genie_gate"] = [result.to_dict() for result in results]
+    promotion.enforce(declared, results, promotion.recreations(plan, declared.genie_recreate))
+    entries = promotion.deployed_entries(spaces, results, head, datetime.now(UTC))
+    if not entries:
+        return lambda: None
+    return lambda: promotion.write_ledger(project, context, declared, ledger.record(entries))
+
+
 def _apply(args: argparse.Namespace) -> int:
     saved = deploy.load_plan(Path(args.plan))
     context = context_from_args(args)
@@ -328,10 +365,12 @@ def _apply(args: argparse.Namespace) -> int:
     require_origin(project, context, "deploy")
     _check_job_compute(project, context, target, saved.unit)
     guarded = _guard_deploy(project, context, plan_revision=saved.revision)
+    record_genie = _gate_genie(project, context, guarded, reviewed, payload, target=target, unit=saved.unit)
     deploy.deploy_plan(
         saved.document, bundle_root, context, target, auto_approve=bool(reviewed.destructive), extra_env=loader
     )
     _record_deploy(project, context, guarded)
+    record_genie()
     emit(args, payload, f"{render_plan(reviewed)}\napplied the saved plan")
     return EXIT_OK
 
@@ -428,9 +467,11 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     require_origin(project, context, "deploy")
     _check_job_compute(project, context, target, None)
     guarded = _guard_deploy(project, context, plan_revision=None, check_plan=False)
+    record_genie = _gate_genie(project, context, guarded, plan, payload, target=target, unit=None)
     checks, created = preflight.create_folders(checks, workspace)
     deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
     _record_deploy(project, context, guarded)
+    record_genie()
     payload["created_folders"] = created
     payload["applied"] = True
     return finish(EXIT_OK, "applied: deployed the plan above")
@@ -696,6 +737,70 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
 
+def _rollback_space_id(port: GenieQualityPort, title: str, given: str | None) -> str:
+    """Return ``given``, else the id of the one deployed space titled ``title``."""
+    if given:
+        return given
+    found = [item.id for item in port.spaces() if item.title == title]
+    if len(found) != 1:
+        what = "no deployed space is" if not found else f"{len(found)} deployed spaces are"
+        msg = f"{what} titled {title!r}; pass --space-id"
+        raise UsageError(msg)
+    return found[0]
+
+
+def _genie_rollback(args: argparse.Namespace) -> int:
+    from dataclasses import replace  # noqa: PLC0415 - keeps parser construction light
+    from datetime import UTC, datetime  # noqa: PLC0415 - keeps parser construction light
+
+    from bricksmith.dab import genie_promotion as promotion  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab import genie_rehearsal as rehearsal  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    declared = protected_target(project, context)
+    if declared is None:
+        msg = "genie-rollback needs a protected target, where guarded deploys record each agent's bodies; pass --target"
+        raise UsageError(msg)
+    ledger = promotion.read_ledger(project, context, declared)
+    history = ledger.history(args.space)
+    entry = promotion.rollback_entry(history, args.to)
+    current = history[-1]
+    payload: dict[str, object] = {
+        "applied": False,
+        "current": current.summary(),
+        "history": [item.summary() for item in history],
+        "restore": entry.summary(),
+        "space": args.space,
+        "target": declared.name,
+    }
+    lines = [f"genie {args.space} on {declared.name}, oldest first:"]
+    lines += [
+        f"  {'current' if item is current else 'restore' if item is entry else '       '} {item.summary()}"
+        for item in history
+    ]
+    if not args.apply:
+        emit(args, payload, "\n".join([*lines, "preview: nothing restored (pass --apply)"]))
+        return EXIT_OK
+    warehouse = args.warehouse_id or entry.warehouse_id
+    if "${" in warehouse:
+        msg = f"the recorded body uses the bundle variable {warehouse}; pass --warehouse-id"
+        raise UsageError(msg)
+    require_origin(project, context, "deploy")
+    port = rehearsal.connect(context)
+    space_id = _rollback_space_id(port, current.title, args.space_id)
+    port.update(space_id, entry.resource(), entry.title, warehouse)
+    restored = replace(entry, action=promotion.ROLLBACK, deployed_at=datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"))
+    promotion.write_ledger(project, context, declared, ledger.record([restored]))
+    payload.update(applied=True, space_id=space_id)
+    lines += [
+        f"restored space {space_id} to the body deployed at {entry.revision[:12]}",
+        "revert the declaration too: the next deploy brings the declared body back, through the promotion gate",
+    ]
+    emit(args, payload, "\n".join(lines))
+    return EXIT_OK
+
+
 def _genie_import(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_import as importer  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.jobs import Findings  # noqa: PLC0415
@@ -867,6 +972,21 @@ def _register_genie_rehearse(commands: argparse._SubParsersAction[argparse.Argum
     command.set_defaults(handler=_genie_rehearse)
 
 
+def _register_genie_rollback(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-rollback",
+        help="restore a Genie agent on a protected target to an earlier deployed body (default: preview)",
+        parents=[global_parent()],
+    )
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--space", required=True, help="key of the declared space ([bundle] genie_spaces)")
+    command.add_argument("--to", help="revision (or its prefix) whose body to restore (default: the previous one)")
+    command.add_argument("--space-id", help="deployed space id (default: the one space titled like the current body)")
+    command.add_argument("--warehouse-id", help="warehouse to restore with (needed when the body uses a variable)")
+    command.add_argument("--apply", action="store_true", help="restore the body (default: preview)")
+    command.set_defaults(handler=_genie_rollback)
+
+
 def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     command = commands.add_parser(
         "genie-test",
@@ -945,6 +1065,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     commands = group.add_subparsers(dest="command", required=True)
     _register_genie_test(commands)
     _register_genie_rehearse(commands)
+    _register_genie_rollback(commands)
     _register_genie_import(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
