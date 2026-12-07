@@ -51,6 +51,8 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "recorded_at": "timestamp",
         "note": "string",
         "question": "string",
+        "corrected_sql": "string",
+        "instruction": "string",
         "loaded_at": "timestamp",
     },
     "benchmarks": {
@@ -91,7 +93,7 @@ KEYS: dict[str, tuple[str, ...]] = {
 #: The columns that hold message text: written only into a declared restricted scope.
 TEXT_COLUMNS: dict[str, tuple[str, ...]] = {
     "messages": ("question", "answer", "sql"),
-    "feedback": ("note", "question"),
+    "feedback": ("note", "question", "corrected_sql", "instruction"),
     "benchmarks": (),
     "cost": (),
 }
@@ -189,14 +191,14 @@ def usage_options(values: Mapping[str, object]) -> dict[str, object]:
 class GenieUsageTable(MergeTable, builtin=True):
     """A Genie usage table: ``usage`` picks the kind (``messages``, ``feedback``, ``benchmarks`` or ``cost``).
 
-    The kind fixes ``schema``, ``keys`` and ``primary_key``. ``usage_spaces`` limits the spaces read (empty: every
-    space the identity sees) and ``usage_conversations`` the recent conversations per space. Message text (question,
-    answer, SQL, triage note) stays null unless ``usage_include_text`` is true and the target's ``catalog.schema`` is
-    one of ``usage_text_scopes``; text requested for any other target refuses. ``usage_triage`` is the portal's triage
-    log, ``usage_history`` the benchmark history directory and ``usage_warehouses`` with ``usage_cost_days`` the
-    warehouse usage counted as cost. ``usage_run_benchmarks`` makes a ``benchmarks`` task first run one benchmark
-    evaluation per ``usage_spaces`` id into ``usage_history`` (the scheduled regression run). Relative paths resolve
-    against the working directory.
+    The kind fixes ``schema``, ``keys`` and ``primary_key``. ``usage_spaces`` limits the spaces read (empty: every space
+    the identity sees) and ``usage_conversations`` the recent conversations per space. Message text (question, answer,
+    SQL, triage note, corrected SQL and instruction line) stays null unless ``usage_include_text`` is true and the
+    target's ``catalog.schema`` is one of ``usage_text_scopes``; text requested for any other target refuses.
+    ``usage_triage`` is the portal's triage log, ``usage_history`` the benchmark history directory and
+    ``usage_warehouses`` with ``usage_cost_days`` the warehouse usage counted as cost. ``usage_run_benchmarks`` makes a
+    ``benchmarks`` task first run one benchmark evaluation per ``usage_spaces`` id into ``usage_history`` (the scheduled
+    regression run). Relative paths resolve against the working directory.
     """
 
     declaration_fields = (*MergeTable.declaration_fields, *_USAGE_FIELDS)
