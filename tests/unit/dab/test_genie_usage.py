@@ -122,11 +122,43 @@ def test_the_kind_fixes_schema_keys_and_primary_key() -> None:
         ({"usage": "messages", "usage_spaces": ("sp1",), "usage_run_benchmarks": True}, "usage_run_benchmarks needs"),
         ({"usage": "messages", "schema": {"a": "string"}}, "derives ['schema'] from usage"),
         ({"usage": "messages", "keys": ("a",)}, "derives ['keys'] from usage"),
+        ({"usage": "agent_cost"}, "usage = 'agent_cost' needs usage_warehouses"),
+        ({"usage": "agent_cost", "usage_warehouses": ("w1",), "usage_sql_cost": "guess"}, "usage_sql_cost must be"),
+        ({"usage": "model_cost", "usage_latency_days": -1}, "usage_latency_days must be a non-negative integer"),
+        ({"usage": "model_cost", "usage_by_identity": "yes"}, "usage_by_identity must be True or False"),
+        ({"usage": "messages", "usage_by_identity": True}, "apply only to usage = 'agent_cost' or 'model_cost'"),
+        ({"usage": "cost", "usage_warehouses": ("w1",), "usage_sql_cost": "attributed"}, "apply only to"),
     ],
 )
 def test_bad_declarations_are_refused(attributes: dict[str, object], message: str) -> None:
     with pytest.raises(ValidationError, match=re.escape(message)):
         type("Probe", (GenieUsageTable,), dict(attributes))
+
+
+def test_the_cost_kinds_declare_their_keys_and_cost_options() -> None:
+    class AgentCost(GenieUsageTable):
+        usage = "agent_cost"
+        usage_warehouses = ("w1",)
+        usage_sql_cost = "attributed"
+        usage_latency_days = 0
+        usage_by_identity = True
+
+    class ModelCost(GenieUsageTable):
+        usage = "model_cost"
+
+    agent = AgentCost.declaration.options
+    assert agent["keys"] == ["usage_date", "space_id", "warehouse_id", "identity_type", "identity"]
+    assert column_types(agent) == SCHEMAS["agent_cost"]
+    assert option(agent)["sql_cost"] == "attributed"
+    assert option(agent)["latency_days"] == 0
+    assert option(agent)["by_identity"] is True
+    model = ModelCost.declaration.options
+    assert model["keys"] == ["usage_date", "surface", "identity_type", "identity", "sku_name"]
+    assert column_types(model) == SCHEMAS["model_cost"]
+    assert (option(model)["sql_cost"], option(model)["latency_days"], option(model)["by_identity"]) == (
+        "estimate", 2, False,
+    )  # fmt: skip
+    assert TEXT_COLUMNS["agent_cost"] == TEXT_COLUMNS["model_cost"] == ()
 
 
 def test_static_discovery_finds_a_usage_table(tmp_path: Path) -> None:
