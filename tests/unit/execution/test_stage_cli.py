@@ -169,3 +169,19 @@ def test_stage_does_not_combine_with_a_load_sheet(root: Path, capsys: pytest.Cap
     args = ["--project", str(root), "--sheet", str(sheet), "--stage", "--no-input-check"]
     assert run_entrypoint(args, table_io=consumed()) == EXIT_USAGE
     assert "--stage" in capsys.readouterr().err
+
+
+def test_run_submit_refuses_a_stale_staged_load_sheet_before_any_remote_call(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sheet = staged_sheet(root)
+    restage(root)
+    capsys.readouterr()
+
+    def prepare(*_args: object, **_kwargs: object) -> None:
+        pytest.fail("a stale sheet reached prepare_submit")
+
+    monkeypatch.setattr("bricksmith.runner.submit.prepare_submit", prepare)
+    args = ["run", "submit", "--project", str(root), "--target", "dev", "--sheet", str(sheet), "--apply"]
+    assert main(args) == StalePlanError.exit_code
+    assert "stale_plan" in capsys.readouterr().err
