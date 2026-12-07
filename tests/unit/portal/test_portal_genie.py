@@ -113,6 +113,21 @@ def test_fix_captures_a_spec_and_stores_its_id(tmp_path: Path) -> None:
     assert "use the orders table" in problem
 
 
+def test_triage_carries_the_corrected_sql_and_an_instruction_line(tmp_path: Path) -> None:
+    work = FakeWork()
+    ctx, panel = context(tmp_path), Genie(api=FakeApi(), work=work)
+    fix = body(decision="fix", question="margin?", sql="SELECT 1 AS margin", instruction="Margin is net of returns.")
+    row = panel.record(ctx, fix)["row"]
+    assert (row["sql"], row["instruction"]) == ("SELECT 1 AS margin", "Margin is net of returns.")
+    assert "Corrected SQL:\nSELECT 1 AS margin" in work.captured[0][1]
+    stored = panel.triage(ctx, {})["rows"][0]
+    assert stored["sql"] == "SELECT 1 AS margin"
+    plain = panel.record(ctx, body(message="m3"))["row"]
+    assert (plain["sql"], plain["instruction"]) == ("", "")
+    with pytest.raises(Refused, match="sql is longer"):
+        panel.record(ctx, body(sql="x" * 2001))
+
+
 def test_a_refused_capture_appends_nothing(tmp_path: Path) -> None:
     ctx = context(tmp_path)
     panel = Genie(api=FakeApi(), work=FakeWork(WorkError("work-read-only")))
