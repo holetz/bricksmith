@@ -17,7 +17,7 @@ from bricksmith.protection import protected_target, require_origin
 
 if TYPE_CHECKING:
     import argparse
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
@@ -298,6 +298,42 @@ def _record_deploy(project: Path, context: ExecutionContext, guarded: tuple[Targ
         guard.write_marker(project, context, *guarded)
 
 
+def _gate_genie(  # noqa: PLR0913 - one gate over the guarded deploy, its plan and the payload it fills
+    project: Path,
+    context: ExecutionContext,
+    guarded: tuple[TargetNames, str] | None,
+    plan: BundlePlan,
+    payload: dict[str, object],
+    *,
+    target: str | None,
+    unit: str | None,
+) -> Callable[[], None]:
+    """Refuse a protected deploy whose Genie changes lack a passing rehearsal; return what records them afterwards."""
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    if guarded is None or not load_settings(project).genie_spaces:
+        return lambda: None
+    from datetime import UTC, datetime  # noqa: PLC0415 - only a guarded Genie deploy needs the clock
+
+    from bricksmith.dab import genie_promotion as promotion  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    declared, head = guarded
+    assembly = build_resources(project, target=target, unit=unit)
+    if not assembly.ok:
+        msg = "the bundle has errors, so its Genie agents cannot be checked against the promotion gate"
+        raise ValidationError(msg)
+    spaces = assembly.resources.genie_spaces
+    ledger = promotion.read_ledger(project, context, declared)
+    results = promotion.check_gate(project, spaces, ledger, revision=head, declared=declared)
+    payload["genie_gate"] = [result.to_dict() for result in results]
+    promotion.enforce(declared, results, promotion.recreations(plan, declared.genie_recreate))
+    entries = promotion.deployed_entries(spaces, results, head, datetime.now(UTC))
+    if not entries:
+        return lambda: None
+    return lambda: promotion.write_ledger(project, context, declared, ledger.record(entries))
+
+
 def _apply(args: argparse.Namespace) -> int:
     saved = deploy.load_plan(Path(args.plan))
     context = context_from_args(args)
@@ -328,10 +364,12 @@ def _apply(args: argparse.Namespace) -> int:
     require_origin(project, context, "deploy")
     _check_job_compute(project, context, target, saved.unit)
     guarded = _guard_deploy(project, context, plan_revision=saved.revision)
+    record_genie = _gate_genie(project, context, guarded, reviewed, payload, target=target, unit=saved.unit)
     deploy.deploy_plan(
         saved.document, bundle_root, context, target, auto_approve=bool(reviewed.destructive), extra_env=loader
     )
     _record_deploy(project, context, guarded)
+    record_genie()
     emit(args, payload, f"{render_plan(reviewed)}\napplied the saved plan")
     return EXIT_OK
 
@@ -428,9 +466,11 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     require_origin(project, context, "deploy")
     _check_job_compute(project, context, target, None)
     guarded = _guard_deploy(project, context, plan_revision=None, check_plan=False)
+    record_genie = _gate_genie(project, context, guarded, plan, payload, target=target, unit=None)
     checks, created = preflight.create_folders(checks, workspace)
     deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
     _record_deploy(project, context, guarded)
+    record_genie()
     payload["created_folders"] = created
     payload["applied"] = True
     return finish(EXIT_OK, "applied: deployed the plan above")
