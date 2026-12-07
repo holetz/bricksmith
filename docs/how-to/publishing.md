@@ -69,6 +69,22 @@ The summary lists each destination with its state and the outcome:
 `--drop-staging` drops the staging tables once every swap succeeded. A drop that fails is noted in the record and
 undoes nothing; by default staging tables stay, and the next staged run replaces them.
 
+## History retention
+
+A rollback restores a version, and a version whose files were cleaned up cannot be restored. Declare the shortest
+history a destination may keep:
+
+```toml
+[publish]
+min_retention_days = 7
+```
+
+With it, `--apply` refuses before any swap when an existing destination keeps its history for less, or when its
+retention cannot be read, naming each table. A destination that does not exist yet is not checked. On Delta the
+retention is the shorter of `delta.logRetentionDuration` (default 30 days) and `delta.deletedFileRetentionDuration`
+(default 7 days), read from the table properties. Raise a table's retention first, for example with
+`ALTER TABLE ... SET TBLPROPERTIES`. Without the declaration nothing is checked.
+
 ## The publish record
 
 ```json
@@ -84,8 +100,31 @@ undoes nothing; by default staging tables stay, and the next staged run replaces
 }
 ```
 
-`previous_version` is `null` for a destination that did not exist. Keep the record: it is what a later rollback of the
-group reads.
+`previous_version` is `null` for a destination that did not exist. Keep the record: it is what [`publish rollback`](#rolling-back-a-published-group) reads to undo the group.
+
+## Rolling back a published group
+
+`publish rollback` returns every table of a published group to the version its publish record holds, in one command.
+Keep the record `--out` wrote:
+
+```bash
+bricksmith publish rollback publish.json                       # preview; changes nothing
+bricksmith publish rollback publish.json --apply               # restore the group
+bricksmith publish rollback publish.json --out rolled.json --apply   # keep the original record
+```
+
+- The preview lists each destination, newest first, with the statement that would undo it, and what it leaves alone.
+- With `--apply`, destinations `published` are restored to their `previous_version` (`RESTORE TABLE ... TO VERSION AS
+  OF`), and a destination that did not exist before is dropped. A restore that fails is recorded as `undo_failed`
+  with the statement to finish it by hand, the rest still run, and the exit code is 5.
+- The updated record is written after every change (to the given record unless `--out` names another file), so run
+  `publish rollback` again on a `rollback_incomplete` record to retry only the `undo_failed` tables.
+- A record that is already `rolled_back`, one still `publishing` (a process died midway; its states are unknown, so
+  inspect the tables first) or a file that is not a publish record is refused.
+- A protected deploy target needs a declared origin, as for publishing. The record carries no protected flag, so no
+  per-table grant is asked.
+- Rolling back restores table state only: rows consumers wrote after publication are lost with it, and downstream
+  consumers are not rolled back.
 
 ## Protection
 
@@ -102,4 +141,4 @@ group reads.
   record written before the first swap holds the versions to restore.
 - A consumed table without table history (a view) has no version to return to and is refused as a destination.
 - Restoring a version needs that version's files: table history must be retained at least as long as a rollback may be
-  wanted.
+  wanted; `[publish] min_retention_days` makes publication check it.

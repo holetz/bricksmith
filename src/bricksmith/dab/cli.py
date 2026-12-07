@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
-from bricksmith.dab import deploy, guard
+from bricksmith.dab import budget, deploy, guard
 from bricksmith.dab.genie_preflight import adoptions
 from bricksmith.dab.paths import identity_notes
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
@@ -201,6 +201,20 @@ def _loader_env(project: Path, context: ExecutionContext, target: str | None, un
     return {JOB_IDS_ENV: json.dumps(ids, sort_keys=True)} if ids else {}
 
 
+def _budget_warnings(
+    project: Path, context: ExecutionContext, target: str | None, unit: str | None
+) -> tuple[list[str], list[dict[str, str]]]:
+    """Check the declared budget policies against the workspace; a denied run-as identity raises."""
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    if not any(job.budget_policy for job in load_settings(project).jobs):
+        return [], []
+    jobs = build_resources(project, target=target, unit=unit).resources.jobs
+    checks = budget.check_jobs(jobs, budget.connect(context))
+    return budget.enforce(checks), [check.to_dict() for check in checks]
+
+
 def _plan(args: argparse.Namespace) -> int:
     context = context_from_args(args)
     project = Path(args.project).resolve()
@@ -216,6 +230,7 @@ def _plan(args: argparse.Namespace) -> int:
     if args.unit is not None:
         _check_foreign(plan, project, target, args.unit)
     warning = check_destroy(plan, args.on_destroy)
+    budget_warnings, budget_checks = _budget_warnings(project, context, target, args.unit)
     if args.save:
         declared = protected_target(project, context)
         revision = guard.head_revision(project) if declared else None
@@ -232,9 +247,11 @@ def _plan(args: argparse.Namespace) -> int:
     payload["saved"] = args.save
     payload["unit"] = args.unit
     payload["warning"] = warning
-    notes = identity_notes(plan)
-    payload.update(notes.payload())
-    emit(args, payload, "\n".join([render_plan(plan), *notes.lines(), *([warning] if warning else [])]))
+    payload["budget_policies"] = budget_checks
+    identity = identity_notes(plan)
+    payload.update(identity.payload())
+    notes = [*identity.lines(), *([warning] if warning else []), *budget_warnings]
+    emit(args, payload, "\n".join([render_plan(plan), *notes]))
     return EXIT_OK
 
 

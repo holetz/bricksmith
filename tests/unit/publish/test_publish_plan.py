@@ -8,7 +8,15 @@ import pytest
 
 from bricksmith.errors import ConfigError, PlanError, UsageError
 from bricksmith.plan import Plan, PlanEntry, Selection, Target
-from bricksmith.publish import ALL, DestinationRecord, PublishRecord, build_publish_plan, load_groups, parse_groups
+from bricksmith.publish import (
+    ALL,
+    DestinationRecord,
+    PublishRecord,
+    build_publish_plan,
+    load_groups,
+    load_min_retention_days,
+    parse_groups,
+)
 from bricksmith.runner import RunReport, TaskResult
 
 if TYPE_CHECKING:
@@ -129,3 +137,19 @@ def test_the_record_round_trips_and_refuses_an_unknown_version() -> None:
     data["version"] = 99
     with pytest.raises(PlanError, match="unsupported publish record version"):
         PublishRecord.from_dict(data)
+
+
+def test_the_minimum_retention_is_read_from_bricksmith_toml(tmp_path: Path) -> None:
+    assert load_min_retention_days(tmp_path) is None
+    (tmp_path / "bricksmith.toml").write_text('[publish.groups]\ndaily = ["orders"]\n', encoding="utf-8")
+    assert load_min_retention_days(tmp_path) is None
+    (tmp_path / "bricksmith.toml").write_text("[publish]\nmin_retention_days = 7\n", encoding="utf-8")
+    assert load_min_retention_days(tmp_path) == 7
+    assert load_groups(tmp_path) == {}
+
+
+@pytest.mark.parametrize("value", ["0", "-1", '"7"', "true", "1.5"])
+def test_a_minimum_retention_that_is_not_whole_days_is_refused(tmp_path: Path, value: str) -> None:
+    (tmp_path / "bricksmith.toml").write_text(f"[publish]\nmin_retention_days = {value}\n", encoding="utf-8")
+    with pytest.raises(ConfigError, match="whole number of days"):
+        load_min_retention_days(tmp_path)
