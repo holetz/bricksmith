@@ -21,6 +21,7 @@ from bricksmith.ops.events import (
     TASK_STARTED,
     RunEvents,
 )
+from bricksmith.ops.runlog import process_identity
 from bricksmith.plan import PlanEntry, check_authorization, validate_plan
 from bricksmith.plan.build import DEFAULT_OPERATION
 from bricksmith.plan.model import RUN
@@ -157,7 +158,10 @@ class _Worker:
         while True:
             attempts += 1
             if events:
-                events.emit(TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry))
+                events.emit(
+                    TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry),
+                    fields={"process": process_identity()},
+                )  # fmt: skip
             provenance = {
                 "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision,
                 **_coverage(entry, self.execution),
@@ -458,7 +462,9 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:
-        stream.emit(RUN_STARTED, fields={"concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries)})
+        stream.emit(RUN_STARTED, fields={
+            "concurrency": limit, "dry_run": dry_run, "tasks": len(plan.entries), "process": process_identity(),
+        })  # fmt: skip
     results: dict[str, TaskResult] = {}
     pending = [e for e in plan.entries if e.action == RUN]
     for entry in plan.entries:
