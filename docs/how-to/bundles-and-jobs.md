@@ -177,6 +177,66 @@ the consuming job:
 "main.sales.fx"  = "external"         # produced outside bricksmith; acknowledged
 ```
 
+## Deployment units
+
+A project is one bundle by default. A larger project can split into **deployment units**, each a bundle root with its
+own state, so one plan, one approval and one failure covers one unit instead of everything
+([decision 0033](../decisions/0033-deployment-units.md)). Units are opt-in: without a `[units]` table nothing changes.
+
+```toml
+[units.ingest]
+select = ["main.raw.*"]               # task ids or patterns; every task belongs to exactly one unit
+                                      # root defaults to units/ingest
+
+[units.serve]
+root = "deploy/serve"                 # the unit's bundle root, relative to the project root
+select = ["main.sales.*"]
+owns = { "jobs.nightly" = "starts beside its caller" }   # override: address -> justification
+```
+
+Ownership is decided, never guessed:
+
+- a **job** goes to the unit that holds most of its selected tasks;
+- a managed **schema** follows the tasks of its scope, a managed **volume** its schema, and a managed **catalog** the
+  tasks of its schemas;
+- a **Genie space**, a `preserved` hand-written entry or a schema with no task has no basis and needs `owns`;
+- an `owns` entry wins over the rule and must carry a justification.
+
+A task no unit selects (`unowned_task`) or two units select (`unit_overlap`), a tie (`ambiguous_owner`), a resource
+with no basis (`unowned_resource`) and an override of an unknown address (`unknown_override`) fail validation.
+Referenced (unmanaged) catalogs, schemas and volumes deploy nothing and are visible to every unit.
+
+```bash
+bricksmith bundle units                         # each unit, its root and what it owns, with the reason
+bricksmith bundle resources --unit ingest       # only that unit's resources
+bricksmith --profile <profile> --target dev bundle plan --unit ingest --save ingest.json
+bricksmith --profile <profile> --target dev bundle apply ingest.json --apply
+```
+
+`bundle plan --unit` runs the Databricks CLI in the unit's root and fails (exit 4) if the plan lists a resource
+another unit owns; in a project with units, `bundle plan` without `--unit` is refused. The saved plan records its
+unit, and `bundle apply` deploys from that root. The unit is always a parameter; the project root, with its one
+`bricksmith.toml`, stays the place commands run from.
+
+Each unit root holds the same minimal, static `databricks.yml` as a single-bundle project, written once by hand or by
+the template and never generated:
+
+```yaml
+bundle:
+  name: my_project_ingest
+python:
+  venv_path: ../../.venv
+  resources:
+    - "bricksmith.dab:load_resources"
+targets:
+  dev:
+    mode: development
+```
+
+`load_resources` finds the project's `bricksmith.toml` above the unit root and adds only that unit's resources; run
+from the project root of a project with units, it refuses. Moving a resource from one unit to another recreates it:
+the plan's destroy policy blocks that until you review it.
+
 ## Declare the monitoring app
 
 The monitoring workspace app (`bricksmith app`) is a Databricks App declared from Python too. Add

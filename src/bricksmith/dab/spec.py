@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import tomllib
 from dataclasses import dataclass, field
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.errors import ConfigError
@@ -101,6 +101,20 @@ class JobSpec:
 
 
 @dataclass(frozen=True)
+class UnitSpec:
+    """A deployment unit: a bundle root with its own state, owning the tasks ``select`` picks.
+
+    ``root`` is the unit's bundle root relative to the project root. ``owns`` maps a resource
+    address (``jobs.nightly``) to the justification of an ownership override.
+    """
+
+    name: str
+    root: str
+    select: tuple[str, ...]
+    owns: Mapping[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class BundleSettings:
     """Everything the bundle layer reads from the project file."""
 
@@ -116,6 +130,7 @@ class BundleSettings:
     jobs: tuple[JobSpec, ...] = ()
     preserved: tuple[str, ...] = ()
     genie_spaces: tuple[str, ...] = ()
+    units: tuple[UnitSpec, ...] = ()
 
 
 def _fail(where: str, message: str) -> ConfigError:
@@ -282,12 +297,57 @@ def _cluster(key: str, raw: object) -> ClusterSpec:
     )
 
 
+_UNIT_KEYS = {"root", "select", "owns"}
+#: A resource address: ``<type>.<key>``, the ``preserved`` grammar and a plan key without ``resources.``.
+ADDRESS = re.compile(r"[a-z_]+\.[A-Za-z0-9_]+")
+
+
+def _unit_root(name: str, table: Mapping[str, Any], where: str) -> str:
+    raw = _text(table, "root", where, f"units/{name}")
+    path = PurePosixPath(raw)
+    if not raw or path.is_absolute() or ".." in path.parts or str(path) == ".":
+        raise _fail(where, "root must be a relative directory inside the project, not the project root")
+    return str(path)
+
+
+def _unit(name: str, raw: object) -> UnitSpec:
+    where = f"[units.{name}]"
+    table = _table(raw, where)
+    _check_keys(table, _UNIT_KEYS, where)
+    select = _list(table, "select", where)
+    if not select:
+        raise _fail(where, "select (task ids or patterns) is required")
+    owns = _strings(table, "owns", where)
+    for address, reason in owns.items():
+        if not ADDRESS.fullmatch(address):
+            raise _fail(where, f"owns key {address!r} must be a resource address like 'jobs.nightly'")
+        if not reason.strip():
+            raise _fail(where, f"owns {address!r} needs a justification")
+    return UnitSpec(name=name, root=_unit_root(name, table, where), select=select, owns=owns)
+
+
+def _units(data: Mapping[str, Any]) -> tuple[UnitSpec, ...]:
+    units: list[UnitSpec] = []
+    roots: dict[str, str] = {}
+    for name, raw in sorted(_table(data.get("units", {}), "[units]").items()):
+        if not NAME.fullmatch(name):
+            where = "[units]"
+            raise _fail(where, f"unit name {name!r} must match {NAME.pattern}")
+        unit = _unit(name, raw)
+        if unit.root in roots:
+            where = f"[units.{name}]"
+            raise _fail(where, f"root {unit.root!r} is already the root of unit {roots[unit.root]!r}")
+        roots[unit.root] = name
+        units.append(unit)
+    return tuple(units)
+
+
 _BUNDLE_KEYS = {"wheel", "environment_version", "compute", "manage_catalogs", "manage_schemas", "catalogs", "schemas"}
 _BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces", "clusters"}
 
 
 def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
-    """Build settings from the parsed project file; raise :class:`ConfigError` on any malformed entry."""
+    """Build settings from ``[bundle]``, ``[jobs]`` and ``[units]``; raise :class:`ConfigError` on a malformed entry."""
     bundle = _table(data.get("bundle", {}), "[bundle]")
     _check_keys(bundle, _BUNDLE_KEYS, "[bundle]")
     jobs = _table(data.get("jobs", {}), "[jobs]")
@@ -325,11 +385,12 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         jobs=tuple(_job(key, raw) for key, raw in sorted(jobs.items())),
         preserved=_list(bundle, "preserved", "[bundle]"),
         genie_spaces=_list(bundle, "genie_spaces", "[bundle]"),
+        units=_units(data),
     )
 
 
 def load_settings(root: Path | str = ".") -> BundleSettings:
-    """Read the ``[bundle]`` and ``[jobs]`` tables of ``bricksmith.toml`` under ``root`` (defaults when absent)."""
+    """Read the bundle, job and unit tables of ``bricksmith.toml`` under ``root`` (defaults when absent)."""
     path = Path(root) / PROJECT_FILE
     if not path.is_file():
         return BundleSettings()

@@ -3,7 +3,7 @@ type: how-to
 title: "Comparing data and checking quality"
 description: "How to compare data and check quality with offline plans and bounded samples."
 resource: "src/bricksmith/quality/**"
-timestamp: "2026-12-06T11:20:00-03:00"
+timestamp: "2026-12-06T21:10:00-03:00"
 audience: both
 authority: current
 ---
@@ -101,6 +101,56 @@ Exit code 0 means pass, 4 means the gate failed. `--policy policy.json` sets thr
 (`max_missing_keys`, `max_extra_keys`, `max_differing_rows`, `max_differing_ratio`, `allow_unavailable`).
 The JSON report is stable and carries a fingerprint, so the same inputs give identical reports.
 Checks files are JSON lists or TOML `[[check]]` tables with `kind`, `columns` and the kind's options.
+
+## Numbers contract
+
+A numbers contract ties each published measure to a check query at the source. Each measure declares its
+periods, a tolerance and two sides, `published` (what the dashboard or report shows) and `check` (the same number
+computed from the source). Each side names the tables it reads and a query that returns `period` and `value`:
+
+```toml
+name = "sales panel"
+
+[[measure]]
+name = "revenue"
+periods = ["2026-01", "2026-02"]
+tolerance = { absolute = 0.01, relative = 0.0 }   # default: exact
+
+[measure.published]
+tables = { panel = "main.serve.revenue_panel" }
+query = "SELECT period, total AS value FROM {panel} WHERE period IN ({periods})"
+
+[measure.check]
+tables = { sales = "main.raw.sales" }
+query = "SELECT period, sum(amount) AS value FROM {sales} WHERE period IN ({periods}) GROUP BY period"
+```
+
+```bash
+bricksmith quality numbers --contract numbers.toml --evidence-dir evidence --report-out gate.json
+```
+
+Before any query runs, every table of both sides is pinned to its current Delta version and `{alias}` becomes
+`` `catalog`.`schema`.`table` VERSION AS OF n ``; `{periods}` becomes the declared periods as SQL literals. A
+period matches when `|published - check| <= max(absolute, relative * max(|published|, |check|))`. A measure
+answers:
+
+- `passed`: every declared period has exactly one finite value on each side, within the tolerance;
+- `failed`: a period is outside the tolerance, missing or repeated on a side, or null (the reason names it);
+- `unavailable` (not verified): a table cannot be pinned (a view or a missing table; declare the Delta tables it
+  reads) or a query failed. It is never read as passed.
+
+Rows for periods the contract does not declare are ignored. An unknown placeholder, an alias the query never
+uses, a repeated measure or period, or a bad table name is refused offline when the contract loads (JSON
+contracts use `name` and a `measures` list of the same fields).
+
+The evidence is versioned and stable: it names the contract (and its fingerprint), and per measure the status, the
+reason, the tolerance, the table versions both sides were pinned to and each period's values, difference and
+allowance, with a fingerprint over the whole body. `--evidence-dir` stores it as
+`<dir>/<contract>/<fingerprint>.json`; `NumbersEvidence.from_dict` rejects a tampered file. The command reads
+tables only and exits like the other gates: 0 pass, 4 fail; an unavailable measure fails unless
+`--allow-unavailable`, and is reported as unavailable either way. From Python, `evaluate_contract(source, contract)`
+takes any source with `version(table)` and `rows(sql)` (`SparkNumbersSource(spark)` for a session), and
+`evidence.to_check_results()` feeds `build_regression_report`, which is how a publication gate consumes it.
 
 ## Compare a code change on identical frozen inputs
 

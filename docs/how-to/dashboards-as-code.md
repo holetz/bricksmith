@@ -87,6 +87,48 @@ render, and with it every field check, runs when the resources are built, before
 the stable identity of the deployed dashboard; `parent_path` and `permissions` pass through to the resource. Preview a
 deploy with `databricks bundle validate` first; the bundle commands act on a workspace only when you run them.
 
+## Bound what a dashboard may read
+
+`bricksmith consumption check` verifies, offline and read-only, that consumers read only the scopes the project
+declares for them. Declare the boundary in `bricksmith.toml`:
+
+```toml
+[consumption]
+dashboards = ["dashboards/sales.py"]   # module-level Dashboard values are checked
+governance = "governance.toml"         # optional: grants used to check the readers
+
+[consumption.dashboard]
+scopes = ["serve.panels"]              # dotted prefixes a dashboard dataset may read
+readers = ["analysts"]                 # logical principals that must hold read access
+
+[consumption.genie_space]              # spaces listed in [bundle] genie_spaces
+scopes = ["serve.panels"]
+
+[consumption.semantic_model]
+scopes = ["serve.panels"]
+
+[[consumption.semantic_model.model]]
+name = "sales"
+tables = ["serve.panels.orders"]
+```
+
+A table is in scope when it equals a scope or sits under it. A `{{logical}}` placeholder in dataset SQL is compared by
+its logical name; a literal name is compared as written. Rules (a dataset is a plain read of its table):
+
+| Rule | Fails when |
+| --- | --- |
+| `consumption.out_of_scope` | a dataset, Genie source or model table is outside every scope of its kind |
+| `consumption.join` | a dataset uses `JOIN`, `UNION`, `INTERSECT`, `EXCEPT` or a comma list in `FROM` |
+| `consumption.aggregation` | a dataset uses `GROUP BY`, `HAVING`, `OVER` or an aggregate function |
+| `consumption.no_scopes` | a consumer kind is in use but declares no scopes |
+| `consumption.reader_access` | a reader lacks `SELECT` (or `ALL PRIVILEGES`) on a scope in the governance file, on the scope or above it |
+
+Every consumer is `passed`, `failed` or `not_verified` with the reason. A Genie source given by graph `task` has no
+table name offline, and a kind with readers but no governance file cannot check access: both are `not_verified`, never
+counted as passed. Exit `0` means no failure, `4` at least one failure and `3` a configuration or import error (no
+`[consumption]` table included); `--json` prints the structured report and `--project` selects the root. The SQL is read
+at token level, so a table function or a name built at run time is not reported.
+
 ## One dashboard per target
 
 A dashboard need not exist only in production. Bind each deploy target with `DashboardTarget` and build the resource

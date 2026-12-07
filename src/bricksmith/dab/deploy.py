@@ -89,8 +89,9 @@ def save_plan(  # noqa: PLR0913 - the saved scope is keyword-only
     target: str | None,
     profile: str | None,
     revision: str | None = None,
+    unit: str | None = None,
 ) -> None:
-    """Write the plan with its scope and the git revision it was made at; the file is owner-only (0600)."""
+    """Write the plan with its scope (deployment unit included) and git revision; the file is owner-only (0600)."""
     saved = {
         "bricksmith_plan": SAVED_VERSION,
         "plan": document,
@@ -98,6 +99,7 @@ def save_plan(  # noqa: PLR0913 - the saved scope is keyword-only
         "project": str(project),
         "revision": revision,
         "target": target,
+        "unit": unit,
     }
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
@@ -114,6 +116,7 @@ class SavedPlan:
     target: str | None
     profile: str | None
     revision: str | None = None
+    unit: str | None = None
 
 
 def load_plan(path: Path) -> SavedPlan:
@@ -130,13 +133,14 @@ def load_plan(path: Path) -> SavedPlan:
     ):
         msg = f"{path} is not a bricksmith bundle plan (save one with `bricksmith bundle plan --save`)"
         raise ValidationError(msg)
-    revision = saved.get("revision")
+    revision, unit = saved.get("revision"), saved.get("unit")
     return SavedPlan(
         saved["plan"],
         str(saved.get("project") or "."),
         saved.get("target"),
         saved.get("profile"),
         revision if isinstance(revision, str) and revision else None,
+        unit if isinstance(unit, str) and unit else None,
     )
 
 
