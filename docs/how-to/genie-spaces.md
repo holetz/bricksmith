@@ -191,10 +191,46 @@ or several matches is a usage error that lists the candidates.
   question is the verdict: `GOOD` is pass, `BAD` is fail, `NEEDS_REVIEW` is review. The run is compared question by
   question, by question text, with the latest stored run that finished: a question that went from pass to fail is a
   regression. Other changes, new questions and removed questions are listed without failing. A run that does not
-  finish `DONE` fails and is stored but never used as a baseline.
+  finish `DONE` fails and is stored but never used as a baseline. A question whose own result ended
+  `EVALUATION_FAILED` (Genie could not answer, or the benchmark SQL could not run) is a fail. `NEEDS_REVIEW` questions
+  are listed apart and never count as a pass.
+- **What a stored run keeps.** Besides the verdicts, each run stores per question the platform's assessment, its
+  assessment reasons (for example `EMPTY_RESULT` or `RESULT_MISSING_ROWS`), the SQL Genie generated and whether a
+  person set the assessment by hand, plus the run's `revision` (`--revision`, default the project's git `HEAD`), its
+  `target` (`--target`) and `mode`. `genie-rehearse` stamps its runs the same way.
 
-Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts and each change. The checks call the
-Databricks SDK, so they need the `sdk` extra.
+Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts, the questions needing review, each
+question's details and each change. The checks call the Databricks SDK, so they need the `sdk` extra. Both commands
+need an explicit profile, or an explicit workspace host (`BRICKSMITH_<ENV>_WORKSPACE_HOST` with the token exported, as
+in CI); a fallback profile is never used.
+
+## Benchmark in CI and on a schedule
+
+The benchmark eval-run API (beta) grades **chat mode** only: it runs asynchronously, compares Genie's result with the
+benchmark SQL's result (`GOOD`, `BAD`, `NEEDS_REVIEW`) and keeps response details for one week, so the runs are copied
+into a table to last. Agent mode has no public grading API; every stored run says `mode = chat`, and agent-mode
+grading stays **unproven** until the platform offers it.
+
+- **Pull requests.** The template recipe `genie-benchmarks.yml` rehearses every agent the diff affects
+  (`bricksmith tasks affected --only genie_spaces`) with `bundle genie-rehearse --apply` and fails on a regression
+  against the published agent. Its runs are kept as a workflow artifact, not loaded into the production table: they
+  come from unmerged code and throwaway rehearsal spaces. See [the template's CI recipes](template.md#ci-recipes).
+- **Production, on a schedule.** A `benchmarks` usage table with `usage_run_benchmarks = True` first runs one
+  evaluation per `usage_spaces` id through the job's own workspace client, stores it under
+  `<usage_history>/<space id>/`, then loads every stored run. Schedule its job for the regression cadence you want; on
+  Databricks point `usage_history` at a Unity Catalog volume so the history outlives the run:
+
+```python
+class GenieBenchmarkRuns(GenieUsageTable):
+    usage = "benchmarks"
+    usage_spaces = ("<space-id>",)
+    usage_history = "/Volumes/<catalog>/<schema>/<volume>/genie"
+    usage_run_benchmarks = True
+```
+
+The rows of scheduled runs carry the space id in `space`; runs stored by `genie-test` carry the declaration key. A
+`regression` row is the signal a monitor or alert reads; the task itself does not fail on a regression, so the rows that
+explain it are always written.
 
 ## Track usage and feedback
 
@@ -207,7 +243,7 @@ writes nothing.
 |---|---|---|
 | `messages` | message: space, conversation, created time, status, `failed`, rating, `has_sql` | the Genie API, the recent conversations of each space |
 | `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer) | the Genie API and the portal's triage log |
-| `benchmarks` | question of each stored benchmark run, with its verdict and run time | the runs `bundle genie-test --benchmark` stores |
+| `benchmarks` | question of each stored benchmark run: verdict, run time, assessment, reasons, generated SQL, `manual`, `mode`, `revision`, `target` and `regression` | the runs `bundle genie-test --benchmark`, `genie-rehearse` or a scheduled `usage_run_benchmarks` task store |
 | `cost` | warehouse, day and SKU: usage quantity and list cost | `system.billing.usage` joined with `system.billing.list_prices` |
 
 ```python
@@ -241,7 +277,8 @@ Relative paths resolve against the run's working directory. Cost counts every qu
 warehouses dedicated to Genie, or read the number as an upper bound.
 
 **Message text stays out by default.** The question, the answer, the generated SQL (it can quote values a user typed),
-the triage note and the triage question excerpt are written as null. To keep them, set `usage_include_text = True` and
+the triage note and the triage question excerpt are written as null. Benchmark rows are not message text: their
+question and generated SQL answer an authored benchmark, so the `benchmarks` kind writes them without this policy. To keep them, set `usage_include_text = True` and
 list the restricted scopes in `usage_text_scopes = ("<catalog>.<schema>",)`. Text then goes only to a target whose
 `catalog.schema` is in that list. A target outside the list refuses to run before anything is read, so text never lands
 in an open schema by mistake.
@@ -250,7 +287,7 @@ in an open schema by mistake.
 [dashboards-as-code](dashboards-as-code.md) model. It has three pages:
 
 - **Usage:** messages, failures and negative ratings per day and space, and the rating split.
-- **Quality:** triage classes and decisions, and benchmark passes and failures per run.
+- **Quality:** triage classes and decisions, and benchmark passes, failures and questions needing review per run.
 - **Cost:** list cost and usage per day.
 
 It reads the four tables through their logical names (`genie_messages`, `genie_feedback`, `genie_benchmarks` and
