@@ -14,6 +14,7 @@ from bricksmith.catalogdocs.pages import GROUP_LIMIT
 from bricksmith.cli.main import main
 from bricksmith.errors import EXIT_OK
 from bricksmith.graph import load_graph
+from bricksmith.registry import parse_registry
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -188,3 +189,54 @@ def test_cli_refuses_pages_with_a_single_report_option(tmp_path: Path, capsys: p
         assert "--pages" in capsys.readouterr().err
     assert main(["--json", *base]) != EXIT_OK
     assert not out.exists()
+
+
+POINTED = """
+    from bricksmith.tasks import Task
+
+    class Visits(Task):
+        def run(self, ctx):
+            clicks = ctx.read("lake.raw.clicks")
+            return clicks.select("visit_id", "plain")
+"""
+COLUMNS = {
+    "version": 1,
+    "columns": [
+        {"name": name, "type": "bigint", "sensitivity": "public"} for name in ("visit_id", "visit", "never_mentioned")
+    ],
+    "tables": {"lake.core.visits": {"columns": {"visit_id": {}, "visit": {}, "never_mentioned": {}}}},
+}
+
+
+def test_a_column_points_at_the_producer_line_naming_it_else_the_task_declaration(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    (root / "catalogs/lake/core/visits.py").write_text(textwrap.dedent(POINTED), encoding="utf-8")
+    report = build_catalog(load_graph(root), parse_registry(COLUMNS), project_root=root)
+    visits = next(t for t in report.tables if t.name == "lake.core.visits")
+    code = {c.name: (c.code.path, c.code.line) for c in visits.columns if c.code}
+    path = "catalogs/lake/core/visits.py"
+    assert code["visit_id"] == (path, 7)  # whole word: `visit` does not match inside `visit_id`
+    assert code["visit"] == (path, 4)  # no whole-word line: the task declaration
+    assert code["never_mentioned"] == (path, 4)
+    page = to_pages(report, source_root="..")["tables/lake.core.visits.md"]
+    assert "[catalogs/lake/core/visits.py:7](../../catalogs/lake/core/visits.py#L7)" in page
+    assert "| Column | Type | Sensitivity | Description | Code |" in page
+
+
+def test_without_a_project_root_no_pointer_is_read_or_rendered(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    report = build_catalog(load_graph(root), parse_registry(COLUMNS))
+    visits = next(t for t in report.tables if t.name == "lake.core.visits")
+    assert all(c.code is None for c in visits.columns)
+    assert "| - |" in to_pages(report)["tables/lake.core.visits.md"]
+
+
+def test_a_table_without_a_readable_source_gets_no_pointer(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    report = build_catalog(load_graph(root), parse_registry(COLUMNS), project_root=tmp_path / "elsewhere")
+    visits = next(t for t in report.tables if t.name == "lake.core.visits")
+    assert {c.name: (c.code.line if c.code else None) for c in visits.columns} == {
+        "never_mentioned": 4,
+        "visit": 4,
+        "visit_id": 4,
+    }

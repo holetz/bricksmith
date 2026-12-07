@@ -293,7 +293,8 @@ def run_summary(report: RunReport) -> str:
     lines: list[str] = []
     for r in report.results:
         period = f"  period {r.period}" if r.period else ""
-        lines.append(f"{r.state:10} {r.task_id}  {r.reason}{period}".rstrip())
+        marked = "  (not representative: combines partitions under a slice)" if not r.representative else ""
+        lines.append(f"{r.state:10} {r.task_id}  {r.reason}{period}{marked}".rstrip())
         if r.error:  # a job log shows only this text, so the cause of a failure must be in it
             lines.append(f"           {r.error.get('type', 'error')}: {r.error.get('message', '')}")
         if r.stability:
@@ -431,6 +432,7 @@ def write_or_emit_plan(args: argparse.Namespace, plan: Plan, out: str | None) ->
         Path(out).write_text(plan.to_json(), encoding="utf-8")
     lines = [
         f"{e.action:5} {e.task_id}  [{e.selected_by}] {e.reason}{f'  period {e.period.key}' if e.period else ''}"
+        f"{f'  slice {e.slice_mode}' if e.slice_mode else ''}"
         for e in plan.entries
     ]
     lines.extend(

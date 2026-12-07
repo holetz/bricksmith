@@ -1,0 +1,1 @@
+The offline catalog points each registry column at the code that produces it (a `Code` link on table pages, a `code` entry in the JSON) and accepts `--revision` to stamp the commit it was built from. The project template gains a `catalog.yml` recipe that renders the catalog on every push to `main` and publishes it as an artifact, offline.

@@ -7,8 +7,9 @@ from dataclasses import replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
+from bricksmith.errors import ConfigError
 from bricksmith.graph.model import AFTER, Edge, Output, ReadLevel, TaskGraph, TaskNode, resolve_foreign_keys
-from bricksmith.tasks.declaration import DATA, EXTERNAL, PLACEHOLDER, VariantValue, variant_key
+from bricksmith.tasks.declaration import DATA, EXTERNAL, PLACEHOLDER, SLICE_MODES, VariantValue, variant_key
 from bricksmith.tasks.diagnostics import ERROR, EXEMPT, WARNING, Diagnostic
 from bricksmith.tasks.discovery import DECLARED, INFERRED, Discovery, ReadSite, SqlSite, TaskDefinition, discover
 from bricksmith.tasks.naming import Naming, read_levels, resolve_naming
@@ -78,6 +79,7 @@ class _Builder:
             external_sinks=declaration.external_sinks,
             protected=declaration.protected,
             operations=declaration.operations,
+            slice_mode=declaration.slice_mode,
             metadata=declaration.options,
         )
         if task_id in self.nodes:
@@ -240,6 +242,23 @@ class _Builder:
             for name, problem in resolve_foreign_keys(node, self.edges, self.nodes, physical)[1]:
                 self.report("invalid_foreign_key", f"{task_id} -> {name}", f"foreign key {name}: {problem}", node)
 
+    def slice_modes(self, project: Project) -> None:
+        """Require every enabled task to declare ``slice_mode`` when the project declares an execution slice."""
+        from bricksmith.slicing import load_slice_config  # noqa: PLC0415 - only a project with [slice] needs it
+
+        try:
+            declared = load_slice_config(project.root)
+        except ConfigError:
+            return
+        if declared is None:
+            return
+        modes = ", ".join(SLICE_MODES)
+        for task_id in sorted(self.nodes):
+            node = self.nodes[task_id]
+            if node.enabled and not node.slice_mode:
+                message = f"the project declares a [slice]; declare slice_mode ({modes}) on this task"
+                self.report("slice_undeclared", task_id, message, node)
+
     def _cyclic(self, kinds: tuple[str, ...]) -> list[list[str]]:
         graph: dict[str, set[str]] = {task_id: set() for task_id in self.nodes}
         for edge in self.edges:
@@ -365,6 +384,7 @@ def build_graph(
     builder.sql_dependencies(outputs)
     builder.foreign_keys(outputs)
     builder.cycles()
+    builder.slice_modes(project)
     found = sorted({*discovery.diagnostics, *builder.diagnostics})
     current = today or datetime.now(tz=UTC).date()
     levels = read_levels(project, naming, values=context.naming if context else None)

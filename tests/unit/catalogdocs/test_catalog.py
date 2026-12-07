@@ -23,6 +23,8 @@ if TYPE_CHECKING:
 
     import pytest
 
+    from bricksmith.registry import Registry
+
 FILES = {
     "catalogs/main/sales/orders.py": """
         import pyspark  # heavy: must never be imported
@@ -92,7 +94,7 @@ def project(root: Path) -> Path:
     return root
 
 
-def registry() -> object:
+def registry() -> Registry:
     return parse_registry(REGISTRY)
 
 
@@ -328,3 +330,25 @@ def test_detail_reader_leaves_out_what_it_cannot_describe() -> None:
 
     spark = FakeSpark({"c.s.ok": {"sizeInBytes": 1, "numFiles": 1, "partitionColumns": []}, "c.s.odd": {}})
     assert read_details(spark, ["c.s.ok", "c.s.odd", "c.s.missing"]) == {"c.s.ok": TableDetail(1, 1, ())}
+
+
+def test_revision_is_stamped_only_when_given(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = project(tmp_path / "p")
+    plain = ["catalog", "render", "--project", str(root)]
+    assert main([*plain, "--format", "json"]) == EXIT_OK
+    assert "revision" not in json.loads(capsys.readouterr().out)
+    assert main([*plain, "--format", "json", "--revision", "abc123"]) == EXIT_OK
+    assert json.loads(capsys.readouterr().out)["revision"] == "abc123"
+    assert main([*plain, "--revision", "abc123"]) == EXIT_OK
+    assert capsys.readouterr().out.startswith("# Catalog\n\nRevision: abc123\n")
+    pages = tmp_path / "pages"
+    assert main([*plain, "--pages", str(pages), "--revision", "abc123"]) == EXIT_OK
+    assert "Revision: abc123" in (pages / "index.md").read_text(encoding="utf-8")
+
+
+def test_json_columns_carry_a_code_pointer_when_the_project_root_is_given(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    report = build_catalog(load_graph(root), registry(), project_root=root)
+    columns = [c for t in to_dict(report)["tables"] for c in t["columns"]]  # type: ignore[index, union-attr]
+    assert columns
+    assert all(c["code"]["path"].endswith(".py") and c["code"]["line"] >= 1 for c in columns)

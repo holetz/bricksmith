@@ -30,6 +30,7 @@ from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
 from bricksmith.runner.schedule import pick, remaining_paths, weight_of
 from bricksmith.storage.provenance import code_revision
+from bricksmith.tasks.declaration import COMBINES_PARTITIONS
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
@@ -107,8 +108,20 @@ class _Worker:
                 tracking.release()
         if tracking is not None and result.attempts > 0:
             result = replace(result, spark=tracking.row(attempts=result.attempts, seconds=result.seconds))
+        if self._not_representative(entry, result):
+            result = replace(result, representative=False)
         _emit_finished(self.events, entry, result)
         return result
+
+    def _not_representative(self, entry: PlanEntry, result: TaskResult) -> bool:
+        """Tell whether a succeeded task that combines partitions ran under a slice that is not ``all``."""
+        chosen = self.execution.slice
+        return (
+            result.state == SUCCEEDED
+            and entry.slice_mode == COMBINES_PARTITIONS
+            and chosen is not None
+            and not chosen.everything
+        )
 
     def _execute(self, entry: PlanEntry) -> TaskResult:
         started = time.monotonic()
@@ -238,6 +251,7 @@ def _check_declaration(cls: type[Task], entry: PlanEntry) -> None:
         "protected": ([declared.protected] * len(planned), [t.protected for t in entry.targets[: len(planned)]]),
         "external_sinks": (sorted(declared.external_sinks), entry.sinks),
         "ops": (declared.ops, entry.ops),
+        "slice_mode": (declared.slice_mode, entry.slice_mode),
     }
     drift = [name for name, (now, then) in found.items() if _plain(now) != _plain(then)]
     if drift:

@@ -47,6 +47,7 @@ class TaskNode:
     external_sinks: tuple[str, ...] = ()
     protected: bool = False
     operations: tuple[str, ...] = ()
+    slice_mode: str = ""
     metadata: Mapping[str, object] = field(default_factory=dict)
 
     @property
@@ -56,7 +57,9 @@ class TaskNode:
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form."""
+        extra: dict[str, object] = {"slice_mode": self.slice_mode} if self.slice_mode else {}
         return {
+            **extra,
             "after": list(self.after),
             "catalog": self.catalog,
             "cls": self.cls,
@@ -98,6 +101,7 @@ class TaskNode:
             external_sinks=tuple(data["external_sinks"]),
             protected=bool(data["protected"]),
             operations=tuple(data["operations"]),
+            slice_mode=str(data.get("slice_mode", "")),
             metadata=dict(data["metadata"]),
         )
 

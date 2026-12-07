@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING
 
@@ -9,6 +10,7 @@ from bricksmith.registry.metadata import sensitivity_coverage
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+    from pathlib import Path
 
     from bricksmith.graph.model import TaskGraph
     from bricksmith.registry.model import Registry
@@ -63,6 +65,7 @@ class ColumnDoc:
     type: str
     description: str
     sensitivity: str
+    code: SourceDoc | None = None
 
 
 @dataclass(frozen=True)
@@ -117,6 +120,7 @@ class CatalogReport:
     unclassified: tuple[str, ...]
     unknown: tuple[str, ...]
     diagnostics: tuple[tuple[str, str, str, str], ...]
+    revision: str = ""
 
     @property
     def incomplete(self) -> tuple[str, ...]:
@@ -176,21 +180,48 @@ def _connections(graph: TaskGraph, table: TableDoc) -> TableDoc:
     )
 
 
-def build_catalog(
+def _pointer(root: Path, sources: tuple[SourceDoc, ...], column: str) -> SourceDoc | None:
+    """Return where ``column`` is produced: the first producer line naming it, else the first producer's declaration."""
+    word = re.compile(rf"(?<![\w]){re.escape(column)}(?![\w])")
+    for source in sources:
+        try:
+            lines = (root / source.path).read_text(encoding="utf-8").splitlines()
+        except (OSError, UnicodeDecodeError):
+            continue
+        for number, text in enumerate(lines, start=1):
+            if word.search(text):
+                return SourceDoc(source.task, source.path, number)
+    return sources[0] if sources else None
+
+
+def _pointers(table: TableDoc, root: Path) -> TableDoc:
+    """Give every column of ``table`` a code pointer; the producing files are read as text, never imported."""
+    columns = tuple(replace(c, code=_pointer(root, table.sources, c.name)) for c in table.columns)
+    return replace(table, columns=columns)
+
+
+def build_catalog(  # noqa: PLR0913 - one optional layer per argument
     graph: TaskGraph,
     registry: Registry | None = None,
     provenance: Mapping[str, WriteProvenance] | None = None,
     details: Mapping[str, TableDetail] | None = None,
+    *,
+    project_root: Path | None = None,
+    revision: str = "",
 ) -> CatalogReport:
     """Build the report from the graph and, when given, the registry, last-write provenance and detail by physical name.
 
-    Nothing here does I/O or reads data; ``provenance`` and ``details`` are whatever the caller already read.
+    Nothing here reads data; ``provenance`` and ``details`` are whatever the caller already read. With
+    ``project_root`` the producing source files are read as text to point each column at its code; ``revision``
+    is stamped on the report as given.
     """
     tables = tuple(
         sorted(
             (_connections(graph, _table(o.name, o.physical, o.producers, registry)) for o in graph.outputs), key=_name
         )
     )
+    if project_root is not None:
+        tables = tuple(_pointers(t, project_root) for t in tables)
     if provenance:
         tables = tuple(replace(t, last_write=provenance.get(t.physical)) for t in tables)
     if details:
@@ -219,6 +250,7 @@ def build_catalog(
         unclassified=coverage.unclassified if coverage else (),
         unknown=coverage.unknown if coverage else (),
         diagnostics=tuple(sorted((d.severity, d.code, d.subject, d.message) for d in graph.diagnostics)),
+        revision=revision,
     )
 
 
