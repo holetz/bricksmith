@@ -496,10 +496,12 @@ def _origin(
     The run is refused before it starts when it targets a protected target from an undeclared origin, or a sandbox
     without an owner.
     """
+    from bricksmith.compute_policy import check_compute  # noqa: PLC0415 - reads bricksmith.toml only for a real run
     from bricksmith.protection import require_origin  # noqa: PLC0415 - reads bricksmith.toml only for a real run
     from bricksmith.sandbox.tag import sandbox_tag  # noqa: PLC0415 - reads bricksmith.toml only for a real run
 
     require_origin(project_root, execution, "write", lookup=origin_lookup)
+    check_compute(project_root, execution, lookup=origin_lookup)
 
     commit = revision if revision is not None else code_revision(str(project_root))
     return commit, sandbox_tag(project_root, execution, revision=commit)
