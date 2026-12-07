@@ -135,6 +135,23 @@ scan_bytes = 2_000_000_000
 on violation). Sizes are only what you declare; tasks without one are listed as unchecked. The two monthly spend
 keys are not run limits: the [Costs screen](costs.md) compares them with the billing system tables.
 
+## Calibrate compute from past runs
+
+```bash
+bricksmith ops calibrate                                  # reads .bricksmith/runlog/events.jsonl
+bricksmith ops calibrate --log events.jsonl --plan plan.json --runs 10 --json
+```
+
+Runs started with `--spark-metrics` keep per-task Spark metrics in the run log. `ops calibrate` takes, per task, the
+median over its measured runs and proposes a **profile** and a scheduling **weight** (the `ops = {"weight": N}` of
+[Scheduling order and weights](running.md)): `heavy` (weight 4) when the task spills to memory or disk or its median
+CPU reaches `--cpu-heavy` seconds (default 900), `light` (weight 1) below `--cpu-light` seconds (default 60) with
+little shuffle, else `standard` (weight 2). It also flags a task whose newest 3 runs are `slower` or `faster` than the
+earlier ones by more than `--drift-ratio` (default 1.5). With `--plan` each row shows the weight the task declares
+today. A task without measured runs is `insufficient`, with the reason (serverless compute exposes no metrics).
+
+The output is a proposal to review: the command never edits a file, a plan or a job.
+
 ## Back up workspace code to a volume
 
 ```toml
