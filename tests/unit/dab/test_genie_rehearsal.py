@@ -1,0 +1,185 @@
+"""The Genie rehearsal space: plan, adoption by title, benchmark and comparison with the published space (fake port)."""
+# ruff: noqa: ARG002 - the fake keeps the real signatures
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bricksmith.dab import genie_rehearsal as rehearsal
+from bricksmith.dab.genie_quality import Answer, EvalRun, RemoteSpace
+from bricksmith.dab.genie_rehearsal import SdkRehearsal
+from bricksmith.dab.model import GenieSpaceResource
+from bricksmith.errors import ConfigError, UsageError
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+SPACE = GenieSpaceResource(key="sales", title="Sales", warehouse_id="w", serialized_space='{"version":2}')
+NOW = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+class FakePort:
+    """Spaces by id with scripted benchmark verdicts; records every write."""
+
+    def __init__(self, verdicts: dict[str, list[tuple[str, str]]], remote: list[tuple[str, str]] | None = None) -> None:
+        self.verdicts = verdicts
+        self.remote = remote or []
+        self.calls: list[tuple[str, str]] = []
+        self.runs = 0
+        self.run_space: dict[str, str] = {}
+
+    def current_user(self) -> str:
+        return "me"
+
+    def spaces(self) -> list[RemoteSpace]:
+        return [RemoteSpace(*item) for item in self.remote]
+
+    def ask(self, space_id: str, question: str) -> Answer:
+        return Answer("COMPLETED")
+
+    def executed_as(self, statement_id: str) -> str | None:
+        return None
+
+    def start_eval(self, space_id: str) -> str:
+        self.runs += 1
+        run = f"run{self.runs}"
+        self.run_space[run] = space_id
+        return run
+
+    def eval_run(self, space_id: str, run_id: str) -> EvalRun:
+        return EvalRun(run_id, "DONE")
+
+    def eval_results(self, space_id: str, run_id: str) -> list[tuple[str, str]]:
+        return self.verdicts[space_id]
+
+    def create(self, space: GenieSpaceResource, title: str, warehouse_id: str) -> str:
+        self.calls.append(("create", title))
+        return "r-new"
+
+    def update(self, space_id: str, space: GenieSpaceResource, title: str, warehouse_id: str) -> None:
+        self.calls.append(("update", space_id))
+
+    def trash(self, space_id: str) -> None:
+        self.calls.append(("trash", space_id))
+
+
+def test_title_is_sanitized_and_empty_labels_are_refused() -> None:
+    assert rehearsal.rehearsal_title("Sales", "feat/my branch") == "Sales [rehearsal: feat-my-branch]"
+    assert len(rehearsal.sanitize_label("x" * 100)) == rehearsal.MAX_LABEL
+    with pytest.raises(UsageError, match="no usable"):
+        rehearsal.sanitize_label("///")
+
+
+def test_plan_creates_adopts_and_flags_ambiguity() -> None:
+    created = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])
+    assert (created.action, created.rehearsal_id, created.published_id, created.ready) == ("create", "", "p", True)
+    adopted = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales"), ("r", "Sales [rehearsal: dev]")])
+    assert (adopted.action, adopted.rehearsal_id) == ("adopt", "r")
+    assert "would adopt" in adopted.to_text()
+    ambiguous = rehearsal.plan_rehearsal(SPACE, "dev", [("p1", "Sales"), ("p2", "Sales")])
+    assert not ambiguous.ready
+    assert "2 spaces are titled 'Sales'" in ambiguous.problems[0]
+    assert rehearsal.plan_rehearsal(SPACE, "dev", []).published_id == ""
+
+
+def test_candidate_that_regresses_is_reported_and_the_rehearsal_is_trashed(tmp_path: Path) -> None:
+    port = FakePort({"p": [("a", "GOOD"), ("b", "GOOD")], "r-new": [("a", "GOOD"), ("b", "BAD")]})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])
+    report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", now=lambda: NOW)
+    assert not report.ok
+    assert [(c.question, c.before, c.after) for c in report.comparison.regressions] == [("b", "pass", "fail")]
+    assert port.calls == [("create", "Sales [rehearsal: dev]"), ("trash", "r-new")]
+    assert report.trashed
+    assert report.to_dict()["regressions"] == 1
+    assert "FAIL regression 'b': published pass -> candidate fail" in report.to_text()
+    assert (tmp_path / "candidate").is_dir()
+    assert (tmp_path / "published").is_dir()
+    assert all(space_id != "p" for _, space_id in port.calls)  # the published space is never written
+
+
+def test_adopted_rehearsal_is_updated_and_kept_on_request(tmp_path: Path) -> None:
+    port = FakePort({"p": [("a", "GOOD")], "r": [("a", "GOOD"), ("new", "BAD")]})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales"), ("r", "Sales [rehearsal: dev]")])
+    report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", keep=True, now=lambda: NOW)
+    assert report.ok  # a new failing question is not a regression of a published pass
+    assert port.calls == [("update", "r")]
+    assert not report.trashed
+    assert "(kept)" in report.to_text()
+    assert sorted(port.run_space.values()) == ["p", "r"]
+
+
+def test_stable_keys_compare_a_reworded_question(tmp_path: Path) -> None:
+    port = FakePort({"p": [("old wording", "GOOD")], "r-new": [("new wording", "BAD")]})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])
+    keys = {"old wording": "orders", "new wording": "orders"}
+    report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", keys=keys, now=lambda: NOW)
+    assert [c.question for c in report.comparison.regressions] == ["orders"]
+
+
+def test_without_a_published_space_nothing_is_compared(tmp_path: Path) -> None:
+    port = FakePort({"r-new": [("a", "BAD")]})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [])
+    report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", now=lambda: NOW)
+    assert report.ok
+    assert not report.comparison.baseline
+    assert "nothing to compare with" in report.to_text()
+
+
+def test_blocked_plan_calls_nothing(tmp_path: Path) -> None:
+    port = FakePort({})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p1", "Sales"), ("p2", "Sales")])
+    report = rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w")
+    assert not report.ok
+    assert port.calls == []
+    assert port.runs == 0
+
+
+def test_rehearsal_is_trashed_even_when_the_benchmark_raises(tmp_path: Path) -> None:
+    port = FakePort({})  # no verdicts for the rehearsal space: eval_results raises KeyError
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [])
+    with pytest.raises(KeyError):
+        rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w")
+    assert port.calls[-1] == ("trash", "r-new")
+
+
+class Genie:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, tuple[object, ...], dict[str, object]]] = []
+
+    def create_space(self, *args: object, **kwargs: object) -> object:
+        self.calls.append(("create", args, kwargs))
+        return SimpleNamespace(space_id="new1")
+
+    def update_space(self, *args: object, **kwargs: object) -> None:
+        self.calls.append(("update", args, kwargs))
+
+    def trash_space(self, *args: object) -> None:
+        self.calls.append(("trash", args, {}))
+
+
+def test_sdk_adapter_maps_the_three_writes() -> None:
+    genie = Genie()
+    port = SdkRehearsal(SimpleNamespace(genie=genie))
+    full = GenieSpaceResource(
+        key="k", title="T", warehouse_id="w", serialized_space="{}", description="d", parent_path="/Shared/x"
+    )
+    assert port.create(full, "T [rehearsal: a]", "wh") == "new1"
+    port.update("s9", SPACE, "T [rehearsal: a]", "wh")
+    port.trash("s9")
+    assert genie.calls[0] == (
+        "create",
+        ("wh",),
+        {"serialized_space": "{}", "title": "T [rehearsal: a]", "description": "d", "parent_path": "/Shared/x"},
+    )
+    assert genie.calls[1][1] == ("s9",)
+    assert genie.calls[1][2]["warehouse_id"] == "wh"
+    assert genie.calls[2] == ("trash", ("s9",), {})
+
+
+def test_connect_needs_an_explicit_profile() -> None:
+    with pytest.raises(ConfigError, match="explicit Databricks profile"):
+        rehearsal.connect(SimpleNamespace(profile=None))  # type: ignore[arg-type]
