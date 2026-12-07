@@ -136,3 +136,34 @@ placeholder per dataset; `dashboard_definition` renders it, and its output is pi
 `tests/fixtures/dashboards/`. See [Data stability](stability.md) for its pages and its bundle resource.
 The Lakeview widget spec versions the renderer emits are pinned in `bricksmith.dashboards.render.LVDASH_VERSION`; the
 workspace validates the format on deploy.
+
+## Map requested elements to built ones
+
+Structural checks cannot tell whether the built panel is what was asked. A fidelity sheet lists each requested element
+and the built element that satisfies it; `bricksmith fidelity check` compares the sheet with the dashboard offline and
+read-only:
+
+```toml
+version = 1
+dashboard = "dashboards/sales.py"      # module-level Dashboard values are read
+
+[[element]]
+requested = "Total revenue"            # the name the requester used
+built = "overview/Revenue"             # <page name>/<widget name, or title>
+```
+
+A built element's id is `<page name>/<widget name>`; without a `name`, a counter, table or chart uses its title, a text
+box its first line and a filter `dataset.column`. Set `name` on a widget for an id that survives a retitle. A built id
+that appears twice is a load error. Rules:
+
+| Rule | Fails when |
+| --- | --- |
+| `fidelity.unmapped` | a requested element has an empty `built` |
+| `fidelity.unknown_built` | `built` names an element the dashboard does not contain |
+| `fidelity.unrequested` | a built element is mapped by no requested element |
+| `fidelity.duplicate_requested` | the same request is listed twice |
+| `fidelity.shared_built` | two requests map to the same built element |
+
+The verdict is `passed` or `failed`. Exit `0` means passed, `4` at least one finding and `3` a sheet or import error;
+`--sheet` selects the file (default `fidelity.toml`), `--project` the root and `--json` prints the structured report.
+Images are not compared: the sheet proves the mapping, not the look.
