@@ -108,10 +108,13 @@ tests = ["tests/test_cohort.py::test_ratio_matches_example"]
 | 4 | verified | rely on it for a decision or publication; also needs at least one cited test |
 
 `documents check` reports `analysis-*` findings for a malformed record or an unmet minimum. A cited
-test must exist by name in its file at the checked revision, in committed history: a missing file is
-`test-missing-file`, a missing name `test-missing`, a malformed citation `test-citation-syntax`. The
-match is textual (`def name(`), so a commented-out definition would satisfy it; the check proves the
-test is named, not that it passes. `documents render <file>` prints the document with the analysis
+test must be a collected test at the checked revision, in committed history: the file matches the
+pytest discovery pattern (`test_*.py` or `*_test.py`), the name starts with `test`, and each cited
+class exists and directly contains the next part of the citation. The file is read as Python
+syntax, so a commented-out definition does not count. A missing file is `test-missing-file`, a file
+or name that is not a test (`src/app.py::run`, `tests/test_app.py::_helper`) is `test-not-a-test`,
+a missing class or function `test-missing`, and a malformed citation `test-citation-syntax`. The
+check proves the test exists, not that it passes. `documents render <file>` prints the document with the analysis
 type, state, level, what the level allows and the provenance ahead of the body.
 
 ## Documents a change affects

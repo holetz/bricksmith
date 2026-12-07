@@ -38,7 +38,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
-          fetch-depth: 2
+          # Full history: the deploy guard proves the deployed revision is an ancestor of the head.
+          fetch-depth: 0
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
@@ -49,14 +50,15 @@ jobs:
         run: uv run bricksmith schema guard --base HEAD~1
       - name: Plan
         # A plan that deletes or recreates a resource fails here unless allow_destroy is set.
+        # The plan is saved outside the checkout: the deploy guard refuses a tree with untracked files.
         run: |
           mode="fail"
           if [ "${{ inputs.allow_destroy }}" = "true" ]; then mode="warn"; fi
-          uv run bricksmith --target "${{ inputs.target }}" bundle plan --save deploy-plan.json --on-destroy "$mode"
+          uv run bricksmith --target "${{ inputs.target }}" bundle plan --save "$RUNNER_TEMP/deploy-plan.json" --on-destroy "$mode"
       - name: Apply
         # Previews unless the apply input is set; a plan that deletes or recreates needs allow_destroy.
         run: |
           flags=""
           if [ "${{ inputs.apply }}" = "true" ]; then flags="$flags --apply"; fi
           if [ "${{ inputs.allow_destroy }}" = "true" ]; then flags="$flags --allow-destroy"; fi
-          uv run bricksmith --target "${{ inputs.target }}" bundle apply $flags deploy-plan.json
+          uv run bricksmith --target "${{ inputs.target }}" bundle apply $flags "$RUNNER_TEMP/deploy-plan.json"

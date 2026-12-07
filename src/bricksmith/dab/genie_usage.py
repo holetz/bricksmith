@@ -213,7 +213,8 @@ def feedback_rows(
             message_id=str(entry.get("message", "")), source="triage", triage_class=entry.get("class"),
             decision=entry.get("decision"), spec=entry.get("spec"),
             reviewer=entry.get("by"), recorded_at=parse_time(entry.get("at")) or loaded_at, note=entry.get("note"),
-            question=entry.get("question"), loaded_at=loaded_at,
+            question=entry.get("question"), corrected_sql=entry.get("sql") or None,
+            instruction=entry.get("instruction") or None, loaded_at=loaded_at,
         )  # fmt: skip
         rows.append(_gate(row, "feedback", text=text))
     return rows

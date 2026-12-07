@@ -229,7 +229,8 @@ def test_feedback_text_follows_the_same_policy(tmp_path: Path) -> None:
     log = tmp_path / "t.jsonl"
     log.write_text(
         json.dumps({"at": "2026-01-01T14:00:00Z", "space": "sp1", "message": "m1", "class": "join",
-                    "decision": "fix", "note": "n", "by": "r", "question": "q"}) + "\n",
+                    "decision": "fix", "note": "n", "by": "r", "question": "q", "sql": "SELECT 2",
+                    "instruction": "Use net revenue."}) + "\n",
         encoding="utf-8",
     )  # fmt: skip
     chosen = usage_options_of(
@@ -238,7 +239,10 @@ def test_feedback_text_follows_the_same_policy(tmp_path: Path) -> None:
     rows = usage.collect(chosen, sources(), "r.g.genie_feedback")
     assert rows[-1]["note"] == "n"
     assert rows[-1]["question"] == "q"
+    assert (rows[-1]["corrected_sql"], rows[-1]["instruction"]) == ("SELECT 2", "Use net revenue.")
     assert rows[0]["question"] == "how many orders?"
+    hidden = usage.collect(usage_options_of({"usage": "feedback", "usage_triage": str(log)}), sources(), "m.o.f")
+    assert (hidden[-1]["corrected_sql"], hidden[-1]["instruction"]) == (None, None)
 
 
 def test_missing_triage_log_gives_only_ratings() -> None:
