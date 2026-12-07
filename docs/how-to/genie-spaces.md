@@ -69,7 +69,13 @@ into the documented `serialized_space` fields:
 
 ```python
 from bricksmith.dab.genie import (
-    ExampleSql, McpConnection, QueryParameter, SqlExpression, SqlFilter, SqlMeasure, TableSource,
+    ExampleSql,
+    McpConnection,
+    QueryParameter,
+    SqlExpression,
+    SqlFilter,
+    SqlMeasure,
+    TableSource,
 )
 
 SALES = GenieSpaceSpec(
