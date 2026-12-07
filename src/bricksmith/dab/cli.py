@@ -243,6 +243,21 @@ def _guard_deploy(
     return declared, head
 
 
+def _check_job_compute(project: Path, context: ExecutionContext, target: str | None, unit: str | None) -> None:
+    """Refuse a deploy whose jobs run on compute the target's policy does not allow (read only with a policy)."""
+    from bricksmith.compute_policy import check_computes, has_policy, job_compute  # noqa: PLC0415 - keeps parser light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    if not has_policy(project, context):
+        return
+    assembly = build_resources(project, target=target, unit=unit)
+    if not assembly.ok:
+        msg = "the bundle has errors, so its compute cannot be checked against the target's compute policy"
+        raise ValidationError(msg)
+    jobs = assembly.resources.jobs
+    check_computes(project, context, [job_compute(job.cluster.key if job.cluster else None) for job in jobs])
+
+
 def _record_deploy(project: Path, context: ExecutionContext, guarded: tuple[TargetNames, str] | None) -> None:
     if guarded is not None:
         guard.write_marker(project, context, *guarded)
@@ -276,6 +291,7 @@ def _apply(args: argparse.Namespace) -> int:
         emit(args, payload, text)
         return EXIT_OK
     require_origin(project, context, "deploy")
+    _check_job_compute(project, context, target, saved.unit)
     guarded = _guard_deploy(project, context, plan_revision=saved.revision)
     deploy.deploy_plan(
         saved.document, bundle_root, context, target, auto_approve=bool(reviewed.destructive), extra_env=loader
@@ -347,6 +363,7 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     if not args.apply:
         return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
     require_origin(project, context, "deploy")
+    _check_job_compute(project, context, target, None)
     guarded = _guard_deploy(project, context, plan_revision=None, check_plan=False)
     checks, created = preflight.create_folders(checks, workspace)
     deploy.deploy_plan(document, project, context, target, auto_approve=bool(plan.destructive))
