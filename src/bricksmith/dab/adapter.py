@@ -199,6 +199,9 @@ def genie_dict(space: GenieSpaceResource) -> dict[str, Any]:
             "warehouse_id": space.warehouse_id,
             "parent_path": space.parent_path,
             "serialized_space": space.serialized_space,
+            "permissions": [
+                {"level": item.level, f"{item.identity}_name": item.principal} for item in space.permissions
+            ],
         }
     )
 

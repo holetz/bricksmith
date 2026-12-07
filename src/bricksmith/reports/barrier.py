@@ -25,7 +25,7 @@ _DECISION_KEYS = ("source", "reason", "author", "expires")
 
 @dataclass(frozen=True)
 class Finding:
-    """One refused source: ``rule`` (``report.sensitive|unclassified|unregistered|unbound``), subject and reason."""
+    """One refused source or row: ``rule`` (``report.<sensitive|unclassified|unregistered|unbound|shape>``) and why."""
 
     rule: str
     subject: str
@@ -159,4 +159,17 @@ def check_report(
             expired = [item for item in by_source.get(key, []) if item.deadline < day]
             suffix = f"; decision expired {expired[0].expires}" if expired else ""
             refused.append(Finding(rule, subject, key, message + suffix))
+    refused.extend(_shape_findings(report))
     return tuple(refused), tuple(released.values())
+
+
+def _shape_findings(report: Report) -> Iterator[Finding]:
+    """Refuse every table row whose width differs from the declared columns; no decision releases it."""
+    for block in report.blocks:
+        if not isinstance(block, Table):
+            continue
+        width = len(block.columns)
+        for index, row in enumerate(block.rows, start=1):
+            if len(row) != width:
+                message = f"row has {len(row)} cells for {width} declared columns"
+                yield Finding("report.shape", f"{block.title} / row {index}", UNBOUND, message)
