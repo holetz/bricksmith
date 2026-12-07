@@ -34,7 +34,8 @@ KINDS = ("check", "freshness", "readiness", "lineage", "retention", "document")
 DOCUMENT = "document"
 PASS = "pass"  # noqa: S105 - an outcome word, not a credential
 FAIL = "fail"
-_KEYS = frozenset({"dimensions", "evidence", "deadlines", "ledger"})
+#: The measure keys (``revisions``, ``milestones``, ``deliveries``) are validated by :mod:`bricksmith.quality.measures`.
+_KEYS = frozenset({"dimensions", "evidence", "deadlines", "ledger", "revisions", "milestones", "deliveries"})
 _EVIDENCE_KEYS = frozenset({"id", "dimension", "kind", "ref", "dataset", "max_age_days"})
 _TABLE = "[portal.quality]"
 
