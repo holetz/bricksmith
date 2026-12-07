@@ -630,7 +630,11 @@ bricksmith queue reopen --table main.ops.task_queue --run-id "$RUN" --failed --b
 blocked task to pending, with claims, reclaims, the suspect flag and results cleared (`reopen_states` in
 `bricksmith.runner.queue_marks`), and writes only with `--apply`. Both take `--json`. These behaviors are proven with
 synthetic tasks on the in-process store, SQL-shape tests of the Delta statements and two worker processes on local
-Spark with Delta; they are not yet proven on a Databricks workspace.
+Spark with Delta. On a Databricks workspace (Free Edition, serverless) two worker processes shared a queue on a Unity
+Catalog table, one through a SQL warehouse and one through Databricks Connect: each task ran exactly once, a killed
+worker's task was taken over after its lease expired, and the dead worker's token could neither renew nor finish the
+row (see the [evidence](../project/evidence/queue-workspace-free.md)). Workers running as Databricks jobs and classic
+clusters are not proven there.
 
 ## Per-task Spark resource metrics
 
