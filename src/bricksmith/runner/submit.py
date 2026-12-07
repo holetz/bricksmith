@@ -17,6 +17,7 @@ import hashlib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
+from bricksmith.clients import import_extra
 from bricksmith.compute_policy import DEFAULT_COMPUTE, check_computes, job_compute
 from bricksmith.dab.adapter import ENVIRONMENT_KEY, _library, _new_cluster  # pyright: ignore[reportPrivateUsage]
 from bricksmith.dab.jobs import ENTRY_POINT, PACKAGE, _cluster_resource  # pyright: ignore[reportPrivateUsage]
@@ -251,20 +252,18 @@ class SdkSubmitter:
 
     def active_runs(self) -> dict[str, int]:
         """List the active one-off runs through ``jobs.list_runs``."""
-        from databricks.sdk.service.jobs import RunType  # noqa: PLC0415 - the sdk extra, only when acting
-
-        runs = self.workspace.jobs.list_runs(active_only=True, run_type=RunType.SUBMIT_RUN)
+        jobs = import_extra("databricks.sdk.service.jobs", "sdk")
+        runs = self.workspace.jobs.list_runs(active_only=True, run_type=jobs.RunType.SUBMIT_RUN)
         return {run.run_name: run.run_id for run in runs if run.run_name and run.run_name.startswith(RUN_PREFIX)}
 
     def upload(self, path: str, data: bytes) -> None:
         """Upload ``data`` to the workspace file ``path``, creating its folder."""
         import io  # noqa: PLC0415 - only when acting
 
-        from databricks.sdk.service.workspace import ImportFormat  # noqa: PLC0415 - the sdk extra
-
+        workspace = import_extra("databricks.sdk.service.workspace", "sdk")
         relative = "/" + path.removeprefix(WORKSPACE_ROOT)
         self.workspace.workspace.mkdirs(relative.rsplit("/", 1)[0])
-        self.workspace.workspace.upload(relative, io.BytesIO(data), format=ImportFormat.AUTO, overwrite=True)
+        self.workspace.workspace.upload(relative, io.BytesIO(data), format=workspace.ImportFormat.AUTO, overwrite=True)
 
     def submit(self, body: Mapping[str, Any]) -> int:
         """Submit ``body`` to ``/api/2.2/jobs/runs/submit`` and return the run id."""
