@@ -110,6 +110,10 @@ GIT AUDIT: stash list <empty|n entries>; status <clean|dirty>; branch <name>
 NOTE: <one line, only if state is not done>
 ```
 
+A `needs-human:` NOTE is already a decision sheet item, never a bare question:
+`NOTE: needs-human: D1 <question> | A (recomendada): <option> — <why> | B: <option> | próximo: <exact command>`,
+one `D<n>` per item separated by ` ;; `, per `questions.md` §The residual sheet; the conductor prints it.
+
 `GATE:` carries the verdict and the command; `GATE_EXIT:` carries the code in its own field, so
 no reader parses prose to find a number. `GATE:` and `GATE_EXIT:` are present in EVERY STATE,
 `blocked` and `failed` included: a gate that did not run says `GATE_EXIT: not-run`, never an
