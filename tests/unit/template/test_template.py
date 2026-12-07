@@ -29,6 +29,16 @@ RECIPES = {
     "nightly.yml": ("schedule:", "SUITE_BUDGET_SECONDS", "--cov", "fail_under"),
     "catalog.yml": ("catalog render", "--pages", "--revision", "registry/columns.toml", "upload-artifact"),
     "deploy.yml": ("schema guard", "bundle plan", "bundle apply", "environment:", "--apply"),
+    "genie-benchmarks.yml": (
+        "pull_request:",
+        "tasks affected",
+        "--only genie_spaces",
+        "bundle genie-rehearse",
+        "--apply",
+        "--revision",
+        "environment:",
+        "upload-artifact",
+    ),
 }
 FORBIDDEN_PARTS = (
     ".githooks",
@@ -70,7 +80,7 @@ def test_copier_configuration_declares_no_executable_surface() -> None:
     assert "_answers_file" in keys
 
 
-def test_template_ships_no_hooks_or_scripts_and_only_the_three_recipes_as_ci() -> None:
+def test_template_ships_no_hooks_or_scripts_and_only_the_declared_recipes_as_ci() -> None:
     for path in _files():
         parts = set(path.relative_to(TEMPLATE).parts)
         assert not parts & set(FORBIDDEN_PARTS), path
@@ -89,6 +99,7 @@ def test_each_recipe_parses_names_its_commands_and_pins_its_actions(name: str) -
     for action in re.findall(r"uses: (\S+)", text):
         assert re.fullmatch(r"[\w./-]+@v\d+(\.\d+)*", action), action
     assert "DATABRICKS_HOST: ${{ vars." in text or name != "deploy.yml"
+    assert "WORKSPACE_HOST: ${{ vars." in text or name != "genie-benchmarks.yml"
     assert "dapi" not in text
 
 
@@ -98,6 +109,18 @@ def test_deploy_recipe_previews_unless_asked_and_runs_the_guard_before_the_plan(
     assert "workflow_dispatch" in text
     assert "--allow-destroy" in text
     assert re.search(r'inputs\.apply \}\}" = "true"', text)
+
+
+def test_genie_recipe_rehearses_only_the_affected_agents_with_read_only_permissions() -> None:
+    text = (PROJECT / ".github" / "workflows" / "genie-benchmarks.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert list(workflow[True]) == ["pull_request"]  # YAML reads the bare key `on` as True
+    assert workflow["permissions"] == {"contents": "read"}
+    steps = workflow["jobs"]["rehearse"]["steps"]
+    rehearse = next(step for step in steps if step.get("name") == "Rehearse and benchmark")
+    assert rehearse["if"] == "steps.affected.outputs.spaces != ''"
+    assert "secrets." not in rehearse["run"]
+    assert workflow["jobs"]["rehearse"]["env"]["DATABRICKS_TOKEN"].startswith("${{ secrets.")  # never a value
 
 
 def test_catalog_recipe_publishes_the_offline_catalog_of_every_merge_without_a_workspace() -> None:
