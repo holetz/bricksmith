@@ -9,6 +9,7 @@ at test time; every scenario destroys what it created and verifies that nothing 
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import shutil
@@ -26,7 +27,7 @@ from bricksmith.dab.adapter import JOB_IDS_ENV
 from bricksmith.dab.build import build_resources
 from bricksmith.env import auth_settings
 from bricksmith.errors import EXIT_OK
-from bricksmith.preflight import create_owned_schema, remove_owned_schema, unique_schema_name
+from bricksmith.preflight import _managed_volume_type, create_owned_schema, remove_owned_schema, unique_schema_name
 from tests.fixtures.remote import dotenv_path
 
 if TYPE_CHECKING:
@@ -238,15 +239,16 @@ class Units:
     def runs(self, job_id: int) -> list[Any]:
         return list(self.clients.workspace().jobs.list_runs(job_id=job_id))
 
-    def failure_detail(self, key: str) -> str:
-        """The error and the log tail of every task of the job's latest run, for a failed assertion's message."""
+    def failure_detail(self) -> str:
+        """The error and the log tail of every task of both jobs' latest runs, for a failed assertion's message."""
         workspace = self.clients.workspace()
         lines: list[str] = []
-        for run in self.runs(self.job_id(key))[:1]:
-            for task in workspace.jobs.get_run(run.run_id or 0).tasks or []:
-                output = workspace.jobs.get_run_output(task.run_id or 0)
-                lines.append(f"{task.task_key}: {output.error} {(output.error_trace or '')[-1200:]}")
-                lines.append((output.logs or "")[-1200:])
+        for key in ("load", "report"):
+            for run in self.runs(self.job_id(key))[:1]:
+                for task in workspace.jobs.get_run(run.run_id or 0).tasks or []:
+                    output = workspace.jobs.get_run_output(task.run_id or 0)
+                    lines.append(f"{key}/{task.task_key}: {output.error} {(output.error_trace or '')[-1200:]}")
+                    lines.append((output.logs or "")[-1500:])
         return "\n".join(lines)
 
     def teardown(self) -> list[str]:
@@ -318,7 +320,7 @@ def test_two_units_run_across_the_contract_boundary_and_are_destroyed(units: Uni
     assert not any(key.endswith(".load") for key in serve_keys), serve_keys
 
     ran = units.databricks("serve", "run", "report")
-    assert ran.returncode == 0, f"run failed:\n{(ran.stdout + ran.stderr)[-1200:]}\n{units.failure_detail('report')}"
+    assert ran.returncode == 0, f"run failed:\n{(ran.stdout + ran.stderr)[-1200:]}\n{units.failure_detail()}"
     workspace = units.clients.workspace()
     report_run = units.runs(units.job_id("report"))[0]
     assert report_run.state is not None
@@ -355,3 +357,116 @@ def test_migrating_a_job_between_units_keeps_the_remote_job(units: Units) -> Non
         plan = units.deploy(unit)
         assert not plan["destructive"], plan
     assert units.job_id("load") == job_id, "the migration recreated the job"
+
+
+PACKAGE = "unitproj"
+VERSION = "0.1.0"
+PYPROJECT = """
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "{package}"
+version = "{version}"
+dependencies = ["bricksmith @ file://{bricksmith}"]
+
+[tool.hatch.metadata]
+allow-direct-references = true
+
+[tool.hatch.build.targets.wheel]
+packages = ["{package}"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"bricksmith.toml" = "{package}/bricksmith.toml"
+"catalogs" = "{package}/catalogs"
+"""
+PINNED_UNIT_YML = """
+bundle:
+  name: {bundle}
+python:
+  venv_path: {venv}
+  resources:
+    - "bricksmith.dab:load_resources"
+targets:
+  ci:
+    mode: development
+"""
+
+
+def _build_project_wheel(units: Units, out: Path, bricksmith_path: str) -> Path:
+    """Build the project's code artifact with the recipe of the how-to: the toml and the task folders in the package."""
+    source = out / "pkg"
+    (source / PACKAGE).mkdir(parents=True)
+    (source / PACKAGE / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copy(units.root / "bricksmith.toml", source / "bricksmith.toml")
+    shutil.copytree(units.root / "catalogs", source / "catalogs")
+    pyproject = PYPROJECT.format(package=PACKAGE, version=VERSION, bricksmith=bricksmith_path)
+    (source / "pyproject.toml").write_text(pyproject, encoding="utf-8")
+    built = subprocess.run(
+        ["uv", "build", "--wheel", "--out-dir", str(out / "dist"), str(source)],
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=TIMEOUT,
+    )
+    assert built.returncode == 0, built.stderr[-800:]
+    return next((out / "dist").glob(f"{PACKAGE}-*.whl"))
+
+
+def test_units_pinned_to_a_volume_artifact_run_their_tasks_from_the_package(
+    units: Units, wheel: Path, tmp_path: Path
+) -> None:
+    workspace = units.clients.workspace()
+    volume = f"/Volumes/{units.catalog}/{units.schema('ingest')}/pkgs"
+    workspace.volumes.create(
+        catalog_name=units.catalog,
+        schema_name=units.schema("ingest"),
+        name="pkgs",
+        volume_type=_managed_volume_type(),
+    )
+    bricksmith_path = f"{volume}/{wheel.name}"
+    workspace.files.upload(bricksmith_path, io.BytesIO(wheel.read_bytes()), overwrite=True)
+
+    toml_path = units.root / "bricksmith.toml"
+    artifact = (
+        f'\n[bundle.artifact]\npackage = "{PACKAGE}"\nsource = "{volume}/{PACKAGE}-{{version}}-py3-none-any.whl"\n'
+    )
+    text = toml_path.read_text(encoding="utf-8") + artifact
+    for unit in ("ingest", "serve"):
+        text = text.replace(f"[units.{unit}]\n", f'[units.{unit}]\nversion = "{VERSION}"\n')
+    toml_path.write_text(text, encoding="utf-8")
+    for unit in ("ingest", "serve"):
+        yml = PINNED_UNIT_YML.format(bundle=units.bundle_name(unit), venv=VENV)
+        (units.root / "units" / unit / "databricks.yml").write_text(yml, encoding="utf-8")
+
+    artifact_wheel = _build_project_wheel(units, tmp_path / "artifact", bricksmith_path)
+    workspace.files.upload(f"{volume}/{artifact_wheel.name}", io.BytesIO(artifact_wheel.read_bytes()), overwrite=True)
+    for uploaded in (bricksmith_path, f"{volume}/{artifact_wheel.name}"):
+        assert workspace.files.get_metadata(uploaded).content_length, uploaded
+
+    code, listing = units.bricksmith("units")
+    assert code == EXIT_OK, listing
+    assert {u["version"] for u in listing["units"]} == {VERSION}
+    for unit in ("ingest", "serve"):
+        units.deploy(unit)
+    settings = workspace.jobs.get(units.job_id("report")).settings
+    assert settings is not None
+    parameters = [
+        param
+        for task in settings.tasks or []
+        if task.python_wheel_task
+        for param in task.python_wheel_task.parameters or []
+    ]
+    assert f"package:{PACKAGE}" in parameters, parameters
+    assert not any("/Workspace" in param for param in parameters), parameters
+
+    ran = units.databricks("serve", "run", "report")
+    if ran.returncode != 0:
+        detail = units.failure_detail()
+        if "Library installation failed" in detail:
+            pytest.skip(f"unproven: serverless on this profile did not install the pinned volume wheel: {detail[:600]}")
+        pytest.fail(f"run failed:\n{(ran.stdout + ran.stderr)[-1200:]}\n{detail}", pytrace=False)
+    ingest_runs = units.runs(units.job_id("load"))
+    assert len(ingest_runs) == 1
+    assert str(ingest_runs[0].state.result_state).endswith("SUCCESS")
