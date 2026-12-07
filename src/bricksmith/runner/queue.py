@@ -119,6 +119,7 @@ class QueueRow:
     opened: float = 0.0
     reclaims: int = 0
     suspect: bool = False
+    revision: str = ""
 
     def claimable(self, now: float) -> bool:
         """Tell whether a worker may claim the row now.
@@ -262,6 +263,7 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     preflight: QueuePreflight | None = None,
     runlog: Path | None = None,
     alive: Callable[[str], bool | None] | None = None,
+    revision: str = "",
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
@@ -272,6 +274,10 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     errors. With ``preflight``, a new queue opens only when the plan passes it
     (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise, with no row written); a restart does
     not run it again.
+
+    ``revision`` (a commit or an artifact version) is the code revision the queue opens with, stamped on every row it
+    inserts; a restart keeps the stored one. Without it the rows carry ``""``: the revision is unrecorded and a
+    worker's revision policy (:mod:`bricksmith.runner.queue_revision`) does not apply.
 
     Opening and adopting both run the reaper (:func:`bricksmith.runner.queue_reap.reap_queue`, applied at ``now``):
     claims of dead workers go to ``suspect`` and, with ``runlog`` (the project's run log store), run records whose
@@ -295,7 +301,9 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
         in_plan = {e.task_id for e in plan.entries}
         store.insert(
             [
-                _row(plan, entry, index, run_id=run_id, priority=priority, in_plan=in_plan, now=stamp)
+                _row(
+                    plan, entry, index, run_id=run_id, priority=priority, in_plan=in_plan, now=stamp, revision=revision
+                )
                 for index, entry in enumerate(plan.entries)
             ]
         )
@@ -319,11 +327,13 @@ def _row(  # noqa: PLR0913 - one row's inputs
     priority: Mapping[str, float],
     in_plan: set[str],
     now: float,
+    revision: str,
 ) -> QueueRow:
     depends = tuple(d for d in entry.depends_on if d in in_plan)
     row = QueueRow(
-        run_id, entry.task_id, index, priority.get(entry.task_id, 0.0), depends, plan.fingerprint, opened=now
-    )
+        run_id, entry.task_id, index, priority.get(entry.task_id, 0.0), depends, plan.fingerprint, opened=now,
+        revision=revision,
+    )  # fmt: skip
     if entry.action == RUN:
         return replace(row, updated=now)
     skipped = TaskResult(entry.task_id, SKIPPED, entry.reason)

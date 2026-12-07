@@ -140,3 +140,34 @@ def test_a_mark_casts_reclaims_and_suspect() -> None:
     [(statement, _)] = sql.calls
     assert "reclaims = CAST(:set_reclaims AS INT)" in statement
     assert "suspect = CAST(:set_suspect AS BOOLEAN)" in statement
+
+
+def test_ensure_adds_the_revision_column_to_an_older_table() -> None:
+    sql = Recording(columns=[name for name, _ in COLUMNS if name != "revision"])
+
+    DeltaQueueStore(sql, TABLE).ensure()
+
+    assert sql.calls[-1][0] == f"ALTER TABLE {TABLE} ADD COLUMNS (revision STRING)"
+
+
+def test_rows_read_the_opening_revision_and_default_a_null_to_unrecorded() -> None:
+    base = {
+        "run_id": "run-1", "position": 0, "priority": 0.0, "depends_on": "[]", "plan_fingerprint": "fp",
+        "owner": "", "token": "", "lease_until": 0.0, "claims": 0, "result": "", "updated": 1.0, "state": PENDING,
+    }  # fmt: skip
+    sql = Recording(rows=[{**base, "task_id": "main.flow.a", "revision": "v1"}, {**base, "task_id": "main.flow.b"}])
+
+    recorded, older = DeltaQueueStore(sql, TABLE).rows("run-1")
+
+    assert (recorded.revision, older.revision) == ("v1", "")
+
+
+def test_insert_writes_the_revision_of_each_row() -> None:
+    sql = Recording()
+    row = QueueRow("run-1", "main.flow.a", 0, 0.0, (), "fp", revision="abc123")
+
+    DeltaQueueStore(sql, TABLE).insert([row])
+
+    [(statement, params)] = sql.calls
+    assert "revision: STRING" in statement
+    assert '"revision": "abc123"' in str(params["rows"])
