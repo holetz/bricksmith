@@ -109,3 +109,40 @@ def test_parse_decisions_validates(tmp_path: Path) -> None:
     assert load_decisions(path)[0].source == "a.b.c.d"
     with pytest.raises(ValidationError):
         load_decisions(tmp_path / "missing.toml")
+
+
+def _wide_table() -> Table:
+    return Table("T", (Column("city", (f"{TABLE}.city",)),), (("Lisbon", 98765.0),))
+
+
+def _wide_report() -> Report:
+    return Report("R", (_wide_table(),))
+
+
+def test_row_wider_than_declared_columns_is_refused() -> None:
+    refused, released = check_report(_wide_report(), REGISTRY, today=TODAY)
+    assert [(f.rule, f.subject) for f in refused] == [("report.shape", "T / row 1")]
+    assert released == ()
+    with pytest.raises(ReportRefused):
+        render_report(_wide_report(), REGISTRY, today=TODAY)
+
+
+def test_row_narrower_than_declared_columns_is_refused() -> None:
+    columns = (Column("city", (f"{TABLE}.city",)), Column("town", (f"{TABLE}.city",)))
+    refused, _ = check_report(Report("R", (Table("T", columns, (("Lisbon",),)),)), REGISTRY, today=TODAY)
+    assert [f.rule for f in refused] == ["report.shape"]
+
+
+def test_no_decision_releases_a_row_shape_finding() -> None:
+    decisions = [Decision(key, "x", "ana", "2026-12-31") for key in ("-", "T / row 1", f"{TABLE}.city")]
+    with pytest.raises(ReportRefused) as caught:
+        render_report(_wide_report(), REGISTRY, decisions, today=TODAY)
+    assert [f.rule for f in caught.value.findings] == ["report.shape"]
+
+
+def test_render_emits_only_declared_cells() -> None:
+    from bricksmith.reports.render import _table  # noqa: PLC0415  # pyright: ignore[reportPrivateUsage]
+
+    html = _table(_wide_table())
+    assert "Lisbon" in html
+    assert "98765" not in html

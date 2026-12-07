@@ -37,7 +37,8 @@ def _fmt(value: float) -> str:
 
 def _table(block: Table) -> str:
     head = "".join(f"<th>{_e(column.name)}</th>" for column in block.columns)
-    body = "".join("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in row) + "</tr>" for row in block.rows)
+    width = len(block.columns)
+    body = "".join("<tr>" + "".join(f"<td>{_e(cell)}</td>" for cell in row[:width]) + "</tr>" for row in block.rows)
     return f"<h2>{_e(block.title)}</h2><table><thead><tr>{head}</tr></thead><tbody>{body}</tbody></table>"
 
 
