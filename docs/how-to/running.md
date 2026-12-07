@@ -432,6 +432,43 @@ returns rows, such as a Spark session with Delta through `SparkStatements` or a 
 parameters only. Claims are conditional updates confirmed by reading the row back, so two workers never both own a
 task; a conflicting concurrent update is retried. `MemoryQueueStore` keeps the rows in process, for threads.
 
+### The preflight before a queue opens
+
+A schema that no longer matches its table, or an external connection the run identity cannot use, is found from
+metadata alone. Pass a preflight to `freeze_plan` and such a plan never opens a queue:
+
+```python
+from bricksmith.runner.queue_preflight import QueuePreflight
+from bricksmith.runner.queue_preflight_uc import connect
+from bricksmith.runner.validate import reader_for
+
+preflight = QueuePreflight(reader=reader_for(io), access=connect(ctx))
+freeze_plan(plan, store, run_id, preflight=preflight)  # raises QueuePreflightError, writes no row
+```
+
+For every entry the plan runs (skipped entries are ignored), the preflight compares each declared output `schema`
+with the existing table: a missing column, a column of another type or a column the declaration lacks is a finding
+that names the task, the table and the column; a table that does not exist yet passes, and the columns a strategy
+generates (the validity columns of an SCD2 table) are not counted as extra. For every external read in a foreign
+catalog it checks that the run identity owns the catalog's connection or holds `USE_CONNECTION` (or
+`ALL_PRIVILEGES`) on it; a denial names the identity, the connection and the cause. It only reads grants; fixing
+them is yours. No task is imported or built and no table is scanned: the schema comes from the catalog. A side with
+nothing to read it (no Spark session, no workspace) is reported as not checked, never as passed.
+
+The preflight runs only when the queue is new, before any row is written, so no worker can start on a refused plan.
+Freezing the same plan again to resume a queue does not run it again. Without `preflight=` the queue opens as before.
+
+Run the same checks beforehand from the command line; it takes the selection options of `run plan` and writes
+nothing:
+
+```bash
+bricksmith run preflight --task main.sales.order_totals          # one line per finding, or ok
+bricksmith run preflight --json                                  # {"ok", "findings", "not_checked"}
+```
+
+It exits 0 when nothing refuses the open and 4 on findings. The connection check over Unity Catalog grants is
+covered by tests against an SDK-shaped double; it is not yet proven against a live foreign connection.
+
 Two things the queue cannot do: interrupt a task whose worker stalled past its lease (the task may then run twice,
 only one result is stored), and agree on time without the workers' clocks agreeing. Keep the lease well above any
 pause a worker may take. Not yet proven on a Databricks SQL warehouse or a Unity Catalog table; the local proof
