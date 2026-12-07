@@ -30,7 +30,7 @@ from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
 from bricksmith.runner.schedule import pick, remaining_paths, weight_of
 from bricksmith.storage.provenance import code_revision
-from bricksmith.tasks.declaration import COMBINES_PARTITIONS
+from bricksmith.tasks.declaration import COMBINES_PARTITIONS, SLICEABLE
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
@@ -147,7 +147,8 @@ class _Worker:
             if events:
                 events.emit(TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry))
             provenance = {
-                "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision
+                "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision,
+                **_coverage(entry, self.execution),
             }  # fmt: skip
             ctx = TaskContext(
                 entry, self.execution, self.table_io, self.granted, self.externals,
@@ -267,6 +268,15 @@ def _engines(choices: list[EngineChoice]) -> tuple[dict[str, object], ...]:
     return tuple(c.to_dict() for c in choices)
 
 
+def _coverage(entry: PlanEntry, execution: ExecutionContext) -> dict[str, str]:
+    """Return the period key and the slice a write of ``entry`` covers, each only when set (a full write: none)."""
+    facts = {"period": entry.period.key} if entry.period is not None else {}
+    chosen = execution.slice if entry.slice_mode in ("", SLICEABLE) else None
+    if chosen is not None and not chosen.everything:
+        facts["slice"] = f"{chosen.dimension}={chosen.label()}"
+    return facts
+
+
 def _targets(entry: PlanEntry) -> tuple[str, ...]:
     return tuple(t.physical for t in entry.targets)
 
@@ -332,6 +342,8 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     max_weight: int | None = None,
     spark_metrics: SparkMetrics | None = None,
     origin_lookup: PrincipalLookup | None = None,
+    ceiling: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -376,18 +388,17 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     With ``spark_metrics`` (:class:`bricksmith.runner.metrics.SparkMetrics`) each task run gets a Spark job group of
     its own and its result, report entry and ``task_finished`` event carry one ``spark`` row of resource metrics
     (CPU time, I/O, shuffle and spill bytes, job and stage counts); without it nothing is collected.
+
+    With a ``ceiling`` (seconds, e.g. a load sheet's) no task starts once that much time has passed on ``clock`` since
+    the run began: the tasks still pending end ``not-run`` with the reason ``ceiling of N s reached``. A running task
+    is not interrupted.
     """
     if plan.errors:
         msg = "the plan has errors and cannot start: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
         raise PlanError(msg)
     check_authorization(plan)
     limit = concurrency or execution.concurrency
-    if limit < 1:
-        msg = "concurrency must be at least 1"
-        raise ValidationError(msg)
-    if max_weight is not None and max_weight < 1:
-        msg = "max_weight must be at least 1"
-        raise ValidationError(msg)
+    _check_limits(limit, max_weight, ceiling)
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
     stream = RunEvents(events, plan.fingerprint, environment=execution.environment, run_id=run_id) if events else None
     if stream:
@@ -407,6 +418,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     schedule = _Schedule(
         limit, max_weight, weights, remaining_paths(pending, durations) if durations is not None else None,
         {e.task_id: i for i, e in enumerate(plan.entries)},
+        clock() + ceiling if ceiling is not None else None, clock,
     )  # fmt: skip
     worker = _Worker(
         Path(project_root), execution, table_io, _granted(plan), retry or RetryPolicy(), loader, sleep, externals,
@@ -415,9 +427,10 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
         spark_metrics=spark_metrics,
     )  # fmt: skip
-    _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
+    reached = _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
+    why = f"ceiling of {ceiling:g} s reached" if reached else "run stopped after a failure"
     for entry in pending:
-        results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, "run stopped after a failure")
+        results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, why)
     return _finish(plan, results, stream, dry_run=False, limit=limit)
 
 
@@ -453,6 +466,19 @@ def task_worker(  # noqa: PLR0913 - the per-task settings of run_plan
         stream, run_id, input_inspector=input_inspector, slices=period_slices(plan.entries),
         plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
     )  # fmt: skip
+
+
+def _check_limits(limit: int, max_weight: int | None, ceiling: float | None) -> None:
+    """Refuse a concurrency or weight limit below 1 and a ceiling that is not positive."""
+    if limit < 1:
+        msg = "concurrency must be at least 1"
+        raise ValidationError(msg)
+    if max_weight is not None and max_weight < 1:
+        msg = "max_weight must be at least 1"
+        raise ValidationError(msg)
+    if ceiling is not None and ceiling <= 0:
+        msg = f"ceiling must be positive, got {ceiling}"
+        raise ValidationError(msg)
 
 
 def _granted(plan: Plan) -> frozenset[tuple[str, str]]:
@@ -532,6 +558,8 @@ class _Schedule:
     weights: Mapping[str, int]
     priority: Mapping[str, float] | None
     order: Mapping[str, int]
+    deadline: float | None = None
+    clock: Callable[[], float] = time.monotonic
 
 
 def _drive(  # noqa: PLR0913 - the scheduler's whole state
@@ -542,13 +570,18 @@ def _drive(  # noqa: PLR0913 - the scheduler's whole state
     schedule: _Schedule,
     *,
     fail_fast: bool,
-) -> None:
-    """Submit the ready entries :func:`~bricksmith.runner.schedule.pick` chooses, until nothing can start."""
+) -> bool:
+    """Submit the ready entries :func:`~bricksmith.runner.schedule.pick` chooses, until nothing can start.
+
+    Return whether the schedule's deadline stopped new work.
+    """
     running: dict[Future[TaskResult], str] = {}
-    stop = False
+    stop = reached = False
     with ThreadPoolExecutor(max_workers=schedule.limit, thread_name_prefix="bricksmith-task") as pool:
         while pending or running:
             _block(pending, results)
+            if not stop and schedule.deadline is not None and schedule.clock() >= schedule.deadline:
+                stop = reached = True
             ready = [] if stop else [e for e in pending if _ready(e, results, in_plan)]
             chosen = pick(
                 ready, running=len(running), running_weight=sum(schedule.weights[t] for t in running.values()),
@@ -566,3 +599,4 @@ def _drive(  # noqa: PLR0913 - the scheduler's whole state
                 result = future.result()
                 results[result.task_id] = result
                 stop = stop or (fail_fast and result.state == FAILED)
+    return reached

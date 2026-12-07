@@ -106,6 +106,41 @@ bricksmith run gaps --period 2026-01-01..2026-12-31                       # list
   range whose slice holds no rows, ignoring periods before `period_start` (`--json` gives `{"gaps": [...]}`). It only
   reads, and exits `0` whether or not it finds gaps.
 
+### Load sheets
+
+`--skip-present` knows only whether a period has rows. A load sheet also asks whether those rows are still current,
+what building the rest costs, and whether to build it at all:
+
+```bash
+bricksmith run plan --period 2026-01-01..2026-12-31 --sheet --budget 3600 --out sheet.json
+bricksmith run apply --sheet sheet.json
+```
+
+- `run plan --sheet` lists per task the periods asked, fresh and to build, each period with its reason, then the
+  estimate, the ceiling and a verdict (`--json` gives the whole sheet; `--out` saves it). It reads table rows, the
+  Delta history of the tables and Git; it writes nothing, and needs the Spark backend of the explicit context.
+- A period is **fresh** only when its table has rows for it and the partial ledger does not list it; the newest write
+  of that task for that period is in the table's history and covered the whole slice; that write's code revision is a
+  clean commit and the task's file has not changed since (`git diff <revision> -- <task file>`); no table the task
+  reads changed rows after it; and no upstream task of the same plan is to be built. Anything else is built, with the
+  first reason that failed. A period without history is built. Every runner write records its `period` and `slice`
+  beside the task, run, plan and revision, in the commit metadata and the `bricksmith.last_write.*` properties.
+- Code the task file imports from elsewhere is not diffed; after changing a shared helper, rebuild with a plain plan.
+  A sliced write never makes its period fresh.
+- The **estimate** is the task's median duration in the run log (`.bricksmith/runlog/events.jsonl`) times the
+  periods it builds, summed over the tasks; a task without a measure is listed as `unmeasured`. The **ceiling** is
+  the estimate times `--margin` (default `2.0`, at least 60 seconds), capped by `--budget`; with an unmeasured task
+  it is the budget alone, and without either there is none.
+- The **verdict** is `do-not-run` when nothing is to be built or one period of every task already exceeds the budget;
+  `reduce` when an unmeasured task would build more than one period (build one first, to measure it) or the estimate
+  exceeds the budget (`fits` says how many periods fit); `run` otherwise.
+- `run apply --sheet FILE` runs the saved plans, in which every fresh period is a `skip`, only when the verdict is
+  `run` (else it exits `4` with the reason). Each plan is validated against the current graph like a reviewed plan.
+  The ceiling bounds the whole sequence: once it has passed no task starts, the pending ones end `not-run` with
+  `ceiling of N s reached` and the command fails; a running task is not interrupted. The sheet's `timeout_seconds`
+  carries the same ceiling for a job launcher. `--sheet` does not combine with `--plan`, `--period`, `--today`,
+  `--skip-present`, `--batch` or `--segment`.
+
 ### Segment reruns
 
 `--segment DIMENSION=VALUE[,VALUE]` (on `run plan`, `run apply`, `run validate-plan` and the deployed entrypoint)
