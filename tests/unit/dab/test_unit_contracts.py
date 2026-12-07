@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.dab import build_resources
 from bricksmith.dab.spec import load_settings
-from bricksmith.dab.units import job_units
+from bricksmith.dab.units import UnitContract, job_units
 from bricksmith.graph import load_graph
 
 if TYPE_CHECKING:
@@ -118,3 +118,64 @@ def test_an_external_contract_acknowledges_a_producer_in_another_unit(tmp_path: 
 def test_an_external_contract_cannot_cover_a_job_of_the_same_bundle(tmp_path: Path) -> None:
     found = errors(build_resources(write_project(tmp_path, with_contract("external"))))
     assert any("external contract cannot cover" in message for message in found["cross_job_edge"])
+
+
+def test_run_job_contracts_order_the_units(tmp_path: Path) -> None:
+    root = write_project(tmp_path, with_contract("run_job:load") + UNITS)
+    assembly = build_resources(root)
+    assert assembly.ok, [d.text() for d in assembly.errors]
+    assert assembly.contracts == (UnitContract("serve", "ingest", "run_job", "report", "load"),)
+    assert assembly.unit_after == {"ingest": (), "serve": ("ingest",)}
+    assert assembly.unit_order == ("ingest", "serve")
+
+
+def test_trigger_and_external_contracts_impose_no_order(tmp_path: Path) -> None:
+    for contract, extra in (("trigger", 'trigger_tables = ["main.raw.a", "main.raw.b"]\n'), ("external", "")):
+        assembly = build_resources(write_project(tmp_path, with_contract(contract, extra) + UNITS))
+        assert assembly.ok, [d.text() for d in assembly.errors]
+        assert [c.kind for c in assembly.contracts] == [contract]
+        assert assembly.unit_after == {"ingest": (), "serve": ()}
+        assert assembly.unit_order == ("ingest", "serve")
+
+
+def test_units_starting_each_others_jobs_are_a_cycle(tmp_path: Path) -> None:
+    toml = """
+    [bundle]
+    wheel = "dist/bricksmith-0.0.0-py3-none-any.whl"
+
+    [jobs.load]
+    select = ["main.raw.*"]
+
+    [jobs.orders]
+    select = ["main.sales.orders"]
+    contracts = { "main.raw.*" = "run_job:load" }
+
+    [jobs.totals]
+    select = ["main.sales.totals"]
+    contracts = { "main.sales.orders" = "run_job:orders" }
+
+    [units.ingest]
+    select = ["main.raw.*"]
+    owns = { "jobs.totals" = "publishes from the ingest side" }
+
+    [units.serve]
+    select = ["main.sales.*"]
+    """
+    assembly = build_resources(write_project(tmp_path, toml))
+    found = errors(assembly)
+    assert found["unit_cycle"] == ["units start each other's jobs: ingest -> serve -> ingest"]
+    assert "job_cycle" not in found
+
+
+def test_a_unit_slice_names_the_jobs_it_starts_in_other_units(tmp_path: Path) -> None:
+    root = write_project(tmp_path, with_contract("run_job:load") + UNITS)
+    serve = build_resources(root, unit="serve")
+    assert serve.started == {"load": "load"}
+    assert build_resources(root, unit="ingest").started == {}
+    assert build_resources(root).started == {}
+
+
+def test_a_project_without_units_has_no_order(tmp_path: Path) -> None:
+    assembly = build_resources(write_project(tmp_path, with_contract("run_job:load")))
+    assert assembly.ok, [d.text() for d in assembly.errors]
+    assert (assembly.contracts, assembly.unit_after, assembly.unit_order, assembly.started) == ((), {}, (), {})
