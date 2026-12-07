@@ -26,6 +26,8 @@ _TARGET_KEYS = {
     "origins",
     "branch",
     "marker",
+    "compute",
+    "origin_compute",
 }
 
 
@@ -43,6 +45,8 @@ class TargetNames:
     origins: tuple[str, ...] = ()
     branch: str = ""
     marker: str = ""
+    compute: tuple[str, ...] = ()
+    origin_compute: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -128,6 +132,30 @@ def _deploy_source(where: str, table: Mapping[str, Any], *, protected: bool) -> 
     return values["branch"], values["marker"]
 
 
+def _compute_list(where: str, key: str, value: object) -> tuple[str, ...]:
+    if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
+        msg = f"{where}: {key} must be a non-empty list of compute names (serverless, cluster:<id>, job-cluster:<key>)"
+        raise ConfigError(msg)
+    return tuple(dict.fromkeys(item.strip() for item in value))
+
+
+def _compute_policy(where: str, table: Mapping[str, Any]) -> tuple[tuple[str, ...], dict[str, tuple[str, ...]]]:
+    """Read ``compute`` (allowed for every caller) and ``origin_compute`` (a list per origin that replaces it)."""
+    allowed = _compute_list(where, "compute", table["compute"]) if "compute" in table else ()
+    raw = table.get("origin_compute", {})
+    if not isinstance(raw, dict):
+        msg = f"{where}: origin_compute must be a table of origin = [compute names]"
+        raise ConfigError(msg)
+    per_origin = {
+        str(origin).strip(): _compute_list(where, f"origin_compute.{origin}", names)
+        for origin, names in sorted(raw.items())
+    }
+    if not all(per_origin):
+        msg = f"{where}: origin_compute needs non-empty origin names"
+        raise ConfigError(msg)
+    return allowed, per_origin
+
+
 def _target(name: str, table: object) -> TargetNames:
     where = f"{PROJECT_FILE}: [targets.{name}]"
     if not TARGET_NAME.fullmatch(name):
@@ -154,6 +182,7 @@ def _target(name: str, table: object) -> TargetNames:
         raise ConfigError(msg)
     protected, origins = _protection(where, table)
     branch, marker = _deploy_source(where, table, protected=protected)
+    compute, origin_compute = _compute_policy(where, table)
     return TargetNames(
         name=name,
         catalogs=_names(mappings, "catalogs"),
@@ -165,6 +194,8 @@ def _target(name: str, table: object) -> TargetNames:
         origins=origins,
         branch=branch,
         marker=marker,
+        compute=compute,
+        origin_compute=origin_compute,
     )
 
 
