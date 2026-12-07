@@ -61,6 +61,24 @@ run_as_service_principal = "<application-id>"
 Each selected bricksmith task runs through `bricksmith-run` with the project path of the deployed bundle files. A task that fails (or is blocked) ends `bricksmith-run` with exit code 5 and fails that job task, so the job run ends failed and orchestration and alerts see it. A monitor check that errors under the default `gate.on_error: warn` is recorded as an `error` outcome and does not fail the task; set `on_error: fail` to fail it. Redeploy the bundle after upgrading so the job installs a wheel with this behavior.
 Order inside the job mirrors the dependency graph.
 
+## Budget policies
+
+A job may name a serverless budget policy, rendered as the job's `budget_policy_id`:
+
+```toml
+[jobs.nightly]
+select = ["main.sales.*"]
+run_as_service_principal = "<application-id>"
+budget_policy = "<policy-id>"
+```
+
+`bricksmith bundle plan` reads the policy's access list and fails the plan (validation exit) when the job's run-as
+identity, or the deploying identity when the job has no `run_as_*`, has no `CAN_USE` or `CAN_MANAGE` on it. The message
+names the job, the identity and the policy; grant the permission and plan again, instead of finding out at deploy.
+When the workspace cannot answer (the policy is unreadable, or access is granted through a group the check does not
+resolve) the plan prints a warning and the `budget_policies` field of `--json` carries `unknown`: that is not a pass.
+Projects that declare no `budget_policy` make no extra call. The check only reads; it never creates a policy.
+
 ## Classic job clusters
 
 Jobs run on serverless compute unless a job names a classic cluster ([decision 0032](../decisions/0032-per-job-classic-compute.md)).
