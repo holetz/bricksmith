@@ -30,6 +30,7 @@ from bricksmith.quality.plan import (
     plan_comparison,
     schema_of,
 )
+from bricksmith.quality.publication_gate import GateDeclaration, GateReport, evaluate_gate, load_gate_declaration
 from bricksmith.quality.regression import GatePolicy, RegressionReport, build_regression_report
 from bricksmith.quality.report import BreakdownRow, ColumnResult, ComparisonReport, SideStats
 from bricksmith.quality.rows import compare_rows, values_equal
@@ -47,7 +48,9 @@ __all__ = [
     "ComparisonPlan",
     "ComparisonReport",
     "Diagnostic",
+    "GateDeclaration",
     "GatePolicy",
+    "GateReport",
     "Measure",
     "NumbersContract",
     "NumbersEvidence",
@@ -61,7 +64,9 @@ __all__ = [
     "condition_sql",
     "evaluate_checks",
     "evaluate_contract",
+    "evaluate_gate",
     "load_checks",
+    "load_gate_declaration",
     "load_numbers_contract",
     "plan_comparison",
     "plan_for_frames",
