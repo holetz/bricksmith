@@ -1,0 +1,215 @@
+"""Deployment units: which unit owns each resource, decided deterministically, and one unit's slice of the set.
+
+A project that declares no ``[units]`` keeps one bundle and nothing here runs. With units, every task
+belongs to exactly one unit (its ``select``); a job goes where most of its tasks live; a schema follows
+the tasks of its scope, a volume its schema and a catalog the tasks of its schemas. A declared ``owns`` override wins
+over the rule and carries its justification; anything with no basis (a Genie space, a hand-written
+``preserved`` entry, a scope without tasks) needs one.
+"""
+
+from __future__ import annotations
+
+from collections import Counter
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+from bricksmith.dab.jobs import _matches, job_members
+from bricksmith.dab.spec import load_settings
+from bricksmith.errors import ValidationError
+from bricksmith.tasks.project import PROJECT_FILE
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable, Mapping
+
+    from bricksmith.dab.jobs import Findings
+    from bricksmith.dab.model import ResourceSet
+    from bricksmith.dab.spec import BundleSettings, UnitSpec
+    from bricksmith.graph import TaskGraph
+
+
+@dataclass(frozen=True)
+class Owner:
+    """The unit that owns a resource and why."""
+
+    unit: str
+    reason: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the machine-readable form."""
+        return {"reason": self.reason, "unit": self.unit}
+
+
+def _addresses(resources: ResourceSet) -> dict[str, str]:
+    """Map every deployable address of the set to its type; referenced (unmanaged) entries deploy nothing."""
+    found: dict[str, str] = {}
+    for kind, items in (
+        ("catalogs", resources.catalogs),
+        ("schemas", resources.schemas),
+        ("volumes", resources.volumes),
+    ):
+        for item in items:
+            if item.managed:
+                found[f"{kind}.{item.key}"] = kind
+    for kind, items in (("jobs", resources.jobs), ("genie_spaces", resources.genie_spaces)):
+        for item in items:
+            found[f"{kind}.{item.key}"] = kind
+    for entry in resources.preserved:
+        found[entry] = "preserved"
+    return found
+
+
+def _majority(votes: Iterable[str]) -> tuple[str, int, int] | None:
+    """Return the unit with strictly the most votes, its count and the total; ``None`` on a tie or no vote."""
+    counts = Counter(votes)
+    ranked = counts.most_common()
+    if not ranked or (len(ranked) > 1 and ranked[0][1] == ranked[1][1]):
+        return None
+    return ranked[0][0], ranked[0][1], sum(counts.values())
+
+
+class _Assigner:
+    def __init__(self, units: tuple[UnitSpec, ...], addresses: Mapping[str, str], findings: Findings) -> None:
+        self.findings = findings
+        self.owners: dict[str, Owner] = {}
+        claimed: dict[str, str] = {}
+        for unit in units:
+            for address, reason in unit.owns.items():
+                if address not in addresses:
+                    message = f"unit {unit.name} owns {address}, which is no deployable resource"
+                    findings.error("unknown_override", address, message)
+                elif address in claimed:
+                    message = f"units {claimed[address]} and {unit.name} both declare owning {address}"
+                    findings.error("unit_overlap", address, message)
+                else:
+                    claimed[address] = unit.name
+                    self.owners[address] = Owner(unit.name, f"override: {reason}")
+
+    def vote(self, address: str, votes: Iterable[str], what: str) -> None:
+        if address in self.owners:
+            return
+        votes = list(votes)
+        if not votes:
+            self.findings.error("unowned_resource", address, f"no unit owns {address}; {what}; declare it in owns")
+            return
+        winner = _majority(votes)
+        if winner is None:
+            tied = ", ".join(sorted(set(votes)))
+            message = f"units {tied} hold as many {what} of {address}; declare its owner in owns"
+            self.findings.error("ambiguous_owner", address, message)
+            return
+        unit, count, total = winner
+        self.owners[address] = Owner(unit, f"{count} of {total} {what}")
+
+    def follow(self, address: str, parent: str, votes: Iterable[str], what: str) -> None:
+        """Take the owner of ``parent`` when it has one, else decide by ``votes`` like :meth:`vote`."""
+        if address in self.owners:
+            return
+        owner = self.owners.get(parent)
+        if owner is None:
+            self.vote(address, votes, what)
+            return
+        self.owners[address] = Owner(owner.unit, f"follows {parent}")
+
+
+def _task_units(graph: TaskGraph, units: tuple[UnitSpec, ...], findings: Findings) -> dict[str, str]:
+    owners: dict[str, str] = {}
+    for node in graph.tasks:
+        matched = [unit.name for unit in units if _matches(node.id, unit.select)]
+        if not matched:
+            findings.error("unowned_task", node.id, "no unit selects this task")
+        elif len(matched) > 1:
+            findings.error("unit_overlap", node.id, f"task is selected by units {', '.join(matched)}")
+        else:
+            owners[node.id] = matched[0]
+    return owners
+
+
+def assign(graph: TaskGraph, settings: BundleSettings, resources: ResourceSet, findings: Findings) -> dict[str, Owner]:
+    """Return the owner of every deployable address of ``resources`` (the unfiltered set).
+
+    Problems go to ``findings``. Referenced (unmanaged) catalogs, schemas and volumes deploy nothing
+    and have no owner. Without declared units the result is empty: the project is one bundle.
+    """
+    if not settings.units:
+        return {}
+    tasks = _task_units(graph, settings.units, findings)
+    assigner = _Assigner(settings.units, _addresses(resources), findings)
+
+    def in_scopes(scopes: set[str]) -> list[str]:
+        return [tasks[node.id] for node in graph.tasks if node.scope in scopes and node.id in tasks]
+
+    members = job_members(graph, settings.jobs)
+    for job in resources.jobs:
+        assigner.vote(f"jobs.{job.key}", (tasks[t] for t in members.get(job.key, ()) if t in tasks), "tasks")
+    _structure(assigner, resources, in_scopes)
+    for space in resources.genie_spaces:
+        assigner.vote(f"genie_spaces.{space.key}", (), "a Genie space has no tasks")
+    for entry in resources.preserved:
+        assigner.vote(entry, (), "a preserved resource is hand-written")
+    return dict(sorted(assigner.owners.items()))
+
+
+def _structure(assigner: _Assigner, resources: ResourceSet, in_scopes: Callable[[set[str]], list[str]]) -> None:
+    """Own managed schemas by their tasks, volumes by their schema and catalogs by the tasks of their schemas."""
+    for schema in resources.schemas:
+        if schema.managed:
+            assigner.vote(f"schemas.{schema.key}", in_scopes({schema.scope}), "tasks")
+    by_scope = {schema.scope: f"schemas.{schema.key}" for schema in resources.schemas}
+    for volume in resources.volumes:
+        if volume.managed:
+            parent = by_scope.get(volume.schema_scope, f"schemas.{volume.schema_scope}")
+            assigner.follow(f"volumes.{volume.key}", parent, in_scopes({volume.schema_scope}), "tasks")
+    for catalog in resources.catalogs:
+        if catalog.managed:
+            scopes = {s.scope for s in resources.schemas if s.catalog == catalog.name}
+            assigner.vote(f"catalogs.{catalog.key}", in_scopes(scopes), "tasks")
+
+
+def unit_slice(resources: ResourceSet, owners: Mapping[str, Owner], unit: str) -> ResourceSet:
+    """Return the resources ``unit`` owns, plus the referenced (unmanaged) entries every unit may read."""
+
+    def mine(kind: str, key: str) -> bool:
+        owner = owners.get(f"{kind}.{key}")
+        return owner is not None and owner.unit == unit
+
+    return replace(
+        resources,
+        catalogs=tuple(c for c in resources.catalogs if not c.managed or mine("catalogs", c.key)),
+        schemas=tuple(s for s in resources.schemas if not s.managed or mine("schemas", s.key)),
+        volumes=tuple(v for v in resources.volumes if not v.managed or mine("volumes", v.key)),
+        jobs=tuple(j for j in resources.jobs if mine("jobs", j.key)),
+        genie_spaces=tuple(g for g in resources.genie_spaces if mine("genie_spaces", g.key)),
+        preserved=tuple(p for p in resources.preserved if (o := owners.get(p)) is not None and o.unit == unit),
+    )
+
+
+def require_unit(settings: BundleSettings, unit: str | None) -> UnitSpec | None:
+    """Return the declared unit named ``unit``; a name the project does not declare is a validation error."""
+    if unit is None:
+        return None
+    for spec in settings.units:
+        if spec.name == unit:
+            return spec
+    names = ", ".join(spec.name for spec in settings.units) or "none declared"
+    msg = f"unknown deployment unit {unit!r} (units: {names})"
+    raise ValidationError(msg)
+
+
+def locate(bundle_root: Path | str) -> tuple[Path, str | None]:
+    """Return the project root and the deployment unit for a bundle root (the Databricks CLI's working directory).
+
+    A directory holding ``bricksmith.toml`` is the project itself (no unit). Otherwise the nearest
+    parent holding one is the project when it declares a unit whose ``root`` is this directory; with
+    no such unit the directory stays the project, as before units existed.
+    """
+    start = Path(bundle_root).resolve()
+    if (start / PROJECT_FILE).is_file():
+        return start, None
+    for parent in start.parents:
+        if (parent / PROJECT_FILE).is_file():
+            for unit in load_settings(parent).units:
+                if (parent / unit.root).resolve() == start:
+                    return parent, unit.name
+            break
+    return start, None

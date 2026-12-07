@@ -12,6 +12,8 @@ from typing import TYPE_CHECKING, Any, cast
 from bricksmith.dab.build import build_resources
 from bricksmith.dab.jobs import ENTRY_POINT, PACKAGE
 from bricksmith.dab.model import KIND_BRICKSMITH, KIND_FOR_EACH, KIND_RUN_JOB
+from bricksmith.dab.spec import load_settings
+from bricksmith.dab.units import locate
 from bricksmith.errors import MissingExtraError, ValidationError
 from bricksmith.tasks.project import PROJECT_FILE
 from bricksmith.tasks.workflow import JOB_FIELDS
@@ -243,14 +245,20 @@ def load_resources(bundle: Bundle, project: Path | str = ".") -> Resources:
     """Return the project's native bundle resources for ``bundle.target``.
 
     Reference this from ``databricks.yml`` as ``python: resources: - "bricksmith.dab:load_resources"``.
-    The project is the bundle root (the working directory the CLI runs in). An invalid project raises
-    :class:`ValidationError` listing every error, so nothing is deployed. Only resources are added;
-    hand-written resources are never read, changed or removed.
+    The project is the bundle root (the working directory the CLI runs in); in a project with deployment
+    units, the bundle root is a unit's declared ``root`` and only that unit's resources are added. An
+    invalid project raises :class:`ValidationError` listing every error, so nothing is deployed. Only
+    resources are added; hand-written resources are never read, changed or removed.
     """
     _require()
-    assembly = build_resources(project, target=bundle.target)
+    root, unit = locate(project)
+    if unit is None and (units := load_settings(root).units):
+        names = ", ".join(f"{u.name} ({u.root})" for u in units)
+        msg = f"this project declares deployment units; deploy from a unit's bundle root: {names}"
+        raise ValidationError(msg)
+    assembly = build_resources(root, target=bundle.target, unit=unit)
     if not assembly.ok:
         details = "; ".join(item.text() for item in assembly.errors)
         msg = f"bundle resources are invalid ({len(assembly.errors)} error(s)): {details}"
         raise ValidationError(msg)
-    return to_resources(assembly.resources, project)
+    return to_resources(assembly.resources, root)

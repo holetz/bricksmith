@@ -3,23 +3,26 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.dab.genie import load_specs, render_space
 from bricksmith.dab.jobs import Findings, assemble_jobs
 from bricksmith.dab.model import CatalogResource, ResourceSet, SchemaResource, VolumeResource
 from bricksmith.dab.spec import ScopeOptions, load_settings
+from bricksmith.dab.units import assign, require_unit, unit_slice
 from bricksmith.graph import load_graph
 from bricksmith.graph.build import graph_naming
 from bricksmith.tasks.diagnostics import ERROR, Diagnostic
 from bricksmith.tasks.project import load_project
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.spec import BundleSettings
+    from bricksmith.dab.units import Owner
     from bricksmith.graph import TaskGraph
     from bricksmith.tasks.naming import Naming
     from bricksmith.tasks.project import Project
@@ -31,10 +34,16 @@ _SCOPE_PARTS = 2
 
 @dataclass(frozen=True)
 class Assembly:
-    """The outcome of building resources: the set (complete even when invalid) and every finding."""
+    """The outcome of building resources: the set (complete even when invalid) and every finding.
+
+    ``owners`` maps every address of the project to its deployment unit (empty without units);
+    ``unit`` names the unit ``resources`` was sliced to, or is empty.
+    """
 
     resources: ResourceSet
     diagnostics: tuple[Diagnostic, ...]
+    owners: Mapping[str, Owner] = field(default_factory=dict)
+    unit: str = ""
 
     @property
     def errors(self) -> tuple[Diagnostic, ...]:
@@ -130,19 +139,22 @@ def _visible(targets: tuple[str, ...], target: str | None) -> bool:
     return target is None or not targets or target in targets
 
 
-def assemble(
+def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
     graph: TaskGraph,
     project: Project,
     settings: BundleSettings,
     *,
     target: str | None = None,
     context: ExecutionContext | None = None,
+    unit: str | None = None,
 ) -> Assembly:
     """Build and validate the resource set; ``target`` keeps only the resources scoped to it.
 
     Physical names follow ``target`` (else the context's bundle target) like the graph's. Validation
-    runs over every target first, so a target filter can never hide an error.
+    and unit ownership run over every target first, so a target filter can never hide an error.
+    ``unit`` keeps only the resources that deployment unit owns.
     """
+    require_unit(settings, unit)
     findings = Findings()
     if not graph.ok:
         for item in graph.errors:
@@ -166,6 +178,19 @@ def assemble(
         for spec in load_specs(project.root, settings.genie_spaces, findings)
         if (space := render_space(spec, graph, findings)) is not None
     )
+    owners = assign(
+        graph,
+        settings,
+        ResourceSet(
+            catalogs=tuple(catalogs),
+            schemas=tuple(schemas),
+            volumes=tuple(volumes),
+            jobs=jobs,
+            preserved=tuple(sorted(set(settings.preserved))),
+            genie_spaces=genie_spaces,
+        ),
+        findings,
+    )
     resources = ResourceSet(
         catalogs=tuple(c for c in catalogs if _visible(c.targets, target)),
         schemas=tuple(s for s in schemas if _visible(s.targets, target)),
@@ -175,13 +200,22 @@ def assemble(
         target=target or "",
         genie_spaces=tuple(g for g in genie_spaces if _visible(g.targets, target)),
     )
-    return Assembly(resources, tuple(sorted(findings.items)))
+    if unit is not None:
+        resources = unit_slice(resources, owners, unit)
+    return Assembly(resources, tuple(sorted(findings.items)), owners, unit or "")
 
 
 def build_resources(
-    root: Path | str = ".", *, target: str | None = None, context: ExecutionContext | None = None
+    root: Path | str = ".",
+    *,
+    target: str | None = None,
+    context: ExecutionContext | None = None,
+    unit: str | None = None,
 ) -> Assembly:
-    """Load the project under ``root`` offline (no Spark, no ``databricks-bundles``) and assemble its resources."""
+    """Load the project under ``root`` offline (no Spark, no ``databricks-bundles``) and assemble its resources.
+
+    ``unit`` keeps only what that deployment unit owns.
+    """
     project = load_project(root)
     graph = load_graph(root, context=context, target=target)
-    return assemble(graph, project, load_settings(root), target=target, context=context)
+    return assemble(graph, project, load_settings(root), target=target, context=context, unit=unit)

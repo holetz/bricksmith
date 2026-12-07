@@ -18,13 +18,35 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
     from bricksmith.dab.model import JobResource, ResourceSet
+    from bricksmith.dab.plan import BundlePlan
+    from bricksmith.dab.spec import UnitSpec
     from bricksmith.tasks.project import TargetNames
+
+
+def _check_unit(project: Path | str, unit: str | None) -> tuple[UnitSpec, ...]:
+    """Return the declared units; ``--unit`` must name one of them, and needs units to be declared."""
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    units = load_settings(project).units
+    if unit is not None and unit not in {u.name for u in units}:
+        names = ", ".join(u.name for u in units)
+        msg = f"unknown deployment unit {unit!r} (units: {names})" if units else "this project declares no units"
+        raise UsageError(msg)
+    return units
 
 
 def _assemble(args: argparse.Namespace) -> Assembly:
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
-    return build_resources(args.project, target=args.target)
+    _check_unit(args.project, args.unit)
+    return build_resources(args.project, target=args.target, unit=args.unit)
+
+
+def _owners(assembly: Assembly, payload: dict[str, object]) -> None:
+    """Add the unit and the owner map to a payload when the project declares units."""
+    if assembly.owners or assembly.unit:
+        payload["unit"] = assembly.unit or None
+        payload["owners"] = {address: owner.to_dict() for address, owner in assembly.owners.items()}
 
 
 def _job_lines(job: JobResource) -> list[str]:
@@ -62,7 +84,31 @@ def _resources(args: argparse.Namespace) -> int:
     assembly = _assemble(args)
     payload = assembly.resources.to_dict()
     payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
-    emit(args, payload, render(assembly.resources) + "".join(f"\n{item.text()}" for item in assembly.diagnostics))
+    _owners(assembly, payload)
+    head = f"unit: {assembly.unit}\n" if assembly.unit else ""
+    text = head + render(assembly.resources) + "".join(f"\n{item.text()}" for item in assembly.diagnostics)
+    emit(args, payload, text)
+    return EXIT_OK if assembly.ok else EXIT_VALIDATION
+
+
+def _units(args: argparse.Namespace) -> int:
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    units = _check_unit(args.project, None)
+    if not units:
+        payload: dict[str, object] = {"diagnostics": [], "ok": True, "units": []}
+        emit(args, payload, "no deployment units declared: the project is one bundle")
+        return EXIT_OK
+    assembly = build_resources(args.project, target=args.target)
+    listed: list[dict[str, object]] = []
+    lines: list[str] = []
+    for unit in units:
+        owned = [(address, owner.reason) for address, owner in assembly.owners.items() if owner.unit == unit.name]
+        listed.append({"name": unit.name, "owns": [{"address": a, "reason": r} for a, r in owned], "root": unit.root})
+        lines += [f"unit {unit.name}  root={unit.root}", *(f"  {a}  ({r})" for a, r in owned)]
+    lines += [item.text() for item in assembly.diagnostics]
+    payload = {"diagnostics": [i.to_dict() for i in assembly.diagnostics], "ok": assembly.ok, "units": listed}
+    emit(args, payload, "\n".join(lines))
     return EXIT_OK if assembly.ok else EXIT_VALIDATION
 
 
@@ -79,26 +125,63 @@ def _validate(args: argparse.Namespace) -> int:
     }
     payload: dict[str, object] = {"counts": counts, "diagnostics": [i.to_dict() for i in assembly.diagnostics]}
     payload["ok"] = assembly.ok
+    _owners(assembly, payload)
     summary = ", ".join(f"{value} {key}" for key, value in counts.items())
     emit(args, payload, "\n".join([*(item.text() for item in assembly.diagnostics), summary]))
     return EXIT_OK if assembly.ok else EXIT_VALIDATION
+
+
+def _bundle_root(project: Path, unit: str | None) -> Path:
+    """Return where the Databricks CLI runs: the project, or the declared root of ``unit``."""
+    if unit is None:
+        return project
+    return project / next(spec.root for spec in _check_unit(project, unit) if spec.name == unit)
+
+
+def _check_foreign(plan: BundlePlan, project: Path, target: str | None, unit: str) -> None:
+    """Fail when the unit's plan lists a resource another unit owns."""
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    owners = build_resources(project, target=target).owners
+    foreign = sorted(
+        f"{change.key} (unit {owner.unit})"
+        for change in plan.changes
+        if (owner := owners.get(change.key.removeprefix("resources."))) is not None and owner.unit != unit
+    )
+    if foreign:
+        msg = f"the plan of unit {unit} lists resources other units own: {', '.join(foreign)}"
+        raise ValidationError(msg)
 
 
 def _plan(args: argparse.Namespace) -> int:
     context = context_from_args(args)
     project = Path(args.project).resolve()
     target = args.target or context.bundle_target
-    document = deploy.fetch_plan(project, context, target)
+    units = _check_unit(project, args.unit)
+    if units and args.unit is None:
+        names = ", ".join(u.name for u in units)
+        msg = f"this project declares deployment units ({names}); plan one with --unit"
+        raise UsageError(msg)
+    document = deploy.fetch_plan(_bundle_root(project, args.unit), context, target)
     plan = parse_plan(document)
+    if args.unit is not None:
+        _check_foreign(plan, project, target, args.unit)
     warning = check_destroy(plan, args.on_destroy)
     if args.save:
         declared = protected_target(project, context)
         revision = guard.head_revision(project) if declared else None
         deploy.save_plan(
-            Path(args.save), document, project=project, target=target, profile=context.profile, revision=revision
+            Path(args.save),
+            document,
+            project=project,
+            target=target,
+            profile=context.profile,
+            revision=revision,
+            unit=args.unit,
         )
     payload = plan.to_dict()
     payload["saved"] = args.save
+    payload["unit"] = args.unit
     payload["warning"] = warning
     emit(args, payload, "\n".join([render_plan(plan), *([warning] if warning else [])]))
     return EXIT_OK
@@ -131,14 +214,16 @@ def _apply(args: argparse.Namespace) -> int:
         )
         raise ValidationError(msg)
     project = Path(args.project or saved.project).resolve()
+    bundle_root = _bundle_root(project, saved.unit)
     reviewed = parse_plan(saved.document)
-    check_fresh(reviewed, parse_plan(deploy.fetch_plan(project, context, target)))
+    check_fresh(reviewed, parse_plan(deploy.fetch_plan(bundle_root, context, target)))
     if reviewed.destructive and not args.allow_destroy:
         names = ", ".join(f"{c.key} ({c.action})" for c in reviewed.destructive)
         msg = f"the saved plan deletes or recreates {names}; pass --allow-destroy together with --apply to deploy it"
         raise ValidationError(msg)
     payload = reviewed.to_dict()
     payload["applied"] = bool(args.apply)
+    payload["unit"] = saved.unit
     if not args.apply:
         note = "preview: remote state unchanged since the plan was saved; nothing deployed (pass --apply)"
         text = f"{render_plan(reviewed)}\n{note}"
@@ -146,7 +231,7 @@ def _apply(args: argparse.Namespace) -> int:
         return EXIT_OK
     require_origin(project, context, "deploy")
     guarded = _guard_deploy(project, context, plan_revision=saved.revision)
-    deploy.deploy_plan(saved.document, project, context, target, auto_approve=bool(reviewed.destructive))
+    deploy.deploy_plan(saved.document, bundle_root, context, target, auto_approve=bool(reviewed.destructive))
     _record_deploy(project, context, guarded)
     emit(args, payload, f"{render_plan(reviewed)}\napplied the saved plan")
     return EXIT_OK
@@ -268,16 +353,24 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
+        ("units", _units, "list each deployment unit and the resources it owns, with the reason; exit 4 on errors"),
     ):
         command = commands.add_parser(name, help=text, parents=[global_parent()])
         command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+        if name != "units":
+            command.add_argument("--unit", help="only the resources this deployment unit owns ([units.<name>])")
         command.set_defaults(handler=handler)
     plan = commands.add_parser(
         "plan",
         help="review what a deploy would create, change, delete or recreate (read-only Databricks CLI call)",
         parents=[global_parent()],
     )
-    plan.add_argument("--project", default=".", help="bundle root holding databricks.yml (default: .)")
+    plan.add_argument(
+        "--project",
+        default=".",
+        help="bundle root holding databricks.yml, or the project root with --unit (default: .)",
+    )
+    plan.add_argument("--unit", help="plan this deployment unit, from its declared root ([units.<name>])")
     plan.add_argument("--save", metavar="FILE", help="save the plan (owner-only file) for `bundle apply`")
     plan.add_argument(
         "--on-destroy",
