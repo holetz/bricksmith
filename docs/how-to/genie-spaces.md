@@ -479,3 +479,57 @@ It reads the four tables through their logical names (`genie_messages`, `genie_f
 Deploy it with `dashboard_resources(usage_dashboard(), dataset_catalog=..., dataset_schema=..., names=...)`.
 
 The Genie client comes from the `sdk` extra and Spark from the job; the collectors import neither until a task builds.
+
+## Monitor answer quality and drift
+
+`bricksmith.monitor.genie` turns the `messages` and `benchmarks` rows into one measurement per agent and metric, then
+evaluates alert rules over them. It is pure Python over rows (no Spark, no SDK), so the same call runs in a job over
+the tables and on a laptop over exported rows.
+
+| Metric | Value | Rows |
+|---|---|---|
+| `genie_pass_rate` | passes / graded questions (`pass` + `fail`; `review` is left out) in the latest run | `benchmarks` |
+| `genie_pass_rate_drop` | the previous run's pass rate minus the latest's; positive is worse | `benchmarks` |
+| `genie_new_bad` | `regression` rows in the latest run | `benchmarks` |
+| `genie_sql_shape_changed` | questions whose generated SQL changed shape since the previous run | `benchmarks` |
+| `genie_failure_rate` | failed messages / messages in the window | `messages` |
+| `genie_negative_rate` | negative ratings / rated messages | `messages` |
+| `genie_unanswered_rate` | messages that did not fail and returned no SQL / messages that did not fail | `messages` |
+
+The agent is `space` on benchmark rows and `space_id` on message rows. A metric that needs a previous run is
+`unavailable` after the first one. The SQL shape ignores string and number literals, spacing and case, so a changed
+filter value is not a change and a changed table, join or aggregate is. Each measurement's `count` is its
+denominator, so `min_count` on a rule keeps thin windows quiet.
+
+**Thresholds.** `default_rules()` alerts on a pass-rate drop above 0.1, any new BAD question, any SQL shape change (at
+`info`) and failure, negative or unanswered rates above 0.2 over at least 10 messages. Declare your own
+[`AlertRule`](monitoring.md#alert-rules) values to change them. Each breach becomes one `bricksmith.ops.AlertEvent`
+of kind `genie_quality` whose message and `details` name the agent, the revision and the target of its latest
+benchmark run; deliver it with `AlertNotifier` like any other monitor alert.
+
+```python
+from bricksmith.monitor.genie import monitor_genie
+from bricksmith.ops import AlertNotifier
+
+report = monitor_genie(messages_rows, benchmark_rows, window_start="2026-12-01", window_end="2026-12-08")
+for alert in report.alerts:
+    AlertNotifier([my_adapter]).notify(alert)
+```
+
+**Command line.** `bricksmith monitor genie` reads `.jsonl` or `.csv` rows exported from the tables:
+
+```bash
+bricksmith --json monitor genie --messages messages.jsonl --benchmarks benchmarks.jsonl \
+  --rules genie-rules.json --window-start 2026-12-01 --window-end 2026-12-08 --fail-on-alert   # exit 4 on alert
+bricksmith monitor genie --benchmarks benchmarks.jsonl --project . --changed-table main.sales.orders
+```
+
+`--rules` is a JSON list of `AlertRule` fields (`name`, `metric`, `op`, `threshold`, `severity`, `min_count`, ...);
+without it the defaults apply.
+
+**Re-benchmark after a source change.** When a source table's schema or contents change outside the code (a
+`--changed-table`), the command lists under `rebenchmark` the declared agents whose sources read it, matched by full
+name or by table name. In Python, `bricksmith.affected.spaces_reading(root, tables)` returns the same keys. A change
+to the task code that writes the table is already caught by `bricksmith tasks affected --only genie_spaces`.
+
+Agent-mode answers have no grading API, so the benchmark metrics describe chat mode only.

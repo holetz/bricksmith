@@ -17,6 +17,8 @@ To watch an ordinary table period by period, declared on the task that writes it
 [data stability](stability.md); it shares bins, PSI and references with this page.
 To monitor a model declared on the task that writes its predictions, with maturation-aware periods, a run record
 and dashboard views, see [model monitoring on tasks](model-monitoring.md).
+To monitor Genie agent answer quality and drift (benchmark pass rate, new failures, SQL shape changes, failure and
+negative-rating rates) with the same alert rules, see [Genie spaces](genie-spaces.md#monitor-answer-quality-and-drift).
 
 ## Fit a reference, compare a window
 

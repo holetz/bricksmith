@@ -356,6 +356,23 @@ def _genie(root: Path, findings: list[str]) -> list[tuple[str, str, frozenset[st
     return found
 
 
+def spaces_reading(root: Path | str, tables: Iterable[str]) -> tuple[str, ...]:
+    """Return the keys of the declared Genie spaces whose sources read one of ``tables``, to re-benchmark them.
+
+    A source (a task id or a table identifier) matches a changed table by its full name or by its last part, so a
+    physical name and its logical task id both reach the space; backticks are ignored. Offline: nothing is queried.
+    """
+    changed = {name.replace("`", "").strip().lower() for name in tables if name.strip()}
+    names = changed | {name.rsplit(".", 1)[-1] for name in changed}
+    chosen: set[str] = set()
+    for key, _file, sources in _genie(Path(root).resolve(), []):
+        for source in sources:
+            text = source.replace("`", "").lower()
+            if text in names or text.rsplit(".", 1)[-1] in names:
+                chosen.add(key)
+    return tuple(sorted(chosen))
+
+
 def _named(text: str, terms: Iterable[str]) -> bool:
     return any(term in text for term in terms)
 
@@ -464,4 +481,5 @@ __all__ = [
     "load_affected_settings",
     "select_affected",
     "select_from",
+    "spaces_reading",
 ]
