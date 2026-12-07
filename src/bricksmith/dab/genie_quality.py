@@ -22,7 +22,7 @@ from typing import TYPE_CHECKING, Any, Final, Protocol
 from bricksmith.errors import ConfigError, UsageError, ValidationError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
@@ -301,11 +301,15 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     history: Path,
     *,
     timeout: float = DEFAULT_TIMEOUT,
+    keys: Mapping[str, str] | None = None,
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> BenchmarkResult:
     """Evaluate ``space`` (``(key, id)``), store the run under ``history`` and compare it with the previous run.
+
+    ``keys`` maps a question to its stable key (:func:`bricksmith.dab.genie.benchmark_keys`); verdicts are stored and
+    compared by that key, and a question the map does not know keeps its text as key.
 
     A run that does not finish ``DONE`` within ``timeout`` is stored with its status and fails; it is never compared.
     """
@@ -320,7 +324,11 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     elif run.status != DONE:
         error = f"the evaluation ended {run.status}"
     else:
-        verdicts = {question: _verdict(assessment) for question, assessment in port.eval_results(space_id, run_id)}
+        names = keys or {}
+        verdicts = {
+            names.get(question, question): _verdict(assessment)
+            for question, assessment in port.eval_results(space_id, run_id)
+        }
     payload = {"run_id": run_id, "space": key, "space_id": space_id, "status": run.status, "verdicts": verdicts}
     stored = store_run(history, payload, now())
     changes = compare(read_verdicts(previous), verdicts) if previous is not None and not error else ()

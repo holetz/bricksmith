@@ -121,6 +121,37 @@ class Inventory:
         return "\n".join(lines)
 
 
+@dataclass(frozen=True)
+class Adoption:
+    """A declared space the plan would create although a deployed space already carries its title."""
+
+    key: str
+    space_id: str
+    title: str
+
+    @property
+    def bind(self) -> str:
+        """The Databricks CLI call that adopts the existing space into the bundle's state instead of duplicating it."""
+        return f"databricks bundle deployment bind {self.key} {self.space_id}"
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the adoption as JSON-able fields."""
+        return {"bind": self.bind, "key": self.key, "space_id": self.space_id, "title": self.title}
+
+    def text(self) -> str:
+        """Return the adoption as one line."""
+        return f"  adopt {self.key} ({self.title!r}): the plan would duplicate space {self.space_id}; run `{self.bind}`"
+
+
+def adoptions(created: Iterable[str], found: Inventory, spaces: Iterable[GenieSpaceResource]) -> list[Adoption]:
+    """Return the matched spaces whose bundle resource key is in ``created`` (the keys the plan would create)."""
+    titles = {space.key: space.title for space in spaces}
+    wanted = set(created)
+    return [
+        Adoption(key, space_id, titles.get(key, "")) for key, space_id in sorted(found.matched.items()) if key in wanted
+    ]
+
+
 def named_objects(space: GenieSpaceResource) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return the sorted table and function identifiers a rendered space names."""
     body = json.loads(space.serialized_space)
