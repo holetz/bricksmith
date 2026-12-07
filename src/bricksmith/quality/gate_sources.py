@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.stability.tables import RESULTS
 from bricksmith.quality.publication_gate import Light, light_from_rows
+from bricksmith.storage.sql import literal
 
 if TYPE_CHECKING:
     from bricksmith.monitor.stability.engine import Store
@@ -35,9 +36,7 @@ class SparkResultsStore:
         """Return the ``results`` rows of ``dataset``; only the results kind is stored here."""
         if kind != RESULTS:
             return []
-        from pyspark.sql import functions as F  # noqa: PLC0415, N812 - Spark only when a table is read
-
-        frame = self.spark.table(self.results_table).where(F.col("dataset") == dataset)
+        frame = self.spark.table(self.results_table).where(f"dataset = {literal(dataset)}")
         return [row.asDict() for row in frame.select("period", "status", "mark").collect()]
 
 

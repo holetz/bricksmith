@@ -64,3 +64,37 @@ def test_a_source_with_lights_delegates_to_them() -> None:
 def test_the_spark_results_store_reads_only_the_results_kind() -> None:
     store = SparkResultsStore(FakeSpark(set()), "c.mon.results")
     assert store.rows("alerts", "a.b.t") == []
+
+
+class FrameSpark(FakeSpark):
+    def __init__(self) -> None:
+        super().__init__(set())
+        self.conditions: list[str] = []
+
+    def table(self, name: str) -> Any:  # noqa: ANN401
+        assert name == "c.mon.results"
+        outer = self
+
+        class Row:
+            def asDict(self) -> dict[str, Any]:  # noqa: N802
+                return {"period": "2026-02", "status": "green", "mark": ""}
+
+        class Frame:
+            def where(self, condition: str) -> Frame:
+                outer.conditions.append(condition)
+                return self
+
+            def select(self, *_columns: str) -> Frame:
+                return self
+
+            def collect(self) -> list[Row]:
+                return [Row()]
+
+        return Frame()
+
+
+def test_the_spark_results_store_filters_the_dataset_with_a_quoted_literal() -> None:
+    spark = FrameSpark()
+    store = SparkResultsStore(spark, "c.mon.results")
+    assert store.rows("results", "a.b't") == [{"period": "2026-02", "status": "green", "mark": ""}]
+    assert spark.conditions == ["dataset = 'a.b\\'t'"]
