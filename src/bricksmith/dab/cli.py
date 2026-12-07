@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import budget, deploy, guard
-from bricksmith.dab.genie_preflight import adoptions
+from bricksmith.dab.genie_preflight import adoptions, ambiguities
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
@@ -355,8 +355,12 @@ def _plan_blocker(  # noqa: PLR0913 - one blocker over the plan, the inventory a
         created = [change.key.rsplit(".", 1)[-1] for change in plan.changes if change.action == "create"]
         duplicates = adoptions(created, found, spaces)
         payload["adoptions"] = [item.to_dict() for item in duplicates]
+        clashes = ambiguities(created, found, spaces)
+        payload["ambiguities"] = [item.to_dict() for item in clashes]
+        notes.extend(item.text() for item in (*duplicates, *clashes))
+        if clashes:
+            return "blocked: several deployed spaces share a declared title; keep one and adopt it, never add another"
         if duplicates:
-            notes.extend(item.text() for item in duplicates)
             return "blocked: adopt the existing spaces above instead of creating duplicates"
     if plan.destructive and not allow_destroy:
         names = ", ".join(f"{c.key} ({c.action})" for c in plan.destructive)

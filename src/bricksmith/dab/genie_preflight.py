@@ -152,6 +152,35 @@ def adoptions(created: Iterable[str], found: Inventory, spaces: Iterable[GenieSp
     ]
 
 
+@dataclass(frozen=True)
+class Ambiguity:
+    """A declared space the plan would create although two or more deployed spaces already carry its title."""
+
+    key: str
+    title: str
+    space_ids: tuple[str, ...]
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the ambiguity as JSON-able fields."""
+        return {"key": self.key, "space_ids": list(self.space_ids), "title": self.title}
+
+    def text(self) -> str:
+        """Return the ambiguity as one line."""
+        return (
+            f"  ambiguous {self.key} ({self.title!r}): the plan would add a copy beside spaces "
+            f"{', '.join(self.space_ids)}; keep one, then run `databricks bundle deployment bind {self.key} <id>`"
+        )
+
+
+def ambiguities(created: Iterable[str], found: Inventory, spaces: Iterable[GenieSpaceResource]) -> list[Ambiguity]:
+    """Return the ambiguous title matches whose key is in ``created`` (the keys the plan would create)."""
+    titles = {space.key: space.title for space in spaces}
+    wanted = set(created)
+    return [
+        Ambiguity(key, titles.get(key, ""), tuple(ids)) for key, ids in sorted(found.ambiguous.items()) if key in wanted
+    ]
+
+
 def named_objects(space: GenieSpaceResource) -> tuple[tuple[str, ...], tuple[str, ...]]:
     """Return the sorted table and function identifiers a rendered space names."""
     body = json.loads(space.serialized_space)
