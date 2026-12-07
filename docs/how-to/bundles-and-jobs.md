@@ -333,6 +333,41 @@ The artifact carries bricksmith tasks only. Notebook, script and other workflow 
 still need those files synced into the unit's bundle. To see which units a branch reaches, run
 `bricksmith tasks affected --base origin/main --units` ([select what a diff affects](affected.md#name-the-deployment-units-a-diff-reaches)).
 
+### Stable resource paths
+
+A Genie space or a dashboard cannot move to another folder without being recreated, so its folder must not follow
+anything a unit changes. Declare it once, literally, in `[paths]`; it never derives from a unit's name or root
+([decision 0036](../decisions/0036-stable-resource-paths.md)):
+
+```toml
+[paths]
+"genie_spaces.sales" = "/Workspace/Shared/genie/sales"
+"dashboards.usage"   = "/Workspace/Shared/dashboards"
+```
+
+- A declared folder becomes the space's `parent_path`. A space that declares a different `parent_path` fails with
+  `path_conflict`; a `[paths]` entry for a space the project does not declare fails with `unknown_path`.
+- A path must be absolute and hold no `${bundle.…}` or `${workspace.…}` reference. With units declared, a space whose
+  own `parent_path` holds one fails with `unstable_path`: it would move with the bundle, and so with a unit.
+- Renaming a unit or moving its `root` changes no folder, so nothing is recreated.
+- Project code that builds a dashboard reads its folder with `bricksmith.dab.paths.folder(project, "dashboards.usage")`
+  and passes it as `parent_path` (an empty string when none is declared).
+- `bundle plan` names a recreation of such a resource (`recreate: genie_spaces.sales (…)`, and `recreations` in
+  `--json`), and hints at adoption for a create.
+
+To **adopt** a space that already exists in the workspace instead of creating a duplicate:
+
+```bash
+bricksmith bundle adopt --unit serve            # preview: which remote space each declared space binds to
+bricksmith bundle adopt --unit serve --apply    # run `databricks bundle deployment bind` for each match
+```
+
+A space binds to the id declared in `[adopt]` (`"genie_spaces.sales" = "<space id>"`), else to the one remote space
+with the exact same title. Two remote spaces with one title are never guessed: the command stops (exit 4) until `[adopt]`
+names the id. A space with no match is left for the deploy to create. Adoption keeps the folder the space already has;
+moving an existing remote folder is out of scope. Binding a Genie space needs a Databricks CLI whose
+`bundle deployment bind` supports `genie_spaces`: that is **unproven** until it runs on a workspace.
+
 ## Declare the monitoring app
 
 The monitoring workspace app (`bricksmith app`) is a Databricks App declared from Python too. Add
