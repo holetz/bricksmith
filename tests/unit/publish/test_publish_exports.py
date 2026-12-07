@@ -15,7 +15,6 @@ def test_the_package_exports_publication_rollback_and_the_retention_declaration(
 
 
 def test_importing_the_package_loads_no_spark() -> None:
-    # A fresh interpreter: the shared test process has already imported Spark through other test modules.
-    code = 'import sys, bricksmith.publish\nassert "pyspark" not in sys.modules, "pyspark imported eagerly"'
-    done = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
-    assert done.returncode == 0, done.stderr
+    """Checked in a fresh interpreter: ``sys.modules`` of this process holds whatever earlier tests imported."""
+    code = "import sys, bricksmith.publish; sys.exit(1 if 'pyspark' in sys.modules else 0)"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

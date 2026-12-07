@@ -132,6 +132,59 @@ bricksmith publish rollback publish.json --out rolled.json --apply   # keep the 
 - Publishing to a protected deploy target needs a declared origin, exactly like a run (see
   [running](running.md)).
 
+## Holding a run
+
+A group the [publication gate](quality.md#publication-gate) did not pass is **held**, which is not a failed run: it
+exits 4 (the gate's own code), while a failed publication exits 5. Pass the gate's report and a hold file:
+
+```bash
+bricksmith quality gate --declaration gate.toml --report-out gate-report.json
+bricksmith publish --plan staged.json --report run.json --gate-report gate-report.json --hold hold.json \
+  --notify notices.jsonl --apply
+```
+
+- Only the tables of the chosen group are judged. A table fails the group when it `failed`, when it is `not_verified`
+  (unless the gate ran with `--allow-unverified`), or when the gate report has no verdict for it. A failing table
+  outside the group does not hold it.
+- A group that passes publishes exactly as described above, and no hold file is written.
+- A held group writes the **hold record** (`--hold`): the plan and gate-report fingerprints, the group, every held
+  table with its status and the reasons of each item that did not pass, and the state `held`. It prints the notice and
+  appends it to `--notify` as a JSON line; from Python, a `Notifier` (`bricksmith.publish.hold`) delivers it to chat or
+  mail. The staging tables stay exactly as they are, and nothing is published. Without `--apply` the command previews
+  the same notice and writes and sends nothing.
+- Running it again while the hold is `held` stops again (exit 4) and sends no second notice.
+
+### Release
+
+```bash
+bricksmith publish release --hold hold.json --by "Ana Souza" --reason "late feed, checked by hand"
+bricksmith publish --plan staged.json --report run.json --gate-report gate-report.json --hold hold.json --apply
+```
+
+`release` records who released the group, why and when; both `--by` and `--reason` are required and must not be
+blank, and only a `held` group can be released. It publishes nothing and nothing releases automatically: the group
+publishes with the next `publish --apply`, which goes past a failing gate only when the hold is `released` and was
+written for the same staged plan, group and gate report. A changed gate report needs a new hold and a new release.
+After a successful publication the hold becomes `published`; after a rolled-back one it stays `released`.
+
+### Discard
+
+```bash
+bricksmith publish discard --hold hold.json --by "Ana Souza" --reason "the feed was wrong"            # preview
+bricksmith publish discard --hold hold.json --by "Ana Souza" --reason "the feed was wrong" --apply
+```
+
+`discard` drops the group's staging tables (only the staging names recorded in the hold, never a consumed table) and
+marks the hold `discarded`; a discarded group cannot be released or published. It previews unless `--apply`, needs the
+deploy target's declared origin like a swap, and uses `DROP TABLE IF EXISTS`, so a discard interrupted midway is
+finished by running it again. A `published` group cannot be discarded.
+
+### Limits of the record
+
+The person is the text given to `--by`: bricksmith records it and does not authenticate it. The hold is a file, so
+whoever can write it can edit it; publication checks its state and fingerprints, not a signature. Keep it where the
+run's other artifacts are kept and review releases there.
+
 ## Atomicity limits
 
 - The platform has no transaction across tables. Between the first and the last swap, consumers may read a mix of

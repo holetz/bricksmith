@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Genie spaces as code"
-description: "How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
+description: "How to declare a Genie space in Python with its full agent model, import an existing agent, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
 resource: "src/bricksmith/dab/genie.py"
-timestamp: "2026-12-06T10:30:00-03:00"
+timestamp: "2026-12-06T23:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -62,6 +62,75 @@ bricksmith bundle validate --project .          # counts genie_spaces and lists 
 bricksmith bundle resources --project . --json  # the serialized_space of each space
 ```
 
+## Declare the rest of the agent
+
+Genie Agents (formerly Genie spaces) carry more than tables and examples. Every block below is optional and renders
+into the documented `serialized_space` fields:
+
+```python
+from bricksmith.dab.genie import (
+    ExampleSql,
+    McpConnection,
+    QueryParameter,
+    SqlExpression,
+    SqlFilter,
+    SqlMeasure,
+    TableSource,
+)
+
+SALES = GenieSpaceSpec(
+    ...,
+    metric_views=(TableSource(identifier="ref.shared.revenue_metrics"),),  # data_sources.metric_views
+    examples=(
+        ExampleSql(  # a trusted parameterized query
+            "Sales in a region",
+            "SELECT SUM(amount) FROM orders WHERE region = :region",
+            parameters=(QueryParameter("region", "STRING", "The region", default=("North",)),),
+        ),
+    ),
+    filters=(SqlFilter("orders.amount > 1000", "high value orders", synonyms=("large orders",)),),
+    expressions=(SqlExpression("order_year", "YEAR(orders.order_date)", "year"),),
+    measures=(SqlMeasure("total_revenue", "SUM(orders.amount)", "total revenue", instruction="Use for revenue"),),
+    mcp_connections=(McpConnection("tickets", guidance="Use for support tickets", disabled_tools=("delete",)),),
+)
+```
+
+`ColumnConfig(..., exclude=True)` hides a column; `JoinSpec` also takes `instruction`, `left_alias` and
+`right_alias`. A parameter must appear as `:name` in its SQL. A space needs at least one table or metric view.
+
+Items keep a deployed id when they declare `uid` (32 lowercase hex): `ExampleSql`, `JoinSpec`, `Benchmark`, the SQL
+expressions, `SampleQuestion(question, uid)` and `SqlFunction(identifier, uid)` (plain strings still work in
+`sample_questions` and `functions`) and `instructions_uid`. Without `uid` the id derives from the content as before.
+
+Fields the model does not represent travel verbatim as `ExtraField(path, value)`: `value` is JSON text and `path`
+is dotted keys where `name[key]` selects the array item whose `id`, `identifier`, `column_name`,
+`connection_name`, `name` or `format` is `key`, for example `data_sources.tables[c.s.t].column_configs[day].x`. The
+Agent mode Unity Catalog volumes and subagents have no publicly documented serialized fields, so bricksmith does not
+model them; an imported agent keeps them as extra fields, and that path is unproven until a workspace confirms it.
+
+## Import an existing agent
+
+`bundle genie-import` writes a declaration from an agent built in the UI. It reads
+`GET /api/2.0/genie/spaces/{id}?include_serialized_space=true` (CAN EDIT on the agent, an explicit `--profile`)
+and never writes to the workspace:
+
+```bash
+bricksmith --profile <profile> bundle genie-import <space id> --project .            # preview the file
+bricksmith --profile <profile> bundle genie-import <space id> --project . --apply    # write genie/<key>.py
+bricksmith bundle genie-import --file agent.json --project . --key sales             # offline, from a saved response
+```
+
+The key derives from the title unless `--key` is given; `--output` chooses another project-relative `.py` file, and
+an existing file is never overwritten. Sources are literal identifiers and every item keeps its deployed `uid`, so the
+declaration renders the body it was imported from. Then list the file under `[bundle] genie_spaces` and bind the
+deployed agent as in [Adopt an existing space](#adopt-an-existing-space-instead-of-duplicating-it).
+
+| Finding | Meaning |
+|---|---|
+| `genie_import_unknown` (warning) | a field the model does not represent; kept as an `ExtraField` |
+| `genie_import_normalized` (warning) | the rendered declaration differs from the agent at that path (for example text split into lines differently); the first deploy rewrites it |
+| `genie_import_shape` (error, exit 4) | a shape the model cannot hold: a version other than 2, more than one text instruction, a join `sql` that is not the condition plus one relationship, a benchmark without exactly one SQL answer |
+
 ## What is rendered
 
 The body follows the Genie `serialized_space` schema version 2. Ids are 32 lowercase hex characters derived from the
@@ -87,11 +156,16 @@ deployed. Nothing is truncated silently.
 | Check | Code |
 |---|---|
 | A line over 25,000 characters, a description over 16,384 bytes, a repeated field over 10,000 items, more than 500 benchmarks | `genie_limit` |
-| No table source, an unknown task, a task with several outputs and no `output`, a malformed table or function identifier | `genie_source` |
+| No table or metric view source, an unknown task, a task with several outputs and no `output`, a malformed table or function identifier | `genie_source` |
 | Two identical items (same id), a table or column declared twice | `genie_duplicate` |
 | A join side that is not a declared source, an unknown relationship | `genie_join` |
 | A benchmark `id` that is not letters, digits, `_` or `-` starting with a letter | `genie_benchmark` |
 | An empty title, warehouse or text, a malformed key | `genie_empty`, `genie_key` |
+| A parameter that is not an identifier, repeated, absent from its SQL or with a malformed `type_hint` | `genie_parameter` |
+| A SQL expression with empty SQL or an alias that is not an identifier | `genie_snippet` |
+| A `uid` that is not 32 lowercase hex characters (a repeated one is `genie_duplicate`) | `genie_uid` |
+| An MCP connection without a name, or declared twice | `genie_mcp` |
+| An extra field that is not JSON, names a modeled field, is already rendered or reaches no object | `genie_extra` |
 | A declaration file outside the project, missing, failing to import or defining no space | `genie_load` |
 
 ## Deploy
@@ -140,6 +214,11 @@ databricks bundle deployment bind sales <space id>
 
 Bind it, run the preflight again, and the plan updates the space instead of creating a second one. Nothing is bound,
 renamed or deleted by bricksmith.
+
+When two or more deployed spaces already carry the declared title and the plan would `create` the declared space, the
+command also exits 4 and lists every candidate id (`ambiguities` in `--json`). Databricks does not keep titles unique,
+so bricksmith cannot choose for you: keep one space, delete or rename the others in the workspace, and run the
+`bind` call above with the id you kept. A declared space the plan only updates is never blocked by this check.
 
 ## Rehearse a candidate before the published space changes
 

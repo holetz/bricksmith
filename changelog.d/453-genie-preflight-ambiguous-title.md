@@ -1,0 +1,1 @@
+`bundle genie-preflight --inventory` now blocks, with exit 4, a plan that would create a declared Genie space while two or more deployed spaces already carry its title, and lists every candidate id (`ambiguities` in `--json`). See [Genie spaces](docs/how-to/genie-spaces.md).
