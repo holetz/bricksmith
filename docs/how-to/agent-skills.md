@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Agent skills"
-description: "How to write router skills over the public CLI and check them with bricksmith agents lint: the skill and flow shapes, the rules AP001–AP012, the size budgets and the five skills the library ships."
+description: "How to write router skills over the public CLI, check them with bricksmith agents lint and install them in Claude Code, OpenCode, Codex and VS Code with bricksmith agents install: shapes, rules AP001–AP012, budgets and the five shipped skills."
 resource: "src/bricksmith/agentpack/**"
-timestamp: "2026-12-07T19:00:00-03:00"
+timestamp: "2026-12-07T19:50:00-03:00"
 audience: both
 authority: current
 ---
@@ -91,4 +91,38 @@ The library ships five skills as package data under `bricksmith/agentpack/skills
 | `bricksmith-panel-check` | `check` ([panel check](panel-check.md)) |
 
 A test lints the pack against the current parser, so renaming a command or a flag fails in the same change.
-Installing the pack into an agent harness is a separate command.
+Installing the pack into an agent harness is `bricksmith agents install`, below.
+
+## Install the pack in a harness
+
+`bricksmith agents install` writes the shipped skills and registers the [MCP server](mcp-server.md) for each
+supported harness, in the project's own files:
+
+| Harness | Skills | MCP registration |
+| --- | --- | --- |
+| `claude` (Claude Code) | `.claude/skills/<name>/` | `.mcp.json`, key `mcpServers.bricksmith` |
+| `opencode` (OpenCode) | `.opencode/skills/<name>/` | `opencode.json`, key `mcp.bricksmith` |
+| `codex` (Codex) | `.agents/skills/<name>/` | `.codex/config.toml`, table `[mcp_servers.bricksmith]` |
+| `vscode` (VS Code and Copilot) | `.github/skills/<name>/` | `.vscode/mcp.json`, key `servers.bricksmith` |
+
+```bash
+bricksmith agents install --json                              # preview every harness; writes nothing
+bricksmith agents install --harness claude --harness codex --json
+bricksmith agents install --mcp-env free --mcp-warehouse <warehouse-id> --apply --json
+bricksmith agents install --no-mcp --apply --json             # skills only
+```
+
+It previews by default: one line per file, `create`, `update`, `unchanged`, `stale` or `conflict`. Only `--apply`
+writes. The install owns the shipped `bricksmith-*` skill directories and the one `bricksmith` key of each MCP file:
+
+- skill files are written byte for byte; a file inside a shipped skill directory that the pack no longer has is
+  reported `stale` and left in place;
+- in a JSON MCP file every other key is kept and the `bricksmith` entry is added or replaced;
+- in `.codex/config.toml` the table is appended when absent; a different existing table is a `conflict` (remove it
+  and rerun);
+- an MCP file that does not parse (JSON with comments included) is a `conflict`: edit it by hand.
+
+A plan with a conflict writes nothing and exits 4; a missing `--project` directory exits 2; otherwise exit 0. The
+registered server runs `bricksmith-mcp --project .` (`${workspaceFolder}` in VS Code), plus `--env` and `--warehouse`
+from `--mcp-env` and `--mcp-warehouse`. A load test installs into a temporary project for each harness and reads it
+back the way that harness does; whether a given harness version lists the skills live is not proved by it.

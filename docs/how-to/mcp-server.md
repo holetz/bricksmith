@@ -3,7 +3,7 @@ type: how-to
 title: "Read-only MCP server"
 description: "How to register the read-only bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, run diagnosis, freshness, guarded query and Genie tools."
 resource: "src/bricksmith/mcp/**"
-timestamp: "2026-12-07T13:00:00-03:00"
+timestamp: "2026-12-07T19:50:00-03:00"
 audience: both
 authority: current
 ---
@@ -70,6 +70,9 @@ read-only grants are the second.
 ## Register it in a harness
 
 Each harness starts the command itself; give it the project root and, for the workspace tools, the context.
+
+`bricksmith agents install --apply` writes these registrations, with the skill pack, for every harness below; see
+[Agent skills](agent-skills.md#install-the-pack-in-a-harness). By hand:
 
 Claude Code (project scope, written to `.mcp.json`):
 
