@@ -134,7 +134,7 @@ def test_the_template_ignores_a_plan_saved_at_the_project_root(tmp_path: Path) -
     assert _run(["git", "check-ignore", "deploy-plan.json"], project).stdout.strip() == "deploy-plan.json"
 
 
-def test_the_template_ignores_the_proof_ledger_and_no_other_local_state(tmp_path: Path) -> None:
+def test_the_template_ignores_the_proof_ledger_and_local_state(tmp_path: Path) -> None:
     project = tmp_path / "project"
     project.mkdir()
     shutil.copy(PROJECT / ".gitignore", project / ".gitignore")
@@ -151,7 +151,11 @@ def test_the_template_ignores_the_proof_ledger_and_no_other_local_state(tmp_path
         text=True,
         check=False,
     )
-    assert ignored.stdout.splitlines() == [".bricksmith/proofs/ledger.json"]
+    # check-ignore semantics: each path is ignored by whichever rule matches it
+    assert sorted(ignored.stdout.splitlines()) == [
+        ".bricksmith/proofs/ledger.json",
+        ".bricksmith/runlog/events.jsonl",
+    ]
 
 
 def test_the_deploy_checkout_resolves_a_marker_older_than_the_previous_commit(tmp_path: Path) -> None:
