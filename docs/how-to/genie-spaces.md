@@ -426,7 +426,8 @@ or several matches is a usage error that lists the candidates.
   never appears fails as `identity-unverified`, distinct from a statement that ran as someone else.
 - **Benchmarks.** `--benchmark` starts a benchmark evaluation of the space's benchmark questions, waits for it (at most
   `--timeout` seconds, default 1200) and stores the result as `<UTC time>-<run id>.json` under `--history` (default
-  `.bricksmith/genie/<space>/`; commit it if the team should share the baseline). The platform's assessment of each
+  `.bricksmith/genie/<space>/`; the template ignores `.bricksmith/`, so add it with `git add -f` if the team should
+  share the baseline). The platform's assessment of each
   question is the verdict: `GOOD` is pass, `BAD` is fail, `NEEDS_REVIEW` is review. The run is compared question by
   question, by question text, with the latest stored run that finished: a question that went from pass to fail is a
   regression. Other changes, new questions and removed questions are listed without failing. A run that does not
