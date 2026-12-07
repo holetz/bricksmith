@@ -32,7 +32,7 @@ def _queue(harness: Harness) -> None:
 
 
 def _open(session: Session, harness: Harness) -> None:
-    session.page.goto(harness.url + "/#/stability/orders/alerts")
+    session.open(harness.url + "/#/stability/orders/alerts")
     expect(session.page.locator("[data-test=alerts]")).to_be_visible()
     session.page.wait_for_selector("[data-test=alerts-table]")
 
