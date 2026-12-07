@@ -1,4 +1,4 @@
-"""The ``monitor`` command group: ``fit``, ``compare`` and ``evaluate`` (text or ``--json``)."""
+"""The ``monitor`` command group: ``fit``, ``compare``, ``evaluate`` and ``genie`` (text or ``--json``)."""
 
 from __future__ import annotations
 
@@ -129,6 +129,41 @@ def _evaluate(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if args.fail_on_alert and report.alerts else EXIT_OK
 
 
+def _genie(args: argparse.Namespace) -> int:
+    from bricksmith.monitor.genie import monitor_genie, rules_from  # noqa: PLC0415 - loaded where used
+
+    if not (args.messages or args.benchmarks):
+        msg = "pass --messages, --benchmarks or both (.csv or .jsonl rows of the Genie usage tables)"
+        raise UsageError(msg)
+    if args.changed_table and not args.project:
+        msg = "--changed-table needs --project, the project whose Genie agents are declared"
+        raise UsageError(msg)
+    rules = None
+    if args.rules:
+        try:
+            rules = rules_from(_json(args.rules))
+        except (TypeError, ValueError) as error:
+            msg = f"--rules must be a JSON list of alert rule fields: {error}"
+            raise UsageError(msg) from None
+    report = monitor_genie(
+        load_rows(args.messages) if args.messages else (),
+        load_rows(args.benchmarks) if args.benchmarks else (),
+        rules,
+        window_start=args.window_start,
+        window_end=args.window_end,
+    )
+    payload = report.to_dict()
+    text = report.to_text()
+    if args.changed_table:
+        from bricksmith.affected import spaces_reading  # noqa: PLC0415 - loaded where used
+
+        agents = spaces_reading(args.project, args.changed_table)
+        payload["rebenchmark"] = list(agents)
+        text += "\nrebenchmark: " + (", ".join(agents) or "none")
+    emit(args, payload, text)
+    return EXIT_VALIDATION if args.fail_on_alert and report.alerts else EXIT_OK
+
+
 def _source(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--data", help="local .csv or .jsonl file")
     parser.add_argument("--table", help="Spark table (uses the explicit context)")
@@ -145,7 +180,7 @@ def _compare_options(parser: argparse.ArgumentParser) -> None:
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``monitor fit|compare|evaluate``."""
+    """Register ``monitor fit|compare|evaluate|genie``."""
     group = subparsers.add_parser(
         "monitor", help="fit references, compare windows and evaluate alert rules", parents=[global_parent()]
     )
@@ -167,6 +202,23 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     evaluate.add_argument("--history", help="JSON list of prior {metric, subject, segment, value} measurements")
     evaluate.add_argument("--fail-on-alert", action="store_true", help="exit 4 when any alert fires")
     evaluate.set_defaults(handler=_evaluate)
+    genie = commands.add_parser(
+        "genie", help="measure Genie agent quality and drift and evaluate its alert rules", parents=[global_parent()]
+    )
+    genie.add_argument("--messages", help="rows of the Genie usage `messages` table (.csv or .jsonl)")
+    genie.add_argument("--benchmarks", help="rows of the Genie usage `benchmarks` table (.csv or .jsonl)")
+    genie.add_argument("--rules", help="JSON list of alert rule fields (default: the built-in Genie rules)")
+    genie.add_argument("--window-start", help="inclusive ISO start of the message window")
+    genie.add_argument("--window-end", help="exclusive ISO end of the message window")
+    genie.add_argument("--project", help="project root whose declared Genie agents --changed-table is matched against")
+    genie.add_argument(
+        "--changed-table",
+        action="append",
+        default=[],
+        help="a changed source table; repeat. Lists agents to re-benchmark",
+    )
+    genie.add_argument("--fail-on-alert", action="store_true", help="exit 4 when any alert fires")
+    genie.set_defaults(handler=_genie)
 
 
 __all__ = ["load_rows", "register"]
