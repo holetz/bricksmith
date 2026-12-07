@@ -255,3 +255,26 @@ def test_cli_against_fails_when_a_ceiling_was_raised(tmp_path: Path, capsys: pyt
     capsys.readouterr()
     assert main(against) == 4
     assert "ceiling raised against HEAD: naming.case" in capsys.readouterr().out
+
+
+def test_cli_against_fails_when_the_ceilings_file_was_deleted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = _project(tmp_path)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    assert main([*args, "--write-ceilings"]) == 0
+    _git(tmp_path, "add", "ceilings.json")
+    _git(tmp_path, "commit", "-q", "-m", "ceilings")
+    (tmp_path / "ceilings.json").unlink()
+    (tmp_path / "baseline.json").write_text(
+        '{"version": 1, "findings": ["naming.case:column:Total", "naming.case:column:Id"]}', encoding="utf-8"
+    )
+    capsys.readouterr()
+    assert main([*args, "--against", "HEAD", "--repo", str(tmp_path), "--json"]) == 4
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["raised"] == ["naming.case", "override", "registry.grain_missing"]
+    assert payload["over_ceiling"] == ["naming.case"]
+    assert next(row for row in payload["rules"] if row["rule"] == "naming.case")["ceiling"] == 3
+    assert main(args) == 0

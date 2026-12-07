@@ -86,9 +86,15 @@ def _debt(args: argparse.Namespace) -> int:
         if not refused:
             write_ceilings(args.ceilings, written)
             ceilings, exists = written, True
-    rows = per_rule(entries, ceilings)
-    over = over_ceiling(rows, ceilings) if exists else ()
-    raised = raised_ceilings(ceilings, ceilings_at(args.against, args.ceilings, args.repo)) if args.against else ()
+    previous = ceilings_at(args.against, args.ceilings, args.repo) if args.against else {}
+    if previous and not exists:
+        # A deleted file lifts every ceiling the ref holds: each is a raise, and the ref's ceilings bound the debt.
+        rows = per_rule(entries, previous)
+        over, raised = over_ceiling(rows, previous), tuple(sorted(previous))
+    else:
+        rows = per_rule(entries, ceilings)
+        over = over_ceiling(rows, ceilings) if exists else ()
+        raised = raised_ceilings(ceilings, previous) if args.against else ()
     report: dict[str, Any] = {
         "ok": not (over or raised or refused),
         "ceilings_file": exists,
