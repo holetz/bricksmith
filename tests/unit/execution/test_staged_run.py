@@ -5,7 +5,7 @@ from __future__ import annotations
 import textwrap
 from typing import TYPE_CHECKING
 
-from bricksmith.context import ExecutionContext
+from bricksmith.context import ExecutionContext, resolve_context
 from bricksmith.graph import load_graph
 from bricksmith.plan import build_plan
 from bricksmith.runner import InMemoryTableIO, apply_plan
@@ -183,3 +183,52 @@ def test_a_dry_run_lists_staged_effects_and_seeds_nothing(tmp_path: Path) -> Non
     assert io.writes == []
     assert {r.state for r in report.results} == {NOT_RUN}
     assert {w[0] for r in report.results for w in r.writes} == {RAW_STAGED, ZONES_STAGED}
+
+
+SLICED_PROJECT = """
+    from bricksmith.tasks import OverwriteTable
+
+
+    class Rows(list):
+        dtypes = [("zone", "string"), ("visits", "bigint")]
+
+
+    class RawVisits(OverwriteTable):
+        schema = {"zone": "string", "visits": "bigint"}
+
+        def build(self, ctx):
+            rows = [{"zone": "east", "visits": 1}, {"zone": "west", "visits": 2}]
+            return Rows(r for r in rows if r["zone"] in ctx.slice.values)
+
+
+    class ZoneVisits(OverwriteTable):
+        schema = {"zone": "string", "visits": "bigint"}
+        reads = ("raw_visits",)
+
+        def build(self, ctx):
+            return Rows({"zone": row["zone"], "visits": row["visits"] * 10} for row in ctx.read("raw_visits"))
+"""
+
+
+def test_slice_tables_declared_by_consumed_physical_name_still_narrow_a_staged_run(tmp_path: Path) -> None:
+    path = tmp_path / "catalogs/main/web/tables.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(textwrap.dedent(SLICED_PROJECT), encoding="utf-8")
+    (tmp_path / "bricksmith.toml").write_text('[targets.dev]\ncatalog_prefix = "dev_"\n', encoding="utf-8")
+    graph = load_graph(tmp_path, context=resolve_context(target="dev", environ={}))
+    raw, zones = "dev_main.web.raw_visits", "dev_main.web.zone_visits"
+    plan = build_plan(graph, roots=[ZONES], staging=RULE)
+    assert not plan.errors
+    io = InMemoryTableIO({raw: [dict(r) for r in CONSUMED_RAW], zones: [dict(r) for r in CONSUMED_ZONES]})
+    declared = {raw: "zone", zones: "zone"}  # by consumed physical name, not by logical name
+    execution = ExecutionContext(environment="test", slice=ExecutionSlice("zone", ("east",), "east", declared))
+    report = apply_plan(plan, graph, project_root=tmp_path, execution=execution, table_io=io)
+    assert report.ok, report.to_dict()
+    assert by_zone(io.tables[RULE.name(zones)]) == [
+        {"zone": "east", "visits": 10},
+        {"zone": "north", "visits": 0},
+        {"zone": "west", "visits": 0},
+    ]
+    assert io.properties[RULE.name(zones)]["bricksmith.slice.values"] == "east"
+    assert io.tables[raw] == CONSUMED_RAW
+    assert io.tables[zones] == CONSUMED_ZONES
