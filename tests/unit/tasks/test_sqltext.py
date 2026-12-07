@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from bricksmith.tasks.sqltext import placeholders, substitute_placeholders, table_references
+from bricksmith.tasks.sqltext import opaque_sources, placeholders, substitute_placeholders, table_references
 
 
 @pytest.mark.parametrize(
@@ -37,3 +37,21 @@ def test_placeholders_and_substitution() -> None:
     resolved = substitute_placeholders(sql, lambda name: f"dev.{name}")
     assert "FROM dev.orders o JOIN dev.main.sales.customers c" in resolved
     assert substitute_placeholders("SELECT 1", lambda name: name) == "SELECT 1"
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT * FROM read_files('/Volumes/main/raw/x')", ("read_files(...)",)),
+        ("SELECT * FROM IDENTIFIER(:name)", ("IDENTIFIER(...)",)),
+        ("SELECT * FROM serve.panels.t, read_files('/v') JOIN range(3) ON true", ("read_files(...)", "range(...)")),
+        ("SELECT * FROM TABLE(my_fn()) JOIN STREAM(raw.s.events) ON true", ("TABLE(...)", "STREAM(...)")),
+        ("SELECT * FROM delta.`/mnt/path`", ("delta./mnt/path",)),
+        ("SELECT * FROM __dynamic__.orders", ("__dynamic__.orders",)),
+        ("SELECT * FROM (VALUES (1), (2)) v JOIN LATERAL (SELECT 1) ON true", ()),
+        ("SELECT EXTRACT(YEAR FROM d) FROM main.sales.orders -- FROM read_files('x')", ()),
+        ("SELECT * FROM {{ref:orders}}", ()),
+    ],
+)
+def test_opaque_sources(sql: str, expected: tuple[str, ...]) -> None:
+    assert opaque_sources(sql) == expected
