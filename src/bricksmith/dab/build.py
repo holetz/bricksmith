@@ -28,7 +28,7 @@ from bricksmith.tasks.diagnostics import ERROR, Diagnostic
 from bricksmith.tasks.project import load_project
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
@@ -157,7 +157,7 @@ def _visible(targets: tuple[str, ...], target: str | None) -> bool:
     return target is None or not targets or target in targets
 
 
-def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
+def assemble(  # noqa: PLR0913 - target, context, unit and keep are keyword-only
     graph: TaskGraph,
     project: Project,
     settings: BundleSettings,
@@ -165,12 +165,14 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
     target: str | None = None,
     context: ExecutionContext | None = None,
     unit: str | None = None,
+    keep: Iterable[str] = (),
 ) -> Assembly:
     """Build and validate the resource set; ``target`` keeps only the resources scoped to it.
 
     Physical names follow ``target`` (else the context's bundle target) like the graph's. Validation
     and unit ownership run over every target first, so a target filter can never hide an error.
-    ``unit`` keeps only the resources that deployment unit owns.
+    ``unit`` keeps only the resources that deployment unit owns, plus the addresses in ``keep`` (what a unit
+    migration still unbinds from it).
     """
     require_unit(settings, unit)
     findings = Findings()
@@ -226,7 +228,7 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
     )
     started: dict[str, str] = {}
     if unit is not None:
-        resources = pin_artifact(unit_slice(resources, owners, unit), settings, unit)
+        resources = pin_artifact(unit_slice(resources, owners, unit, keep=keep), settings, unit)
         started = started_jobs(resources, jobs)
     return Assembly(
         resources, tuple(sorted(findings.items)), owners, unit or "", contracts, unit_after, unit_order, started
@@ -239,11 +241,12 @@ def build_resources(
     target: str | None = None,
     context: ExecutionContext | None = None,
     unit: str | None = None,
+    keep: Iterable[str] = (),
 ) -> Assembly:
     """Load the project under ``root`` offline (no Spark, no ``databricks-bundles``) and assemble its resources.
 
-    ``unit`` keeps only what that deployment unit owns.
+    ``unit`` keeps only what that deployment unit owns, plus the addresses in ``keep``.
     """
     project = load_project(root)
     graph = load_graph(root, context=context, target=target)
-    return assemble(graph, project, load_settings(root), target=target, context=context, unit=unit)
+    return assemble(graph, project, load_settings(root), target=target, context=context, unit=unit, keep=keep)
