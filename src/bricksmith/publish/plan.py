@@ -9,6 +9,9 @@ A publication group is the set of those tables that publish together or not at a
 daily = ["main.sales.*", "zone_visits"]   # fnmatch patterns on the consumed name or the logical name
 ```
 
+`[publish] min_retention_days = 7` declares how long every existing destination must keep its table history;
+publication refuses a destination retained for less, because a rollback could no longer reach the recorded version.
+
 The :class:`PublishRecord` holds each destination's version before publication and what happened to it;
 it is written before the first swap so a later rollback can find the versions to restore.
 """
@@ -49,6 +52,9 @@ UNDO_FAILED = "undo_failed"
 PUBLISHING = "publishing"
 ROLLED_BACK = "rolled_back"
 ROLLBACK_INCOMPLETE = "rollback_incomplete"
+
+#: The ``[publish]`` key declaring the shortest table-history retention a destination may have, in days.
+MIN_RETENTION = "min_retention_days"
 
 _WHERE = f"{PROJECT_FILE}: [publish]"
 _SUCCEEDED = "succeeded"
@@ -97,9 +103,9 @@ def parse_groups(table: object) -> dict[str, tuple[str, ...]]:
     if not isinstance(table, dict):
         msg = f"{_WHERE} must be a table"
         raise ConfigError(msg)
-    unknown = sorted(set(table) - {"groups"})  # pyright: ignore[reportUnknownArgumentType]
+    unknown = sorted(set(table) - {"groups", MIN_RETENTION})  # pyright: ignore[reportUnknownArgumentType]
     if unknown:
-        msg = f"{_WHERE}: unknown keys {', '.join(unknown)}; expected groups"
+        msg = f"{_WHERE}: unknown keys {', '.join(unknown)}; expected groups, {MIN_RETENTION}"
         raise ConfigError(msg)
     declared: object = table.get("groups", {})  # pyright: ignore[reportUnknownMemberType]
     if not isinstance(declared, dict):
@@ -114,17 +120,38 @@ def parse_groups(table: object) -> dict[str, tuple[str, ...]]:
     return groups
 
 
-def load_groups(project_root: Path | str = ".") -> dict[str, tuple[str, ...]]:
-    """Return the project's ``[publish.groups]``, or no groups when ``[publish]`` is absent."""
+def _publish_table(project_root: Path | str) -> object:
+    """Return the project's ``[publish]`` table, or ``None`` when the file or the table is absent."""
     path = Path(project_root) / PROJECT_FILE
     if not path.is_file():
-        return {}
+        return None
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as error:
         msg = f"{PROJECT_FILE} is not valid TOML: {error}"
         raise ConfigError(msg) from None
-    return parse_groups(data["publish"]) if "publish" in data else {}
+    return data.get("publish")
+
+
+def load_groups(project_root: Path | str = ".") -> dict[str, tuple[str, ...]]:
+    """Return the project's ``[publish.groups]``, or no groups when ``[publish]`` is absent."""
+    table = _publish_table(project_root)
+    return {} if table is None else parse_groups(table)
+
+
+def load_min_retention_days(project_root: Path | str = ".") -> int | None:
+    """Return the declared ``[publish] min_retention_days`` (whole days, at least 1), or ``None`` when not declared."""
+    table = _publish_table(project_root)
+    if table is None:
+        return None
+    parse_groups(table)
+    days: object = table.get(MIN_RETENTION)  # pyright: ignore[reportAttributeAccessIssue,reportUnknownMemberType,reportUnknownVariableType]
+    if days is None:
+        return None
+    if isinstance(days, bool) or not isinstance(days, int) or days < 1:
+        msg = f"{_WHERE}: {MIN_RETENTION} must be a whole number of days, at least 1"
+        raise ConfigError(msg)
+    return days
 
 
 def build_publish_plan(

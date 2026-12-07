@@ -8,12 +8,25 @@ before publication. A consumed table that did not exist is created by the swap a
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from bricksmith.storage.history import current_version
 from bricksmith.storage.sql import quote
 
 LOG = logging.getLogger(__name__)
+
+#: Delta's defaults when the table sets no retention property: the log keeps 30 days, deleted files 7.
+_LOG_RETENTION = ("delta.logRetentionDuration", 30.0)
+_FILE_RETENTION = ("delta.deletedFileRetentionDuration", 7.0)
+_UNIT_DAYS = {"day": 1.0, "hour": 1 / 24, "week": 7.0}
+_INTERVAL = re.compile(r"^\s*(?:interval\s+)?(\d+(?:\.\d+)?)\s+(day|hour|week)s?\s*$", re.IGNORECASE)
+
+
+def _interval_days(text: str) -> float | None:
+    """Parse ``interval N days|hours|weeks`` into days, or ``None`` when it is another form."""
+    found = _INTERVAL.match(text)
+    return float(found.group(1)) * _UNIT_DAYS[found.group(2).lower()] if found else None
 
 
 class SparkPublisher:
@@ -35,6 +48,18 @@ class SparkPublisher:
         """Replace ``consumed`` with a deep clone of ``staging`` (a new version; created when absent)."""
         self.spark.sql(f"CREATE OR REPLACE TABLE {quote(consumed)} DEEP CLONE {quote(staging)}")
         LOG.info("published %s from %s", consumed, staging)
+
+    def retention_days(self, physical: str) -> float | None:
+        """Return the shorter of the log and deleted-file retention in days, or ``None`` when one cannot be parsed."""
+        rows = self.spark.sql(f"SHOW TBLPROPERTIES {quote(physical)}").collect()
+        properties = {str(row["key"]): str(row["value"]) for row in rows}
+        days: list[float] = []
+        for key, default in (_LOG_RETENTION, _FILE_RETENTION):
+            parsed = _interval_days(properties[key]) if key in properties else default
+            if parsed is None:
+                return None
+            days.append(parsed)
+        return min(days)
 
     def restore(self, consumed: str, version: int) -> None:
         """Restore ``consumed`` to ``version``."""

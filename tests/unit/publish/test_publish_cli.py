@@ -10,7 +10,7 @@ import pytest
 
 from bricksmith import protection
 from bricksmith.cli.main import main
-from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, EXIT_USAGE, EXIT_VALIDATION
+from bricksmith.errors import EXIT_CONFIG, EXIT_OK, EXIT_RUN_FAILED, EXIT_USAGE, EXIT_VALIDATION
 from bricksmith.publish import PublishRecord, cli
 from bricksmith.publish.swap import InMemoryPublisher
 from bricksmith.runner import InMemoryTableIO, run_entrypoint
@@ -207,3 +207,145 @@ def test_a_changed_staging_rule_makes_the_plan_stale(root: Path, staged: InMemor
     (root / "bricksmith.toml").write_text('[staging]\nschema_suffix = "_other"\n', encoding="utf-8")
     assert main(args(root)) == EXIT_VALIDATION
     assert staged.tables[ZONES] == CONSUMED
+
+
+def published(root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch) -> tuple[InMemoryPublisher, Path]:
+    backend = InMemoryPublisher(staged)
+    use(monkeypatch, backend)
+    out = root / "publish.json"
+    assert main(args(root, "--out", str(out), "--apply")) == EXIT_OK
+    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    return backend, out
+
+
+def rollback_args(root: Path, record: Path, *more: str) -> list[str]:
+    return ["publish", "rollback", str(record), "--project", str(root), *more]
+
+
+def test_rollback_restores_the_published_group_to_its_recorded_versions(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, out = published(root, staged, monkeypatch)
+    capsys.readouterr()
+    assert main(rollback_args(root, out, "--apply")) == EXIT_OK
+    text = capsys.readouterr().out
+    assert staged.tables[RAW] == CONSUMED
+    assert staged.tables[ZONES] == CONSUMED
+    assert "outcome    rolled_back  (group all)" in text
+    assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "rolled_back"
+
+
+def test_rollback_without_apply_previews_and_changes_nothing(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backend, out = published(root, staged, monkeypatch)
+    before, calls = out.read_text(encoding="utf-8"), list(backend.calls)
+    capsys.readouterr()
+    assert main(rollback_args(root, out)) == EXIT_OK
+    text = capsys.readouterr().out
+    assert "preview, nothing changes without --apply" in text
+    assert f"undo   {ZONES}  published  restore {ZONES} to version 0" in text
+    assert backend.calls == calls
+    assert out.read_text(encoding="utf-8") == before
+    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+
+
+def test_rollback_can_write_the_updated_record_elsewhere(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, out = published(root, staged, monkeypatch)
+    elsewhere = root / "rolled.json"
+    assert main(rollback_args(root, out, "--out", str(elsewhere), "--apply")) == EXIT_OK
+    assert json.loads(elsewhere.read_text(encoding="utf-8"))["outcome"] == "rolled_back"
+    assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "published"
+
+
+def test_a_failed_restore_exits_non_zero_and_a_second_rollback_finishes_it(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    backend, out = published(root, staged, monkeypatch)
+
+    class Stuck(InMemoryPublisher):
+        def restore(self, consumed: str, version: int) -> None:
+            if consumed == RAW:
+                msg = "injected restore failure"
+                raise RuntimeError(msg)
+            super().restore(consumed, version)
+
+    stuck = Stuck(staged)
+    stuck.history = backend.history
+    use(monkeypatch, stuck)
+    capsys.readouterr()
+    assert main(rollback_args(root, out, "--apply")) == EXIT_RUN_FAILED
+    text = capsys.readouterr().out
+    assert "outcome    rollback_incomplete" in text
+    assert f"finish by hand: restore {RAW} to version 0" in text
+    assert staged.tables[ZONES] == CONSUMED
+    assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "rollback_incomplete"
+    use(monkeypatch, backend)
+    assert main(rollback_args(root, out, "--apply")) == EXIT_OK
+    assert staged.tables[RAW] == CONSUMED
+
+
+def test_a_record_already_rolled_back_or_still_publishing_or_not_a_record_is_refused(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, out = published(root, staged, monkeypatch)
+    assert main(rollback_args(root, out, "--apply")) == EXIT_OK
+    capsys.readouterr()
+    assert main(rollback_args(root, out, "--apply")) == EXIT_VALIDATION
+    assert "already rolled back" in capsys.readouterr().err
+    assert main(rollback_args(root, out)) == EXIT_VALIDATION
+    data = json.loads(out.read_text(encoding="utf-8"))
+    data["outcome"] = "publishing"
+    out.write_text(json.dumps(data), encoding="utf-8")
+    assert main(rollback_args(root, out, "--apply")) == EXIT_VALIDATION
+    assert "not a finished publication" in capsys.readouterr().err
+    out.write_text(json.dumps({"hello": 1}), encoding="utf-8")
+    assert main(rollback_args(root, out, "--apply")) == EXIT_VALIDATION
+    assert "unsupported publish record version" in capsys.readouterr().err
+    out.write_text(json.dumps({"version": 1}), encoding="utf-8")
+    assert main(rollback_args(root, out, "--apply")) == EXIT_CONFIG
+    assert "is not a publish record" in capsys.readouterr().err
+    assert main(rollback_args(root, root / "missing.json")) == EXIT_USAGE
+    assert main(["publish", "rollback", "--project", str(root)]) == EXIT_USAGE
+
+
+def test_publish_needs_a_plan_and_rollback_a_record(
+    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    use(monkeypatch, InMemoryPublisher(InMemoryTableIO()))
+    assert main(["publish", "--project", str(root)]) == EXIT_USAGE
+    assert "publish needs --plan" in capsys.readouterr().err
+    assert main(["publish", "stray.json", "--project", str(root)]) == EXIT_USAGE
+
+
+def test_a_rollback_of_a_protected_deploy_target_needs_a_declared_origin(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _, out = published(root, staged, monkeypatch)
+    toml = root / "bricksmith.toml"
+    toml.write_text(
+        toml.read_text(encoding="utf-8") + '\n[targets.prod]\nprotected = true\norigins = ["svc-pipeline"]\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(protection, "workspace_principal", lambda _context: "someone")
+    assert main(rollback_args(root, out, "--target", "prod", "--apply")) != EXIT_OK
+    assert "not a declared origin" in capsys.readouterr().err
+    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+
+
+def test_a_destination_with_short_history_retention_refuses_publication(
+    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    toml = root / "bricksmith.toml"
+    toml.write_text(toml.read_text(encoding="utf-8") + "\n[publish]\nmin_retention_days = 7\n", encoding="utf-8")
+    backend = InMemoryPublisher(staged)
+    backend.retention[ZONES] = 1.0
+    use(monkeypatch, backend)
+    assert main(args(root, "--apply")) == EXIT_VALIDATION
+    assert f"{ZONES} (1 days)" in capsys.readouterr().err
+    assert backend.calls == []
+    assert staged.tables[ZONES] == CONSUMED
+    backend.retention[ZONES] = 7.0
+    assert main(args(root, "--apply")) == EXIT_OK
