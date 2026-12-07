@@ -16,8 +16,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.cli.main import main
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
+from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, EXIT_VALIDATION
 from bricksmith.preflight import remove_owned_schema
+from bricksmith.publish import cli as publish_cli
+from bricksmith.publish.spark import SparkPublisher
 from bricksmith.runner import run_entrypoint
 from bricksmith.storage import SparkTableIO
 from tests.fixtures.remote import dotenv_path
@@ -117,6 +119,42 @@ class Env:
         assert code in {EXIT_OK, EXIT_VALIDATION}
         return report
 
+    def publish(self, plan: Path, *options: str) -> int:
+        """Run ``bricksmith publish --plan <plan> <options>`` on the project."""
+        return self.cli("publish", *self.project, "--plan", str(plan), *options)
+
+    def held(self, plan: Path) -> tuple[Path, Path, Path]:
+        """Judge the staged tables with a gate that fails on the null note and hold the group; return the files."""
+        report = self.gate("note")
+        assert _json(report)["verdict"] == "held"
+        hold, notify = self.root / "hold.json", self.root / "notices.jsonl"
+        gated = ["--gate-report", str(report), "--hold", str(hold), "--notify", str(notify)]
+        assert self.publish(plan, *gated, "--apply") == EXIT_VALIDATION
+        return report, hold, notify
+
+
+def _json(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _notices(path: Path) -> list[str]:
+    return [json.loads(line)["kind"] for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+class FailingSecondSwap(SparkPublisher):
+    """The real publisher, except that the second swap raises before it changes anything."""
+
+    def __init__(self, spark: Any) -> None:  # noqa: ANN401 - a Spark session
+        super().__init__(spark)
+        self.swaps = 0
+
+    def swap(self, staging: str, consumed: str) -> None:
+        self.swaps += 1
+        if self.swaps == 2:
+            msg = f"injected failure publishing {consumed}"
+            raise RuntimeError(msg)
+        super().swap(staging, consumed)
+
 
 @pytest.fixture
 def staging_schema(remote_context: ExecutionContext, remote_clients: Clients, test_schema: str) -> Iterator[str]:
@@ -146,3 +184,50 @@ def test_a_staged_run_leaves_the_consumed_tables_alone(env: Env) -> None:
     assert env.rows(env.raw_wip) == [(1, "new"), (2, None), (3, "new")]
     assert env.rows(env.totals_wip) == [(1, "new"), (2, None)]
     assert json.loads((env.root / "run.json").read_text(encoding="utf-8"))
+
+
+def test_a_held_group_publishes_only_after_release(env: Env) -> None:
+    plan = env.stage()
+    seeded = {t: env.rows(t) for t in (env.raw, env.totals)}
+
+    report, hold, notify = env.held(plan)
+
+    assert _json(hold)["state"] == "held"
+    assert _notices(notify) == ["held"]
+    assert {t: env.rows(t) for t in (env.raw, env.totals)} == seeded
+    assert env.rows(env.raw_wip) == [(1, "new"), (2, None), (3, "new")]
+
+    release = ["--hold", str(hold), "--by", "test-reviewer", "--reason", "null notes are expected here"]
+    assert env.cli("publish", "release", *env.project, *release, "--notify", str(notify)) == EXIT_OK
+    assert _json(hold)["state"] == "released"
+
+    record = env.root / "record.json"
+    gated = ["--gate-report", str(report), "--hold", str(hold), "--notify", str(notify)]
+    assert env.publish(plan, *gated, "--apply", "--out", str(record)) == EXIT_OK
+
+    assert _json(record)["outcome"] == "published"
+    assert env.rows(env.raw) == [(1, "new"), (2, None), (3, "new")]
+    assert env.rows(env.totals) == [(1, "new"), (2, None)]
+    assert _json(hold)["state"] == "published"
+    assert _notices(notify) == ["held", "released", "published"]
+
+
+def test_an_injected_swap_failure_undoes_the_group(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = env.stage()
+    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
+    monkeypatch.setattr(publish_cli, "publisher_factory", lambda _context: FailingSecondSwap(env.spark))
+    record = env.root / "record.json"
+
+    assert env.publish(plan, "--apply", "--out", str(record)) == EXIT_RUN_FAILED
+
+    written = _json(record)
+    assert written["outcome"] == "rolled_back"
+    assert "injected failure" in written["error"]
+    states = {d["consumed"]: d["state"] for d in written["destinations"]}
+    first, second = (d["consumed"] for d in written["destinations"])
+    assert states == {first: "restored", second: "unchanged"}
+    recorded = {d["consumed"]: d["previous_version"] for d in written["destinations"]}
+    assert recorded == {t: v for t, (_, v) in before.items()}
+    assert {t: env.rows(t) for t in (env.raw, env.totals)} == {t: rows for t, (rows, _) in before.items()}
+    assert env.version(second) == before[second][1]
+    assert env.version(first) > before[first][1]  # the swap and the restore are versions of their own
