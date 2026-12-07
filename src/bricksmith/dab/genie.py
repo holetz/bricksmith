@@ -278,6 +278,21 @@ def benchmark_keys(spec: GenieSpaceSpec) -> dict[str, str]:
     return {item.question: item.id or item.question for item in spec.benchmarks}
 
 
+def benchmark_id_keys(spec: GenieSpaceSpec) -> dict[str, str]:
+    """Return rendered benchmark id -> stable key, deriving each id exactly as the renderer does.
+
+    A published space deployed from this declaration carries these ids, so its benchmarks can be keyed by the stable
+    key even when their wording differs from the candidate's.
+    """
+    found: dict[str, str] = {}
+    for item in spec.benchmarks:
+        if item.id:
+            found[space_id(spec.key, "benchmark-id", item.id)] = item.id
+        else:
+            found[space_id(spec.key, "benchmark", item.question, item.sql)] = item.question
+    return found
+
+
 def _lines(text: str) -> list[str]:
     return text.splitlines(keepends=True) or [""]
 

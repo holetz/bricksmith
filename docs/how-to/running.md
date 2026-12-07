@@ -169,6 +169,30 @@ bricksmith run submit --sheet sheet.json --target dev --root /Workspace/Users/me
   and the tasks the sheet builds. While a run with that name is active, `--apply` exits `4` as `duplicate_run` and
   uploads nothing.
 
+### The proof ladder before a paid load
+
+A run on paid compute (any environment other than `free`) climbs a ladder first: a **plan proof**, then a
+**small-slice proof**, then the load. `run apply` and `run submit --apply` refuse (exit `4`, `proof_ladder_incomplete`)
+until both rungs are proved for the same code revision, and the message names the command that records each:
+
+```bash
+bricksmith run apply --env corp --target prod --task main.sales.order_totals --dry-run     # plan proof
+bricksmith run apply --env corp --target prod --task main.sales.order_totals --slice east   # slice proof
+bricksmith run apply --env corp --target prod --task main.sales.order_totals --slice all    # the load
+```
+
+- A **plan proof** is a `--dry-run` that validated the selection without error. A **slice proof** is a real run
+  with `--slice` narrower than `all` that succeeded; with the plan proved, a sliced real run is allowed, and it is
+  itself the slice rung.
+- A proof names a clean Git commit and a bundle target. A dirty tree or a project outside Git records nothing and
+  proves nothing, and a new commit starts the ladder again. Proofs live in `.bricksmith/proofs/ledger.json`; keep that
+  file out of Git (a tracked ledger would dirty the tree each time it records a proof).
+- `--waive-proof REASON` runs without the proofs. The reason, the revision and the date are appended to the ledger,
+  and the run prints a `proof` line and carries `proof` (`proved`, `missing`, `revision`, `waiver`) in `--json` and
+  in the `--report` file.
+- Free runs never need a proof, and the deployed entrypoint does not check: a submitted run was checked when it was
+  submitted.
+
 ### Segment reruns
 
 `--segment DIMENSION=VALUE[,VALUE]` (on `run plan`, `run apply`, `run validate-plan` and the deployed entrypoint)

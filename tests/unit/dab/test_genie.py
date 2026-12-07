@@ -19,6 +19,7 @@ from bricksmith.dab.genie import (
     GenieSpaceSpec,
     JoinSpec,
     TableSource,
+    benchmark_id_keys,
     benchmark_keys,
     render_space,
     space_id,
@@ -329,3 +330,12 @@ def test_benchmark_ids_are_validated_and_unique(tmp_path: Path) -> None:
 def test_benchmark_keys_use_the_id_else_the_question() -> None:
     declared_spec = spec(benchmarks=(Benchmark("a", "SELECT 1", id="k"), Benchmark("b", "SELECT 2")))
     assert benchmark_keys(declared_spec) == {"a": "k", "b": "b"}
+
+
+def test_benchmark_id_keys_match_the_rendered_ids(tmp_path: Path) -> None:
+    declared_spec = spec(benchmarks=(Benchmark("a", "SELECT 1", id="k"), Benchmark("b", "SELECT 2")))
+    resource, errors = render(project(tmp_path), declared_spec)
+    assert errors == []
+    rendered = {q["id"] for q in json.loads(resource.serialized_space)["benchmarks"]["questions"]}
+    assert benchmark_id_keys(declared_spec).keys() == rendered
+    assert sorted(benchmark_id_keys(declared_spec).values()) == ["b", "k"]

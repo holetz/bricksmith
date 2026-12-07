@@ -1,0 +1,1 @@
+`bundle genie-rehearse --apply` now matches the published run to the candidate through each benchmark's stable `id`, so a reworded benchmark that passed before and fails now is reported as a regression; a benchmark found in only one run is listed as `unmatched` without failing the run. See [Genie spaces](docs/how-to/genie-spaces.md).

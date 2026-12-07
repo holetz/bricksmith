@@ -30,6 +30,7 @@ from bricksmith.runner.service import (
 if TYPE_CHECKING:
     import argparse
 
+    from bricksmith.runner.proof import LadderResult
     from bricksmith.runner.submit import SubmitRequest
 
 
@@ -45,15 +46,43 @@ def _plan(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if any(plan.errors for plan in plans) else EXIT_OK
 
 
+def _ladder(args: argparse.Namespace) -> LadderResult | None:
+    """Check the proof ladder of a real run before it starts; ``None`` for a free run."""
+    from bricksmith.runner.proof import check_ladder  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.slicing import with_slice  # noqa: PLC0415
+
+    context = with_slice(context_from_args(args), args.project, getattr(args, "slice", None))
+    chosen = context.slice
+    return check_ladder(
+        args.project, context, sliced=chosen is not None and not chosen.everything, waive=args.waive_proof
+    )
+
+
+def _prove(args: argparse.Namespace, code: int) -> int:
+    """Record the rung a finished ``run apply`` earned: a dry run proves the plan, a sliced real run the slice."""
+    from bricksmith.runner.proof import PLAN, SLICE, record_proof  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.slicing import with_slice  # noqa: PLC0415
+
+    if code != EXIT_OK:
+        return code
+    context = with_slice(context_from_args(args), args.project, getattr(args, "slice", None))
+    if args.dry_run:
+        record_proof(args.project, PLAN, target=context.bundle_target)
+    elif context.slice is not None and not context.slice.everything:
+        record_proof(args.project, SLICE, target=context.bundle_target)
+    return code
+
+
 def _apply(args: argparse.Namespace) -> int:
+    proof = None if args.dry_run else _ladder(args)
     if args.sheet:
         sheet, graph = sheet_plans(args)
         if sheet.verdict != "run":
             sys.stderr.write(f"the load sheet says {sheet.verdict}: {sheet.reason}; plan the load again\n")
             return EXIT_VALIDATION
-        return apply_plans(args, sheet.plans, graph, ceiling=sheet.ceiling_seconds)
+        return _prove(args, apply_plans(args, sheet.plans, graph, ceiling=sheet.ceiling_seconds, proof=proof))
     plans, graph = selected_plans(args)
-    return apply_plans(args, plans, graph)
+    return _prove(args, apply_plans(args, plans, graph, proof=proof))
 
 
 def _submit_lines(request: SubmitRequest, *, applied: int | None) -> str:
@@ -103,10 +132,18 @@ def _submit(args: argparse.Namespace) -> int:
         rate=args.rate,
     )
     applied = None
+    proof = None
     if args.apply:
+        from bricksmith.runner.proof import check_ladder  # noqa: PLC0415
+
+        proof = check_ladder(args.project, context, waive=args.waive_proof)
         submitter = launcher.sdk_submitter(context)
         applied = launcher.submit(request, sheet, project_root=args.project, context=context, submitter=submitter)
-    emit(args, {**request.to_dict(), "run_id": applied}, _submit_lines(request, applied=applied))
+    lines = _submit_lines(request, applied=applied)
+    if proof is not None:
+        lines += f"\n{proof.line()}"
+    payload = {**request.to_dict(), "run_id": applied}
+    emit(args, {**payload, "proof": proof.to_dict()} if proof is not None else payload, lines)
     return EXIT_VALIDATION if applied is None and request.problems() else EXIT_OK
 
 
@@ -147,7 +184,8 @@ def _replay(args: argparse.Namespace) -> int:
         return EXIT_VALIDATION if plan.errors else EXIT_OK
     if args.out:
         write_or_emit_plan(args, plan, args.out)
-    return apply_from_args(args, plan, graph)
+    proof = None if args.dry_run else _ladder(args)
+    return apply_from_args(args, plan, graph, proof=proof)
 
 
 def _validate_plan(args: argparse.Namespace) -> int:
@@ -180,6 +218,16 @@ def _validate_plan(args: argparse.Namespace) -> int:
     return EXIT_OK if ok else EXIT_VALIDATION
 
 
+def _waive_option(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--waive-proof",
+        metavar="REASON",
+        help="on paid compute (an environment other than free), run without the proof ladder (a plan proof from "
+        "run apply --dry-run, a slice proof from run apply --slice) for this code revision; the reason is recorded "
+        "in .bricksmith/proofs/ledger.json and shown in the report",
+    )
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``run plan``, ``run apply``, ``run submit``, ``run gaps``, ``run replay`` and ``run validate-plan``."""
     group = subparsers.add_parser("run", help="plan, apply and replay task runs", parents=[global_parent()])
@@ -203,6 +251,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="a load sheet saved by run plan --sheet --out: runs its plans when its verdict is run, starting no task "
         "after its ceiling",
     )
+    _waive_option(apply)
     apply.set_defaults(handler=_apply)
 
     submit = commands.add_parser(
@@ -234,6 +283,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         action="store_true",
         help="upload the sheet under --root and submit the run; refused while a run of the same target is active",
     )
+    _waive_option(submit)
     submit.set_defaults(handler=_submit)
 
     gaps = commands.add_parser(
@@ -253,6 +303,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     replay.add_argument("--out", help="write the replay plan JSON to this file")
     replay.add_argument("--apply", action="store_true", help="run the replay plan instead of only printing it")
     add_run_options(replay)
+    _waive_option(replay)
     replay.set_defaults(handler=_replay)
 
     validate = commands.add_parser(
