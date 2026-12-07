@@ -8,7 +8,7 @@ never derived from a unit's name or root, nor from the bundle (``${bundle.name}`
 
 from __future__ import annotations
 
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Final
 
 from bricksmith.dab.spec import IMMUTABLE_KINDS, load_settings, unstable_reference
@@ -80,3 +80,32 @@ def adoptable(plan: BundlePlan) -> tuple[str, ...]:
         for change in plan.changes
         if _kind(change) in IMMUTABLE_KINDS and change.action == "create"
     )
+
+
+@dataclass(frozen=True)
+class IdentityNotes:
+    """What a plan says about resources whose folder is part of their identity."""
+
+    recreations: tuple[str, ...] = ()
+    adoptable: tuple[str, ...] = ()
+
+    def payload(self) -> dict[str, list[str]]:
+        """Return the machine-readable keys; a list with nothing in it is left out."""
+        found = {"recreations": list(self.recreations), "adoptable": list(self.adoptable)}
+        return {name: items for name, items in found.items() if items}
+
+    def lines(self) -> list[str]:
+        """Return the text lines: each recreation, then one hint when a create may already exist remotely."""
+        found = [
+            f"recreate: {address} (its folder is part of its identity; keep the folder declared in [paths])"
+            for address in self.recreations
+        ]
+        if self.adoptable:
+            names = ", ".join(self.adoptable)
+            found.append(f"create: {names}; if it already exists in the workspace, bind it first with `bundle adopt`")
+        return found
+
+
+def identity_notes(plan: BundlePlan) -> IdentityNotes:
+    """Return the notes for ``plan``."""
+    return IdentityNotes(recreations(plan), adoptable(plan))

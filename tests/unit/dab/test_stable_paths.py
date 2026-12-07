@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+import json
 import textwrap
 import tomllib
 from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.dab import build_resources, paths
+from bricksmith.cli.main import main
+from bricksmith.dab import build_resources, deploy, paths
 from bricksmith.dab.spec import parse_settings
 from bricksmith.errors import ConfigError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.dab.build import Assembly
@@ -127,3 +130,55 @@ def test_renaming_a_unit_moves_no_folder(tmp_path: Path) -> None:
 def test_a_malformed_declaration_is_a_config_error(toml: str, message: str) -> None:
     with pytest.raises(ConfigError, match=message):
         parse_settings(tomllib.loads(toml))
+
+
+class FakeCli:
+    def __init__(self, stdout: str) -> None:
+        self.stdout = stdout
+
+    def __call__(self, args: Sequence[str], cwd: Path, env: Mapping[str, str]) -> deploy.CliResult:
+        del args, cwd, env
+        return deploy.CliResult(0, self.stdout, "")
+
+
+def fake_cli(monkeypatch: pytest.MonkeyPatch, plan: dict[str, dict[str, str]]) -> None:
+    monkeypatch.setattr(deploy, "run_cli", FakeCli(json.dumps({"plan_version": 2, "plan": plan})))
+
+
+def test_the_plan_names_a_recreated_immutable_resource(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_cli(
+        monkeypatch,
+        {"resources.genie_spaces.sales": {"action": "recreate"}, "resources.jobs.load": {"action": "update"}},
+    )
+    code = main(["bundle", "plan", "--project", str(tmp_path), "--on-destroy", "warn", "--json"])
+    payload = json.loads(capsys.readouterr().out)
+    assert code == 0
+    assert payload["recreations"] == ["genie_spaces.sales"]
+    assert "adoptable" not in payload
+
+
+def test_the_plan_text_says_why_and_hints_adoption_for_a_create(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_cli(
+        monkeypatch,
+        {"resources.dashboards.usage": {"action": "recreate"}, "resources.genie_spaces.stock": {"action": "create"}},
+    )
+    code = main(["bundle", "plan", "--project", str(tmp_path), "--on-destroy", "warn"])
+    out = capsys.readouterr().out
+    assert code == 0
+    assert "recreate: dashboards.usage (its folder is part of its identity" in out
+    assert "create: genie_spaces.stock; if it already exists" in out
+    assert "`bundle adopt`" in out
+
+
+def test_a_plan_without_such_resources_is_unchanged(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake_cli(monkeypatch, {"resources.jobs.load": {"action": "create"}})
+    assert main(["bundle", "plan", "--project", str(tmp_path), "--json"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert "recreations" not in payload
+    assert "adoptable" not in payload

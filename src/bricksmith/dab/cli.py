@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import deploy, guard
+from bricksmith.dab.paths import identity_notes
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
@@ -228,7 +229,9 @@ def _plan(args: argparse.Namespace) -> int:
     payload["saved"] = args.save
     payload["unit"] = args.unit
     payload["warning"] = warning
-    emit(args, payload, "\n".join([render_plan(plan), *([warning] if warning else [])]))
+    notes = identity_notes(plan)
+    payload.update(notes.payload())
+    emit(args, payload, "\n".join([render_plan(plan), *notes.lines(), *([warning] if warning else [])]))
     return EXIT_OK
 
 
