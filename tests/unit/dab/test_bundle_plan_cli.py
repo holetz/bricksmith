@@ -9,7 +9,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.cli.main import main
-from bricksmith.dab import deploy
+from bricksmith.dab import budget, deploy
+from tests.unit.dab.test_dab import project
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -117,3 +118,70 @@ def test_missing_cli_is_a_config_error(
     monkeypatch.setattr(deploy, "CLI", "definitely-not-a-databricks-cli")
     assert main(["--profile", "p", "bundle", "plan", "--project", str(tmp_path)]) == 3
     assert "not installed" in capsys.readouterr().err
+
+
+JOB_WITH_POLICY = (
+    '[jobs.nightly]\nselect = ["main.sales.raw"]\nrun_as_service_principal = "sp-1"\nbudget_policy = "p1"\n'
+)
+
+
+class FakePolicies:
+    def __init__(self, access: budget.Access) -> None:
+        self.answer = access
+        self.asked: list[tuple[str, str]] = []
+
+    def access(self, policy_id: str, identity: str) -> budget.Access:
+        self.asked.append((policy_id, identity))
+        return self.answer
+
+
+def policy_project(tmp_path: Path) -> Path:
+    return project(tmp_path, JOB_WITH_POLICY)
+
+
+@pytest.mark.parametrize(("access", "code"), [(budget.Access.DENIED, 4), (budget.Access.ALLOWED, 0)])
+def test_plan_fails_when_the_run_as_identity_cannot_use_the_policy(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    access: budget.Access,
+    code: int,
+) -> None:
+    root = policy_project(tmp_path)
+    fake = FakePolicies(access)
+    monkeypatch.setattr(deploy, "run_cli", Fake(json.dumps(PLAN)))
+    monkeypatch.setattr(budget, "connect", lambda _context: fake)
+    assert main(["--profile", "p", "bundle", "plan", "--project", str(root)]) == code
+    captured = capsys.readouterr()
+    assert fake.asked == [("p1", "sp-1")]
+    if code:
+        assert "job nightly: sp-1 cannot use budget policy p1" in captured.err
+    else:
+        assert "plan: 1 create, 1 update" in captured.out
+
+
+def test_plan_warns_when_the_permission_cannot_be_confirmed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root = policy_project(tmp_path)
+    monkeypatch.setattr(deploy, "run_cli", Fake(json.dumps(PLAN)))
+    monkeypatch.setattr(budget, "connect", lambda _context: FakePolicies(budget.Access.UNKNOWN))
+    assert main(["--json", "--profile", "p", "bundle", "plan", "--project", str(root)]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["budget_policies"] == [{"access": "unknown", "identity": "sp-1", "job": "nightly", "policy": "p1"}]
+
+
+def test_a_denied_plan_is_not_saved_and_a_project_without_policies_never_connects(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(_context: object) -> None:
+        pytest.fail("connected without a declared policy")
+
+    monkeypatch.setattr(deploy, "run_cli", Fake(json.dumps(PLAN)))
+    monkeypatch.setattr(budget, "connect", refuse)
+    assert main(["--profile", "p", "bundle", "plan", "--project", str(tmp_path)]) == 0
+    monkeypatch.setattr(budget, "connect", lambda _context: FakePolicies(budget.Access.DENIED))
+    saved = tmp_path / "plan.json"
+    root = policy_project(tmp_path / "proj")
+    assert main(["--profile", "p", "bundle", "plan", "--project", str(root), "--save", str(saved)]) == 4
+    assert not saved.exists()
