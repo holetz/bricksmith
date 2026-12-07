@@ -145,8 +145,8 @@ def test_apply_unbinds_from_the_source_then_binds_into_the_destination(
     code, payload, _ = run(tmp_path, before, monkeypatch, capsys, cli, "--apply")
     assert code == 0
     assert [(args, cwd) for args, cwd, _ in cli.calls] == [
-        (["bundle", "deployment", "unbind", "report", "--auto-approve", "-p", "p"], tmp_path / "units/ingest"),
-        (["bundle", "deployment", "unbind", "main_sales", "--auto-approve", "-p", "p"], tmp_path / "units/ingest"),
+        (["bundle", "deployment", "unbind", "report", "-p", "p"], tmp_path / "units/ingest"),
+        (["bundle", "deployment", "unbind", "main_sales", "-p", "p"], tmp_path / "units/ingest"),
         (["bundle", "deployment", "bind", "report", "100", "--auto-approve", "-p", "p"], tmp_path / "deploy/serve"),
         (
             ["bundle", "deployment", "bind", "main_sales", "main.sales", "--auto-approve", "-p", "p"],
