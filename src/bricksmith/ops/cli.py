@@ -1,4 +1,4 @@
-"""The ``ops`` command group: ``report``, ``diagnose``, ``readiness``, ``explain`` and ``backup-code``."""
+"""The ``ops`` command group: ``report``, ``diagnose``, ``readiness``, ``explain``, ``calibrate``, ``backup-code``."""
 
 from __future__ import annotations
 
@@ -17,10 +17,13 @@ from bricksmith.ops.backup import (
     run_backup,
 )
 from bricksmith.ops.budgets import explain_plan, load_ops_config
+from bricksmith.ops.calibrate import CPU_HEAVY, CPU_LIGHT, DRIFT_RATIO, propose
 from bricksmith.ops.readiness import InputSpec, TableInspector, evaluate_readiness
 from bricksmith.ops.report import build_ops_report, diagnose, render_ops_report
+from bricksmith.ops.runlog import DEFAULT_PATH, read_runs
 from bricksmith.ops.runs import diagnose_run
 from bricksmith.runner.report import RunReport
+from bricksmith.runner.schedule import HISTORY_RUNS
 from bricksmith.runner.service import add_selection_options, plan_from_args, read_plan
 
 if TYPE_CHECKING:
@@ -137,8 +140,18 @@ def _explain(args: argparse.Namespace) -> int:
     return EXIT_OK if explanation.ok and not plan.errors else EXIT_VALIDATION
 
 
+def _calibrate(args: argparse.Namespace) -> int:
+    log = read_runs(args.log)
+    plan = read_plan(args.plan) if args.plan else None
+    result = propose(
+        log, plan, runs=args.runs, drift_ratio=args.drift_ratio, cpu_heavy=args.cpu_heavy, cpu_light=args.cpu_light
+    )
+    emit(args, result.to_dict(), result.to_text())
+    return EXIT_OK
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``ops report|diagnose|readiness|explain|backup-code``."""
+    """Register ``ops report|diagnose|readiness|explain|calibrate|backup-code``."""
     group = subparsers.add_parser(
         "ops", help="run reports, diagnosis, readiness and budgets", parents=[global_parent()]
     )
@@ -174,6 +187,19 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     add_selection_options(explain)
     explain.add_argument("--concurrency", type=int, help="requested parallel tasks (default: the context's)")
     explain.set_defaults(handler=_explain)
+
+    calibrate = commands.add_parser(
+        "calibrate",
+        help="propose a profile and weight per task from past metrics (read-only; applies nothing)",
+        parents=[global_parent()],
+    )
+    calibrate.add_argument("--log", default=str(DEFAULT_PATH), help="run log JSON Lines store (default: the project's)")
+    calibrate.add_argument("--plan", help="a plan file: shows each task's declared weight beside the proposal")
+    calibrate.add_argument("--runs", type=int, default=HISTORY_RUNS, help="newest runs to read (default: %(default)s)")
+    calibrate.add_argument("--drift-ratio", type=float, default=DRIFT_RATIO, help="flag a duration change beyond this")
+    calibrate.add_argument("--cpu-heavy", type=float, default=CPU_HEAVY, help="median CPU seconds from which: heavy")
+    calibrate.add_argument("--cpu-light", type=float, default=CPU_LIGHT, help="median CPU seconds below which: light")
+    calibrate.set_defaults(handler=_calibrate)
 
     backup = commands.add_parser(
         "backup-code",
