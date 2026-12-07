@@ -344,6 +344,9 @@ feature-engines = [
 features = [
     { name = "databricks-feature-engineering" },
 ]
+genie = [
+    { name = "databricks-sdk" },
+]
 glm = [
     { name = "numpy" },
 ]
@@ -410,6 +413,7 @@ requires-dist = [
     { name = "databricks-feature-engineering", marker = "extra == 'features'" },
     { name = "databricks-sdk", marker = "extra == 'ai'" },
     { name = "databricks-sdk", marker = "extra == 'app'" },
+    { name = "databricks-sdk", marker = "extra == 'genie'" },
     { name = "databricks-sdk", marker = "extra == 'mcp'" },
     { name = "databricks-sdk", marker = "extra == 'portal'" },
     { name = "databricks-sdk", marker = "extra == 'sdk'" },
@@ -427,7 +431,7 @@ requires-dist = [
     { name = "uvicorn", marker = "extra == 'app'" },
     { name = "uvicorn", marker = "extra == 'portal'" },
 ]
-provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "glm", "postgres", "app", "ai", "portal", "mcp", "keyring", "report-files"]
+provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "glm", "postgres", "app", "ai", "genie", "portal", "mcp", "keyring", "report-files"]
 
 [package.metadata.requires-dev]
 dev = [

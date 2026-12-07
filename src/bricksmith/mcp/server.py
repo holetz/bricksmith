@@ -26,7 +26,8 @@ METHOD_NOT_FOUND = -32601
 INVALID_PARAMS = -32602
 INSTRUCTIONS = (
     "Read-only tools over one bricksmith project: the task graph, table lineage and catalog offline, and (with a "
-    "Databricks profile) run diagnosis, table freshness and guarded SELECT queries. Nothing writes."
+    "Databricks profile) run diagnosis, table freshness, guarded SELECT queries and Genie agents (ask, list, last "
+    "benchmark, usage). Nothing writes."
 )
 
 
@@ -142,6 +143,11 @@ def build_parser() -> argparse.ArgumentParser:
         default=os.environ.get("BRICKSMITH_WAREHOUSE_ID"),
         help="SQL warehouse id for table_freshness and query (default: $BRICKSMITH_WAREHOUSE_ID)",
     )
+    parser.add_argument(
+        "--genie-caller",
+        default="bricksmith-mcp",
+        help="caller label the Genie tools send with every request (default: bricksmith-mcp)",
+    )
     return parser
 
 
@@ -157,9 +163,17 @@ def _client(args: argparse.Namespace) -> Callable[[], Any]:
 
 def build_tools(args: argparse.Namespace) -> list[Tool]:
     """Return the tools this server exposes for the parsed arguments; nothing connects here."""
-    from bricksmith.mcp.workspace import Workspace, workspace_tools  # noqa: PLC0415 - keeps the module light
+    from bricksmith.genie.client import CallerIdentity  # noqa: PLC0415 - keeps the module light
+    from bricksmith.mcp.genie import GenieTools, genie_tools  # noqa: PLC0415
+    from bricksmith.mcp.workspace import Workspace, workspace_tools  # noqa: PLC0415
 
-    return [*offline_tools(args.project, args.description), *workspace_tools(Workspace(_client(args), args.warehouse))]
+    space = Workspace(_client(args), args.warehouse)
+    caller = CallerIdentity("agent_tool", args.genie_caller)
+    return [
+        *offline_tools(args.project, args.description),
+        *workspace_tools(space),
+        *genie_tools(GenieTools(space, caller)),
+    ]
 
 
 def main(argv: Sequence[str] | None = None) -> int:
