@@ -141,6 +141,34 @@ bricksmith run apply --sheet sheet.json
   carries the same ceiling for a job launcher. `--sheet` does not combine with `--plan`, `--period`, `--today`,
   `--skip-present`, `--batch` or `--segment`.
 
+### Submitting a load as a one-off job
+
+A heavy load can run on Databricks instead of the local process: `run submit` turns a saved load sheet into a
+one-off job run (Jobs `runs/submit`) against a project already deployed with `bundle apply`.
+
+```bash
+bricksmith run submit --sheet sheet.json --target dev --root /Workspace/Users/me/.bundle/demo/dev/files --rate 4
+bricksmith run submit --sheet sheet.json --target dev --root /Workspace/Users/me/.bundle/demo/dev/files --apply
+```
+
+- It **previews by default**: the run name, the compute, the tasks it builds, the estimate, the ceiling, the cost
+  and the request body (`--json`). It changes nothing, and it exits `4` listing what `--apply` would refuse.
+- `--compute NAME` picks the compute: `serverless` (default) or a cluster declared under `[bundle.clusters.<name>]`
+  (see [Bundles and jobs](bundles-and-jobs.md)). With `--apply` the target's compute policy checks it first
+  (`serverless` or `job-cluster:<name>`), and a refused compute submits nothing.
+- The sheet's ceiling is the run's `timeout_seconds`. `--apply` refuses a sheet whose verdict is not `run` or that
+  has no ceiling: plan the load with measured tasks or a `--budget`.
+- `--rate PER_HOUR` is what an hour of the compute costs, in whatever unit the project uses; the preview prints the
+  estimate times the rate and the most the ceiling allows. Without it the cost is not priced.
+- `--root` is the workspace path the project was deployed to (a bundle's `${workspace.file_path}`). With `--apply`
+  the sheet is uploaded there under `.bricksmith/submit/` and the run's one task calls the deployed entrypoint,
+  `bricksmith-run --sheet <file>`, which runs the sheet's plans under the ceiling as `run apply --sheet` does.
+  `--wheel` names the wheel or requirement that carries bricksmith (default: `[bundle] wheel`); it must be an
+  absolute workspace or volume path or a requirement, never a relative path or a glob.
+- One run per target: the run is named `bricksmith-submit <target> <digest>`, the digest covering the bundle target
+  and the tasks the sheet builds. While a run with that name is active, `--apply` exits `4` as `duplicate_run` and
+  uploads nothing.
+
 ### Segment reruns
 
 `--segment DIMENSION=VALUE[,VALUE]` (on `run plan`, `run apply`, `run validate-plan` and the deployed entrypoint)
