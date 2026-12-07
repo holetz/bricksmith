@@ -469,10 +469,48 @@ bricksmith run preflight --json                                  # {"ok", "findi
 It exits 0 when nothing refuses the open and 4 on findings. The connection check over Unity Catalog grants is
 covered by tests against an SDK-shaped double; it is not yet proven against a live foreign connection.
 
-Two things the queue cannot do: interrupt a task whose worker stalled past its lease (the task may then run twice,
-only one result is stored), and agree on time without the workers' clocks agreeing. Keep the lease well above any
-pause a worker may take. Not yet proven on a Databricks SQL warehouse or a Unity Catalog table; the local proof
-uses two worker processes on local Spark with Delta.
+### Task ceilings and a single writer after a timeout
+
+Pass `ceilings` to `run_worker` and every attempt of a task gets a time ceiling measured from the run log:
+
+```python
+from bricksmith.ops.runlog import read_runs
+from bricksmith.runner.ceiling import CeilingPolicy, TaskCeilings
+from bricksmith.runner.schedule import history_from_runs
+
+ceilings = TaskCeilings.from_history(history_from_runs(read_runs(log_path)), CeilingPolicy())
+summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io,
+                     ceilings=ceilings, cancel=stop_task)  # stop_task(task_id): your cancellation, optional
+```
+
+A task with at least `min_samples` (3) successful durations in the log gets the 95th percentile (nearest rank)
+times `factor` (3), never less than `minimum_seconds` (60). A task with fewer samples gets the intermediate
+`floor_seconds` (1800), never the lane's maximum: one slow sample does not set a ceiling. Every claim of a row is an
+attempt, and each further attempt multiplies the ceiling by `escalation` (2), so the retry after a timeout always
+has more time than the attempt it replaces. Every value is a field of `CeilingPolicy`.
+
+The task runs on a thread of its own while the heartbeat keeps its lease. Past its ceiling the worker calls
+`cancel(task_id)` (when given; for instance cancelling a Spark job group the task sets for itself) and waits up to
+`stop_grace_seconds` (60) for the task to end:
+
+- **It ended**: its late result is discarded. Before `max_attempts` (3) the claim is released and the next attempt,
+  with the larger ceiling, starts in this worker or another. On the last attempt the task fails with the error code
+  `task_timeout` and its dependents are blocked.
+- **It is still running**: the worker exits its process with `EXIT_TASK_STILL_RUNNING` (75) without storing anything.
+  The process takes the task's threads with it, the lease stops being renewed and, once it expires, a worker in
+  another process takes the next attempt. Restart workers that exit with 75. The worker never starts a second attempt
+  in a process where the first one may still write (pass `exit_process=` to replace `os._exit`; should it return,
+  the worker raises `TaskStillRunningError` instead of claiming again).
+
+A claim beyond `max_attempts` fails `task_timeout` without running. Without `ceilings` a worker behaves as before:
+no ceiling, the task runs on the worker's own thread.
+
+What remains: a worker without ceilings still cannot interrupt a task that stalls past its lease, so that task may
+run twice (only one result is stored); with ceilings this is closed as long as each worker runs in its own process
+and the lease stays well above `stop_grace_seconds` plus any pause a worker may take. The queue also cannot agree on
+time without the workers' clocks agreeing. Not yet proven on a Databricks SQL warehouse or a Unity Catalog table; the
+ceilings are proven with synthetic tasks on the in-process store, and the local proof of the queue uses two worker
+processes on local Spark with Delta.
 
 ## Per-task Spark resource metrics
 
