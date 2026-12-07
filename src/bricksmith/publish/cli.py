@@ -213,6 +213,66 @@ def _finish_hold(args: argparse.Namespace, released: HoldRecord) -> None:
     _tell(args, notice_for(published, args.hold))
 
 
+def _release(args: argparse.Namespace) -> int:
+    from bricksmith.publish.hold import notice_for, release  # noqa: PLC0415
+
+    record = release(_require_hold(args.hold), by=args.by, reason=args.reason, at=_now())
+    _write_hold(args.hold, record)
+    notice = notice_for(record, args.hold)
+    _tell(args, notice)
+    emit(
+        args,
+        record.to_dict(),
+        notice.text + "\npublish it with: bricksmith publish --plan … --gate-report … --hold … --apply",
+    )
+    return EXIT_OK
+
+
+def _discard(args: argparse.Namespace) -> int:
+    from bricksmith.protection import require_origin  # noqa: PLC0415
+    from bricksmith.publish.hold import discard, notice_for  # noqa: PLC0415
+
+    record = _require_hold(args.hold)
+    updated = discard(record, by=args.by, reason=args.reason, at=_now())
+    consumed = {d.consumed for d in record.destinations}
+    clash = sorted(d.staging for d in record.destinations if d.staging in consumed)
+    if clash:
+        msg = f"the hold record names a consumed table as staging: {', '.join(clash)}; nothing is dropped"
+        raise PlanError(msg)
+    context = context_from_args(args)
+    backend = publisher_factory(context)
+    staging = [d.staging for d in record.destinations]
+    if not args.apply:
+        lines = [f"discard group {record.group}  (preview, nothing changes without --apply)"]
+        lines += [f"drop  {name}  ({'exists' if backend.exists(name) else 'absent'})" for name in staging]
+        emit(args, {"applied": False, "drop": staging, "group": record.group}, "\n".join(lines))
+        return EXIT_OK
+    require_origin(args.project, context, "write")
+    for name in staging:
+        backend.drop(name)
+    _write_hold(args.hold, updated)
+    notice = notice_for(updated, args.hold)
+    _tell(args, notice)
+    emit(
+        args,
+        {**updated.to_dict(), "applied": True, "dropped": staging},
+        notice.text + f"\ndropped {len(staging)} staging tables",
+    )
+    return EXIT_OK
+
+
+def _add_decision(
+    actions: argparse._SubParsersAction[argparse.ArgumentParser], name: str, help_text: str
+) -> argparse.ArgumentParser:
+    action = actions.add_parser(name, help=help_text, parents=[global_parent()])
+    action.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    action.add_argument("--hold", required=True, help="the hold record file written when the gate held the group")
+    action.add_argument("--by", required=True, help="the name of the person deciding (recorded, not authenticated)")
+    action.add_argument("--reason", required=True, help="why")
+    action.add_argument("--notify", help="append the notice to this file as a JSON line")
+    return action
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     """Register ``publish``."""
     command = subparsers.add_parser(
@@ -242,3 +302,13 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     command.add_argument("--notify", help="append each notice (held, released, published) to this file as a JSON line")
     command.add_argument("--apply", action="store_true", help="swap the tables; without it only print the preview")
     command.set_defaults(handler=_publish)
+    actions = command.add_subparsers(dest="publish_action")
+    _add_decision(
+        actions, "release", "release a held group to a named person's account; publishing is the next command"
+    )
+    drop = _add_decision(
+        actions, "discard", "discard a held group and drop its staging tables (preview without --apply)"
+    )
+    drop.add_argument("--apply", action="store_true", help="drop the staging tables; without it only list them")
+    actions.choices["release"].set_defaults(handler=_release)
+    drop.set_defaults(handler=_discard)
