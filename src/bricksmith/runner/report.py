@@ -35,13 +35,14 @@ class TaskResult:
     feature_engines: tuple[Mapping[str, Any], ...] = ()
     period: str = ""
     spark: Mapping[str, Any] | None = None
+    representative: bool = True
 
     def __post_init__(self) -> None:
         """Round the duration so reports compare equal after a JSON round trip."""
         object.__setattr__(self, "seconds", round(self.seconds, 3))
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; monitoring, ``feature_engines``, ``period`` and ``spark`` when present."""
+        """Return the serializable form; monitoring, engines, ``period``, ``spark`` and a false ``representative``."""
         data: dict[str, object] = {
             "attempts": self.attempts,
             "blocked_by": list(self.blocked_by),
@@ -62,6 +63,8 @@ class TaskResult:
             data["period"] = self.period
         if self.spark:
             data["spark"] = dict(self.spark)
+        if not self.representative:
+            data["representative"] = False
         return data
 
     @classmethod
@@ -81,6 +84,7 @@ class TaskResult:
             feature_engines=tuple(dict(e) for e in data.get("feature_engines", ())),
             period=str(data.get("period", "")),
             spark=dict(data["spark"]) if data.get("spark") else None,
+            representative=bool(data.get("representative", True)),
         )
 
 

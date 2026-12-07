@@ -40,7 +40,8 @@ class Task:
     earlier windows or versions of an output; ``variants`` expands the task once per parameter
     mapping. ``after`` orders the task after other tasks, ``ops`` declares its sizes for budgets,
     ``external_sinks`` the external resources it writes, ``protected`` requires an explicit grant
-    and ``operations`` overrides the write operations it performs. ``abstract = True`` keeps a
+    ``operations`` overrides the write operations it performs and ``slice_mode`` declares how it behaves under an
+    execution slice (``sliceable``, ``combines-partitions`` or ``not-applicable``). ``abstract = True`` keeps a
     project base out of the graph and is not inherited. The kind is the nearest built-in base.
     """
 
@@ -64,6 +65,7 @@ class Task:
     external_sinks: ClassVar[str | Sequence[str]] = ()
     protected: ClassVar[bool] = False
     operations: ClassVar[str | Sequence[str]] = ()
+    slice_mode: ClassVar[str | None] = None
     abstract: ClassVar[bool] = False
 
     def __init_subclass__(cls, *, builtin: bool = False, mixin: bool = False) -> None:
