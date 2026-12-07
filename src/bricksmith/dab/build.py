@@ -14,10 +14,12 @@ from bricksmith.dab.units import (
     assign,
     deploy_order,
     job_units,
+    pin_artifact,
     require_unit,
     started_jobs,
     unit_contracts,
     unit_slice,
+    unpinned_units,
 )
 from bricksmith.graph import load_graph
 from bricksmith.graph.build import graph_naming
@@ -216,13 +218,14 @@ def assemble(  # noqa: PLR0913 - target, context and unit are keyword-only
         target=target or "",
         genie_spaces=tuple(g for g in genie_spaces if _visible(g.targets, target)),
     )
+    unpinned_units(settings, jobs, owners, findings)
     contracts = unit_contracts(edges, owners)
     unit_after, unit_order = (
         deploy_order((u.name for u in settings.units), contracts, findings) if settings.units else ({}, ())
     )
     started: dict[str, str] = {}
     if unit is not None:
-        resources = unit_slice(resources, owners, unit)
+        resources = pin_artifact(unit_slice(resources, owners, unit), settings, unit)
         started = started_jobs(resources, jobs)
     return Assembly(
         resources, tuple(sorted(findings.items)), owners, unit or "", contracts, unit_after, unit_order, started
