@@ -231,3 +231,56 @@ def test_an_injected_swap_failure_undoes_the_group(env: Env, monkeypatch: pytest
     assert {t: env.rows(t) for t in (env.raw, env.totals)} == {t: rows for t, (rows, _) in before.items()}
     assert env.version(second) == before[second][1]
     assert env.version(first) > before[first][1]  # the swap and the restore are versions of their own
+
+
+def test_rollback_returns_a_published_group_to_the_recorded_versions(env: Env) -> None:
+    plan = env.stage()
+    seeded_raw, seeded_version = env.rows(env.raw), env.version(env.raw)
+    env.spark.sql(f"DROP TABLE {env.totals}")  # a destination that did not exist before the publication
+    record = env.root / "record.json"
+
+    assert env.publish(plan, "--apply", "--out", str(record)) == EXIT_OK
+    assert _json(record)["outcome"] == "published"
+    assert env.rows(env.totals) == [(1, "new"), (2, None)]
+    recorded = {d["consumed"]: d["previous_version"] for d in _json(record)["destinations"]}
+    assert recorded == {env.raw: seeded_version, env.totals: None}
+
+    assert env.cli("publish", "rollback", str(record), *env.project, "--apply") == EXIT_OK
+
+    states = {d["consumed"]: d["state"] for d in _json(record)["destinations"]}
+    assert (_json(record)["outcome"], states) == ("rolled_back", {env.raw: "restored", env.totals: "dropped"})
+    assert env.rows(env.raw) == seeded_raw
+    assert not env.spark.catalog.tableExists(env.totals)
+
+
+def test_a_discarded_group_drops_its_staging_tables_only(env: Env) -> None:
+    plan = env.stage()
+    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
+    _, hold, _ = env.held(plan)
+
+    decision = ["--hold", str(hold), "--by", "test-reviewer", "--reason", "the staged notes are wrong"]
+    assert env.cli("publish", "discard", *env.project, *decision, "--apply") == EXIT_OK
+
+    assert _json(hold)["state"] == "discarded"
+    assert not env.spark.catalog.tableExists(env.raw_wip)
+    assert not env.spark.catalog.tableExists(env.totals_wip)
+    assert {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)} == before
+
+
+def test_a_short_table_retention_refuses_the_publication_before_any_swap(
+    env: Env, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan = env.stage()
+    env.spark.sql(f"ALTER TABLE {env.raw} SET TBLPROPERTIES ('delta.deletedFileRetentionDuration' = 'interval 1 days')")
+    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
+    (env.root / "bricksmith.toml").write_text("[publish]\nmin_retention_days = 2\n", encoding="utf-8")
+    record = env.root / "record.json"
+    capsys.readouterr()  # only the publication's own output is judged
+
+    assert env.publish(plan, "--apply", "--out", str(record)) == EXIT_VALIDATION
+
+    refusal = "".join(capsys.readouterr())
+    assert f"{env.raw} (1 days)" in refusal  # read from the table's own properties
+    assert env.totals not in refusal  # Delta's defaults (30 and 7 days) pass the declared 2
+    assert not record.exists()
+    assert {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)} == before
