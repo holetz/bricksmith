@@ -2,19 +2,30 @@
 
 from __future__ import annotations
 
+import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
-from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, AuthorizationError, UsageError
+from bricksmith.errors import (
+    EXIT_OK,
+    EXIT_RUN_FAILED,
+    EXIT_VALIDATION,
+    AuthorizationError,
+    PlanError,
+    UsageError,
+)
 
 if TYPE_CHECKING:
     import argparse
     from collections.abc import Callable
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.publish.hold import HoldRecord, Notice
     from bricksmith.publish.plan import PublishPlan, PublishRecord
     from bricksmith.publish.swap import Publisher
+    from bricksmith.quality.publication_gate import GateReport
 
 
 def _spark_publisher(context: ExecutionContext) -> Publisher:
@@ -66,6 +77,88 @@ def _summary(record: PublishRecord) -> str:
     return "\n".join(lines)
 
 
+def _now() -> str:
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _read_hold(path: str) -> HoldRecord | None:
+    from bricksmith.publish.hold import HoldRecord  # noqa: PLC0415 - keeps parser construction light
+
+    target = Path(path)
+    if not target.is_file():
+        return None
+    try:
+        return HoldRecord.from_json(target.read_text(encoding="utf-8"))
+    except (ValueError, KeyError, TypeError) as error:
+        msg = f"{path} is not a hold record: {error}"
+        raise PlanError(msg) from None
+
+
+def _require_hold(path: str | None) -> HoldRecord:
+    if not path:
+        msg = "--hold FILE is required"
+        raise UsageError(msg)
+    record = _read_hold(path)
+    if record is None:
+        msg = f"no hold record at {path}"
+        raise PlanError(msg)
+    return record
+
+
+def _write_hold(path: str, record: HoldRecord) -> None:
+    Path(path).write_text(record.to_json(), encoding="utf-8")
+
+
+def _tell(args: argparse.Namespace, notice: Notice) -> None:
+    from bricksmith.publish.hold import FileNotifier  # noqa: PLC0415
+
+    if args.notify:
+        FileNotifier(args.notify).send(notice)
+
+
+def _load_gate(path: str) -> GateReport:
+    from bricksmith.quality.publication_gate import GateReport  # noqa: PLC0415 - loaded only when a gate is used
+
+    return GateReport.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+def _matches(record: HoldRecord, plan: PublishPlan, report: GateReport) -> bool:
+    from bricksmith.publish.hold import check_matches  # noqa: PLC0415
+
+    try:
+        check_matches(record, plan, report)
+    except PlanError:
+        return False
+    return True
+
+
+def _gate_stop(args: argparse.Namespace, plan: PublishPlan, report: GateReport) -> tuple[int | None, HoldRecord | None]:
+    """Judge the group against the gate: ``(exit code, None)`` when it stops, ``(None, released hold)`` to go on."""
+    from bricksmith.publish.hold import HELD, RELEASED, evaluate_hold, notice_for  # noqa: PLC0415
+
+    record = evaluate_hold(plan, report, at=_now())
+    if record is None:
+        return None, None
+    existing = _read_hold(args.hold)
+    if existing is not None and _matches(existing, plan, report):
+        if existing.state == RELEASED:
+            return None, existing
+        if existing.state != HELD:
+            msg = f"the group is {existing.state}; it cannot be published from this hold"
+            raise AuthorizationError(msg)
+        record = existing
+        note = "still held: release it with a named person and a reason, or discard it"
+    elif args.apply:
+        _write_hold(args.hold, record)
+        _tell(args, notice_for(record, args.hold))
+        note = ""
+    else:
+        note = "preview: would hold this group; nothing is written without --apply"
+    text = notice_for(record, args.hold).text + (f"\n{note}" if note else "")
+    emit(args, {**record.to_dict(), "applied": args.apply}, text)
+    return EXIT_VALIDATION, None
+
+
 def _rollback_preview(args: argparse.Namespace, record: PublishRecord, backend: Publisher) -> int:
     from bricksmith.publish.swap import ROLLBACKABLE, check_rollbackable  # noqa: PLC0415 - keeps parser construction light
 
@@ -113,28 +206,55 @@ def _rollback(args: argparse.Namespace) -> int:
     return EXIT_OK if result.outcome == ROLLED_BACK else EXIT_RUN_FAILED
 
 
-def _publish(args: argparse.Namespace) -> int:
-    from bricksmith.protection import require_origin  # noqa: PLC0415 - keeps parser construction light
-    from bricksmith.publish.plan import PUBLISHED, build_publish_plan, load_groups, load_min_retention_days  # noqa: PLC0415
-    from bricksmith.publish.swap import publish  # noqa: PLC0415
+def _plan(args: argparse.Namespace) -> PublishPlan:
+    from bricksmith.publish.plan import build_publish_plan, load_groups  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.runner.report import RunReport  # noqa: PLC0415
     from bricksmith.runner.service import check_staging_rule, read_plan  # noqa: PLC0415
 
+    if not args.plan:
+        msg = "publish needs --plan (the staged plan the run applied), or: publish rollback RECORD"
+        raise UsageError(msg)
+    if args.gate_report and not args.hold:
+        msg = "--hold FILE is required with --gate-report"
+        raise UsageError(msg)
+    staged = read_plan(args.plan)
+    check_staging_rule(staged, args.project)
+    report = RunReport.from_json(Path(args.report).read_text(encoding="utf-8")) if args.report else None
+    return build_publish_plan(staged, report=report, group=args.group, groups=load_groups(args.project))
+
+
+def _action(args: argparse.Namespace) -> int | None:
+    """Run the named action (rollback, release, discard); ``None`` when this is a publication."""
     if args.action == "rollback":
         if not args.record:
             msg = "publish rollback needs the publish record (publish --out RECORD)"
             raise UsageError(msg)
         return _rollback(args)
+    if args.action in ("release", "discard"):
+        if args.record:
+            msg = f"unexpected argument {args.record!r}; publish {args.action} takes --hold FILE"
+            raise UsageError(msg)
+        return _release(args) if args.action == "release" else _discard(args)
     if args.record:
         msg = f"unexpected argument {args.record!r}; to undo a publication use: publish rollback RECORD"
         raise UsageError(msg)
-    if not args.plan:
-        msg = "publish needs --plan (the staged plan the run applied), or: publish rollback RECORD"
-        raise UsageError(msg)
-    staged = read_plan(args.plan)
-    check_staging_rule(staged, args.project)
-    report = RunReport.from_json(Path(args.report).read_text(encoding="utf-8")) if args.report else None
-    plan = build_publish_plan(staged, report=report, group=args.group, groups=load_groups(args.project))
+    return None
+
+
+def _publish(args: argparse.Namespace) -> int:
+    from bricksmith.protection import require_origin  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.publish.plan import PUBLISHED, load_min_retention_days  # noqa: PLC0415
+    from bricksmith.publish.swap import publish  # noqa: PLC0415
+
+    if (code := _action(args)) is not None:
+        return code
+    plan = _plan(args)
+    released = None
+    if args.gate_report:
+        gate = _load_gate(args.gate_report)
+        code, released = _gate_stop(args, plan, gate)
+        if code is not None:
+            return code
     ungranted = _ungranted(plan, args.authorize)
     context = context_from_args(args)
     backend = publisher_factory(context)
@@ -158,7 +278,75 @@ def _publish(args: argparse.Namespace) -> int:
         min_retention_days=load_min_retention_days(args.project),
     )
     emit(args, record.to_dict(), _summary(record))
-    return EXIT_OK if record.outcome == PUBLISHED else EXIT_RUN_FAILED
+    if record.outcome != PUBLISHED:
+        return EXIT_RUN_FAILED
+    if released is not None:
+        _finish_hold(args, released)
+    return EXIT_OK
+
+
+def _finish_hold(args: argparse.Namespace, released: HoldRecord) -> None:
+    from bricksmith.publish.hold import mark_published, notice_for  # noqa: PLC0415
+
+    published = mark_published(released)
+    _write_hold(args.hold, published)
+    _tell(args, notice_for(published, args.hold))
+
+
+def _named(args: argparse.Namespace, option: str) -> str:
+    value = getattr(args, option)
+    if value is None:
+        msg = f"publish {args.action} needs --{option}"
+        raise UsageError(msg)
+    return str(value)
+
+
+def _release(args: argparse.Namespace) -> int:
+    from bricksmith.publish.hold import notice_for, release  # noqa: PLC0415
+
+    record = release(_require_hold(args.hold), by=_named(args, "by"), reason=_named(args, "reason"), at=_now())
+    _write_hold(args.hold, record)
+    notice = notice_for(record, args.hold)
+    _tell(args, notice)
+    emit(
+        args,
+        record.to_dict(),
+        notice.text + "\npublish it with: bricksmith publish --plan … --gate-report … --hold … --apply",
+    )
+    return EXIT_OK
+
+
+def _discard(args: argparse.Namespace) -> int:
+    from bricksmith.protection import require_origin  # noqa: PLC0415
+    from bricksmith.publish.hold import discard, notice_for  # noqa: PLC0415
+
+    record = _require_hold(args.hold)
+    updated = discard(record, by=_named(args, "by"), reason=_named(args, "reason"), at=_now())
+    consumed = {d.consumed for d in record.destinations}
+    clash = sorted(d.staging for d in record.destinations if d.staging in consumed)
+    if clash:
+        msg = f"the hold record names a consumed table as staging: {', '.join(clash)}; nothing is dropped"
+        raise PlanError(msg)
+    context = context_from_args(args)
+    backend = publisher_factory(context)
+    staging = [d.staging for d in record.destinations]
+    if not args.apply:
+        lines = [f"discard group {record.group}  (preview, nothing changes without --apply)"]
+        lines += [f"drop  {name}  ({'exists' if backend.exists(name) else 'absent'})" for name in staging]
+        emit(args, {"applied": False, "drop": staging, "group": record.group}, "\n".join(lines))
+        return EXIT_OK
+    require_origin(args.project, context, "write")
+    for name in staging:
+        backend.drop(name)
+    _write_hold(args.hold, updated)
+    notice = notice_for(updated, args.hold)
+    _tell(args, notice)
+    emit(
+        args,
+        {**updated.to_dict(), "applied": True, "dropped": staging},
+        notice.text + f"\ndropped {len(staging)} staging tables",
+    )
+    return EXIT_OK
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -172,8 +360,11 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     command.add_argument(
         "action",
         nargs="?",
-        choices=["rollback"],
-        help="rollback: restore every table of a published group to the versions in its publish record",
+        choices=["rollback", "release", "discard"],
+        help="rollback: restore every table of a published group to the versions in its publish record; "
+        "release: release a held group (--hold --by --reason), after which the next publish --apply publishes it; "
+        "discard: drop a held group's staging tables and mark it discarded "
+        "(--hold --by --reason; preview without --apply)",
     )
     command.add_argument("record", nargs="?", help="with rollback: the publish record (publish --out)")
     command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
@@ -193,5 +384,14 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "with rollback, the updated record (default: overwrite the given one)",
     )
     command.add_argument("--drop-staging", action="store_true", help="drop the staging tables after a full publication")
+    command.add_argument(
+        "--gate-report", help="the publication gate's report (quality gate --report-out); a held group does not publish"
+    )
+    command.add_argument("--hold", help="the hold record file: written when the gate holds the group, read on release")
+    command.add_argument(
+        "--by", help="with release or discard: the name of the person deciding (recorded, not checked)"
+    )
+    command.add_argument("--reason", help="with release or discard: why")
+    command.add_argument("--notify", help="append each notice (held, released, published) to this file as a JSON line")
     command.add_argument("--apply", action="store_true", help="swap the tables; without it only print the preview")
     command.set_defaults(handler=_publish)

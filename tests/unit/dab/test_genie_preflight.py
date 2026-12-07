@@ -367,3 +367,31 @@ def test_metric_views_are_checked_like_tables() -> None:
     checks = preflight.check_spaces([space], FakeWorkspace({"a.b.t"}))
     assert checks[0].missing_tables == ("a.b.kpis",)
     assert checks[0].blocked
+
+
+def test_plan_that_would_create_beside_two_spaces_with_the_title_is_blocked_naming_both(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = FakeWorkspace(EXISTING, [("s2", "Sales questions"), ("s1", "Sales questions")])
+    cli = FakeCli(PLAN)
+    code, payload = run(project(tmp_path), monkeypatch, capsys, workspace, cli, "--inventory", "--apply")
+    assert code == 4
+    assert cli.deploys == []
+    assert workspace.writes == []
+    assert payload["adoptions"] == []
+    assert payload["ambiguities"] == [{"key": "sales", "space_ids": ["s1", "s2"], "title": "Sales questions"}]
+
+
+def test_ambiguous_title_for_a_space_the_plan_keeps_is_not_blocked(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = FakeWorkspace(EXISTING, [("s1", "Sales questions"), ("s2", "Sales questions")])
+    code, payload = run(project(tmp_path), monkeypatch, capsys, workspace, FakeCli(PLAN_NOOP), "--inventory")
+    assert code == 0
+    assert payload["ambiguities"] == []
+
+
+def test_ambiguities_name_only_created_keys() -> None:
+    found = preflight.inventory([space("a", "T"), space("b", "U")], [("1", "T"), ("2", "T"), ("3", "U"), ("4", "U")])
+    result = preflight.ambiguities(["a"], found, [space("a", "T"), space("b", "U")])
+    assert [(item.key, item.space_ids) for item in result] == [("a", ("1", "2"))]
