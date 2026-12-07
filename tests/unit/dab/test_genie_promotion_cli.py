@@ -1,9 +1,10 @@
-"""The Genie promotion gate through ``bundle apply --apply`` and ``bundle genie-preflight --apply`` (real git)."""
+"""The Genie promotion gate through ``bundle apply`` and ``genie-preflight``, and ``bundle genie-rollback``."""
 
 from __future__ import annotations
 
 import json
 import subprocess
+from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -12,6 +13,10 @@ from bricksmith import protection
 from bricksmith.cli.main import main
 from bricksmith.dab import deploy
 from bricksmith.dab import genie_preflight as preflight
+from bricksmith.dab import genie_rehearsal as rehearsal
+from bricksmith.dab.genie_promotion import Entry, Ledger
+from bricksmith.dab.genie_quality import RemoteSpace
+from bricksmith.dab.model import GenieSpaceResource
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -262,3 +267,107 @@ def test_a_project_without_genie_agents_is_not_gated(
     monkeypatch.setattr(deploy, "run_cli", workspace)
     assert apply(repo, tmp_path) == 0
     assert LEDGER not in workspace.files
+
+
+class Port:
+    """A fake Genie port: the deployed spaces and the bodies written to them."""
+
+    def __init__(self, *titles: str) -> None:
+        self.titles = titles
+        self.updates: list[tuple[str, str, str, str]] = []
+
+    def spaces(self) -> list[RemoteSpace]:
+        return [RemoteSpace(f"id-{number}", title) for number, title in enumerate(self.titles)]
+
+    def update(self, space_id: str, space: GenieSpaceResource, title: str, warehouse_id: str) -> None:
+        self.updates.append((space_id, space.serialized_space, title, warehouse_id))
+
+
+def recorded(workspace: Workspace, *bodies: tuple[str, str], warehouse: str = "w1") -> list[Entry]:
+    now = datetime(2026, 12, 7, tzinfo=UTC)
+    entries = [
+        Entry.deployed(GenieSpaceResource("sales", title, warehouse, f'{{"n": "{title}"}}'), revision, now)
+        for revision, title in bodies
+    ]
+    workspace.files[LEDGER] = json.dumps(Ledger().record(entries).to_dict())
+    return entries
+
+
+ROLLBACK = (*SCOPE, "genie-rollback", "--space", "sales")
+
+
+def test_the_rollback_preview_lists_the_history_and_restores_nothing(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = Workspace()
+    monkeypatch.setattr(deploy, "run_cli", workspace)
+    monkeypatch.setattr(rehearsal, "connect", lambda context: pytest.fail("the preview called the Genie API"))  # noqa: ARG005
+    recorded(workspace, ("1" * 40, "Old"), ("2" * 40, "New"))
+    assert main([*ROLLBACK, "--project", str(repo)]) == 0
+    out = capsys.readouterr().out
+    assert "restore 111111111111" in out
+    assert "current 222222222222" in out
+    assert "preview: nothing restored" in out
+    assert [call[:2] for call in workspace.calls] == [["workspace", "export"]]
+
+
+def test_the_rollback_restores_the_previous_body_and_records_it(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = Workspace()
+    port = Port("New", "Other")
+    monkeypatch.setattr(deploy, "run_cli", workspace)
+    monkeypatch.setattr(rehearsal, "connect", lambda context: port)  # noqa: ARG005
+    recorded(workspace, ("1" * 40, "Old"), ("2" * 40, "New"))
+    assert main([*ROLLBACK, "--project", str(repo), "--apply", "--json"]) == 0
+    assert port.updates == [("id-0", '{"n": "Old"}', "Old", "w1")]
+    history = workspace.ledger()["sales"]
+    assert [(item["revision"][:1], item["action"]) for item in history] == [
+        ("1", "deploy"),
+        ("2", "deploy"),
+        ("1", "rollback"),
+    ]
+    payload = json.loads(capsys.readouterr().out)
+    assert (payload["applied"], payload["space_id"]) == (True, "id-0")
+
+
+def test_the_rollback_to_a_named_revision_with_an_explicit_space(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    workspace = Workspace()
+    port = Port()
+    monkeypatch.setattr(deploy, "run_cli", workspace)
+    monkeypatch.setattr(rehearsal, "connect", lambda context: port)  # noqa: ARG005
+    recorded(workspace, ("1" * 40, "A"), ("2" * 40, "B"), ("3" * 40, "C"), warehouse="${var.w}")
+    args = [*ROLLBACK, "--project", str(repo), "--apply", "--to", "1111", "--space-id", "s9"]
+    assert main([*args, "--warehouse-id", "w2"]) == 0
+    assert port.updates == [("s9", '{"n": "A"}', "A", "w2")]
+
+
+TWO = (("1" * 40, "Old"), ("2" * 40, "New"))
+REFUSALS = {
+    "no-history": ((), (), ("New",), "nothing to roll back to"),
+    "unknown-revision": (TWO, ("--to", "9999"), ("New",), "no earlier recorded body"),
+    "ambiguous-title": (TWO, (), ("New", "New"), "2 deployed spaces are titled 'New'"),
+    "no-space": (TWO, (), (), "no deployed space is titled 'New'"),
+}
+
+
+@pytest.mark.parametrize("case", sorted(REFUSALS))
+def test_the_rollback_refuses_with_a_reason(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], case: str
+) -> None:
+    bodies, extra, titles, message = REFUSALS[case]
+    workspace = Workspace()
+    port = Port(*titles)
+    monkeypatch.setattr(deploy, "run_cli", workspace)
+    monkeypatch.setattr(rehearsal, "connect", lambda context: port)  # noqa: ARG005
+    if bodies:
+        recorded(workspace, *bodies)
+    assert main([*ROLLBACK, "--project", str(repo), "--apply", *extra]) != 0
+    assert message in capsys.readouterr().err
+    assert not port.updates
+
+
+def test_the_rollback_needs_a_protected_target(repo: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    args = ["--profile", "p", "--target", "dev", "bundle", "genie-rollback", "--space", "sales", "--project", str(repo)]
+    assert main(args) != 0
+    assert "needs a protected target" in capsys.readouterr().err
