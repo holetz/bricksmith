@@ -1,4 +1,4 @@
-"""The ``quality`` command group: ``compare``, ``check`` and ``counterfactual``, each with a gate exit code."""
+"""The ``quality`` command group: ``compare``, ``check``, ``numbers`` and ``counterfactual``, each with a gate exit."""
 
 from __future__ import annotations
 
@@ -90,6 +90,44 @@ def _check(args: argparse.Namespace) -> int:
     return _finish(args, build_regression_report(args.name or args.table, checks=results, policy=policy))
 
 
+def _numbers_source(args: argparse.Namespace) -> Any:  # noqa: ANN401
+    """Return the numbers source of the explicit context (replaced by fakes in tests)."""
+    from bricksmith.clients import Clients  # noqa: PLC0415
+    from bricksmith.quality.numbers import SparkNumbersSource  # noqa: PLC0415
+
+    return SparkNumbersSource(Clients(context_from_args(args)).spark())
+
+
+def _numbers(args: argparse.Namespace) -> int:
+    from bricksmith.quality.numbers import evaluate_contract, load_numbers_contract, store_evidence  # noqa: PLC0415
+
+    path = Path(args.contract)
+    contract = load_numbers_contract(path.read_text(encoding="utf-8"), fmt="json" if path.suffix == ".json" else "toml")
+    evidence = evaluate_contract(_numbers_source(args), contract)
+    stored = str(store_evidence(evidence, args.evidence_dir)) if args.evidence_dir else None
+    policy = GatePolicy(allow_unavailable=args.allow_unavailable)
+    report = build_regression_report(contract.name, checks=evidence.to_check_results(), policy=policy)
+    if args.report_out:
+        Path(args.report_out).write_text(report.to_json() + "\n", encoding="utf-8")
+    payload = {"evidence": evidence.to_dict(), "evidence_path": stored, "report": report.to_dict()}
+    text = "\n".join(filter(None, [evidence.to_text(), report.to_text(), stored and f"evidence: {stored}"]))
+    emit(args, payload, text)
+    return report.exit_code
+
+
+def _add_numbers(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    cmd = commands.add_parser(
+        "numbers",
+        help="check each published measure against its source query on pinned table versions",
+        parents=[global_parent()],
+    )
+    cmd.set_defaults(handler=_numbers)
+    cmd.add_argument("--contract", required=True, help="TOML or JSON numbers contract")
+    cmd.add_argument("--evidence-dir", help="store the versioned evidence as <dir>/<contract>/<fingerprint>.json")
+    cmd.add_argument("--report-out", help="also write the stable JSON regression report to this file")
+    cmd.add_argument("--allow-unavailable", action="store_true", help="do not fail on measures not verified")
+
+
 def _counterfactual_io(args: argparse.Namespace) -> tuple[Any, Any]:
     """Return the table I/O and the versioned store of the explicit context (replaced by fakes in tests)."""
     from bricksmith.experiments.spark import SparkExperimentStore  # noqa: PLC0415 - heavy integrations load where used
@@ -146,7 +184,7 @@ def _add_counterfactual(commands: argparse._SubParsersAction[argparse.ArgumentPa
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``quality compare``, ``quality check`` and ``quality counterfactual``."""
+    """Register ``quality compare``, ``quality check``, ``quality numbers`` and ``quality counterfactual``."""
     group = subparsers.add_parser(
         "quality", help="data comparison, checks and regression gates", parents=[global_parent()]
     )
@@ -175,4 +213,5 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
             cmd.add_argument("--other", help="second table, for cardinality checks")
             cmd.add_argument("--checks", required=True, help="JSON or TOML file declaring the checks")
             cmd.add_argument("--allow-unavailable", action="store_true", help="do not fail on unavailable checks")
+    _add_numbers(commands)
     _add_counterfactual(commands)
