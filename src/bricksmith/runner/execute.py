@@ -10,7 +10,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bricksmith.errors import BricksmithError, PlanError, ValidationError
+from bricksmith.errors import BricksmithError, ConfigError, PlanError, ValidationError
 from bricksmith.features.record import collecting
 from bricksmith.ops.events import (
     MISSING_INPUT,
@@ -138,8 +138,8 @@ class _Worker:
             return TaskResult(
                 entry.task_id, FAILED, "declaration changed", 0, _error(error), seconds=time.monotonic() - started
             )
-        if (blocked := self._guard_inputs(entry, started)) is not None:
-            return blocked
+        if (stopped := self._guard_inputs(entry, started) or self._seed(entry, started)) is not None:
+            return stopped
         attempts = 0
         wait_for = self.retry.delay
         while True:
@@ -172,6 +172,27 @@ class _Worker:
                 wait_for *= self.retry.backoff
             else:
                 return self._observe(cls, entry, ctx, attempts, started, engines=_engines(choices))
+
+    def _seed(self, entry: PlanEntry, started: float) -> TaskResult | None:
+        """Copy each staged target's consumed table to its staging name before the task runs; a failure fails it."""
+        staged = [(t.staged_from, t.physical) for t in entry.targets if t.staged_from]
+        if not staged:
+            return None
+        stage = getattr(self.table_io, "stage", None)
+        if not callable(stage):
+            backend = type(self.table_io).__name__
+            error = ConfigError(f"{backend} cannot stage tables; a staged run needs a table backend with stage()")
+            return TaskResult(
+                entry.task_id, FAILED, "staging failed", 0, _error(error), seconds=time.monotonic() - started
+            )
+        try:
+            for source, staging in staged:
+                stage(source, staging)
+        except Exception as error:  # noqa: BLE001 - any seeding failure fails the task before it runs
+            return TaskResult(
+                entry.task_id, FAILED, "staging failed", 0, _error(error), seconds=time.monotonic() - started
+            )
+        return None
 
     def _guard_inputs(self, entry: PlanEntry, started: float) -> TaskResult | None:
         """Return the ``blocked`` result when a declared input is missing or empty, else ``None``."""
