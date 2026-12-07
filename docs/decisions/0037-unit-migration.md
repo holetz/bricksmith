@@ -25,7 +25,7 @@ schema. Splitting a bundle must move state, not resources.
 
 - **Before and after, offline.** The ownership before is a `bundle units --json` payload saved at the deployed
   revision (`--from FILE`); the ownership after is the working tree's. The preview needs no workspace. A payload
-  without units is refused: moving a project-root bundle into units is out of scope.
+  without units is refused; a project that deployed as one bundle uses `--from-project` (below).
 - **Unbind, then bind.** Each move is a `databricks bundle deployment unbind` in the source unit's root followed by a
   `bind` in the destination's, all unbinds first, binds in the deploy order. The CLI's own commands change the state;
   bricksmith never writes it (decision 0036).
@@ -42,6 +42,12 @@ schema. Splitting a bundle must move state, not resources.
 - **Preview by default.** Nothing is called without `--apply`, which is guarded like a deploy (`require_origin`).
   Deploying the affected units is printed as the next step, never run by the migration.
 - An address the selected target does not deploy is not a step for that target.
+
+- **A project with no units.** `--from-project` takes the project-root bundle as the source: the working tree's
+  addresses are owned by the pseudo-unit `(project)` (root `.`). Unbinds run in the project root, where the loader
+  declares exactly the `BRICKSMITH_UNIT_KEEP` addresses (it still refuses a unit-declaring project root otherwise);
+  the root bundle is retired and never deployed again. The tree stands for what the root deployed, and a mismatch
+  fails identity resolution before the first unbind.
 
 ## Consequences
 
