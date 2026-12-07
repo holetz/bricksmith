@@ -18,13 +18,34 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
     from bricksmith.dab.model import JobResource, ResourceSet
+    from bricksmith.dab.spec import UnitSpec
     from bricksmith.tasks.project import TargetNames
+
+
+def _check_unit(project: Path | str, unit: str | None) -> tuple[UnitSpec, ...]:
+    """Return the declared units; ``--unit`` must name one of them, and needs units to be declared."""
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    units = load_settings(project).units
+    if unit is not None and unit not in {u.name for u in units}:
+        names = ", ".join(u.name for u in units)
+        msg = f"unknown deployment unit {unit!r} (units: {names})" if units else "this project declares no units"
+        raise UsageError(msg)
+    return units
 
 
 def _assemble(args: argparse.Namespace) -> Assembly:
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
-    return build_resources(args.project, target=args.target)
+    _check_unit(args.project, args.unit)
+    return build_resources(args.project, target=args.target, unit=args.unit)
+
+
+def _owners(assembly: Assembly, payload: dict[str, object]) -> None:
+    """Add the unit and the owner map to a payload when the project declares units."""
+    if assembly.owners or assembly.unit:
+        payload["unit"] = assembly.unit or None
+        payload["owners"] = {address: owner.to_dict() for address, owner in assembly.owners.items()}
 
 
 def _job_lines(job: JobResource) -> list[str]:
@@ -62,7 +83,31 @@ def _resources(args: argparse.Namespace) -> int:
     assembly = _assemble(args)
     payload = assembly.resources.to_dict()
     payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
-    emit(args, payload, render(assembly.resources) + "".join(f"\n{item.text()}" for item in assembly.diagnostics))
+    _owners(assembly, payload)
+    head = f"unit: {assembly.unit}\n" if assembly.unit else ""
+    text = head + render(assembly.resources) + "".join(f"\n{item.text()}" for item in assembly.diagnostics)
+    emit(args, payload, text)
+    return EXIT_OK if assembly.ok else EXIT_VALIDATION
+
+
+def _units(args: argparse.Namespace) -> int:
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+
+    units = _check_unit(args.project, None)
+    if not units:
+        payload: dict[str, object] = {"diagnostics": [], "ok": True, "units": []}
+        emit(args, payload, "no deployment units declared: the project is one bundle")
+        return EXIT_OK
+    assembly = build_resources(args.project, target=args.target)
+    listed: list[dict[str, object]] = []
+    lines: list[str] = []
+    for unit in units:
+        owned = [(address, owner.reason) for address, owner in assembly.owners.items() if owner.unit == unit.name]
+        listed.append({"name": unit.name, "owns": [{"address": a, "reason": r} for a, r in owned], "root": unit.root})
+        lines += [f"unit {unit.name}  root={unit.root}", *(f"  {a}  ({r})" for a, r in owned)]
+    lines += [item.text() for item in assembly.diagnostics]
+    payload = {"diagnostics": [i.to_dict() for i in assembly.diagnostics], "ok": assembly.ok, "units": listed}
+    emit(args, payload, "\n".join(lines))
     return EXIT_OK if assembly.ok else EXIT_VALIDATION
 
 
@@ -79,6 +124,7 @@ def _validate(args: argparse.Namespace) -> int:
     }
     payload: dict[str, object] = {"counts": counts, "diagnostics": [i.to_dict() for i in assembly.diagnostics]}
     payload["ok"] = assembly.ok
+    _owners(assembly, payload)
     summary = ", ".join(f"{value} {key}" for key, value in counts.items())
     emit(args, payload, "\n".join([*(item.text() for item in assembly.diagnostics), summary]))
     return EXIT_OK if assembly.ok else EXIT_VALIDATION
@@ -268,9 +314,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
+        ("units", _units, "list each deployment unit and the resources it owns, with the reason; exit 4 on errors"),
     ):
         command = commands.add_parser(name, help=text, parents=[global_parent()])
         command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+        if name != "units":
+            command.add_argument("--unit", help="only the resources this deployment unit owns ([units.<name>])")
         command.set_defaults(handler=handler)
     plan = commands.add_parser(
         "plan",
