@@ -231,6 +231,7 @@ class JobResource(_Record):
     tags: dict[str, str] = field(default_factory=dict)
     targets: tuple[str, ...] = ()
     cluster: ClusterResource | None = None
+    budget_policy_id: str = ""
 
 
 @dataclass(frozen=True)

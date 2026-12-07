@@ -178,6 +178,8 @@ def job_dict(job: JobResource) -> dict[str, Any]:  # noqa: C901
             if job.run_as.user
             else {"service_principal_name": job.run_as.service_principal}
         )
+    if job.budget_policy_id:
+        data["budget_policy_id"] = job.budget_policy_id
     if job.parameters:
         data["parameters"] = [{"name": k, "default": v} for k, v in sorted(job.parameters.items())]
     if job.tags:
