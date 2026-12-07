@@ -6,6 +6,8 @@ only, over any runner with ``run(statement, params) -> rows`` (the monitoring ``
 commits concurrent writers optimistically, so of two workers claiming the same row one commit fails with a concurrency
 conflict or matches nothing; the store retries a conflicting update a bounded number of times and the worker's
 read-back of its fencing token decides who owns the row. Freezing is a ``MERGE`` that inserts only the missing rows.
+An operator mark is an ``UPDATE`` guarded by the row's state and ``updated`` stamp as read. A table created before the
+``origin`` and ``opened`` columns gets them from :meth:`DeltaQueueStore.ensure`.
 """
 
 from __future__ import annotations
@@ -17,7 +19,7 @@ import time
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import ConfigError
-from bricksmith.runner.queue import CLAIMED, PENDING, QueueConflictError, QueueRow
+from bricksmith.runner.queue import CLAIMED, PENDING, QUEUE, QueueConflictError, QueueRow, markable_changes
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -37,7 +39,11 @@ COLUMNS = (
     ("claims", "INT"),
     ("result", "STRING"),
     ("updated", "DOUBLE"),
+    ("origin", "STRING"),
+    ("opened", "DOUBLE"),
 )
+#: The SQL type each markable field is cast to; the rest are strings.
+_CASTS = {"lease_until": "DOUBLE", "claims": "INT"}
 _IDENT = r"`?[A-Za-z_][A-Za-z0-9_]*`?"
 _TABLE = re.compile(rf"^{_IDENT}\.{_IDENT}\.{_IDENT}$")
 _PATH = re.compile(r"^delta\.`/[^`\s]+`$")
@@ -108,9 +114,13 @@ class DeltaQueueStore:
         return ()  # pragma: no cover - the loop returns or raises
 
     def ensure(self) -> None:
-        """Create the table when it does not exist."""
+        """Create the table when it does not exist, and add the columns a table created by an older version lacks."""
         columns = ", ".join(f"{name} {kind}" for name, kind in COLUMNS)
         self._run(f"CREATE TABLE IF NOT EXISTS {self.table} ({columns}) USING delta", {})
+        found = {str(r.get("col_name", "")).strip() for r in self._run(f"DESCRIBE TABLE {self.table}", {})}
+        missing = [f"{name} {kind}" for name, kind in COLUMNS if name not in found]
+        if missing:
+            self._run(f"ALTER TABLE {self.table} ADD COLUMNS ({', '.join(missing)})", {})
 
     def insert(self, rows: Sequence[QueueRow]) -> None:
         """Insert the rows whose ``(run_id, task_id)`` is not in the table yet."""
@@ -169,13 +179,26 @@ class DeltaQueueStore:
             {"now": now, "state": state, "result": result},
         )
 
+    def mark(self, row: QueueRow, *, changes: Mapping[str, object], now: float) -> None:
+        """Apply ``changes`` when the row's state and ``updated`` are still ``row``'s."""
+        fields = markable_changes(changes)
+        if not fields:
+            return
+        sets = ", ".join(
+            f"{name} = CAST(:set_{name} AS {_CASTS[name]})" if name in _CASTS else f"{name} = :set_{name}"
+            for name in sorted(fields)
+        )
+        params = {f"set_{name}": value for name, value in fields.items()}
+        where = "state = :read_state AND updated = CAST(:read_updated AS DOUBLE)"
+        self._update(row, sets, where, {"now": now, "read_state": row.state, "read_updated": row.updated, **params})
+
 
 def _values(row: QueueRow) -> dict[str, object]:
     return {
         "run_id": row.run_id, "task_id": row.task_id, "position": row.position, "priority": row.priority,
         "depends_on": json.dumps(list(row.depends_on)), "plan_fingerprint": row.plan_fingerprint, "state": row.state,
         "owner": row.owner, "token": row.token, "lease_until": row.lease_until, "claims": row.claims,
-        "result": row.result, "updated": row.updated,
+        "result": row.result, "updated": row.updated, "origin": row.origin, "opened": row.opened,
     }  # fmt: skip
 
 
@@ -194,6 +217,8 @@ def _row(data: Mapping[str, Any]) -> QueueRow:
         claims=int(data["claims"] or 0),
         result=str(data["result"] or ""),
         updated=float(data["updated"] or 0.0),
+        origin=str(data.get("origin") or QUEUE),
+        opened=float(data.get("opened") or 0.0),
     )
 
 

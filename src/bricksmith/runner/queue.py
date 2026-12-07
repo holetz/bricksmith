@@ -13,6 +13,10 @@ claimed; once the lease expires another worker reclaims it, and the stale worker
 worker returns when no entry is pending or claimed. :func:`queue_report` rebuilds the run's
 :class:`~bricksmith.runner.report.RunReport` from the rows.
 
+Every row carries its origin: ``queue`` for a result a worker stored, or an operator mark of
+:mod:`bricksmith.runner.queue_marks` (``outside``, ``excluded``), which :meth:`QueueStore.mark` writes as one
+conditional update. :func:`queue_report` carries a marked origin into the task's result.
+
 With :class:`~bricksmith.runner.ceiling.TaskCeilings` a worker bounds each attempt by its ceiling and retries a task
 that exceeded it only once that attempt provably stopped; otherwise it exits its process with
 :data:`EXIT_TASK_STILL_RUNNING`, so the retry happens in another process after the lease expires.
@@ -56,6 +60,14 @@ BLOCKED = "blocked"
 SKIPPED = "skipped"
 #: The states a row never leaves.
 TERMINAL = (SUCCEEDED, FAILED, BLOCKED, SKIPPED)
+#: The origin of a row a worker stored, or that nobody marked.
+QUEUE = "queue"
+#: The origin of a task an operator recorded as done outside the queue.
+OUTSIDE = "outside"
+#: The origin of a task an operator took out of this run.
+EXCLUDED = "excluded"
+#: The fields :meth:`QueueStore.mark` may change.
+MARKABLE = frozenset({"state", "result", "origin", "owner", "token", "lease_until", "claims"})
 #: The default lease of a claim, in seconds.
 LEASE_SECONDS = 300.0
 #: The exit code of a worker process whose timed-out task did not stop: restart a worker; the lease expires on its own.
@@ -93,6 +105,8 @@ class QueueRow:
     claims: int = 0
     result: str = ""
     updated: float = 0.0
+    origin: str = QUEUE
+    opened: float = 0.0
 
     def claimable(self, now: float) -> bool:
         """Tell whether a worker may claim the row now: pending, or claimed under an expired lease."""
@@ -128,6 +142,13 @@ class QueueStore(Protocol):
 
     def settle(self, row: QueueRow, *, state: str, result: str, now: float) -> None:
         """Store a final ``state`` on a row that is still pending; else change nothing."""
+        ...
+
+    def mark(self, row: QueueRow, *, changes: Mapping[str, object], now: float) -> None:
+        """Apply ``changes`` (fields of :data:`MARKABLE`) when the row's state and ``updated`` are still ``row``'s.
+
+        Else change nothing; the caller reads the row back to know whether its mark won.
+        """
         ...
 
 
@@ -183,6 +204,20 @@ class MemoryQueueStore:
         """Store a final state on a pending row."""
         self._swap(row, lambda r: r.state == PENDING, state=state, result=result, updated=now)
 
+    def mark(self, row: QueueRow, *, changes: Mapping[str, object], now: float) -> None:
+        """Apply ``changes`` when the row's state and ``updated`` are still ``row``'s."""
+        fields = markable_changes(changes)
+        self._swap(row, lambda r: (r.state, r.updated) == (row.state, row.updated), **fields, updated=now)
+
+
+def markable_changes(changes: Mapping[str, object]) -> dict[str, object]:
+    """Return ``changes`` as a dictionary; a field outside :data:`MARKABLE` is refused."""
+    unknown = sorted(set(changes) - MARKABLE)
+    if unknown:
+        msg = f"a queue mark cannot change {', '.join(unknown)}"
+        raise ValidationError(msg)
+    return dict(changes)
+
 
 def _result_json(result: TaskResult) -> str:
     return json.dumps(result.to_dict(), sort_keys=True, separators=(",", ":"), default=str)
@@ -194,16 +229,18 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     run_id: str,
     *,
     durations: Mapping[str, float] | None = None,
-    now: float = 0.0,
+    now: float | None = None,
     preflight: QueuePreflight | None = None,
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
     Run entries start ``pending``; a skipped entry is ``skipped`` with its reason. With ``durations`` each row's
-    priority is its longest remaining path. A run already frozen from the same plan is left as it is (a restart);
-    one frozen from another plan fingerprint is refused, as is a plan with errors. With ``preflight``, a new queue
-    opens only when the plan passes it (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise,
-    with no row written); a restart does not run it again.
+    priority is its longest remaining path. Every row records ``now`` (default: the wall clock) as the time the queue
+    opened, which :mod:`bricksmith.runner.queue_marks` compares with a table's history. A run already frozen from the
+    same plan is left as it is (a restart); one frozen from another plan fingerprint is refused, as is a plan with
+    errors. With ``preflight``, a new queue opens only when the plan passes it
+    (:class:`~bricksmith.runner.queue_preflight.QueuePreflightError` otherwise, with no row written); a restart does
+    not run it again.
     """
     if plan.errors:
         msg = "the plan has errors and cannot be queued: " + "; ".join(f"{i.code}: {i.message}" for i in plan.errors)
@@ -211,6 +248,7 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     if not run_id.strip():
         msg = "a queued run needs a run id"
         raise ValidationError(msg)
+    stamp = time.time() if now is None else now
     store.ensure()
     found = store.rows(run_id)
     if not found:
@@ -221,7 +259,7 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
         in_plan = {e.task_id for e in plan.entries}
         store.insert(
             [
-                _row(plan, entry, index, run_id=run_id, priority=priority, in_plan=in_plan, now=now)
+                _row(plan, entry, index, run_id=run_id, priority=priority, in_plan=in_plan, now=stamp)
                 for index, entry in enumerate(plan.entries)
             ]
         )
@@ -244,7 +282,9 @@ def _row(  # noqa: PLR0913 - one row's inputs
     now: float,
 ) -> QueueRow:
     depends = tuple(d for d in entry.depends_on if d in in_plan)
-    row = QueueRow(run_id, entry.task_id, index, priority.get(entry.task_id, 0.0), depends, plan.fingerprint)
+    row = QueueRow(
+        run_id, entry.task_id, index, priority.get(entry.task_id, 0.0), depends, plan.fingerprint, opened=now
+    )
     if entry.action == RUN:
         return replace(row, updated=now)
     skipped = TaskResult(entry.task_id, SKIPPED, entry.reason)
@@ -502,13 +542,18 @@ def _bounded(  # noqa: PLR0913, PLR0917 - the claim, its task and the ceiling se
 
 
 def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
-    """Return the run's report in plan order; an entry still pending or claimed reads ``not-run``."""
+    """Return the run's report in plan order; an entry still pending or claimed reads ``not-run``.
+
+    A row marked ``outside`` or ``excluded`` gives its result that origin.
+    """
     rows = {r.task_id: r for r in store.rows(run_id)}
     results: list[TaskResult] = []
     for entry in plan.entries:
         row = rows.get(entry.task_id)
         if row is not None and row.state in TERMINAL and row.result:
             result = TaskResult.from_dict(json.loads(row.result))
+            if row.origin != QUEUE:
+                result = replace(result, origin=row.origin)
         else:
             result = TaskResult(entry.task_id, NOT_RUN, "still queued")
         results.append(replace(result, period=entry.period.key) if entry.period else result)
@@ -518,10 +563,14 @@ def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
 __all__ = [
     "BLOCKED",
     "CLAIMED",
+    "EXCLUDED",
     "EXIT_TASK_STILL_RUNNING",
     "FAILED",
     "LEASE_SECONDS",
+    "MARKABLE",
+    "OUTSIDE",
     "PENDING",
+    "QUEUE",
     "SKIPPED",
     "SUCCEEDED",
     "TASK_TIMEOUT",
@@ -534,6 +583,7 @@ __all__ = [
     "WorkerSummary",
     "default_worker_id",
     "freeze_plan",
+    "markable_changes",
     "queue_report",
     "run_worker",
 ]
