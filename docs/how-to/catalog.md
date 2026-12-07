@@ -18,7 +18,7 @@ bricksmith catalog render --project . --format json --output catalog.json       
 bricksmith catalog render --project . --registry registry/columns.toml --pages docs/catalog   # browsable pages
 ```
 
-Options: `--project` (default `.`), `--registry` (optional), `--format markdown|json` (default `markdown`; the global `--json` also selects JSON), `--output PATH`, `--pages DIR` and `--workspace-url URL` (see [Browsable pages](#browsable-pages)) and `--live` (see [Live metadata](#live-metadata)).
+Options: `--project` (default `.`), `--registry` (optional), `--format markdown|json` (default `markdown`; the global `--json` also selects JSON), `--output PATH`, `--pages DIR` and `--workspace-url URL` (see [Browsable pages](#browsable-pages)), `--revision ID` (see [Revision stamp](#revision-stamp)) and `--live` (see [Live metadata](#live-metadata)).
 
 ## What it reports
 
@@ -46,6 +46,18 @@ source link.
 Source links are relative to the page, so they work wherever the pages and the project sit in the same repository. `--workspace-url https://<workspace>` adds a Catalog Explorer link per table (the render itself stays offline; without the option no link is written). Characters outside letters, digits, `.`, `_` and `-` in a page name become `_`.
 
 The pages are byte-identical for identical inputs. `tables/` and `schemas/` are generated: a page whose table or schema no longer exists is deleted there, and nothing else under `DIR` is touched. `--pages` cannot be combined with `--output` or JSON output.
+
+## Column code pointers
+
+With a project root (always the case for `--project`; never for `--description`) every registry column of a table points at the code that produces it: the first line of a producing task's source file that holds the column name as a whole word, else that task's declaration line. The table page's `Columns` grid shows it as a `path:line` link in a `Code` cell, and each JSON column gains `code: {task, path, line}`. Source files are read as text and never imported. The pointer is textual evidence in the producer, not column-level lineage: a name that is a common word may match an unrelated line. A table with no readable source has no pointer (`-` on the page, no `code` key in the JSON).
+
+## Revision stamp
+
+`--revision ID` writes `Revision: ID` on the index page (and the Markdown report) and a `revision` key in the JSON, so a published catalog can be checked against the commit it was built from. Without it nothing is stamped and the output stays byte-identical for identical inputs.
+
+## Publication in CI
+
+The project template ships a [`catalog.yml` recipe](template.md#ci-recipes) that renders the offline catalog on every push to `main` and uploads it as the workflow artifact `catalog-<sha>`. It never reads a workspace; live metadata stays this page's separate, opt-in `--live` layer.
 
 ## Live metadata
 

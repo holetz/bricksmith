@@ -37,12 +37,19 @@ def to_dict(report: CatalogReport) -> dict[str, object]:
         "models": [
             {"name": m.name, "tasks": [{"alias": a, "id": i, "role": r} for i, r, a in m.tasks]} for m in report.models
         ],
+        **({"revision": report.revision} if report.revision else {}),
         "registry_loaded": report.registry_loaded,
         "registry_only": list(report.registry_only),
         "tables": [
             {
                 "columns": [
-                    {"description": c.description, "name": c.name, "sensitivity": c.sensitivity, "type": c.type}
+                    {
+                        **({"code": {"line": c.code.line, "path": c.code.path, "task": c.code.task}} if c.code else {}),
+                        "description": c.description,
+                        "name": c.name,
+                        "sensitivity": c.sensitivity,
+                        "type": c.type,
+                    }
                     for c in t.columns
                 ],
                 "description": t.description,
@@ -84,6 +91,8 @@ def _grid(header: tuple[str, ...], rows: list[str]) -> list[str]:
 def to_markdown(report: CatalogReport) -> str:
     """Return a Markdown catalog with every table cell escaped."""
     lines = ["# Catalog", ""]
+    if report.revision:
+        lines += [f"Revision: {_cell(report.revision)}", ""]
     if not report.registry_loaded:
         lines += ["Registry: not provided; column metadata is incomplete.", ""]
     lines += ["## Tables", ""]
