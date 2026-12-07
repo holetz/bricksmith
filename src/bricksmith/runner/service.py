@@ -5,12 +5,13 @@ from __future__ import annotations
 import json
 import sys
 import time
+import tomllib
 from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit
-from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, StalePlanError, UsageError
+from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, ConfigError, StalePlanError, UsageError
 from bricksmith.params import expand_periods, parse_date, parse_period_argument, parse_segments
 from bricksmith.plan import (
     Authorization,
@@ -23,6 +24,7 @@ from bricksmith.plan import (
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
 from bricksmith.runner.project_ref import project_root
+from bricksmith.runner.retry_class import DETERMINISTIC_CONDITIONS
 from bricksmith.slicing import ALL, KEY_SLICE, with_slice
 
 if TYPE_CHECKING:
@@ -493,6 +495,28 @@ def past_durations(project: Path | str) -> dict[str, float] | None:
     return durations_from_runs(read_runs(Path(project) / DEFAULT_PATH)) or None
 
 
+def deterministic_conditions(project: Path | str) -> tuple[str, ...]:
+    """Return the default deterministic error conditions plus ``[run] deterministic_errors`` of the project."""
+    path = Path(project) / "bricksmith.toml"
+    if not path.is_file():
+        return DETERMINISTIC_CONDITIONS
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        msg = f"bricksmith.toml is not valid TOML: {error}"
+        raise ConfigError(msg) from None
+    run = data.get("run", {})
+    if not isinstance(run, dict):
+        msg = "bricksmith.toml: [run] must be a table"
+        raise ConfigError(msg)
+    extra = run.get("deterministic_errors", [])  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+    if not isinstance(extra, list) or not all(isinstance(c, str) and c.strip() for c in extra):  # pyright: ignore[reportUnknownVariableType]
+        msg = "bricksmith.toml: [run] deterministic_errors must be a list of error condition names"
+        raise ConfigError(msg)
+    added = tuple(str(c).strip().upper() for c in extra)  # pyright: ignore[reportUnknownVariableType, reportUnknownArgumentType]
+    return tuple(dict.fromkeys((*DETERMINISTIC_CONDITIONS, *added)))
+
+
 def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     args: argparse.Namespace,
     plan: Plan,
@@ -521,7 +545,7 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
         table_io=io,
         input_inspector=None if table_io is not None or getattr(args, "no_input_check", False) else _inspector(io),
         concurrency=args.concurrency,
-        retry=RetryPolicy(args.retries + 1, args.retry_delay),
+        retry=RetryPolicy(args.retries + 1, args.retry_delay, deterministic=deterministic_conditions(args.project)),
         dry_run=args.dry_run,
         fail_fast=args.fail_fast,
         externals=externals,

@@ -7,7 +7,8 @@ commits concurrent writers optimistically, so of two workers claiming the same r
 conflict or matches nothing; the store retries a conflicting update a bounded number of times and the worker's
 read-back of its fencing token decides who owns the row. Freezing is a ``MERGE`` that inserts only the missing rows.
 An operator mark is an ``UPDATE`` guarded by the row's state and ``updated`` stamp as read. A table created before the
-``origin`` and ``opened`` columns gets them from :meth:`DeltaQueueStore.ensure`.
+``origin``, ``opened``, ``reclaims`` or ``suspect`` columns gets them from :meth:`DeltaQueueStore.ensure`; a null in one
+of them reads as its default.
 """
 
 from __future__ import annotations
@@ -19,7 +20,16 @@ import time
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import ConfigError
-from bricksmith.runner.queue import CLAIMED, PENDING, QUEUE, QueueConflictError, QueueRow, markable_changes
+from bricksmith.runner.queue import (
+    CLAIMED,
+    PENDING,
+    QUEUE,
+    SUSPECT,
+    SUSPECT_RECLAIMS,
+    QueueConflictError,
+    QueueRow,
+    markable_changes,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -41,9 +51,11 @@ COLUMNS = (
     ("updated", "DOUBLE"),
     ("origin", "STRING"),
     ("opened", "DOUBLE"),
+    ("reclaims", "INT"),
+    ("suspect", "BOOLEAN"),
 )
 #: The SQL type each markable field is cast to; the rest are strings.
-_CASTS = {"lease_until": "DOUBLE", "claims": "INT"}
+_CASTS = {"lease_until": "DOUBLE", "claims": "INT", "reclaims": "INT", "suspect": "BOOLEAN"}
 _IDENT = r"`?[A-Za-z_][A-Za-z0-9_]*`?"
 _TABLE = re.compile(rf"^{_IDENT}\.{_IDENT}\.{_IDENT}$")
 _PATH = re.compile(r"^delta\.`/[^`\s]+`$")
@@ -147,13 +159,19 @@ class DeltaQueueStore:
         self._run(statement, {"run_id": row.run_id, "task_id": row.task_id, **params})
 
     def claim(self, row: QueueRow, *, now: float, owner: str, fence: str, lease_until: float) -> None:
-        """Claim the row when it is still pending, or claimed under a lease that expired before ``now``."""
+        """Claim the row when it is pending or suspect, or claimed under an expired lease it may take over.
+
+        Taking over an expired claim counts one more ``reclaims``; a suspect, or a claim whose takeover would be the
+        :data:`~bricksmith.runner.queue.SUSPECT_RECLAIMS`-th, is not taken over.
+        """
         self._update(
             row,
+            f"reclaims = coalesce(reclaims, 0) + CASE WHEN state = '{CLAIMED}' THEN 1 ELSE 0 END, "
             f"state = '{CLAIMED}', owner = :owner, token = :fence, lease_until = CAST(:lease_until AS DOUBLE), "
             "claims = claims + 1",
-            f"state = '{PENDING}' OR (state = '{CLAIMED}' AND lease_until < CAST(:now AS DOUBLE))",
-            {"now": now, "owner": owner, "fence": fence, "lease_until": lease_until},
+            f"state IN ('{PENDING}', '{SUSPECT}') OR (state = '{CLAIMED}' AND lease_until < CAST(:now AS DOUBLE) "
+            "AND NOT coalesce(suspect, false) AND coalesce(reclaims, 0) + 1 < CAST(:reclaims AS INT))",
+            {"now": now, "owner": owner, "fence": fence, "lease_until": lease_until, "reclaims": SUSPECT_RECLAIMS},
         )
 
     def renew(self, row: QueueRow, *, fence: str, lease_until: float, now: float) -> None:
@@ -199,6 +217,7 @@ def _values(row: QueueRow) -> dict[str, object]:
         "depends_on": json.dumps(list(row.depends_on)), "plan_fingerprint": row.plan_fingerprint, "state": row.state,
         "owner": row.owner, "token": row.token, "lease_until": row.lease_until, "claims": row.claims,
         "result": row.result, "updated": row.updated, "origin": row.origin, "opened": row.opened,
+        "reclaims": row.reclaims, "suspect": row.suspect,
     }  # fmt: skip
 
 
@@ -219,6 +238,8 @@ def _row(data: Mapping[str, Any]) -> QueueRow:
         updated=float(data["updated"] or 0.0),
         origin=str(data.get("origin") or QUEUE),
         opened=float(data.get("opened") or 0.0),
+        reclaims=int(data.get("reclaims") or 0),
+        suspect=bool(data.get("suspect") or False),
     )
 
 

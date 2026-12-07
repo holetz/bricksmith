@@ -10,24 +10,30 @@ any :class:`~bricksmith.ops.events.JsonLinesSink` output is readable too.
 :func:`read_runs` rebuilds the runs: their state, start and end, and per task its first start, its end, attempts, final
 state, classified error and the descendants a failure blocked (transitively, from ``blocked_by``). A line that is not
 an event is skipped and counted, never fatal.
+
+A run whose process ended without its ``run_finished`` stays ``running`` in the log. ``run_started`` and
+``task_started`` events carry the emitting ``process`` (:func:`process_identity`), and :func:`reap_runs` closes a
+running record whose processes are known to have ended (or that its caller knows is dead) with one ``run_finished``
+event of the state ``abandoned``. A later start of the same run returns it to ``running``.
 """
 
 from __future__ import annotations
 
 import json
+import os
 import re
+import socket
 import threading
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import ConfigError
-from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_RETRY, TASK_STARTED
+from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_RETRY, TASK_STARTED, Event
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
-
-    from bricksmith.ops.events import Event
+    from collections.abc import Callable, Collection, Iterable, Mapping
 
 #: Where a project's run log lives, relative to the project directory.
 DEFAULT_PATH = Path(".bricksmith") / "runlog" / "events.jsonl"
@@ -38,6 +44,13 @@ _TABLE = re.compile(rf"^{_IDENT}\.{_IDENT}\.{_IDENT}$")
 RUNNING = "running"
 FAILED = "failed"
 BLOCKED = "blocked"
+#: The state of a run whose process ended without finishing it, as :func:`reap_runs` closes it.
+ABANDONED = "abandoned"
+
+
+def process_identity() -> str:
+    """Return this process as ``<host>-<pid>``; a queue worker id starts with the same prefix."""
+    return f"{socket.gethostname()}-{os.getpid()}"
 
 
 class StatementRunner(Protocol):
@@ -134,6 +147,7 @@ class RunRecord:
     finished: str = ""
     planned_tasks: int | None = None
     tasks: dict[str, TaskRecord] = field(default_factory=dict)
+    processes: list[str] = field(default_factory=list)
 
     @property
     def failures(self) -> list[TaskRecord]:
@@ -184,6 +198,12 @@ def _task(run: RunRecord, data: Mapping[str, Any]) -> TaskRecord:
 def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
     kind, time = data.get("kind"), str(data.get("time") or "")
     fields = data.get("fields") or {}
+    if kind in (RUN_STARTED, TASK_STARTED, TASK_RETRY):
+        process = fields.get("process")
+        if isinstance(process, str) and process and process not in run.processes:
+            run.processes.append(process)
+        if run.state == ABANDONED:
+            run.state, run.finished = RUNNING, ""
     if kind == RUN_STARTED:
         run.started = run.started or time
         run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
@@ -252,6 +272,62 @@ def parse_runs(lines: Iterable[str], limit: int | None = None) -> RunLog:
     return RunLog(ordered if limit is None else ordered[:limit], skipped)
 
 
+@dataclass(frozen=True)
+class ReapedRun:
+    """A running record :func:`reap_runs` closes (or would close) as abandoned, and why."""
+
+    run_id: str
+    reason: str
+
+    def to_dict(self) -> dict[str, str]:
+        """Return the JSON form."""
+        return {"run_id": self.run_id, "reason": self.reason}
+
+
+def _dead(run: RunRecord, alive: Callable[[str], bool | None], dead_runs: Collection[str]) -> str | None:
+    """Return why ``run`` is dead, or ``None`` while one of its processes may still be running it."""
+    states = [alive(p) for p in run.processes]
+    if states and all(state is False for state in states):
+        return "its process ended: " + ", ".join(run.processes)
+    if run.run_id in dead_runs and not any(state is True for state in states):
+        return "no live claim holds its queue"
+    return None
+
+
+def reap_runs(  # noqa: PLR0913 - the store, the liveness inputs and the write switch
+    path: Path | str,
+    *,
+    alive: Callable[[str], bool | None],
+    dead_runs: Collection[str] = (),
+    apply: bool = False,
+    clock: Callable[[], datetime] | None = None,
+    log: RunLog | None = None,
+) -> list[ReapedRun]:
+    """Return the ``running`` records of the store at ``path`` whose process ended; close them with ``apply``.
+
+    A record is dead when every process it recorded is known ended (``alive(process)`` is ``False``; ``None`` means
+    unknown, as for another host), or when its run id is in ``dead_runs`` and none of its processes is known alive.
+    With ``apply`` one ``run_finished`` event of the state ``abandoned`` and ``fields.reaped`` (the reason) is appended
+    per dead record. ``log`` is the store already read, when the caller has it.
+    """
+    runs = log if log is not None else read_runs(path)
+    reaped = [
+        ReapedRun(run.run_id, reason)
+        for run in runs.runs
+        if run.state == RUNNING and (reason := _dead(run, alive, dead_runs)) is not None
+    ]
+    if apply and reaped:
+        sink = RunLogSink(path)
+        now = (clock or (lambda: datetime.now(UTC)))().isoformat(timespec="milliseconds")
+        for item in reaped:
+            run = runs.get(item.run_id) or RunRecord(item.run_id)
+            sink.emit(Event(
+                RUN_FINISHED, item.run_id, run.plan_fingerprint, environment=run.environment, time=now,
+                state=ABANDONED, fields={"reaped": item.reason},
+            ))  # fmt: skip
+    return reaped
+
+
 def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
     """Read the store at ``path`` (missing → no runs) and rebuild its runs."""
     store = Path(path)
@@ -262,6 +338,6 @@ def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
 
 
 __all__ = [
-    "DEFAULT_PATH", "DELTA_COLUMNS", "DeltaEvents", "RunLog", "RunLogSink", "RunRecord", "StatementRunner",
-    "TaskRecord", "parse_runs", "read_runs",
+    "ABANDONED", "DEFAULT_PATH", "DELTA_COLUMNS", "DeltaEvents", "ReapedRun", "RunLog", "RunLogSink", "RunRecord",
+    "StatementRunner", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
 ]  # fmt: skip
