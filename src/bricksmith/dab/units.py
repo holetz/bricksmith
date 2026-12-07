@@ -15,8 +15,8 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bricksmith.dab.jobs import Findings, _flatten, _matches, job_members
-from bricksmith.dab.model import KIND_RUN_JOB
+from bricksmith.dab.jobs import PROJECT_ROOT_REF, Findings, _flatten, _matches, job_members
+from bricksmith.dab.model import KIND_BRICKSMITH, KIND_RUN_JOB
 from bricksmith.dab.spec import load_settings
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.project import PROJECT_FILE
@@ -25,8 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
 
     from bricksmith.dab.jobs import JobEdge
-    from bricksmith.dab.model import JobResource, ResourceSet
-    from bricksmith.dab.spec import BundleSettings, UnitSpec
+    from bricksmith.dab.model import JobResource, JobTask, ResourceSet
+    from bricksmith.dab.spec import ArtifactSpec, BundleSettings, UnitSpec
     from bricksmith.graph import TaskGraph
 
 
@@ -112,6 +112,11 @@ class _Assigner:
             self.vote(address, votes, what)
             return
         self.owners[address] = Owner(owner.unit, f"follows {parent}")
+
+
+def task_units(graph: TaskGraph, settings: BundleSettings) -> dict[str, str]:
+    """Return the unit of every task exactly one unit selects; a task with no unit or several is left out."""
+    return _task_units(graph, settings.units, Findings())
 
 
 def _task_units(graph: TaskGraph, units: tuple[UnitSpec, ...], findings: Findings) -> dict[str, str]:
@@ -289,6 +294,60 @@ def started_jobs(resources: ResourceSet, jobs: Iterable[JobResource]) -> dict[st
         if task.kind == KIND_RUN_JOB and task.job not in held and task.job in names
     }
     return {key: names[key] for key in sorted(started)}
+
+
+#: How a bricksmith task names a project shipped inside an installed package (:mod:`bricksmith.runner.project_ref`).
+PACKAGE_PREFIX = "package:"
+
+
+def _runs_bricksmith(job: JobResource) -> bool:
+    return any(task.kind == KIND_BRICKSMITH for task in _flatten(job.tasks))
+
+
+def unpinned_units(
+    settings: BundleSettings, jobs: Iterable[JobResource], owners: Mapping[str, Owner], findings: Findings
+) -> None:
+    """With a code artifact declared, report each unit that runs bricksmith tasks but pins no version."""
+    if settings.artifact is None:
+        return
+    running = {owner.unit for job in jobs if _runs_bricksmith(job) and (owner := owners.get(f"jobs.{job.key}"))}
+    for unit in settings.units:
+        if unit.name in running and not unit.version:
+            message = f"unit {unit.name} runs bricksmith tasks; pin the code artifact: version in [units.{unit.name}]"
+            findings.error("unpinned_unit", unit.name, message)
+
+
+def _project_argument(task: JobTask, reference: str) -> JobTask:
+    inner = _project_argument(task.inner, reference) if task.inner is not None else None
+    if task.kind != KIND_BRICKSMITH:
+        return replace(task, inner=inner)
+    parameters = tuple(reference if value == PROJECT_ROOT_REF else value for value in task.parameters)
+    return replace(task, parameters=parameters, inner=inner)
+
+
+def pin_artifact(resources: ResourceSet, settings: BundleSettings, unit: str) -> ResourceSet:
+    """Point the jobs of ``unit``'s slice at the code artifact version the unit pins; unchanged without a pin.
+
+    The ``[bundle] wheel`` dependency becomes the pinned artifact (added first to a job running bricksmith tasks
+    that lacks it), and every bricksmith task loads the project from the artifact's installed package instead of
+    the files synced to the unit's root.
+    """
+    spec = require_unit(settings, unit)
+    artifact: ArtifactSpec | None = settings.artifact
+    if spec is None or artifact is None or not spec.version:
+        return resources
+    pinned = artifact.reference(spec.version)
+    reference = PACKAGE_PREFIX + artifact.package
+
+    def pin(job: JobResource) -> JobResource:
+        dependencies = [pinned if item == settings.wheel else item for item in job.environment.dependencies]
+        if _runs_bricksmith(job) and pinned not in dependencies:
+            dependencies.insert(0, pinned)
+        environment = replace(job.environment, dependencies=tuple(dict.fromkeys(dependencies)))
+        tasks = tuple(_project_argument(task, reference) for task in job.tasks)
+        return replace(job, environment=environment, tasks=tasks)
+
+    return replace(resources, jobs=tuple(pin(job) for job in resources.jobs))
 
 
 def require_unit(settings: BundleSettings, unit: str | None) -> UnitSpec | None:
