@@ -481,8 +481,9 @@ from bricksmith.runner.ceiling import CeilingPolicy, TaskCeilings
 from bricksmith.runner.schedule import history_from_runs
 
 ceilings = TaskCeilings.from_history(history_from_runs(read_runs(log_path)), CeilingPolicy())
-summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io,
-                     ceilings=ceilings, cancel=stop_task)  # stop_task(task_id): your cancellation, optional
+summary = run_worker(
+    plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io, ceilings=ceilings, cancel=stop_task
+)  # stop_task(task_id): your cancellation, optional
 ```
 
 A task with at least `min_samples` (3) successful durations in the log gets the 95th percentile (nearest rank)
