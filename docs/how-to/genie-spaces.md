@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Genie spaces as code"
-description: "How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
+description: "How to declare a Genie space in Python with its full agent model, import an existing agent, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
 resource: "src/bricksmith/dab/genie.py"
-timestamp: "2026-12-06T10:30:00-03:00"
+timestamp: "2026-12-06T23:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -62,6 +62,75 @@ bricksmith bundle validate --project .          # counts genie_spaces and lists 
 bricksmith bundle resources --project . --json  # the serialized_space of each space
 ```
 
+## Declare the rest of the agent
+
+Genie Agents (formerly Genie spaces) carry more than tables and examples. Every block below is optional and renders
+into the documented `serialized_space` fields:
+
+```python
+from bricksmith.dab.genie import (
+    ExampleSql,
+    McpConnection,
+    QueryParameter,
+    SqlExpression,
+    SqlFilter,
+    SqlMeasure,
+    TableSource,
+)
+
+SALES = GenieSpaceSpec(
+    ...,
+    metric_views=(TableSource(identifier="ref.shared.revenue_metrics"),),  # data_sources.metric_views
+    examples=(
+        ExampleSql(  # a trusted parameterized query
+            "Sales in a region",
+            "SELECT SUM(amount) FROM orders WHERE region = :region",
+            parameters=(QueryParameter("region", "STRING", "The region", default=("North",)),),
+        ),
+    ),
+    filters=(SqlFilter("orders.amount > 1000", "high value orders", synonyms=("large orders",)),),
+    expressions=(SqlExpression("order_year", "YEAR(orders.order_date)", "year"),),
+    measures=(SqlMeasure("total_revenue", "SUM(orders.amount)", "total revenue", instruction="Use for revenue"),),
+    mcp_connections=(McpConnection("tickets", guidance="Use for support tickets", disabled_tools=("delete",)),),
+)
+```
+
+`ColumnConfig(..., exclude=True)` hides a column; `JoinSpec` also takes `instruction`, `left_alias` and
+`right_alias`. A parameter must appear as `:name` in its SQL. A space needs at least one table or metric view.
+
+Items keep a deployed id when they declare `uid` (32 lowercase hex): `ExampleSql`, `JoinSpec`, `Benchmark`, the SQL
+expressions, `SampleQuestion(question, uid)` and `SqlFunction(identifier, uid)` (plain strings still work in
+`sample_questions` and `functions`) and `instructions_uid`. Without `uid` the id derives from the content as before.
+
+Fields the model does not represent travel verbatim as `ExtraField(path, value)`: `value` is JSON text and `path`
+is dotted keys where `name[key]` selects the array item whose `id`, `identifier`, `column_name`,
+`connection_name`, `name` or `format` is `key`, for example `data_sources.tables[c.s.t].column_configs[day].x`. The
+Agent mode Unity Catalog volumes and subagents have no publicly documented serialized fields, so bricksmith does not
+model them; an imported agent keeps them as extra fields, and that path is unproven until a workspace confirms it.
+
+## Import an existing agent
+
+`bundle genie-import` writes a declaration from an agent built in the UI. It reads
+`GET /api/2.0/genie/spaces/{id}?include_serialized_space=true` (CAN EDIT on the agent, an explicit `--profile`)
+and never writes to the workspace:
+
+```bash
+bricksmith --profile <profile> bundle genie-import <space id> --project .            # preview the file
+bricksmith --profile <profile> bundle genie-import <space id> --project . --apply    # write genie/<key>.py
+bricksmith bundle genie-import --file agent.json --project . --key sales             # offline, from a saved response
+```
+
+The key derives from the title unless `--key` is given; `--output` chooses another project-relative `.py` file, and
+an existing file is never overwritten. Sources are literal identifiers and every item keeps its deployed `uid`, so the
+declaration renders the body it was imported from. Then list the file under `[bundle] genie_spaces` and bind the
+deployed agent as in [Adopt an existing space](#adopt-an-existing-space-instead-of-duplicating-it).
+
+| Finding | Meaning |
+|---|---|
+| `genie_import_unknown` (warning) | a field the model does not represent; kept as an `ExtraField` |
+| `genie_import_normalized` (warning) | the rendered declaration differs from the agent at that path (for example text split into lines differently); the first deploy rewrites it |
+| `genie_import_shape` (error, exit 4) | a shape the model cannot hold: a version other than 2, more than one text instruction, a join `sql` that is not the condition plus one relationship, a benchmark without exactly one SQL answer |
+
 ## What is rendered
 
 The body follows the Genie `serialized_space` schema version 2. Ids are 32 lowercase hex characters derived from the
@@ -87,11 +156,16 @@ deployed. Nothing is truncated silently.
 | Check | Code |
 |---|---|
 | A line over 25,000 characters, a description over 16,384 bytes, a repeated field over 10,000 items, more than 500 benchmarks | `genie_limit` |
-| No table source, an unknown task, a task with several outputs and no `output`, a malformed table or function identifier | `genie_source` |
+| No table or metric view source, an unknown task, a task with several outputs and no `output`, a malformed table or function identifier | `genie_source` |
 | Two identical items (same id), a table or column declared twice | `genie_duplicate` |
 | A join side that is not a declared source, an unknown relationship | `genie_join` |
 | A benchmark `id` that is not letters, digits, `_` or `-` starting with a letter | `genie_benchmark` |
 | An empty title, warehouse or text, a malformed key | `genie_empty`, `genie_key` |
+| A parameter that is not an identifier, repeated, absent from its SQL or with a malformed `type_hint` | `genie_parameter` |
+| A SQL expression with empty SQL or an alias that is not an identifier | `genie_snippet` |
+| A `uid` that is not 32 lowercase hex characters (a repeated one is `genie_duplicate`) | `genie_uid` |
+| An MCP connection without a name, or declared twice | `genie_mcp` |
+| An extra field that is not JSON, names a modeled field, is already rendered or reaches no object | `genie_extra` |
 | A declaration file outside the project, missing, failing to import or defining no space | `genie_load` |
 
 ## Deploy
@@ -140,6 +214,11 @@ databricks bundle deployment bind sales <space id>
 
 Bind it, run the preflight again, and the plan updates the space instead of creating a second one. Nothing is bound,
 renamed or deleted by bricksmith.
+
+When two or more deployed spaces already carry the declared title and the plan would `create` the declared space, the
+command also exits 4 and lists every candidate id (`ambiguities` in `--json`). Databricks does not keep titles unique,
+so bricksmith cannot choose for you: keep one space, delete or rename the others in the workspace, and run the
+`bind` call above with the id you kept. A declared space the plan only updates is never blocked by this check.
 
 ## Rehearse a candidate before the published space changes
 
@@ -196,10 +275,46 @@ or several matches is a usage error that lists the candidates.
   question is the verdict: `GOOD` is pass, `BAD` is fail, `NEEDS_REVIEW` is review. The run is compared question by
   question, by question text, with the latest stored run that finished: a question that went from pass to fail is a
   regression. Other changes, new questions and removed questions are listed without failing. A run that does not
-  finish `DONE` fails and is stored but never used as a baseline.
+  finish `DONE` fails and is stored but never used as a baseline. A question whose own result ended
+  `EVALUATION_FAILED` (Genie could not answer, or the benchmark SQL could not run) is a fail. `NEEDS_REVIEW` questions
+  are listed apart and never count as a pass.
+- **What a stored run keeps.** Besides the verdicts, each run stores per question the platform's assessment, its
+  assessment reasons (for example `EMPTY_RESULT` or `RESULT_MISSING_ROWS`), the SQL Genie generated and whether a
+  person set the assessment by hand, plus the run's `revision` (`--revision`, default the project's git `HEAD`), its
+  `target` (`--target`) and `mode`. `genie-rehearse` stamps its runs the same way.
 
-Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts and each change. The checks call the
-Databricks SDK, so they need the `sdk` extra.
+Any failure exits 4; `--json` prints every sample's verdict, the benchmark counts, the questions needing review, each
+question's details and each change. The checks call the Databricks SDK, so they need the `sdk` extra. Both commands
+need an explicit profile, or an explicit workspace host (`BRICKSMITH_<ENV>_WORKSPACE_HOST` with the token exported, as
+in CI); a fallback profile is never used.
+
+## Benchmark in CI and on a schedule
+
+The benchmark eval-run API (beta) grades **chat mode** only: it runs asynchronously, compares Genie's result with the
+benchmark SQL's result (`GOOD`, `BAD`, `NEEDS_REVIEW`) and keeps response details for one week, so the runs are copied
+into a table to last. Agent mode has no public grading API; every stored run says `mode = chat`, and agent-mode
+grading stays **unproven** until the platform offers it.
+
+- **Pull requests.** The template recipe `genie-benchmarks.yml` rehearses every agent the diff affects
+  (`bricksmith tasks affected --only genie_spaces`) with `bundle genie-rehearse --apply` and fails on a regression
+  against the published agent. Its runs are kept as a workflow artifact, not loaded into the production table: they
+  come from unmerged code and throwaway rehearsal spaces. See [the template's CI recipes](template.md#ci-recipes).
+- **Production, on a schedule.** A `benchmarks` usage table with `usage_run_benchmarks = True` first runs one
+  evaluation per `usage_spaces` id through the job's own workspace client, stores it under
+  `<usage_history>/<space id>/`, then loads every stored run. Schedule its job for the regression cadence you want; on
+  Databricks point `usage_history` at a Unity Catalog volume so the history outlives the run:
+
+```python
+class GenieBenchmarkRuns(GenieUsageTable):
+    usage = "benchmarks"
+    usage_spaces = ("<space-id>",)
+    usage_history = "/Volumes/<catalog>/<schema>/<volume>/genie"
+    usage_run_benchmarks = True
+```
+
+The rows of scheduled runs carry the space id in `space`; runs stored by `genie-test` carry the declaration key. A
+`regression` row is the signal a monitor or alert reads; the task itself does not fail on a regression, so the rows that
+explain it are always written.
 
 ## Track usage and feedback
 
@@ -212,7 +327,7 @@ writes nothing.
 |---|---|---|
 | `messages` | message: space, conversation, created time, status, `failed`, rating, `has_sql` | the Genie API, the recent conversations of each space |
 | `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer) | the Genie API and the portal's triage log |
-| `benchmarks` | question of each stored benchmark run, with its verdict and run time | the runs `bundle genie-test --benchmark` stores |
+| `benchmarks` | question of each stored benchmark run: verdict, run time, assessment, reasons, generated SQL, `manual`, `mode`, `revision`, `target` and `regression` | the runs `bundle genie-test --benchmark`, `genie-rehearse` or a scheduled `usage_run_benchmarks` task store |
 | `cost` | warehouse, day and SKU: usage quantity and list cost | `system.billing.usage` joined with `system.billing.list_prices` |
 
 ```python
@@ -246,7 +361,8 @@ Relative paths resolve against the run's working directory. Cost counts every qu
 warehouses dedicated to Genie, or read the number as an upper bound.
 
 **Message text stays out by default.** The question, the answer, the generated SQL (it can quote values a user typed),
-the triage note and the triage question excerpt are written as null. To keep them, set `usage_include_text = True` and
+the triage note and the triage question excerpt are written as null. Benchmark rows are not message text: their
+question and generated SQL answer an authored benchmark, so the `benchmarks` kind writes them without this policy. To keep them, set `usage_include_text = True` and
 list the restricted scopes in `usage_text_scopes = ("<catalog>.<schema>",)`. Text then goes only to a target whose
 `catalog.schema` is in that list. A target outside the list refuses to run before anything is read, so text never lands
 in an open schema by mistake.
@@ -255,7 +371,7 @@ in an open schema by mistake.
 [dashboards-as-code](dashboards-as-code.md) model. It has three pages:
 
 - **Usage:** messages, failures and negative ratings per day and space, and the rating split.
-- **Quality:** triage classes and decisions, and benchmark passes and failures per run.
+- **Quality:** triage classes and decisions, and benchmark passes, failures and questions needing review per run.
 - **Cost:** list cost and usage per day.
 
 It reads the four tables through their logical names (`genie_messages`, `genie_feedback`, `genie_benchmarks` and

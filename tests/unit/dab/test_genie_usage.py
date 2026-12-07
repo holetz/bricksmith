@@ -117,6 +117,9 @@ def test_the_kind_fixes_schema_keys_and_primary_key() -> None:
         ({"usage": "benchmarks"}, "needs usage_history"),
         ({"usage": "cost"}, "needs usage_warehouses"),
         ({"usage": "cost", "usage_warehouses": ("w1'; DROP",)}, "usage_warehouses has malformed"),
+        ({"usage": "benchmarks", "usage_history": "h", "usage_run_benchmarks": "yes"}, "must be True or False"),
+        ({"usage": "benchmarks", "usage_history": "h", "usage_run_benchmarks": True}, "needs usage = 'benchmarks' and"),
+        ({"usage": "messages", "usage_spaces": ("sp1",), "usage_run_benchmarks": True}, "usage_run_benchmarks needs"),
         ({"usage": "messages", "schema": {"a": "string"}}, "derives ['schema'] from usage"),
         ({"usage": "messages", "keys": ("a",)}, "derives ['keys'] from usage"),
     ],
@@ -263,6 +266,96 @@ def test_benchmark_rows_come_from_stored_runs(tmp_path: Path) -> None:
     assert usage.collect(other, sources(), "main.ops.b") == []
 
 
+def _store(folder: Path, name: str, run: dict[str, Any]) -> None:
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / name).write_text(json.dumps(run), encoding="utf-8")
+
+
+def test_benchmark_rows_carry_details_provenance_and_regressions(tmp_path: Path) -> None:
+    history = tmp_path / "genie"
+    old = {
+        "run_id": "r1",
+        "space": "sales",
+        "space_id": "sp1",
+        "status": "DONE",
+        "verdicts": {"q1": "pass", "q2": "pass"},
+    }
+    _store(history / "sales", "20260101T000000Z-r1.json", old)
+    results = {
+        "q1": {"assessment": "BAD", "reasons": ["EMPTY_RESULT", "LLM_JUDGE_OTHER"], "sql": "SELECT 1", "manual": False},
+        "q2": {"assessment": "NEEDS_REVIEW", "reasons": [], "sql": "", "manual": True},
+    }
+    new = {
+        "run_id": "r2", "space": "sales", "space_id": "sp1", "status": "DONE", "mode": "chat", "revision": "abc",
+        "target": "prod", "verdicts": {"q1": "fail", "q2": "review"}, "results": results,
+    }  # fmt: skip
+    _store(history / "sales", "20260102T000000Z-r2.json", new)
+    other = {"run_id": "r9", "space": "x", "space_id": "sp2", "status": "DONE", "verdicts": {"q1": "fail"}}
+    _store(history / "x", "20260103T000000Z-r9.json", other)
+    rows = usage.collect(usage_options_of({"usage": "benchmarks", "usage_history": str(history)}), sources(), "m.o.b")
+    by = {(row["run_id"], row["question"]): row for row in rows}
+    assert by["r1", "q1"]["assessment"] is None
+    assert by["r1", "q1"]["revision"] is None
+    assert by["r1", "q1"]["regression"] is False
+    assert by["r2", "q1"]["regression"] is True  # passed in r1 and fails in r2
+    assert by["r2", "q1"]["reasons"] == "EMPTY_RESULT,LLM_JUDGE_OTHER"
+    assert (by["r2", "q1"]["sql"], by["r2", "q1"]["mode"], by["r2", "q1"]["target"]) == ("SELECT 1", "chat", "prod")
+    assert by["r2", "q2"]["regression"] is False  # review is not a pass and not a fail
+    assert (by["r2", "q2"]["manual"], by["r2", "q2"]["sql"]) == (True, None)
+    assert by["r9", "q1"]["regression"] is False  # another space has no previous run
+    assert set(rows[0]) == set(SCHEMAS["benchmarks"])
+
+
+class FakeEval:
+    """A benchmark eval-run port that finishes at once with one question per space."""
+
+    def __init__(self) -> None:
+        self.started: list[str] = []
+
+    def start_eval(self, space_id: str) -> str:
+        self.started.append(space_id)
+        return f"run-{space_id}"
+
+    def eval_run(self, space_id: str, run_id: str) -> Any:  # noqa: ANN401, ARG002 - the port's signature
+        from bricksmith.dab.genie_quality import EvalRun  # noqa: PLC0415
+
+        return EvalRun(run_id, "DONE")
+
+    def eval_results(self, space_id: str, run_id: str) -> list[Any]:  # noqa: ARG002 - the port's signature
+        from bricksmith.dab.genie_quality import EvalResult  # noqa: PLC0415
+
+        return [EvalResult("q1", "GOOD", sql=f"SELECT '{space_id}'")]
+
+
+def test_a_scheduled_task_runs_one_evaluation_per_space_before_loading(tmp_path: Path) -> None:
+    port = FakeEval()
+    chosen = usage_options_of({
+        "usage": "benchmarks", "usage_history": str(tmp_path), "usage_spaces": ("sp1", "sp2"),
+        "usage_run_benchmarks": True,
+    })  # fmt: skip
+    found = usage.UsageSources(quality=lambda: port, target="prod", now=lambda: NOW)  # type: ignore[arg-type, return-value]
+    rows = usage.collect(chosen, found, "m.o.b")
+    assert port.started == ["sp1", "sp2"]
+    assert sorted(path.parent.name for path in tmp_path.rglob("*.json")) == ["sp1", "sp2"]
+    assert [(row["space_id"], row["verdict"], row["target"], row["sql"]) for row in rows] == [
+        ("sp1", "pass", "prod", "SELECT 'sp1'"), ("sp2", "pass", "prod", "SELECT 'sp2'"),
+    ]  # fmt: skip
+    with pytest.raises(ValidationError, match="needs a benchmark eval-run source"):
+        usage.collect(chosen, usage.UsageSources(), "m.o.b")
+
+
+def test_default_sources_give_a_scheduled_task_the_eval_port_and_the_target() -> None:
+    chosen = usage_options_of({
+        "usage": "benchmarks", "usage_history": "h", "usage_spaces": ("sp1",), "usage_run_benchmarks": True,
+    })  # fmt: skip
+    context: Any = SimpleNamespace(**vars(ctx()), execution=SimpleNamespace(bundle_target="prod"))
+    found = usage.default_sources(context, chosen)
+    assert found.quality is not None
+    assert found.target == "prod"
+    plain = usage.default_sources(ctx(), usage_options_of({"usage": "benchmarks", "usage_history": "h"}))
+    assert (plain.quality, plain.target) == (None, "")
+
+
 def test_cost_reads_only_the_declared_warehouses() -> None:
     seen: list[str] = []
 
@@ -367,6 +460,8 @@ def test_the_dashboard_passes_the_widget_checks_and_reads_only_the_usage_tables(
     assert "{{" not in queries
     assert "FROM cat.ops.genie_cost" in queries
     assert dashboard.display_name == "Genie usage"
+    bench = next(dataset for dataset in dashboard.datasets if dataset.name == "benchmarks")
+    assert "AS review" in bench.sql
 
 
 def test_the_dashboard_takes_the_project_logical_names() -> None:

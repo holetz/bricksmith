@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -38,6 +39,7 @@ if TYPE_CHECKING:
     from bricksmith.runner.metrics import SparkMetrics
     from bricksmith.runner.partial import PartialStore
     from bricksmith.runner.periods import PeriodInspector
+    from bricksmith.runner.proof import LadderResult
     from bricksmith.runner.report import RunReport
 
 
@@ -491,10 +493,12 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     externals: ExternalProvider | None = None,
     *,
     ceiling: float | None = None,
+    proof: LadderResult | None = None,
 ) -> int:
     """Authorize, validate and run ``plan``; print and optionally save the report; return the exit code.
 
-    With a ``ceiling`` (seconds) no task starts once it has passed, and a run it stopped fails.
+    With a ``ceiling`` (seconds) no task starts once it has passed, and a run it stopped fails. A ``proof`` (the
+    ladder the paid load passed or was waived) is shown in the summary and carried in the report.
     """
     resolved = context_from_args(args)
     context = with_slice(resolved, args.project, getattr(args, "slice", None))
@@ -519,9 +523,13 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
         spark_metrics=spark_metrics_of(io) if getattr(args, "spark_metrics", False) else None,
         ceiling=ceiling,
     )
+    if proof is not None:
+        report = replace(report, proof=proof.to_dict())
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
     summary = run_summary(report)
+    if proof is not None:
+        summary += f"\n{proof.line()}"
     summary += staged_summary(reviewed, report, dry_run=args.dry_run)
     chosen = context.slice if context is not resolved else None
     if chosen is not None:
@@ -547,6 +555,7 @@ def apply_plans(  # noqa: PLR0913 - the run's sources and its ceiling
     externals: ExternalProvider | None = None,
     *,
     ceiling: float | None = None,
+    proof: LadderResult | None = None,
 ) -> int:
     """Apply ``plans`` in order (a ``--period`` range, oldest first); stop at the first that does not succeed.
 
@@ -561,7 +570,7 @@ def apply_plans(  # noqa: PLR0913 - the run's sources and its ceiling
         if left is not None and left <= 0:
             sys.stderr.write(f"ceiling of {ceiling:g} s reached before period {_label(plan)}\n")
             return EXIT_RUN_FAILED
-        code = apply_from_args(args, plan, graph, table_io, externals, ceiling=left)
+        code = apply_from_args(args, plan, graph, table_io, externals, ceiling=left, proof=proof)
         if code != EXIT_OK:
             return code
     return EXIT_OK

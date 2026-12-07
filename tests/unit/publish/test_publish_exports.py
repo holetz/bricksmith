@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import subprocess
 import sys
 
 import bricksmith.publish as publish_package
@@ -14,4 +15,6 @@ def test_the_package_exports_publication_rollback_and_the_retention_declaration(
 
 
 def test_importing_the_package_loads_no_spark() -> None:
-    assert "pyspark" not in sys.modules
+    """Checked in a fresh interpreter: ``sys.modules`` of this process holds whatever earlier tests imported."""
+    code = "import sys, bricksmith.publish; sys.exit(1 if 'pyspark' in sys.modules else 0)"
+    assert subprocess.run([sys.executable, "-c", code], check=False).returncode == 0

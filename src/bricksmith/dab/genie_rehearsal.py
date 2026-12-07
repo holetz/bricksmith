@@ -257,6 +257,8 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     id_keys: Mapping[str, str] | None = None,
     keep: bool = False,
     timeout: float = 1200.0,
+    revision: str = "",
+    target: str = "",
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
 ) -> RehearsalReport:
     """Create or adopt the rehearsal space, benchmark it and the published space, compare, and trash the rehearsal.
@@ -266,7 +268,8 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     space's own benchmark ids, so a benchmark reworded since the deploy still meets its candidate; a benchmark with
     no known id keeps its text as key.
 
-    Results are stored under ``history/candidate`` and ``history/published``. The published space is only read.
+    Results are stored under ``history/candidate`` and ``history/published``, stamped with ``revision`` and ``target``.
+    The published space is only read.
     """
     report = RehearsalReport(plan)
     if not plan.ready:
@@ -278,20 +281,18 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     else:
         rehearsal_id = port.create(space, plan.title, warehouse_id)
     report.rehearsal_id = rehearsal_id
+
+    def bench(space_id: str, folder: str, run_keys: Mapping[str, str] | None = keys) -> BenchmarkResult:
+        return run_benchmark(
+            port, (space.key, space_id), history / folder,
+            timeout=timeout, keys=run_keys, revision=revision, target=target, now=now,
+        )  # fmt: skip
+
     try:
-        report.candidate = run_benchmark(
-            port, (space.key, rehearsal_id), history / "candidate", timeout=timeout, keys=keys, now=now
-        )
+        report.candidate = bench(rehearsal_id, "candidate")
         if plan.published_id:
             published_keys = _published_keys(port, plan.published_id, keys, id_keys, report)
-            report.published = run_benchmark(
-                port,
-                (space.key, plan.published_id),
-                history / "published",
-                timeout=timeout,
-                keys=published_keys,
-                now=now,
-            )
+            report.published = bench(plan.published_id, "published", published_keys)
         if report.candidate.status == DONE and (report.published is None or report.published.status == DONE):
             report.comparison = compare_candidate(
                 report.published.verdicts if report.published else None, report.candidate.verdicts
@@ -343,9 +344,9 @@ class SdkRehearsal(SdkGenieQuality):
 
 
 def connect(context: ExecutionContext) -> RehearsalPort:
-    """Build the SDK adapter for the context's explicit profile (never a fallback profile)."""
-    if context.profile is None:
-        msg = "genie-rehearse --apply needs an explicit Databricks profile: pass --profile"
+    """Build the SDK adapter for the context's explicit profile or workspace host (never a fallback profile)."""
+    if context.profile is None and context.host is None:
+        msg = "genie-rehearse --apply needs an explicit Databricks profile or workspace host: pass --profile"
         raise ConfigError(msg)
     from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration loaded where used
 

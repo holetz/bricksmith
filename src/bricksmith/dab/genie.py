@@ -39,7 +39,49 @@ RELATIONSHIPS: Final = ("ONE_TO_ONE", "ONE_TO_MANY", "MANY_TO_ONE", "MANY_TO_MAN
 _KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 _IDENTIFIER = re.compile(r"[^.\s]+\.[^.\s]+\.[^.\s]+")
 _BENCHMARK_ID = re.compile(r"[A-Za-z][A-Za-z0-9_-]*")
+_UID = re.compile(r"[0-9a-f]{32}")
+_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_TYPE_HINT = re.compile(r"[A-Z][A-Z_]*")
 _ID_LENGTH = 32
+#: The array item fields an :class:`ExtraField` path selector ``name[key]`` matches, first present wins.
+SELECTORS: Final = ("id", "identifier", "column_name", "connection_name", "name", "format")
+_COLUMN = frozenset(
+    {"column_name", "description", "synonyms", "enable_format_assistance", "enable_entity_matching", "exclude"}
+)
+_SNIPPET = frozenset({"id", "sql", "display_name", "synonyms", "instruction"})
+_SIDE = frozenset({"identifier", "alias"})
+#: Every key the model renders, by shape path (``[]`` marks an array item); the rest travels as an ExtraField.
+SCHEMA: Final[dict[str, frozenset[str]]] = {
+    "": frozenset({"version", "config", "data_sources", "instructions", "benchmarks"}),
+    "config": frozenset({"sample_questions"}),
+    "config.sample_questions[]": frozenset({"id", "question"}),
+    "data_sources": frozenset({"tables", "metric_views", "mcp_connections"}),
+    "data_sources.tables[]": frozenset({"identifier", "description", "column_configs"}),
+    "data_sources.tables[].column_configs[]": _COLUMN,
+    "data_sources.metric_views[]": frozenset({"identifier", "description", "column_configs"}),
+    "data_sources.metric_views[].column_configs[]": _COLUMN,
+    "data_sources.mcp_connections[]": frozenset({"connection_name", "guidance", "disabled_tools"}),
+    "instructions": frozenset(
+        {"text_instructions", "example_question_sqls", "sql_functions", "join_specs", "sql_snippets"}
+    ),
+    "instructions.text_instructions[]": frozenset({"id", "content"}),
+    "instructions.example_question_sqls[]": frozenset({"id", "question", "sql", "usage_guidance", "parameters"}),
+    "instructions.example_question_sqls[].parameters[]": frozenset(
+        {"name", "type_hint", "description", "default_value"}
+    ),
+    "instructions.example_question_sqls[].parameters[].default_value": frozenset({"values"}),
+    "instructions.sql_functions[]": frozenset({"id", "identifier"}),
+    "instructions.join_specs[]": frozenset({"id", "left", "right", "sql", "comment", "instruction"}),
+    "instructions.join_specs[].left": _SIDE,
+    "instructions.join_specs[].right": _SIDE,
+    "instructions.sql_snippets": frozenset({"filters", "expressions", "measures"}),
+    "instructions.sql_snippets.filters[]": _SNIPPET,
+    "instructions.sql_snippets.expressions[]": _SNIPPET | {"alias"},
+    "instructions.sql_snippets.measures[]": _SNIPPET | {"alias"},
+    "benchmarks": frozenset({"questions"}),
+    "benchmarks.questions[]": frozenset({"id", "question", "answer"}),
+    "benchmarks.questions[].answer[]": frozenset({"format", "content"}),
+}
 
 
 @dataclass(frozen=True)
@@ -51,6 +93,7 @@ class ColumnConfig:
     synonyms: tuple[str, ...] = ()
     format_assistance: bool = False
     entity_matching: bool = False
+    exclude: bool = False
 
 
 @dataclass(frozen=True)
@@ -68,12 +111,27 @@ class TableSource:
 
 
 @dataclass(frozen=True)
+class QueryParameter:
+    """A ``:name`` parameter of an example query; ``default`` holds its default values."""
+
+    name: str
+    type_hint: str = "STRING"
+    description: str = ""
+    default: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class ExampleSql:
-    """A question with the SQL that answers it."""
+    """A question with the SQL that answers it; ``parameters`` make it a trusted parameterized query.
+
+    ``uid`` is the deployed 32-hex id kept verbatim (an imported agent); empty derives the id from the content.
+    """
 
     question: str
     sql: str
     usage_guidance: str = ""
+    parameters: tuple[QueryParameter, ...] = ()
+    uid: str = ""
 
 
 @dataclass(frozen=True)
@@ -85,6 +143,10 @@ class JoinSpec:
     condition: str
     relationship: str = "MANY_TO_ONE"
     comment: str = ""
+    instruction: str = ""
+    left_alias: str = ""
+    right_alias: str = ""
+    uid: str = ""
 
 
 @dataclass(frozen=True)
@@ -98,6 +160,79 @@ class Benchmark:
     question: str
     sql: str
     id: str = ""
+    uid: str = ""
+
+
+@dataclass(frozen=True)
+class SampleQuestion:
+    """A sample question with its deployed id; a plain string in ``sample_questions`` derives the id."""
+
+    question: str
+    uid: str = ""
+
+
+@dataclass(frozen=True)
+class SqlFunction:
+    """A Unity Catalog function with its deployed id; a plain string in ``functions`` derives the id."""
+
+    identifier: str
+    uid: str = ""
+
+
+@dataclass(frozen=True)
+class SqlFilter:
+    """A reusable boolean condition (a filter SQL expression)."""
+
+    sql: str
+    display_name: str = ""
+    synonyms: tuple[str, ...] = ()
+    instruction: str = ""
+    uid: str = ""
+
+
+@dataclass(frozen=True)
+class SqlExpression:
+    """A reusable per-row field (a dimension SQL expression) named ``alias``."""
+
+    alias: str
+    sql: str
+    display_name: str = ""
+    synonyms: tuple[str, ...] = ()
+    instruction: str = ""
+    uid: str = ""
+
+
+@dataclass(frozen=True)
+class SqlMeasure:
+    """A reusable aggregation (a measure SQL expression) named ``alias``."""
+
+    alias: str
+    sql: str
+    display_name: str = ""
+    synonyms: tuple[str, ...] = ()
+    instruction: str = ""
+    uid: str = ""
+
+
+@dataclass(frozen=True)
+class McpConnection:
+    """An MCP connection the agent can use in Agent mode; ``disabled_tools`` turns tools off."""
+
+    connection_name: str
+    guidance: str = ""
+    disabled_tools: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class ExtraField:
+    """A serialized field the model does not represent, kept verbatim.
+
+    ``path`` is dotted object keys; ``name[key]`` selects the array item whose first :data:`SELECTORS` field equals
+    ``key``. ``value`` is JSON text. The import writes one for every unknown field so nothing is dropped.
+    """
+
+    path: str
+    value: str
 
 
 @dataclass(frozen=True)
@@ -105,7 +240,9 @@ class GenieSpaceSpec:
     """One Genie space.
 
     ``warehouse_id`` may be a bundle variable reference. ``instructions`` are lines of the space's single text
-    instruction. ``functions`` are Unity Catalog function identifiers. ``targets`` limits the deploy targets.
+    instruction (``instructions_uid`` keeps its deployed id). ``functions`` are Unity Catalog function identifiers.
+    ``filters``, ``expressions`` and ``measures`` are SQL expressions, ``mcp_connections`` Agent mode tools and
+    ``extra`` serialized fields the model does not represent. ``targets`` limits the deploy targets.
     """
 
     key: str
@@ -117,10 +254,17 @@ class GenieSpaceSpec:
     instructions: tuple[str, ...] = ()
     examples: tuple[ExampleSql, ...] = ()
     joins: tuple[JoinSpec, ...] = ()
-    functions: tuple[str, ...] = ()
-    sample_questions: tuple[str, ...] = ()
+    functions: tuple[str | SqlFunction, ...] = ()
+    sample_questions: tuple[str | SampleQuestion, ...] = ()
     benchmarks: tuple[Benchmark, ...] = ()
     targets: tuple[str, ...] = ()
+    metric_views: tuple[TableSource, ...] = ()
+    filters: tuple[SqlFilter, ...] = ()
+    expressions: tuple[SqlExpression, ...] = ()
+    measures: tuple[SqlMeasure, ...] = ()
+    mcp_connections: tuple[McpConnection, ...] = ()
+    instructions_uid: str = ""
+    extra: tuple[ExtraField, ...] = ()
 
 
 def space_id(space_key: str, kind: str, *parts: str) -> str:
@@ -178,6 +322,17 @@ class _Render:
         self.ids.add(item)
         return item
 
+    def item_id(self, uid: str, kind: str, *parts: str) -> str:
+        """Return ``uid`` verbatim when declared (checked and unique), else the content-derived id."""
+        if not uid:
+            return self.new_id(kind, *parts)
+        if not _UID.fullmatch(uid):
+            self.fail("genie_uid", f"uid {uid!r} of a {kind} must be 32 lowercase hex characters")
+        if uid in self.ids:
+            self.fail("genie_duplicate", f"two entries share the uid {uid!r}")
+        self.ids.add(uid)
+        return uid
+
     def text(self, value: str, what: str) -> list[str]:
         if not value.strip():
             self.fail("genie_empty", f"{what} is empty")
@@ -185,6 +340,12 @@ class _Render:
         if any(len(line) > MAX_STRING for line in lines):
             self.fail("genie_limit", f"{what} has a line over {MAX_STRING} characters")
         return lines
+
+    def words(self, values: Iterable[str], what: str) -> list[str]:
+        found = sorted({item for item in values if item})
+        for item in found:
+            self.text(item, what)
+        return found
 
     def check_count(self, name: str, count: int, limit: int = MAX_ITEMS) -> None:
         if count > limit:
@@ -217,32 +378,39 @@ class _Render:
             return ""
         return physical[names[0]]
 
-    def sources(self) -> tuple[list[dict[str, Any]], dict[str, str]]:
-        tables: dict[str, dict[str, Any]] = {}
+    def sources(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]], dict[str, str]]:
         refs: dict[str, str] = {}
-        columns_seen: set[tuple[str, str]] = set()
-        for source in self.spec.sources:
+        seen: set[str] = set()
+        tables = self.source_list(self.spec.sources, refs, seen)
+        views = self.source_list(self.spec.metric_views, refs, seen)
+        return tables, views, refs
+
+    def source_list(self, sources: Iterable[TableSource], refs: dict[str, str], seen: set[str]) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for source in sources:
             identifier = self.resolve(source)
             if not identifier:
                 continue
-            if identifier in tables:
+            if identifier in seen:
                 self.fail("genie_duplicate", f"table {identifier} is declared twice")
                 continue
+            seen.add(identifier)
             refs[source.task or source.identifier] = identifier
             refs.setdefault(identifier, identifier)
             entry: dict[str, Any] = {"identifier": identifier}
             if source.description:
                 entry["description"] = self.text(source.description, f"description of {identifier}")
             configs: list[dict[str, Any]] = []
+            names: set[str] = set()
             for column in source.columns:
-                if (identifier, column.name) in columns_seen:
+                if column.name in names:
                     self.fail("genie_duplicate", f"column {identifier}.{column.name} is configured twice")
-                columns_seen.add((identifier, column.name))
+                names.add(column.name)
                 configs.append(self.column(identifier, column))
             if configs:
                 entry["column_configs"] = sorted(configs, key=lambda c: c["column_name"])
-            tables[identifier] = entry
-        return [tables[key] for key in sorted(tables)], refs
+            found[identifier] = entry
+        return [found[key] for key in sorted(found)]
 
     def column(self, identifier: str, column: ColumnConfig) -> dict[str, Any]:
         if not column.name:
@@ -250,16 +418,37 @@ class _Render:
         config: dict[str, Any] = {"column_name": column.name}
         if column.description:
             config["description"] = self.text(column.description, f"description of {identifier}.{column.name}")
-        synonyms = sorted({item for item in column.synonyms if item})
-        for item in synonyms:
-            self.text(item, f"a synonym of {identifier}.{column.name}")
+        synonyms = self.words(column.synonyms, f"a synonym of {identifier}.{column.name}")
         if synonyms:
             config["synonyms"] = synonyms
         if column.format_assistance:
             config["enable_format_assistance"] = True
         if column.entity_matching:
             config["enable_entity_matching"] = True
+        if column.exclude:
+            config["exclude"] = True
         return config
+
+    def connections(self) -> list[dict[str, Any]]:
+        found: dict[str, dict[str, Any]] = {}
+        for connection in self.spec.mcp_connections:
+            name = connection.connection_name
+            if not name.strip():
+                self.fail("genie_mcp", "an MCP connection has no connection_name")
+                continue
+            if name in found:
+                self.fail("genie_mcp", f"MCP connection {name!r} is declared twice")
+                continue
+            entry: dict[str, Any] = {"connection_name": name}
+            if connection.guidance:
+                if len(connection.guidance) > MAX_STRING:
+                    self.fail("genie_limit", f"guidance of MCP connection {name!r} is over {MAX_STRING} characters")
+                entry["guidance"] = connection.guidance
+            tools = self.words(connection.disabled_tools, f"a disabled tool of MCP connection {name!r}")
+            if tools:
+                entry["disabled_tools"] = tools
+            found[name] = entry
+        return [found[key] for key in sorted(found)]
 
     # -- instructions --------------------------------------------------------------------------
 
@@ -274,9 +463,9 @@ class _Render:
                 self.fail("genie_join", f"relationship {join.relationship!r} must be one of {', '.join(RELATIONSHIPS)}")
             left, right = (str(side) for side in sides)
             entry: dict[str, Any] = {
-                "id": self.new_id("join", left, right, join.condition),
-                "left": {"identifier": left, "alias": _alias(left)},
-                "right": {"identifier": right, "alias": _alias(right)},
+                "id": self.item_id(join.uid, "join", left, right, join.condition),
+                "left": {"identifier": left, "alias": join.left_alias or _alias(left)},
+                "right": {"identifier": right, "alias": join.right_alias or _alias(right)},
                 "sql": [
                     "".join(self.text(join.condition, f"join condition {left} -> {right}")),
                     f"--rt=FROM_RELATIONSHIP_TYPE_{join.relationship}--",
@@ -284,51 +473,134 @@ class _Render:
             }
             if join.comment:
                 entry["comment"] = self.text(join.comment, f"comment of join {left} -> {right}")
+            if join.instruction:
+                entry["instruction"] = self.text(join.instruction, f"instruction of join {left} -> {right}")
             found.append(entry)
         return sorted(found, key=lambda e: e["id"])
 
-    def instructions(self, refs: dict[str, str]) -> dict[str, Any]:
-        body: dict[str, Any] = {}
-        if self.spec.instructions:
-            content = [line for text in self.spec.instructions for line in self.text(text, "an instruction line")]
-            body["text_instructions"] = [{"id": self.new_id("text", *self.spec.instructions), "content": content}]
+    def parameters(self, example: ExampleSql) -> list[dict[str, Any]]:
+        found: list[dict[str, Any]] = []
+        names: set[str] = set()
+        where = f"example {example.question!r}"
+        for parameter in example.parameters:
+            if not _NAME.fullmatch(parameter.name):
+                self.fail("genie_parameter", f"parameter {parameter.name!r} of {where} is not an identifier")
+            elif parameter.name in names:
+                self.fail("genie_parameter", f"parameter {parameter.name!r} of {where} is declared twice")
+            elif not re.search(rf"(?<![:\w]):{parameter.name}(?!\w)", example.sql):
+                self.fail(
+                    "genie_parameter", f"parameter {parameter.name!r} of {where} is not used as :{parameter.name}"
+                )
+            names.add(parameter.name)
+            if not _TYPE_HINT.fullmatch(parameter.type_hint):
+                self.fail("genie_parameter", f"type_hint {parameter.type_hint!r} of {where} must be an uppercase name")
+            entry: dict[str, Any] = {"name": parameter.name, "type_hint": parameter.type_hint}
+            if parameter.description:
+                entry["description"] = self.text(parameter.description, f"description of parameter {parameter.name}")
+            if parameter.default:
+                for value in parameter.default:
+                    if len(value) > MAX_STRING:
+                        self.fail(
+                            "genie_limit", f"a default of parameter {parameter.name} is over {MAX_STRING} characters"
+                        )
+                entry["default_value"] = {"values": list(parameter.default)}
+            found.append(entry)
+        return found
+
+    def examples(self) -> list[dict[str, Any]]:
         examples: list[dict[str, Any]] = []
         for example in self.spec.examples:
             entry: dict[str, Any] = {
-                "id": self.new_id("example", example.question, example.sql),
+                "id": self.item_id(example.uid, "example", example.question, example.sql),
                 "question": self.text(example.question, "an example question"),
                 "sql": self.text(example.sql, f"the SQL of example {example.question!r}"),
             }
             if example.usage_guidance:
                 entry["usage_guidance"] = self.text(example.usage_guidance, "an example's usage guidance")
+            parameters = self.parameters(example)
+            if parameters:
+                entry["parameters"] = parameters
             examples.append(entry)
-        if examples:
-            self.check_count("examples", len(examples))
-            body["example_question_sqls"] = sorted(examples, key=lambda e: e["id"])
-        functions = []
-        for identifier in sorted(set(self.spec.functions)):
+        self.check_count("examples", len(examples))
+        return sorted(examples, key=lambda e: e["id"])
+
+    def snippet(self, kind: str, item: SqlFilter | SqlExpression | SqlMeasure) -> dict[str, Any]:
+        alias = None if isinstance(item, SqlFilter) else item.alias
+        label = item.display_name or alias or item.sql
+        if not item.sql.strip():
+            self.fail("genie_snippet", f"{kind} {label!r} has empty SQL")
+        sql = _lines(item.sql)
+        if any(len(line) > MAX_STRING for line in sql):
+            self.fail("genie_limit", f"the SQL of {kind} {label!r} has a line over {MAX_STRING} characters")
+        entry: dict[str, Any] = {
+            "id": self.item_id(item.uid, kind, alias or "", item.sql, item.display_name),
+            "sql": sql,
+        }
+        if alias and not _NAME.fullmatch(alias):
+            self.fail("genie_snippet", f"alias {alias!r} of {kind} {label!r} is not an identifier")
+        if alias:
+            entry["alias"] = alias
+        if item.display_name:
+            entry["display_name"] = item.display_name
+        synonyms = self.words(item.synonyms, f"a synonym of {kind} {label!r}")
+        if synonyms:
+            entry["synonyms"] = synonyms
+        if item.instruction:
+            entry["instruction"] = self.text(item.instruction, f"instruction of {kind} {label!r}")
+        return entry
+
+    def snippets(self) -> dict[str, Any]:
+        groups = {
+            "filters": [self.snippet("filter", item) for item in self.spec.filters],
+            "expressions": [self.snippet("expression", item) for item in self.spec.expressions],
+            "measures": [self.snippet("measure", item) for item in self.spec.measures],
+        }
+        for name, items in groups.items():
+            self.check_count(name, len(items))
+        return {name: sorted(items, key=lambda e: e["id"]) for name, items in groups.items() if items}
+
+    def functions(self) -> list[dict[str, Any]]:
+        declared = {
+            (item, "") if isinstance(item, str) else (item.identifier, item.uid) for item in self.spec.functions
+        }
+        found = []
+        for identifier, uid in sorted(declared):
             if not _IDENTIFIER.fullmatch(identifier):
                 self.fail("genie_source", f"function {identifier!r} must be catalog.schema.function")
-            functions.append({"id": self.new_id("function", identifier), "identifier": identifier})
-        if functions:
-            body["sql_functions"] = sorted(functions, key=lambda e: e["id"])
-        joins = self.joins(refs)
-        if joins:
-            body["join_specs"] = joins
+            found.append({"id": self.item_id(uid, "function", identifier), "identifier": identifier})
+        return sorted(found, key=lambda e: (e["id"], e["identifier"]))
+
+    def instructions(self, refs: dict[str, str]) -> dict[str, Any]:
+        body: dict[str, Any] = {}
+        if self.spec.instructions:
+            content = [line for text in self.spec.instructions for line in self.text(text, "an instruction line")]
+            uid = self.item_id(self.spec.instructions_uid, "text", *self.spec.instructions)
+            body["text_instructions"] = [{"id": uid, "content": content}]
+        sections = {
+            "example_question_sqls": self.examples(),
+            "sql_functions": self.functions(),
+            "join_specs": self.joins(refs),
+            "sql_snippets": self.snippets(),
+        }
+        body.update({name: value for name, value in sections.items() if value})
         return body
 
     def benchmark_id(self, item: Benchmark) -> str:
+        if item.id and not _BENCHMARK_ID.fullmatch(item.id):
+            self.fail("genie_benchmark", f"benchmark id {item.id!r} must match {_BENCHMARK_ID.pattern}")
+        if item.uid:
+            return self.item_id(item.uid, "benchmark")
         if not item.id:
             return self.new_id("benchmark", item.question, item.sql)
-        if not _BENCHMARK_ID.fullmatch(item.id):
-            self.fail("genie_benchmark", f"benchmark id {item.id!r} must match {_BENCHMARK_ID.pattern}")
         return self.new_id("benchmark-id", item.id)
 
     def questions(self) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
-        samples = [
-            {"id": self.new_id("sample", question), "question": self.text(question, "a sample question")}
-            for question in self.spec.sample_questions
-        ]
+        samples = []
+        for item in self.spec.sample_questions:
+            question, uid = (item, "") if isinstance(item, str) else (item.question, item.uid)
+            samples.append(
+                {"id": self.item_id(uid, "sample", question), "question": self.text(question, "a sample question")}
+            )
         benchmarks = [
             {
                 "id": self.benchmark_id(item),
@@ -344,20 +616,56 @@ class _Render:
         return sorted(samples, key=lambda e: e["id"]), sorted(benchmarks, key=lambda e: e["id"])
 
     def body(self) -> dict[str, Any]:
-        tables, refs = self.sources()
-        if not tables:
-            self.fail("genie_source", "a space needs at least one table source")
+        tables, views, refs = self.sources()
+        if not tables and not views:
+            self.fail("genie_source", "a space needs at least one table or metric view source")
         self.check_count("tables", len(tables))
+        self.check_count("metric_views", len(views))
+        connections = self.connections()
         samples, benchmarks = self.questions()
         instructions = self.instructions(refs)
-        body: dict[str, Any] = {"version": SPACE_VERSION, "data_sources": {"tables": tables}}
+        sources: dict[str, Any] = {"tables": tables}
+        if views:
+            sources["metric_views"] = views
+        if connections:
+            sources["mcp_connections"] = connections
+        body: dict[str, Any] = {"version": SPACE_VERSION, "data_sources": sources}
         if samples:
             body["config"] = {"sample_questions": samples}
         if instructions:
             body["instructions"] = instructions
         if benchmarks:
             body["benchmarks"] = {"questions": benchmarks}
+        for extra in self.spec.extra:
+            self.place(body, extra)
         return body
+
+    def place(self, body: dict[str, Any], extra: ExtraField) -> None:
+        """Insert one kept field; a path the model renders, or that reaches no object, is ``genie_extra``."""
+        try:
+            segments = parse_path(extra.path)
+            value = json.loads(extra.value)
+        except ValueError as error:
+            self.fail("genie_extra", f"extra field {extra.path!r}: {error}")
+            return
+        *parents, (last, selector) = segments
+        shape = ".".join(name + ("[]" if key is not None else "") for name, key in parents)
+        if selector is not None or last in SCHEMA.get(shape, frozenset()):
+            self.fail("genie_extra", f"extra field {extra.path!r} names a field the declaration models")
+            return
+        node: Any = body
+        for name, key in parents:
+            if not isinstance(node, dict):
+                break
+            node = node.setdefault(name, [] if key is not None else {})
+            if key is not None:
+                node = _select(node, key)
+        if not isinstance(node, dict):
+            self.fail("genie_extra", f"extra field {extra.path!r} reaches no object of the rendered body")
+        elif last in node:
+            self.fail("genie_extra", f"extra field {extra.path!r} is already rendered")
+        else:
+            node[last] = value
 
     def header(self) -> None:
         spec = self.spec
@@ -369,6 +677,50 @@ class _Render:
             self.fail("genie_empty", "warehouse_id is empty (a literal id or a bundle variable reference)")
         if len(spec.description.encode()) > MAX_DESCRIPTION_BYTES:
             self.fail("genie_limit", f"description is over {MAX_DESCRIPTION_BYTES} bytes")
+
+
+def item_key(item: Any) -> str | None:  # noqa: ANN401 - any JSON value
+    """Return the selector value of an array item: its first :data:`SELECTORS` field, else ``None``."""
+    if isinstance(item, dict):
+        for name in SELECTORS:
+            if isinstance(item.get(name), str):
+                return item[name]
+    return None
+
+
+def _select(items: Any, key: str) -> Any:  # noqa: ANN401 - any JSON value
+    if isinstance(items, list):
+        for item in items:
+            if item_key(item) == key:
+                return item
+    return None
+
+
+_SEGMENT = re.compile(r"([^.\[\]]+)(?:\[([^\[\]]*)\])?")
+
+
+def parse_path(path: str) -> list[tuple[str, str | None]]:
+    """Split an :class:`ExtraField` path into ``(name, selector or None)`` segments; malformed is ``ValueError``."""
+    segments: list[tuple[str, str | None]] = []
+    position = 0
+    while True:
+        match = _SEGMENT.match(path, position)
+        if match is None:
+            msg = "the path must be dotted names, each optionally followed by [key]"
+            raise ValueError(msg)
+        segments.append((match.group(1), match.group(2)))
+        position = match.end()
+        if position == len(path):
+            return segments
+        if path[position] != ".":
+            msg = "the path must be dotted names, each optionally followed by [key]"
+            raise ValueError(msg)
+        position += 1
+
+
+def path_of(segments: Iterable[tuple[str, str | None]]) -> str:
+    """Join ``(name, selector)`` segments back into a path."""
+    return ".".join(name if key is None else f"{name}[{key}]" for name, key in segments)
 
 
 def serialize(body: dict[str, Any]) -> str:

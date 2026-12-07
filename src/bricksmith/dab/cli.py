@@ -8,11 +8,11 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import budget, deploy, guard
-from bricksmith.dab.genie_preflight import adoptions
+from bricksmith.dab.genie_preflight import adoptions, ambiguities
 from bricksmith.dab.paths import identity_notes
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError, UsageError, ValidationError
 from bricksmith.protection import protected_target, require_origin
 
 if TYPE_CHECKING:
@@ -185,20 +185,28 @@ def _check_foreign(plan: BundlePlan, project: Path, target: str | None, unit: st
         raise ValidationError(msg)
 
 
-def _loader_env(project: Path, context: ExecutionContext, target: str | None, unit: str | None) -> dict[str, str]:
-    """Resolve, by name, the jobs of other units that ``unit`` starts; return the loader's environment."""
+def _loader_env(
+    project: Path, context: ExecutionContext, target: str | None, unit: str | None, keep: tuple[str, ...] = ()
+) -> dict[str, str]:
+    """Resolve, by name, the jobs of other units that ``unit`` starts; return the loader's environment.
+
+    ``keep`` lists the addresses a unit migration unbinds from ``unit``: the loader still declares them.
+    """
     if unit is None:
         return {}
-    from bricksmith.dab.adapter import JOB_IDS_ENV  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.adapter import JOB_IDS_ENV, UNIT_KEEP_ENV  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
-    assembly = build_resources(project, target=target, unit=unit)
+    assembly = build_resources(project, target=target, unit=unit, keep=keep)
     wanted = {
         name: owner.unit if (owner := assembly.owners.get(f"jobs.{key}")) else "(no owner)"
         for key, name in assembly.started.items()
     }
     ids = deploy.resolve_jobs(wanted, context)
-    return {JOB_IDS_ENV: json.dumps(ids, sort_keys=True)} if ids else {}
+    env = {JOB_IDS_ENV: json.dumps(ids, sort_keys=True)} if ids else {}
+    if keep:
+        env[UNIT_KEEP_ENV] = json.dumps(list(keep))
+    return env
 
 
 def _budget_warnings(
@@ -358,8 +366,12 @@ def _plan_blocker(  # noqa: PLR0913 - one blocker over the plan, the inventory a
         created = [change.key.rsplit(".", 1)[-1] for change in plan.changes if change.action == "create"]
         duplicates = adoptions(created, found, spaces)
         payload["adoptions"] = [item.to_dict() for item in duplicates]
+        clashes = ambiguities(created, found, spaces)
+        payload["ambiguities"] = [item.to_dict() for item in clashes]
+        notes.extend(item.text() for item in (*duplicates, *clashes))
+        if clashes:
+            return "blocked: several deployed spaces share a declared title; keep one and adopt it, never add another"
         if duplicates:
-            notes.extend(item.text() for item in duplicates)
             return "blocked: adopt the existing spaces above instead of creating duplicates"
     if plan.destructive and not allow_destroy:
         names = ", ".join(f"{c.key} ({c.action})" for c in plan.destructive)
@@ -420,6 +432,16 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     return finish(EXIT_OK, "applied: deployed the plan above")
 
 
+def _revision(project: Path, given: str | None) -> str:
+    """Return ``given``, else the project's git head, else empty (a project outside a checkout has none)."""
+    if given:
+        return given
+    try:
+        return guard.head_revision(project)
+    except ConfigError:
+        return ""
+
+
 def _adopt(args: argparse.Namespace) -> int:
     from bricksmith.dab import adopt, genie_preflight  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
@@ -457,6 +479,61 @@ def _adopt(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if any(o != "bound" for o in outcomes.values()) else EXIT_OK
 
 
+def _migrate(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_preflight, migrate  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    before = migrate.read_before(Path(args.from_file))
+    units = _check_unit(project, None)
+    if not units:
+        msg = "the working tree declares no deployment units: there is no unit to move resources into"
+        raise ConfigError(msg)
+    assembly = build_resources(project, target=target)
+    payload: dict[str, object] = {"applied": False, "diagnostics": [i.to_dict() for i in assembly.diagnostics]}
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    adopted = load_settings(project).adopt
+    migration = migrate.plan(before, assembly, units, adopted)
+    payload.update(migration.to_dict(), outcomes=[])
+    lines = [migration.text()]
+    if migration.recreations:
+        lines.append("blocked: these moves would be recreated, not moved; nothing was unbound (see recreated above)")
+        emit(args, payload, "\n".join(lines))
+        return EXIT_VALIDATION
+    if not args.apply:
+        lines.append("preview: nothing unbound or bound (pass --apply)")
+        emit(args, payload, "\n".join(lines))
+        return EXIT_OK
+    require_origin(project, context, "deploy")
+    ids = migrate.resolve(
+        migration,
+        assembly,
+        adopted,
+        job_ids=lambda wanted: deploy.resolve_jobs(wanted, context),
+        remote=lambda: genie_preflight.connect(context).spaces(),
+    )
+    outcomes = migrate.execute(
+        migration,
+        project,
+        ids,
+        context,
+        target,
+        environment=lambda unit, keep: _loader_env(project, context, target, unit, keep),
+    )
+    payload.update(applied=True, outcomes=[{**step.to_dict(), "outcome": outcome} for step, outcome in outcomes])
+    lines += [f"{step.action} {step.address}: {outcome}" for step, outcome in outcomes]
+    failed = any(outcome not in {"unbound", "bound"} for _, outcome in outcomes)
+    if failed:
+        lines.append("stopped: rerun `bundle units migrate --apply`, or bind what is left by hand (`bundle adopt`)")
+    emit(args, payload, "\n".join(lines))
+    return EXIT_VALIDATION if failed else EXIT_OK
+
+
 def _assemble_for(args: argparse.Namespace, project: Path, target: str | None) -> Assembly:
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
@@ -472,14 +549,17 @@ def _genie_test(args: argparse.Namespace) -> int:
     if not spec.sample_questions and not args.benchmark:
         msg = f"space {spec.key!r} declares no sample questions; add some or pass --benchmark"
         raise UsageError(msg)
-    port = quality.connect(context_from_args(args))
+    context = context_from_args(args)
+    port = quality.connect(context)
     space_id = quality.resolve_space(port, spec, args.space_id)
-    report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, spec.sample_questions))
+    questions = [item if isinstance(item, str) else item.question for item in spec.sample_questions]
+    report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, questions))
     if args.benchmark:
         history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
         report.benchmark = quality.run_benchmark(
-            port, (spec.key, space_id), history, timeout=args.timeout, keys=benchmark_keys(spec)
-        )
+            port, (spec.key, space_id), history, timeout=args.timeout, keys=benchmark_keys(spec),
+            revision=_revision(project, args.revision), target=args.target or context.bundle_target or "",
+        )  # fmt: skip
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
 
@@ -525,18 +605,74 @@ def _genie_rehearse(args: argparse.Namespace) -> int:
     plan = rehearsal.plan_rehearsal(resource, label, [(item.id, item.title) for item in port.spaces()])
     history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key / "rehearsal"
     report = rehearsal.rehearse(
-        port,
-        resource,
-        plan,
-        history,
-        warehouse_id=warehouse,
-        keys=keys,
-        id_keys=benchmark_id_keys(declared),
-        keep=args.keep,
-        timeout=args.timeout,
-    )
+        port, resource, plan, history, warehouse_id=warehouse, keys=keys, id_keys=benchmark_id_keys(declared),
+        keep=args.keep, timeout=args.timeout, revision=_revision(project, args.revision), target=target or "",
+    )  # fmt: skip
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _genie_import(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_import as importer  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.jobs import Findings  # noqa: PLC0415
+
+    project = Path(args.project).resolve()
+    if bool(args.agent) == bool(args.file):
+        msg = "name exactly one of an agent id and --file"
+        raise UsageError(msg)
+    if args.file:
+        try:
+            document = json.loads(Path(args.file).read_text(encoding="utf-8"))
+        except (OSError, ValueError) as error:
+            msg = f"cannot read {args.file}: {error}"
+            raise UsageError(msg) from error
+        origin = f"file {Path(args.file).name}"
+    else:
+        document = importer.connect(context_from_args(args)).read(args.agent)
+        origin = f"space {args.agent}"
+    findings = Findings()
+    spec = importer.import_space(document, findings, args.key) if isinstance(document, dict) else None
+    if not isinstance(document, dict):
+        findings.error("genie_import_shape", args.key or "agent", "the document is not a JSON object")
+    payload: dict[str, object] = {"applied": False, "findings": [item.to_dict() for item in findings.items]}
+    lines = [item.text() for item in findings.items]
+    if spec is None:
+        emit(args, payload, "\n".join([*lines, "blocked: the agent cannot be imported"]))
+        return EXIT_VALIDATION
+    output = (project / (args.output or f"genie/{spec.key}.py")).resolve()
+    if not output.is_relative_to(project) or output.suffix != ".py":
+        msg = f"--output must be a .py file inside the project ({project})"
+        raise UsageError(msg)
+    source = importer.to_python(spec, origin)
+    relative = output.relative_to(project).as_posix()
+    payload.update(key=spec.key, output=relative, source=source)
+    if not args.apply:
+        emit(args, payload, "\n".join([*lines, source, f"preview: nothing written (pass --apply to write {relative})"]))
+        return EXIT_OK
+    if output.exists():
+        msg = f"{relative} already exists; choose another --output or remove it first"
+        raise UsageError(msg)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(source, encoding="utf-8")
+    payload["applied"] = True
+    text = f"wrote {relative}; list it under [bundle] genie_spaces in bricksmith.toml to deploy it"
+    emit(args, payload, "\n".join([*lines, text]))
+    return EXIT_OK
+
+
+def _register_genie_import(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-import",
+        help="write a declaration from a deployed Genie agent (preview by default; never writes to the workspace)",
+        parents=[global_parent()],
+    )
+    command.add_argument("agent", nargs="?", help="id of the deployed agent (space id) to read")
+    command.add_argument("--file", help="a saved Get Genie Space response or serialized_space body (no workspace call)")
+    command.add_argument("--project", default=".", help="project root the declaration is written under (default: .)")
+    command.add_argument("--key", help="resource key of the declaration (default: derived from the title)")
+    command.add_argument("--output", help="project-relative .py file to write (default: genie/<key>.py)")
+    command.add_argument("--apply", action="store_true", help="write the file (default: preview)")
+    command.set_defaults(handler=_genie_import)
 
 
 def _register_genie_rehearse(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -556,6 +692,7 @@ def _register_genie_rehearse(commands: argparse._SubParsersAction[argparse.Argum
         "--apply", action="store_true", help="create the rehearsal space and run it (default: preview)"
     )
     command.add_argument("--history", help="where runs are stored (default: .bricksmith/genie/<space>/rehearsal)")
+    command.add_argument("--revision", help="revision stamped on the stored runs (default: the project's git HEAD)")
     command.add_argument(
         "--timeout", type=float, default=1200.0, help="seconds to wait per benchmark run (default: 1200)"
     )
@@ -573,10 +710,31 @@ def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentP
     command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
     command.add_argument("--benchmark", action="store_true", help="also run a benchmark evaluation and compare it")
     command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<space>)")
+    command.add_argument("--revision", help="revision stamped on the stored run (default: the project's git HEAD)")
     command.add_argument(
         "--timeout", type=float, default=1200.0, help="seconds to wait for the benchmark run (default: 1200)"
     )
     command.set_defaults(handler=_genie_test)
+
+
+def _register_units_migrate(units: argparse.ArgumentParser) -> None:
+    commands = units.add_subparsers(dest="units_command", required=False)
+    migrate = commands.add_parser(
+        "migrate",
+        help="move resources between units by unbind and bind, from a saved `bundle units --json`; previews unless "
+        "--apply",
+        parents=[global_parent()],
+    )
+    migrate.add_argument(
+        "--from", dest="from_file", required=True, metavar="FILE", help="`bundle units --json` saved before the change"
+    )
+    migrate.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    migrate.add_argument(
+        "--apply",
+        action="store_true",
+        help="run `databricks bundle deployment unbind` and `bind` in order (default: preview)",
+    )
+    migrate.set_defaults(handler=_migrate)
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -587,6 +745,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     commands = group.add_subparsers(dest="command", required=True)
     _register_genie_test(commands)
     _register_genie_rehearse(commands)
+    _register_genie_import(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
@@ -596,6 +755,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
         if name != "units":
             command.add_argument("--unit", help="only the resources this deployment unit owns ([units.<name>])")
+        else:
+            _register_units_migrate(command)
         command.set_defaults(handler=handler)
     plan = commands.add_parser(
         "plan",

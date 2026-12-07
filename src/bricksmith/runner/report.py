@@ -96,6 +96,7 @@ class RunReport:
     dry_run: bool
     concurrency: int
     results: tuple[TaskResult, ...]
+    proof: Mapping[str, Any] | None = None
 
     @property
     def ok(self) -> bool:
@@ -108,7 +109,7 @@ class RunReport:
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form, with state counts."""
-        return {
+        data: dict[str, object] = {
             "concurrency": self.concurrency,
             "counts": {s: sum(1 for r in self.results if r.state == s) for s in STATES},
             "dry_run": self.dry_run,
@@ -117,6 +118,9 @@ class RunReport:
             "results": [r.to_dict() for r in self.results],
             "version": REPORT_VERSION,
         }
+        if self.proof is not None:
+            data["proof"] = dict(self.proof)
+        return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> RunReport:
@@ -129,6 +133,7 @@ class RunReport:
             dry_run=bool(data["dry_run"]),
             concurrency=int(data["concurrency"]),
             results=tuple(TaskResult.from_dict(r) for r in data["results"]),
+            proof=data.get("proof"),
         )
 
     def to_json(self) -> str:

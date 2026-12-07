@@ -40,6 +40,8 @@ IDENTITY_ATTEMPTS: Final = 5
 IDENTITY_PAUSE: Final = 3.0
 EVAL_PAUSE: Final = 10.0
 DEFAULT_TIMEOUT: Final = 1200.0
+#: The only mode the public benchmark eval-run API grades; agent mode has no public grading API yet.
+CHAT_MODE: Final = "chat"
 
 
 @dataclass(frozen=True)
@@ -66,6 +68,42 @@ class EvalRun:
 
     id: str
     status: str
+
+
+@dataclass(frozen=True)
+class EvalResult:
+    """One evaluated benchmark question: the platform's assessment, its reasons and the SQL Genie generated.
+
+    ``status`` is the result's own status: anything but ``DONE`` (``EVALUATION_FAILED`` when Genie could not answer or
+    the benchmark SQL could not run) means the question was never assessed. ``manual`` is set when a person replaced the
+    automatic assessment.
+    """
+
+    question: str
+    assessment: str
+    status: str = DONE
+    reasons: tuple[str, ...] = ()
+    sql: str = ""
+    manual: bool = False
+
+    @property
+    def verdict(self) -> str:
+        """``pass``, ``fail`` or ``review``; a question whose result did not finish ``DONE`` fails."""
+        if self.status and self.status != DONE:
+            return FAIL
+        return VERDICTS.get(self.assessment.upper(), REVIEW)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the stored JSON shape."""
+        return {
+            "assessment": self.assessment,
+            "manual": self.manual,
+            "question": self.question,
+            "reasons": list(self.reasons),
+            "sql": self.sql,
+            "status": self.status,
+            "verdict": self.verdict,
+        }
 
 
 class GenieQualityPort(Protocol):
@@ -95,8 +133,8 @@ class GenieQualityPort(Protocol):
         """Return the state of a benchmark evaluation run."""
         ...
 
-    def eval_results(self, space_id: str, run_id: str) -> list[tuple[str, str]]:
-        """Return ``(question, assessment)`` for every evaluated benchmark question."""
+    def eval_results(self, space_id: str, run_id: str) -> list[EvalResult]:
+        """Return the result of every evaluated benchmark question."""
         ...
 
 
@@ -213,11 +251,17 @@ class BenchmarkResult:
     previous: str = ""
     changes: tuple[Change, ...] = ()
     error: str = ""
+    results: dict[str, EvalResult] = field(default_factory=dict)
 
     @property
     def regressions(self) -> tuple[Change, ...]:
         """The pass→fail changes."""
         return tuple(c for c in self.changes if c.regression)
+
+    @property
+    def needs_review(self) -> tuple[str, ...]:
+        """The questions the platform could not grade (``NEEDS_REVIEW``): never counted as a pass."""
+        return tuple(sorted(key for key, verdict in self.verdicts.items() if verdict == REVIEW))
 
     @property
     def ok(self) -> bool:
@@ -231,9 +275,11 @@ class BenchmarkResult:
             "changes": [c.to_dict() for c in self.changes],
             "counts": counts,
             "error": self.error,
+            "needs_review": list(self.needs_review),
             "ok": self.ok,
             "previous": self.previous,
             "regressions": len(self.regressions),
+            "results": {key: result.to_dict() for key, result in sorted(self.results.items())},
             "run_id": self.run_id,
             "status": self.status,
             "stored": self.stored,
@@ -247,10 +293,6 @@ def compare(before: dict[str, str], after: dict[str, str]) -> tuple[Change, ...]
     return tuple(
         Change(q, before.get(q, ""), after.get(q, "")) for q in questions if before.get(q, "") != after.get(q, "")
     )
-
-
-def _verdict(assessment: str) -> str:
-    return VERDICTS.get(assessment.upper(), REVIEW)
 
 
 def latest_run(history: Path) -> Path | None:
@@ -302,6 +344,8 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     *,
     timeout: float = DEFAULT_TIMEOUT,
     keys: Mapping[str, str] | None = None,
+    revision: str = "",
+    target: str = "",
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -309,7 +353,9 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     """Evaluate ``space`` (``(key, id)``), store the run under ``history`` and compare it with the previous run.
 
     ``keys`` maps a question to its stable key (:func:`bricksmith.dab.genie.benchmark_keys`); verdicts are stored and
-    compared by that key, and a question the map does not know keeps its text as key.
+    compared by that key, and a question the map does not know keeps its text as key. The stored run also carries each
+    question's assessment, reasons and generated SQL, the ``revision`` and ``target`` it was run for, and the graded
+    mode (always chat).
 
     A run that does not finish ``DONE`` within ``timeout`` is stored with its status and fails; it is never compared.
     """
@@ -318,18 +364,28 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     run_id = port.start_eval(space_id)
     run = wait_for_run(port, space_id, run_id, timeout=timeout, clock=clock, sleep=sleep)
     error = ""
-    verdicts: dict[str, str] = {}
+    results: dict[str, EvalResult] = {}
     if run.status in _RUNNING:
         error = f"the evaluation was still {run.status} after {timeout:g} s"
     elif run.status != DONE:
         error = f"the evaluation ended {run.status}"
     else:
         names = keys or {}
-        verdicts = {
-            names.get(question, question): _verdict(assessment)
-            for question, assessment in port.eval_results(space_id, run_id)
+        results = {
+            names.get(result.question, result.question): result for result in port.eval_results(space_id, run_id)
         }
-    payload = {"run_id": run_id, "space": key, "space_id": space_id, "status": run.status, "verdicts": verdicts}
+    verdicts = {name: result.verdict for name, result in results.items()}
+    payload = {
+        "mode": CHAT_MODE,
+        "results": {name: result.to_dict() for name, result in sorted(results.items())},
+        "revision": revision,
+        "run_id": run_id,
+        "space": key,
+        "space_id": space_id,
+        "status": run.status,
+        "target": target,
+        "verdicts": verdicts,
+    }
     stored = store_run(history, payload, now())
     changes = compare(read_verdicts(previous), verdicts) if previous is not None and not error else ()
     return BenchmarkResult(
@@ -340,6 +396,7 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
         previous=str(previous) if previous is not None else "",
         changes=changes,
         error=error,
+        results=results,
     )
 
 
@@ -400,6 +457,7 @@ class Report:
                 lines.append(f"  FAIL benchmark: {bench.error}")
             if not bench.previous and not bench.error:
                 lines.append("  no previous run to compare with")
+            lines += [f"  review {key!r}: NEEDS_REVIEW, not counted as a pass" for key in bench.needs_review]
             for change in bench.changes:
                 mark = "FAIL regression" if change.regression else "note"
                 lines.append(
@@ -513,24 +571,45 @@ class SdkGenieQuality:
         run = self.client.genie.genie_get_eval_run(space_id, run_id)
         return EvalRun(run_id, _text(_get(run, "eval_run_status", "")))
 
-    def eval_results(self, space_id: str, run_id: str) -> list[tuple[str, str]]:
-        """Return each result's question and assessment; ``manual_assessment`` only flags a hand review."""
-        found: list[tuple[str, str]] = []
+    def eval_results(self, space_id: str, run_id: str) -> list[EvalResult]:
+        """Return each result's question, status, assessment, reasons, generated SQL and manual flag."""
+        found: list[EvalResult] = []
         token: str | None = None
         while True:
             page = self.client.genie.genie_list_eval_results(space_id, run_id, page_token=token)
             for result in _get(page, "eval_results", []):
                 details = self.client.genie.genie_get_eval_result_details(space_id, run_id, _get(result, "result_id"))
-                found.append((str(_get(result, "question", "")), _text(_get(details, "assessment", ""))))
+                status = _text(_get(result, "status", "")) or _text(_get(details, "eval_run_status", "")) or DONE
+                sql = next(
+                    (
+                        str(_get(entry, "response", ""))
+                        for entry in _get(details, "actual_response", [])
+                        if _text(_get(entry, "response_type", "")) == "SQL"
+                    ),
+                    "",
+                )
+                found.append(
+                    EvalResult(
+                        question=str(_get(result, "question", "")),
+                        assessment=_text(_get(details, "assessment", "")),
+                        status=status,
+                        reasons=tuple(_text(reason) for reason in _get(details, "assessment_reasons", [])),
+                        sql=sql,
+                        manual=bool(_get(details, "manual_assessment")),
+                    )
+                )
             token = _get(page, "next_page_token")
             if not token:
                 return found
 
 
 def connect(context: ExecutionContext) -> GenieQualityPort:
-    """Build the SDK adapter for the context's explicit profile (never a fallback profile)."""
-    if context.profile is None:
-        msg = "genie-test needs an explicit Databricks profile: pass --profile or select an environment that sets one"
+    """Build the SDK adapter for the context's explicit profile or workspace host (never a fallback profile)."""
+    if context.profile is None and context.host is None:
+        msg = (
+            "genie-test needs an explicit Databricks profile or workspace host: pass --profile or select an "
+            "environment that sets one"
+        )
         raise ConfigError(msg)
     from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration loaded where used
 

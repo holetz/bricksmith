@@ -37,4 +37,5 @@ hosts, profile names or identities.
 * [Genie quality gate evidence: free environment](genie-quality-free.md) — Remote test evidence for the Genie quality gate, bundle genie-test (spec 301, epic 281), on the free Databricks environment.
 * [Genie usage tables evidence: free environment](genie-usage-free.md) — Remote test evidence for the Genie usage collectors and tracking dashboard (spec 312, epic 281) on the free Databricks environment.
 * [Power BI publish evidence: unproven live](powerbi-publish.md) — Evidence for Power BI report publish, versioned artifacts and the wait-for-refresh helper (spec 313, epic 281): proven offline, live proof unproven without a Power BI tenant.
+* [Staged publication evidence: free environment](staged-publication-free.md) — Remote test evidence for staged runs, the publication gate's hold, release, discard, the all-or-back swap, rollback and the retention guard (spec 384, epic 378) on the free Databricks environment.
 * [Versioned documents evidence: free environment](documents-free.md) — Remote test evidence for publishing an issued document version to a volume without overwriting it (spec 314) on the free Databricks environment.
