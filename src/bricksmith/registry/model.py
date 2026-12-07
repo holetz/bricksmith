@@ -54,6 +54,7 @@ class OverrideSpec:
     reason: str
     author: str
     expires: str
+    since: str = ""
 
     @property
     def deadline(self) -> dt.date:
@@ -129,7 +130,7 @@ _OVERRIDE_KEYS = ("table", "column", "type", "reason", "author", "expires")
 
 
 def _parse_override(entry: dict[str, Any], where: str) -> OverrideSpec:
-    _check_keys(entry, frozenset(_OVERRIDE_KEYS), where)
+    _check_keys(entry, frozenset({*_OVERRIDE_KEYS, "since"}), where)
     values: dict[str, str] = {}
     for key in _OVERRIDE_KEYS:
         value = entry.get(key)
@@ -140,6 +141,13 @@ def _parse_override(entry: dict[str, Any], where: str) -> OverrideSpec:
         dt.date.fromisoformat(values["expires"])
     except ValueError:
         fail(f"{where}: invalid date '{values['expires']}' in 'expires' (expected YYYY-MM-DD)")
+    since = entry.get("since", "")
+    if since != "":
+        try:
+            dt.date.fromisoformat(str(since))
+        except ValueError:
+            fail(f"{where}: invalid date '{since}' in 'since' (expected YYYY-MM-DD)")
+        values["since"] = str(since).strip()
     return OverrideSpec(**values)
 
 

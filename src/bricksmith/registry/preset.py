@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import tomllib
 from dataclasses import dataclass, field, replace
 from importlib import resources
@@ -48,11 +49,12 @@ class ScopeRule:
 
 @dataclass(frozen=True)
 class Exemption:
-    """A reasoned exception for findings matching a glob, valid until ``expires`` (ISO date)."""
+    """A reasoned exception for findings matching a glob, valid until ``expires`` and optionally dated ``since``."""
 
     finding: str
     reason: str
     expires: str
+    since: str = ""
 
 
 @dataclass(frozen=True)
@@ -101,6 +103,19 @@ def _scope(base: ScopeRule, data: dict[str, Any], where: str) -> ScopeRule:
     return replace(base, **updates)
 
 
+def _exemption(entry: dict[str, Any], source: str) -> Exemption:
+    finding, reason, expires = (str(entry.get(key, "")).strip() for key in ("finding", "reason", "expires"))
+    if not (finding and reason and expires):
+        fail(f"{source}: every exception needs 'finding', 'reason' and 'expires'")
+    since = str(entry.get("since", "")).strip()
+    if since:
+        try:
+            dt.date.fromisoformat(since)
+        except ValueError:
+            fail(f"{source}: exception '{finding}': invalid date '{since}' in 'since' (expected YYYY-MM-DD)")
+    return Exemption(finding, reason, expires, since)
+
+
 def parse_preset(data: dict[str, Any], source: str = "preset") -> Preset:
     """Layer project preset data over the neutral defaults."""
     allowed = {"version", "vocabulary", "logical_types", "sensitivity_levels", "scopes", "severity", "exceptions"}
@@ -120,12 +135,7 @@ def parse_preset(data: dict[str, Any], source: str = "preset") -> Preset:
         if level not in SEVERITIES:
             fail(f"{source}.severity.{rule_id}: must be one of {list(SEVERITIES)}")
         severity[rule_id] = level
-    exemptions: list[Exemption] = []
-    for entry in data.get("exceptions", []):
-        finding, reason, expires = (str(entry.get(key, "")).strip() for key in ("finding", "reason", "expires"))
-        if not (finding and reason and expires):
-            fail(f"{source}: every exception needs 'finding', 'reason' and 'expires'")
-        exemptions.append(Exemption(finding, reason, expires))
+    exemptions = [_exemption(entry, source) for entry in data.get("exceptions", [])]
     return Preset(
         scopes=scopes,
         vocabulary=_strs(data["vocabulary"], f"{source}.vocabulary") if "vocabulary" in data else (),
