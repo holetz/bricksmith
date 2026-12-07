@@ -228,6 +228,36 @@ bricksmith registry suggest --name client_key --description "identifier for the 
 `--limit` caps the list (default 5), `--json` prints the stable payload `{decision, best, candidates, name}`. The
 command always exits 0: it is advice, and `registry check` stays the gate.
 
+## Report exemption debt
+
+Three things exempt a finding: a preset `[[exceptions]]` entry, a registry `[[overrides]]` entry and a baselined
+finding. `bricksmith registry debt` counts them per rule (the part of a finding id before the first `:`; overrides
+count under the rule `override`) and shows how old they are and when they expire. It is offline and read-only.
+
+```text
+rule                               count ceiling  oldest expires    expired
+naming.case                            3       3     40d 2027-01-01 1
+override                               1       1     70d 2027-02-01 0
+```
+
+Age comes from an optional `since = "YYYY-MM-DD"` on an exception or an override; without it the age is `unknown`,
+and baseline entries never carry one. `--json` adds every entry (`kind`, `subject`, `reason`, `since`, `expires`,
+`age_days`, `days_left`, `expired`) with sorted keys, so identical inputs print identical output. `--today` fixes the
+date.
+
+### Ceilings that only decrease
+
+`registry debt --write-ceilings` records the current count of every rule in `registry/ceilings.json`. After that:
+
+- Debt above a rule's ceiling fails (exit 4); a rule with no ceiling has ceiling 0, so new debt never slips in.
+- `--write-ceilings` only lowers: each rule keeps the smaller of its ceiling and its debt, a rule that reached zero is
+  dropped, and a rule whose debt is above its ceiling makes the command fail without writing.
+- `--against <git-ref>` (for example `origin/main` in CI) fails when any ceiling in the file is above the one at that
+  ref, so editing the file cannot raise a ceiling. A ref without the file counts as first adoption; an unknown ref is an
+  error.
+
+Without a ceilings file the command only reports and exits 0.
+
 ## Ratchet
 
 `bricksmith registry check --write-baseline` records current errors in `registry/baseline.json`.

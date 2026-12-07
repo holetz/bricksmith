@@ -81,13 +81,22 @@ def fetch_plan(project: Path, context: ExecutionContext, target: str | None) -> 
     return document
 
 
-def save_plan(path: Path, document: dict[str, Any], *, project: Path, target: str | None, profile: str | None) -> None:
-    """Write the plan with its scope; the file holds workspace paths, so it is owner-only (0600)."""
+def save_plan(  # noqa: PLR0913 - the saved scope is keyword-only
+    path: Path,
+    document: dict[str, Any],
+    *,
+    project: Path,
+    target: str | None,
+    profile: str | None,
+    revision: str | None = None,
+) -> None:
+    """Write the plan with its scope and the git revision it was made at; the file is owner-only (0600)."""
     saved = {
         "bricksmith_plan": SAVED_VERSION,
         "plan": document,
         "profile": profile,
         "project": str(project),
+        "revision": revision,
         "target": target,
     }
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
@@ -104,6 +113,7 @@ class SavedPlan:
     project: str
     target: str | None
     profile: str | None
+    revision: str | None = None
 
 
 def load_plan(path: Path) -> SavedPlan:
@@ -120,7 +130,14 @@ def load_plan(path: Path) -> SavedPlan:
     ):
         msg = f"{path} is not a bricksmith bundle plan (save one with `bricksmith bundle plan --save`)"
         raise ValidationError(msg)
-    return SavedPlan(saved["plan"], str(saved.get("project") or "."), saved.get("target"), saved.get("profile"))
+    revision = saved.get("revision")
+    return SavedPlan(
+        saved["plan"],
+        str(saved.get("project") or "."),
+        saved.get("target"),
+        saved.get("profile"),
+        revision if isinstance(revision, str) and revision else None,
+    )
 
 
 def deploy_plan(

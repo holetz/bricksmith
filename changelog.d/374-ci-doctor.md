@@ -1,0 +1,1 @@
+`bricksmith ci doctor` asks GitHub whether the checks of the pull-request gate are required on the protected branch (rulesets and classic protection) and reports `enforced`, `not_enforced` with the missing checks, or `not_verified` with the reason, never reading an unreadable baseline as passed. See [CI doctor](docs/how-to/ci-doctor.md).

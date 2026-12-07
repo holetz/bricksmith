@@ -1,7 +1,7 @@
 ---
 type: how-to
 title: "Schema evolution and maintenance"
-description: "How to declare a target table, plan its Delta migration, rename or move tables and run maintenance."
+description: "How to declare a target table, plan its Delta migration, rename or move tables, rename columns in bulk and run maintenance."
 resource: "src/bricksmith/evolution/**"
 timestamp: "2026-12-06T11:30:00-03:00"
 audience: both
@@ -140,6 +140,64 @@ in `*.py`, `*.sql`, `*.toml`, `*.json`, `*.yml`, `*.yaml` and `*.md` files (`--i
 skipping `.git`, virtual environments, `node_modules`, `build` and `dist`. Longer names, other schemas and
 two-part or unqualified names are left alone. The library forms are `bricksmith.evolution.relocate`
 (`plan_live`, `apply_relocation`) and `bricksmith.evolution.codemod` (`plan_codemod`, `apply_codemod`).
+
+## Rename columns across tables
+
+A declared rename (`evolution = {"renames": ...}`) changes one table during a normal write. A bulk rename, done on
+its own and not as part of a deploy, uses a rename map:
+
+```toml
+rehearsal_schema = "main.scratch"    # where the rehearsal clones go; must not hold a mapped table
+watch_jobs = ["nightly_load"]        # optional; jobs that block apply while they run
+
+[tables."main.sales.orders"]
+cust_no = "customer_id"              # top-level column
+"addr.zip" = "postal_code"           # nested struct field: dotted path = new leaf name
+
+[tables."main.sales.lines"]          # no renames: a consumer whose foreign keys to a renamed key are rewired
+```
+
+```bash
+bricksmith schema rename-columns renames.toml              # preview: ordered statements per table, gate status
+bricksmith schema rename-columns renames.toml --rehearse   # rehearse every table on a shallow clone
+bricksmith schema rename-columns renames.toml --apply      # apply, record restore versions, verify
+bricksmith schema rename-codemod renames.toml --root .     # preview the code and docs rewrite as a diff
+bricksmith schema rename-codemod renames.toml --apply      # write it
+```
+
+The plan orders each table's statements: enable column mapping by name when it is off (an irreversible protocol
+upgrade), drop the primary key when it holds a renamed column, drop checks that mention a renamed path, rename
+nested fields deepest first and then top-level columns, then re-add the checks with the new names and the primary
+key. Foreign keys of any mapped table whose columns or referenced columns are renamed are dropped before every
+table and re-added, renamed, after them all; list a table that references a renamed key with no renames so its
+foreign key is rewired too. A missing table, a missing source column, a target that already exists or a primary key
+without a known constraint name refuses the table. Renames already done are skipped, so a finished map plans
+nothing.
+
+`--rehearse` creates a shallow clone of each table in `rehearsal_schema`, plans and runs the same renames on the
+clone, checks that the new paths exist, the old ones are gone and the row count is unchanged, and drops the clone
+whether it passed or not. The result goes into the journal (`<map stem>.journal.json`, or `--journal`) with the
+table's live fingerprint. Foreign-key statements are listed as not rehearsed: a clone cannot prove a constraint
+that points at another table.
+
+`--apply` refuses before any change (exit 4) unless every table with renames has a passing rehearsal made against
+its current schema, no table is refused, and no active job run references a mapped table or belongs to a job in
+`watch_jobs` (the same check as `relocate`). It then records, per touched table, the row count and the latest Delta
+version with its restore statement (`RESTORE TABLE ... TO VERSION AS OF n`), stores the statement program, and runs
+it one statement at a time, verifying each table after its last statement. A failure leaves the journal at the
+failed statement and running the same command resumes there, re-verifying a table whose verification failed. The
+restore statement is printed, never run: restoring does not undo the column-mapping upgrade and discards writes made
+after that version.
+
+`schema rename-codemod` rewrites a renamed column only in files that name a mapped table (its last name part as a
+whole identifier, so `orders`, `s.orders`, `main.sales.orders` and backtick forms all count). In those files every
+renamed top-level column is rewritten as a whole identifier, qualified or not (`cust_no`, `o.cust_no`), and every
+nested field by its dotted path, case-sensitively; this covers tasks, SQL, docs and the registry file, which names
+its tables. A file naming two tables that rename one column it uses to different names is reported as ambiguous and
+left as it is. The map and its journal are never rewritten. Names built at run time, files that use a column without
+naming its table and views over a renamed table are not changed; review the preview before `--apply`. The library
+forms are `bricksmith.evolution.column_rename` (`plan_live`, `rehearse`, `apply_column_renames`) and
+`bricksmith.evolution.column_codemod` (`plan_column_codemod`).
 
 ## What is allowed
 
