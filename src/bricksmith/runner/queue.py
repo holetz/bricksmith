@@ -13,12 +13,17 @@ claimed; once the lease expires another worker reclaims it, and the stale worker
 worker returns when no entry is pending or claimed. :func:`queue_report` rebuilds the run's
 :class:`~bricksmith.runner.report.RunReport` from the rows.
 
+With :class:`~bricksmith.runner.ceiling.TaskCeilings` a worker bounds each attempt by its ceiling and retries a task
+that exceeded it only once that attempt provably stopped; otherwise it exits its process with
+:data:`EXIT_TASK_STILL_RUNNING`, so the retry happens in another process after the lease expires.
+
 :class:`MemoryQueueStore` keeps the rows in process (threads as workers); :mod:`bricksmith.runner.queue_delta` keeps
 them in a Delta table shared by worker processes.
 """
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import socket
@@ -34,11 +39,12 @@ from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
     from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.runner.ceiling import TaskCeilings
     from bricksmith.runner.io import TableIO
     from bricksmith.runner.queue_preflight import QueuePreflight
 
@@ -52,12 +58,22 @@ SKIPPED = "skipped"
 TERMINAL = (SUCCEEDED, FAILED, BLOCKED, SKIPPED)
 #: The default lease of a claim, in seconds.
 LEASE_SECONDS = 300.0
+#: The exit code of a worker process whose timed-out task did not stop: restart a worker; the lease expires on its own.
+EXIT_TASK_STILL_RUNNING = 75
+#: The error code of a task result that exceeded its ceiling.
+TASK_TIMEOUT = "task_timeout"
 
 
 class QueueConflictError(BricksmithError):
     """A store update lost to a concurrent one and its retries ran out; a claim that raises it is simply lost."""
 
     code = "queue_conflict"
+
+
+class TaskStillRunningError(BricksmithError):
+    """A timed-out task did not stop and the process did not exit; the worker refuses to claim anything more."""
+
+    code = "task_still_running"
 
 
 @dataclass(frozen=True)
@@ -237,11 +253,15 @@ def _row(  # noqa: PLR0913 - one row's inputs
 
 @dataclass(frozen=True)
 class WorkerSummary:
-    """What one worker did: the tasks it ran to a stored result, and those whose lease it lost while running them."""
+    """What one worker did: the tasks it ran to a stored result, those whose lease it lost, those that timed out.
+
+    A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``.
+    """
 
     worker_id: str
     ran: tuple[str, ...] = ()
     lost: tuple[str, ...] = ()
+    timed_out: tuple[str, ...] = ()
 
 
 def default_worker_id() -> str:
@@ -262,6 +282,9 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     poll_seconds: float = 1.0,
     clock: Callable[[], float] = time.time,
     wait: Callable[[float], None] = time.sleep,
+    ceilings: TaskCeilings | None = None,
+    cancel: Callable[[str], object] | None = None,
+    exit_process: Callable[[int], object] = os._exit,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -272,6 +295,15 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     ``lease_seconds``; a worker that stops renewing loses the task to the next worker once the lease expires, and its
     late result is refused. ``options`` are :func:`bricksmith.runner.execute.task_worker`'s (``retry``, ``loader``,
     ``externals``, ``events``, ``input_inspector``, ``revision``).
+
+    With ``ceilings`` each claim is an attempt (the row's claim count) bounded by
+    :meth:`~bricksmith.runner.ceiling.TaskCeilings.seconds`, and the task runs on a thread of its own. When it exceeds
+    the ceiling the worker calls ``cancel(task_id)`` (when given, e.g. to cancel the task's Spark job group) and waits
+    up to the policy's ``stop_grace_seconds`` for the thread to end. Ended: its late result is discarded and the claim
+    is released for the next attempt, or, at ``max_attempts``, the task fails with the error code ``task_timeout``.
+    Still running: the worker calls ``exit_process(EXIT_TASK_STILL_RUNNING)`` (default :func:`os._exit`), so no second
+    attempt ever starts in a process where the first may still write; should that call return,
+    :class:`TaskStillRunningError` is raised. A claim past ``max_attempts`` fails without running.
     """
     from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
 
@@ -286,18 +318,33 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     lease = _Lease(store, owner, lease_seconds, clock)
     ran: list[str] = []
     lost: list[str] = []
+    timed_out: list[str] = []
     while True:
         rows = _checked_rows(plan, store, run_id)
         if _settle_blocked(store, rows, clock()):
             continue
         if all(r.state in TERMINAL for r in rows):
-            return WorkerSummary(owner, tuple(ran), tuple(lost))
+            return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out))
         claimed = lease.claim(rows)
         if claimed is None:
             wait(poll_seconds)
             continue
         row, fence = claimed
-        result = lease.hold(row, fence, lambda e=entries[row.task_id]: execute(e))
+        entry = entries[row.task_id]
+        if ceilings is None:
+            result = lease.hold(row, fence, lambda e=entry: execute(e))
+        else:
+            attempt = _bounded(lease, row, fence, lambda e=entry: execute(e), ceilings, cancel)
+            if attempt.timed_out:
+                timed_out.append(row.task_id)
+            if not attempt.stopped:
+                exit_process(EXIT_TASK_STILL_RUNNING)
+                msg = f"{row.task_id} exceeded its ceiling and did not stop; this process must not claim again"
+                raise TaskStillRunningError(msg)
+            if attempt.result is None:
+                lease.release(row, fence)
+                continue
+            result = attempt.result
         (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
 
 
@@ -360,11 +407,17 @@ class _Lease:
 
     def hold(self, row: QueueRow, fence: str, run: Callable[[], TaskResult]) -> TaskResult:
         """Run ``run`` while a heartbeat thread renews the lease; return its result."""
+        with self.held(row, fence):
+            return run()
+
+    @contextlib.contextmanager
+    def held(self, row: QueueRow, fence: str) -> Iterator[None]:
+        """Renew the lease from a heartbeat thread for as long as the block runs."""
         stop = threading.Event()
         beat = threading.Thread(target=self._beat, args=(row, fence, stop), name="bricksmith-lease", daemon=True)
         beat.start()
         try:
-            return run()
+            yield
         finally:
             stop.set()
             beat.join()
@@ -384,6 +437,69 @@ class _Lease:
         mine = _current(self.store, row)
         return mine is not None and mine.token == fence and mine.state == state
 
+    def release(self, row: QueueRow, fence: str) -> None:
+        """Give the claim up at once: a fenced renewal to a lease already expired, so the next claim may take it."""
+        now = self.clock()
+        self.store.renew(row, fence=fence, lease_until=now - 1.0, now=now)
+
+
+@dataclass(frozen=True)
+class _Attempt:
+    """One bounded attempt: its result to store (``None``: release the claim), and whether its thread ended."""
+
+    result: TaskResult | None
+    timed_out: bool = False
+    stopped: bool = True
+
+
+def _timeout(task_id: str, attempt: int, message: str, seconds: float = 0.0) -> TaskResult:
+    error = {"code": TASK_TIMEOUT, "message": message, "type": "TaskTimeout"}
+    return TaskResult(task_id, FAILED, message, attempts=attempt, error=error, seconds=seconds)
+
+
+def _bounded(  # noqa: PLR0913, PLR0917 - the claim, its task and the ceiling settings
+    lease: _Lease,
+    row: QueueRow,
+    fence: str,
+    run: Callable[[], TaskResult],
+    ceilings: TaskCeilings,
+    cancel: Callable[[str], object] | None,
+) -> _Attempt:
+    """Run the claim's attempt under its ceiling; on timeout cancel it and wait the grace for its thread to end."""
+    policy = ceilings.policy
+    attempt = max(row.claims, 1)
+    if attempt > policy.max_attempts:
+        message = f"exceeded its ceiling on {policy.max_attempts} attempts"
+        return _Attempt(_timeout(row.task_id, policy.max_attempts, message), timed_out=True)
+    limit = ceilings.seconds(row.task_id, attempt)
+    done: list[TaskResult] = []
+    failure: list[BaseException] = []
+
+    def target() -> None:
+        try:
+            done.append(run())
+        except BaseException as error:  # noqa: BLE001 - raised again on the worker thread
+            failure.append(error)
+
+    thread = threading.Thread(target=target, name=f"bricksmith-task-{row.task_id}", daemon=True)
+    with lease.held(row, fence):
+        thread.start()
+        thread.join(limit)
+        if not thread.is_alive():
+            if failure:
+                raise failure[0]
+            return _Attempt(done[0])
+        if cancel is not None:
+            with contextlib.suppress(Exception):
+                cancel(row.task_id)
+        thread.join(policy.stop_grace_seconds)
+    if thread.is_alive():
+        return _Attempt(None, timed_out=True, stopped=False)
+    if attempt < policy.max_attempts:
+        return _Attempt(None, timed_out=True)
+    message = f"timed out after {limit:g} s on attempt {attempt}"
+    return _Attempt(_timeout(row.task_id, attempt, message, limit), timed_out=True)
+
 
 def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
     """Return the run's report in plan order; an entry still pending or claimed reads ``not-run``."""
@@ -402,16 +518,19 @@ def queue_report(plan: Plan, store: QueueStore, run_id: str) -> RunReport:
 __all__ = [
     "BLOCKED",
     "CLAIMED",
+    "EXIT_TASK_STILL_RUNNING",
     "FAILED",
     "LEASE_SECONDS",
     "PENDING",
     "SKIPPED",
     "SUCCEEDED",
+    "TASK_TIMEOUT",
     "TERMINAL",
     "MemoryQueueStore",
     "QueueConflictError",
     "QueueRow",
     "QueueStore",
+    "TaskStillRunningError",
     "WorkerSummary",
     "default_worker_id",
     "freeze_plan",
