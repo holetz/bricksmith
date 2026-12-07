@@ -586,8 +586,9 @@ Pass `budget` to `run_worker` to bound the attempts of a run (both default to un
 ```python
 from bricksmith.runner.queue import AttemptBudget
 
-summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io,
-                     budget=AttemptBudget(task=3, queue=200))
+summary = run_worker(
+    plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io, budget=AttemptBudget(task=3, queue=200)
+)
 ```
 
 A claim beyond `task` fails the task with the error code `attempts_exhausted` without running it. Once the claims of
