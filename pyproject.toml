@@ -33,6 +33,7 @@ ai = ["databricks-sdk"]
 portal = ["databricks-sdk", "fastapi", "uvicorn"]
 mcp = ["databricks-sdk"]
 keyring = ["keyring"]
+report-files = ["jsonschema>=4"]
 
 [project.scripts]
 bricksmith = "bricksmith.cli.main:main"
@@ -72,6 +73,7 @@ dev = [
   "uvicorn",
   "playwright>=1.65.2",
   "copier>=9.19.1",
+  "jsonschema>=4",
 ]
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [
