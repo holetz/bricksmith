@@ -35,6 +35,8 @@ _CTE = re.compile(
 )
 #: Words that are never a table name right after ``FROM`` or ``JOIN``.
 _NOT_TABLES = frozenset({"lateral", "values", "unnest", "select", "table", "only", "stream", "final"})
+#: Of those, the words that wrap a source in parentheses (``TABLE(...)``, ``STREAM(...)``) rather than build rows.
+_WRAPS_SOURCE = frozenset({"table", "stream"})
 #: Functions whose argument list may contain a ``FROM`` that is not a table source.
 _FROM_INSIDE = frozenset({"extract", "trim", "substring", "substr", "overlay", "position"})
 #: Keywords that end a ``FROM`` list.
@@ -89,6 +91,7 @@ class _Reader:
         self.skip = skip
         self.at = 0
         self.found: list[str] = []
+        self.opaque: list[str] = []
 
     def peek(self, offset: int = 0) -> tuple[str, str] | None:
         index = self.at + offset
@@ -116,19 +119,23 @@ class _Reader:
     def table(self) -> bool:
         """Read one table source and its alias; ``True`` when a table name was recorded."""
         token = self.peek()
-        if token is None or token[0] not in {"word", "quoted"} or self.word() in _NOT_TABLES:
+        if token is None or token[0] not in {"word", "quoted"}:
+            return False
+        if self.word() in _NOT_TABLES:
+            if self.word() in _WRAPS_SOURCE and self.peek(1) == ("punct", "("):
+                self.opaque.append(f"{token[1]}(...)")
             return False
         name = self.name() or ""
         if self.peek() == ("punct", "("):
+            self.opaque.append(f"{name}(...)")
             return False  # a table function, not a table
         parts = name.split(".")
-        keep = (
-            DYNAMIC not in parts
-            and not (len(parts) == 1 and name.lower() in self.skip)
-            and not (len(parts) == 2 and parts[0].lower() in _PATH_FORMATS)  # noqa: PLR2004 - fmt.`path`
-        )
+        opaque = DYNAMIC in parts or (len(parts) == 2 and parts[0].lower() in _PATH_FORMATS)  # noqa: PLR2004 - fmt.`path`
+        keep = not opaque and not (len(parts) == 1 and name.lower() in self.skip)
         if keep:
             self.found.append(name)
+        elif opaque:
+            self.opaque.append(name)
         if self.word() == "as":
             self.at += 1
             self.name()
@@ -174,6 +181,22 @@ def table_references(sql: str) -> tuple[str, ...]:
     left out. A ``{{ref:...}}`` placeholder in table position is not a table name; use
     :func:`placeholders` for those.
     """
+    names = _read(sql).found
+    return tuple(dict.fromkeys(name for name in names if not _is_stand_in(name)))
+
+
+def opaque_sources(sql: str) -> tuple[str, ...]:
+    """Return the sources after ``FROM`` or ``JOIN`` that are not table names, without duplicates.
+
+    These are reads :func:`table_references` leaves out because their target is not written as a
+    name: a table function (``read_files(...)``, ``IDENTIFIER(...)``, shown as ``name(...)``),
+    ``TABLE(...)`` or ``STREAM(...)``, a path query (``delta./path``) and a name built at run time
+    (``DYNAMIC``). A ``{{ref:...}}`` placeholder is neither a table name nor opaque.
+    """
+    return tuple(dict.fromkeys(_read(sql).opaque))
+
+
+def _read(sql: str) -> _Reader:
     text = REF_PLACEHOLDER.sub(_REF_STAND_IN, sql)
     masked = _TOKEN.sub(
         lambda match: (
@@ -182,8 +205,9 @@ def table_references(sql: str) -> tuple[str, ...]:
         text,
     )
     ctes = frozenset(name.lower() for name in _CTE.findall(masked))
-    names = _Reader(_tokens(text), ctes).read()
-    return tuple(dict.fromkeys(name for name in names if not _is_stand_in(name)))
+    reader = _Reader(_tokens(text), ctes)
+    reader.read()
+    return reader
 
 
 def _is_stand_in(name: str) -> bool:

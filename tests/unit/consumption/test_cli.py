@@ -80,6 +80,17 @@ def test_genie_task_source_is_not_verified(tmp_path: Path, capsys: pytest.Captur
     assert payload["counts"]["not_verified"] == 1
 
 
+def test_unresolved_read_fails_as_not_verified(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    root = _project(tmp_path, "SELECT total FROM read_files('/Volumes/main/raw/x')")
+    assert main(["consumption", "check", "--json", "--project", str(root)]) == EXIT_VALIDATION
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["ok"] is False
+    assert payload["counts"]["failed"] == 0
+    (board,) = [item for item in payload["verdicts"] if item["consumer"] == "board.py:board"]
+    assert board["verdict"] == "not_verified"
+    assert board["unresolved"] == ["dataset 'd' reads read_files(...), which the check cannot resolve offline"]
+
+
 def test_unmet_reader_fails(tmp_path: Path) -> None:
     root = _project(tmp_path, "SELECT total FROM serve.panels.t")
     toml = root / "bricksmith.toml"

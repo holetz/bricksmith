@@ -125,9 +125,18 @@ its logical name; a literal name is compared as written. Rules (a dataset is a p
 
 Every consumer is `passed`, `failed` or `not_verified` with the reason. A Genie source given by graph `task` has no
 table name offline, and a kind with readers but no governance file cannot check access: both are `not_verified`, never
-counted as passed. Exit `0` means no failure, `4` at least one failure and `3` a configuration or import error (no
-`[consumption]` table included); `--json` prints the structured report and `--project` selects the root. The SQL is read
-at token level, so a table function or a name built at run time is not reported.
+counted as passed.
+
+The SQL is read at token level. `{{ref:<name>}}` is compared by its name and `IDENTIFIER('<name>')` with one literal name
+by that name. A read the check cannot resolve offline is `not_verified` and **fails the check**: a table function such
+as `read_files(...)` or `range(...)`, `IDENTIFIER(...)` over a parameter or an expression, `TABLE(...)`, `STREAM(...)`,
+a path query (`` delta.`/path` ``), a name built at run time, and a dataset in which no table is found at all (`SELECT
+1`). Each such read is listed in the verdict's `unresolved` list with its reason; replace it with a literal table name
+to have it checked.
+
+Exit `0` means no failure and no unresolved read, `4` at least one failure or unresolved read and `3` a configuration or
+import error (no `[consumption]` table included); `--json` prints the structured report and `--project` selects the
+root.
 
 ## One dashboard per target
 
