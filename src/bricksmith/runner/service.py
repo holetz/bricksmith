@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -32,6 +33,7 @@ if TYPE_CHECKING:
     from bricksmith.plan import TableInspector
     from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
+    from bricksmith.runner.load import LoadSheet, WriteHistory
     from bricksmith.runner.metrics import SparkMetrics
     from bricksmith.runner.partial import PartialStore
     from bricksmith.runner.periods import PeriodInspector
@@ -82,6 +84,27 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
         metavar="DATE",
         help="the date a plan without --period resolves periods from (YYYY-MM-DD, each task shifted back its lag); "
         "default or empty: the current date. A deployed job passes its start date so every task agrees",
+    )
+
+
+def add_sheet_options(parser: argparse.ArgumentParser) -> None:
+    """Add the options of a load sheet: ``--sheet``, ``--budget`` and ``--margin``."""
+    parser.add_argument(
+        "--sheet",
+        action="store_true",
+        help="print the load sheet instead of the plan: periods fresh and to build per task, the estimate from the "
+        "run log, the ceiling and a verdict (run, reduce, do-not-run); reads rows, table history and Git, writes "
+        "nothing. --out saves the sheet for run apply --sheet",
+    )
+    parser.add_argument(
+        "--budget", type=float, metavar="SECONDS", help="with --sheet: the longest load accepted; caps the ceiling"
+    )
+    parser.add_argument(
+        "--margin",
+        type=float,
+        default=2.0,
+        metavar="FACTOR",
+        help="with --sheet: the ceiling as a multiple of the estimate (default: 2.0)",
     )
 
 
@@ -247,6 +270,80 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
     return plans, graph
 
 
+def _spark_history(io: TableIO) -> WriteHistory:
+    from bricksmith.runner.load import SparkWriteHistory  # noqa: PLC0415 - only for a load sheet
+
+    if not hasattr(type(io), "spark"):
+        msg = f"{type(io).__name__} has no table history; run plan --sheet needs the Spark backend"
+        raise UsageError(msg)
+    return SparkWriteHistory(lambda: io.spark)  # type: ignore[attr-defined]
+
+
+#: Builds the write history a load sheet reads from the table I/O of the explicit context; tests replace it.
+history_factory: Callable[[TableIO], WriteHistory] = _spark_history
+
+
+def load_sheet_from_args(args: argparse.Namespace) -> LoadSheet:
+    """Build the plans of the selection options and their load sheet; reads rows, history and Git, writes nothing."""
+    from bricksmith.runner.load import build_load_sheet, git_code_check  # noqa: PLC0415 - only for a load sheet
+    from bricksmith.runner.partial import PartialAwareInspector  # noqa: PLC0415
+    from bricksmith.runner.periods import inspector_of  # noqa: PLC0415
+
+    if args.skip_present or args.force:
+        msg = "--sheet decides which periods are fresh itself; drop --skip-present and --force"
+        raise UsageError(msg)
+    plans, graph = plans_from_args(args)
+    if any(plan.errors for plan in plans):
+        msg = "the plan has errors; run plan without --sheet lists them"
+        raise UsageError(msg)
+    io = default_table_io(context_from_args(args))
+    partial = partial_store(args, io).periods()
+    presence = inspector_of(io)
+    return build_load_sheet(
+        plans,
+        graph,
+        history=history_factory(io),
+        code_changed=git_code_check(args.project),
+        durations=past_durations(args.project),
+        presence=PartialAwareInspector(presence, partial) if partial else presence,
+        budget=args.budget,
+        margin=args.margin,
+    )
+
+
+def _seconds(value: float | None) -> str:
+    return "unknown" if value is None else f"{value:.0f} s"
+
+
+def write_or_emit_sheet(args: argparse.Namespace, sheet: LoadSheet, out: str | None) -> None:
+    """Save the sheet to ``out`` when given, and print it (JSON with ``--json``)."""
+    if out:
+        Path(out).write_text(sheet.to_json(), encoding="utf-8")
+    lines = [
+        f"{t.task_id}  asked {t.asked}  fresh {t.fresh}  build {t.build}  estimate {_seconds(t.estimate_seconds)}"
+        for t in sheet.tasks
+    ]
+    lines.extend(f"      {p.state:5} {p.period or '-'}  {p.reason}" for t in sheet.tasks for p in t.periods)
+    lines.append(f"estimate {_seconds(sheet.estimate_seconds)}  ceiling {_seconds(sheet.ceiling_seconds)}")
+    if sheet.unmeasured:
+        lines.append(f"unmeasured {', '.join(sheet.unmeasured)}")
+    lines.append(f"verdict  {sheet.verdict}: {sheet.reason}")
+    emit(args, sheet.to_dict(), "\n".join(lines))
+
+
+def sheet_plans(args: argparse.Namespace) -> tuple[LoadSheet, TaskGraph]:
+    """Read the ``--sheet`` file of ``run apply`` and load the graph its plans are checked against."""
+    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.runner.load import LoadSheet  # noqa: PLC0415 - only with --sheet
+
+    if args.plan or args.period or args.today or args.skip_present or args.batch or getattr(args, "segment", None):
+        msg = "--sheet carries its plans; it does not combine with --plan, --period, --today, --skip-present, --batch"
+        msg += " or --segment"
+        raise UsageError(msg)
+    sheet = LoadSheet.from_json(Path(args.sheet).read_text(encoding="utf-8"))
+    return sheet, load_graph(args.project, context=context_from_args(args))
+
+
 def plan_from_args(args: argparse.Namespace) -> tuple[Plan, TaskGraph]:
     """Build the one plan of the selection options; a ``--period`` range is refused here."""
     plans, graph = plans_from_args(args)
@@ -338,14 +435,19 @@ def past_durations(project: Path | str) -> dict[str, float] | None:
     return durations_from_runs(read_runs(Path(project) / DEFAULT_PATH)) or None
 
 
-def apply_from_args(
+def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     args: argparse.Namespace,
     plan: Plan,
     graph: TaskGraph,
     table_io: TableIO | None = None,
     externals: ExternalProvider | None = None,
+    *,
+    ceiling: float | None = None,
 ) -> int:
-    """Authorize, validate and run ``plan``; print and optionally save the report; return the exit code."""
+    """Authorize, validate and run ``plan``; print and optionally save the report; return the exit code.
+
+    With a ``ceiling`` (seconds) no task starts once it has passed, and a run it stopped fails.
+    """
     resolved = context_from_args(args)
     context = with_slice(resolved, args.project, getattr(args, "slice", None))
     grants = grants_from(args.authorize)
@@ -367,6 +469,7 @@ def apply_from_args(
         durations=past_durations(args.project),
         max_weight=getattr(args, "max_weight", None),
         spark_metrics=spark_metrics_of(io) if getattr(args, "spark_metrics", False) else None,
+        ceiling=ceiling,
     )
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
@@ -383,22 +486,33 @@ def apply_from_args(
         summary += "".join(f"\npartial    {p.task_id}  period {p.period}  {p.label()}" for p in partial)
         summary += f"\nledger     {ledger.source}" if partial else ""
     emit(args, report.to_dict(), summary)
-    return EXIT_OK if report.ok else EXIT_RUN_FAILED
+    stopped = any(r.reason.startswith("ceiling of ") for r in report.results)
+    return EXIT_OK if report.ok and not stopped else EXIT_RUN_FAILED
 
 
-def apply_plans(
+def apply_plans(  # noqa: PLR0913 - the run's sources and its ceiling
     args: argparse.Namespace,
     plans: tuple[Plan, ...],
     graph: TaskGraph,
     table_io: TableIO | None = None,
     externals: ExternalProvider | None = None,
+    *,
+    ceiling: float | None = None,
 ) -> int:
-    """Apply ``plans`` in order (a ``--period`` range, oldest first); stop at the first that does not succeed."""
+    """Apply ``plans`` in order (a ``--period`` range, oldest first); stop at the first that does not succeed.
+
+    A ``ceiling`` (seconds) bounds the whole sequence: each plan gets what is left of it, and none starts after it.
+    """
     if len(plans) > 1 and args.report:
         msg = "--report keeps one run; give --period one date per run to keep each report"
         raise UsageError(msg)
+    deadline = time.monotonic() + ceiling if ceiling is not None else None
     for plan in plans:
-        code = apply_from_args(args, plan, graph, table_io, externals)
+        left = deadline - time.monotonic() if deadline is not None else None
+        if left is not None and left <= 0:
+            sys.stderr.write(f"ceiling of {ceiling:g} s reached before period {_label(plan)}\n")
+            return EXIT_RUN_FAILED
+        code = apply_from_args(args, plan, graph, table_io, externals, ceiling=left)
         if code != EXIT_OK:
             return code
     return EXIT_OK
