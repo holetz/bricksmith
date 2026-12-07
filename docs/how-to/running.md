@@ -515,6 +515,48 @@ time without the workers' clocks agreeing. Not yet proven on a Databricks SQL wa
 ceilings are proven with synthetic tasks on the in-process store, and the local proof of the queue uses two worker
 processes on local Spark with Delta.
 
+### Resolving a task outside the queue and reopening a subtree
+
+A failed task is often fixed outside the queue: rerun on a larger cluster, written by hand, or judged not needed
+this period. Record that on the open queue instead of opening a new one, then restart workers on the same `run_id`:
+
+```python
+from bricksmith.runner.queue_delta import SparkStatements
+from bricksmith.runner.queue_marks import StatementHistory, mark_excluded, mark_outside, reopen
+
+history = StatementHistory(SparkStatements(spark))
+preview = mark_outside(plan, store, run_id, task_id, reason="rerun on a larger cluster", history=history)
+print("\n".join(preview.lines()))  # what would change, and the proof
+mark_outside(plan, store, run_id, task_id, reason="rerun on a larger cluster", history=history, apply=True)
+mark_excluded(plan, store, run_id, other_id, reason="not needed this period", apply=True)
+reopen(plan, store, run_id, upstream_id, apply=True)  # the task and its finished descendants run again
+```
+
+Each call returns a `QueueMark` listing every row it changes (`to_dict()`, `lines()`) and writes only with
+`apply=True`. A refusal raises `QueueMarkError` and writes nothing.
+
+- **`mark_outside`** records a pending, failed or blocked task as `succeeded` with the origin `outside`. It needs a
+  reason and a proof: every table the task writes must have, in its Delta history, a write (`WRITE`, `MERGE`,
+  `UPDATE`, `DELETE`, a table created or replaced from a query, ...) after the queue opened. The queue opened when
+  `freeze_plan` wrote its rows (the wall clock, or its `now=`); a queue frozen before rows recorded that time needs
+  `since=` in epoch seconds. The reason and the commit that proves it are kept in the task's result.
+- **`mark_excluded`** records such a task as `skipped` with the origin `excluded` and the reason; no proof. Like a
+  task the plan skips, it does not block its dependents.
+- Both return the task's blocked descendants to pending. Restarted workers run them and leave the marked task alone;
+  a descendant still blocked by another failed task is blocked again.
+- **`reopen`** returns a finished task (succeeded, failed, blocked or excluded) and every finished descendant to
+  pending, with claims, results and origin cleared, so they run again; pending descendants are left as they are. It
+  is refused while the task or one of its descendants is claimed.
+
+The states do not change: the origin (`queue`, `outside` or `excluded`) is an attribute of the row and of the task's
+result, so `queue_report` and its JSON show which results came from outside the queue. Every change is one
+conditional update, applied only while the row is still as it was read; a row that changed meanwhile, for instance
+claimed by a worker, refuses the mark and names what was already written. Nothing detects an outside write on its
+own: the mark is an operator's act, and the history is its proof. A write older than the table's log retention can
+prove nothing, so rerun or reopen the task instead. `DeltaQueueStore.ensure` adds the `origin` and `opened` columns
+to a queue table created by an older version. The marks are proven with synthetic tasks on the in-process store and
+a history double; there is no `bricksmith` command for them yet.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
