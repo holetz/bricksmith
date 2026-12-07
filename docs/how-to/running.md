@@ -327,7 +327,9 @@ catalog = ""                 # empty: the consumed table's catalog
   rule and, on every staged target, the consumed name it stands for (`staged_from`); `run plan` shows
   `-> core.sales_staging.orders (overwrite)  stages core.sales.orders` and each staged read as
   `<- … (staged)`. A reviewed `--plan` keeps its staging, so `--stage` together with `--plan` is refused, and a
-  reviewed staged plan is stale once `[staging]` changes.
+  reviewed staged plan is stale once `[staging]` changes. A load sheet whose plans are staged is stale once
+  `[staging]` changes too: `run apply --sheet`, the entrypoint's `--sheet` and `run submit` refuse it with
+  `stale_plan` before any write, and `--stage` together with `--sheet` is refused.
 - Only data reads of a table written in the same run move to staging. A read whose producer does not run, an external
   read and `ctx.read_state` stay on the consumed table. Code that names a physical table directly instead of reading
   through the plan bypasses staging.

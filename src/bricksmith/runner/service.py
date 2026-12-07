@@ -354,11 +354,13 @@ def sheet_plans(args: argparse.Namespace) -> tuple[LoadSheet, TaskGraph]:
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.runner.load import LoadSheet  # noqa: PLC0415 - only with --sheet
 
-    if args.plan or args.period or args.today or args.skip_present or args.batch or getattr(args, "segment", None):
+    chosen = (args.plan, args.period, args.today, args.skip_present, args.batch, getattr(args, "segment", None))
+    if any(chosen) or getattr(args, "stage", False):
         msg = "--sheet carries its plans; it does not combine with --plan, --period, --today, --skip-present, --batch"
-        msg += " or --segment"
+        msg += ", --segment or --stage"
         raise UsageError(msg)
     sheet = LoadSheet.from_json(Path(args.sheet).read_text(encoding="utf-8"))
+    check_sheet_staging(sheet, args.project)
     return sheet, load_graph(args.project, context=context_from_args(args))
 
 
@@ -398,6 +400,12 @@ def check_staging_rule(plan: Plan, project: Path | str) -> None:
     if dict(plan.selection.staging) != load_staging(project).to_dict():
         msg = "stale plan: [staging] in bricksmith.toml changed since the staged plan was made; plan again"
         raise StalePlanError(msg)
+
+
+def check_sheet_staging(sheet: LoadSheet, project: Path | str) -> None:
+    """Refuse a load sheet carrying a staged plan whose recorded staging rule is no longer the project's."""
+    for plan in sheet.plans:
+        check_staging_rule(plan, project)
 
 
 def read_plan(path: str) -> Plan:

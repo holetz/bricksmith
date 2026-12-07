@@ -15,6 +15,7 @@ from bricksmith.runner.service import (
     add_sheet_options,
     apply_from_args,
     apply_plans,
+    check_sheet_staging,
     gap_inspector,
     load_sheet_from_args,
     partial_store,
@@ -124,6 +125,7 @@ def _submit(args: argparse.Namespace) -> int:
         msg = "run submit needs the bundle target the project was deployed to: pass --target"
         raise UsageError(msg)
     sheet = LoadSheet.from_json(Path(args.sheet).read_text(encoding="utf-8"))
+    check_sheet_staging(sheet, args.project)
     request = launcher.prepare_submit(
         sheet,
         load_settings(args.project),
