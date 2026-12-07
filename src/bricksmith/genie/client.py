@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Final, Protocol
 from urllib.parse import parse_qs, urlsplit
 
-from bricksmith.errors import ValidationError
+from bricksmith.errors import ConfigError, ValidationError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Iterator, Mapping
@@ -34,6 +34,8 @@ DEFAULT_POLL: Final = 2.0
 _LABEL = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
 _CITATION = re.compile(r"\[(\d+)\]\((https?://[^)\s]+)\)")
+#: Bytes read from the SDK's streaming response at a time.
+STREAM_CHUNK: Final = 1024
 
 
 def _get(item: object, name: str, default: Any = None) -> Any:  # noqa: ANN401 - JSON values of any shape
@@ -356,6 +358,76 @@ def assemble(events: Iterable[AgentEvent], caller: CallerIdentity | None = None)
     return AgentReport(conversation, status, report, citations(report), steps, error, caller)
 
 
+# -- the SDK transport ---------------------------------------------------------------------------------------------
+
+
+class SdkTransport:
+    """The Databricks SDK's authenticated ``api_client`` behind :class:`GenieTransport`.
+
+    The caller's User-Agent extra is appended to the SDK's own User-Agent, so the platform still sees the SDK.
+    """
+
+    def __init__(self, client: Any) -> None:  # noqa: ANN401 - a WorkspaceClient or a fake
+        """Keep a ``WorkspaceClient`` (tests pass a fake)."""
+        self.client = client
+
+    def _headers(self, headers: Mapping[str, str]) -> dict[str, str]:
+        merged = dict(headers)
+        base = str(getattr(getattr(self.client, "config", None), "user_agent", "") or "")
+        if base and "User-Agent" in merged:
+            merged["User-Agent"] = f"{base} {merged['User-Agent']}"
+        return merged
+
+    def request(
+        self, method: str, path: str, *, headers: Mapping[str, str], query: Mapping[str, Any] | None = None,
+        body: Mapping[str, Any] | None = None,
+    ) -> Mapping[str, Any]:  # fmt: skip
+        """Send one JSON request through ``api_client.do``."""
+        answer = self.client.api_client.do(
+            method, path, query=None if query is None else dict(query), body=None if body is None else dict(body),
+            headers=self._headers(headers),
+        )  # fmt: skip
+        return answer if isinstance(answer, dict) else {}
+
+    def stream(self, method: str, path: str, *, headers: Mapping[str, str], body: Mapping[str, Any]) -> Iterator[bytes]:
+        """Send one request with ``raw=True`` and yield its body in chunks; the response is closed at the end."""
+        merged = {**self._headers(headers), "Accept": "text/event-stream"}
+        answer = self.client.api_client.do(method, path, body=dict(body), headers=merged, raw=True)
+        contents = answer["contents"]
+        try:
+            while chunk := contents.read(STREAM_CHUNK):
+                yield chunk
+        finally:
+            contents.close()
+
+
+def connect(  # noqa: PLR0913 - the profile or the forwarded token, plus the client's own limits
+    caller: CallerIdentity,
+    *,
+    profile: str | None = None,
+    host: str | None = None,
+    token: str | None = None,
+    timeout: float = DEFAULT_TIMEOUT,
+    poll: float = DEFAULT_POLL,
+) -> GenieClient:
+    """Build a client from an explicit profile, or from ``host`` and the caller's forwarded ``token``.
+
+    Never falls back to a ``DEFAULT`` profile. A ``user`` caller should pass the end user's forwarded token, so the
+    Genie Monitor tab and the audit log show that user.
+    """
+    if profile is None and token is None:
+        msg = "Genie needs an explicit Databricks profile or the caller's forwarded token"
+        raise ConfigError(msg)
+    if token is not None and not host:
+        msg = "a forwarded token needs the workspace host"
+        raise ConfigError(msg)
+    from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration loaded where used
+
+    sdk = import_extra("databricks.sdk", "genie")
+    client = sdk.WorkspaceClient(profile=profile) if token is None else sdk.WorkspaceClient(host=host, token=token)
+    return GenieClient(SdkTransport(client), caller, timeout=timeout, poll=poll)
+
+
 # -- the client ----------------------------------------------------------------------------------------------------
 
 
@@ -473,7 +545,9 @@ __all__ = [
     "GenieClient",
     "GenieTransport",
     "QueryAttachment",
+    "SdkTransport",
     "assemble",
     "citations",
+    "connect",
     "parse_sse",
 ]

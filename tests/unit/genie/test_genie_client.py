@@ -1,19 +1,24 @@
 from __future__ import annotations
 
 import json
+import subprocess
+import sys
+import types
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from bricksmith.errors import ValidationError
+from bricksmith.errors import ConfigError, ValidationError
 from bricksmith.genie.client import (
     AgentEvent,
     CallerIdentity,
     ChatStep,
     Citation,
     GenieClient,
+    SdkTransport,
     assemble,
     citations,
+    connect,
     parse_sse,
 )
 
@@ -228,3 +233,86 @@ def test_ids_that_are_not_one_path_segment_are_refused(bad: str) -> None:
         client.chat(bad, "q")
     with pytest.raises(ValidationError):
         list(client.agent_events(AGENT, "q", conversation_id=bad))
+
+
+# -- the SDK transport ---------------------------------------------------------------------------------------------
+
+
+class FakeContents:
+    def __init__(self, data: bytes) -> None:
+        self.data = data
+        self.closed = False
+
+    def read(self, size: int) -> bytes:
+        chunk, self.data = self.data[:size], self.data[size:]
+        return chunk
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class FakeApiClient:
+    def __init__(self, answer: object) -> None:
+        self.answer = answer
+        self.calls: list[dict[str, Any]] = []
+
+    def do(self, method: str, path: str, **kwargs: object) -> object:
+        self.calls.append({"method": method, "path": path, **kwargs})
+        return self.answer
+
+
+class FakeConfig:
+    user_agent = "databricks-sdk-py/0.0 python/3.12"
+
+
+class FakeWorkspace:
+    def __init__(self, answer: object) -> None:
+        self.api_client = FakeApiClient(answer)
+        self.config = FakeConfig()
+
+
+def test_the_sdk_transport_appends_the_caller_to_the_sdk_user_agent() -> None:
+    workspace = FakeWorkspace({"conversation_id": "c1"})
+    answer = SdkTransport(workspace).request("POST", "/api/2.0/x", headers=GenieClient(
+        SdkTransport(workspace), CALLER).headers, body={"content": "q"})  # fmt: skip
+    assert answer == {"conversation_id": "c1"}
+    call = workspace.api_client.calls[0]
+    assert call["headers"]["User-Agent"] == f"{FakeConfig.user_agent} {CALLER.user_agent()}"
+    assert (call["method"], call["path"], call["body"], call["query"]) == ("POST", "/api/2.0/x", {"content": "q"}, None)
+    assert SdkTransport(FakeWorkspace([])).request("GET", "/api/2.0/x", headers={}) == {}
+
+
+def test_the_sdk_transport_streams_the_raw_body_and_closes_it() -> None:
+    contents = FakeContents(b"".join(report_stream()))
+    workspace = FakeWorkspace({"contents": contents})
+    report = GenieClient(SdkTransport(workspace), CALLER).agent(AGENT, "q")
+    assert report.status == "completed"
+    assert len(report.citations) == 2
+    call = workspace.api_client.calls[0]
+    assert call["raw"] is True
+    assert call["headers"]["Accept"] == "text/event-stream"
+    assert call["headers"]["User-Agent"].endswith(CALLER.user_agent())
+    assert contents.closed
+
+
+def test_connect_needs_an_explicit_profile_or_a_forwarded_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ConfigError, match="explicit"):
+        connect(CALLER)
+    with pytest.raises(ConfigError, match="host"):
+        connect(CALLER, token="t")  # noqa: S106 - a synthetic token
+    built: list[dict[str, Any]] = []
+    fake = types.ModuleType("databricks.sdk")
+    fake.WorkspaceClient = lambda **kw: built.append(kw) or FakeWorkspace({})  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "databricks.sdk", fake)
+    client = connect(CALLER, profile="free", timeout=30)
+    assert isinstance(client.transport, SdkTransport)
+    assert client.timeout == 30
+    connect(CallerIdentity("user", "portal"), host="https://h", token="forwarded")  # noqa: S106 - synthetic
+    assert built == [{"profile": "free"}, {"host": "https://h", "token": "forwarded"}]
+
+
+def test_the_package_import_loads_no_sdk() -> None:
+
+    code = "import bricksmith.genie.client, sys; print([m for m in sys.modules if m.startswith('databricks')])"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
+    assert out.stdout.strip() == "[]"
