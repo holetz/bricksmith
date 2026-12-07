@@ -153,6 +153,8 @@ class BundleSettings:
     genie_spaces: tuple[str, ...] = ()
     units: tuple[UnitSpec, ...] = ()
     artifact: ArtifactSpec | None = None
+    paths: Mapping[str, str] = field(default_factory=dict)
+    adopt: Mapping[str, str] = field(default_factory=dict)
 
 
 def _fail(where: str, message: str) -> ConfigError:
@@ -394,6 +396,44 @@ def _artifact(bundle: Mapping[str, Any], units: tuple[UnitSpec, ...]) -> Artifac
     return ArtifactSpec(package, source)
 
 
+#: The resource kinds whose folder is part of their identity: a different folder recreates them.
+IMMUTABLE_KINDS = ("dashboards", "genie_spaces")
+_UNSTABLE = ("${bundle.", "${workspace.")
+
+
+def unstable_reference(path: str) -> bool:
+    """Whether ``path`` reads a bundle or workspace root, which follows the bundle (and so the unit)."""
+    return any(marker in path for marker in _UNSTABLE)
+
+
+def _paths(data: Mapping[str, Any]) -> dict[str, str]:
+    """Read ``[paths]``: the literal folder of each immutable-identity resource, by address."""
+    where = "[paths]"
+    found = _strings(data, "paths", "bricksmith.toml")
+    for address, path in found.items():
+        kind, _, key = address.partition(".")
+        if kind not in IMMUTABLE_KINDS or not NAME.fullmatch(key):
+            raise _fail(where, f"{address!r} must be 'genie_spaces.<key>' or 'dashboards.<key>'")
+        if not path.startswith("/"):
+            raise _fail(where, f"{address!r}: the folder must be an absolute workspace path")
+        if unstable_reference(path):
+            raise _fail(where, f"{address!r}: the folder must be literal, not derived from the bundle or its root")
+    return found
+
+
+def _adopt(data: Mapping[str, Any]) -> dict[str, str]:
+    """Read ``[adopt]``: the remote id to bind to a Genie space, by address."""
+    where = "[adopt]"
+    found = _strings(data, "adopt", "bricksmith.toml")
+    for address, remote in found.items():
+        kind, _, key = address.partition(".")
+        if kind != "genie_spaces" or not NAME.fullmatch(key):
+            raise _fail(where, f"{address!r} must be 'genie_spaces.<key>'")
+        if not remote.strip():
+            raise _fail(where, f"{address!r} needs the remote id")
+    return found
+
+
 def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
     """Build settings from ``[bundle]``, ``[jobs]`` and ``[units]``; raise :class:`ConfigError` on a malformed entry."""
     bundle = _table(data.get("bundle", {}), "[bundle]")
@@ -436,6 +476,8 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         genie_spaces=_list(bundle, "genie_spaces", "[bundle]"),
         units=units,
         artifact=_artifact(bundle, units),
+        paths=_paths(data),
+        adopt=_adopt(data),
     )
 
 
