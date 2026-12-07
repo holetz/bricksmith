@@ -45,6 +45,7 @@ SPACES = """
 """
 
 PLAN: dict[str, Any] = {"plan_version": 2, "plan": {"resources.genie_spaces.sales": {"action": "create"}}}
+PLAN_NOOP: dict[str, Any] = {"plan_version": 2, "plan": {"resources.genie_spaces.sales": {"action": "skip"}}}
 DESTROY: dict[str, Any] = {"plan_version": 2, "plan": {"resources.genie_spaces.old": {"action": "delete"}}}
 EXISTING = {"dev_main.sales.orders", "ref.shared.calendar", "ref.shared.fiscal_quarter", "/Workspace/Shared/genie"}
 
@@ -223,7 +224,7 @@ def test_inventory_matches_deployed_spaces_by_title(
 ) -> None:
     remote = [("s1", "Sales questions"), ("x9", "Someone else's space")]
     workspace = FakeWorkspace(EXISTING, remote)
-    code, payload = run(project(tmp_path), monkeypatch, capsys, workspace, FakeCli(PLAN), "--inventory")
+    code, payload = run(project(tmp_path), monkeypatch, capsys, workspace, FakeCli(PLAN_NOOP), "--inventory")
     assert code == 0
     assert payload["inventory"] == {
         "ambiguous": {},
@@ -330,3 +331,27 @@ def test_sdk_adapter_raises_other_errors() -> None:
     client.functions = _Api(get=PermissionError("denied"))
     with pytest.raises(PermissionError):
         preflight.SdkWorkspace(client).function_exists("a.b.f")
+
+
+def test_plan_that_would_duplicate_a_deployed_space_is_blocked_with_the_bind_command(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    workspace = FakeWorkspace(EXISTING, [("s1", "Sales questions")])
+    cli = FakeCli(PLAN)  # creates `sales`, which a deployed space already carries by title
+    code, payload = run(project(tmp_path), monkeypatch, capsys, workspace, cli, "--inventory", "--apply")
+    assert code == 4
+    assert cli.deploys == []
+    assert workspace.writes == []
+    assert payload["adoptions"] == [
+        {
+            "bind": "databricks bundle deployment bind sales s1",
+            "key": "sales",
+            "space_id": "s1",
+            "title": "Sales questions",
+        }
+    ]
+
+
+def test_creating_a_space_nobody_deployed_is_not_an_adoption() -> None:
+    found = preflight.inventory([space("a", "A")], [("x", "Other")])
+    assert preflight.adoptions(["a"], found, [space("a", "A")]) == []

@@ -3,12 +3,15 @@
 
 from __future__ import annotations
 
+import json
+import textwrap
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.dab import genie_rehearsal as rehearsal
 from bricksmith.dab.genie_quality import Answer, EvalRun, RemoteSpace
 from bricksmith.dab.genie_rehearsal import SdkRehearsal
@@ -183,3 +186,82 @@ def test_sdk_adapter_maps_the_three_writes() -> None:
 def test_connect_needs_an_explicit_profile() -> None:
     with pytest.raises(ConfigError, match="explicit Databricks profile"):
         rehearsal.connect(SimpleNamespace(profile=None))  # type: ignore[arg-type]
+
+
+# -- the command -----------------------------------------------------------------------------------------------------
+
+TASK = """
+    from bricksmith.tasks import Task
+    class Orders(Task):
+        outputs = "orders"
+        def run(self, ctx): ...
+"""
+DECLARATION = """
+    from bricksmith.dab.genie import Benchmark, GenieSpaceSpec, TableSource
+
+    SALES = GenieSpaceSpec(
+        key="sales",
+        title="Sales",
+        warehouse_id=WAREHOUSE,
+        sources=(TableSource(identifier="c.s.orders"),),
+        benchmarks=(Benchmark("Order count", "SELECT COUNT(*) FROM c.s.orders", id="orders"),),
+    )
+"""
+
+
+def project(root: Path, warehouse: str = '"w1"') -> Path:
+    files = {"catalogs/main/sales/orders.py": TASK, "genie/sales.py": DECLARATION.replace("WAREHOUSE", warehouse)}
+    for relative, text in files.items():
+        path = root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(textwrap.dedent(text), encoding="utf-8")
+    toml = '[tasks]\nroot = "catalogs"\n[bundle]\ngenie_spaces = ["genie/sales.py"]\n'
+    (root / "bricksmith.toml").write_text(toml, encoding="utf-8")
+    return root
+
+
+def command(*args: str) -> int:
+    return main(["--env", "free", "--profile", "p", "bundle", "genie-rehearse", *args])
+
+
+def test_cli_preview_calls_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def refuse(context: object) -> None:
+        raise AssertionError(context)
+
+    monkeypatch.setattr(rehearsal, "connect", refuse)
+    assert command("--project", str(project(tmp_path)), "--space", "sales", "--label", "feat/x", "--json") == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload == {
+        "applied": False,
+        "benchmarks": ["orders"],
+        "space": "sales",
+        "title": "Sales [rehearsal: feat-x]",
+    }
+
+
+def test_cli_apply_reports_a_regression_with_exit_4_and_trashes_the_rehearsal(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    port = FakePort(
+        {"p": [("Order count", "GOOD")], "r-new": [("Order count", "BAD")]},
+        remote=[("p", "Sales")],
+    )
+    monkeypatch.setattr(rehearsal, "connect", lambda _context: port)
+    args = ("--project", str(project(tmp_path)), "--space", "sales", "--apply", "--json")
+    assert command(*args) == 4
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["regressions"] == 1
+    assert payload["changes"][0]["question"] == "orders"  # the stable id, not the wording
+    assert port.calls == [("create", "Sales [rehearsal: local]"), ("trash", "r-new")]
+    assert (tmp_path / ".bricksmith" / "genie" / "sales" / "rehearsal" / "candidate").is_dir()
+
+
+def test_cli_refuses_a_variable_warehouse_unless_one_is_given(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    root = project(tmp_path, warehouse='"${var.warehouse_id}"')
+    port = FakePort({"r-new": [("Order count", "GOOD")]})
+    monkeypatch.setattr(rehearsal, "connect", lambda _context: port)
+    assert command("--project", str(root), "--space", "sales") == 2
+    assert command("--project", str(root), "--space", "sales", "--warehouse-id", "w9", "--apply") == 0
+    assert command("--project", str(root), "--space", "absent") == 2

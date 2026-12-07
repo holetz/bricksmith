@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.dab import deploy, guard
+from bricksmith.dab.genie_preflight import adoptions
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
@@ -15,10 +16,12 @@ from bricksmith.protection import protected_target, require_origin
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Sequence
 
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.build import Assembly
-    from bricksmith.dab.model import JobResource, ResourceSet
+    from bricksmith.dab.genie_preflight import Inventory
+    from bricksmith.dab.model import GenieSpaceResource, JobResource, ResourceSet
     from bricksmith.dab.plan import BundlePlan
     from bricksmith.dab.spec import UnitSpec
     from bricksmith.tasks.project import TargetNames
@@ -299,6 +302,29 @@ def _status(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _plan_blocker(  # noqa: PLR0913 - one blocker over the plan, the inventory and the output it fills
+    plan: BundlePlan,
+    found: Inventory | None,
+    spaces: Sequence[GenieSpaceResource],
+    *,
+    allow_destroy: bool,
+    payload: dict[str, object],
+    notes: list[str],
+) -> str:
+    """Return why the plan cannot be applied (a duplicate of a deployed space, a destroy), or an empty string."""
+    if found is not None:
+        created = [change.key.rsplit(".", 1)[-1] for change in plan.changes if change.action == "create"]
+        duplicates = adoptions(created, found, spaces)
+        payload["adoptions"] = [item.to_dict() for item in duplicates]
+        if duplicates:
+            notes.extend(item.text() for item in duplicates)
+            return "blocked: adopt the existing spaces above instead of creating duplicates"
+    if plan.destructive and not allow_destroy:
+        names = ", ".join(f"{c.key} ({c.action})" for c in plan.destructive)
+        return f"blocked: the plan deletes or recreates {names}; pass --allow-destroy"
+    return ""
+
+
 def _genie_preflight(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_preflight as preflight  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
@@ -319,6 +345,7 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     workspace = preflight.connect(context)
     checks = preflight.check_spaces(spaces, workspace)
     notes: list[str] = []
+    found = None
     if args.inventory:
         found = preflight.inventory(spaces, workspace.spaces())
         payload["inventory"] = found.to_dict()
@@ -335,9 +362,9 @@ def _genie_preflight(args: argparse.Namespace) -> int:
     plan = parse_plan(document)
     payload["plan"] = plan.to_dict()
     notes.append(render_plan(plan))
-    if plan.destructive and not args.allow_destroy:
-        names = ", ".join(f"{c.key} ({c.action})" for c in plan.destructive)
-        return finish(EXIT_VALIDATION, f"blocked: the plan deletes or recreates {names}; pass --allow-destroy")
+    blocker = _plan_blocker(plan, found, spaces, allow_destroy=args.allow_destroy, payload=payload, notes=notes)
+    if blocker:
+        return finish(EXIT_VALIDATION, blocker)
     if not args.apply:
         return finish(EXIT_OK, "preview: nothing created or deployed (pass --apply)")
     require_origin(project, context, "deploy")
@@ -352,6 +379,7 @@ def _genie_preflight(args: argparse.Namespace) -> int:
 
 def _genie_test(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.genie import benchmark_keys  # noqa: PLC0415 - keeps parser construction light
 
     project = Path(args.project).resolve()
     spec = quality.load_space(project, args.space)
@@ -363,9 +391,80 @@ def _genie_test(args: argparse.Namespace) -> int:
     report = quality.Report(spec.key, space_id, samples=quality.check_samples(port, space_id, spec.sample_questions))
     if args.benchmark:
         history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
-        report.benchmark = quality.run_benchmark(port, (spec.key, space_id), history, timeout=args.timeout)
+        report.benchmark = quality.run_benchmark(
+            port, (spec.key, space_id), history, timeout=args.timeout, keys=benchmark_keys(spec)
+        )
     emit(args, report.to_dict(), report.to_text())
     return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _genie_rehearse(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_quality as quality  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab import genie_rehearsal as rehearsal  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.genie import benchmark_keys  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    target = args.target or context.bundle_target
+    assembly = build_resources(project, target=target)
+    if not assembly.ok:
+        emit(
+            args,
+            {"diagnostics": [item.to_dict() for item in assembly.diagnostics]},
+            "\n".join(item.text() for item in assembly.diagnostics),
+        )
+        return EXIT_VALIDATION
+    resource = next((item for item in assembly.resources.genie_spaces if item.key == args.space), None)
+    if resource is None:
+        known = ", ".join(item.key for item in assembly.resources.genie_spaces) or "none"
+        msg = f"no declared Genie space has key {args.space!r} for this target (declared: {known})"
+        raise UsageError(msg)
+    warehouse = args.warehouse_id or resource.warehouse_id
+    if "${" in warehouse:
+        msg = (
+            f"space {resource.key!r} uses the bundle variable {warehouse}; pass --warehouse-id for the rehearsal space"
+        )
+        raise UsageError(msg)
+    label = args.label or target or "local"
+    title = rehearsal.rehearsal_title(resource.title, label)
+    keys = benchmark_keys(quality.load_space(project, resource.key))
+    if not args.apply:
+        payload = {"applied": False, "benchmarks": sorted(keys.values()), "space": resource.key, "title": title}
+        text = f"preview: would create or adopt {title!r} and compare it with {resource.title!r}; nothing was called"
+        emit(args, payload, text)
+        return EXIT_OK
+    port = rehearsal.connect(context)
+    plan = rehearsal.plan_rehearsal(resource, label, [(item.id, item.title) for item in port.spaces()])
+    history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key / "rehearsal"
+    report = rehearsal.rehearse(
+        port, resource, plan, history, warehouse_id=warehouse, keys=keys, keep=args.keep, timeout=args.timeout
+    )
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_OK if report.ok else EXIT_VALIDATION
+
+
+def _register_genie_rehearse(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-rehearse",
+        help="benchmark a candidate Genie space in a rehearsal space and compare it with the published one",
+        parents=[global_parent()],
+    )
+    command.add_argument("--project", default=".", help="root holding bricksmith.toml and databricks.yml (default: .)")
+    command.add_argument("--space", required=True, help="key of the declared space ([bundle] genie_spaces)")
+    command.add_argument("--label", help="names the rehearsal space (default: the target name)")
+    command.add_argument(
+        "--warehouse-id", help="warehouse of the rehearsal space (needed when the space uses a variable)"
+    )
+    command.add_argument("--keep", action="store_true", help="keep the rehearsal space instead of trashing it")
+    command.add_argument(
+        "--apply", action="store_true", help="create the rehearsal space and run it (default: preview)"
+    )
+    command.add_argument("--history", help="where runs are stored (default: .bricksmith/genie/<space>/rehearsal)")
+    command.add_argument(
+        "--timeout", type=float, default=1200.0, help="seconds to wait per benchmark run (default: 1200)"
+    )
+    command.set_defaults(handler=_genie_rehearse)
 
 
 def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -392,6 +491,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     commands = group.add_subparsers(dest="command", required=True)
     _register_genie_test(commands)
+    _register_genie_rehearse(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
