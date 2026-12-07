@@ -116,6 +116,12 @@ def test_since_must_be_an_iso_date() -> None:
         parse_registry(tomllib.loads(REGISTRY.replace('since = "2026-11-01"', 'since = "soon"')))
 
 
+def test_exception_expires_must_be_an_iso_date() -> None:
+    bad = PRESET.replace('expires = "2027-01-01"', 'expires = "next month"')
+    with pytest.raises(RegistryFormatError, match=r"naming\.case:table:orders.*'next month' in 'expires'"):
+        parse_preset(tomllib.loads(bad))
+
+
 def _rows() -> tuple:
     return per_rule(_entries())
 
@@ -278,3 +284,18 @@ def test_cli_against_fails_when_the_ceilings_file_was_deleted(
     assert payload["over_ceiling"] == ["naming.case"]
     assert next(row for row in payload["rules"] if row["rule"] == "naming.case")["ceiling"] == 3
     assert main(args) == 0
+
+
+def test_cli_refuses_a_non_iso_exception_expires_as_a_validation_error(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = _project(tmp_path)
+    preset = (tmp_path / "naming.toml").read_text(encoding="utf-8")
+    (tmp_path / "naming.toml").write_text(
+        preset.replace('expires = "2027-01-01"', 'expires = "next month"'), encoding="utf-8"
+    )
+    capsys.readouterr()
+    assert main(args) == 4
+    err = capsys.readouterr().err
+    assert "naming.case:table:orders" in err
+    assert "next month" in err
