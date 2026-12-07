@@ -108,11 +108,13 @@ def _exemption(entry: dict[str, Any], source: str) -> Exemption:
     if not (finding and reason and expires):
         fail(f"{source}: every exception needs 'finding', 'reason' and 'expires'")
     since = str(entry.get("since", "")).strip()
-    if since:
+    for key, value in (("expires", expires), ("since", since)):
+        if not value:
+            continue
         try:
-            dt.date.fromisoformat(since)
+            dt.date.fromisoformat(value)
         except ValueError:
-            fail(f"{source}: exception '{finding}': invalid date '{since}' in 'since' (expected YYYY-MM-DD)")
+            fail(f"{source}: exception '{finding}': invalid date '{value}' in '{key}' (expected YYYY-MM-DD)")
     return Exemption(finding, reason, expires, since)
 
 
