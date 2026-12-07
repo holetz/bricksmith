@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import copy
+from dataclasses import replace
+
 import pytest
 
 from bricksmith.errors import PlanError
 from bricksmith.publish import Destination, PublishPlan, PublishRecord
-from bricksmith.publish.swap import InMemoryPublisher, publish
+from bricksmith.publish.swap import InMemoryPublisher, publish, rollback
 from bricksmith.runner import InMemoryTableIO
 
 NAMES = ("orders", "totals", "zones")
@@ -149,3 +152,122 @@ def test_drop_staging_drops_only_after_every_swap_succeeded() -> None:
     assert record.outcome == "published"
     assert set(io.tables) == {*OLD, "lab.shop_wip.totals"}
     assert record.error.startswith("staging tables not dropped: lab.shop_wip.totals")
+
+
+def test_a_destination_retained_for_less_than_declared_refuses_publication_before_any_swap() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    backend.retention["lab.shop.totals"] = 2.0
+    with pytest.raises(PlanError, match=r"retained for less than the declared 7 days.*lab\.shop\.totals \(2 days\)"):
+        publish(PLAN, backend, min_retention_days=7)
+    assert backend.calls == []
+    assert {n: io.tables[n] for n in OLD} == OLD
+
+
+def test_a_retention_equal_to_or_above_the_declared_one_publishes() -> None:
+    backend = InMemoryPublisher(tables())
+    backend.retention.update({"lab.shop.orders": 7.0, "lab.shop.totals": 90.0})
+    assert publish(PLAN, backend, min_retention_days=7).outcome == "published"
+
+
+def test_a_destination_that_does_not_exist_yet_is_not_checked_for_retention() -> None:
+    io = tables()
+    del io.tables["lab.shop.orders"]
+    assert publish(PLAN, InMemoryPublisher(io), min_retention_days=7).outcome == "published"
+
+
+class Unreadable(InMemoryPublisher):
+    def retention_days(self, physical: str) -> float | None:
+        if physical == "lab.shop.zones":
+            msg = "cannot read properties"
+            raise RuntimeError(msg)
+        return None if physical == "lab.shop.totals" else 30.0
+
+
+def test_a_retention_that_cannot_be_read_refuses_publication() -> None:
+    backend = Unreadable(tables())
+    with pytest.raises(PlanError) as error:
+        publish(PLAN, backend, min_retention_days=7)
+    assert "lab.shop.totals (retention unreadable)" in str(error.value)
+    assert "lab.shop.zones (retention unreadable)" in str(error.value)
+    assert backend.calls == []
+
+
+def test_without_a_declared_minimum_retention_is_not_read() -> None:
+    assert publish(PLAN, Unreadable(tables())).outcome == "published"
+
+
+def published(io: InMemoryTableIO, backend: InMemoryPublisher | None = None) -> PublishRecord:
+    record = publish(PLAN, backend or InMemoryPublisher(io))
+    assert record.outcome == "published"
+    return record
+
+
+def test_a_rollback_restores_every_destination_of_a_published_group() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    seen: list[PublishRecord] = []
+    result = rollback(published(io, backend), backend, on_record=seen.append)
+    assert result.outcome == "rolled_back"
+    assert states(result) == ["restored"] * 3
+    assert {n: io.tables[n] for n in OLD} == OLD
+    assert [c[1] for c in backend.calls if c[0] == "restore"] == [
+        "lab.shop.zones",
+        "lab.shop.totals",
+        "lab.shop.orders",
+    ]
+    assert seen[-1] == result
+    assert len(seen) == 4  # after each restore and at the end
+
+
+def test_a_rollback_drops_a_destination_that_did_not_exist_before() -> None:
+    io = tables()
+    del io.tables["lab.shop.orders"]
+    backend = InMemoryPublisher(io)
+    result = rollback(published(io, backend), backend)
+    assert states(result) == ["dropped", "restored", "restored"]
+    assert "lab.shop.orders" not in io.tables
+    assert io.tables["lab.shop.zones"] == OLD["lab.shop.zones"]
+
+
+def test_a_failing_restore_is_recorded_and_the_others_still_restore_then_a_retry_finishes_it() -> None:
+    io = tables()
+    first = InMemoryPublisher(io)
+    record = published(io, first)
+    failing = Failing(io, restore="lab.shop.totals")
+    failing.history = first.history
+    stuck = rollback(record, failing)
+    assert stuck.outcome == "rollback_incomplete"
+    assert states(stuck) == ["restored", "undo_failed", "restored"]
+    assert stuck.destinations[1].undo == "restore lab.shop.totals to version 0"
+    assert "injected restore failure" in stuck.destinations[1].error
+    assert io.tables["lab.shop.orders"] == OLD["lab.shop.orders"]
+    done = rollback(stuck, first)
+    assert done.outcome == "rolled_back"
+    assert states(done) == ["restored"] * 3
+    assert done.destinations[1].error == ""
+    assert done.destinations[1].undo == ""
+    assert [c[1] for c in first.calls if c[0] == "restore"][-1] == "lab.shop.totals"
+    assert io.tables["lab.shop.totals"] == OLD["lab.shop.totals"]
+
+
+def test_a_rollback_leaves_destinations_that_were_never_published_alone() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    record = publish(PLAN, Failing(io, swap="lab.shop.zones"))
+    assert record.outcome == "rolled_back"
+    with pytest.raises(PlanError, match="already rolled back"):
+        rollback(record, backend)
+    mixed = replace(record, outcome="published").with_destination(0, state="published")
+    backend.history = {n: [copy.deepcopy(rows)] for n, rows in OLD.items()}
+    result = rollback(mixed, backend)
+    assert states(result) == ["restored", "restored", "unchanged"]
+    assert [c[1] for c in backend.calls] == ["lab.shop.orders"]
+
+
+def test_a_record_still_publishing_is_refused() -> None:
+    record = replace(published(tables()), outcome="publishing")
+    backend = InMemoryPublisher(tables())
+    with pytest.raises(PlanError, match="not a finished publication"):
+        rollback(record, backend)
+    assert backend.calls == []
