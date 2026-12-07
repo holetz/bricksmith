@@ -215,6 +215,49 @@ a project without `[slice]` validates nothing. `run plan` shows the declared mod
 combines-partitions`), and the mode is part of the plan, so a task whose declaration changes after planning is
 refused as drifted. The mode is declared, never inferred from the task's code.
 
+## Staged runs
+
+A staged run processes exactly as a normal run but leaves every consumed table as it was: each table a running task
+writes goes to a staging name instead, and later tasks of the same run read the staging tables of the tasks that ran
+before them. Consumers see nothing until the staged tables are published, which is a separate step.
+
+```bash
+bricksmith run plan  --task '*.daily_orders' --stage      # preview the staging names; writes nothing
+bricksmith run apply --task '*.daily_orders' --stage      # write staging tables only
+```
+
+The staging name comes from each table's consumed physical name, after the target's naming. By default the schema
+gets the suffix `_staging` (`core.sales.orders` becomes `core.sales_staging.orders`); `bricksmith.toml` can change
+the suffix or put every staging table in one catalog:
+
+```toml
+[staging]
+schema_suffix = "_staging"   # [a-z0-9_]+
+catalog = ""                 # empty: the consumed table's catalog
+```
+
+- `--stage` works on `run plan`, `run apply`, `run validate-plan` and the deployed entrypoint. The plan records the
+  rule and, on every staged target, the consumed name it stands for (`staged_from`); `run plan` shows
+  `-> core.sales_staging.orders (overwrite)  stages core.sales.orders` and each staged read as
+  `<- … (staged)`. A reviewed `--plan` keeps its staging, so `--stage` together with `--plan` is refused, and a
+  reviewed staged plan is stale once `[staging]` changes.
+- Only data reads of a table written in the same run move to staging. A read whose producer does not run, an external
+  read and `ctx.read_state` stay on the consumed table. Code that names a physical table directly instead of reading
+  through the plan bypasses staging.
+- Before a staged task first runs, each of its staging tables becomes a copy of the consumed table (Spark:
+  `CREATE SCHEMA IF NOT EXISTS`, then `CREATE OR REPLACE TABLE … DEEP CLONE …`; a staging table whose consumed table
+  does not exist yet is dropped instead). Merges, appends and period or slice replaces therefore apply to a full
+  table, and a new staged run never inherits an earlier staged run's leftovers. A deep clone copies the data: a staged
+  run of a large table pays that copy in time and storage.
+- A seed that fails, or a table backend without `stage`, fails the task with `staging failed` and blocks its
+  dependents. `--dry-run` lists the staging names and seeds nothing.
+- Protection does not change: a staged target of a protected task keeps `protected`, so `--authorize` names the
+  staging table shown by `run plan --stage`, and the declared origins of a protected deploy target still apply.
+- Monitoring tables a task declares (`stability`, model monitoring) are staged like its outputs. Execution slices
+  combine with staging; `[slice.tables]` entries written with consumed physical names still match.
+- A real staged run's summary lists one `staged     <consumed> -> <staging>` line per table a succeeded task wrote.
+  Staging tables stay in place after the run; publishing or discarding them is outside `run apply`.
+
 ## Validating a task's schema before running it
 
 `run apply --dry-run` imports no task module, so it cannot see what a table will build. `run validate-plan` does,
