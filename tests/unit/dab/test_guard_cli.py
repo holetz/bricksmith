@@ -48,10 +48,10 @@ class Workspace:
             case ["bundle", "plan"]:
                 return deploy.CliResult(0, json.dumps(DOCUMENT), "")
             case ["workspace", "export"]:
-                if self.marker is None:
+                if self.marker is None or args[2].endswith(".genie.json"):
                     return deploy.CliResult(1, "", "RESOURCE_DOES_NOT_EXIST")
                 return deploy.CliResult(0, json.dumps(self.marker.to_dict()), "")
-            case ["workspace", "import"]:
+            case ["workspace", "import"] if not args[2].endswith(".genie.json"):
                 with open(args[args.index("--file") + 1], encoding="utf-8") as handle:  # noqa: PTH123
                     data = json.load(handle)
                 self.marker = Marker(data["revision"], data["branch"], data["deployed_at"])
@@ -229,9 +229,14 @@ def test_the_genie_preflight_deploy_is_guarded_and_marks_the_revision(
     (repo / "genie").mkdir()
     (repo / "genie/spaces.py").write_text(GENIE_SPACE, encoding="utf-8")
     (repo / "bricksmith.toml").write_text(TOML + '[bundle]\ngenie_spaces = ["genie/spaces.py"]\n', encoding="utf-8")
+    (repo / ".gitignore").write_text("__pycache__/\n.bricksmith/\n", encoding="utf-8")
     git(repo, "add", ".")
     git(repo, "commit", "-m", "genie")
     git(repo, "push", "origin", "main")
+    evidence = repo / ".bricksmith/genie/sales/rehearsal/candidate"
+    evidence.mkdir(parents=True)
+    run = {"revision": git(repo, "rev-parse", "HEAD"), "target": "prod", "status": "DONE", "verdicts": {"q": "pass"}}
+    (evidence / "20261207T000000Z-r.json").write_text(json.dumps(run), encoding="utf-8")
     workspace = Workspace()
     monkeypatch.setattr(deploy, "run_cli", workspace)
     monkeypatch.setattr(preflight, "connect", lambda context: EverythingExists())  # noqa: ARG005
