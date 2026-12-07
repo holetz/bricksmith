@@ -426,7 +426,7 @@ writes nothing.
 | `usage` | One row per | Source |
 |---|---|---|
 | `messages` | message: space, conversation, created time, status, `failed`, rating, `has_sql` | the Genie API, the recent conversations of each space |
-| `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer) | the Genie API and the portal's triage log |
+| `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer, corrected SQL, instruction line) | the Genie API and the portal's triage log |
 | `benchmarks` | question of each stored benchmark run: verdict, run time, assessment, reasons, generated SQL, `manual`, `mode`, `revision`, `target` and `regression` | the runs `bundle genie-test --benchmark`, `genie-rehearse` or a scheduled `usage_run_benchmarks` task store |
 | `cost` | warehouse, day and SKU: usage quantity and list cost | `system.billing.usage` joined with `system.billing.list_prices` |
 
@@ -461,7 +461,7 @@ Relative paths resolve against the run's working directory. Cost counts every qu
 warehouses dedicated to Genie, or read the number as an upper bound.
 
 **Message text stays out by default.** The question, the answer, the generated SQL (it can quote values a user typed),
-the triage note and the triage question excerpt are written as null. Benchmark rows are not message text: their
+the triage note, the triage question excerpt, the corrected SQL and the proposed instruction line are written as null. Benchmark rows are not message text: their
 question and generated SQL answer an authored benchmark, so the `benchmarks` kind writes them without this policy. To keep them, set `usage_include_text = True` and
 list the restricted scopes in `usage_text_scopes = ("<catalog>.<schema>",)`. Text then goes only to a target whose
 `catalog.schema` is in that list. A target outside the list refuses to run before anything is read, so text never lands
@@ -479,6 +479,44 @@ It reads the four tables through their logical names (`genie_messages`, `genie_f
 Deploy it with `dashboard_resources(usage_dashboard(), dataset_catalog=..., dataset_schema=..., names=...)`.
 
 The Genie client comes from the `sdk` extra and Spark from the job; the collectors import neither until a task builds.
+
+## Turn triaged feedback into proposed changes
+
+The portal's Genie screen triages a wrong or unanswered message into a class and a decision. A triage can also carry
+the fix: the **corrected SQL** that answers the question and one **instruction line** for the agent. Both are stored in
+the triage log and, through a `feedback` usage table, in a table everyone reads.
+
+`bundle genie-propose` turns the latest `fix` triage of each message into proposed changes to the declaration. It is
+offline: it reads the declaration and the triage rows, and never calls the workspace.
+
+```bash
+bricksmith bundle genie-propose sales --space-id <space-id>                 # preview, writes nothing
+bricksmith bundle genie-propose sales --space-id <space-id> --apply         # write genie/sales.py
+bricksmith bundle genie-propose sales --space-id <space-id> --feedback feedback.jsonl \
+    --messages messages.jsonl --max-age-days 7                              # shared table rows, backlog age
+```
+
+| Triage | Proposal |
+|---|---|
+| corrected SQL with a question | a new `Benchmark(question, sql)` |
+| corrected SQL, class `source-field`, `grain-measure`, `filter-value` or `join` | also an `ExampleSql(question, sql)` |
+| instruction line | a line appended to `instructions` |
+| class `out-of-scope`, `missing-data` or `ground-truth`, or no SQL and no line | skipped, with the reason |
+
+The triage comes from `--triage FILE` (the log, default `[portal.genie] triage_path`) or `--feedback FILE` (rows of the
+`feedback` usage table, `.csv` or `.jsonl`). `--space-id` names the deployed agent the rows refer to; `sales` is the
+declared key. A question already benchmarked, an example already declared and a line already present are skipped, so
+running the command again proposes nothing new.
+
+**`--apply` edits the file where the agent is declared.** It inserts the new items into the `benchmarks=`,
+`examples=` and `instructions=` tuples of the `GenieSpaceSpec(...)` call (adding a missing keyword and import), and
+keeps the rest of the file, comments included. Before writing, it imports the edited text and refuses unless it
+declares exactly the agent plus the proposals; a field that is not a tuple literal is refused too, and you add the
+printed Python by hand. Review the diff, run your formatter, and run `bundle genie-check` before deploying.
+
+**Thumbs-down backlog.** With `--messages` (rows of the `messages` usage table) the command also reports the negative
+ratings nobody triaged for that agent: how many, and the oldest age in days. `--max-age-days` is the service level:
+the command exits 4 when an untriaged thumbs-down is older, so a scheduled job can alert on it.
 
 ## Monitor answer quality and drift
 
