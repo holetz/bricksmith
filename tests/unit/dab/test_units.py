@@ -4,13 +4,14 @@ from __future__ import annotations
 
 import textwrap
 import tomllib
-from typing import TYPE_CHECKING
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
-from bricksmith.dab import ResourceSet, assemble, build_resources
+from bricksmith.dab import ResourceSet, adapter, assemble, build_resources
 from bricksmith.dab.spec import UnitSpec, parse_settings
-from bricksmith.dab.units import Owner
+from bricksmith.dab.units import Owner, locate
 from bricksmith.errors import ConfigError, ValidationError
 from bricksmith.graph import load_graph
 from bricksmith.tasks.project import load_project
@@ -214,3 +215,29 @@ def test_managed_catalog_follows_the_tasks_of_its_schemas(tmp_path: Path) -> Non
     assert assembly.ok, [d.text() for d in assembly.errors]
     assert assembly.owners["catalogs.main"] == Owner("ingest", "3 of 5 tasks")
     assert "catalogs.main" not in addresses(build_resources(tmp_path, unit="serve").resources)
+
+
+def test_locate_resolves_the_project_and_the_unit(tmp_path: Path) -> None:
+    root = write_project(tmp_path)
+    (root / "units" / "serve").mkdir(parents=True)
+    (root / "elsewhere").mkdir()
+    assert locate(root) == (root.resolve(), None)
+    assert locate(root / "units" / "serve") == (root.resolve(), "serve")
+    assert locate(root / "elsewhere") == ((root / "elsewhere").resolve(), None)
+
+
+def test_load_resources_builds_only_the_unit_of_its_bundle_root(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root = write_project(tmp_path)
+    (root / "units" / "ingest").mkdir(parents=True)
+    seen: list[tuple[ResourceSet, Path]] = []
+    monkeypatch.setattr(adapter, "_require", lambda: None)
+    monkeypatch.setattr(adapter, "to_resources", lambda resources, project: seen.append((resources, project)))
+    bundle = SimpleNamespace(target=None)
+    adapter.load_resources(cast("Any", bundle), root / "units" / "ingest")
+    resources, project = seen[0]
+    assert project == root.resolve()
+    assert {j.key for j in resources.jobs} == {"load", "mixed"}
+    with pytest.raises(ValidationError, match=r"declares deployment units.*ingest \(units/ingest\)"):
+        adapter.load_resources(cast("Any", bundle), root)

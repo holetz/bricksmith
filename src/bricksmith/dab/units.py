@@ -11,10 +11,13 @@ from __future__ import annotations
 
 from collections import Counter
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.dab.jobs import _matches, job_members
+from bricksmith.dab.spec import load_settings
 from bricksmith.errors import ValidationError
+from bricksmith.tasks.project import PROJECT_FILE
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
@@ -191,3 +194,22 @@ def require_unit(settings: BundleSettings, unit: str | None) -> UnitSpec | None:
     names = ", ".join(spec.name for spec in settings.units) or "none declared"
     msg = f"unknown deployment unit {unit!r} (units: {names})"
     raise ValidationError(msg)
+
+
+def locate(bundle_root: Path | str) -> tuple[Path, str | None]:
+    """Return the project root and the deployment unit for a bundle root (the Databricks CLI's working directory).
+
+    A directory holding ``bricksmith.toml`` is the project itself (no unit). Otherwise the nearest
+    parent holding one is the project when it declares a unit whose ``root`` is this directory; with
+    no such unit the directory stays the project, as before units existed.
+    """
+    start = Path(bundle_root).resolve()
+    if (start / PROJECT_FILE).is_file():
+        return start, None
+    for parent in start.parents:
+        if (parent / PROJECT_FILE).is_file():
+            for unit in load_settings(parent).units:
+                if (parent / unit.root).resolve() == start:
+                    return parent, unit.name
+            break
+    return start, None
