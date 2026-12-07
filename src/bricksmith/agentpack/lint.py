@@ -182,7 +182,11 @@ class _Linter:
         if _SHELL_OPERATOR.search(_PLACEHOLDER.sub("x", raw)):
             self.add("AP008", flow, number, "a shell operator hides the command's exit code")
             return []
-        tokens = shlex.split(raw)
+        try:
+            tokens = shlex.split(raw)
+        except ValueError as error:
+            self.add("AP007", flow, number, f"the command does not split into arguments: {error}")
+            return []
         if not tokens or tokens[0] != "bricksmith":
             self.add("AP005", flow, number, "the command must be a 'bricksmith <group> <command>' call")
             return []

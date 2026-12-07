@@ -131,6 +131,11 @@ def test_arguments_must_parse(tmp_path: Path, parser, command: str) -> None:  # 
     assert "AP007" in _codes(tmp_path, parser)
 
 
+def test_unbalanced_quote_is_a_finding(tmp_path: Path, parser) -> None:  # noqa: ANN001
+    _skill(tmp_path, "bricksmith registry suggest --name 'open --json")
+    assert _codes(tmp_path, parser) == ["AP007"]
+
+
 @pytest.mark.parametrize(
     "command",
     [
