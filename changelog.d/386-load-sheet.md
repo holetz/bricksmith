@@ -4,4 +4,4 @@ input changed after it), an estimate from the run log, a ceiling (`--margin`, `-
 `reduce` or `do-not-run`. `run apply --sheet` runs the saved plans with fresh periods skipped and starts no task after
 the ceiling. Every runner write now records its `period` and `slice` in its provenance, and
 `bricksmith.storage.provenance.read_history` lists a table's writes. See
-[Running tasks](docs/how-to/running.md#load-sheets).
+[Planning, running and replaying tasks](docs/how-to/running.md#load-sheets).
