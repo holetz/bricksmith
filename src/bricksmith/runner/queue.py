@@ -36,7 +36,7 @@ import socket
 import threading
 import time
 import uuid
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import BricksmithError, PlanError, ValidationError
@@ -53,6 +53,7 @@ if TYPE_CHECKING:
     from bricksmith.runner.ceiling import TaskCeilings
     from bricksmith.runner.io import TableIO
     from bricksmith.runner.queue_preflight import QueuePreflight
+    from bricksmith.runner.queue_revision import RevisionDecision, RevisionPolicy
 
 PENDING = "pending"
 CLAIMED = "claimed"
@@ -367,7 +368,9 @@ class WorkerSummary:
     """What one worker did: the tasks it ran to a stored result, those whose lease it lost, those that timed out.
 
     A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``. ``exhausted`` tells that
-    the worker stopped because the run reached its queue attempt budget, leaving the rest unfinished.
+    the worker stopped because the run reached its queue attempt budget, leaving the rest unfinished. ``revision`` is
+    the worker's code-revision decision (:mod:`bricksmith.runner.queue_revision`); it is a record of the run, not one of
+    the tallies, so two summaries compare equal whatever it holds.
     """
 
     worker_id: str
@@ -375,6 +378,7 @@ class WorkerSummary:
     lost: tuple[str, ...] = ()
     timed_out: tuple[str, ...] = ()
     exhausted: bool = False
+    revision: RevisionDecision | None = field(default=None, compare=False)
 
 
 def default_worker_id() -> str:
@@ -399,6 +403,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     cancel: Callable[[str], object] | None = None,
     exit_process: Callable[[int], object] = os._exit,
     budget: AttemptBudget | None = None,
+    revision_policy: RevisionPolicy | None = None,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -422,13 +427,25 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     With ``budget`` a claim beyond :attr:`AttemptBudget.task` fails the task with the error code
     ``attempts_exhausted`` without running it, and once the run's claims reach :attr:`AttemptBudget.queue` the worker
     claims nothing more and returns with ``exhausted`` set.
+
+    Before any claim the worker compares its code revision (``options['revision']``, else the Git commit of
+    ``project_root``) with the one the queue opened with, and follows ``revision_policy`` (default ``refuse``) when they
+    differ (:func:`bricksmith.runner.queue_revision.decide`): refused, it returns at once with no claim; adopted, it
+    runs the frozen rows with ``plan``'s entries. The decision is logged and returned on ``WorkerSummary.revision``.
     """
     from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
+    from bricksmith.runner.queue_revision import decide  # noqa: PLC0415 - the policy imports this module
+    from bricksmith.storage.provenance import code_revision  # noqa: PLC0415 - only a worker reads the commit
 
     if lease_seconds <= 0 or poll_seconds < 0:
         msg = "a queue worker needs lease_seconds > 0 and poll_seconds >= 0"
         raise ValidationError(msg)
     owner = worker_id or default_worker_id()
+    running = options.get("revision") or code_revision(str(project_root))
+    setup = decide(store.rows(run_id), plan, project_root, running=running, worker=owner, policy=revision_policy)
+    if setup.decision.refused:
+        return WorkerSummary(owner, revision=setup.decision)
+    plan, project_root = setup.plan, setup.root
     entries = {e.task_id: e for e in plan.entries}
     execute = task_worker(
         plan, project_root=project_root, execution=execution, table_io=table_io, run_id=run_id, **options
@@ -438,13 +455,13 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     lost: list[str] = []
     timed_out: list[str] = []
     while True:
-        rows = _checked_rows(plan, store, run_id)
+        rows = _checked_rows(setup.fingerprint, store, run_id)
         if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
             continue
-        if all(r.state in TERMINAL for r in rows):
-            return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out))
-        if budget is not None and budget.queue_spent(rows):
-            return WorkerSummary(owner, tuple(ran), tuple(lost), tuple(timed_out), exhausted=True)
+        finished = all(r.state in TERMINAL for r in rows)
+        if finished or (budget is not None and budget.queue_spent(rows)):
+            tallies = (tuple(ran), tuple(lost), tuple(timed_out))
+            return WorkerSummary(owner, *tallies, exhausted=not finished, revision=setup.decision)
         claimed = lease.claim(rows)
         if claimed is None:
             wait(poll_seconds)
@@ -493,12 +510,12 @@ def _exhausted(task_id: str, budget: AttemptBudget) -> TaskResult:
     return TaskResult(task_id, FAILED, message, attempts=budget.task or 0, error=error)
 
 
-def _checked_rows(plan: Plan, store: QueueStore, run_id: str) -> list[QueueRow]:
+def _checked_rows(fingerprint: str, store: QueueStore, run_id: str) -> list[QueueRow]:
     rows = store.rows(run_id)
     if not rows:
         msg = f"run {run_id} is not queued; freeze the plan first"
         raise PlanError(msg)
-    if {r.plan_fingerprint for r in rows} != {plan.fingerprint}:
+    if {r.plan_fingerprint for r in rows} != {fingerprint}:
         msg = f"run {run_id} is queued from another plan; plan again or use a new run id"
         raise PlanError(msg)
     return rows
