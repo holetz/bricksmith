@@ -85,6 +85,45 @@ def test_task_sources_are_not_verified_never_passed() -> None:
     assert verdict.reasons
 
 
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM read_files('/Volumes/main/raw/x')",
+        "SELECT * FROM IDENTIFIER(:table_name)",
+        "SELECT 1 AS total",
+        "SELECT * FROM serve.panels.t WHERE k IN (SELECT k FROM read_files('/Volumes/main/raw/x'))",
+    ],
+)
+def test_unresolved_reads_are_not_verified_and_fail_the_report(sql: str) -> None:
+    config = parse_config({"dashboards": [], "dashboard": {"scopes": ["serve.panels"]}})
+    report = run_check(config, [_dashboard(("d", sql))])
+    (verdict,) = report.verdicts
+    assert verdict.verdict == "not_verified"
+    assert verdict.unresolved
+    assert verdict.reasons == verdict.unresolved
+    assert report.ok is False
+    assert verdict.to_dict()["unresolved"] == list(verdict.unresolved)
+
+
+def test_literal_identifier_and_ref_are_resolved_then_checked() -> None:
+    inside = analyze_sql("SELECT a FROM IDENTIFIER('serve.panels.t') -- IDENTIFIER('main.raw.secret')")
+    assert inside.tables == ("serve.panels.t",)
+    assert inside.unresolved == ()
+    assert check_consumer(_dashboard(("d", "SELECT a FROM IDENTIFIER('serve.panels.t')")), SCOPES).verdict == "passed"
+    for sql in ("SELECT * FROM IDENTIFIER('main.raw.secret')", "SELECT * FROM {{ref:main.raw.secret}}"):
+        verdict = check_consumer(_dashboard(("d", sql)), SCOPES)
+        assert verdict.verdict == "failed"
+        assert _rules(verdict.findings) == {"consumption.out_of_scope"}
+        assert not verdict.unresolved
+
+
+def test_an_unresolved_read_beside_a_violation_is_listed_on_the_failure() -> None:
+    verdict = check_consumer(_dashboard(("d", "SELECT a FROM main.raw.secret, read_files('/v')")), SCOPES)
+    assert verdict.verdict == "failed"
+    assert _rules(verdict.findings) == {"consumption.out_of_scope"}
+    assert verdict.unresolved == ("dataset 'd' reads read_files(...), which the check cannot resolve offline",)
+
+
 GOVERNANCE = parse_governance(
     {
         "version": 1,

@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from bricksmith.tasks.sqltext import table_references
+from bricksmith.tasks.sqltext import REF_PLACEHOLDER, opaque_sources, table_references
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -23,8 +23,15 @@ READER_ACCESS = "consumption.reader_access"
 PASSED = "passed"
 FAILED = "failed"
 NOT_VERIFIED = "not_verified"
+#: The unresolved read of a query in which no table is found.
+NO_TABLE = "no table"
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
+#: ``IDENTIFIER('<name>')`` with one literal name, or a comment or string literal to leave as it is.
+_IDENTIFIER = re.compile(
+    r"\bIDENTIFIER\s*\(\s*'([A-Za-z0-9_.`]+)'\s*\)|--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"",
+    re.IGNORECASE | re.DOTALL,
+)
 _MASKED = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`", re.DOTALL)
 _JOIN = re.compile(r"\b(?:JOIN|UNION|INTERSECT|EXCEPT)\b", re.IGNORECASE)
 _AGGREGATION = re.compile(
@@ -56,6 +63,7 @@ class SqlFacts:
     tables: tuple[str, ...]
     joins: tuple[str, ...]
     aggregations: tuple[str, ...]
+    unresolved: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -71,13 +79,17 @@ class Consumer:
 
 @dataclass(frozen=True)
 class Verdict:
-    """The result for one consumer: ``passed``, ``failed`` or ``not_verified`` with its reasons."""
+    """The result for one consumer: ``passed``, ``failed`` or ``not_verified`` with its reasons.
+
+    ``unresolved`` names the reads the check could not resolve; any of them fails the report.
+    """
 
     consumer: str
     kind: str
     verdict: str
     findings: tuple[Finding, ...] = ()
     reasons: tuple[str, ...] = ()
+    unresolved: tuple[str, ...] = ()
 
     def to_dict(self) -> dict[str, object]:
         """Return the verdict as a JSON-ready mapping."""
@@ -87,6 +99,7 @@ class Verdict:
             "verdict": self.verdict,
             "findings": [finding.to_dict() for finding in self.findings],
             "reasons": list(self.reasons),
+            "unresolved": list(self.unresolved),
         }
 
 
@@ -98,8 +111,8 @@ class Report:
 
     @property
     def ok(self) -> bool:
-        """Tell whether no consumer failed; ``not_verified`` is reported but never counted as passed."""
-        return all(item.verdict != FAILED for item in self.verdicts)
+        """Tell whether no consumer failed and no read is unresolved; ``not_verified`` is never counted as passed."""
+        return all(item.verdict != FAILED and not item.unresolved for item in self.verdicts)
 
     def to_dict(self) -> dict[str, object]:
         """Return the report as a JSON-ready mapping."""
@@ -118,11 +131,23 @@ class Report:
         return "\n".join(lines)
 
 
+def _resolve(sql: str) -> str:
+    plain = REF_PLACEHOLDER.sub(lambda match: match.group(1), sql)
+    plain = _PLACEHOLDER.sub(lambda match: match.group(1), plain)
+    return _IDENTIFIER.sub(lambda match: match.group(1) or match.group(), plain)
+
+
 def analyze_sql(sql: str) -> SqlFacts:
-    """Read the table references, joins and aggregation of ``sql``; ``{{logical}}`` placeholders keep their name."""
-    plain = _PLACEHOLDER.sub(lambda match: match.group(1), sql)
+    """Read the table references, joins, aggregation and unresolved reads of ``sql``.
+
+    ``{{logical}}`` and ``{{ref:<name>}}`` placeholders and ``IDENTIFIER('<name>')`` keep their name.
+    A source that is not a table name (``read_files(...)``, ``IDENTIFIER(:param)``, a path query) is
+    unresolved, and so is a query in which no table is found at all.
+    """
+    plain = _resolve(sql)
     masked = _MASKED.sub(" ", plain)
     tables = table_references(plain)
+    unresolved = opaque_sources(plain) or (() if tables else (NO_TABLE,))
     joins = tuple(dict.fromkeys(match.group().upper() for match in _JOIN.finditer(masked)))
     if len(tables) > 1 and not joins:
         joins = ("FROM list",)
@@ -131,7 +156,7 @@ def analyze_sql(sql: str) -> SqlFacts:
             re.sub(r"\s+", " ", match.group().rstrip("( ").upper()) for match in _AGGREGATION.finditer(masked)
         )
     )
-    return SqlFacts(tables=tables, joins=joins, aggregations=aggregations)
+    return SqlFacts(tables=tables, joins=joins, aggregations=aggregations, unresolved=unresolved)
 
 
 def in_scope(table: str, scopes: Iterable[str]) -> bool:
@@ -148,9 +173,16 @@ def _check_tables(consumer: Consumer, tables: Iterable[str], scopes: Sequence[st
     ]
 
 
+def _unresolved_reason(dataset: str, read: str) -> str:
+    if read == NO_TABLE:
+        return f"dataset {dataset!r} names no table the check can resolve offline"
+    return f"dataset {dataset!r} reads {read}, which the check cannot resolve offline"
+
+
 def check_consumer(consumer: Consumer, kind: KindConfig) -> Verdict:
     """Check one consumer against the scopes of its kind and the no-join, no-aggregation rule of its queries."""
     findings: list[Finding] = []
+    unresolved: list[str] = []
     if not kind.scopes:
         findings.append(Finding(NO_SCOPES, consumer.id, f"no scopes are declared for {consumer.kind}"))
     else:
@@ -159,16 +191,18 @@ def check_consumer(consumer: Consumer, kind: KindConfig) -> Verdict:
         facts = analyze_sql(sql)
         if kind.scopes:
             findings += _check_tables(consumer, facts.tables, kind.scopes, f"dataset {name!r} ")
+        unresolved += (_unresolved_reason(name, read) for read in facts.unresolved)
         if facts.joins:
             findings.append(Finding(JOIN, consumer.id, f"dataset {name!r} combines tables ({', '.join(facts.joins)})"))
         if facts.aggregations:
             findings.append(
                 Finding(AGGREGATION, consumer.id, f"dataset {name!r} aggregates ({', '.join(facts.aggregations)})")
             )
+    reasons = (*consumer.unverified, *unresolved)
     if findings:
-        return Verdict(consumer.id, consumer.kind, FAILED, tuple(findings), consumer.unverified)
-    if consumer.unverified:
-        return Verdict(consumer.id, consumer.kind, NOT_VERIFIED, reasons=consumer.unverified)
+        return Verdict(consumer.id, consumer.kind, FAILED, tuple(findings), reasons, tuple(unresolved))
+    if reasons:
+        return Verdict(consumer.id, consumer.kind, NOT_VERIFIED, reasons=reasons, unresolved=tuple(unresolved))
     return Verdict(consumer.id, consumer.kind, PASSED)
 
 
