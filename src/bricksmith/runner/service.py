@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit
-from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, UsageError
+from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, StalePlanError, UsageError
 from bricksmith.params import expand_periods, parse_date, parse_period_argument, parse_segments
 from bricksmith.plan import (
     Authorization,
@@ -77,6 +77,12 @@ def add_selection_options(parser: argparse.ArgumentParser) -> None:
         metavar="DIMENSION=VALUE[,VALUE]",
         help="rebuild only these values of a period: each period task replaces the rows of its period holding them "
         "(repeat for another dimension); the period is recorded as partial until a full run",
+    )
+    parser.add_argument(
+        "--stage",
+        action="store_true",
+        help="write every output to its staging name ([staging] in bricksmith.toml) and let later tasks of the run "
+        "read it there; consumed tables do not change",
     )
     parser.add_argument(
         "--today",
@@ -252,6 +258,10 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
         "inspector": inspector,
         "segments": segments,
     }
+    if getattr(args, "stage", False):
+        from bricksmith.staging import load_staging  # noqa: PLC0415 - only for a staged run
+
+        options["staging"] = load_staging(args.project)
     steps = period_steps(graph, getattr(args, "period", ""))
     batch = getattr(args, "batch", 0)
     if batch < 0 or (batch and ".." not in getattr(args, "period", "")):
@@ -357,15 +367,29 @@ def selected_plans(args: argparse.Namespace, table_io: TableIO | None = None) ->
     """Return the reviewed ``--plan`` file, or the plans of the selection options."""
     if not args.plan:
         return plans_from_args(args, table_io)
-    if args.period or args.today or args.skip_present or args.batch or getattr(args, "segment", None):
+    chosen = (args.period, args.today, args.skip_present, args.batch, getattr(args, "segment", None))
+    if any(chosen) or getattr(args, "stage", False):
         msg = (
-            "--period, --today, --skip-present, --batch, --segment select a new plan; "
-            "a reviewed --plan already carries its period and segments"
+            "--period, --today, --skip-present, --batch, --segment, --stage select a new plan; "
+            "a reviewed --plan already carries its period, segments and staging"
         )
         raise UsageError(msg)
     from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
 
-    return (read_plan(args.plan),), load_graph(args.project, context=context_from_args(args))
+    plan = read_plan(args.plan)
+    check_staging_rule(plan, args.project)
+    return (plan,), load_graph(args.project, context=context_from_args(args))
+
+
+def check_staging_rule(plan: Plan, project: Path | str) -> None:
+    """Refuse a reviewed staged plan whose recorded staging rule is no longer the project's ``[staging]``."""
+    if not plan.selection.staging:
+        return
+    from bricksmith.staging import load_staging  # noqa: PLC0415 - only for a staged plan
+
+    if dict(plan.selection.staging) != load_staging(project).to_dict():
+        msg = "stale plan: [staging] in bricksmith.toml changed since the staged plan was made; plan again"
+        raise StalePlanError(msg)
 
 
 def read_plan(path: str) -> Plan:
@@ -406,6 +430,24 @@ def run_summary(report: RunReport) -> str:
     assert isinstance(counts, dict)  # noqa: S101 - narrowing for the type checker
     lines.append(", ".join(f"{k}={v}" for k, v in counts.items() if v))
     return "\n".join(lines)
+
+
+def staged_summary(plan: Plan, report: RunReport, *, dry_run: bool) -> str:
+    """Return one ``staged`` line per staging table a succeeded task of a real run wrote (consumed -> staging)."""
+    selection = getattr(plan, "selection", None)  # a stand-in plan may carry no selection
+    if dry_run or not getattr(selection, "staging", ()):
+        return ""
+    from bricksmith.runner.report import SUCCEEDED  # noqa: PLC0415 - keeps parser construction light
+
+    succeeded = {r.task_id for r in report.results if r.state == SUCCEEDED}
+    lines = [
+        f"\nstaged     {t.staged_from} -> {t.physical}"
+        for e in plan.to_run
+        if e.task_id in succeeded
+        for t in e.targets
+        if t.staged_from
+    ]
+    return "".join(lines)
 
 
 def reprocess_periods(value: str | None) -> tuple[str, ...]:
@@ -474,6 +516,7 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     if args.report:
         Path(args.report).write_text(report.to_json(), encoding="utf-8")
     summary = run_summary(report)
+    summary += staged_summary(reviewed, report, dry_run=args.dry_run)
     chosen = context.slice if context is not resolved else None
     if chosen is not None:
         named = f"  ({chosen.selection})" if chosen.selection.startswith("@") else ""
@@ -551,10 +594,12 @@ def write_or_emit_plan(args: argparse.Namespace, plan: Plan, out: str | None) ->
     ]
     lines.extend(
         f"      -> {t.physical} ({', '.join(t.operations)}){' protected' if t.protected else ''}"
+        f"{f'  stages {t.staged_from}' if t.staged_from else ''}"
         for e in plan.to_run
         for t in e.targets
     )
     lines.extend(f"      <- {r.physical} (read from {r.level})" for e in plan.to_run for r in e.reads if r.level)
+    lines.extend(f"      <- {r.physical} (staged)" for e in plan.to_run for r in e.reads if r.staged_from)
     lines.extend(f"{i.severity}[{i.code}]: {i.message}" for i in plan.issues)
     lines.append(f"fingerprint {plan.fingerprint}")
     if args.json:

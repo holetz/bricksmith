@@ -9,7 +9,7 @@ from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.errors import AuthorizationError, PlanError, StalePlanError
+from bricksmith.errors import AuthorizationError, ConfigError, PlanError, StalePlanError
 from bricksmith.params import Period, period_of, shift_period
 from bricksmith.plan.model import (
     ERROR,
@@ -23,6 +23,7 @@ from bricksmith.plan.model import (
     Selection,
     Target,
 )
+from bricksmith.staging import StagingRule
 from bricksmith.tasks.declaration import DATA
 from bricksmith.tasks.workflow import JOB_FIELDS
 
@@ -225,6 +226,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     force: bool = False,
     fallback: Mapping[str, str] | None = None,
     segments: Mapping[str, Sequence[str]] | None = None,
+    staging: StagingRule | None = None,
 ) -> Plan:
     """Select ``roots`` (all tasks when empty), close them over data and ``after`` edges and decide each action.
 
@@ -250,6 +252,11 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
     ``segments`` (``{dimension: values}``, as :func:`bricksmith.params.parse_segments` returns it) limits
     every period task that runs to the rows of its period holding the selected values; such a task must
     declare each dimension in its schema, and a segment selection that runs no period task is an error.
+
+    ``staging`` (a staged run, see :mod:`bricksmith.staging`) writes every target of a task that runs to
+    its staging name (``Target.staged_from`` keeps the consumed name), and binds each data read of a
+    target written in this plan to that staging name; other reads keep the consumed name. A staging
+    name that is a consumed output of the graph is an error.
     """
     selection = Selection(
         tuple(roots),
@@ -264,6 +271,7 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         **_reference(graph, period, today, exact=period_exact),
         fallback=tuple(sorted((fallback or {}).items())),
         segments=tuple((str(k), tuple(str(v) for v in values)) for k, values in sorted((segments or {}).items())),
+        staging=tuple(sorted(staging.to_dict().items())) if staging is not None else (),
     )
     fingerprint = graph_fingerprint(graph)
     if not graph.ok:
@@ -304,6 +312,8 @@ def build_plan(  # noqa: PLR0913 - one keyword per documented selection field
         selection = replace(selection, present=tuple(sorted({*selection.present, *written})))
         entries, found = _entries_for(graph, order, root_ids, upstream_of_roots, selection, bound=bound)
     issues.extend(found)
+    entries, staged_issues = _staged(graph, entries, staging)
+    issues.extend(staged_issues)
     issues.extend(_produced_fallback(graph, entries, selection.fallback))
     issues.extend(_closure_issues(entries, WARNING if partial else ERROR, _covered(graph, bound)))
     if selection.segments and not any(e.action == RUN and e.period is not None for e in entries):
@@ -335,6 +345,51 @@ def _entries_for(  # noqa: PLR0913 - the selection, its roots and the fallback-b
         entries.append(entry)
         found.extend(_start_issues(node, action, resolved))
     return entries, found
+
+
+def _staged(
+    graph: TaskGraph, entries: list[PlanEntry], rule: StagingRule | None
+) -> tuple[list[PlanEntry], list[Issue]]:
+    """Return ``entries`` with every running target on its staging name and the reads of those targets rebound."""
+    if rule is None:
+        return entries, []
+    names: dict[str, str] = {}
+    issues: list[Issue] = []
+    for target in (t for e in entries if e.action == RUN for t in e.targets):
+        try:
+            names[target.physical] = rule.name(target.physical)
+        except ConfigError as error:
+            issues.append(Issue("staging_unnamed", ERROR, str(error), target.physical))
+    consumed = {o.physical for o in graph.outputs}
+    issues.extend(
+        Issue(
+            "staging_collision",
+            ERROR,
+            f"the staging name {staged} of {physical} is a consumed output of the project; "
+            "choose another [staging] schema_suffix or catalog",
+            physical,
+        )
+        for physical, staged in sorted(names.items())
+        if staged in consumed
+    )
+    staged_entries: list[PlanEntry] = []
+    for entry in entries:
+        if entry.action != RUN:
+            staged_entries.append(entry)
+            continue
+        targets = tuple(
+            replace(t, physical=names[t.physical], staged_from=t.physical) if t.physical in names else t
+            for t in entry.targets
+        )
+        reads = tuple(
+            replace(r, physical=names[r.physical], staged_from=r.physical)
+            if r.kind == DATA and not r.level and r.physical in names
+            else r
+            for r in entry.reads
+        )
+        ordered = tuple(sorted(reads, key=lambda r: (r.kind, r.reference, r.physical)))
+        staged_entries.append(replace(entry, targets=targets, reads=ordered))
+    return staged_entries, issues
 
 
 def _bound_reads(
@@ -556,7 +611,13 @@ def plan_again(plan: Plan, graph: TaskGraph) -> Plan:
         present=s.present,
         fallback=dict(s.fallback),
         segments=dict(s.segments),
+        staging=_staging(s),
     )
+
+
+def _staging(s: Selection) -> StagingRule | None:
+    """Return the staging rule a recorded selection carries, else ``None``."""
+    return StagingRule.from_dict(dict(s.staging)) if s.staging else None
 
 
 def _options(s: Selection) -> dict[str, Any]:
@@ -573,6 +634,7 @@ def _options(s: Selection) -> dict[str, Any]:
         "present": s.present,
         "fallback": dict(s.fallback),
         "segments": dict(s.segments),
+        "staging": _staging(s),
     }
 
 

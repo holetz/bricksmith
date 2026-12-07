@@ -86,7 +86,7 @@ class TaskContext:
     def _read(self, kind: str, name: str, *, segmented: bool = False) -> object:
         for binding in self.entry.reads:
             if binding.kind == kind and binding.reference == name:
-                filters = self._sliced(binding.reference, binding.physical)
+                filters = self._sliced(binding.reference, binding.physical, binding.staged_from)
                 if segmented and self.entry.segments:
                     filters += self.entry.segments
                 if filters:
@@ -173,7 +173,7 @@ class TaskContext:
         if self._sandbox is not None:
             options["sandbox"] = dict(self._sandbox)
         scope = self.execution.slice if self.entry.slice_mode in ("", SLICEABLE) else None
-        names = (target.name, target.name.rsplit(".", 1)[-1], target.physical)
+        names = (target.name, target.name.rsplit(".", 1)[-1], target.physical, target.staged_from)
         column = scope.column_of(*names) if scope is not None else None
         if scope is not None and column is not None:
             options["slice"] = scope.scope(column)

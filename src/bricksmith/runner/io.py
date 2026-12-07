@@ -15,7 +15,11 @@ if TYPE_CHECKING:
 
 
 class TableIO(Protocol):
-    """Reads and writes physical tables; the Spark/Delta implementation is provided by a later slice."""
+    """Reads and writes physical tables; the Spark/Delta implementation is :class:`bricksmith.storage.SparkTableIO`.
+
+    A backend that also offers ``stage(source, staging)`` (replace ``staging`` with a copy of ``source``, or
+    drop it when ``source`` does not exist) can run staged plans; see :mod:`bricksmith.staging`.
+    """
 
     def read(self, physical: str) -> object:
         """Return the content of the physical object."""
@@ -92,6 +96,7 @@ class InMemoryTableIO:
         self.properties: dict[str, dict[str, str]] = {}
         self.writes: list[tuple[str, str]] = []
         self.reads: list[str] = []
+        self.staged: list[tuple[str, str]] = []
         self._lock = threading.Lock()
 
     def read(self, physical: str) -> object:
@@ -102,6 +107,21 @@ class InMemoryTableIO:
                 msg = f"table {physical!r} does not exist"
                 raise ValidationError(msg)
             return self.tables[physical]
+
+    def stage(self, source: str, staging: str) -> None:
+        """Replace ``staging`` with a copy of ``source`` (rows and properties), or drop it when ``source`` is absent."""
+        with self._lock:
+            self.staged.append((source, staging))
+            if source not in self.tables:
+                self.tables.pop(staging, None)
+                self.properties.pop(staging, None)
+                return
+            data = self.tables[source]
+            self.tables[staging] = [dict(row) for row in data] if _is_rows(data) else data  # pyright: ignore[reportUnknownVariableType, reportGeneralTypeIssues]
+            if source in self.properties:
+                self.properties[staging] = dict(self.properties[source])
+            else:
+                self.properties.pop(staging, None)
 
     def read_segment(self, physical: str, segments: Segments) -> object:
         """Return the stored rows (mappings) whose segment columns hold one of the selected values."""
@@ -145,6 +165,10 @@ class InMemoryTableIO:
         existing = self.tables.get(physical)
         others = [row for row in _rows(physical, existing) if str(row.get(column)) not in kept] if existing else []
         return others + rows
+
+
+def _is_rows(data: object) -> bool:
+    return isinstance(data, list | tuple) and all(isinstance(row, dict) for row in data)  # pyright: ignore[reportUnknownVariableType]
 
 
 def _rows(physical: str, data: object) -> list[dict[str, object]]:

@@ -1,0 +1,123 @@
+"""``--stage`` on ``run plan``, ``run apply`` and the deployed entrypoint: preview, staged writes and refusals."""
+
+from __future__ import annotations
+
+import json
+import textwrap
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bricksmith.cli.main import main
+from bricksmith.errors import EXIT_OK, EXIT_USAGE, StalePlanError
+from bricksmith.runner import InMemoryTableIO, run_entrypoint
+from bricksmith.runner.service import check_staging_rule, read_plan
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+PROJECT = """
+    from bricksmith.tasks import OverwriteTable
+
+
+    class Rows(list):
+        dtypes = [("zone", "string"), ("visits", "bigint")]
+
+
+    class RawVisits(OverwriteTable):
+        schema = {"zone": "string", "visits": "bigint"}
+
+        def build(self, ctx):
+            return Rows([{"zone": "east", "visits": 1}])
+
+
+    class ZoneVisits(OverwriteTable):
+        schema = {"zone": "string", "visits": "bigint"}
+        reads = ("raw_visits",)
+
+        def build(self, ctx):
+            return Rows({"zone": row["zone"], "visits": row["visits"] * 10} for row in ctx.read("raw_visits"))
+"""
+TOML = '[staging]\nschema_suffix = "_wip"\n'
+RAW, ZONES = "main.web.raw_visits", "main.web.zone_visits"
+RAW_WIP, ZONES_WIP = "main.web_wip.raw_visits", "main.web_wip.zone_visits"
+CONSUMED = [{"zone": "east", "visits": 0}]
+
+
+@pytest.fixture
+def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.delenv("BRICKSMITH_TARGET", raising=False)
+    path = tmp_path / "catalogs/main/web/tables.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
+    (tmp_path / "bricksmith.toml").write_text(TOML, encoding="utf-8")
+    return tmp_path
+
+
+def consumed() -> InMemoryTableIO:
+    return InMemoryTableIO({RAW: list(CONSUMED), ZONES: list(CONSUMED)})
+
+
+def test_run_plan_stage_lists_the_staging_names_and_writes_nothing(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = root / "plan.json"
+    code = main(["run", "plan", "--project", str(root), "--task", ZONES, "--stage", "--out", str(out)])
+    text = capsys.readouterr().out
+    assert code == EXIT_OK
+    assert f"-> {RAW_WIP} (overwrite)  stages {RAW}" in text
+    assert f"-> {ZONES_WIP} (overwrite)  stages {ZONES}" in text
+    assert f"<- {RAW_WIP} (staged)" in text
+    saved = json.loads(out.read_text(encoding="utf-8"))
+    assert saved["selection"]["staging"] == {"catalog": "", "schema_suffix": "_wip"}
+
+
+def test_run_plan_without_stage_is_unchanged(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "plan", "--project", str(root), "--task", ZONES]) == EXIT_OK
+    text = capsys.readouterr().out
+    assert "stages" not in text
+    assert "_wip" not in text
+
+
+def test_a_staged_apply_writes_staging_and_names_each_table(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    io = consumed()
+    code = run_entrypoint(["--project", str(root), "--task", ZONES, "--stage", "--no-input-check"], table_io=io)
+    text = capsys.readouterr().out
+    assert code == EXIT_OK
+    assert io.tables[RAW] == CONSUMED
+    assert io.tables[ZONES] == CONSUMED
+    assert io.tables[ZONES_WIP] == [{"zone": "east", "visits": 10}]
+    assert f"staged     {RAW} -> {RAW_WIP}" in text
+    assert f"staged     {ZONES} -> {ZONES_WIP}" in text
+
+
+def test_a_reviewed_staged_plan_applies_and_refuses_a_second_stage(
+    root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    out = root / "plan.json"
+    assert main(["run", "plan", "--project", str(root), "--task", ZONES, "--stage", "--out", str(out)]) == EXIT_OK
+    io = consumed()
+    reviewed = ["--project", str(root), "--plan", str(out), "--no-input-check"]
+    assert run_entrypoint(reviewed, table_io=io) == EXIT_OK
+    assert io.tables[ZONES_WIP] == [{"zone": "east", "visits": 10}]
+    capsys.readouterr()
+    assert run_entrypoint([*reviewed, "--stage"], table_io=consumed()) == EXIT_USAGE
+    assert "--stage select a new plan" in capsys.readouterr().err
+
+
+def test_a_changed_staging_rule_makes_a_reviewed_plan_stale(root: Path) -> None:
+    out = root / "plan.json"
+    assert main(["run", "plan", "--project", str(root), "--task", ZONES, "--stage", "--out", str(out)]) == EXIT_OK
+    check_staging_rule(read_plan(str(out)), root)
+    (root / "bricksmith.toml").write_text('[staging]\nschema_suffix = "_other"\n', encoding="utf-8")
+    with pytest.raises(StalePlanError, match=r"\[staging\]"):
+        check_staging_rule(read_plan(str(out)), root)
+    assert run_entrypoint(["--project", str(root), "--plan", str(out)], table_io=consumed()) != EXIT_OK
+
+
+def test_a_dry_staged_run_seeds_nothing(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    io = consumed()
+    code = run_entrypoint(["--project", str(root), "--task", ZONES, "--stage", "--dry-run"], table_io=io)
+    assert code == EXIT_OK
+    assert io.staged == []
+    assert "staged     " not in capsys.readouterr().out
