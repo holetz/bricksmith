@@ -2,9 +2,11 @@
 
 The screen drills from spaces to conversations to messages (with the user's feedback and any failure). A person
 triages a message into one class of a closed set with a decision: ``fix`` captures a spec through the work source,
-``backlog`` keeps it waiting, ``discard`` closes it. Every triage is appended to a local JSON Lines file in the user's
-state directory (never rewritten, never in the repository). The optional ``suggest`` write asks a ``bricksmith.ai``
-provider to propose a class; nothing is sent to a provider until a person asks, and the person still confirms.
+``backlog`` keeps it waiting, ``discard`` closes it. A triage may carry the corrected SQL and one proposed instruction
+line, which ``bundle genie-propose`` turns into proposed changes to the agent declaration. Every triage is appended to
+a local JSON Lines file in the user's state directory (never rewritten, never in the repository). The optional
+``suggest`` write asks a ``bricksmith.ai`` provider to propose a class; nothing is sent to a provider until a person
+asks, and the person still confirms.
 
 Optional ``[portal.genie]``: ``triage_path`` (the log file), ``provider`` (an ``[ai]`` provider name) and ``limit``
 (conversations listed per space).
@@ -211,6 +213,8 @@ class Genie(Panel):
             "message": _text(body, "message", limit=200),
             "note": _text(body, "note", required=False, limit=2000),
             "question": _text(body, "question", required=False, limit=2000),
+            "sql": _text(body, "sql", required=False, limit=2000),
+            "instruction": _text(body, "instruction", required=False, limit=2000),
         }
         cls, decision = _text(body, "class", limit=80), _text(body, "decision", limit=20)
         try:
@@ -234,6 +238,8 @@ class Genie(Panel):
             f"A Genie answer in space {fields['space']} (message {fields['message']}) needs a fix.\n\n"
             f"Class: {cls} — {CLASSES[cls]}.\n\nQuestion: {question}\n\n{fields['note']}".strip()
         )
+        if fields["sql"]:
+            problem += f"\n\nCorrected SQL:\n{fields['sql']}"
         try:
             done = self.work(ctx).capture(title, problem)
         except WorkConflictError as error:
