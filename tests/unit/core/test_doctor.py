@@ -3,14 +3,13 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.main import main
 from bricksmith.doctor import CODES, FAILED, OK, SKIPPED, Probes, run_doctor
 
 if TYPE_CHECKING:
-    from pathlib import Path
-
     import pytest
 
 
@@ -111,6 +110,12 @@ def test_env_file_unknown_and_retired_keys(tmp_path: Path) -> None:
     assert "OTHER" not in finding.detail  # type: ignore[attr-defined]
     env.write_text("BRICKSMITH_FREE_PROFILE=ok\nBRICKSMITH_TEST_ENV=free\nBRICKSMITH_LAB_CATALOG=c\n", encoding="utf-8")
     assert _by_code(tmp_path, _probes(tmp_path))["DR008"].status == OK  # type: ignore[attr-defined]
+
+
+def test_tracked_env_example_keys_are_known(tmp_path: Path) -> None:
+    example = Path(__file__).resolve().parents[3] / ".env.example"
+    finding = _by_code(tmp_path, _probes(tmp_path), env_file=example)["DR008"]
+    assert finding.status == OK, finding.detail  # type: ignore[attr-defined]
 
 
 def test_cli_json_and_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
