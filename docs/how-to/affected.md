@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Select what a diff affects"
-description: "How to map the files a branch changed to the tasks downstream of them, the Genie spaces, dashboards and docs that read those tasks, and the test files that cover them, and what makes the selection fall back to everything."
+description: "How to map the files a branch changed to the deployment units it reaches and to the tasks downstream of them, the Genie spaces, dashboards and docs that read those tasks, and the test files that cover them, and what makes the selection fall back to everything."
 resource: "src/bricksmith/affected/**"
-timestamp: "2026-12-06T11:00:00-03:00"
+timestamp: "2026-12-07T00:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -75,6 +75,29 @@ bricksmith tasks list --affected --base origin/main --description project.json
 A changed file selects the tasks whose `path` it is (or that import it), and everything downstream of them. A described
 task with no `path` is never selected by a file; it is reported as a finding. Nothing is imported from the project's
 task modules, and the result matches discovery on the same project.
+
+## Name the deployment units a diff reaches
+
+In a project with [deployment units](bundles-and-jobs.md#deployment-units), `--units` names the units the diff
+reaches, so only those redeploy:
+
+```bash
+bricksmith tasks affected --base origin/main --units          # each unit and why
+bricksmith tasks affected --base origin/main --units --json   # {"units": [{"name", "reasons"}], "everything", ...}
+```
+
+A unit is reached by:
+
+- **task code** — a task it owns whose module changed or imports a changed module, directly or not. There is no
+  downstream closure: a unit downstream reads tables, not code;
+- **unit root** — a changed file under the unit's `root`;
+- **Genie space** — a changed space file holding a space the unit owns;
+- **version pin** — `bricksmith.toml` changed only in `units.<name>.version` values (compared with the merge base's
+  file) reaches exactly those units.
+
+Any other change to `bricksmith.toml`, and every path that makes the task selection fall back to everything, reaches
+every unit with the reason. A changed task no single unit selects is reported as a finding. A project without units is
+refused (exit 4): it is one bundle.
 
 ## Configure it
 

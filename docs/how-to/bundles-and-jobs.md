@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-12-06T21:00:00-03:00"
+timestamp: "2026-12-07T00:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -271,6 +271,49 @@ unit serve  root=units/serve  after=ingest
 contract run_job: jobs.report (serve) -> jobs.load (ingest)
 deploy order: ingest, serve
 ```
+
+### Versioned code artifact
+
+Without more, a unit root's `databricks.yml` must sync the project root (`sync: paths: ["../.."]`) so its bricksmith
+tasks find `bricksmith.toml` and the task folders: every unit then carries a copy of all the code, a change in shared
+code reaches every unit, and two units deployed at different times run different code. A unit can instead **pin a
+version of the project's code artifact** ([decision 0035](../decisions/0035-unit-code-artifact.md)):
+
+```toml
+[bundle.artifact]
+package = "my_project"   # the import package carrying bricksmith.toml and the task folders
+source  = "/Volumes/ops/release/wheels/my_project-{version}-py3-none-any.whl"   # or "my_project=={version}"
+
+[units.ingest]
+select  = ["main.raw.*"]
+version = "1.4.0"
+
+[units.serve]
+select  = ["main.sales.*"]
+version = "1.3.2"
+```
+
+In the unit's slice (`bundle resources --unit`, `bundle plan --unit`, `load_resources` in the unit root) every job
+depends on the pinned artifact instead of `[bundle] wheel`, and every bricksmith task runs with
+`--project package:my_project`: `bricksmith-run` finds the installed package without importing it and uses its
+directory as the project root. A unit redeploys new code only when its `version` moves. `bundle units` shows each
+pin (`version=1.4.0`, and `version`/`artifact` in `--json`).
+
+- `[bundle.artifact]` needs `[units]`, `source` must hold `{version}`, and a `version` needs `[bundle.artifact]`.
+- With the artifact declared, a unit whose jobs run bricksmith tasks and that pins no version fails with
+  `unpinned_unit`; `[bundle] wheel` becomes optional.
+- bricksmith builds no wheel. Build and publish it with the project's own build backend, shipping `bricksmith.toml`
+  and the task folders inside the package, for example with hatchling:
+
+```toml
+[tool.hatch.build.targets.wheel.force-include]
+"bricksmith.toml" = "my_project/bricksmith.toml"
+"catalogs" = "my_project/catalogs"
+```
+
+The artifact carries bricksmith tasks only. Notebook, script and other workflow tasks that point at workspace files
+still need those files synced into the unit's bundle. To see which units a branch reaches, run
+`bricksmith tasks affected --base origin/main --units` ([select what a diff affects](affected.md#name-the-deployment-units-a-diff-reaches)).
 
 ## Declare the monitoring app
 
