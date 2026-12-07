@@ -30,7 +30,7 @@ from bricksmith.runner.loader import load_task_class
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDED, RunReport, TaskResult
 from bricksmith.runner.schedule import pick, remaining_paths, weight_of
 from bricksmith.storage.provenance import code_revision
-from bricksmith.tasks.declaration import COMBINES_PARTITIONS
+from bricksmith.tasks.declaration import COMBINES_PARTITIONS, SLICEABLE
 from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
 
 if TYPE_CHECKING:
@@ -147,7 +147,8 @@ class _Worker:
             if events:
                 events.emit(TASK_STARTED, task_id=entry.task_id, attempt=attempts, targets=_targets(entry))
             provenance = {
-                "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision
+                "task": entry.task_id, "run": self.run_id, "plan": self.plan_fingerprint, "revision": self.revision,
+                **_coverage(entry, self.execution),
             }  # fmt: skip
             ctx = TaskContext(
                 entry, self.execution, self.table_io, self.granted, self.externals,
@@ -265,6 +266,15 @@ def _check_declaration(cls: type[Task], entry: PlanEntry) -> None:
 def _engines(choices: list[EngineChoice]) -> tuple[dict[str, object], ...]:
     """Return the feature engine choices a task recorded, serializable."""
     return tuple(c.to_dict() for c in choices)
+
+
+def _coverage(entry: PlanEntry, execution: ExecutionContext) -> dict[str, str]:
+    """Return the period key and the slice a write of ``entry`` covers, each only when set (a full write: none)."""
+    facts = {"period": entry.period.key} if entry.period is not None else {}
+    chosen = execution.slice if entry.slice_mode in ("", SLICEABLE) else None
+    if chosen is not None and not chosen.everything:
+        facts["slice"] = f"{chosen.dimension}={chosen.label()}"
+    return facts
 
 
 def _targets(entry: PlanEntry) -> tuple[str, ...]:
