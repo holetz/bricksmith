@@ -191,6 +191,54 @@ def _undo(
     return record
 
 
+#: The destination states a rollback acts on: published ones, and undos that failed earlier.
+_ROLLBACKABLE = (PUBLISHED, UNDO_FAILED)
+
+
+def rollback(
+    record: PublishRecord, backend: Publisher, *, on_record: Callable[[PublishRecord], None] | None = None
+) -> PublishRecord:
+    """Return every published destination of ``record`` to its recorded version, newest first; return the new record.
+
+    Acts on destinations ``published`` (restored to ``previous_version``, or dropped when it did not exist) and
+    ``undo_failed`` (retried); the others are left as they are. A failing restore is recorded with the statement
+    that finishes it by hand and the rest still run. A record whose outcome is ``rolled_back`` has nothing to undo,
+    and one still ``publishing`` was left by a process that died, with states nobody can trust: both are refused.
+    """
+    if record.outcome == ROLLED_BACK:
+        msg = f"group {record.group} is already rolled back; nothing to restore"
+        raise PlanError(msg)
+    if record.outcome not in {PUBLISHED, ROLLBACK_INCOMPLETE}:
+        msg = (
+            f"the publish record of group {record.group} says {record.outcome!r}, not a finished publication; "
+            "inspect the tables and the record by hand"
+        )
+        raise PlanError(msg)
+    emit = on_record or (lambda _record: None)
+    for index in reversed(range(len(record.destinations))):
+        if record.destinations[index].state in _ROLLBACKABLE:
+            record = _restore_one(record, index, backend)
+            emit(record)
+    incomplete = any(item.state == UNDO_FAILED for item in record.destinations)
+    record = replace(record, outcome=ROLLBACK_INCOMPLETE if incomplete else ROLLED_BACK)
+    emit(record)
+    return record
+
+
+def _restore_one(record: PublishRecord, index: int, backend: Publisher) -> PublishRecord:
+    item = record.destinations[index]
+    try:
+        if item.previous_version is None:
+            backend.drop(item.consumed)
+            return record.with_destination(index, state=DROPPED, error="", undo="")
+        backend.restore(item.consumed, item.previous_version)
+        return record.with_destination(index, state=RESTORED, error="", undo="")
+    except Exception as error:  # noqa: BLE001 - one failed restore must not stop the others
+        LOG.error("rolling back %s failed: %s", item.consumed, error)  # noqa: TRY400 - the record keeps the error
+        statement = backend.undo_statement(item.consumed, item.previous_version)
+        return record.with_destination(index, state=UNDO_FAILED, error=_message(error), undo=statement)
+
+
 def _drop_staging(plan: PublishPlan, backend: Publisher) -> str:
     """Drop every staging table; return a note naming those that could not be dropped."""
     left: list[str] = []
