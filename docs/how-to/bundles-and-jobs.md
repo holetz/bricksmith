@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-12-06T21:00:00-03:00"
+timestamp: "2026-12-06T23:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -454,3 +454,27 @@ After `databricks bundle deploy` succeeds the marker is rewritten with the new r
 error says the deploy happened and the marker is stale. Previews never read git or the marker. Read the marker with
 `bricksmith bundle status --target prod` (`--json` for the payload): it prints the revision, branch and time of the
 last guarded deploy, or `no deploy recorded`.
+
+## Limit compute per target and origin
+
+A target can declare which compute it allows, for everyone and per caller:
+
+```toml
+[targets.prod]
+compute = ["serverless"]                                  # allowed for every caller
+[targets.prod.origin_compute]
+"svc-pipeline" = ["serverless", "job-cluster:*"]          # replaces the list above for this origin
+```
+
+Compute names are `serverless`, `cluster:<id>` (the context's compute) and `job-cluster:<key>` (a job's declared
+[classic cluster](#classic-job-clusters)); an entry matches exactly or with `*`. Lists must not be empty. A target with
+neither key has no policy, and an `origin_compute` list for one origin leaves other origins on `compute`.
+
+- A real run (`bricksmith run apply`, `run_plan`) checks its context's compute; `bundle apply --apply` and the Genie
+  preflight deploy check the compute of every job they deploy. Plans, previews and dry runs never refuse, so a
+  violation shows before it blocks. A refusal exits 4 (`compute_not_allowed`) and names the compute, the origin when
+  one applied and the allowed list.
+- The origin is read from the workspace like [a protected target's](#protect-a-target), and only when the target
+  declares `origin_compute`; an identity that cannot be read is refused (exit 3), never allowed.
+- The check lives in the library, so it holds for every caller (a person, an agent, any harness); a hook is only a
+  faster message. Workspace cluster policies stay a workspace concern.
