@@ -65,6 +65,9 @@ the `[hygiene]` folders. Workspace hosts and credentials are never rendered: the
   guard against the previous commit, `bundle plan --save`, then `bundle apply`, which only previews unless the `apply`
   input is set. A plan that deletes or recreates a resource fails unless `allow_destroy` is set.
 
+After the first push, `bricksmith ci doctor` asks GitHub whether the pull-request check is actually required on the
+protected branch; see [CI doctor](ci-doctor.md).
+
 The template test runs the lint, format, type and offline-plan commands on a real render. The deploy recipe's
 live run needs a workspace and stays unproven here.
 
