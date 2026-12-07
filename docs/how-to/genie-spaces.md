@@ -69,6 +69,16 @@ space key, the item kind and its content, so they never change between renders a
 (items by id, tables by identifier, columns by name, synonyms alphabetically), keys are sorted and text is stored as
 arrays of lines. `instructions` become the space's single text instruction.
 
+## Give a benchmark a stable id
+
+Without an `id`, a benchmark's id derives from its question and SQL, so rewording either one makes it a new benchmark.
+Declare `Benchmark("How many orders?", "SELECT ...", id="orders")` and the rendered id and the stored verdict key derive
+from `id` alone: the question and SQL can change, and reordering the list changes nothing. A benchmark without `id`
+renders exactly as before. Ids are unique per space; a repeat is `genie_duplicate`.
+
+`genie-test --benchmark` and `genie-rehearse` store and compare verdicts by this key (the question text for a
+benchmark without `id`), so a reworded question stays the same question in a regression comparison.
+
 ## Limits that fail the build
 
 A declaration that the API would reject is an error of `bundle validate` and of `load_resources`, so nothing is
@@ -80,6 +90,7 @@ deployed. Nothing is truncated silently.
 | No table source, an unknown task, a task with several outputs and no `output`, a malformed table or function identifier | `genie_source` |
 | Two identical items (same id), a table or column declared twice | `genie_duplicate` |
 | A join side that is not a declared source, an unknown relationship | `genie_join` |
+| A benchmark `id` that is not letters, digits, `_` or `-` starting with a letter | `genie_benchmark` |
 | An empty title, warehouse or text, a malformed key | `genie_empty`, `genie_key` |
 | A declaration file outside the project, missing, failing to import or defining no space | `genie_load` |
 
@@ -117,6 +128,43 @@ title. The inventory only reports; it never deletes or renames a space. `--json`
 `spaces`, `plan`, `inventory`, `created_folders` and `applied`.
 
 The checks need the `sdk` extra and a profile allowed to read the catalogs and the workspace folders.
+
+## Adopt an existing space instead of duplicating it
+
+With `--inventory`, `genie-preflight` also checks the plan: when it would `create` a declared space whose title a
+deployed space already carries, the command exits 4 before `--apply` can deploy and prints the call that adopts it:
+
+```bash
+databricks bundle deployment bind sales <space id>
+```
+
+Bind it, run the preflight again, and the plan updates the space instead of creating a second one. Nothing is bound,
+renamed or deleted by bricksmith.
+
+## Rehearse a candidate before the published space changes
+
+`bundle genie-rehearse` benchmarks the declared (candidate) space in a throwaway rehearsal space and compares it with
+the published one, so a change is judged before anyone publishes it:
+
+```bash
+bricksmith bundle genie-rehearse --project . --space sales --label my-branch            # preview, no call
+bricksmith --profile <profile> bundle genie-rehearse --project . --space sales --label my-branch --apply
+```
+
+Without `--apply` the command prints the rehearsal title and the benchmark ids and calls nothing. With `--apply` it
+needs an explicit profile and:
+
+1. looks the workspace's spaces up by exact title: a space titled `<title> [rehearsal: <label>]` is adopted and updated
+   to the candidate body, otherwise one is created (the label defaults to the target; two spaces with the same title
+   block the run);
+2. benchmarks the rehearsal space and, when one is deployed under the declared title, the published space;
+3. compares verdicts by stable benchmark key: a question that passes in the published space and fails in the candidate
+   is a regression and the command exits 4, as does a run that does not finish `DONE`;
+4. trashes the rehearsal space unless `--keep` is given, even when a benchmark fails.
+
+A space whose `warehouse_id` is a bundle variable needs `--warehouse-id` for the rehearsal. The published space is only
+read. Runs are stored under `.bricksmith/genie/<space>/rehearsal/candidate` and `.../published`; `--json` prints both
+benchmarks and every change. A project with no published space has nothing to compare with, and the report says so.
 
 ## Test a deployed space
 
