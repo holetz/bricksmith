@@ -3,7 +3,7 @@ type: how-to
 title: "Bundles and jobs"
 description: "How to define Databricks bundle resources and jobs in Python."
 resource: "src/bricksmith/dab/**"
-timestamp: "2026-12-07T00:30:00-03:00"
+timestamp: "2026-12-07T19:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -116,6 +116,19 @@ cluster is **unproven** until someone runs it on a workspace that has one.
 
 A Genie space is declared in Python and rendered as a `genie_spaces` resource through `[bundle] genie_spaces`; see
 [Genie spaces as code](genie-spaces.md).
+
+The warehouses those spaces run on are not bundle resources, but the project may declare what each of them must carry
+for cost reporting, in `[bundle.genie_warehouses]`:
+
+```toml
+[bundle.genie_warehouses]
+budget_policy = "<policy-id>"     # optional
+[bundle.genie_warehouses.tags]    # optional; declare tags, budget_policy or both
+cost_center = "<value>"
+```
+
+`bricksmith bundle genie-warehouses` reads each warehouse and reports what differs; it never changes one. See
+[Check the Genie warehouses](genie-spaces.md#check-the-genie-warehouses).
 
 ## Workflow tasks
 

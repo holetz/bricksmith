@@ -3,7 +3,7 @@ type: how-to
 title: "Genie spaces as code"
 description: "How to declare a Genie space in Python with its full agent model, import an existing agent, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against."
 resource: "src/bricksmith/dab/genie.py"
-timestamp: "2026-12-06T23:30:00-03:00"
+timestamp: "2026-12-07T19:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -484,6 +484,8 @@ writes nothing.
 | `feedback` | rating of a message (`source = rating`) or triage row (`source = triage`: class, decision, spec, reviewer, corrected SQL, instruction line) | the Genie API and the portal's triage log |
 | `benchmarks` | question of each stored benchmark run: verdict, run time, assessment, reasons, generated SQL, `manual`, `mode`, `revision`, `target` and `regression` | the runs `bundle genie-test --benchmark`, `genie-rehearse` or a scheduled `usage_run_benchmarks` task store |
 | `cost` | warehouse, day and SKU: usage quantity and list cost | `system.billing.usage` joined with `system.billing.list_prices` |
+| `agent_cost` | day, agent, warehouse and identity: the agent's SQL list cost, never above the warehouse line | `system.query.history` (estimate) or `system.billing.attributed_cost` (attributed), within `system.billing.usage` |
+| `model_cost` | day, surface, identity type and SKU: Genie model usage, free or billed | `system.billing.usage` (origin product `GENIE…`) joined with `system.billing.list_prices` |
 
 ```python
 # catalogs/main/genie_ops/usage.py
@@ -514,6 +516,93 @@ class GenieCost(GenieUsageTable):
 
 Relative paths resolve against the run's working directory. Cost counts every query on the named warehouses, so name
 warehouses dedicated to Genie, or read the number as an upper bound.
+
+## Attribute cost per agent
+
+A Genie agent costs in two places. The SQL it runs is billed by its warehouse, and the model usage is billed under a
+`GENIE` origin product without the agent's id. Two more usage kinds split them:
+
+```python
+class GenieAgentCost(GenieUsageTable):
+    usage = "agent_cost"
+    usage_warehouses = ("<warehouse-id>",)
+    usage_sql_cost = "estimate"  # or "attributed"
+    usage_latency_days = 2  # the last 2 days are written complete = false
+    usage_by_identity = False  # True writes the run-as user or service principal itself
+
+
+class GenieModelCost(GenieUsageTable):
+    usage = "model_cost"
+```
+
+**SQL cost per agent.** With `usage_sql_cost = "estimate"` (the default) each agent gets the share of its warehouse's
+daily list cost that its queries' total duration takes among *all* the queries on that warehouse that day, read from
+`system.query.history` through `query_source.genie_space_id`. It is an estimate: every row says `method = estimate`.
+With `"attributed"` the rows come from `system.billing.attributed_cost`, a beta table, and carry no identity split.
+Either way the agents' total on a warehouse and day never exceeds that warehouse's line (`warehouse_list_cost`), and
+attributed rows that would exceed it are scaled down and marked `capped`. Never add the agent rows to the warehouse
+line: they are a share of it.
+
+**Model usage.** `model_cost` groups the Genie model usage by `surface` (`usage_metadata.genie.surface`, such as
+`GENIE_AGENTS`), identity type and SKU. The billing rows carry no agent id, so this part is reported per surface, never
+per agent. A SKU with no list price in force, or a zero one, is `free` and its `list_cost` is null; free allowances and
+promotions are read from the tables, never assumed. Service principals are billed like users, so the identity type is
+what separates an app calling the API from people asking questions.
+
+**Identity type.** An identity shaped like an application id is a `service_principal`, one with `@` a `user`, anything
+else `unknown`. The identity itself stays empty unless `usage_by_identity = True`, so no personal identifier lands in
+the table by default.
+
+**Latency.** Billing rows arrive hours late. The last `usage_latency_days` days are written `complete = false`, and the
+next run rewrites them, since each run merges by day.
+
+### Budgets and alerts
+
+`bricksmith.monitor.genie_cost` measures one month of `agent_cost` rows (and `messages` rows, for answered messages)
+against declared monthly budgets:
+
+| Metric | Value |
+|---|---|
+| `genie_sql_cost` | the agent's SQL list cost so far this month |
+| `genie_answered` | messages that did not fail |
+| `genie_cost_per_answer` | SQL list cost / answered messages (`unavailable` with none) |
+| `genie_budget_used` | SQL list cost / the agent's monthly budget |
+
+```python
+from bricksmith.monitor.genie_cost import GenieBudget, monitor_genie_cost
+
+budgets = (GenieBudget("<space-id>", monthly=500.0, thresholds=(0.8, 1.0)),)
+report = monitor_genie_cost(agent_cost_rows, messages_rows, budgets, month="2026-12")
+```
+
+Each agent fires at most one `genie_budget` alert per run: the highest threshold its spend crossed, `critical` at or
+above the whole budget and `warning` below it. Its `subject` names the agent, the month and the threshold, so a
+notifier sends each crossing once. Days still inside the latency window are counted (a partial day can only
+under-report spend) and the measurement's `complete_through` names the last complete day. `report.daily` holds the
+per-day rows: SQL cost, answered messages and cost per answer.
+
+```bash
+bricksmith --json monitor genie-cost --agent-cost agent_cost.jsonl --messages messages.jsonl \
+  --budgets genie-budgets.json --month 2026-12 --fail-on-alert   # exit 4 when a budget alert fires
+```
+
+`--budgets` is a JSON list of `{"agent": "<space-id>", "monthly": 500, "thresholds": [0.8, 1.0]}`; `--month` defaults
+to the current UTC month.
+
+### Check the Genie warehouses
+
+Tags on a warehouse reach every billing row it produces, and a budget policy groups its spend. Declare what Genie
+warehouses must carry in [`[bundle.genie_warehouses]`](bundles-and-jobs.md#genie-spaces), then check them before a
+deploy:
+
+```bash
+bricksmith --profile <profile> bundle genie-warehouses --project .
+```
+
+The command reads each distinct warehouse of the target's declared spaces once. A missing or different tag, or a
+different budget policy, fails it (exit 4). A warehouse that cannot be read, a policy the warehouse does not report and
+a warehouse id that is still a bundle variable are reported as `unknown`: never a pass, never a failure. The check only
+reads; it never tags a warehouse or attaches a policy.
 
 **Message text stays out by default.** The question, the answer, the generated SQL (it can quote values a user typed),
 the triage note, the triage question excerpt, the corrected SQL and the proposed instruction line are written as null. Benchmark rows are not message text: their
