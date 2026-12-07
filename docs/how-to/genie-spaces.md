@@ -203,6 +203,66 @@ title. The inventory only reports; it never deletes or renames a space. `--json`
 
 The checks need the `sdk` extra and a profile allowed to read the catalogs and the workspace folders.
 
+## Declare who may use the agent
+
+Who may view, ask, edit or manage an agent is part of its declaration. Each `GeniePermission` names one level and
+exactly one principal: a group, a user or a service principal (by its application id):
+
+```python
+from bricksmith.dab.genie import GeniePermission, GenieSpaceSpec, TableSource
+
+SALES = GenieSpaceSpec(
+    key="sales",
+    title="Sales questions",
+    warehouse_id="${var.warehouse_id}",
+    sources=(TableSource(task="main.sales.orders"),),
+    permissions=(
+        GeniePermission("CAN_RUN", group="sales-analysts"),
+        GeniePermission("CAN_MANAGE", group="data-platform"),
+        GeniePermission("CAN_RUN", service_principal="<application id>", api_caller=True),
+    ),
+)
+```
+
+The levels are `CAN_VIEW`, `CAN_RUN`, `CAN_EDIT` and `CAN_MANAGE`. They render into the bundle resource's
+`permissions` list, so a deploy sets them like any other bundle permission. Keep the identity that deploys the
+bundle at `CAN_MANAGE` in the list. A space with no `permissions` renders as before.
+
+`api_caller=True` marks a service principal that calls the Genie API (an app, a scheduled report). It changes
+nothing in the workspace; it lets cost reports separate API callers from human users. The build fails with a
+`genie_permission` finding when a level is unknown, an entry names zero or several principals, the same principal is
+declared twice, or `api_caller` is set on a user or group.
+
+## Check the grants consumers need
+
+Genie answers with each user's own Unity Catalog permissions, so a missing grant shows up only as empty or refused
+answers. Every principal declared at `CAN_RUN` or above is a consumer. `bundle genie-grants` checks, for each
+consumer of each space, the grants its answers need:
+
+```bash
+bricksmith --profile <profile> --target dev bundle genie-grants --project .          # text
+bricksmith --profile <profile> --target dev bundle genie-grants --project . --json   # one object with `spaces`
+```
+
+| Code | Missing grant |
+| --- | --- |
+| `genie-grant-use-catalog` | `USE CATALOG` on the catalog of a source or function |
+| `genie-grant-use-schema` | `USE SCHEMA` on the schema of a source or function |
+| `genie-grant-select` | `SELECT` on a table or metric view |
+| `genie-grant-execute` | `EXECUTE` on a SQL function |
+| `genie-grant-warehouse` | `CAN USE` (or higher) on the space's warehouse |
+
+Each finding names the space, the principal, its identity kind, the object and the privilege. `ALL PRIVILEGES`
+counts for any Unity Catalog privilege. The command exits 4 when anything is missing and 0 otherwise. It only reports:
+grant the privileges yourself, as a deliberate change. Each space also lists its declared principals with
+`identity` and `api_caller`.
+
+Objects whose name holds a bundle variable (`${...}`) and grants the profile may not read are listed as `unchecked`,
+never as missing or present. The warehouse check reads the principal's own entry and, for users and groups, the
+workspace `users` group; access through a nested group shows up as missing, so confirm the membership before
+granting. Ownership alone is not a grant: an owner with no grant shows up as missing too. The check needs the `sdk`
+extra and is separate from `genie-preflight`, so it never blocks a deploy.
+
 ## Adopt an existing space instead of duplicating it
 
 With `--inventory`, `genie-preflight` also checks the plan: when it would `create` a declared space whose title a
