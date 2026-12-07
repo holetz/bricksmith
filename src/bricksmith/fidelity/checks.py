@@ -131,9 +131,10 @@ def check_sheet(sheet: Sheet, built: Iterable[str]) -> FidelityReport:
                     SHARED_BUILT, target, f"{target!r} is mapped by several requests: {', '.join(sorted(requests))}"
                 )
             )
+    mapped = {entry.built for entry in sheet.entries}
     findings.extend(
         Finding(UNREQUESTED, item, f"built element {item!r} is not mapped by any requested element")
         for item in built_ids
-        if item not in by_built and item not in {entry.built for entry in sheet.entries}
+        if item not in mapped
     )
     return FidelityReport(requested=len(seen_requested), built=len(built_ids), findings=tuple(findings))
