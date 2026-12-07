@@ -16,3 +16,6 @@ dist/
 .databricks/
 # Local run history (Genie benchmarks and rehearsals): untracked files would block a guarded deploy
 .bricksmith/
+
+# A deploy plan saved with `bundle plan --save`
+deploy-plan.json

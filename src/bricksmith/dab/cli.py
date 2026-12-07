@@ -849,6 +849,69 @@ def _genie_import(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _genie_rows(args: argparse.Namespace, project: Path) -> list[dict[str, object]]:
+    """Return the triage rows: ``--feedback`` table rows, ``--triage``, else ``[portal.genie] triage_path``."""
+    from bricksmith.monitor.cli import load_rows  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.portal.config import load as load_portal  # noqa: PLC0415
+    from bricksmith.portal.genie.triage import TriageStore  # noqa: PLC0415
+
+    if args.feedback and args.triage:
+        msg = "name at most one of --triage and --feedback"
+        raise UsageError(msg)
+    if args.feedback:
+        return load_rows(args.feedback)
+    path = args.triage or load_portal(project).tables.get("genie", {}).get("triage_path")
+    if not path:
+        msg = "name the triage: --triage FILE, --feedback FILE, or [portal.genie] triage_path in bricksmith.toml"
+        raise UsageError(msg)
+    file = Path(str(path)).expanduser()
+    if not file.is_absolute():
+        file = project / file
+    if not file.is_file():
+        msg = f"triage log not found: {file}"
+        raise UsageError(msg)
+    return list(TriageStore(file).rows())
+
+
+def _genie_propose(args: argparse.Namespace) -> int:
+    from datetime import UTC, datetime  # noqa: PLC0415 - keeps parser construction light
+
+    from bricksmith.dab import genie_feedback as feedback  # noqa: PLC0415
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415
+    from bricksmith.monitor.cli import load_rows  # noqa: PLC0415
+
+    if args.max_age_days is not None and not args.messages:
+        msg = "--max-age-days needs --messages: the rows of the Genie usage messages table"
+        raise UsageError(msg)
+    project = Path(args.project).resolve()
+    name, spec = feedback.find_declaration(project, load_settings(project).genie_spaces, args.agent)
+    rows = _genie_rows(args, project)
+    found = feedback.propose(spec, rows, args.space_id)
+    payload: dict[str, object] = {**found.to_dict(), "declaration": name, "applied": False}
+    lines = [found.to_text()]
+    breached = False
+    if args.messages:
+        backlog = feedback.thumbs_down_backlog(
+            load_rows(args.messages), rows, now=datetime.now(UTC), max_age_days=args.max_age_days
+        )
+        mine = [item for item in backlog if item.space_id == args.space_id]
+        payload["backlog"] = [item.to_dict() for item in mine]
+        for item in mine or [feedback.Backlog(args.space_id, 0, None, 0)]:
+            age = "-" if item.oldest_days is None else f"{item.oldest_days} day(s)"
+            lines.append(f"thumbs-down not triaged: {item.open}, oldest {age}, over the limit {item.over_limit}")
+            breached = breached or item.over_limit > 0
+    if not args.apply:
+        lines.append(f"preview: nothing written (pass --apply to write {name})")
+    elif found.proposals:
+        feedback.apply_to_file(project / name, spec, found.proposals)
+        payload["applied"] = True
+        lines.append(f"wrote {len(found.proposals)} proposal(s) to {name}; review the diff and run the formatter")
+    else:
+        lines.append(f"nothing to write to {name}")
+    emit(args, payload, "\n".join(lines))
+    return EXIT_VALIDATION if breached else EXIT_OK
+
+
 def _register_genie_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     command = commands.add_parser(
         "genie-check",
@@ -940,6 +1003,30 @@ def _register_genie_test(commands: argparse._SubParsersAction[argparse.ArgumentP
         "--timeout", type=float, default=1200.0, help="seconds to wait for the benchmark run (default: 1200)"
     )
     command.set_defaults(handler=_genie_test)
+
+
+def _register_genie_propose(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-propose",
+        help="turn triaged Genie feedback into proposed benchmarks, example queries and instruction lines for a "
+        "declared agent (preview by default; offline)",
+        parents=[global_parent()],
+    )
+    command.add_argument("agent", help="key of the declared agent ([bundle] genie_spaces)")
+    command.add_argument("--space-id", required=True, help="id of the deployed agent the triage rows name")
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--triage", help="the triage log (default: [portal.genie] triage_path)")
+    command.add_argument("--feedback", help="rows of the Genie usage `feedback` table (.csv or .jsonl)")
+    command.add_argument(
+        "--messages", help="rows of the Genie usage `messages` table (.csv or .jsonl): reports the thumbs-down backlog"
+    )
+    command.add_argument(
+        "--max-age-days",
+        type=float,
+        help="service level: exit 4 when a thumbs-down nobody triaged is older than this many days",
+    )
+    command.add_argument("--apply", action="store_true", help="write the proposals into the declaration")
+    command.set_defaults(handler=_genie_propose)
 
 
 def _register_units_migrate(units: argparse.ArgumentParser) -> None:
@@ -1059,3 +1146,4 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     grants.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     grants.set_defaults(handler=_genie_grants)
     _register_genie_check(commands)
+    _register_genie_propose(commands)
