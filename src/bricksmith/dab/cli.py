@@ -460,6 +460,60 @@ def _genie_grants(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if missing else EXIT_OK
 
 
+def _genie_check(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_check as check  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415
+    from bricksmith.dab.genie import load_specs  # noqa: PLC0415
+    from bricksmith.dab.jobs import Findings  # noqa: PLC0415
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415
+
+    if bool(args.explain) != bool(args.warehouse_id):
+        msg = "--explain and --warehouse-id go together: EXPLAIN runs on the warehouse named"
+        raise UsageError(msg)
+    columns = check.read_columns(Path(args.columns)) if args.columns else None
+    context = context_from_args(args) if args.explain else None
+    if context is not None and not context.profile:
+        msg = "--explain needs an explicit --profile; the DEFAULT profile is never used"
+        raise UsageError(msg)
+    project = Path(args.project).resolve()
+    target = args.target or (context.bundle_target if context else None)
+    assembly = build_resources(project, target=target)
+    rendered = {space.key: json.loads(space.serialized_space) for space in assembly.resources.genie_spaces}
+    declared = [
+        spec
+        for spec in load_specs(project, load_settings(project).genie_spaces, Findings())  # load errors: in diagnostics
+        if target is None or not spec.targets or target in spec.targets
+    ]
+    explainer = check.connect(context, args.warehouse_id) if context is not None and rendered else None
+    lines = [item.text() for item in assembly.diagnostics]
+    spaces: list[dict[str, object]] = []
+    errors = explained = 0
+    for spec in declared:
+        findings = Findings()
+        check.lint_benchmarks(spec, findings)
+        body = rendered.get(spec.key)
+        if body is not None:
+            check.check_sql(spec.key, body, findings, columns)
+            if explainer is not None:
+                explained += check.explain_sql(spec.key, body, explainer, findings)
+        errors += sum(item.severity == "error" for item in findings.items)
+        spaces.append({"key": spec.key, "findings": [item.to_dict() for item in findings.items]})
+        lines += [item.text() for item in findings.items] or [f"{spec.key}: ok"]
+    ok = assembly.ok and not errors
+    payload: dict[str, object] = {"diagnostics": [item.to_dict() for item in assembly.diagnostics]}
+    payload.update(explained=explained, ok=ok, spaces=spaces)
+    if not declared:
+        lines.append("no genie spaces are declared for this target; nothing to check")
+    elif ok:
+        lines.append(
+            "ok: the SQL and benchmarks pass" + (" (warnings above)" if any(s["findings"] for s in spaces) else "")
+        )
+    else:
+        lines.append(f"blocked: {errors + len(assembly.errors)} error(s); nothing was deployed")
+    emit(args, payload, "\n".join(lines))
+    return EXIT_OK if ok else EXIT_VALIDATION
+
+
 def _revision(project: Path, given: str | None) -> str:
     """Return ``given``, else the project's git head, else empty (a project outside a checkout has none)."""
     if given:
@@ -690,6 +744,27 @@ def _genie_import(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _register_genie_check(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-check",
+        help="check declared Genie spaces' example and benchmark SQL and lint their benchmarks; offline unless "
+        "--explain",
+        parents=[global_parent()],
+    )
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument(
+        "--columns", metavar="FILE", help="JSON of table identifier -> column names; checks qualified column references"
+    )
+    command.add_argument(
+        "--explain",
+        action="store_true",
+        help="also run EXPLAIN for every statement on --warehouse-id (needs an explicit --profile; nothing is run "
+        "for results)",
+    )
+    command.add_argument("--warehouse-id", help="the SQL warehouse --explain plans on")
+    command.set_defaults(handler=_genie_check)
+
+
 def _register_genie_import(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     command = commands.add_parser(
         "genie-import",
@@ -862,3 +937,4 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     grants.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     grants.set_defaults(handler=_genie_grants)
+    _register_genie_check(commands)
