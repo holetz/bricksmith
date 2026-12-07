@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from bricksmith.registry.checks import CheckReport, Finding, load_baseline, run_check, write_baseline
+from bricksmith.registry.debt import DebtEntry, RuleDebt, collect_debt, per_rule
 from bricksmith.registry.errors import RegistryFormatError
 from bricksmith.registry.metadata import (
     SensitivityCoverage,
@@ -23,6 +24,7 @@ __all__ = [
     "CheckReport",
     "ColumnSpec",
     "Coverage",
+    "DebtEntry",
     "EntryProvenance",
     "Exemption",
     "Finding",
@@ -30,11 +32,13 @@ __all__ = [
     "Preset",
     "Registry",
     "RegistryFormatError",
+    "RuleDebt",
     "ScopeRule",
     "SensitivityCoverage",
     "Suggestion",
     "TableMetadata",
     "TableSpec",
+    "collect_debt",
     "coverage",
     "default_preset",
     "load_baseline",
@@ -45,6 +49,7 @@ __all__ = [
     "parse_location",
     "parse_preset",
     "parse_registry",
+    "per_rule",
     "reference_of",
     "resolve_schema",
     "run_check",

@@ -22,6 +22,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Feature store](feature-store.md) — How to declare closing-based feature tables on tasks and build training and scoring sets by exact closing.
 * [Genie spaces as code](genie-spaces.md) — How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against.
 * [Governance](governance.md) — How to declare, plan and apply tags, grants and metadata for managed resources.
+* [CI doctor](ci-doctor.md) — How to ask GitHub whether the checks of the pull-request gate are required on the protected branch with bricksmith ci doctor, and how to read its three verdicts.
 * [Repository hygiene check](hygiene.md) — How to check a project repository for oversized files, notebooks with saved outputs, awkward paths, force-added ignored files and undeclared top-level folders with bricksmith hygiene check.
 * [Jobs and runs in the portal](jobs-and-runs.md) — How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline.
 * [Read-only MCP server](mcp-server.md) — How to register the read-only bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, run diagnosis, freshness and guarded query tools.

@@ -17,7 +17,16 @@ if TYPE_CHECKING:
 PROJECT_FILE = "bricksmith.toml"
 DEFAULT_CATALOGS_ROOT = "catalogs"
 TARGET_NAME = re.compile(r"[a-z][a-z0-9_-]*")
-_TARGET_KEYS = {"catalog_prefix", "schema_prefix", "read_fallback", "mappings", "protected", "origins"}
+_TARGET_KEYS = {
+    "catalog_prefix",
+    "schema_prefix",
+    "read_fallback",
+    "mappings",
+    "protected",
+    "origins",
+    "branch",
+    "marker",
+}
 
 
 @dataclass(frozen=True)
@@ -32,6 +41,8 @@ class TargetNames:
     read_fallback: tuple[str, ...] = ()
     protected: bool = False
     origins: tuple[str, ...] = ()
+    branch: str = ""
+    marker: str = ""
 
 
 @dataclass(frozen=True)
@@ -102,6 +113,21 @@ def _protection(where: str, table: Mapping[str, Any]) -> tuple[bool, tuple[str, 
     return protected, tuple(dict.fromkeys(item.strip() for item in origins))
 
 
+def _deploy_source(where: str, table: Mapping[str, Any], *, protected: bool) -> tuple[str, str]:
+    """Read ``branch`` and ``marker``: deploy-guard settings that only a protected target may declare."""
+    values = {key: table.get(key, "") for key in ("branch", "marker")}
+    if not all(isinstance(value, str) and (value == value.strip()) for value in values.values()):
+        msg = f"{where}: branch and marker must be strings without surrounding spaces"
+        raise ConfigError(msg)
+    if any(values.values()) and not protected:
+        msg = f"{where}: branch and marker apply only to a protected target; set protected = true or remove them"
+        raise ConfigError(msg)
+    if values["marker"] and not values["marker"].startswith("/"):
+        msg = f"{where}: marker must be an absolute workspace path"
+        raise ConfigError(msg)
+    return values["branch"], values["marker"]
+
+
 def _target(name: str, table: object) -> TargetNames:
     where = f"{PROJECT_FILE}: [targets.{name}]"
     if not TARGET_NAME.fullmatch(name):
@@ -127,6 +153,7 @@ def _target(name: str, table: object) -> TargetNames:
         msg = f"{where}: mappings holds only catalogs and schemas tables"
         raise ConfigError(msg)
     protected, origins = _protection(where, table)
+    branch, marker = _deploy_source(where, table, protected=protected)
     return TargetNames(
         name=name,
         catalogs=_names(mappings, "catalogs"),
@@ -136,6 +163,8 @@ def _target(name: str, table: object) -> TargetNames:
         read_fallback=tuple(fallback),
         protected=protected,
         origins=origins,
+        branch=branch,
+        marker=marker,
     )
 
 

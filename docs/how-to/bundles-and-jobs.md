@@ -329,3 +329,33 @@ and an agent are checked alike. Matching is exact and ignores case.
   (exit 3), and cannot be the `[sandbox]` target. Select it on purpose with `--target` or the process environment.
 - This guards the library and its CLI. It does not replace workspace permissions, which still decide what a principal
   can do.
+
+### Deploy guard
+
+A protected target also declares the git branch its deploys come from, and optionally where the deployed revision is
+recorded:
+
+```toml
+[targets.prod]
+protected = true
+origins = ["svc-pipeline"]
+branch = "main"                        # required to deploy; refused on an unprotected target
+marker = "/Shared/.bricksmith/prod"    # optional; default /Shared/.bricksmith/deployed/<project-dir>-<target>.json
+```
+
+With `--apply`, `bundle apply` and the Genie preflight deploy refuse (exit 4, `deploy_guard_refused`) unless all four
+hold, checked in this order, each with its own reason:
+
+1. **Clean tree**: `git status` is empty, untracked files included (ignored files do not count). Keep a saved plan
+   outside the tree or in `.gitignore`.
+2. **Level head**: `HEAD` equals `origin/<branch>` after a fetch.
+3. **Fresh plan**: the saved plan records the revision it was made at (`bundle plan --save` on a protected target does
+   this) and it equals `HEAD`. A plan saved without a revision is refused. The Genie preflight plans and deploys in
+   one step, so this holds by construction.
+4. **No backward move**: when the remote marker names a revision, `HEAD` must be that revision or a descendant. A
+   marker revision unknown to the checkout is refused, since a forward move cannot be proved.
+
+After `databricks bundle deploy` succeeds the marker is rewritten with the new revision; if that write fails the
+error says the deploy happened and the marker is stale. Previews never read git or the marker. Read the marker with
+`bricksmith bundle status --target prod` (`--json` for the payload): it prints the revision, branch and time of the
+last guarded deploy, or `no deploy recorded`.
