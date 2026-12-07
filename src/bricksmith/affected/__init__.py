@@ -15,6 +15,7 @@ from bricksmith.affected.select import (
     select_affected,
     select_from,
 )
+from bricksmith.affected.units import UnitHit, UnitsReport, select_units
 
 __all__ = [
     "AffectedReport",
@@ -22,10 +23,13 @@ __all__ = [
     "Change",
     "ChangeSet",
     "ImportGraph",
+    "UnitHit",
+    "UnitsReport",
     "build_import_graph",
     "changed_paths",
     "load_affected_settings",
     "project_files",
     "select_affected",
     "select_from",
+    "select_units",
 ]

@@ -100,6 +100,14 @@ def changed_paths(root: Path | str, base: str) -> ChangeSet:
     return ChangeSet(base=base, merge_base=common, changes=tuple(inside), outside=tuple(outside))
 
 
+def base_text(root: Path | str, commit: str, path: str) -> str | None:
+    """Return the text of ``path`` (relative to ``root``) at ``commit``; ``None`` when it did not exist there."""
+    try:
+        return _git(Path(root).resolve(), "show", f"{commit}:./{path}")
+    except ValidationError:
+        return None
+
+
 def project_files(root: Path | str) -> tuple[str, ...]:
     """Return the tracked and untracked (not ignored) files that exist under ``root``, relative to it, sorted."""
     project = Path(root).resolve()
@@ -107,4 +115,4 @@ def project_files(root: Path | str) -> tuple[str, ...]:
     return tuple(sorted({path for path in listed if (project / path).is_file()}))
 
 
-__all__ = ["DELETED", "Change", "ChangeSet", "changed_paths", "merge_base", "project_files"]
+__all__ = ["DELETED", "Change", "ChangeSet", "base_text", "changed_paths", "merge_base", "project_files"]
