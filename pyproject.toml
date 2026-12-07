@@ -30,6 +30,7 @@ postgres = [
 ]
 app = ["databricks-sdk", "fastapi", "uvicorn"]
 ai = ["databricks-sdk"]
+genie = ["databricks-sdk"]
 portal = ["databricks-sdk", "fastapi", "uvicorn"]
 mcp = ["databricks-sdk"]
 keyring = ["keyring"]
