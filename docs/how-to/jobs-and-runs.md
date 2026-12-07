@@ -123,3 +123,12 @@ databricks jobs repair-run 456 --rerun-all-failed-tasks --profile my-profile
 When the portal offers **Run now** and **Repair** buttons (role `operator`, never in a read-only portal), each asks for
 confirmation showing the exact command above before it starts anything, and the run starts without the portal
 waiting for it.
+
+## Retries and out-of-memory failures
+
+`--retries N` (see [running](running.md#results)) repeats a failing task, but not every error is worth a repeat. A task
+that fails with an out-of-memory error (`MemoryError`, `java.lang.OutOfMemoryError`, a container killed with exit code
+137, or an `out of memory` message, also when it is the cause of the raised error) is **not** retried: it would meet the
+same limit on the same compute. The task ends `failed` with the reason `out of memory` and the error code
+`out_of_memory`; the message names the compute and the attempt, and no `task_retry` event is written. Raise the compute
+size or reduce the slice, then replay. Other errors keep the retry policy.

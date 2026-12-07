@@ -54,6 +54,20 @@ Both are optional positive numbers. The forecast is month to date divided by the
 days in the month; a limit is `over` when month to date exceeds it and `forecast` when only the forecast does. These
 keys are read by the Costs screen; `bricksmith ops explain` and the runner ignore them.
 
+## Declare a run cost ceiling
+
+```toml
+[ops.budgets]
+max_run_cost = 40.0            # ceiling for the measured cost of one run, list-price currency
+run_cost_alert_factor = 1.5    # alert above this factor of a declared estimate (greater than 1, default 1.5)
+```
+
+`bricksmith.ops.run_cost.check_run_cost(measured, budgets, estimate=...)` returns the alerts for a run: a critical
+`run_cost_ceiling` alert when `measured` is above `max_run_cost`, and a warning `run_cost_over_estimate` alert when an
+estimate is given and `measured` is above `estimate * run_cost_alert_factor`. The measured cost comes from the caller,
+for example the usage provider below; the check never queries billing. Send the alerts through the notifier of
+[operations](operations.md).
+
 ## Use the usage provider in a run report
 
 `SystemTablesUsageProvider` implements the `UsageProvider` protocol of [operations](operations.md): a task's usage is
