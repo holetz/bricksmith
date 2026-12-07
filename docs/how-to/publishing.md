@@ -195,3 +195,13 @@ run's other artifacts are kept and review releases there.
 - A consumed table without table history (a view) has no version to return to and is refused as a destination.
 - Restoring a version needs that version's files: table history must be retained at least as long as a rollback may be
   wanted; `[publish] min_retention_days` makes publication check it.
+
+## On the workspace
+
+Staged runs, hold, release, discard, the all-or-back swap, rollback and the retention guard were proven on Databricks
+Free Edition serverless ([evidence](../project/evidence/staged-publication-free.md)):
+
+- `DEEP CLONE`, `RESTORE TABLE ... TO VERSION AS OF` and the Delta retention table properties all run there.
+- A swap and a restore are each a new table version, so an undone or rolled-back table holds its earlier content at a
+  newer version number than the one recorded. Compare content, not version numbers, when checking an undo.
+- What concurrent readers see during the swap window, and corporate-only features, were not proven there.
