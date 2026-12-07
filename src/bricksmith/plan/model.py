@@ -34,6 +34,8 @@ class Selection:
     ``present`` lists the ``task_id@period`` pairs skipped because the period already had rows;
     ``batch`` lists the period ends (ISO) a batch plan holds, in order, and then ``period`` stays empty.
     ``segments`` pairs each segment dimension with the values a segment rerun rebuilds (empty: the whole period).
+    ``staging`` is the staging rule of a staged run as sorted ``(key, value)`` pairs (empty: not staged); see
+    :mod:`bricksmith.staging`.
     """
 
     roots: tuple[str, ...] = ()
@@ -51,18 +53,21 @@ class Selection:
     present: tuple[str, ...] = ()
     batch: tuple[str, ...] = ()
     segments: tuple[tuple[str, tuple[str, ...]], ...] = ()
+    staging: tuple[tuple[str, str], ...] = ()
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; the period, fallback and segment fields appear only when set."""
+        """Return the serializable form; the period, fallback, segment and staging fields appear only when set."""
         dates = {k: v for k, v in (("period", self.period), ("today", self.today)) if v}
         exact = {"period_exact": True} if self.period_exact else {}
         fallback = {"fallback": dict(self.fallback)} if self.fallback else {}
         present = {"present": list(self.present)} if self.present else {}
         batch = {"batch": list(self.batch)} if self.batch else {}
         segments = {"segments": segments_dict(self.segments)} if self.segments else {}
+        staging = {"staging": dict(self.staging)} if self.staging else {}
         return {
             **dates,
             **segments,
+            **staging,
             **exact,
             **fallback,
             **present,
@@ -96,6 +101,7 @@ class Selection:
             present=tuple(data.get("present", ())),
             batch=tuple(data.get("batch", ())),
             segments=segments_tuple(data.get("segments")),
+            staging=tuple(sorted((str(k), str(v)) for k, v in dict(data.get("staging") or {}).items())),
         )
 
 
@@ -111,16 +117,20 @@ def segments_dict(pairs: tuple[tuple[str, tuple[str, ...]], ...]) -> dict[str, l
 
 @dataclass(frozen=True)
 class Target:
-    """One physical object a task writes and the operations it declares on it."""
+    """One physical object a task writes and the operations it declares on it.
+
+    In a staged run ``physical`` is the staging name and ``staged_from`` the consumed name it stands for.
+    """
 
     name: str
     physical: str
     operations: tuple[str, ...]
     protected: bool = False
     options: Mapping[str, object] = field(default_factory=dict)
+    staged_from: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``options`` (the task's write metadata) appear only when present."""
+        """Return the serializable form; ``options`` and ``staged_from`` appear only when present."""
         data: dict[str, object] = {
             "name": self.name,
             "operations": list(self.operations),
@@ -129,6 +139,8 @@ class Target:
         }
         if self.options:
             data["options"] = dict(self.options)
+        if self.staged_from:
+            data["staged_from"] = self.staged_from
         return data
 
     @classmethod
@@ -140,6 +152,7 @@ class Target:
             tuple(data["operations"]),
             bool(data["protected"]),
             dict(data.get("options") or {}),
+            str(data.get("staged_from", "")),
         )
 
 
@@ -148,22 +161,31 @@ class ReadBinding:
     """A read a task may perform: the reference used in code and the physical object behind it.
 
     ``level`` names the deploy target the read was bound to when the read fallback decided it.
+    ``staged_from`` is the consumed name of a read a staged run rebound to the staging table of its producer.
     """
 
     reference: str
     kind: str
     physical: str
     level: str = ""
+    staged_from: str = ""
 
     def to_dict(self) -> dict[str, object]:
-        """Return the serializable form; ``level`` appears only when set."""
+        """Return the serializable form; ``level`` and ``staged_from`` appear only when set."""
         level = {"level": self.level} if self.level else {}
-        return {**level, "kind": self.kind, "physical": self.physical, "reference": self.reference}
+        staged = {"staged_from": self.staged_from} if self.staged_from else {}
+        return {**level, **staged, "kind": self.kind, "physical": self.physical, "reference": self.reference}
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> ReadBinding:
         """Rebuild a binding from :meth:`to_dict` output."""
-        return cls(data["reference"], data["kind"], data["physical"], str(data.get("level", "")))
+        return cls(
+            data["reference"],
+            data["kind"],
+            data["physical"],
+            str(data.get("level", "")),
+            str(data.get("staged_from", "")),
+        )
 
 
 @dataclass(frozen=True)
