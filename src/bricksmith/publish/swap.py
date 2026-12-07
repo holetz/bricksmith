@@ -54,6 +54,10 @@ class Publisher(Protocol):
         """Replace ``consumed`` with the content of ``staging`` as a new version (create it when absent)."""
         ...
 
+    def retention_days(self, physical: str) -> float | None:
+        """Return how many days the table keeps its history, or ``None`` when that cannot be read."""
+        ...
+
     def restore(self, consumed: str, version: int) -> None:
         """Return ``consumed`` to ``version``."""
         ...
@@ -77,16 +81,19 @@ def publish(
     *,
     on_record: Callable[[PublishRecord], None] | None = None,
     drop_staging: bool = False,
+    min_retention_days: int | None = None,
 ) -> PublishRecord:
     """Publish every destination of ``plan`` or none; return the record of what happened.
 
     ``on_record`` receives the record before the first swap and after every change, so a process that
     dies midway still leaves the versions to restore. Nothing changes when a staging table is missing or
     an existing destination has no version to return to. With ``drop_staging`` the staging tables are
-    dropped once every swap succeeded; a failed drop is noted in the record and undoes nothing.
+    dropped once every swap succeeded; a failed drop is noted in the record and undoes nothing. With
+    ``min_retention_days``, an existing destination whose history is kept for less (or unreadably) refuses
+    the publication before any swap, because a rollback could not reach its recorded version.
     """
     emit = on_record or (lambda _record: None)
-    record = _prepare(plan, backend)
+    record = _prepare(plan, backend, min_retention_days)
     emit(record)
     for index, item in enumerate(plan.destinations):
         try:
@@ -104,12 +111,37 @@ def publish(
     return record
 
 
-def _prepare(plan: PublishPlan, backend: Publisher) -> PublishRecord:
+def _short_retention(plan: PublishPlan, backend: Publisher, minimum: int) -> list[str]:
+    """Name the existing destinations whose history is kept for less than ``minimum`` days, or unreadably."""
+    short: list[str] = []
+    for d in plan.destinations:
+        if not backend.exists(d.consumed):
+            continue
+        try:
+            days = backend.retention_days(d.consumed)
+        except Exception:  # noqa: BLE001 - an unreadable retention is refused rather than trusted
+            days = None
+        if days is None:
+            short.append(f"{d.consumed} (retention unreadable)")
+        elif days < minimum:
+            short.append(f"{d.consumed} ({days:g} days)")
+    return short
+
+
+def _prepare(plan: PublishPlan, backend: Publisher, min_retention_days: int | None = None) -> PublishRecord:
     """Check every staging table and destination, then return the record of the versions before publication."""
     missing = [d.staging for d in plan.destinations if not backend.exists(d.staging)]
     if missing:
         msg = f"staging tables missing, nothing published: {', '.join(missing)}"
         raise PlanError(msg)
+    if min_retention_days is not None:
+        short = _short_retention(plan, backend, min_retention_days)
+        if short:
+            msg = (
+                f"table history is retained for less than the declared {min_retention_days} days, "
+                f"nothing published: {', '.join(short)}"
+            )
+            raise PlanError(msg)
     items: list[DestinationRecord] = []
     for d in plan.destinations:
         version = backend.version(d.consumed)
@@ -159,6 +191,59 @@ def _undo(
     return record
 
 
+#: The destination states a rollback acts on: published ones, and undos that failed earlier.
+ROLLBACKABLE = (PUBLISHED, UNDO_FAILED)
+
+
+def check_rollbackable(record: PublishRecord) -> None:
+    """Refuse a record a rollback cannot act on: an already rolled back group, or one left ``publishing``."""
+    if record.outcome == ROLLED_BACK:
+        msg = f"group {record.group} is already rolled back; nothing to restore"
+        raise PlanError(msg)
+    if record.outcome not in {PUBLISHED, ROLLBACK_INCOMPLETE}:
+        msg = (
+            f"the publish record of group {record.group} says {record.outcome!r}, not a finished publication; "
+            "inspect the tables and the record by hand"
+        )
+        raise PlanError(msg)
+
+
+def rollback(
+    record: PublishRecord, backend: Publisher, *, on_record: Callable[[PublishRecord], None] | None = None
+) -> PublishRecord:
+    """Return every published destination of ``record`` to its recorded version, newest first; return the new record.
+
+    Acts on destinations ``published`` (restored to ``previous_version``, or dropped when it did not exist) and
+    ``undo_failed`` (retried); the others are left as they are. A failing restore is recorded with the statement
+    that finishes it by hand and the rest still run. A record whose outcome is ``rolled_back`` has nothing to undo,
+    and one still ``publishing`` was left by a process that died, with states nobody can trust: both are refused.
+    """
+    check_rollbackable(record)
+    emit = on_record or (lambda _record: None)
+    for index in reversed(range(len(record.destinations))):
+        if record.destinations[index].state in ROLLBACKABLE:
+            record = _restore_one(record, index, backend)
+            emit(record)
+    incomplete = any(item.state == UNDO_FAILED for item in record.destinations)
+    record = replace(record, outcome=ROLLBACK_INCOMPLETE if incomplete else ROLLED_BACK)
+    emit(record)
+    return record
+
+
+def _restore_one(record: PublishRecord, index: int, backend: Publisher) -> PublishRecord:
+    item = record.destinations[index]
+    try:
+        if item.previous_version is None:
+            backend.drop(item.consumed)
+            return record.with_destination(index, state=DROPPED, error="", undo="")
+        backend.restore(item.consumed, item.previous_version)
+        return record.with_destination(index, state=RESTORED, error="", undo="")
+    except Exception as error:  # noqa: BLE001 - one failed restore must not stop the others
+        LOG.error("rolling back %s failed: %s", item.consumed, error)  # noqa: TRY400 - the record keeps the error
+        statement = backend.undo_statement(item.consumed, item.previous_version)
+        return record.with_destination(index, state=UNDO_FAILED, error=_message(error), undo=statement)
+
+
 def _drop_staging(plan: PublishPlan, backend: Publisher) -> str:
     """Drop every staging table; return a note naming those that could not be dropped."""
     left: list[str] = []
@@ -180,6 +265,7 @@ class InMemoryPublisher:
         """Publish within the tables of ``io``."""
         self.io = io
         self.history: dict[str, list[object]] = {}
+        self.retention: dict[str, float] = {}
         self.calls: list[tuple[str, ...]] = []
         self._lock = threading.Lock()
 
@@ -200,6 +286,10 @@ class InMemoryPublisher:
             if physical not in self.io.tables:
                 return None
             return len(self._sync(physical)) - 1
+
+    def retention_days(self, physical: str) -> float | None:
+        """Return the retention set in :attr:`retention` (30 days by default), or ``None`` when absent."""
+        return self.retention.get(physical, 30.0) if physical in self.io.tables else None
 
     def swap(self, staging: str, consumed: str) -> None:
         """Copy ``staging`` onto ``consumed`` as a new version."""

@@ -61,6 +61,24 @@ run_as_service_principal = "<application-id>"
 Each selected bricksmith task runs through `bricksmith-run` with the project path of the deployed bundle files. A task that fails (or is blocked) ends `bricksmith-run` with exit code 5 and fails that job task, so the job run ends failed and orchestration and alerts see it. A monitor check that errors under the default `gate.on_error: warn` is recorded as an `error` outcome and does not fail the task; set `on_error: fail` to fail it. Redeploy the bundle after upgrading so the job installs a wheel with this behavior.
 Order inside the job mirrors the dependency graph.
 
+## Budget policies
+
+A job may name a serverless budget policy, rendered as the job's `budget_policy_id`:
+
+```toml
+[jobs.nightly]
+select = ["main.sales.*"]
+run_as_service_principal = "<application-id>"
+budget_policy = "<policy-id>"
+```
+
+`bricksmith bundle plan` reads the policy's access list and fails the plan (validation exit) when the job's run-as
+identity, or the deploying identity when the job has no `run_as_*`, has no `CAN_USE` or `CAN_MANAGE` on it. The message
+names the job, the identity and the policy; grant the permission and plan again, instead of finding out at deploy.
+When the workspace cannot answer (the policy is unreadable, or access is granted through a group the check does not
+resolve) the plan prints a warning and the `budget_policies` field of `--json` carries `unknown`: that is not a pass.
+Projects that declare no `budget_policy` make no extra call. The check only reads; it never creates a policy.
+
 ## Classic job clusters
 
 Jobs run on serverless compute unless a job names a classic cluster ([decision 0032](../decisions/0032-per-job-classic-compute.md)).
@@ -314,6 +332,41 @@ pin (`version=1.4.0`, and `version`/`artifact` in `--json`).
 The artifact carries bricksmith tasks only. Notebook, script and other workflow tasks that point at workspace files
 still need those files synced into the unit's bundle. To see which units a branch reaches, run
 `bricksmith tasks affected --base origin/main --units` ([select what a diff affects](affected.md#name-the-deployment-units-a-diff-reaches)).
+
+### Stable resource paths
+
+A Genie space or a dashboard cannot move to another folder without being recreated, so its folder must not follow
+anything a unit changes. Declare it once, literally, in `[paths]`; it never derives from a unit's name or root
+([decision 0036](../decisions/0036-stable-resource-paths.md)):
+
+```toml
+[paths]
+"genie_spaces.sales" = "/Workspace/Shared/genie/sales"
+"dashboards.usage"   = "/Workspace/Shared/dashboards"
+```
+
+- A declared folder becomes the space's `parent_path`. A space that declares a different `parent_path` fails with
+  `path_conflict`; a `[paths]` entry for a space the project does not declare fails with `unknown_path`.
+- A path must be absolute and hold no `${bundle.…}` or `${workspace.…}` reference. With units declared, a space whose
+  own `parent_path` holds one fails with `unstable_path`: it would move with the bundle, and so with a unit.
+- Renaming a unit or moving its `root` changes no folder, so nothing is recreated.
+- Project code that builds a dashboard reads its folder with `bricksmith.dab.paths.folder(project, "dashboards.usage")`
+  and passes it as `parent_path` (an empty string when none is declared).
+- `bundle plan` names a recreation of such a resource (`recreate: genie_spaces.sales (…)`, and `recreations` in
+  `--json`), and hints at adoption for a create.
+
+To **adopt** a space that already exists in the workspace instead of creating a duplicate:
+
+```bash
+bricksmith bundle adopt --unit serve            # preview: which remote space each declared space binds to
+bricksmith bundle adopt --unit serve --apply    # run `databricks bundle deployment bind` for each match
+```
+
+A space binds to the id declared in `[adopt]` (`"genie_spaces.sales" = "<space id>"`), else to the one remote space
+with the exact same title. Two remote spaces with one title are never guessed: the command stops (exit 4) until `[adopt]`
+names the id. A space with no match is left for the deploy to create. Adoption keeps the folder the space already has;
+moving an existing remote folder is out of scope. Binding a Genie space needs a Databricks CLI whose
+`bundle deployment bind` supports `genie_spaces`: that is **unproven** until it runs on a workspace.
 
 ## Declare the monitoring app
 
