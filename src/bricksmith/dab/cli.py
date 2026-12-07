@@ -192,9 +192,13 @@ def _loader_env(
 
     ``keep`` lists the addresses a unit migration unbinds from ``unit``: the loader still declares them.
     """
+    from bricksmith.dab.adapter import JOB_IDS_ENV, UNIT_KEEP_ENV  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.migrate import PROJECT_UNIT  # noqa: PLC0415 - keeps parser construction light
+
+    if unit == PROJECT_UNIT:
+        return {UNIT_KEEP_ENV: json.dumps(list(keep))} if keep else {}
     if unit is None:
         return {}
-    from bricksmith.dab.adapter import JOB_IDS_ENV, UNIT_KEEP_ENV  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
 
     assembly = build_resources(project, target=target, unit=unit, keep=keep)
@@ -487,12 +491,14 @@ def _migrate(args: argparse.Namespace) -> int:
     context = context_from_args(args)
     project = Path(args.project).resolve()
     target = args.target or context.bundle_target
-    before = migrate.read_before(Path(args.from_file))
+    before = None if args.from_project else migrate.read_before(Path(args.from_file))
     units = _check_unit(project, None)
     if not units:
         msg = "the working tree declares no deployment units: there is no unit to move resources into"
         raise ConfigError(msg)
     assembly = build_resources(project, target=target)
+    if before is None:
+        before = migrate.project_before(assembly)
     payload: dict[str, object] = {"applied": False, "diagnostics": [i.to_dict() for i in assembly.diagnostics]}
     if not assembly.ok:
         emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
@@ -725,8 +731,16 @@ def _register_units_migrate(units: argparse.ArgumentParser) -> None:
         "--apply",
         parents=[global_parent()],
     )
-    migrate.add_argument(
-        "--from", dest="from_file", required=True, metavar="FILE", help="`bundle units --json` saved before the change"
+    source = migrate.add_mutually_exclusive_group(required=True)
+    source.add_argument(
+        "--from", dest="from_file", metavar="FILE", help="`bundle units --json` saved before the change"
+    )
+    source.add_argument(
+        "--from-project",
+        dest="from_project",
+        action="store_true",
+        help="the project deployed as one bundle at its root (no units before): move what the working tree owns "
+        "out of it into the declared units",
     )
     migrate.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     migrate.add_argument(

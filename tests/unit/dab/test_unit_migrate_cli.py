@@ -243,3 +243,73 @@ def test_genie_spaces_resolve_by_title_and_are_never_guessed() -> None:
         migrate.resolve(migration, assembly, {}, job_ids=no_jobs, remote=remote("Other"))
     declared = migrate.Migration((space_move("declared", "s-9"),), (), (), (step,), ("a", "b"))
     assert migrate.resolve(declared, assembly, {}, job_ids=no_jobs, remote=remote()) == {"genie_spaces.sales": "s-9"}
+
+
+def run_from_project(
+    root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    cli: FakeCli,
+    *flags: str,
+) -> tuple[int, dict[str, Any], str]:
+    monkeypatch.setattr(deploy, "run_cli", cli)
+    monkeypatch.setattr(
+        deploy, "resolve_jobs", lambda wanted, _context: {n: 100 + i for i, n in enumerate(sorted(wanted))}
+    )
+    argv = ["--json", "--profile", "p", "bundle", "units", "migrate", "--from-project", "--project", str(root)]
+    code = main([*argv, *flags])
+    captured = capsys.readouterr()
+    return code, json.loads(captured.out or "{}"), captured.err
+
+
+def test_a_project_with_no_units_previews_the_move_out_of_its_root_and_calls_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_project(tmp_path, TWO_UNITS)
+    cli = FakeCli()
+    code, payload, _ = run_from_project(tmp_path, monkeypatch, capsys, cli)
+    assert code == 0
+    assert payload["recreations"] == 0
+    assert payload["applied"] is False
+    assert {m["source"] for m in payload["moves"]} == {migrate.PROJECT_UNIT}
+    actions = [s["action"] for s in payload["steps"]]
+    assert actions == sorted(actions, key=lambda a: a != "unbind")
+    assert payload["deploy"] == ["ingest", "serve"]
+    assert cli.calls == []
+
+
+def test_apply_unbinds_in_the_project_root_with_the_keep_list_then_binds_into_the_units(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_project(tmp_path, TWO_UNITS)
+    cli = FakeCli()
+    code, payload, _ = run_from_project(tmp_path, monkeypatch, capsys, cli, "--apply")
+    assert code == 0
+    assert [o["outcome"] for o in payload["outcomes"]] == ["unbound"] * 4 + ["bound"] * 4
+    unbinds = [(args, cwd, env) for args, cwd, env in cli.calls if args[2] == "unbind"]
+    assert len(unbinds) == 4
+    assert {cwd for _, cwd, _ in unbinds} == {tmp_path / "."}
+    assert all("--auto-approve" not in args for args, _, _ in unbinds)
+    kept = json.loads(unbinds[0][2][UNIT_KEEP_ENV])
+    assert sorted(kept) == sorted(f"{s['address']}" for s in payload["steps"] if s["action"] == "unbind")
+    assert all(env[UNIT_KEEP_ENV] == unbinds[0][2][UNIT_KEEP_ENV] for _, _, env in unbinds)
+    binds = [(args, cwd) for args, cwd, _ in cli.calls if args[2] == "bind"]
+    assert {cwd for _, cwd in binds} == {tmp_path / "units/ingest", tmp_path / "deploy/serve"}
+    assert all("--auto-approve" in args for args, _ in binds)
+
+
+def test_the_two_sources_are_exclusive_and_one_is_required(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    write_project(tmp_path, TWO_UNITS)
+    base = ["bundle", "units", "migrate", "--project", str(tmp_path)]
+    for extra in ([], ["--from", "x.json", "--from-project"]):
+        assert main([*base, *extra]) == 2
+        assert "--from" in capsys.readouterr().err
+
+
+def test_from_project_still_needs_units_in_the_working_tree(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    write_project(tmp_path, "")
+    code, _, err = run_from_project(tmp_path, monkeypatch, capsys, FakeCli())
+    assert code == 3
+    assert "declares no deployment units" in err
