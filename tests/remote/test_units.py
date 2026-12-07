@@ -224,7 +224,7 @@ class Units:
         code, plan = self.bricksmith("plan", unit=unit, save=str(saved))
         assert code == EXIT_OK, plan
         code, applied = self.bricksmith("apply", str(saved), "--apply")
-        assert code == EXIT_OK, applied
+        assert code == EXIT_OK, applied["outcomes"]
         if unit not in self.deployed:
             self.deployed.append(unit)
         return plan
@@ -329,3 +329,29 @@ def test_two_units_run_across_the_contract_boundary_and_are_destroyed(units: Uni
     assert str(ingest_runs[0].state.result_state).endswith("SUCCESS")
     detail = workspace.jobs.get_run(ingest_runs[0].run_id or 0)
     assert all(str(t.state.result_state).endswith("SUCCESS") for t in detail.tasks or [] if t.state)
+
+
+def test_migrating_a_job_between_units_keeps_the_remote_job(units: Units) -> None:
+    for unit in ("ingest", "serve"):
+        units.deploy(unit)
+    job_id = units.job_id("load")
+    code, before = units.bricksmith("units")
+    assert code == EXIT_OK, before
+    saved = units.root / "before.json"
+    saved.write_text(json.dumps(before), encoding="utf-8")
+
+    units.write(serve_owns='owns = { "jobs.load" = "starts beside its caller" }\n')
+    code, preview = units.bricksmith("units", "migrate", "--from", str(saved))
+    assert code == EXIT_OK, preview
+    assert [m["address"] for m in preview["moves"]] == ["jobs.load"]
+    assert preview["recreations"] == 0
+    assert [step["action"] for step in preview["steps"]] == ["unbind", "bind"]
+    assert units.job_id("load") == job_id, "the preview changed the workspace"
+
+    code, applied = units.bricksmith("units", "migrate", "--from", str(saved), "--apply")
+    assert code == EXIT_OK, applied["outcomes"]
+    assert [item["outcome"] for item in applied["outcomes"]] == ["unbound", "bound"]
+    for unit in preview["deploy"]:
+        plan = units.deploy(unit)
+        assert not plan["destructive"], plan
+    assert units.job_id("load") == job_id, "the migration recreated the job"
