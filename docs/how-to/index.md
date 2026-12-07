@@ -41,6 +41,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Comparing data and checking quality](quality.md) — How to compare data and check quality with offline plans and bounded samples.
 * [Registry and naming checks](registry.md) — How to validate a column registry and naming rules offline.
 * [Planning, running and replaying tasks](running.md) — How to plan, run and replay tasks from a readable execution plan.
+* [Publishing a staged run](publishing.md) — How to publish the tables of a staged run to their consumed names as one group, together or not at all, with the previous versions recorded first and every swap undone when one fails.
 * [Schema evolution and maintenance](schema-evolution.md) — How to declare a target table, plan its Delta migration and run maintenance.
 * [Data stability](stability.md) — How to declare data-stability checks on tasks and read their dashboard-ready results.
 * [Tasks and the dependency graph](tasks-and-graph.md) — How to declare tasks and how bricksmith builds their dependency graph.
