@@ -28,7 +28,10 @@ _TARGET_KEYS = {
     "marker",
     "compute",
     "origin_compute",
+    "genie_min_pass_rate",
+    "genie_recreate",
 }
+_GENIE_KEY = re.compile(r"[A-Za-z][A-Za-z0-9_]*")
 
 
 @dataclass(frozen=True)
@@ -47,6 +50,8 @@ class TargetNames:
     marker: str = ""
     compute: tuple[str, ...] = ()
     origin_compute: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    genie_min_pass_rate: float | None = None
+    genie_recreate: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -132,6 +137,23 @@ def _deploy_source(where: str, table: Mapping[str, Any], *, protected: bool) -> 
     return values["branch"], values["marker"]
 
 
+def _genie_promotion(where: str, table: Mapping[str, Any], *, protected: bool) -> tuple[float | None, tuple[str, ...]]:
+    """Read ``genie_min_pass_rate`` and ``genie_recreate``, the Genie promotion settings of a protected target."""
+    present = [key for key in ("genie_min_pass_rate", "genie_recreate") if key in table]
+    if present and not protected:
+        msg = f"{where}: {' and '.join(present)} apply only to a protected target; set protected = true or remove them"
+        raise ConfigError(msg)
+    rate = table.get("genie_min_pass_rate")
+    if rate is not None and (isinstance(rate, bool) or not isinstance(rate, int | float) or not 0 <= rate <= 1):
+        msg = f"{where}: genie_min_pass_rate must be a number from 0 to 1"
+        raise ConfigError(msg)
+    keys = table.get("genie_recreate", [])
+    if not isinstance(keys, list) or not all(isinstance(key, str) and _GENIE_KEY.fullmatch(key) for key in keys):
+        msg = f"{where}: genie_recreate must be a list of Genie space keys (letters, digits, underscores)"
+        raise ConfigError(msg)
+    return (None if rate is None else float(rate)), tuple(dict.fromkeys(keys))
+
+
 def _compute_list(where: str, key: str, value: object) -> tuple[str, ...]:
     if not isinstance(value, list) or not value or not all(isinstance(item, str) and item.strip() for item in value):
         msg = f"{where}: {key} must be a non-empty list of compute names (serverless, cluster:<id>, job-cluster:<key>)"
@@ -183,6 +205,7 @@ def _target(name: str, table: object) -> TargetNames:
     protected, origins = _protection(where, table)
     branch, marker = _deploy_source(where, table, protected=protected)
     compute, origin_compute = _compute_policy(where, table)
+    min_pass_rate, recreate = _genie_promotion(where, table, protected=protected)
     return TargetNames(
         name=name,
         catalogs=_names(mappings, "catalogs"),
@@ -196,6 +219,8 @@ def _target(name: str, table: object) -> TargetNames:
         marker=marker,
         compute=compute,
         origin_compute=origin_compute,
+        genie_min_pass_rate=min_pass_rate,
+        genie_recreate=recreate,
     )
 
 
