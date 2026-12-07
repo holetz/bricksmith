@@ -7,16 +7,23 @@ Synthetic projects in ``tmp_path`` and an in-memory submitter: no Spark and no w
 
 from __future__ import annotations
 
+import json
+import textwrap
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from bricksmith.cli.main import main
 from bricksmith.compute_policy import ComputePolicyError
 from bricksmith.context import ExecutionContext
 from bricksmith.dab.spec import BundleSettings, ClusterSpec
-from bricksmith.errors import UsageError, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_USAGE, EXIT_VALIDATION, UsageError, ValidationError
+from bricksmith.runner import service
+from bricksmith.runner import submit as launcher
+from bricksmith.runner.entrypoint import run_entrypoint
 from bricksmith.runner.load import LoadSheet, PeriodLoad, TaskLoad
 from bricksmith.runner.submit import DuplicateRunError, built_tasks, prepare_submit, run_name, submit
+from tests.unit.execution.test_load_sheet_cli import PROJECT, RANGE, RowsIO, fresh
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -148,3 +155,101 @@ def test_a_disallowed_compute_is_refused_by_the_compute_policy(tmp_path: Path) -
     assert submitter.uploads == [] and submitter.bodies == []
     serverless = prepare_submit(sheet(), settings, target="dev", root=ROOT)
     assert submit(serverless, sheet(), project_root=tmp_path, context=context(), submitter=submitter) == 42
+
+
+@pytest.fixture
+def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, RowsIO]:
+    path = tmp_path / "catalogs/main/sales/tables.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
+    io = RowsIO()
+    monkeypatch.setattr(service, "default_table_io", lambda *_args, **_kwargs: io)
+    monkeypatch.setattr("bricksmith.runner.load.git_code_check", lambda _root: lambda _rev, _path: False)
+    return tmp_path, io
+
+
+def saved_sheet(root: Path, monkeypatch: pytest.MonkeyPatch, *fresh_periods: str) -> Path:
+    fresh(monkeypatch, *fresh_periods)
+    out = root / "sheet.json"
+    args = ["run", "plan", "--project", str(root), "--period", RANGE, "--sheet", "--budget", "600", "--out", str(out)]
+    assert main(args) == EXIT_OK
+    return out
+
+
+def test_run_submit_previews_by_default_and_submits_nothing(
+    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = project
+    monkeypatch.setattr(service, "past_durations", lambda _project: {"main.sales.monthly_sales": 120.0})
+    out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28")
+    (root / "bricksmith.toml").write_text(f'[bundle]\nwheel = "{WHEEL}"\n', encoding="utf-8")
+    capsys.readouterr()
+    submitter = FakeSubmitter()
+    monkeypatch.setattr(launcher, "sdk_submitter", lambda _context: submitter)
+    base = ["run", "submit", "--project", str(root), "--sheet", str(out), "--target", "dev", "--root", ROOT]
+    assert main([*base, "--rate", "36"]) == EXIT_OK
+    text = capsys.readouterr().out
+    assert "ceiling 240 s (the run's timeout)" in text and "compute  serverless" in text
+    assert "cost     ~1.20 (at most 2.40) at 36 per hour" in text and "preview  nothing submitted" in text
+    assert submitter.uploads == [] and submitter.bodies == []
+    assert main([*base, "--json"]) == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["body"]["timeout_seconds"] == 240 and payload["run_id"] is None
+
+
+def test_run_submit_apply_submits_once_and_refuses_the_duplicate(
+    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = project
+    out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28")
+    submitter = FakeSubmitter()
+    monkeypatch.setattr(launcher, "sdk_submitter", lambda _context: submitter)
+    base = ["run", "submit", "--project", str(root), "--sheet", str(out), "--target", "dev", "--root", ROOT]
+    assert main([*base, "--wheel", WHEEL, "--apply"]) == EXIT_OK
+    assert "submitted run 42" in capsys.readouterr().out
+    assert submitter.bodies[0]["timeout_seconds"] == 600
+    submitter.active[str(submitter.bodies[0]["run_name"])] = 42
+    assert main([*base, "--wheel", WHEEL, "--apply"]) == EXIT_VALIDATION
+    assert "error[duplicate_run]: run 42 of the same target is still active" in capsys.readouterr().err
+    assert len(submitter.bodies) == 1 and len(submitter.uploads) == 1
+
+
+def test_run_submit_preview_reports_what_apply_would_refuse(
+    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    root, _ = project
+    out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28", "2026-03-31")
+    capsys.readouterr()
+    assert main(["run", "submit", "--project", str(root), "--sheet", str(out), "--target", "dev"]) == EXIT_VALIDATION
+    text = capsys.readouterr().out
+    assert "refused  the load sheet says do-not-run" in text and "refused  --root" in text
+    assert main(["run", "submit", "--project", str(root), "--sheet", str(out)]) == EXIT_USAGE
+
+
+def test_the_entrypoint_runs_a_saved_sheet_under_its_ceiling(
+    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, io = project
+    out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28")
+    seen: list[object] = []
+    original = service.apply_plan
+
+    def spy(*args: object, **kwargs: object) -> object:
+        seen.append(kwargs.get("ceiling"))
+        return original(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(service, "apply_plan", spy)
+    assert run_entrypoint(["--project", str(root), "--sheet", str(out), "--no-input-check"], table_io=io) == EXIT_OK
+    assert io.periods == ["2026-03-31"]
+    assert seen and all(isinstance(c, float) and 0 < c <= 600 for c in seen)
+
+
+def test_the_entrypoint_refuses_a_sheet_whose_verdict_is_not_run(
+    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, io = project
+    fresh(monkeypatch, "2026-01-31", "2026-02-28", "2026-03-31")
+    out = root / "sheet.json"
+    assert main(["run", "plan", "--project", str(root), "--period", RANGE, "--sheet", "--out", str(out)]) == EXIT_OK
+    assert run_entrypoint(["--project", str(root), "--sheet", str(out)], table_io=io) == EXIT_VALIDATION
+    assert io.periods == []

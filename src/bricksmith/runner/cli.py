@@ -1,4 +1,4 @@
-"""The ``run`` command group: ``plan``, ``apply``, ``gaps``, ``replay`` and ``validate-plan``."""
+"""The ``run`` command group: ``plan``, ``apply``, ``submit``, ``gaps``, ``replay`` and ``validate-plan``."""
 
 from __future__ import annotations
 
@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
+from bricksmith.runner.project_ref import project_root
 from bricksmith.runner.service import (
     add_run_options,
     add_selection_options,
@@ -28,6 +29,8 @@ from bricksmith.runner.service import (
 
 if TYPE_CHECKING:
     import argparse
+
+    from bricksmith.runner.submit import SubmitRequest
 
 
 def _plan(args: argparse.Namespace) -> int:
@@ -51,6 +54,60 @@ def _apply(args: argparse.Namespace) -> int:
         return apply_plans(args, sheet.plans, graph, ceiling=sheet.ceiling_seconds)
     plans, graph = selected_plans(args)
     return apply_plans(args, plans, graph)
+
+
+def _submit_lines(request: SubmitRequest, *, applied: int | None) -> str:
+    def seconds(value: float | None) -> str:
+        return "-" if value is None else f"{value:.0f} s"
+
+    lines = [
+        f"run      {request.run_name}",
+        f"compute  {request.compute}",
+        f"tasks    {', '.join(request.tasks) or '-'}",
+        f"estimate {seconds(request.estimate_seconds)}  ceiling {seconds(request.ceiling_seconds)} (the run's timeout)",
+    ]
+    cost = request.cost
+    if cost is None:
+        lines.append("cost     not priced (give --rate)")
+    else:
+        most = f" (at most {cost[1]:.2f})" if cost[1] is not None else ""
+        lines.append(f"cost     ~{cost[0]:.2f}{most} at {request.rate:g} per hour")
+    lines.append(f"sheet    {request.sheet_path}")
+    lines.extend(f"refused  {problem}" for problem in request.problems())
+    if applied is None:
+        lines.append("preview  nothing submitted; add --apply to upload the sheet and submit the run")
+    else:
+        lines.append(f"submitted run {applied}")
+    return "\n".join(lines)
+
+
+def _submit(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415
+    from bricksmith.runner import submit as launcher  # noqa: PLC0415
+    from bricksmith.runner.load import LoadSheet  # noqa: PLC0415
+
+    context = context_from_args(args)
+    if not context.bundle_target:
+        msg = "run submit needs the bundle target the project was deployed to: pass --target"
+        raise UsageError(msg)
+    sheet = LoadSheet.from_json(Path(args.sheet).read_text(encoding="utf-8"))
+    request = launcher.prepare_submit(
+        sheet,
+        load_settings(args.project),
+        target=context.bundle_target,
+        compute=args.compute,
+        root=args.root,
+        wheel=args.wheel,
+        env=args.env,
+        rate=args.rate,
+    )
+    applied = None
+    if args.apply:
+        submitter = launcher.sdk_submitter(context)
+        applied = launcher.submit(request, sheet, project_root=args.project, context=context, submitter=submitter)
+    emit(args, {**request.to_dict(), "run_id": applied}, _submit_lines(request, applied=applied))
+    return EXIT_VALIDATION if applied is None and request.problems() else EXIT_OK
 
 
 def _gaps(args: argparse.Namespace) -> int:
@@ -124,7 +181,7 @@ def _validate_plan(args: argparse.Namespace) -> int:
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``run plan``, ``run apply``, ``run gaps``, ``run replay`` and ``run validate-plan``."""
+    """Register ``run plan``, ``run apply``, ``run submit``, ``run gaps``, ``run replay`` and ``run validate-plan``."""
     group = subparsers.add_parser("run", help="plan, apply and replay task runs", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
 
@@ -147,6 +204,37 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "after its ceiling",
     )
     apply.set_defaults(handler=_apply)
+
+    submit = commands.add_parser(
+        "submit",
+        help="run a saved load sheet as a one-off job on a named compute, its ceiling as the timeout; previews unless "
+        "--apply",
+        parents=[global_parent()],
+    )
+    submit.add_argument(
+        "--project",
+        default=".",
+        type=project_root,
+        help="project root holding bricksmith.toml (default: .)",
+    )
+    submit.add_argument("--sheet", required=True, metavar="FILE", help="a load sheet saved by run plan --sheet --out")
+    submit.add_argument(
+        "--compute",
+        default="serverless",
+        metavar="NAME",
+        help="serverless (default) or a cluster declared under [bundle.clusters]; checked against the compute policy",
+    )
+    submit.add_argument(
+        "--root", metavar="PATH", help="workspace path the project was deployed to (/Workspace/...); needed to apply"
+    )
+    submit.add_argument("--wheel", help="the wheel or requirement that carries bricksmith (default: [bundle] wheel)")
+    submit.add_argument("--rate", type=float, metavar="PER_HOUR", help="cost per hour of the compute, to price the run")
+    submit.add_argument(
+        "--apply",
+        action="store_true",
+        help="upload the sheet under --root and submit the run; refused while a run of the same target is active",
+    )
+    submit.set_defaults(handler=_submit)
 
     gaps = commands.add_parser(
         "gaps",
