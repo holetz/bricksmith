@@ -7,7 +7,7 @@ is kept as an :class:`~bricksmith.dab.genie.ExtraField` and reported (``genie_im
 shape the model cannot hold is refused (``genie_import_shape``); and every path where the rendered declaration
 differs from the input is reported (``genie_import_normalized``). :func:`to_python` writes the declaration file.
 
-Nothing here calls a workspace; the command reads the agent and passes the document in.
+Only :class:`SdkAgentReader` calls a workspace, and only to read; nothing is ever written to it.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import re
-from typing import TYPE_CHECKING, Any, Final
+from typing import TYPE_CHECKING, Any, Final, Protocol
 
 from bricksmith.dab.genie import (
     SCHEMA,
@@ -39,9 +39,12 @@ from bricksmith.dab.genie import (
     render_space,
 )
 from bricksmith.dab.jobs import Findings
+from bricksmith.errors import ConfigError
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+    from bricksmith.context import ExecutionContext
 
 Segments = tuple[tuple[str, str | None], ...]
 
@@ -397,3 +400,39 @@ def to_python(spec: GenieSpaceSpec, origin: str = "") -> str:
         f"from bricksmith.dab.genie import (\n{imports})\n\n"
         f"{spec.key.upper()} = {value}\n"
     )
+
+
+# -- reading a deployed agent ------------------------------------------------------------------------------------------
+
+
+class AgentReader(Protocol):
+    """What the import needs from a workspace."""
+
+    def read(self, space_id: str) -> dict[str, Any]:
+        """Return the Get Genie Space response of ``space_id``, ``serialized_space`` included."""
+        ...
+
+
+class SdkAgentReader:
+    """:class:`AgentReader` over a Databricks SDK ``WorkspaceClient`` (``GET /api/2.0/genie/spaces/{id}``)."""
+
+    def __init__(self, client: Any) -> None:  # noqa: ANN401 - a WorkspaceClient or a fake
+        """Wrap ``client``."""
+        self.client = client
+
+    def read(self, space_id: str) -> dict[str, Any]:
+        """Read the agent with ``include_serialized_space=true`` (needs CAN EDIT on it)."""
+        found = self.client.api_client.do(
+            "GET", f"/api/2.0/genie/spaces/{space_id}", query={"include_serialized_space": "true"}
+        )
+        return dict(found or {})
+
+
+def connect(context: ExecutionContext) -> AgentReader:
+    """Build the SDK reader for the context's explicit profile (never a fallback profile)."""
+    if context.profile is None:
+        msg = "genie-import needs an explicit Databricks profile to read an agent: pass --profile, or use --file"
+        raise ConfigError(msg)
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration loaded where used
+
+    return SdkAgentReader(Clients(context).workspace())
