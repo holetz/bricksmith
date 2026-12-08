@@ -94,6 +94,53 @@ def test_free_sql_naming_a_sliced_table_is_refused(tmp_path: Path) -> None:
     chosen.refuse("SELECT * FROM shop.orders_archive")
 
 
+QUALIFIED = PROJECT.replace('"shop.orders" = "region_code"', '"main.shop.orders" = "region_code"')
+
+
+def test_a_sliced_table_named_in_another_case_or_qualification_is_read_inside_the_slice(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for name in ("main.shop.orders", "MAIN.shop.orders", "Main.Shop.Orders", "shop.orders", "SHOP.ORDERS", "orders"):
+        assert "WHERE `region_code` IN ('north')" in chosen.source(name), name
+    for name in ("main.shop.items", "other.orders", "main.other.orders", "shop.orders_archive"):
+        assert "WHERE" not in chosen.source(name), name
+
+
+def test_a_fully_qualified_name_reaches_a_table_declared_partly_qualified(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north")
+    assert "WHERE `region_code` IN ('north')" in chosen.source("lake.SHOP.Orders")
+    assert "WHERE" not in chosen.source("lake.other.orders")
+
+
+def test_a_name_matching_sliced_tables_with_different_columns_is_refused(tmp_path: Path) -> None:
+    two = '"a.shop.orders" = "region_code"\n"b.shop.orders" = "zone"'
+    text = QUALIFIED.replace('"main.shop.orders" = "region_code"', two)
+    chosen = scope(tmp_path, "north", text=text)
+    with pytest.raises(ValidationError, match="ambiguous"):
+        chosen.source("shop.orders")
+    assert "`zone`" in chosen.source("B.shop.orders")
+
+
+def test_free_sql_naming_a_sliced_table_with_spacing_comments_or_partial_qualification_is_refused(
+    tmp_path: Path,
+) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM main.shop.orders",
+        "SELECT * FROM main . shop . orders",
+        "SELECT * FROM main./**/shop.orders",
+        "SELECT * FROM main.-- note\nshop.orders",
+        "SELECT * FROM `main` . `shop` . `orders`",
+        'SELECT * FROM "main"."shop"."orders"',
+        "SELECT * FROM shop.orders",
+        "SELECT * FROM Orders",
+        "SELECT orders.region_code FROM t",
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+    for sql in ("SELECT * FROM main.shop.items", "SELECT * FROM other.orders", "SELECT * FROM shop.orders_archive"):
+        chosen.refuse(sql)
+
+
 def test_names_are_plain_identifiers() -> None:
     assert plain_table("a.b.c") == "a.b.c"
     assert plain_column("region_code") == "region_code"
