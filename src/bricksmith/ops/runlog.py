@@ -7,7 +7,8 @@ events.jsonl`` by default. With a :class:`DeltaEvents` mirror the same event is 
 any statement runner (``run(statement, params)``), with named parameters only. The store is the event stream itself, so
 any :class:`~bricksmith.ops.events.JsonLinesSink` output is readable too.
 
-:func:`read_runs` rebuilds the runs: their state, start and end, and per task its first start, its end, attempts, final
+:func:`read_runs` rebuilds the runs: their state, start and end, and per task its first start (and the process that
+made it), its end, attempts, final
 state, classified error and the descendants a failure blocked (transitively, from ``blocked_by``). A line that is not
 an event is skipped and counted, never fatal.
 
@@ -122,6 +123,7 @@ class TaskRecord:
     targets: tuple[str, ...] = ()
     blocks: tuple[str, ...] = ()
     spark: dict[str, Any] | None = None
+    process: str = ""
 
     def payload(self) -> dict[str, Any]:
         """Return the task as JSON-able fields; ``spark`` only when the run collected resource metrics."""
@@ -214,6 +216,8 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
         run.finished, run.state = time, str(data.get("state") or "finished")
     elif kind in (TASK_STARTED, TASK_RETRY) and data.get("task_id"):
         task = _task(run, data)
+        if not task.started and isinstance(fields.get("process"), str):
+            task.process = fields["process"]
         task.started = task.started or time
         task.state = RUNNING
         task.attempts = max(task.attempts, int(data.get("attempt") or 0))
