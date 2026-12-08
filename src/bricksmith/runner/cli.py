@@ -436,6 +436,63 @@ def _simulate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _engine_routing(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.ops.runlog import DEFAULT_PATH, RunLog, read_runs  # noqa: PLC0415
+    from bricksmith.runner.ceiling import TaskCeilings  # noqa: PLC0415
+    from bricksmith.runner.engine_routing import EngineClass, compare, decide, from_runs  # noqa: PLC0415
+    from bricksmith.runner.launcher import ClassPolicy, LauncherSettings  # noqa: PLC0415
+    from bricksmith.runner.schedule import history_from_runs  # noqa: PLC0415
+    from bricksmith.runner.simulate import estimates, measured_startup, observe  # noqa: PLC0415
+
+    if args.ceiling is not None and not (args.run and args.plan):
+        msg = "--ceiling replays a recorded run: name it with --run RUN_ID (not a slice run) and its --plan"
+        raise UsageError(msg)
+    out = Path(args.out) if args.out else None
+    if out is not None and out.exists():
+        msg = f"{out} already exists: the proposal file is never overwritten"
+        raise UsageError(msg)
+    store = Path(args.log) if args.log else Path(args.project) / DEFAULT_PATH
+    log = read_runs(store)
+    slices = {args.standard_run, args.accelerated_run}
+    ceilings = TaskCeilings.from_history(history_from_runs(RunLog([r for r in log.runs if r.run_id not in slices])))
+    measurements, skipped = from_runs(log, args.standard_run, args.accelerated_run, ceilings)
+    engine = EngineClass(args.engine_class, args.factor)
+    routing = decide(measurements, args.rate, engine, standard=args.standard_class)
+    lines = [routing.table(), *(f"{task}  {line}" for task, line in routing.ops_lines().items())]
+    lines += [f"left out: {task} ({why})" for task, why in sorted(skipped.items())]
+    payload: dict[str, object] = {"left_out": skipped, "proposal": routing.to_dict()}
+    if out is not None:
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_text(routing.to_json(), encoding="utf-8")
+        lines.append(f"proposal written to {out}; put each ops line into its task after review")
+    else:
+        lines.append("preview only: nothing was written (--out FILE writes the proposal file)")
+    if args.ceiling is not None:
+        run = log.get(args.run)
+        if run is None:
+            msg = f"no run {args.run} in {store}"
+            raise UsageError(msg)
+        plan, observed = read_plan(args.plan), observe(run)
+        startups = measured_startup(plan, observed)
+        classes = {
+            name: ClassPolicy(
+                args.startup if args.startup is not None else startup, args.rate if name == args.standard_class else 0.0
+            )
+            for name, startup in startups.items()
+        }
+        launcher = LauncherSettings(args.ceiling, classes)
+        both = compare(plan, observed, estimates(log, run.run_id), routing, launcher)
+        verdict = "no more" if both.no_more_costly else "MORE"
+        lines.append(
+            f"simulator  without {both.without.cost or 0.0:.2f}  with routing {both.with_routing.cost or 0.0:.2f}  "
+            f"({verdict} costly)"
+        )
+        payload["simulator"] = both.to_dict()
+    emit(args, payload, "\n".join(lines))
+    return EXIT_OK
+
+
 def _startup(args: argparse.Namespace) -> int:
     from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.ops.runlog import DEFAULT_PATH  # noqa: PLC0415
@@ -505,6 +562,45 @@ def _register_simulate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         help="with --elastic: the most workers of a class (also the fixed pool's size); repeat per class",
     )
     simulate.set_defaults(handler=_simulate)
+
+
+def _register_engine_routing(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    routing = commands.add_parser(
+        "engine-routing",
+        help="propose which tasks to route to an accelerated-engine worker class, from two recorded slice runs (one "
+        "per class): both durations, both costs and the decision per task; previews by default, edits no task",
+        parents=[global_parent()],
+    )
+    routing.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    routing.add_argument("--log", metavar="PATH", help="the run log store (default: PROJECT/.bricksmith/runlog/...)")
+    routing.add_argument("--standard-run", required=True, metavar="RUN_ID", help="the slice run on the standard class")
+    routing.add_argument(
+        "--accelerated-run", required=True, metavar="RUN_ID", help="the slice run on the accelerated class"
+    )
+    routing.add_argument(
+        "--factor",
+        type=float,
+        required=True,
+        help="the accelerated class's rate per hour as a multiple of the standard",
+    )
+    routing.add_argument(
+        "--rate", type=float, required=True, metavar="PER_HOUR", help="the standard class's cost per hour"
+    )
+    routing.add_argument("--standard-class", default="default", help="the standard worker class (default: default)")
+    routing.add_argument("--engine-class", default="accelerated", help="the accelerated worker class name")
+    routing.add_argument(
+        "--out", metavar="FILE", help="write the proposal file here (never overwrites; no task is edited)"
+    )
+    routing.add_argument("--plan", help="with --ceiling: the plan file the replayed run was queued from")
+    routing.add_argument("--run", metavar="RUN_ID", help="with --ceiling: the recorded run the simulator replays")
+    routing.add_argument(
+        "--ceiling",
+        type=float,
+        metavar="PER_HOUR",
+        help="also replay --run elastically under this ceiling, with and without",
+    )
+    routing.add_argument("--startup", type=float, metavar="SECONDS", help="every worker's startup in that replay")
+    routing.set_defaults(handler=_engine_routing)
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -587,6 +683,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
     _register_stale(commands)
     _register_simulate(commands)
+    _register_engine_routing(commands)
     _register_startup(commands)
 
     validate = commands.add_parser(
