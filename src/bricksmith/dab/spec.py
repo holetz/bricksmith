@@ -53,6 +53,8 @@ class ClusterSpec:
     """A classic job cluster a job may select by name; serverless stays the default.
 
     Size is ``num_workers``, an autoscale range (``min_workers`` with ``max_workers``) or the ``single_node`` preset.
+    ``spot_executors`` names the cloud (``aws``, ``azure`` or ``gcp``) whose executors run on spot capacity with an
+    on-demand fallback while the driver stays on demand; empty keeps every node on the cloud's default.
     """
 
     key: str
@@ -66,6 +68,7 @@ class ClusterSpec:
     policy_id: str = ""
     spark_conf: Mapping[str, str] = field(default_factory=dict)
     custom_tags: Mapping[str, str] = field(default_factory=dict)
+    spot_executors: str = ""
 
 
 @dataclass(frozen=True)
@@ -298,7 +301,9 @@ def _job(key: str, raw: object) -> JobSpec:
 
 
 _CLUSTER_KEYS = {"spark_version", "node_type_id", "num_workers", "min_workers", "max_workers", "single_node"}
-_CLUSTER_KEYS |= {"data_security_mode", "policy_id", "spark_conf", "custom_tags"}
+_CLUSTER_KEYS |= {"data_security_mode", "policy_id", "spark_conf", "custom_tags", "spot_executors"}
+#: The clouds ``spot_executors`` accepts.
+SPOT_CLOUDS = ("aws", "azure", "gcp")
 _SIZE_KEYS = ("num_workers", "min_workers", "max_workers")
 
 
@@ -316,6 +321,11 @@ def _cluster(key: str, raw: object) -> ClusterSpec:
         raise _fail(where, f"single_node excludes {', '.join(sized)}")
     if autoscale and "num_workers" in table:
         raise _fail(where, "num_workers and an autoscale range (min_workers, max_workers) are exclusive")
+    spot = _text(table, "spot_executors", where)
+    if spot and spot not in SPOT_CLOUDS:
+        raise _fail(where, f"spot_executors must be one of {', '.join(SPOT_CLOUDS)}, got {spot!r}")
+    if spot and single:
+        raise _fail(where, "spot_executors needs executors; a single_node cluster has none")
     minimum, maximum = _count(table, "min_workers", where), _count(table, "max_workers", where)
     if autoscale and not 1 <= minimum <= maximum:
         raise _fail(where, "autoscale needs min_workers and max_workers with 1 <= min_workers <= max_workers")
@@ -331,6 +341,7 @@ def _cluster(key: str, raw: object) -> ClusterSpec:
         policy_id=_text(table, "policy_id", where),
         spark_conf=_strings(table, "spark_conf", where),
         custom_tags=_strings(table, "custom_tags", where),
+        spot_executors=spot,
     )
 
 
