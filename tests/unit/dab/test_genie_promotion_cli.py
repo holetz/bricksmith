@@ -14,7 +14,8 @@ from bricksmith.cli.main import main
 from bricksmith.dab import deploy
 from bricksmith.dab import genie_preflight as preflight
 from bricksmith.dab import genie_rehearsal as rehearsal
-from bricksmith.dab.genie_promotion import Entry, Ledger
+from bricksmith.dab.build import build_resources
+from bricksmith.dab.genie_promotion import Entry, Ledger, fingerprint
 from bricksmith.dab.genie_quality import RemoteSpace
 from bricksmith.dab.model import GenieSpaceResource
 
@@ -131,6 +132,12 @@ def repo(tmp_path: Path) -> Path:
     return work
 
 
+def body_fingerprint(repo: Path) -> str:
+    """Return the fingerprint of the declared body the gate will judge, as the rehearsal stamps it."""
+    spaces = build_resources(repo, target="prod").resources.genie_spaces
+    return fingerprint(spaces[0])
+
+
 def rehearsed(repo: Path, verdicts: dict[str, str], published: dict[str, str] | None = None) -> None:
     head = git(repo, "rev-parse", "HEAD")
     history = repo / ".bricksmith/genie/sales/rehearsal"
@@ -138,7 +145,13 @@ def rehearsed(repo: Path, verdicts: dict[str, str], published: dict[str, str] | 
         if found is None:
             continue
         (history / folder).mkdir(parents=True, exist_ok=True)
-        run = {"revision": head, "target": "prod", "status": "DONE", "verdicts": found}
+        run = {
+            "revision": head,
+            "target": "prod",
+            "status": "DONE",
+            "verdicts": found,
+            "fingerprint": body_fingerprint(repo),
+        }
         (history / folder / f"20261207T000000Z-{head[:7]}.json").write_text(json.dumps(run), encoding="utf-8")
 
 
