@@ -195,6 +195,11 @@ def write_ceilings(path: Path | str, ceilings: dict[str, int]) -> None:
 
 def ceilings_at(ref: str, path: Path | str, repo: Path | str = ".") -> dict[str, int]:
     """Read the ceilings file as it stood at a git ``ref``; no file there means no ceilings (first adoption)."""
+    return ceilings_ref(ref, path, repo) or {}
+
+
+def ceilings_ref(ref: str, path: Path | str, repo: Path | str = ".") -> dict[str, int] | None:
+    """Read the ceilings file at a git ``ref``; ``None`` when the ref holds no file, ``{}`` when it holds no rules."""
     target = Path(path)
     relative = os.path.relpath(target.resolve(), Path(repo).resolve()).replace(os.sep, "/")
     try:
@@ -211,7 +216,7 @@ def ceilings_at(ref: str, path: Path | str, repo: Path | str = ".") -> dict[str,
     except OSError as error:
         fail(f"cannot run git ({error})")
     if shown.returncode != 0:
-        return {}
+        return None
     try:
         return _parse_ceilings(shown.stdout)
     except (ValueError, KeyError, TypeError, AttributeError) as error:

@@ -286,6 +286,40 @@ def test_cli_against_fails_when_the_ceilings_file_was_deleted(
     assert main(args) == 0
 
 
+def test_cli_against_fails_when_an_empty_committed_ceilings_file_was_deleted(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = _project(tmp_path)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    write_ceilings(tmp_path / "ceilings.json", {})
+    _git(tmp_path, "add", "ceilings.json")
+    _git(tmp_path, "commit", "-q", "-m", "ceilings")
+    against = [*args, "--against", "HEAD", "--repo", str(tmp_path), "--json"]
+    capsys.readouterr()
+    assert main(against) == 4
+    present = json.loads(capsys.readouterr().out)
+    assert present["over_ceiling"] == ["naming.case", "override", "registry.grain_missing"]
+    (tmp_path / "ceilings.json").unlink()
+    assert main(against) == 4
+    deleted = json.loads(capsys.readouterr().out)
+    assert deleted["over_ceiling"] == present["over_ceiling"]
+    assert deleted["raised"] == []
+
+
+def test_cli_against_a_ref_without_a_ceilings_file_still_only_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    args = _project(tmp_path)
+    _git(tmp_path, "init", "-q", "-b", "main")
+    _git(tmp_path, "config", "user.email", "t@example.com")
+    _git(tmp_path, "config", "user.name", "t")
+    _git(tmp_path, "commit", "-q", "--allow-empty", "-m", "start")
+    capsys.readouterr()
+    assert main([*args, "--against", "HEAD", "--repo", str(tmp_path)]) == 0
+
+
 def test_cli_refuses_a_non_iso_exception_expires_as_a_validation_error(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
