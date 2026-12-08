@@ -244,19 +244,35 @@ def test_partition_counts_decide_when_there_is_no_version() -> None:
     assert compare(record, before) == ()
 
 
-def test_a_partition_rewrite_lists_only_the_periods_it_touches() -> None:
-    plan = plan_of(
+def _three_months() -> Plan:
+    return plan_of(
         entry("jan", "raw.x", period=month("2026-01-31", "2026-01-01")),
         entry("feb", "raw.x", period=month("2026-02-28", "2026-02-01")),
         entry("mar", "raw.x", period=month("2026-03-31", "2026-03-01")),
     )
-    before = {"raw.x": InputFingerprint("raw.x", "5@t", {"2026-01-15": 3, "2026-02-10": 4, "2026-03-02": 1})}
-    after = {"raw.x": InputFingerprint("raw.x", "6@t", {"2026-01-15": 3, "2026-02-10": 9, "2026-03-02": 1})}
+
+
+def test_an_unversioned_partition_rewrite_lists_only_the_periods_it_touches() -> None:
+    plan = _three_months()
+    before = {"raw.x": InputFingerprint("raw.x", partitions={"2026-01-15": 3, "2026-02-10": 4, "2026-03-02": 1})}
+    after = {"raw.x": InputFingerprint("raw.x", partitions={"2026-01-15": 3, "2026-02-10": 9, "2026-03-02": 1})}
     record = FingerprintRecord("run-1", "t", plan, before)
 
     listed = dependents(plan, compare(record, after))
 
     assert [(d.task_id, d.period) for d in listed] == [("main.flow.feb", "2026-02-28")]
+
+
+def test_a_versioned_rewrite_lists_every_reader_even_when_counts_place_it_in_one_partition() -> None:
+    # A new version can replace a partition in place and keep its row count: counts cannot rule a period out.
+    plan = _three_months()
+    before = {"raw.x": InputFingerprint("raw.x", "5@t", {"2026-01-15": 10, "2026-02-10": 20, "2026-03-02": 1})}
+    after = {"raw.x": InputFingerprint("raw.x", "6@t", {"2026-01-15": 11, "2026-02-10": 20, "2026-03-02": 1})}
+    record = FingerprintRecord("run-1", "t", plan, before)
+
+    listed = dependents(plan, compare(record, after))
+
+    assert [d.period for d in listed] == ["2026-01-31", "2026-02-28", "2026-03-31"]
 
 
 def test_a_rewrite_that_cannot_be_placed_in_a_period_lists_every_period() -> None:
