@@ -120,3 +120,51 @@ def test_vscode_registers_the_workspace_folder(tmp_path: Path) -> None:
         "command": "bricksmith-mcp",
         "args": ["--project", "${workspaceFolder}"],
     }
+
+
+def test_a_file_where_a_skill_directory_is_needed_conflicts_and_nothing_is_written(tmp_path: Path) -> None:
+    blocker = tmp_path / ".opencode" / "skills" / f"bricksmith-{SKILLS[0].removeprefix('bricksmith-')}"
+    blocker.parent.mkdir(parents=True)
+    blocker.write_text("not a directory", encoding="utf-8")
+    before = _tree(tmp_path)
+    plan = apply_install(plan_install(tmp_path, ["claude", "opencode"], mcp=False))
+    assert not plan.ok
+    assert not plan.applied
+    assert plan.exit_code == 4
+    assert any(
+        a.action == "conflict" and a.path.startswith(blocker.relative_to(tmp_path).as_posix()) for a in plan.actions
+    )
+    assert _tree(tmp_path) == before
+
+
+def test_a_directory_at_the_mcp_path_is_a_conflict_not_a_crash(tmp_path: Path) -> None:
+    (tmp_path / ".mcp.json").mkdir()
+    plan = apply_install(plan_install(tmp_path, ["claude"]))
+    assert not plan.ok
+    assert not plan.applied
+    assert [a.path for a in plan.actions if a.action == "conflict"] == [".mcp.json"]
+    assert not any((tmp_path / ".claude").rglob("*"))
+
+
+def test_a_symlinked_skills_directory_is_refused_and_nothing_lands_outside(tmp_path: Path) -> None:
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    project = tmp_path / "project"
+    (project / ".claude").mkdir(parents=True)
+    (project / ".claude" / "skills").symlink_to(outside, target_is_directory=True)
+    plan = apply_install(plan_install(project, ["claude"], mcp=False))
+    assert not plan.ok
+    assert not plan.applied
+    assert any(a.action == "conflict" and "symlink" in a.detail for a in plan.actions)
+    assert list(outside.iterdir()) == []
+
+
+def test_a_symlink_at_the_mcp_file_is_refused(tmp_path: Path) -> None:
+    target = tmp_path / "elsewhere.json"
+    target.write_text("{}", encoding="utf-8")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / ".mcp.json").symlink_to(target)
+    plan = apply_install(plan_install(project, ["claude"]))
+    assert not plan.ok
+    assert target.read_text(encoding="utf-8") == "{}"

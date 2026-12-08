@@ -117,8 +117,21 @@ def _environment_spec(job: JobResource) -> dict[str, Any]:
     return spec
 
 
+#: Per cloud, the attributes key and the availability that keeps the first node (the driver) on demand and puts every
+#: executor on spot capacity with an on-demand fallback.
+SPOT_ATTRIBUTES = {
+    "aws": ("aws_attributes", "SPOT_WITH_FALLBACK"),
+    "azure": ("azure_attributes", "SPOT_WITH_FALLBACK_AZURE"),
+    "gcp": ("gcp_attributes", "PREEMPTIBLE_WITH_FALLBACK_GCP"),
+}
+
+
 def _new_cluster(cluster: ClusterResource) -> dict[str, Any]:
-    """Return the ``new_cluster`` body; the single-node preset sets the profile, master and tag unless overridden."""
+    """Return the ``new_cluster`` body; the single-node preset sets the profile, master and tag unless overridden.
+
+    With ``spot_executors`` the cloud's attributes put the driver on demand (``first_on_demand = 1``) and the
+    executors on spot with fallback; without it no attributes key is written.
+    """
     spec: dict[str, Any] = {
         "spark_version": cluster.spark_version,
         "node_type_id": cluster.node_type_id,
@@ -135,6 +148,9 @@ def _new_cluster(cluster: ClusterResource) -> dict[str, Any]:
         spec["num_workers"] = cluster.num_workers
     if cluster.policy_id:
         spec["policy_id"] = cluster.policy_id
+    if cluster.spot_executors:
+        key, availability = SPOT_ATTRIBUTES[cluster.spot_executors]
+        spec[key] = {"availability": availability, "first_on_demand": 1}
     if conf:
         spec["spark_conf"] = dict(sorted(conf.items()))
     if tags:
