@@ -154,6 +154,75 @@ def test_a_comment_marker_inside_a_string_literal_never_hides_a_sliced_table(tmp
             chosen.refuse(sql)
 
 
+def test_a_sliced_table_behind_a_literal_comment_marker_or_identifier_is_refused(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT '/*' AS x, t.* FROM main/**/.shop.orders t",
+        "SELECT * FROM IDENTIFIER('main.shop.ord' || 'ers')",
+        "SELECT '--' AS x, t.* FROM main/**/.shop.orders t",
+        'SELECT "/*" AS x, t.* FROM main/**/.shop.orders t -- */',
+        "SELECT 'a\\'/*' AS x, t.* FROM main.shop.orders t",
+        "SELECT r'\\' AS x, t.* FROM main.shop.orders t",
+    ):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
+def test_a_dynamic_or_path_relation_is_refused_whatever_it_names(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM IDENTIFIER('main.shop.items')",
+        "SELECT * FROM identifier (:t)",
+        "SELECT * FROM table_changes('a.b.c', 0)",
+        "SELECT * FROM read_files('/Volumes/a/b/c')",
+        "SELECT * FROM READ_KAFKA(bootstrapServers => 'h')",
+        "SELECT * FROM parquet.`/mnt/data/x`",
+        "SELECT * FROM delta.`s3://bucket/x` t",
+        "SELECT * FROM t JOIN json.`/x` j ON t.a = j.a",
+        "SELECT * FROM main.other.a.b",
+        "SELECT * FROM 'main.shop.items'",
+        "SELECT * FROM t, -1",
+    ):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
+def test_plain_relations_and_from_inside_expressions_stay_accepted(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM main.shop.items",
+        "SELECT * FROM `main`.`shop`.`items` i JOIN other.orders o ON i.id = o.id, lake.x.y",
+        "SELECT * FROM range(10)",
+        "SELECT * FROM (SELECT 1 AS a) q LEFT JOIN LATERAL (SELECT 2) z",
+        "SELECT EXTRACT(YEAR FROM ts), TRIM(BOTH 'x' FROM s), SUBSTRING(s FROM 2) FROM main.shop.items",
+        "SELECT * FROM main.shop.items WHERE a IS DISTINCT FROM 'x'",
+        "SELECT * FROM main.shop.items WHERE EXISTS (SELECT 1 FROM other.orders)",
+        "SELECT 'it''s', 1.5e-3 FROM t",
+        "SELECT identifier FROM t",
+    ):
+        chosen.refuse(sql)
+
+
+def test_unterminated_text_is_refused_under_a_slice(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in ("SELECT 'a FROM t", "SELECT 1 /* FROM t", "SELECT `a FROM t"):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
+def test_a_name_in_a_literal_comment_or_quoted_identifier_still_refuses(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT 'main.shop.orders' AS t",
+        "SELECT 1 -- shop.orders\n",
+        "SELECT 1 /* orders */",
+        "SELECT * FROM `main.shop.orders`",
+        "SELECT * FROM `my-cat`.`shop`.orders x JOIN `main`.shop.`orders` y ON x.a = y.a",
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+
+
 def test_names_are_plain_identifiers() -> None:
     assert plain_table("a.b.c") == "a.b.c"
     assert plain_column("region_code") == "region_code"

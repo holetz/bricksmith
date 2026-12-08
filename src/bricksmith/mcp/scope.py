@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import BricksmithError, ValidationError
@@ -26,12 +26,232 @@ if TYPE_CHECKING:
 TABLE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 #: A plain column name.
 COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
-#: SQL comments: blocks and lines.
-_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
-#: Whitespace around a dot of a qualified name.
-_DOT = re.compile(r"\s*\.\s*")
-#: Identifier chains in normalized SQL: plain words, and words with hyphens as a back-quoted name may carry.
-_CHAINS = (re.compile(r"(?<![\w.])\w+(?:\.\w+)*"), re.compile(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*"))
+#: A run of word characters: a bare identifier, a keyword or a number.
+_WORD = re.compile(r"\w+")
+#: Calls that name a relation dynamically, refused outright under a narrowing slice; any ``read_*`` call is one too.
+_DYNAMIC = frozenset({"identifier", "table_changes", "cloud_files"})
+#: Functions whose ``FROM`` is part of an expression, not a relation clause.
+_FROM_FUNCTIONS = frozenset({"extract", "trim", "substring", "substr", "overlay"})
+#: Keywords that end a ``FROM`` list at their depth.
+_CLAUSES = frozenset({
+    "where", "group", "having", "order", "limit", "qualify", "window", "union", "intersect", "except", "minus",
+    "cluster", "distribute", "sort", "offset", "select", "with",
+})  # fmt: skip
+#: A table name has at most catalog, schema and name.
+_PARTS = 3
+#: How deep literals, comments and quoted identifiers are read inside one another before the statement is refused.
+_NESTING = 12
+
+
+class _Token(NamedTuple):
+    """One lexed piece of a statement: ``word``, ``ident`` (quoted identifier), ``text``, ``comment`` or ``punct``."""
+
+    kind: str
+    value: str
+    start: int
+    end: int
+
+
+def _refused(reason: str) -> ValidationError:
+    return ValidationError(
+        f"query refused: {reason}; free SQL cannot be narrowed to the slice, so read sliced tables with table_profile, "
+        "table_compare or table_export"
+    )
+
+
+def _quoted(statement: str, i: int, *, raw: bool, strict: bool) -> tuple[str, int]:
+    """Return the content of the quoted text opening at ``i`` and the index after it."""
+    mark, end, n = statement[i], i + 1, len(statement)
+    while True:
+        while end < n and statement[end] != mark:
+            end += 2 if statement[end] == "\\" and mark != "`" and not raw else 1
+        if end >= n:
+            if strict:
+                reason = "an unterminated quoted text"
+                raise _refused(reason)
+            return statement[i + 1 :], n
+        if mark == "`" and statement.startswith("``", end):
+            end += 2
+            continue
+        value = statement[i + 1 : end]
+        return (value.replace("``", "`") if mark == "`" else value), end + 1
+
+
+def _lex(statement: str, *, strict: bool = True) -> list[_Token]:
+    """Split ``statement`` into tokens; strict refuses unterminated text, lenient lets it run to the end."""
+    tokens: list[_Token] = []
+    i, n = 0, len(statement)
+    while i < n:
+        char = statement[i]
+        if char.isspace():
+            i += 1
+        elif statement.startswith("--", i):
+            end = statement.find("\n", i)
+            end = n if end < 0 else end
+            tokens.append(_Token("comment", statement[i + 2 : end], i, end))
+            i = end
+        elif statement.startswith("/*", i):
+            end = statement.find("*/", i + 2)
+            if end < 0 and strict:
+                reason = "an unterminated block comment"
+                raise _refused(reason)
+            stop = n if end < 0 else end + 2
+            tokens.append(_Token("comment", statement[i + 2 : n if end < 0 else end], i, stop))
+            i = stop
+        elif char in "`\"'":
+            raw = char != "`" and bool(tokens) and tokens[-1].end == i and tokens[-1].value in ("r", "R")
+            if raw:
+                tokens.pop()
+            value, end = _quoted(statement, i, raw=raw, strict=strict)
+            tokens.append(_Token("text" if char == "'" else "ident", value, i, end))
+            i = end
+        elif match := _WORD.match(statement, i):
+            tokens.append(_Token("word", match.group(), i, match.end()))
+            i = match.end()
+        else:
+            tokens.append(_Token("punct", char, i, i + 1))
+            i += 1
+    return tokens
+
+
+def _is(token: _Token | None, kind: str, value: str | None = None) -> bool:
+    return token is not None and token.kind == kind and (value is None or token.value.casefold() == value)
+
+
+def _at(code: list[_Token], k: int) -> _Token | None:
+    return code[k] if 0 <= k < len(code) else None
+
+
+def _chain(code: list[_Token], k: int) -> int:
+    """Return the index after the identifier chain starting at ``code[k]`` (parts joined by dots)."""
+    k += 1
+    while _is(_at(code, k), "punct", ".") and _at(code, k + 1) is not None and code[k + 1].kind in ("word", "ident"):
+        k += 2
+    return k
+
+
+def _names(code: list[_Token]) -> set[tuple[str, ...]]:
+    """Return every identifier chain of ``code`` and its leading runs, case-folded; quoted parts also split at dots.
+
+    Chains are read with the comments dropped and with each comment breaking the chain it sits in.
+    """
+    names: set[tuple[str, ...]] = set()
+    for tokens in (code, [token for token in code if token.kind != "comment"]):
+        k = 0
+        while k < len(tokens):
+            if tokens[k].kind not in ("word", "ident"):
+                k += 1
+                continue
+            end = _chain(tokens, k)
+            parts = [token.value.casefold() for token in tokens[k:end:2]]
+            for chain in (tuple(parts), tuple(piece for part in parts for piece in part.split("."))):
+                names.update(chain[:size] for size in range(1, len(chain) + 1))
+            k = end
+    return names
+
+
+def _dynamic(code: list[_Token]) -> str | None:
+    """Return the construct of ``code`` that names a relation dynamically or by path, else ``None``."""
+    for k, token in enumerate(code):
+        word = token.value.casefold()
+        if token.kind != "word" or _is(_at(code, k - 1), "punct", "."):
+            continue
+        if word == "execute":
+            return "EXECUTE"
+        if (word in _DYNAMIC or word.startswith("read_")) and _is(_at(code, k + 1), "punct", "("):
+            return f"{word}("
+    k = 0
+    while k < len(code):
+        if code[k].kind not in ("word", "ident"):
+            k += 1
+            continue
+        end = _chain(code, k)
+        parts = code[k:end:2]
+        if len(parts) > 1 and any(part.kind == "ident" and ("/" in part.value or ":" in part.value) for part in parts):
+            return ".".join(part.value for part in parts)
+        k = end
+    return None
+
+
+def _relation(code: list[_Token], k: int) -> str | None:
+    """Return why the relation starting at ``code[k]`` does not resolve to a plain name, else ``None``."""
+    token = _at(code, k)
+    if _is(token, "word", "lateral"):
+        k, token = k + 1, _at(code, k + 1)
+    if token is None:
+        return "a FROM or JOIN with no relation"
+    if _is(token, "punct", "("):
+        return None
+    if token.kind not in ("word", "ident"):
+        return f"a relation written as {token.value!r}"
+    end = _chain(code, k)
+    parts = code[k:end:2]
+    name = ".".join(part.value for part in parts)
+    if any(part.kind == "ident" and ("/" in part.value or ":" in part.value) for part in parts):
+        return f"the path {name}"
+    if len(parts) > _PARTS and not _is(_at(code, end), "punct", "("):
+        return f"{name}, more than [catalog.][schema.]name"
+    return None
+
+
+def _unresolved(code: list[_Token]) -> str | None:
+    """Return the first relation reference after FROM, JOIN or a FROM-list comma that does not resolve, else ``None``.
+
+    Each parenthesis depth keeps the function that opened it, whether a query started inside it and whether it is in
+    a ``FROM`` list; an unbalanced parenthesis does not resolve either.
+    """
+    frames: list[dict[str, Any]] = [{"opener": None, "query": True, "listing": False}]
+    for k, token in enumerate(code):
+        frame, before = frames[-1], _at(code, k - 1)
+        if _is(token, "punct", "("):
+            opener = before.value.casefold() if before is not None and before.kind == "word" else None
+            frames.append({"opener": opener, "query": False, "listing": False})
+            continue
+        if _is(token, "punct", ")"):
+            if len(frames) == 1:
+                return "an unbalanced parenthesis"
+            frames.pop()
+            continue
+        starts = _is(token, "punct", ",") and frame["listing"]
+        if token.kind == "word" and not _is(before, "punct", "."):
+            word = token.value.casefold()
+            if word in _CLAUSES:
+                frame["listing"] = False
+                frame["query"] = frame["query"] or word in ("select", "with")
+            elif word == "join" or (
+                word == "from"
+                and not _is(before, "word", "distinct")
+                and (frame["query"] or frame["opener"] not in _FROM_FUNCTIONS)
+            ):
+                frame["listing"] = starts = True
+        if starts and (reason := _relation(code, k + 1)):
+            return reason
+    return "an unbalanced parenthesis" if len(frames) > 1 else None
+
+
+def _inspect(
+    statement: str, *, strict: bool = True, depth: int = 0
+) -> tuple[list[_Token], set[tuple[str, ...]], str | None]:
+    """Return the tokens of ``statement``, the names it may reach and any dynamic or path construct.
+
+    Beyond the tokens themselves, the content of each string literal, comment and quoted identifier is lexed again
+    (leniently) and inspected the same way, and so is the statement with its identifier quotes dropped, so a lexer
+    that disagrees with the warehouse about where a literal or a name ends still refuses. Text nested deeper than
+    any query needs is refused rather than read.
+    """
+    if depth > _NESTING:
+        reason = "quoted text nested too deeply to read"
+        raise _refused(reason)
+    tokens = _lex(statement, strict=strict)
+    names, dynamic = _names(tokens), _dynamic([token for token in tokens if token.kind != "comment"])
+    inner = [token.value for token in tokens if token.kind in ("text", "comment", "ident") and token.value]
+    if "`" in statement or '"' in statement:
+        inner.append(statement.replace("`", "").replace('"', ""))
+    for text in inner:
+        _, more, construct = _inspect(text, strict=False, depth=depth + 1)
+        names |= more
+        dynamic = dynamic or construct
+    return tokens, names, dynamic
 
 
 def plain_table(name: object) -> str:
@@ -51,20 +271,6 @@ def _matches(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
     """Tell whether one name is the other with less qualification (or the same name)."""
     size = min(len(left), len(right))
     return left[-size:] == right[-size:]
-
-
-def _readings(statement: str) -> tuple[str, ...]:
-    """Return every case-folded reading of ``statement`` a table name may hide in.
-
-    The text is read with and without its comments (a comment marker may sit inside a string literal, which a text
-    check cannot tell apart), and with identifier quotes dropped or turned into spaces, whitespace around dots
-    collapsed. Matching on all of them only ever adds refusals.
-    """
-    return tuple(
-        _DOT.sub(".", text.replace("`", mark).replace('"', mark)).casefold()
-        for text in (statement, _COMMENT.sub(" ", statement))
-        for mark in ("", " ")
-    )
 
 
 def plain_column(name: object) -> str:
@@ -171,23 +377,24 @@ class Scope:
         return f"(SELECT * FROM {quoted} WHERE {quote(column)} IN ({values}))"  # noqa: S608 - quoted and literal
 
     def refuse(self, statement: str) -> None:
-        """Refuse a free-SQL ``statement`` that names a sliced table while the slice narrows the rows."""
+        """Refuse a free-SQL ``statement`` that may read a sliced table while the slice narrows the rows.
+
+        The statement is lexed first, so literals and comments never hide or fake a name. It is refused when an
+        identifier chain (or one inside a literal, comment or quoted identifier) names a sliced table in any case and
+        qualification; when it names a relation dynamically or by path (``IDENTIFIER(``, ``EXECUTE``,
+        ``table_changes(``, ``cloud_files(``, ``read_*(``, a quoted path); and when a relation reference does not
+        resolve to a plain name. A view or function defined over a sliced table is beyond a text check.
+        """
         scope = self.slice()
         if scope is None or scope.everything:
             return
-        readings = _readings(statement)
-        chains = {_parts(chain) for text in readings for pattern in _CHAINS for chain in pattern.findall(text)}
-        # A trailing part of a chain may be a column (``orders.region``), so each leading run is a candidate table.
-        references = {chain[:end] for chain in chains for end in range(1, len(chain) + 1)}
-        # The literal spelling of a name or alias, anywhere in the text, still refuses as it always did.
-        plain = statement.replace("`", "").casefold()
+        tokens, references, dynamic = _inspect(statement)
         named = sorted(
             {
                 key
                 for key in scope.tables
                 for alias in (key, *self._aliases(key))
                 if any(_matches(reference, _parts(alias)) for reference in references)
-                or re.search(rf"(?<![\w.]){re.escape(alias.casefold())}(?![\w.])", plain)
             }
         )
         if named:
@@ -196,6 +403,15 @@ class Scope:
                 "cannot be narrowed to the slice, so read it with table_profile, table_compare or table_export"
             )
             raise ValidationError(msg)
+        if dynamic:
+            reason = f"it names a relation dynamically or by path ({dynamic}) under [slice] for {self.label()}"
+            raise _refused(reason)
+        unresolved = _unresolved([token for token in tokens if token.kind != "comment"])
+        if unresolved:
+            reason = (
+                f"{unresolved} does not resolve to a plain [catalog.][schema.]name under [slice] for {self.label()}"
+            )
+            raise _refused(reason)
 
 
 __all__ = ["COLUMN", "TABLE", "Scope", "plain_column", "plain_table"]
