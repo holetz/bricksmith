@@ -105,6 +105,17 @@ def test_the_month_must_be_a_calendar_month() -> None:
         gc.monitor_genie_cost([], month="March")
 
 
+@pytest.mark.parametrize("null_cost", [None, ""])
+def test_an_attributed_row_with_no_cost_keeps_the_days_estimate(null_cost: object) -> None:
+    rows = [
+        {**cost("2026-03-01", "spaceA", 10.0), "method": "estimate", "identity_type": "user"},
+        {**cost("2026-03-01", "spaceA", None), "list_cost": null_cost, "method": "attributed", "identity_type": ""},
+    ]
+    (day,) = gc.daily_rows(rows, [], month="2026-03")
+    assert day["list_cost"] == pytest.approx(10.0)
+    assert day["complete"] is True
+
+
 def test_an_agent_day_with_estimate_and_attributed_rows_counts_once_with_attributed_winning() -> None:
     rows = [
         {**cost("2026-03-01", "spaceA", 10.0), "method": "estimate", "identity_type": "user"},
