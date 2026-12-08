@@ -21,6 +21,7 @@ from bricksmith.runner.fingerprint import (
     external_inputs,
     take_fingerprints,
 )
+from bricksmith.runner.queue import MemoryQueueStore, freeze_plan
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -125,3 +126,41 @@ def test_the_recorder_takes_and_saves_the_record() -> None:
 
     assert store.load("run-1") == record
     assert record.taken == "1970-01-01T00:00:00+00:00"
+
+
+# --- taken when a queue opens ----------------------------------------------------------------------------------------
+
+
+def test_a_new_queue_records_the_fingerprints_and_a_restart_keeps_them() -> None:
+    store, queue = MemoryFingerprintStore(), MemoryQueueStore()
+    first = FingerprintRecorder(Source({"raw.x": InputFingerprint("raw.x", "5@t")}), store)
+    freeze_plan(PLAN, queue, "run-1", now=0.0, fingerprints=first)
+    again = FingerprintRecorder(Source({"raw.x": InputFingerprint("raw.x", "9@t")}), store)
+
+    freeze_plan(PLAN, queue, "run-1", now=50.0, fingerprints=again)
+
+    record = store.load("run-1")
+    assert record is not None
+    assert record.inputs["raw.x"].version == "5@t"
+    assert record.taken == "1970-01-01T00:00:00+00:00"
+
+
+def test_a_queue_opened_without_a_recorder_records_nothing() -> None:
+    store = MemoryFingerprintStore()
+
+    freeze_plan(PLAN, MemoryQueueStore(), "run-1")
+
+    assert store.load("run-1") is None
+
+
+def test_a_failing_source_does_not_keep_the_queue_from_opening() -> None:
+    store = MemoryFingerprintStore()
+
+    rows = freeze_plan(
+        PLAN, MemoryQueueStore(), "run-1", fingerprints=FingerprintRecorder(Source({}, ("raw.x",)), store)
+    )
+
+    assert len(rows) == len(PLAN.entries)
+    record = store.load("run-1")
+    assert record is not None
+    assert record.inputs["raw.x"].state == UNREADABLE
