@@ -105,6 +105,11 @@ A job on a cluster renders `job_clusters` and gives every code-running task (bri
 `SparkSubmit`, dbt) its `job_cluster_key` and `libraries`, instead of the serverless `environments` entry. The wheel and
 task `libraries` become `whl`, `jar` or `pypi` libraries by suffix (`.whl`, `.jar`, anything else is a pip requirement).
 `single_node = true` sets `num_workers` to 0 and adds the single-node profile, master and tag unless you set them.
+`spot_executors = "aws"`, `"azure"` or `"gcp"` keeps the driver on demand and puts every executor on spot capacity
+with an on-demand fallback: it renders that cloud's attributes (`aws_attributes`, `azure_attributes` or
+`gcp_attributes`) with `first_on_demand = 1` and the cloud's spot-with-fallback availability. It needs executors, so a
+`single_node` cluster refuses it; a cluster without it renders no attributes key, exactly as before. A multi-node
+[worker class](running.md#a-multi-node-class-for-tasks-that-do-not-fit-one-node) is sized from such a cluster.
 `SparkSubmit` tasks and `SparkJar` tasks on any `environment_version` are allowed on a cluster. An unknown cluster name is
 `unknown_cluster`; a malformed cluster fails when the project file is read. One cluster per job; existing cluster ids,
 pools and per-task compute are not supported.
