@@ -81,6 +81,34 @@ def test_an_undo_cancels_its_target_even_when_it_is_timestamped_earlier() -> Non
     assert standing(ledger.entries(PERIOD)) == {}
 
 
+def test_a_milestone_declared_again_with_an_earlier_clock_than_the_undone_one_stands() -> None:
+    ledger = MemoryMilestoneLedger()
+    declared(ledger, "inputs-ready", at=100.0)
+    undo(ledger, PERIOD, "inputs-ready", author="bia", reason="wrong", apply=True, now=110.0)
+
+    again = declared(ledger, "inputs-ready", at=90.0)
+
+    assert standing(ledger.entries(PERIOD)) == {"inputs-ready": again}
+    MilestoneGate(ledger, PERIOD, ("inputs-ready",)).require()
+
+
+def test_a_redeclaration_between_the_undone_declaration_and_its_undo_stands() -> None:
+    ledger = MemoryMilestoneLedger()
+    declared(ledger, "inputs-ready", at=100.0)
+    undo(ledger, PERIOD, "inputs-ready", author="bia", reason="wrong", apply=True, now=110.0)
+
+    again = declared(ledger, "inputs-ready", at=105.0)
+
+    assert standing(ledger.entries(PERIOD)) == {"inputs-ready": again}
+
+
+def test_two_uncancelled_declarations_of_one_milestone_leave_the_later_standing() -> None:
+    first = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 1.0, "e", "a")
+    second = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "bia", 2.0, "e", "b")
+
+    assert standing([second, first]) == {"inputs-ready": second}
+
+
 def test_declaring_a_standing_milestone_and_undoing_an_absent_one_are_refused() -> None:
     ledger = MemoryMilestoneLedger()
     declared(ledger, "inputs-ready")
