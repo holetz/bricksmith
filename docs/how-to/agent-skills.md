@@ -147,3 +147,23 @@ a hook with no inventory entry, `GR002` for a refusal that is not a registered c
 that does not exist. The test suite runs it over the shipped payload, so adding a hook without its refusal fails in
 the same change. A guard with no CLI refusal (a branch switch in a shared checkout, say) belongs to the harness and
 is not shipped as a hook.
+
+## The context budget
+
+Every router, flow and MCP tool schema a harness loads costs context before the agent acts, and the cost grows one
+addition at a time. `bricksmith.agentpack.budget` declares the limits in characters (a token is about four; this is
+not runtime token accounting) and `check_budgets` measures the shipped pack and the `bricksmith-mcp` tool catalog
+(each tool's `tools/list` entry as compact JSON, built without connecting to a workspace):
+
+| Code | Limit | Budget |
+| --- | --- | --- |
+| BG001 | one flow file | 900 |
+| BG002 | one router (`SKILL.md`) | 750 |
+| BG003 | one skill, router plus flows | 2,600 |
+| BG004 | the whole pack | 8,500 |
+| BG005 | one tool entry | 1,100 |
+| BG006 | the whole tool catalog | 6,500 |
+
+Each finding names the item, its size and its budget. The test suite runs the check, so an addition that crosses a
+limit fails in the same change; raise the constant in `budget.py` only in a reviewed change that says why. The line
+budgets of AP012 stay as they are.
