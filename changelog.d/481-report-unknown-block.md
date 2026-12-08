@@ -1,0 +1,1 @@
+The HTML report barrier refuses a block that is neither a table nor a chart (`report.shape`, named `<title> / block`), and the renderer never draws one. See [HTML reports](docs/how-to/html-reports.md).
