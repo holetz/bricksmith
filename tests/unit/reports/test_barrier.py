@@ -146,3 +146,37 @@ def test_render_emits_only_declared_cells() -> None:
     html = _table(_wide_table())
     assert "Lisbon" in html
     assert "98765" not in html
+
+
+class _Duck:
+    """A block that is neither Table nor Chart: nothing checked it."""
+
+    title = "d"
+    kind = "bar"
+    labels = ("98765",)
+    series = ()
+    label_sources = ()
+
+
+def _duck_report() -> Report:
+    return Report("R", (_Duck(),))  # pyright: ignore[reportArgumentType]
+
+
+def test_unknown_block_kind_is_refused_by_the_barrier() -> None:
+    refused, released = check_report(_duck_report(), REGISTRY, today=TODAY)
+    assert [(f.rule, f.subject) for f in refused] == [("report.shape", "d / block")]
+    assert released == ()
+
+
+def test_unknown_block_kind_is_never_rendered() -> None:
+    decisions = [Decision(key, "x", "ana", "2026-12-31") for key in ("-", "d / block", "d")]
+    with pytest.raises(ReportRefused) as caught:
+        render_report(_duck_report(), REGISTRY, decisions, today=TODAY)
+    assert [f.rule for f in caught.value.findings] == ["report.shape"]
+
+
+def test_renderer_refuses_an_unknown_block_without_the_barrier() -> None:
+    from bricksmith.reports import render  # noqa: PLC0415
+
+    with pytest.raises(ReportRefused):
+        render._blocks_html(_duck_report())  # noqa: SLF001  # pyright: ignore[reportPrivateUsage]

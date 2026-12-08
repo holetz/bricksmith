@@ -54,11 +54,12 @@ closed: only a source with a non-sensitive classification passes.
 | `report.unclassified` | the registry column exists but is `unclassified` |
 | `report.unregistered` | the table or column is not in the registry |
 | `report.unbound` | a column or series declares no sources |
-| `report.shape` | a table row has more or fewer cells than the table declares columns |
+| `report.shape` | a table row has more or fewer cells than the table declares columns, or a block is neither a table nor a chart |
 
 A `report.shape` finding names the row (`<table title> / row <n>`), not a source: no recorded
 decision releases it, so a cell outside the declared columns, whose source nobody checked, never
-reaches the HTML. The renderer also emits only the declared columns of each row.
+reaches the HTML. The renderer also emits only the declared columns of each row. A block of any other
+kind is refused as `<title> / block` and never drawn, by the barrier and by the renderer alike.
 
 The barrier enforces the registry's classification; it does not infer one, so a wrong
 classification or a wrong `sources` binding passes with that source's classification.
