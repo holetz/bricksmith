@@ -109,6 +109,30 @@ def test_two_uncancelled_declarations_of_one_milestone_leave_the_later_standing(
     assert standing([second, first]) == {"inputs-ready": second}
 
 
+def test_undoing_the_latest_of_two_uncancelled_declarations_closes_the_gate() -> None:
+    first = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 1.0, "e", "a")
+    second = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "bia", 2.0, "e", "b")
+    ledger = MemoryMilestoneLedger()
+    ledger.append(first)
+    ledger.append(second)
+
+    undo(ledger, PERIOD, "inputs-ready", author="cy", reason="wrong", apply=True, now=3.0)
+
+    assert standing(ledger.entries(PERIOD)) == {}
+    with pytest.raises(MilestonesMissingError):
+        MilestoneGate(ledger, PERIOD, ("inputs-ready",)).require()
+
+
+def test_a_declaration_never_sorts_before_the_entries_it_follows() -> None:
+    ledger = MemoryMilestoneLedger()
+    declared(ledger, "inputs-ready", at=100.0)
+    undo(ledger, PERIOD, "inputs-ready", author="bia", reason="wrong", apply=True, now=110.0)
+
+    again = declared(ledger, "inputs-ready", at=90.0)
+
+    assert again.at > 110.0
+
+
 def test_declaring_a_standing_milestone_and_undoing_an_absent_one_are_refused() -> None:
     ledger = MemoryMilestoneLedger()
     declared(ledger, "inputs-ready")
