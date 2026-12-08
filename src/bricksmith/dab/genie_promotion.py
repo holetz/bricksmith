@@ -233,8 +233,14 @@ def rehearsal_history(project: Path, key: str) -> Path:
     return project / ".bricksmith" / "genie" / key / "rehearsal"
 
 
-def find_run(folder: Path, revision: str, target: str) -> dict[str, Any] | None:
-    """Return the latest stored run in ``folder`` that finished ``DONE`` for ``revision`` and ``target``."""
+def find_run(
+    folder: Path, revision: str, target: str, *, body: str | None = None, any_status: bool = False
+) -> dict[str, Any] | None:
+    """Return the latest stored run in ``folder`` for ``revision`` and ``target`` that finished ``DONE``.
+
+    ``body`` additionally requires the run's stored ``fingerprint`` to equal it, so a run without one never matches.
+    ``any_status`` drops the ``DONE`` requirement, to learn that the latest run for the pair did not finish.
+    """
     files = sorted(folder.glob("*.json")) if folder.is_dir() else []
     for path in reversed(files):
         try:
@@ -244,7 +250,11 @@ def find_run(folder: Path, revision: str, target: str) -> dict[str, Any] | None:
         if not isinstance(data, dict):
             continue
         run: dict[str, Any] = data
-        if run.get("revision") == revision and run.get("target") == target and run.get("status") == DONE:
+        if run.get("revision") != revision or run.get("target") != target:
+            continue
+        if body is not None and run.get("fingerprint") != body:
+            continue
+        if any_status or run.get("status") == DONE:
             return {**run, "stored": str(path)}
     return None
 
@@ -297,9 +307,9 @@ def gate_space(  # noqa: PLR0913 - the evidence location and the threshold are k
     if latest is not None and latest.fingerprint == fingerprint(space):
         return GateResult(space.key, changed=False)
     hint = f"run `bricksmith --target {target} bundle genie-rehearse --space {space.key} --apply` at this revision"
-    candidate = find_run(history / "candidate", revision, target)
+    candidate = find_run(history / "candidate", revision, target, body=fingerprint(space))
     if candidate is None:
-        problem = f"no finished rehearsal of revision {revision[:12]} for target {target!r}; {hint}"
+        problem = f"no finished rehearsal of this body at revision {revision[:12]} for target {target!r}; {hint}"
         return GateResult(space.key, changed=True, problems=(problem,))
     verdicts = {str(key): str(value) for key, value in dict(candidate.get("verdicts") or {}).items()}
     problems: list[str] = []
@@ -308,8 +318,13 @@ def gate_space(  # noqa: PLR0913 - the evidence location and the threshold are k
         problems.append("the rehearsal graded no benchmark; declare benchmarks so the change can be judged")
     elif min_pass_rate is not None and rate < min_pass_rate:
         problems.append(f"pass rate {rate:.0%} is below the target's genie_min_pass_rate {min_pass_rate:.0%}")
-    published = find_run(history / "published", revision, target)
-    if published is not None:
+    published = find_run(history / "published", revision, target, any_status=True)
+    if published is not None and published.get("status") != DONE:
+        problems.append(
+            f"the published agent's benchmark run ended {published.get('status')}, so no regression check is possible; "
+            f"{hint}"
+        )
+    elif published is not None:
         before = {str(key): str(value) for key, value in dict(published.get("verdicts") or {}).items()}
         problems += [
             f"regression {change.question!r}: passes in the published agent, fails in the candidate"

@@ -12,6 +12,8 @@ from bricksmith import protection
 from bricksmith.cli.main import main
 from bricksmith.dab import deploy
 from bricksmith.dab import genie_preflight as preflight
+from bricksmith.dab.build import build_resources
+from bricksmith.dab.genie_promotion import fingerprint
 from bricksmith.dab.guard import Marker
 
 if TYPE_CHECKING:
@@ -235,7 +237,14 @@ def test_the_genie_preflight_deploy_is_guarded_and_marks_the_revision(
     git(repo, "push", "origin", "main")
     evidence = repo / ".bricksmith/genie/sales/rehearsal/candidate"
     evidence.mkdir(parents=True)
-    run = {"revision": git(repo, "rev-parse", "HEAD"), "target": "prod", "status": "DONE", "verdicts": {"q": "pass"}}
+    body = fingerprint(build_resources(repo, target="prod").resources.genie_spaces[0])
+    run = {
+        "revision": git(repo, "rev-parse", "HEAD"),
+        "target": "prod",
+        "status": "DONE",
+        "verdicts": {"q": "pass"},
+        "fingerprint": body,
+    }
     (evidence / "20261207T000000Z-r.json").write_text(json.dumps(run), encoding="utf-8")
     workspace = Workspace()
     monkeypatch.setattr(deploy, "run_cli", workspace)

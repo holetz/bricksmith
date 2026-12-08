@@ -34,7 +34,13 @@ def space(body: str = '{"version": 2}', title: str = "Sales questions", key: str
 
 def store(folder: Path, name: str, verdicts: dict[str, str], **fields: Any) -> None:  # noqa: ANN401 - JSON fields
     folder.mkdir(parents=True, exist_ok=True)
-    run = {"revision": REVISION, "target": "prod", "status": "DONE", "verdicts": verdicts} | fields
+    run = {
+        "revision": REVISION,
+        "target": "prod",
+        "status": "DONE",
+        "verdicts": verdicts,
+        "fingerprint": promotion.fingerprint(space()),
+    } | fields
     (folder / f"{name}.json").write_text(json.dumps(run), encoding="utf-8")
 
 
@@ -96,6 +102,30 @@ def test_a_rehearsal_that_graded_nothing_blocks(tmp_path: Path) -> None:
 )
 def test_a_run_for_another_revision_target_or_unfinished_is_ignored(tmp_path: Path, fields: dict[str, str]) -> None:
     store(tmp_path / "candidate", "20261207T110000Z-r1", {"q1": "pass"}, **fields)
+    assert "no finished rehearsal" in judge(tmp_path).problems[0]
+
+
+def test_an_unfinished_published_run_blocks_instead_of_skipping_the_regression_check(tmp_path: Path) -> None:
+    store(tmp_path / "candidate", "20261207T110000Z-r1", {"q1": "fail", "q2": "pass"})
+    store(tmp_path / "published", "20261207T110000Z-r2", {"q1": "pass", "q2": "pass"}, status="FAILED")
+    result = judge(tmp_path)
+    assert not result.ok
+    assert "published" in result.problems[0]
+    assert "FAILED" in result.problems[0]
+
+
+def test_a_rehearsal_of_another_body_is_not_evidence(tmp_path: Path) -> None:
+    store(tmp_path / "candidate", "20261207T110000Z-r1", {"q1": "pass"}, fingerprint=promotion.fingerprint(space("{}")))
+    result = judge(tmp_path)
+    assert not result.ok
+    assert "no finished rehearsal" in result.problems[0]
+
+
+def test_a_run_without_a_body_fingerprint_is_not_evidence(tmp_path: Path) -> None:
+    store(tmp_path / "candidate", "20261207T110000Z-r1", {"q1": "pass"}, fingerprint="")
+    run = json.loads((tmp_path / "candidate" / "20261207T110000Z-r1.json").read_text(encoding="utf-8"))
+    del run["fingerprint"]
+    (tmp_path / "candidate" / "20261207T110000Z-r1.json").write_text(json.dumps(run), encoding="utf-8")
     assert "no finished rehearsal" in judge(tmp_path).problems[0]
 
 

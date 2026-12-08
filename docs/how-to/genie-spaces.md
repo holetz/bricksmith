@@ -376,8 +376,11 @@ the protected target. Produce it at that revision with:
 bricksmith --profile <profile> --target prod bundle genie-rehearse --project . --space sales --apply
 ```
 
-The evidence passes when the run graded at least one benchmark, no question that passed in the published agent during
-the same rehearsal fails in the candidate, and the pass rate meets `genie_min_pass_rate` when declared. Otherwise
+The run must also carry the fingerprint of the body being deployed (`genie-rehearse` stamps it), so a rehearsal of
+another body, or a run stored without a fingerprint, is not evidence; rehearse again. The evidence passes when the run
+graded at least one benchmark, the published agent's run for the same revision and target finished (an unfinished one
+blocks, because no regression check is possible), no question that passed in the published agent during the same
+rehearsal fails in the candidate, and the pass rate meets `genie_min_pass_rate` when declared. Otherwise
 nothing is deployed and the command exits 4 with `genie_gate_refused`, naming each agent and reason. Keep `.bricksmith/`
 in `.gitignore` (the template does), because the deploy guard refuses untracked files.
 
