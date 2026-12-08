@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.ops.events import MISSING_INPUT, PLATFORM
@@ -49,6 +49,11 @@ class InputSpec:
     min_rows: int | None = None
     required_columns: tuple[str, ...] = ()
     max_null_fraction: Mapping[str, float] = field(default_factory=dict)
+    slice: str = ""
+
+    def for_scope(self, period: str, slice_: str = "") -> InputSpec:
+        """Return the spec with ``{period}`` and ``{slice}`` filled into its table name."""
+        return replace(self, table=self.table.replace("{period}", period).replace("{slice}", slice_))
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> InputSpec:
@@ -59,6 +64,7 @@ class InputSpec:
             min_rows=None if data.get("min_rows") is None else int(data["min_rows"]),
             required_columns=tuple(data.get("required_columns", ())),
             max_null_fraction={str(k): float(v) for k, v in dict(data.get("max_null_fraction", {})).items()},
+            slice=str(data.get("slice", "")),
         )
 
 

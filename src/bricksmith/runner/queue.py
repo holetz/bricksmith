@@ -51,6 +51,7 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.plan import Plan, PlanEntry
     from bricksmith.runner.ceiling import TaskCeilings
+    from bricksmith.runner.fingerprint import FingerprintRecorder
     from bricksmith.runner.io import TableIO
     from bricksmith.runner.milestones import MilestoneGate
     from bricksmith.runner.queue_preflight import QueuePreflight
@@ -267,6 +268,7 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     alive: Callable[[str], bool | None] | None = None,
     milestones: MilestoneGate | None = None,
     revision: str = "",
+    fingerprints: FingerprintRecorder | None = None,
 ) -> list[QueueRow]:
     """Write the plan into the queue as ``run_id`` and return the run's rows.
 
@@ -284,6 +286,11 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
     ``revision`` (a commit or an artifact version) is the code revision the queue opens with, stamped on every row it
     inserts; a restart keeps the stored one. Without it the rows carry ``""``: the revision is unrecorded and a
     worker's revision policy (:mod:`bricksmith.runner.queue_revision`) does not apply.
+
+    ``fingerprints`` (:class:`~bricksmith.runner.fingerprint.FingerprintRecorder`) records the plan's external inputs
+    and the plan itself as the run's fingerprint record when a new queue opens, after the gates and before the rows are
+    written (a store that cannot save refuses the open); a restart records nothing, so the record keeps the inputs the
+    first opening saw. ``bricksmith run stale`` reads it.
 
     Opening and adopting both run the reaper (:func:`bricksmith.runner.queue_reap.reap_queue`, applied at ``now``):
     claims of dead workers go to ``suspect`` and, with ``runlog`` (the project's run log store), run records whose
@@ -304,6 +311,8 @@ def freeze_plan(  # noqa: PLR0913 - the plan, its queue and the opening settings
             milestones.require()
         if preflight is not None:
             preflight.require(plan)
+        if fingerprints is not None:
+            fingerprints.record(plan, run_id, now=stamp)
         runnable = [e for e in plan.entries if e.action == RUN]
         priority = remaining_paths(runnable, durations) if durations is not None else {}
         in_plan = {e.task_id for e in plan.entries}

@@ -406,6 +406,8 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     ceiling: float | None = None,
     clock: Callable[[], float] = time.monotonic,
     milestones: MilestoneGate | None = None,
+    cost_ceiling: float | None = None,
+    measured_cost: Callable[[], float] | None = None,
 ) -> RunReport:
     """Execute a plan that passed :func:`validate_plan`; it is re-checked here for errors and grants.
 
@@ -455,6 +457,12 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     the run began: the tasks still pending end ``not-run`` with the reason ``ceiling of N s reached``. A running task
     is not interrupted.
 
+    With a ``cost_ceiling`` (the ``[ops.budgets] max_run_cost`` of the project, in the list-price currency) and a
+    ``measured_cost`` (the run's cost so far, supplied by the caller) no task starts once the measured cost exceeds the
+    ceiling: the tasks still pending end ``not-run`` with the reason ``cost ceiling of N reached``, and the
+    ``run_cost_ceiling`` alert of :func:`bricksmith.ops.run_cost.check_run_cost` is delivered through ``notifier`` when
+    one is set. A running task is not interrupted. A cost ceiling without a measure is refused.
+
     With ``milestones`` (:class:`bricksmith.runner.milestones.MilestoneGate`) a real run starts only when every
     required milestone stands for the gate's period; otherwise
     :class:`~bricksmith.runner.milestones.MilestonesMissingError` names the missing ones and no task runs. A dry run is
@@ -466,6 +474,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     check_authorization(plan)
     limit = concurrency or execution.concurrency
     _check_limits(limit, max_weight, ceiling)
+    _check_cost_limits(cost_ceiling, measured_cost)
     if milestones is not None and not dry_run:
         milestones.require()
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
@@ -489,7 +498,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     schedule = _Schedule(
         limit, max_weight, weights, remaining_paths(pending, durations) if durations is not None else None,
         {e.task_id: i for i, e in enumerate(plan.entries)},
-        clock() + ceiling if ceiling is not None else None, clock,
+        clock() + ceiling if ceiling is not None else None, clock, cost_ceiling, measured_cost, ceiling,
     )  # fmt: skip
     worker = _Worker(
         Path(project_root), execution, table_io, _granted(plan), retry or RetryPolicy(), loader, sleep, externals,
@@ -498,8 +507,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
         plan_fingerprint=plan.fingerprint, revision=commit, sandbox=tag.to_dict() if tag is not None else None,
         spark_metrics=spark_metrics,
     )  # fmt: skip
-    reached = _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
-    why = f"ceiling of {ceiling:g} s reached" if reached else "run stopped after a failure"
+    why = _drive(worker, pending, results, {e.task_id for e in plan.entries}, schedule, fail_fast=fail_fast)
     for entry in pending:
         results[entry.task_id] = TaskResult(entry.task_id, NOT_RUN, why)
     return _finish(plan, results, stream, dry_run=False, limit=limit)
@@ -549,6 +557,18 @@ def _check_limits(limit: int, max_weight: int | None, ceiling: float | None) -> 
         raise ValidationError(msg)
     if ceiling is not None and ceiling <= 0:
         msg = f"ceiling must be positive, got {ceiling}"
+        raise ValidationError(msg)
+
+
+def _check_cost_limits(cost_ceiling: float | None, measured_cost: Callable[[], float] | None) -> None:
+    """Refuse a cost ceiling that is not positive, and one with nothing to measure the run's cost against."""
+    if cost_ceiling is None:
+        return
+    if cost_ceiling <= 0:
+        msg = f"cost_ceiling must be positive, got {cost_ceiling}"
+        raise ValidationError(msg)
+    if measured_cost is None:
+        msg = "cost_ceiling needs measured_cost: a ceiling with nothing to measure protects nothing"
         raise ValidationError(msg)
 
 
@@ -633,6 +653,27 @@ class _Schedule:
     order: Mapping[str, int]
     deadline: float | None = None
     clock: Callable[[], float] = time.monotonic
+    cost_ceiling: float | None = None
+    measured_cost: Callable[[], float] | None = None
+    ceiling: float | None = None
+
+    def stop_reason(self, worker: _Worker) -> str | None:
+        """Return why no new task may start (the time or the cost ceiling), or ``None``; deliver a cost alert."""
+        if self.deadline is not None and self.clock() >= self.deadline:
+            return f"ceiling of {self.ceiling:g} s reached"
+        if self.cost_ceiling is None or self.measured_cost is None:
+            return None
+        from bricksmith.ops.budgets import Budgets  # noqa: PLC0415 - only for a run with a cost ceiling
+        from bricksmith.ops.run_cost import RUN_COST_CEILING, check_run_cost  # noqa: PLC0415 - same
+
+        alerts = check_run_cost(self.measured_cost(), Budgets(max_run_cost=self.cost_ceiling), run_id=worker.run_id)
+        reached = [a for a in alerts if a.kind == RUN_COST_CEILING]
+        if not reached:
+            return None
+        if worker.notifier is not None:
+            for alert in reached:
+                worker.notifier.notify(alert)
+        return f"cost ceiling of {self.cost_ceiling:g} reached"
 
 
 def _drive(  # noqa: PLR0913 - the scheduler's whole state
@@ -643,18 +684,19 @@ def _drive(  # noqa: PLR0913 - the scheduler's whole state
     schedule: _Schedule,
     *,
     fail_fast: bool,
-) -> bool:
+) -> str:
     """Submit the ready entries :func:`~bricksmith.runner.schedule.pick` chooses, until nothing can start.
 
-    Return whether the schedule's deadline stopped new work.
+    Return the reason the entries left pending did not run: a ceiling the schedule reached, else a failure.
     """
     running: dict[Future[TaskResult], str] = {}
-    stop = reached = False
+    stop = False
+    reached: str | None = None
     with ThreadPoolExecutor(max_workers=schedule.limit, thread_name_prefix="bricksmith-task") as pool:
         while pending or running:
             _block(pending, results)
-            if not stop and schedule.deadline is not None and schedule.clock() >= schedule.deadline:
-                stop = reached = True
+            if not stop and (reached := schedule.stop_reason(worker)) is not None:
+                stop = True
             ready = [] if stop else [e for e in pending if _ready(e, results, in_plan)]
             chosen = pick(
                 ready, running=len(running), running_weight=sum(schedule.weights[t] for t in running.values()),
@@ -672,4 +714,4 @@ def _drive(  # noqa: PLR0913 - the scheduler's whole state
                 result = future.result()
                 results[result.task_id] = result
                 stop = stop or (fail_fast and result.state == FAILED)
-    return reached
+    return reached or "run stopped after a failure"

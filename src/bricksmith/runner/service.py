@@ -157,6 +157,13 @@ def add_run_options(parser: argparse.ArgumentParser) -> None:
         f"filtered to these values and their writes replace only them ({ALL}: everything; default: "
         f"{KEY_SLICE}, else the target's [slice.defaults] entry). An empty selection is an error",
     )
+    parser.add_argument(
+        "--rate",
+        type=float,
+        metavar="PER_HOUR",
+        help="cost per hour of the compute: measures the run's cost as elapsed time times the rate, so the "
+        "[ops.budgets] max_run_cost of bricksmith.toml stops the run (without it the ceiling is not enforced)",
+    )
     parser.add_argument("--report", help="write the run report JSON to this file")
     parser.add_argument(
         "--reprocess", help="periods the run rewrote, for the stability check: a list (a,b) or ranges (first..last)"
@@ -517,6 +524,28 @@ def deterministic_conditions(project: Path | str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*DETERMINISTIC_CONDITIONS, *added)))
 
 
+def run_cost_limit(args: argparse.Namespace) -> tuple[float | None, Callable[[], float] | None]:
+    """Return the run's cost ceiling (``[ops.budgets] max_run_cost``) and its measure, elapsed time times ``--rate``.
+
+    Without a declared ceiling, or on a dry run, there is nothing to enforce. A declared ceiling without ``--rate`` has
+    nothing to measure against: it is reported on stderr as not enforced and the run goes on.
+    """
+    from bricksmith.ops.budgets import load_ops_config  # noqa: PLC0415 - only for a run that applies a plan
+
+    rate = getattr(args, "rate", None)
+    if rate is not None and not rate > 0:
+        msg = f"--rate must be a positive cost per hour, got {rate:g}"
+        raise UsageError(msg)
+    ceiling = None if args.dry_run else load_ops_config(args.project).budgets.max_run_cost
+    if ceiling is None:
+        return None, None
+    if rate is None:
+        sys.stderr.write(f"max_run_cost {ceiling:g} declared but not enforced: give --rate to measure the run's cost\n")
+        return None, None
+    start = time.monotonic()
+    return ceiling, lambda: (time.monotonic() - start) / 3600 * rate
+
+
 def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     args: argparse.Namespace,
     plan: Plan,
@@ -529,7 +558,8 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
 ) -> int:
     """Authorize, validate and run ``plan``; print and optionally save the report; return the exit code.
 
-    With a ``ceiling`` (seconds) no task starts once it has passed, and a run it stopped fails. A ``proof`` (the
+    With a ``ceiling`` (seconds) no task starts once it has passed, and a run it stopped fails; the same holds for the
+    cost ceiling of :func:`run_cost_limit`. A ``proof`` (the
     ladder the paid load passed or was waived) is shown in the summary and carried in the report.
     """
     resolved = context_from_args(args)
@@ -537,6 +567,7 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     grants = grants_from(args.authorize)
     reviewed = plan.authorize(*grants) if grants else plan
     io = table_io or default_table_io(context, project_root=args.project)
+    cost_ceiling, measured_cost = run_cost_limit(args)
     report = apply_plan(
         reviewed,
         graph,
@@ -554,6 +585,8 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
         max_weight=getattr(args, "max_weight", None),
         spark_metrics=spark_metrics_of(io) if getattr(args, "spark_metrics", False) else None,
         ceiling=ceiling,
+        cost_ceiling=cost_ceiling,
+        measured_cost=measured_cost,
     )
     if proof is not None:
         report = replace(report, proof=proof.to_dict())
@@ -575,7 +608,7 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
         summary += "".join(f"\npartial    {p.task_id}  period {p.period}  {p.label()}" for p in partial)
         summary += f"\nledger     {ledger.source}" if partial else ""
     emit(args, report.to_dict(), summary)
-    stopped = any(r.reason.startswith("ceiling of ") for r in report.results)
+    stopped = any(r.reason.startswith(("ceiling of ", "cost ceiling of ")) for r in report.results)
     return EXIT_OK if report.ok and not stopped else EXIT_RUN_FAILED
 
 

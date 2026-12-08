@@ -7,24 +7,24 @@ through :class:`~bricksmith.monitor.stability.sql.SqlRunner` and are bounded by 
 
 from __future__ import annotations
 
-import re
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ValidationError
+from bricksmith.mcp.scope import plain_table
 from bricksmith.mcp.sqlguard import MAX_ROWS, guard_select, wrap
 from bricksmith.mcp.tools import Tool
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
+    from bricksmith.mcp.scope import Scope
     from bricksmith.mcp.tools import Arguments
 
 type Runner = Callable[[str], list[dict[str, Any]]]
 
 STATEMENT_TIMEOUT_SECONDS = 120.0
 HISTORY_ROWS = 100
-_TABLE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 
 
 def _sql_runner(client: Any, warehouse: str) -> Runner:  # noqa: ANN401 - a WorkspaceClient or a fake
@@ -43,13 +43,15 @@ class Workspace:
         *,
         runner: Callable[[Any, str], Runner] = _sql_runner,
         clock: Callable[[], datetime] = lambda: datetime.now(UTC),
+        scope: Scope | None = None,
     ) -> None:
-        """Keep the client factory; nothing connects until a tool needs the workspace."""
+        """Keep the client factory and the execution slice; nothing connects until a tool needs the workspace."""
         self._factory = client
         self._client: Any = None
         self._warehouse = (warehouse or "").strip() or None
         self._runner = runner
         self._clock = clock
+        self.scope = scope
 
     def client(self) -> Any:  # noqa: ANN401 - a WorkspaceClient or a fake
         """Return the workspace client, built once."""
@@ -79,10 +81,7 @@ class Workspace:
         from bricksmith.ops.readiness import TableStats, evaluate_freshness  # noqa: PLC0415
         from bricksmith.storage.sql import quote  # noqa: PLC0415
 
-        name = str(arguments["table"])
-        if not _TABLE.match(name):
-            msg = f"table must be a plain [catalog.][schema.]name, got {name!r}"
-            raise ValidationError(msg)
+        name = plain_table(arguments["table"])
         history = (
             f"SELECT operation, CAST(unix_timestamp(timestamp) AS BIGINT) AS epoch, version "  # noqa: S608 - validated
             f"FROM (DESCRIBE HISTORY {quote(name)}) ORDER BY version DESC LIMIT {HISTORY_ROWS}"
@@ -109,7 +108,10 @@ class Workspace:
     def query(self, arguments: Arguments) -> dict[str, Any]:
         """Run one guarded read-only statement with a row cap."""
         limit = int(arguments.get("limit", 100))
-        statement = wrap(guard_select(str(arguments["sql"])), limit)
+        query = guard_select(str(arguments["sql"]))
+        if self.scope is not None:
+            self.scope.refuse(query)
+        statement = wrap(query, limit)
         rows = self.run(statement)
         return {"rows": rows, "row_count": len(rows), "limit": limit, "truncated": len(rows) >= limit}
 

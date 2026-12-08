@@ -1,4 +1,4 @@
-"""The ``ops`` command group: ``report``, ``diagnose``, ``readiness``, ``explain``, ``calibrate``, ``backup-code``."""
+"""The ``ops`` command group: ``report``, ``diagnose``, ``readiness``, ``watch``, ``explain``, ``calibrate``, etc."""
 
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ from bricksmith.ops.readiness import InputSpec, TableInspector, evaluate_readine
 from bricksmith.ops.report import build_ops_report, diagnose, render_ops_report
 from bricksmith.ops.runlog import DEFAULT_PATH, read_runs
 from bricksmith.ops.runs import diagnose_run
+from bricksmith.ops.watch_cli import register as register_watch
 from bricksmith.runner.report import RunReport
 from bricksmith.runner.schedule import HISTORY_RUNS
 from bricksmith.runner.service import add_selection_options, plan_from_args, read_plan
@@ -180,6 +181,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     ready.add_argument("--min-rows", type=int, help="minimum row count for --table inputs")
     ready.add_argument("--require-column", action="append", default=[], help="column that must exist")
     ready.set_defaults(handler=_readiness)
+
+    register_watch(commands)
 
     explain = commands.add_parser(
         "explain", help="dry-run: expensive operations and budget violations", parents=[global_parent()]
