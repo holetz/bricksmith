@@ -44,7 +44,7 @@ def _pick(session: Session, name: str, value: str, off: str = "") -> None:
 
 
 def _open(session: Session, harness: Harness, tab: str = "series", entity: str = "stability/orders") -> None:
-    session.page.goto(f"{harness.url}/#/{entity}/{tab}")
+    session.open(f"{harness.url}/#/{entity}/{tab}")
     expect(session.page.locator(f"[data-test=panel-{tab}]")).to_be_visible()
     if tab == "series" and entity == "stability/orders":
         _pick(session, "metric", "psi", off="median")
@@ -196,7 +196,7 @@ def test_the_series_tab_opens_on_a_series_that_has_points(  # noqa: PLR0913, PLR
     ops = harness.stability if entity.startswith("stability") else harness.model
     served = ops.series
     monkeypatch.setattr(ops, "series", lambda name, **f: [r for r in served(name, **f) if not missing(r)])
-    session.page.goto(f"{harness.url}/#/{entity}/series")
+    session.open(f"{harness.url}/#/{entity}/series")
     expect(session.page.locator("[data-test=panel-series]")).to_be_visible()
     assert _option(session)["yAxis"][0]["name"] == axis
     for name, value in ticked.items():
