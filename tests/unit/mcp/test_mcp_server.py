@@ -114,7 +114,8 @@ def test_initialize_negotiates_the_protocol_version(server: Server) -> None:
     assert result["protocolVersion"] == "2025-03-26"
     assert result["capabilities"] == {"tools": {"listChanged": False}}
     assert result["serverInfo"]["name"] == "bricksmith"
-    assert "Nothing writes" in result["instructions"]
+    assert "table_export" in result["instructions"]
+    assert "never overwriting" in result["instructions"]
     other = server.handle(request("initialize", {"protocolVersion": "1999-01-01"}))
     assert other is not None
     assert other["result"]["protocolVersion"] == PROTOCOL_VERSIONS[0]
@@ -226,3 +227,18 @@ def test_parser_defaults_to_the_current_directory() -> None:
     args = build_parser().parse_args([])
     assert args.project == "."
     assert {t.name for t in build_tools(args)} >= {"graph_lookup", "lineage_lookup", "catalog_lookup"}
+
+
+def test_the_new_options_reach_the_tools_and_the_usage_log(tmp_path: Path) -> None:
+    from bricksmith.mcp.usage import UsageLog  # noqa: PLC0415
+
+    args = build_parser().parse_args(["--project", str(tmp_path), "--slice", "all", "--evidence-dir", "ev"])
+    assert (args.slice, args.evidence_dir, args.usage_log) == ("all", "ev", None)
+    (tmp_path / "ev" / "sales").mkdir(parents=True)
+    log = tmp_path / "usage.jsonl"
+    server = Server(build_tools(args), UsageLog(log))
+    assert structured(call(server, "evidence_lookup")) == {"contracts": []}
+    assert call(server, "graph_lookup")["result"]["isError"] is True
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert [(x["tool"], x["ok"]) for x in lines] == [("evidence_lookup", True), ("graph_lookup", False)]
+    assert lines[0]["arguments"] == []

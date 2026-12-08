@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 type Arguments = Mapping[str, Any]
 type Handler = Callable[[Arguments], dict[str, Any]]
 
-_TYPES: dict[str, type | tuple[type, ...]] = {"string": str, "integer": int, "number": (int, float)}
+_TYPES: dict[str, type | tuple[type, ...]] = {"string": str, "integer": int, "number": (int, float), "boolean": bool}
 
 
 class ArgumentError(ValueError):
@@ -25,9 +25,10 @@ class ArgumentError(ValueError):
 
 @dataclass(frozen=True)
 class Tool:
-    """One read-only tool: its name, description, JSON input schema and handler.
+    """One tool: its name, description, JSON input schema and handler; read-only unless ``writes``.
 
-    ``idempotent`` is false for a tool whose repeated call leaves a new trace (a Genie conversation), never a write.
+    ``idempotent`` is false for a tool whose repeated call leaves a new trace (a Genie conversation). ``writes`` marks
+    the one kind of tool that adds new files (the export); it never marks one that replaces or deletes.
     """
 
     name: str
@@ -36,6 +37,7 @@ class Tool:
     handler: Handler
     required: tuple[str, ...] = ()
     idempotent: bool = True
+    writes: bool = False
 
     @property
     def input_schema(self) -> dict[str, Any]:
@@ -55,7 +57,11 @@ class Tool:
             "name": self.name,
             "description": self.description,
             "inputSchema": self.input_schema,
-            "annotations": {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": self.idempotent},
+            "annotations": {
+                "readOnlyHint": not self.writes,
+                "destructiveHint": False,
+                "idempotentHint": self.idempotent,
+            },
         }
 
     def check(self, arguments: object) -> dict[str, Any]:
@@ -75,7 +81,7 @@ class Tool:
             raise ArgumentError(msg)
         for key, value in arguments.items():
             expected = _TYPES[self.properties[key]["type"]]
-            if isinstance(value, bool) or not isinstance(value, expected):
+            if (expected is not bool and isinstance(value, bool)) or not isinstance(value, expected):
                 msg = f"{self.name}: {key} must be a {self.properties[key]['type']}"
                 raise ArgumentError(msg)
         return dict(arguments)
