@@ -35,8 +35,10 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.plan import Plan
     from bricksmith.runner.fingerprint import FingerprintSource
+    from bricksmith.runner.launcher import LauncherSettings
     from bricksmith.runner.proof import LadderResult
     from bricksmith.runner.queue_preflight import ConnectionAccess
+    from bricksmith.runner.simulate import Observation, SimulationResult
     from bricksmith.runner.submit import SubmitRequest
 
 
@@ -359,6 +361,34 @@ def _per_class(values: list[str], option: str, kind: type[float]) -> dict[str, f
     return parsed
 
 
+def _usage_lines(result: SimulationResult) -> list[str]:
+    lines: list[str] = []
+    for usage in result.classes:
+        cost = "" if usage.cost is None else f"  cost {usage.cost:.2f}"
+        lines.append(
+            f"class    {usage.worker_class}  workers {usage.workers}  worker {usage.worker_hours:.2f}h  "
+            f"startup {usage.startup_hours:.2f}h  busy {usage.busy_hours:.2f}h  idle {usage.idle_hours:.2f}h{cost}"
+        )
+    return lines
+
+
+def _launcher_settings(args: argparse.Namespace, plan: Plan, observed: Observation) -> LauncherSettings:
+    from bricksmith.runner.launcher import ClassPolicy, LauncherSettings  # noqa: PLC0415 - keeps parser light
+    from bricksmith.runner.simulate import measured_startup  # noqa: PLC0415
+
+    if args.ceiling is None:
+        msg = "--elastic needs --ceiling PER_HOUR, the cost per hour the workers may never exceed"
+        raise UsageError(msg)
+    rates = _per_class(args.rate, "--rate", float)
+    most = {name: int(n) for name, n in _per_class(args.max_workers, "--max-workers", int).items()}
+    startups = measured_startup(plan, observed)
+    policies = {
+        name: ClassPolicy(args.startup if args.startup is not None else startup, rates.get(name, 0.0), most.get(name))
+        for name, startup in startups.items()
+    }
+    return LauncherSettings(args.ceiling, policies)
+
+
 def _simulate(args: argparse.Namespace) -> int:
     from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415
@@ -370,9 +400,17 @@ def _simulate(args: argparse.Namespace) -> int:
     if run is None:
         msg = f"no run {args.run} in {store}" if args.run else f"no run recorded in {store}"
         raise UsageError(msg)
+    if args.elastic is False and (args.ceiling is not None or args.max_workers):
+        msg = "--ceiling and --max-workers apply only with --elastic"
+        raise UsageError(msg)
+    plan, observed, durations = read_plan(args.plan), observe(run), estimates(log, run.run_id)
     workers = {name: int(count) for name, count in _per_class(args.workers, "--workers", int).items()}
+    launcher = _launcher_settings(args, plan, observed) if args.elastic else None
+    if launcher is not None:
+        most = {n: p.max_workers for n, p in launcher.classes.items() if p.max_workers is not None}
+        workers = {**most, **workers}
     settings = Settings(workers, args.startup, _per_class(args.rate, "--rate", float), args.max_weight)
-    result = simulate(read_plan(args.plan), observe(run), estimates(log, run.run_id), settings)
+    result = simulate(plan, observed, durations, settings)
     recorded = result.recorded_wall_seconds
     lines = [f"run      {result.run_id}  simulated wall {result.wall_seconds:.0f}s"]
     if recorded is None or result.deviation is None:
@@ -380,15 +418,21 @@ def _simulate(args: argparse.Namespace) -> int:
     else:
         verdict = "within" if result.within_tolerance else "outside"
         lines.append(f"recorded wall {recorded:.0f}s  deviation {result.deviation:+.1%} ({verdict} the tolerance)")
-    for usage in result.classes:
-        cost = "" if usage.cost is None else f"  cost {usage.cost:.2f}"
-        lines.append(
-            f"class    {usage.worker_class}  workers {usage.workers}  worker {usage.worker_hours:.2f}h  "
-            f"startup {usage.startup_hours:.2f}h  busy {usage.busy_hours:.2f}h  idle {usage.idle_hours:.2f}h{cost}"
-        )
+    lines += _usage_lines(result)
     if result.unrecorded:
         lines.append("estimated (not recorded): " + ", ".join(result.unrecorded))
-    emit(args, result.to_dict(), "\n".join(lines))
+    if launcher is None:
+        emit(args, result.to_dict(), "\n".join(lines))
+        return EXIT_OK
+    grown = simulate(plan, observed, durations, settings, launcher=launcher)
+    peak = grown.peak_cost_per_hour or 0.0
+    lines.append(
+        f"elastic  wall {grown.wall_seconds:.0f}s ({grown.wall_seconds - result.wall_seconds:+.0f}s)  "
+        f"idle {grown.idle_hours:.2f}h ({grown.idle_hours - result.idle_hours:+.2f}h)  "
+        f"peak {peak:.2f}/h of ceiling {launcher.ceiling_per_hour:.2f}/h"
+    )
+    lines += ["elastic " + line.removeprefix("class   ") for line in _usage_lines(grown)]
+    emit(args, {"elastic": grown.to_dict(), "fixed": result.to_dict()}, "\n".join(lines))
     return EXIT_OK
 
 
@@ -417,6 +461,21 @@ def _register_simulate(commands: argparse._SubParsersAction[argparse.ArgumentPar
         "--rate", action="append", default=[], metavar="[CLASS=]PER_HOUR", help="cost per worker hour of a class"
     )
     simulate.add_argument("--max-weight", type=int, metavar="N", help="the running weight limit per class")
+    simulate.add_argument(
+        "--elastic",
+        action="store_true",
+        help="also replay with the elastic worker launcher and compare it with the fixed pool",
+    )
+    simulate.add_argument(
+        "--ceiling", type=float, metavar="PER_HOUR", help="with --elastic: the cost per hour workers never exceed"
+    )
+    simulate.add_argument(
+        "--max-workers",
+        action="append",
+        default=[],
+        metavar="[CLASS=]N",
+        help="with --elastic: the most workers of a class (also the fixed pool's size); repeat per class",
+    )
     simulate.set_defaults(handler=_simulate)
 
 

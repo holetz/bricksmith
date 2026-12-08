@@ -80,6 +80,10 @@ def test_an_explicit_log_path_is_read(project: Path, tmp_path: Path, capsys: pyt
         (("--run", "missing"), "no run missing"),
         (("--workers", "default=many"), "--workers expects"),
         (("--rate", "x"), "--rate expects"),
+        (("--elastic",), "--elastic needs --ceiling"),
+        (("--ceiling", "5"), "apply only with --elastic"),
+        (("--max-workers", "2"), "apply only with --elastic"),
+        (("--elastic", "--ceiling", "5", "--max-workers", "x"), "--max-workers expects"),
     ],
 )
 def test_usage_errors(project: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], message: str) -> None:
@@ -91,3 +95,29 @@ def test_an_empty_log_is_a_usage_error(tmp_path: Path, capsys: pytest.CaptureFix
     (tmp_path / "plan.json").write_text(GRAPH.to_json(), encoding="utf-8")
     assert main(run(tmp_path)) == EXIT_USAGE
     assert "no run recorded" in capsys.readouterr().err
+
+
+def test_elastic_replays_against_the_fixed_pool(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    extra = ("--elastic", "--ceiling", "10", "--rate", "2", "--max-workers", "2", "--startup", "5", "--json")
+    assert main(run(project, *extra)) == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    fixed, grown = payload["fixed"], payload["elastic"]
+    assert fixed["elastic"] is False
+    assert grown["elastic"] is True
+    assert [c["workers"] for c in fixed["classes"]] == [2]
+    assert grown["peak_cost_per_hour"] <= 10.0
+    assert {t["outcome"] for t in grown["tasks"]} == {"succeeded"}
+
+
+def test_elastic_text_names_the_differences_and_the_ceiling(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(run(project, "--elastic", "--ceiling", "3", "--rate", "1")) == EXIT_OK
+    out = capsys.readouterr().out
+    assert "class    default  workers 2" in out
+    assert "elastic  wall" in out
+    assert "of ceiling 3.00/h" in out
+    assert "elastic  default  workers" in out
+
+
+def test_a_ceiling_too_low_for_any_worker_is_refused(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(run(project, "--elastic", "--ceiling", "1", "--rate", "2")) != EXIT_OK
+    assert "ceiling admits no worker" in capsys.readouterr().err
