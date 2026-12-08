@@ -1,0 +1,1 @@
+Queue suspect claims: a worker that wins a suspect claim re-reads the queue and gives the claim back when another row is live, so two workers whose compute classes cover different suspects never run both at once.

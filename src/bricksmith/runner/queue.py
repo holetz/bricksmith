@@ -708,10 +708,17 @@ class _Lease:
                 continue
             mine = _current(self.store, row)
             if mine is not None and mine.token == fence:
+                if row.state == SUSPECT and self._rival(row, now):
+                    self.release(mine, fence)  # a suspect runs alone: another worker's claim came in between
+                    return None
                 return mine, fence
             if row.state == SUSPECT:
                 return None  # a suspect runs alone: the winner is live now, and this snapshot is stale
         return None
+
+    def _rival(self, row: QueueRow, now: float) -> bool:
+        """Tell whether a fresh read shows a live claim of another row: a worker of another class got in beside it."""
+        return any(r.task_id != row.task_id and r.live(now) for r in self.store.rows(row.run_id))
 
     def hold(self, row: QueueRow, fence: str, run: Callable[[], TaskResult]) -> TaskResult:
         """Run ``run`` while a heartbeat thread renews the lease; return its result."""
