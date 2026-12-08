@@ -73,7 +73,8 @@ callable returning the run's cost so far; once the measured cost exceeds the cei
 end `not-run` with the reason `cost ceiling of N reached`, and the `run_cost_ceiling` alert is delivered through the
 run's `notifier` when one is set. A ceiling without a measure, or one that is not positive, is refused before the run
 starts. On the command line, `run apply --rate PER_HOUR` reads `max_run_cost` and measures the cost as elapsed time
-times the rate; see [jobs and runs](jobs-and-runs.md#stop-a-run-on-its-cost-ceiling).
+times the rate, counted from the start of the invocation: a `--period` range spends one ceiling across all its plans, not
+one per plan. A ceiling that is NaN, or a measure that returns NaN, fails closed (refused, or the run stops); see [jobs and runs](jobs-and-runs.md#stop-a-run-on-its-cost-ceiling).
 
 The queue worker enforces it too. `run_worker(..., cost_ceiling=..., measured_cost=..., notifier=...)` checks the measured
 cost before each claim; once it exceeds the ceiling the worker claims nothing more, delivers the `run_cost_ceiling` alert

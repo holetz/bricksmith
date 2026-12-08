@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 import uuid
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
@@ -561,10 +562,10 @@ def _check_limits(limit: int, max_weight: int | None, ceiling: float | None) -> 
 
 
 def check_cost_limits(cost_ceiling: float | None, measured_cost: Callable[[], float] | None) -> None:
-    """Refuse a cost ceiling that is not positive, and one with nothing to measure the run's cost against."""
+    """Refuse a ceiling that is not positive (NaN included), and one with nothing to measure the run's cost against."""
     if cost_ceiling is None:
         return
-    if cost_ceiling <= 0:
+    if not cost_ceiling > 0:
         msg = f"cost_ceiling must be positive, got {cost_ceiling}"
         raise ValidationError(msg)
     if measured_cost is None:
@@ -672,12 +673,16 @@ def cost_stop_reason(
     """Return ``cost ceiling of N reached`` once the measured cost exceeds the ceiling, else ``None``.
 
     The ``run_cost_ceiling`` alert of :func:`bricksmith.ops.run_cost.check_run_cost` is delivered through ``notifier``
-    when one is set. The run loop and the queue worker share this check, so "exceeds" has one definition.
+    when one is set. A NaN ceiling or measure fails closed: the run stops, as nothing can be compared.
+    The run loop and the queue worker share this check, so "exceeds" has one definition.
     """
     from bricksmith.ops.budgets import Budgets  # noqa: PLC0415 - only for a run with a cost ceiling
     from bricksmith.ops.run_cost import RUN_COST_CEILING, check_run_cost  # noqa: PLC0415 - same
 
-    alerts = check_run_cost(measured_cost(), Budgets(max_run_cost=cost_ceiling), run_id=run_id)
+    measured = measured_cost()
+    if math.isnan(cost_ceiling) or math.isnan(measured):
+        return f"cost ceiling of {cost_ceiling:g} not enforceable: the ceiling or the measured cost is not a number"
+    alerts = check_run_cost(measured, Budgets(max_run_cost=cost_ceiling), run_id=run_id)
     reached = [a for a in alerts if a.kind == RUN_COST_CEILING]
     if not reached:
         return None
