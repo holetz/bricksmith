@@ -1,10 +1,18 @@
-"""Fixtures of the offline browser harness: one Chromium per session, one app and one page per test."""
+"""Fixtures of the offline browser harness: one Chromium per session, one app and one page per test.
+
+:meth:`Session.open` is how a test opens the page. ``main.js`` renders synchronously before the ``load`` event that
+``goto`` waits for, so an empty ``#root`` at that moment means the module graph never ran: a failed module request is
+not retried by the browser and no later wait can see a render. A transport failure of static assets alone is navigated
+once more with a :class:`FirstRenderRetried` warning naming them; anything else fails at once with the evidence.
+"""
 
 from __future__ import annotations
 
 import json
 import os
+import warnings
 from typing import TYPE_CHECKING, Any
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -35,20 +43,55 @@ def harness() -> Iterator[Harness]:
     started.stop()
 
 
+class FirstRenderRetried(UserWarning):
+    """The first render was lost to a transport failure of static assets and the page was opened once more."""
+
+
 class Session:
     """A page with its console and its requests recorded, for one test."""
 
     def __init__(self, context: Any, harness: Harness, shots: Path) -> None:  # noqa: ANN401
-        """Listen to the console, the page errors and the requests."""
+        """Listen to the console, the page errors, the requests and the requests that failed."""
         self.context, self.page, self.harness, self.shots = context, context.new_page(), harness, shots
         page = self.page
         self.console: list[str] = []
         self.posts: list[tuple[str, str]] = []
+        self.failed: list[tuple[str, str]] = []  # (url, transport error) of every request that got no response
+        self.refused: list[tuple[str, int]] = []  # (url, status) of every response with status 400 or more
         page.on(
             "console", lambda m: self.console.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None
         )
         page.on("pageerror", lambda e: self.console.append(f"pageerror: {e}"))
         page.on("request", lambda r: self.posts.append((r.url, r.post_data or "")) if r.method == "POST" else None)
+        page.on("requestfailed", lambda r: self.failed.append((r.url, r.failure or "")))
+        page.on("response", lambda r: self.refused.append((r.url, r.status)) if r.status >= 400 else None)
+
+    def open(self, url: str) -> None:
+        """Navigate to ``url`` and return once the page rendered; retry once a render lost to static transport."""
+        lost = ""
+        for last in (False, True):
+            self.console.clear()
+            self.failed.clear()
+            self.refused.clear()
+            if last:
+                self.page.reload()  # a goto to the same URL with a hash would not load the document again
+            else:
+                self.page.goto(url)
+            if self.page.locator("#root > *").count():
+                return
+            self.page.wait_for_load_state("networkidle")  # the failure events reach this side before they are read
+            evidence = self._evidence()
+            transport = self.failed and all(urlsplit(u).path.startswith("/static/") for u, _ in self.failed)
+            if last or not transport or self.refused or any(c.startswith("pageerror") for c in self.console):
+                pytest.fail(f"the page at {url} did not render ({lost}{evidence})", pytrace=False)
+            lost = f"first attempt: {evidence}; again: "
+            warnings.warn(FirstRenderRetried(f"opened {url} again: {evidence}"), stacklevel=2)
+
+    def _evidence(self) -> str:
+        """The failed requests, the refused responses and the console of the attempt, on one line."""
+        failed = [f"{urlsplit(u).path} {error}" for u, error in self.failed]
+        refused = [f"{urlsplit(u).path} {status}" for u, status in self.refused]
+        return f"failed requests: {failed}; refused responses: {refused}; console: {self.console}"
 
     def sent(self, path: str) -> list[dict[str, Any]]:
         """Return the JSON bodies the page posted to ``path``, oldest first."""

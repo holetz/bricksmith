@@ -27,7 +27,7 @@ def _seed(harness: Harness, monitor: str, entity: str, setting: tuple[str, str, 
 
 
 def _open(session: Session, harness: Harness, entity: str = "stability/orders") -> Any:  # noqa: ANN401 - the form locator
-    session.page.goto(f"{harness.url}/#/{entity}/settings")
+    session.open(f"{harness.url}/#/{entity}/settings")
     form = session.page.locator("[data-test=settings-form]")
     expect(form).to_be_visible()
     return form

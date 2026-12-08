@@ -18,7 +18,7 @@ RULE = json.dumps({"id": "amount-psi", "metric": "psi", "column": "amount", "lim
 
 
 def _open(session: Session, harness: Harness, hash_: str = "") -> None:
-    session.page.goto(harness.url + hash_)
+    session.open(harness.url + hash_)
     session.page.wait_for_selector("[data-test=status-card], [data-test=detail]")
 
 
