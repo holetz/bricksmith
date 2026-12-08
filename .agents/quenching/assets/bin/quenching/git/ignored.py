@@ -120,13 +120,43 @@ def ignored_entries(path: str) -> list[str] | None:
     return [e for e in entries if not _is_link(os.path.join(path, e.rstrip("/")))]
 
 
+def _read_bytes(path: str) -> bytes | None:
+    """The file's bytes, or None when it cannot be read."""
+    try:
+        with open(path, "rb") as handle:
+            return handle.read()
+    except OSError:
+        return None
+
+
+def _is_workspace_seed(path: str, entry: str) -> bool:
+    """Whether `entry` is a root `.vscode/settings.json` or `.vscode/tasks.json` byte-identical
+    (CRLF read as LF) to the seed `cq deploy` writes — the deploy recreates it, so nothing is lost.
+
+    Any edit makes it the human's file again; a seed of an older release that differs from the
+    current one stays unrecognized too, which only keeps a slot held (spec 2347)."""
+    from quenching.common import workspace  # noqa: PLC0415 — only the two seed names pay for it
+
+    seeds = {workspace.PATH: workspace.snippet, workspace.TASKS_PATH: workspace.tasks_snippet}
+    seed = seeds.get(entry.replace("\\", "/"))
+    if seed is None:
+        return False
+    content = _read_bytes(os.path.join(path, entry))
+    return content is not None and content.replace(b"\r\n", b"\n") == seed().encode("utf-8")
+
+
 def classify(path: str, entries: list[str], rules: list[str]) -> tuple[list[str], list[str]]:
     """Split `entries` into the two classes the report names: covered and left over.
 
     A wholly ignored directory is opened to its files, so a cache inside a directory nobody
     declared — `output/.coverage` — is reported as regenerable instead of vanishing from both
-    lists, and an unrecognized file inside it is named by its own path."""
+    lists, and an unrecognized file inside it is named by its own path. A workspace seed the
+    deploy writes, still intact, is regenerable too (`_is_workspace_seed`)."""
     regenerable, unrecognized = [], []
+
+    def covered(name: str) -> bool:
+        return is_regenerable(name, rules) or _is_workspace_seed(path, name)
+
     for entry in entries:
         if is_regenerable(entry, rules):
             regenerable.append(entry)
@@ -144,9 +174,9 @@ def classify(path: str, entries: list[str], rules: list[str]) -> tuple[list[str]
                 covered = bool(leaves) and all(is_regenerable(leaf, rules) for leaf in leaves)
                 (regenerable if covered else unrecognized).append(entry)
             for name in files:
-                (regenerable if is_regenerable(name, rules) else unrecognized).append(name)
+                (regenerable if covered(name) else unrecognized).append(name)
         else:
-            unrecognized.append(entry)
+            (regenerable if covered(entry) else unrecognized).append(entry)
     return regenerable, unrecognized
 
 
