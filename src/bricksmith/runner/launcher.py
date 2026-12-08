@@ -67,11 +67,17 @@ _LOG = logging.getLogger("bricksmith.runner.launcher")
 
 @dataclass(frozen=True)
 class ClassPolicy:
-    """One worker class: its measured startup in seconds, its cost per worker hour and its most workers."""
+    """One worker class: its measured startup in seconds, its cost per worker hour and its most workers.
+
+    ``exclusive`` marks a class whose worker runs one task alone on a whole cluster
+    (:class:`~bricksmith.runner.compute_class.MultiNodeClass`): :class:`LauncherSettings` refuses a ceiling below its
+    rate, since not one of its workers could ever start.
+    """
 
     startup_seconds: float = 0.0
     rate_per_hour: float = 0.0
     max_workers: int | None = None
+    exclusive: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a startup, rate or worker limit out of range."""
@@ -92,10 +98,17 @@ class LauncherSettings:
     default: ClassPolicy = ClassPolicy()
 
     def __post_init__(self) -> None:
-        """Refuse a negative ceiling."""
+        """Refuse a negative ceiling, or one below the cost per hour of one worker of an exclusive class."""
         if self.ceiling_per_hour < 0:
             msg = "the ceiling per hour must be at least 0"
             raise ValidationError(msg)
+        for name, policy in sorted(self.classes.items()):
+            if policy.exclusive and policy.rate_per_hour > self.ceiling_per_hour + _EPSILON:
+                msg = (
+                    f"the ceiling {self.ceiling_per_hour:.2f}/h is below the cost of one worker of the exclusive "
+                    f"class {name} ({policy.rate_per_hour:.2f}/h): raise the ceiling or shrink the class"
+                )
+                raise ValidationError(msg)
 
     def policy(self, worker_class: str) -> ClassPolicy:
         """Return the policy of ``worker_class``."""
