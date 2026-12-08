@@ -870,6 +870,65 @@ stops an idle one through its `wait`. A worker counts as starting until it claim
 pool that submits workers as serverless jobs is not shipped yet; the launcher is proven with synthetic queues and in
 the simulator, not on a workspace.
 
+### Measuring worker startup by phase
+
+A worker costs time before its first task, and every worker of a run pays it. The launcher decides on a class's startup
+(`ClassPolicy.startup_seconds`), and the replay in `run simulate` takes the arrival of a worker's first task, which also
+includes any wait for ready work. To know what startup really is, and where it goes, record it by phase.
+
+A worker passes four instants, in epoch seconds: **submit** (the submitter handed it to compute), **compute ready** (its
+process began), **environment installed** (imports and dependencies done) and **first claim** (its first successful
+claim on the queue). The submitter and the entrypoint know the first three; the queue worker stamps the last:
+
+```python
+from bricksmith.ops.events import RunEvents
+from bricksmith.runner.startup import WorkerStartup
+
+startup = WorkerStartup.from_environ(os.environ, worker_id=worker_id, worker_class="default")
+run_worker(plan, store, run_id=run_id, ..., startup=startup, events=RunEvents(sink, fingerprint, run_id=run_id))
+```
+
+`from_environ` reads `BRICKSMITH_WORKER_SUBMITTED`, `BRICKSMITH_WORKER_COMPUTE_READY` and
+`BRICKSMITH_WORKER_ENV_INSTALLED` (set by whoever knows each instant; an unset or malformed one is unknown). At its
+first claim the worker emits one `worker_started` event into the run log with the record, and returns it on
+`WorkerSummary.startup`. A worker that claims nothing emits nothing. An instant nobody recorded leaves the phases
+that need it out; it is never guessed.
+
+```bash
+bricksmith run startup --project .            # every run in the run log
+bricksmith run startup --run "$RUN" --json
+```
+
+The report reads only the run log, so it reproduces from it. Per worker class it gives, for `submit_to_ready`
+(allocating compute), `ready_to_installed` (installing the environment), `installed_to_claim` (opening the queue and
+finding a first ready task) and `total`, the workers measured, the median and the 90th percentile (nearest rank, so an
+observed value). A negative interval means the clocks of the submitter and the worker disagree; it is left out and
+counted. The in-process `ThreadWorkerPool` has no allocation or install, so only a real submitter measures them, and
+that is not proven on a workspace here.
+
+#### Choosing a startup option
+
+Measure first; the phase that dominates decides which option can pay. For each option the saving is the seconds it
+removes from a phase, times the workers per run, times the runs; the cost is what it holds while idle.
+
+| Option | Removes | Idle cost | Compute |
+| --- | --- | --- | --- |
+| Reduced dependencies | part of `ready_to_installed` | none | serverless and classic |
+| Prebuilt environment (wheels or an environment version that already carries the dependencies) | most of `ready_to_installed` | none beyond storing the artifact | serverless and classic |
+| Prebuilt container image | `ready_to_installed` | none beyond storing the image | classic only |
+| Instance pool | most of `submit_to_ready` | idle instances bill the cloud provider's rate for the hours they sit ready | classic only |
+
+It pays when `runs x workers per run x seconds saved` exceeds what the option costs to hold: for a pool, the idle
+instance-hours times the instance rate. Take the seconds saved from the report's medians (the 90th percentile tells what
+the slowest workers would also save) and the rates from your own workspace's price list; this guide gives no figure
+of its own because none transfers between workspaces. Take reduced dependencies first (it costs nothing), then a prebuilt
+environment; weigh a pool or an image only when `submit_to_ready` or `ready_to_installed` is still large.
+
+Serverless has no instance pools and no custom container image: only reduced dependencies and a prebuilt environment
+apply to it. A pool and an image need classic compute, which per-job classic compute (spec 327) decides, and creating
+either is a workspace change a person makes, never this tool. Confirm what each platform offers against the
+workspace's current documentation before relying on it.
+
 ### A multi-node class for tasks that do not fit one node
 
 A task that runs out of memory on a single-node worker fails at once, without a retry on the same compute (see

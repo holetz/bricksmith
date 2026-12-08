@@ -158,6 +158,16 @@ def test_unmatched_pair_is_a_finding_and_an_unreadable_body_falls_back_to_text(t
     assert "could not be read" in report.notes[0]
 
 
+def test_the_candidate_run_carries_the_fingerprint_of_the_rehearsed_body(tmp_path: Path) -> None:
+    from bricksmith.dab.genie_promotion import fingerprint  # noqa: PLC0415 - the gate's own binding
+
+    port = FakePort({"r-new": [("a", "GOOD")]})
+    plan = rehearsal.plan_rehearsal(SPACE, "dev", [])
+    rehearsal.rehearse(port, SPACE, plan, tmp_path, warehouse_id="w", now=lambda: NOW)
+    stored = json.loads(next((tmp_path / "candidate").glob("*.json")).read_text(encoding="utf-8"))
+    assert stored["fingerprint"] == fingerprint(SPACE)
+
+
 def test_both_runs_are_stamped_with_revision_and_target(tmp_path: Path) -> None:
     port = FakePort({"p": [("a", "GOOD")], "r-new": [("a", "GOOD")]})
     plan = rehearsal.plan_rehearsal(SPACE, "dev", [("p", "Sales")])

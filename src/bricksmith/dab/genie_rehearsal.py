@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Protocol
 
+from bricksmith.dab.genie_promotion import fingerprint
 from bricksmith.dab.genie_quality import (
     DONE,
     FAIL,
@@ -268,7 +269,8 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     space's own benchmark ids, so a benchmark reworded since the deploy still meets its candidate; a benchmark with
     no known id keeps its text as key.
 
-    Results are stored under ``history/candidate`` and ``history/published``, stamped with ``revision`` and ``target``.
+    Results are stored under ``history/candidate`` and ``history/published``, stamped with ``revision`` and ``target``;
+    the candidate run also carries the fingerprint of the rehearsed body, which the promotion gate checks.
     The published space is only read.
     """
     report = RehearsalReport(plan)
@@ -283,9 +285,10 @@ def rehearse(  # noqa: PLR0913 - the injected callables keep the run testable
     report.rehearsal_id = rehearsal_id
 
     def bench(space_id: str, folder: str, run_keys: Mapping[str, str] | None = keys) -> BenchmarkResult:
+        stamp = fingerprint(space) if folder == "candidate" else ""
         return run_benchmark(
             port, (space.key, space_id), history / folder,
-            timeout=timeout, keys=run_keys, revision=revision, target=target, now=now,
+            timeout=timeout, keys=run_keys, revision=revision, target=target, fingerprint=stamp, now=now,
         )  # fmt: skip
 
     try:
