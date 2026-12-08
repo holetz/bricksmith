@@ -250,3 +250,30 @@ def test_a_milestone_entry_with_an_out_of_range_time_yields_nothing(tmp_path: Pa
     raw = [MilestoneEntry.from_dict(bad)]
     found = m.deliveries([m.Delivery("2026-11", "published", dt.date(2026, 12, 5))], raw, TODAY)
     assert (found[0].state, found[0].delay_days) == (m.OVERDUE, 5)
+
+
+def _undo_with_time(declaration: MilestoneEntry, stamp: float) -> MilestoneEntry:
+    return MilestoneEntry(
+        declaration.period, declaration.milestone, "undo", "ops", stamp, "wrong", "undo-1", undoes=declaration.entry_id
+    )
+
+
+@pytest.mark.parametrize("stamp", [1e18, float("inf"), float("nan")])
+def test_an_undo_with_an_unrepresentable_time_still_cancels_its_declaration(stamp: float) -> None:
+    ledger = ledger_with(("2026-11", "published", "2026-12-01"))
+    raw = [*ledger.entries("2026-11"), _undo_with_time(ledger.entries("2026-11")[0], stamp)]
+    found = m.deliveries([m.Delivery("2026-11", "published", dt.date(2026, 12, 5))], raw, TODAY)
+    assert (found[0].state, found[0].delay_days) == (m.OVERDUE, 5)
+
+
+def test_read_milestones_keeps_an_undo_with_an_unrepresentable_time(tmp_path: Path) -> None:
+    ledger = ledger_with(("2026-11", "published", "2026-12-01"))
+    good = ledger.entries("2026-11")[0]
+    undo_row = _undo_with_time(good, 1e18).to_dict()
+    bad_declaration = {**good.to_dict(), "at": 1e18, "entry_id": "bad"}
+    path = tmp_path / "ledger.json"
+    path.write_text(json.dumps([good.to_dict(), undo_row, bad_declaration]))
+    entries_read = m.read_milestones(path)
+    assert [e.entry_id for e in entries_read] == [good.entry_id, "undo-1"]
+    found = m.deliveries([m.Delivery("2026-11", "published", dt.date(2026, 12, 5))], entries_read, TODAY)
+    assert (found[0].state, found[0].delay_days) == (m.OVERDUE, 5)
