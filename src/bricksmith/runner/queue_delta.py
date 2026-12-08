@@ -239,8 +239,15 @@ def _row(data: Mapping[str, Any]) -> QueueRow:
         origin=str(data.get("origin") or QUEUE),
         opened=float(data.get("opened") or 0.0),
         reclaims=int(data.get("reclaims") or 0),
-        suspect=bool(data.get("suspect") or False),
+        suspect=_flag(data.get("suspect")),
     )
+
+
+def _flag(value: object) -> bool:
+    """Read a boolean column; a runner that answers in text (a SQL warehouse) gives ``"true"`` or ``"false"``."""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
 
 
 __all__ = ["COLUMNS", "DeltaQueueStore", "SparkStatements", "Statements"]
