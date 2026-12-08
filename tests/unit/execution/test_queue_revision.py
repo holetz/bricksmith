@@ -10,6 +10,7 @@ import pytest
 from bricksmith.errors import PlanError, ValidationError
 from bricksmith.runner import InMemoryTableIO
 from bricksmith.runner.queue import PENDING, SUCCEEDED, MemoryQueueStore, freeze_plan
+from bricksmith.runner.queue_marks import mark_excluded
 from bricksmith.runner.queue_revision import (
     ADOPT_IF_COMPATIBLE,
     ADOPTED,
@@ -17,7 +18,9 @@ from bricksmith.runner.queue_revision import (
     REFUSED,
     SAME,
     RevisionPolicy,
+    decide,
 )
+from bricksmith.storage.provenance import UNKNOWN
 from tests.unit.execution.test_task_queue import diamond, plan_of, runs, task_file, tid, work, write_project
 
 if TYPE_CHECKING:
@@ -168,6 +171,27 @@ def test_each_worker_logs_its_decision_once(tmp_path: Path, caplog: pytest.LogCa
     assert record.getMessage() == (
         "worker w-2: queue opened at v1, worker runs v2, policy refuse: refused (the policy refuses another revision)"
     )
+
+
+def test_under_adopt_an_operator_excluded_task_does_not_refuse_the_queue(tmp_path: Path) -> None:
+    store, root = opened_at_v1(tmp_path)
+    plan = plan_of(root)
+    mark_excluded(plan, store, "run-1", tid("a"), reason="not this run", apply=True)
+
+    setup = decide(store.rows("run-1"), plan, root, running="v2", worker="w", policy=ADOPT)
+
+    assert setup.decision.action == ADOPTED
+    assert setup.decision.reason == ""
+
+
+@pytest.mark.parametrize("running", ["abc+dirty", UNKNOWN])
+def test_a_dirty_or_unknown_worker_revision_is_another_revision(tmp_path: Path, running: str) -> None:
+    plan = plan_of(diamond(tmp_path))
+    rows = freeze_plan(plan, MemoryQueueStore(), "run-1", revision=running)
+
+    setup = decide(rows, plan, tmp_path, running=running, worker="w")
+
+    assert setup.decision.action == REFUSED
 
 
 def test_an_unknown_policy_is_refused() -> None:
