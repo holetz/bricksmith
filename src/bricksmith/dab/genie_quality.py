@@ -346,6 +346,7 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     keys: Mapping[str, str] | None = None,
     revision: str = "",
     target: str = "",
+    fingerprint: str = "",
     clock: Callable[[], float] = time.monotonic,
     sleep: Callable[[float], None] = time.sleep,
     now: Callable[[], datetime] = lambda: datetime.now(UTC),
@@ -355,7 +356,7 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     ``keys`` maps a question to its stable key (:func:`bricksmith.dab.genie.benchmark_keys`); verdicts are stored and
     compared by that key, and a question the map does not know keeps its text as key. The stored run also carries each
     question's assessment, reasons and generated SQL, the ``revision`` and ``target`` it was run for, and the graded
-    mode (always chat).
+    mode (always chat). A non-empty ``fingerprint`` is stored too: the digest of the body the run evaluated.
 
     A run that does not finish ``DONE`` within ``timeout`` is stored with its status and fails; it is never compared.
     """
@@ -378,6 +379,7 @@ def run_benchmark(  # noqa: PLR0913 - the clock, sleep and time are injected for
     payload = {
         "mode": CHAT_MODE,
         "results": {name: result.to_dict() for name, result in sorted(results.items())},
+        **({"fingerprint": fingerprint} if fingerprint else {}),
         "revision": revision,
         "run_id": run_id,
         "space": key,
