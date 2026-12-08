@@ -109,11 +109,23 @@ def _in(day: date, month: str) -> bool:
 def daily_rows(
     agent_cost: Iterable[Mapping[str, Any]], messages: Iterable[Mapping[str, Any]], *, month: str
 ) -> list[dict[str, Any]]:
-    """Return one row per agent and day of ``month``: SQL list cost, answered messages and cost per answer."""
+    """Return one row per agent and day of ``month``: SQL list cost, answered messages and cost per answer.
+
+    A day holding both ``attributed`` and ``estimate`` cost rows counts the attributed ones only.
+    """
     days: dict[tuple[str, date], dict[str, Any]] = {}
+    agent_cost = list(agent_cost)  # read twice below; a generator would be spent
+    # An agent-day is counted once: the platform's attributed rows win over the estimate rows of the same day.
+    attributed = {
+        (str(row.get("space_id") or ""), day)
+        for row in agent_cost
+        if str(row.get("method") or "").strip().lower() == "attributed" and (day := _day(row.get("usage_date")))
+    }
     for row in agent_cost:
         day, agent = _day(row.get("usage_date")), str(row.get("space_id") or "")
         if not agent or day is None or not _in(day, month):
+            continue
+        if (agent, day) in attributed and str(row.get("method") or "").strip().lower() != "attributed":
             continue
         item = days.setdefault((agent, day), {"list_cost": None, "answered": 0, "complete": True})
         cost = _cost(row.get("list_cost"))

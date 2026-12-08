@@ -1,0 +1,1 @@
+Genie month spend counts each agent-day once: when `agent_cost` holds attributed and estimate rows for the same agent and day (after a cost-method switch), the attributed rows win, so a budget check no longer double-counts and raises a false alert.

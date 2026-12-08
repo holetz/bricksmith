@@ -103,3 +103,19 @@ def test_bad_budgets_are_refused(items: list[dict[str, Any]], message: str) -> N
 def test_the_month_must_be_a_calendar_month() -> None:
     with pytest.raises(ValidationError, match="month must be YYYY-MM"):
         gc.monitor_genie_cost([], month="March")
+
+
+def test_an_agent_day_with_estimate_and_attributed_rows_counts_once_with_attributed_winning() -> None:
+    rows = [
+        {**cost("2026-03-01", "spaceA", 10.0), "method": "estimate", "identity_type": "user"},
+        {**cost("2026-03-01", "spaceA", 10.0), "method": "attributed", "identity_type": ""},
+        {**cost("2026-03-02", "spaceA", 4.0), "method": "estimate", "identity_type": "user"},
+        {**cost("2026-03-02", "spaceA", 6.0), "method": "estimate", "identity_type": "service_principal"},
+    ]
+    budgets = [gc.GenieBudget("spaceA", 15.0)]
+    report = gc.monitor_genie_cost(rows, [], budgets, month="2026-03")
+    assert value(report, gc.SPEND, "spaceA") == pytest.approx(20.0)  # 10 attributed + (4 + 6) estimate days
+    only_double = gc.monitor_genie_cost(rows[:2], [], budgets, month="2026-03")
+    assert value(only_double, gc.SPEND, "spaceA") == pytest.approx(10.0)
+    assert value(only_double, gc.BUDGET_USED, "spaceA") == pytest.approx(10.0 / 15.0)
+    assert only_double.alerts == ()
