@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from concurrent.futures import wait
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -93,6 +94,11 @@ def panel(sql: FakeSql, clock: Clock) -> Costs:
 
 def _ctx(project: Path, profile: str | None = "free", warehouse: str | None = "wh1") -> PortalContext:
     return PortalContext(project, PortalConfig(profile=profile, warehouse=warehouse), identity="ana@example.com")
+
+
+def _settled(app: Any) -> None:  # noqa: ANN401 - the Starlette app, whose state the portal hangs on
+    """Make the panel list wait for every summary, however long the host takes, instead of for 0.25 s of wall clock."""
+    app.state.portal.summaries.wait_for = lambda futures, _seconds: wait(futures)
 
 
 def _budget(project: Path, body: str) -> None:
@@ -219,6 +225,7 @@ def test_a_panel_without_a_warehouse_is_unknown_with_the_reason(project: Path, p
         registry, project=project, config=PortalConfig(profile="free"), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"),
     )  # fmt: skip
+    _settled(app)
     with TestClient(app, base_url=f"http://{HOST}") as found:
         rows: list[Any] = found.get("/api/panels", headers=BEARER).json()["panels"]
     [row] = [r for r in rows if r["id"] == "costs"]
@@ -246,6 +253,7 @@ def test_an_expired_statement_makes_the_panel_unknown_with_a_short_reason(projec
         registry, project=project, config=PortalConfig(profile="free", warehouse="wh1"), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"),
     )  # fmt: skip
+    _settled(app)
     with TestClient(app, base_url=f"http://{HOST}") as found:
         rows: list[Any] = found.get("/api/panels", headers=BEARER).json()["panels"]
     [row] = [r for r in rows if r["id"] == "costs"]
@@ -253,3 +261,17 @@ def test_an_expired_statement_makes_the_panel_unknown_with_a_short_reason(projec
     assert row["summary"]["reason"] == (
         "the summary failed: billing query timed out after 120 s (cancelled); narrow the window or try again"
     )
+
+
+def test_the_panel_list_summary_does_not_depend_on_the_deadline(project: Path, panel: Costs) -> None:
+    registry = Registry.load(builtins=(), plugins=[Point(panel)])
+    app = create_portal(
+        registry, project=project, config=PortalConfig(profile="free", warehouse="wh1"), allowed_hosts=(HOST,),
+        session=Session(TOKEN), access=Access(local_author="ana@example.com"),
+    )  # fmt: skip
+    _settled(app)
+    app.state.portal.summaries.panels_wait = 0.0  # a loaded host: the summary thread is late for any deadline
+    with TestClient(app, base_url=f"http://{HOST}") as found:
+        rows: list[Any] = found.get("/api/panels", headers=BEARER).json()["panels"]
+    [row] = [r for r in rows if r["id"] == "costs"]
+    assert (row["summary"]["state"], row["summary"].get("pending")) == ("ok", None)
