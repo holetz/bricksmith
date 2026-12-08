@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import re
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import BricksmithError, ValidationError
@@ -69,18 +69,20 @@ class Scope:
         self._execution = ExecutionContext(environment=environment, bundle_target=target)
         self._environ = environ
         self._aliases = aliases or self._graph_aliases
+        self._outputs: tuple[Any, ...] | None = None
         self._resolved = False
         self._slice: ExecutionSlice | None = None
 
     def _graph_aliases(self, name: str) -> tuple[str, ...]:
-        from bricksmith.graph import load_graph  # noqa: PLC0415 - loaded only when a slice is declared
+        if self._outputs is None:
+            from bricksmith.graph import load_graph  # noqa: PLC0415 - loaded only when a slice is declared
 
-        try:
-            outputs = load_graph(self._project).outputs
-        except BricksmithError:
-            return ()
+            try:
+                self._outputs = tuple(load_graph(self._project).outputs)
+            except BricksmithError:
+                self._outputs = ()
         folded = name.casefold()
-        for output in outputs:
+        for output in self._outputs:
             if folded in (output.name.casefold(), output.physical.casefold()):
                 return (output.name, output.physical)
         return ()

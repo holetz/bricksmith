@@ -131,3 +131,10 @@ def test_a_write_tool_is_not_read_only_and_booleans_are_checked() -> None:
         tool.check({"apply": "yes"})
     with pytest.raises(ArgumentError):
         tool.check({"n": True})
+
+
+def test_the_default_aliases_come_from_the_project_graph_and_survive_a_project_without_tasks(tmp_path: Path) -> None:
+    chosen = Scope(project(tmp_path), "north", target="dev", environ={})
+    assert chosen.column("shop.orders") == "region_code"
+    assert chosen.column("lake.shop.other") is None
+    chosen.refuse("SELECT * FROM shop.items")
