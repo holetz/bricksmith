@@ -981,6 +981,48 @@ Free Edition has no classic compute: the class, its routing and its ceiling are 
 the simulator, the cluster attributes against the bundle schema; a run on a multi-node cluster is **unproven** until
 someone runs it on a workspace that has one.
 
+### Routing a task to an accelerated engine only when it pays
+
+An accelerated engine is a worker class that costs a multiple of the standard class's rate per hour. A task runs faster
+on it only sometimes, so route by measurement, not by hand. Run a small, representative slice of the task on each class
+(one recorded run per class, for example with `run apply` on each class's workers), then ask for the proposal:
+
+```bash
+bricksmith run engine-routing --standard-run "$STD" --accelerated-run "$ACC" --factor 2 --rate 3.6
+bricksmith run engine-routing --standard-run "$STD" --accelerated-run "$ACC" --factor 2 --rate 3.6 --out routing.json
+```
+
+`--factor` is the accelerated class's rate per hour divided by the standard class's, and `--rate` is the standard
+class's cost per hour: declare both from what your project pays, since bricksmith knows no price. The output is a table
+with, per task, both durations, both costs and the decision.
+
+* A task is proposed when the accelerated cost is below the standard cost, that is when the gain (standard seconds over
+  accelerated seconds) exceeds the cost factor. Equal is not a gain.
+* **Ceiling exception.** A task whose standard run exceeded its ceiling (measured from the other runs of the log, see
+  [Task ceilings](#task-ceilings-and-a-single-writer-after-a-timeout)) and whose accelerated run finished within its own
+  is proposed whatever the ratio, since the standard class cannot finish it. When both exceeded, nothing is proposed.
+* A task that did not succeed in both runs is left out, with the reason.
+
+The routing is a **reviewed declaration, never automatic**. The command previews by default; `--out FILE` writes the
+proposal file and never overwrites one, and no task, plan or bundle is edited. To adopt a routing, put the printed line
+into the task yourself, like any class routing:
+
+```python
+class Rebuild(Task):
+    outputs = "rebuilt"
+    ops = {"worker_class": "accelerated"}
+```
+
+With `--ceiling PER_HOUR --run RUN_ID --plan plan.json` the command also replays that recorded run in the elastic
+simulator with and without the routing (the routed tasks take their measured seconds on the accelerated class, at the
+standard rate times the factor) and says whether the routed replay costs no more. From Python,
+`bricksmith.runner.engine_routing` gives `measure` (runs a slice through an executor you provide and starts no compute),
+`from_runs`, `decide` and `compare`.
+
+A small slice can mislead: measure a representative one, repeat it when the durations vary, and review the table before
+declaring a class. This is proven with synthetic run logs; a measurement on a real accelerated engine is **unproven**
+here.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
