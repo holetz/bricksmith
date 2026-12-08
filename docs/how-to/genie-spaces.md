@@ -342,7 +342,7 @@ needs an explicit profile and:
    (`genie.get_space(include_serialized_space=True)`, which needs CAN EDIT): a benchmark reworded since the deploy still
    meets its candidate by `id`. A benchmark with no `id`, or an unreadable body (reported as a note, matching by
    question text), can only meet by text; a key present in only one run is listed as an `unmatched` finding and does not
-   fail the run. Reading the serialized body on the free tier is unproven here. A question that passes in the published space and fails in the candidate
+   fail the run. Reading the serialized body works on the free tier for the caller who owns the space ([evidence](../project/evidence/genie-lifecycle-free.md)); a caller without CAN EDIT is unproven. A question that passes in the published space and fails in the candidate
    is a regression and the command exits 4, as does a run that does not finish `DONE`;
 4. trashes the rehearsal space unless `--keep` is given, even when a benchmark fails.
 

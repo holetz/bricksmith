@@ -206,3 +206,11 @@ def test_an_unreadable_or_foreign_ledger_is_an_error(tmp_path: Path) -> None:
 def test_a_failed_ledger_write_says_the_change_is_live(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="the Genie change is live but the ledger"):
         promotion.write_ledger(tmp_path, CONTEXT, DECLARED, Ledger(), Workspace(fail="import"))
+
+
+def test_an_absent_ledger_is_empty_with_the_live_cli_message(tmp_path: Path) -> None:
+    # The Databricks CLI reports a missing workspace file this way, with no error code.
+    def absent(args: Sequence[str], cwd: Path, env: Mapping[str, str]) -> deploy.CliResult:  # noqa: ARG001
+        return deploy.CliResult(1, "", "Error: Path (/Shared/m.genie.json) doesn't exist.")
+
+    assert promotion.read_ledger(tmp_path, CONTEXT, DECLARED, absent) == Ledger()

@@ -210,7 +210,7 @@ def test_a_before_payload_without_units_is_refused(
     before.write_text('{"diagnostics": [], "ok": true, "units": []}', encoding="utf-8")
     code, _, err = run(root, before, monkeypatch, capsys, FakeCli())
     assert code == 3
-    assert "moving resources out of a project-root bundle" in err
+    assert "--from-project" in err
 
 
 def test_the_units_listing_is_unchanged(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:

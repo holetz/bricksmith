@@ -53,7 +53,7 @@ LEDGER_VERSION: Final = 1
 DEPLOY: Final = "deploy"
 ROLLBACK: Final = "rollback"
 _SPACE_PREFIX: Final = "resources.genie_spaces."
-_ABSENT: Final = ("does not exist", "not found", "resource_does_not_exist")
+_ABSENT: Final = ("does not exist", "doesn't exist", "not found", "resource_does_not_exist")
 
 
 class GenieGateError(AuthorizationError):
