@@ -6,6 +6,9 @@
 set -eu
 ROOT="$(git rev-parse --show-toplevel)"
 REFS="$(cat)"
+# A repository without the launcher never adopted quenching: a hooksPath injected from the
+# environment (the OpenCode guard's GIT_CONFIG_*) reaches it too, and there nothing is judged.
+[ -f "$ROOT/.agents/quenching/bin/cq" ] || exit 0
 printf '%s\n' "$REFS" | "$ROOT/.agents/quenching/bin/cq" git identity --pre-push --remote "$1" --root "$ROOT"
 BODY="$ROOT/.agents/quenching/assets/hooks/protect-branches.py"
 [ -f "$BODY" ] || exit 0

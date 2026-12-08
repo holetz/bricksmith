@@ -187,8 +187,8 @@ bricksmith run apply --env corp --target prod --task main.sales.order_totals --s
 - A proof names a clean Git commit and a bundle target. A dirty tree or a project outside Git records nothing and
   proves nothing, and a new commit starts the ladder again. Proofs live in `.bricksmith/proofs/ledger.json`; keep that
   file out of Git (a tracked ledger would dirty the tree each time it records a proof). A project generated from the
-  template already ignores `.bricksmith/proofs/`; a ledger committed before that stays tracked until
-  `git rm --cached .bricksmith/proofs/ledger.json`.
+  template already ignores `.bricksmith/` (local run state, the ledger included); a ledger committed before that
+  stays tracked until `git rm --cached .bricksmith/proofs/ledger.json`.
 - `--waive-proof REASON` runs without the proofs. The reason, the revision and the date are appended to the ledger,
   and the run prints a `proof` line and carries `proof` (`proved`, `missing`, `revision`, `waiver`) in `--json` and
   in the `--report` file.

@@ -4,6 +4,10 @@ The declaration is the ``[portal.quality]`` table (see :mod:`bricksmith.quality.
 dimensions, the evidence that serves each, optional per-dataset deadlines and the ledger file where outcomes are
 recorded. The screen never runs a check; the one write, ``gap-spec``, captures a spec through the work source for one
 gap, with text built on the server from the declaration.
+
+Two information-quality measures sit beside the grid (see :mod:`bricksmith.quality.measures`): the first-published
+against revised value per table and period, read from the ``revisions`` ledger, and each declared delivery's deadline,
+delay and cause, read from the ``milestones`` entries file.
 """
 
 from __future__ import annotations
@@ -14,7 +18,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal.panel import Action, Panel, Summary
-from bricksmith.quality import dimensions
+from bricksmith.quality import dimensions, measures
 
 if TYPE_CHECKING:
     import datetime as dt
@@ -32,9 +36,19 @@ def _declaration(ctx: PortalContext) -> dimensions.Declaration | str:
     if table is None:
         return "no dimensions declared: add a [portal.quality] table with a dimensions list"
     try:
+        measures.parse(table)
         return dimensions.parse(table)
     except ConfigError as error:
         return str(error)
+
+
+def _inside(project: Path, ref: str) -> Path | None:
+    """Return ``ref`` under the project, or ``None`` when it is blank or resolves outside it."""
+    if not ref:
+        return None
+    root = project.resolve()
+    path = (root / ref).resolve()
+    return path if path.is_relative_to(root) else None
 
 
 class Quality(Panel):
@@ -45,7 +59,10 @@ class Quality(Panel):
     section = "engineering"
     order = 30
     screen = Path(__file__).parent.parent / "static" / "screens" / "quality.js"
-    source = "[portal.quality] declaration in bricksmith.toml; outcomes from its ledger file and documents on disk"
+    source = (
+        "[portal.quality] declaration in bricksmith.toml; outcomes from its ledger file and documents on disk; "
+        "revision and milestone files for the measures"
+    )
     cli = "bricksmith quality --help  (checks and regression gates; the dimension grid is declared in bricksmith.toml)"
 
     def __init__(
@@ -77,15 +94,34 @@ class Quality(Panel):
         today = self._today() if self._today else None
         return found, dimensions.evaluate(found, dimensions.ledger_probe(found, ctx.project), today)
 
+    def _measures(
+        self, ctx: PortalContext
+    ) -> tuple[measures.MeasuresDeclaration, measures.RevisionReport, list[measures.DeliveryState]]:
+        """Return the measure declaration, the revision report and every declared delivery's state."""
+        decl = measures.parse(ctx.config.tables.get(TABLE) or {})
+        revisions_path = _inside(ctx.project, decl.revisions)
+        report = measures.read_revisions(revisions_path) if revisions_path else measures.RevisionReport()
+        if not decl.deliveries:
+            return decl, report, []
+        milestones_path = _inside(ctx.project, decl.milestones)
+        entries = measures.read_milestones(milestones_path) if milestones_path else []
+        today = self._today() if self._today else None
+        return decl, report, measures.deliveries(decl.deliveries, entries, today)
+
     def summary(self, ctx: PortalContext) -> Summary:
-        """Critical when evidence fails; attention for stale, missing, overdue or uncovered; else ok."""
+        """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay."""
         _decl, rows = self._evaluate(ctx)
+        _measured, _report, delivered = self._measures(ctx)
         failing = sum(e.state == dimensions.FAILING for r in rows for e in r.evidence)
         gaps = sum(len(r.gaps) for r in rows)
         uncovered = sum(r.state == dimensions.UNCOVERED for r in rows)
         proven = sum(r.state == dimensions.PROVEN for r in rows)
-        state = "critical" if failing else "attention" if gaps or uncovered else "ok"
+        uncaused = sum(d.uncaused for d in delivered)
+        state = "critical" if failing else "attention" if gaps or uncovered or uncaused else "ok"
         text = f"{proven} of {len(rows)} dimensions proven: {gaps} evidence gaps, {uncovered} uncovered"
+        if delivered:
+            late = sum(d.state in {measures.LATE, measures.OVERDUE} for d in delivered)
+            text += f"; {late} of {len(delivered)} deliveries late or overdue, {uncaused} without a cause"
         return Summary(state, 0, text, self.source)
 
     def reads(self) -> Mapping[str, Read]:
@@ -93,8 +129,9 @@ class Quality(Panel):
         return {"grid": self.grid}
 
     def grid(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
-        """Return the dimensions with their evidence, the gaps and where the ledger is expected."""
+        """Return the dimensions with their evidence, the gaps, where the ledger is expected and both measures."""
         decl, rows = self._evaluate(ctx)
+        measured, report, delivered = self._measures(ctx)
         gaps = [e.payload() for r in rows for e in r.gaps]
         return {
             "dimensions": [r.payload() for r in rows],
@@ -102,6 +139,8 @@ class Quality(Panel):
             "uncovered": [r.name for r in rows if r.state == dimensions.UNCOVERED],
             "ledger": decl.ledger,
             "deadlines": {k: v.isoformat() for k, v in sorted(decl.deadlines.items())},
+            "revisions": {**report.payload(), "ledger": measured.revisions},
+            "deliveries": {"items": [d.payload() for d in delivered], "milestones": measured.milestones},
         }
 
     def writes(self) -> Mapping[str, Action]:

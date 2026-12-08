@@ -156,3 +156,102 @@ def test_gap_spec_refuses_a_viewer_and_maps_store_errors(tmp_path: Path) -> None
     with pytest.raises(Refused) as invalid:
         panel().gap_spec(PortalContext(root, PortalConfig()), {"evidence": "c1"})
     assert invalid.value.status == 422
+
+
+def stamp(day: str) -> float:
+    return dt.datetime.fromisoformat(day).replace(hour=9, tzinfo=dt.UTC).timestamp()
+
+
+def milestone(period: str, day: str, entry_id: str) -> dict[str, Any]:
+    return {
+        "period": period, "milestone": "published", "action": "declare", "author": "ops", "at": stamp(day),
+        "evidence": "figures checked", "entry_id": entry_id, "undoes": "",
+    }  # fmt: skip
+
+
+def measured(**more: Any) -> dict[str, Any]:  # noqa: ANN401 - TOML values
+    keys: dict[str, Any] = {
+        "revisions": "quality/revisions.json",
+        "milestones": "quality/milestones.json",
+        "deliveries": [
+            {"period": "2026-10", "milestone": "published", "deadline": "2026-11-05"},
+            {"period": "2026-11", "milestone": "published", "deadline": "2026-12-03", "cause": "upstream file late"},
+            {"period": "2026-09", "milestone": "published", "deadline": "2026-10-05"},
+        ],
+    }
+    return declaration(**{**keys, **more})
+
+
+def measured_project(tmp_path: Path) -> Path:
+    root = project(tmp_path)
+    (root / "quality").mkdir()
+    revisions = [
+        {"table": "sales", "period": "2026-11", "value": 200, "version": 7, "at": "2026-12-01"},
+        {"table": "sales", "period": "2026-11", "value": 210, "version": 9, "at": "2026-12-04"},
+        {"table": "visits", "period": "2026-11", "value": 40, "version": 2, "at": "2026-12-01"},
+        {"table": "sales", "value": 1},
+    ]
+    (root / "quality" / "revisions.json").write_text(json.dumps(revisions))
+    entries = [milestone("2026-10", "2026-11-05", "a1"), milestone("2026-09", "2026-10-08", "a2")]
+    (root / "quality" / "milestones.json").write_text(json.dumps({"period": "any", "entries": entries}))
+    return root
+
+
+def test_grid_carries_the_revision_and_delivery_measures(tmp_path: Path) -> None:
+    grid = panel().grid(context(measured_project(tmp_path), measured()), {})
+    revisions = grid["revisions"]
+    assert (revisions["ledger"], revisions["unreadable"]) == ("quality/revisions.json", 1)
+    sales, visits = revisions["tables"]
+    assert (sales["table"], sales["revised"], sales["max_relative"]) == ("sales", 1, pytest.approx(0.05))
+    period = sales["periods"][0]
+    assert (period["first"], period["first_version"], period["revised"], period["revised_version"]) == (200, 7, 210, 9)
+    assert (visits["table"], visits["revised"]) == ("visits", 0)
+    deliveries = grid["deliveries"]
+    assert deliveries["milestones"] == "quality/milestones.json"
+    found = [(d["period"], d["state"], d["delay_days"], d["cause"], d["uncaused"]) for d in deliveries["items"]]
+    assert found == [
+        ("2026-10", "on_time", 0, "", False),
+        ("2026-11", "overdue", 2, "upstream file late", False),
+        ("2026-09", "late", 3, "", True),
+    ]
+
+
+def test_without_measure_keys_the_grid_has_empty_measures(tmp_path: Path) -> None:
+    root = project(tmp_path)
+    grid = panel().grid(context(root), {})
+    assert grid["revisions"] == {"tables": [], "unreadable": 0, "ledger": ""}
+    assert grid["deliveries"] == {"items": [], "milestones": ""}
+    assert "deliveries" not in panel().summary(context(root)).text
+
+
+def test_summary_counts_late_deliveries_and_an_uncaused_delay_needs_attention(tmp_path: Path) -> None:
+    root = measured_project(tmp_path)
+    (root / "ledger.json").write_text(json.dumps([{"ref": "ok", "status": "pass", "at": "2026-12-05"}]))
+    clean = {
+        "dimensions": ["completeness"],
+        "ledger": "ledger.json",
+        "evidence": [{"id": "c1", "dimension": "completeness", "kind": "check", "ref": "ok"}],
+        "milestones": "quality/milestones.json",
+    }
+    caused = [{"period": "2026-09", "milestone": "published", "deadline": "2026-10-05", "cause": "late input"}]
+    ok = panel().summary(context(root, {**clean, "deliveries": caused}))
+    assert ok.state == "ok"
+    assert "1 of 1 deliveries late or overdue, 0 without a cause" in ok.text
+    uncaused = [{"period": "2026-09", "milestone": "published", "deadline": "2026-10-05"}]
+    late = panel().summary(context(root, {**clean, "deliveries": uncaused}))
+    assert late.state == "attention"
+    assert "1 without a cause" in late.text
+
+
+def test_measure_files_outside_the_project_are_not_read(tmp_path: Path) -> None:
+    (tmp_path / "inside").mkdir()
+    root = measured_project(tmp_path / "inside")
+    (tmp_path / "outside.json").write_text(json.dumps([{"table": "t", "period": "p", "value": 1, "at": "2026-12-01"}]))
+    grid = panel().grid(context(root, measured(revisions="../outside.json", milestones="../outside.json")), {})
+    assert grid["revisions"]["tables"] == []
+    assert [d["state"] for d in grid["deliveries"]["items"]] == ["overdue", "overdue", "overdue"]
+
+
+def test_an_invalid_delivery_makes_the_panel_unavailable(tmp_path: Path) -> None:
+    bad = measured(deliveries=[{"period": "p", "milestone": "m", "deadline": "soon"}])
+    assert "deadline must be a YYYY-MM-DD" in (PANEL.available(context(project(tmp_path), bad)) or "")
