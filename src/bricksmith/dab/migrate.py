@@ -4,8 +4,9 @@ A migration compares two ownership maps of one project: **before**, the ``bundle
 revision currently deployed, and **after**, the ownership the working tree computes now. Every address whose unit
 changed is a :class:`Move`; it carries the identity ``bundle deployment bind`` needs, derived offline from the current
 assembly. :func:`plan` orders the steps and counts the moves that would be recreated instead of moved; nothing here
-calls a workspace. :func:`resolve` and :func:`execute` are the ``--apply`` half: every identity resolves before the
-first unbind, and the Databricks CLI's own ``bundle deployment unbind``/``bind`` move the state.
+calls a workspace. :func:`resolve` and :func:`execute` are the ``--apply`` half: every job name and Genie title
+resolves before the first unbind (catalog, schema, volume and declared Genie ids are taken as-is), and the Databricks
+CLI's own ``bundle deployment unbind``/``bind`` move the state.
 """
 
 from __future__ import annotations
@@ -192,8 +193,9 @@ def parse_before(units: Sequence[object], path: Path | str = "--from") -> Before
 def project_before(assembly: Assembly) -> Before:
     """Return the ownership of a project with no units: the project-root bundle owns every address of ``assembly``.
 
-    The working tree stands for what that bundle deployed; an address it never deployed fails to resolve at
-    ``--apply`` before the first unbind.
+    The working tree stands for what that bundle deployed. Only a job or a Genie space matched by title that it never
+    deployed fails to resolve at ``--apply`` before the first unbind; a catalog, schema, volume or declared Genie id
+    is bound as-is, so the CLI refuses one it never deployed at its own step.
     """
     return Before(dict.fromkeys(assembly.owners, PROJECT_UNIT), {PROJECT_UNIT: "."})
 
@@ -272,6 +274,9 @@ def resolve(
     remote: Callable[[], Iterable[tuple[str, str]]],
 ) -> dict[str, str]:
     """Return the remote id of every movable resource, by address, before anything is unbound.
+
+    Only a job name and a Genie title are proven against the workspace here; a catalog, schema, volume or declared
+    Genie id is taken as-is, offline, and is not proven deployed.
 
     ``job_ids`` resolves job names (mapped to the unit that deploys them) to ids and refuses a missing or repeated
     name; ``remote`` lists ``(space id, title)`` of the workspace's Genie spaces and runs only when a space binds by
