@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
+from bricksmith.agentpack.guardrails import INVENTORY, Guardrail, check_guardrails, find_hooks, payload_roots
 from bricksmith.agentpack.install import HARNESSES, InstallPlan, apply_install, discover, plan_install
 from bricksmith.agentpack.lint import Finding, LintReport, lint_pack, shipped_pack
 
 __all__ = [
     "HARNESSES",
+    "INVENTORY",
     "Finding",
+    "Guardrail",
     "InstallPlan",
     "LintReport",
     "apply_install",
+    "check_guardrails",
     "discover",
+    "find_hooks",
     "lint_pack",
+    "payload_roots",
     "plan_install",
     "shipped_pack",
 ]
