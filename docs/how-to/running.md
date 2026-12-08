@@ -847,9 +847,19 @@ cost per hour) on the `bricksmith.runner.launcher` logger and, given a `RunEvent
 from bricksmith.runner.launcher import ClassPolicy, LauncherSettings, ThreadWorkerPool, run_launcher, stoppable_wait
 from bricksmith.runner.queue import run_worker
 
+
 def work(worker_id, stopped):
-    return run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io,
-                      worker_id=worker_id, wait=stoppable_wait(stopped))
+    return run_worker(
+        plan,
+        store,
+        run_id=run_id,
+        project_root=root,
+        execution=ctx,
+        table_io=io,
+        worker_id=worker_id,
+        wait=stoppable_wait(stopped),
+    )
+
 
 settings = LauncherSettings(12.0, {"default": ClassPolicy(startup_seconds=90, rate_per_hour=2.5, max_workers=6)})
 run_launcher(plan, store, ThreadWorkerPool(work), run_id=run_id, settings=settings, durations=durations)
