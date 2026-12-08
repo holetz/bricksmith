@@ -7,7 +7,7 @@ import math
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from bricksmith.reports.barrier import DEFAULT_SENSITIVE_LEVELS, ReportRefused, check_report
+from bricksmith.reports.barrier import DEFAULT_SENSITIVE_LEVELS, ReportRefused, check_report, unknown_block_finding
 from bricksmith.reports.model import Chart, Table
 
 if TYPE_CHECKING:
@@ -94,6 +94,19 @@ def _chart(block: Chart) -> str:
     return f'<h2>{_e(block.title)}</h2>{"".join(parts)}<div class="legend">{legend}</div>'
 
 
+def _blocks_html(report: Report) -> str:
+    """Draw every block; a block that is neither a table nor a chart is refused, never drawn."""
+    parts: list[str] = []
+    for block in report.blocks:
+        if isinstance(block, Table):
+            parts.append(_table(block))
+        elif isinstance(block, Chart):
+            parts.append(_chart(block))
+        else:
+            raise ReportRefused([unknown_block_finding(block)])
+    return "".join(parts)
+
+
 def render_report(
     report: Report,
     registry: Registry,
@@ -106,7 +119,7 @@ def render_report(
     refused, released = check_report(report, registry, decisions, sensitive_levels=sensitive_levels, today=today)
     if refused:
         raise ReportRefused(refused)
-    blocks = "".join(_table(b) if isinstance(b, Table) else _chart(b) for b in report.blocks)
+    blocks = _blocks_html(report)
     checked = sum(len(sources) for block in report.blocks for sources in _block_sources(block))
     footer = f'<p class="note">{checked} sources checked against the registry.</p>'
     if released:

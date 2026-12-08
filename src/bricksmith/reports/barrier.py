@@ -126,6 +126,13 @@ def _refusal(source: str, registry: Registry, levels: tuple[str, ...]) -> tuple[
     return None
 
 
+def unknown_block_finding(block: object) -> Finding:
+    """Return the refusal for a block that is neither a ``Table`` nor a ``Chart``."""
+    title = getattr(block, "title", None)
+    name = title if isinstance(title, str) and title else type(block).__name__
+    return Finding("report.shape", f"{name} / block", UNBOUND, f"unknown block kind '{type(block).__name__}'")
+
+
 def check_report(
     report: Report,
     registry: Registry,
@@ -164,8 +171,14 @@ def check_report(
 
 
 def _shape_findings(report: Report) -> Iterator[Finding]:
-    """Refuse every table row whose width differs from the declared columns; no decision releases it."""
+    """Refuse an unknown block kind and every table row whose width differs from the declared columns.
+
+    No decision releases either: a block the barrier cannot read is never drawn.
+    """
     for block in report.blocks:
+        if not isinstance(block, Table | Chart):
+            yield unknown_block_finding(block)
+            continue
         if not isinstance(block, Table):
             continue
         width = len(block.columns)
