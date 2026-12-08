@@ -53,10 +53,18 @@ def _matches(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
     return left[-size:] == right[-size:]
 
 
-def _normalize(statement: str) -> str:
-    """Return ``statement`` without comments, identifier quotes and whitespace around dots, case-folded."""
-    text = _COMMENT.sub(" ", statement).replace("`", "").replace('"', "")
-    return _DOT.sub(".", text).casefold()
+def _readings(statement: str) -> tuple[str, ...]:
+    """Return every case-folded reading of ``statement`` a table name may hide in.
+
+    The text is read with and without its comments (a comment marker may sit inside a string literal, which a text
+    check cannot tell apart), and with identifier quotes dropped or turned into spaces, whitespace around dots
+    collapsed. Matching on all of them only ever adds refusals.
+    """
+    return tuple(
+        _DOT.sub(".", text.replace("`", mark).replace('"', mark)).casefold()
+        for text in (statement, _COMMENT.sub(" ", statement))
+        for mark in ("", " ")
+    )
 
 
 def plain_column(name: object) -> str:
@@ -167,16 +175,19 @@ class Scope:
         scope = self.slice()
         if scope is None or scope.everything:
             return
-        text = _normalize(statement)
-        chains = {_parts(chain) for pattern in _CHAINS for chain in pattern.findall(text)}
+        readings = _readings(statement)
+        chains = {_parts(chain) for text in readings for pattern in _CHAINS for chain in pattern.findall(text)}
         # A trailing part of a chain may be a column (``orders.region``), so each leading run is a candidate table.
         references = {chain[:end] for chain in chains for end in range(1, len(chain) + 1)}
+        # The literal spelling of a name or alias, anywhere in the text, still refuses as it always did.
+        plain = statement.replace("`", "").casefold()
         named = sorted(
             {
                 key
                 for key in scope.tables
-                for name in self._names(key)
-                if any(_matches(reference, name) for reference in references)
+                for alias in (key, *self._aliases(key))
+                if any(_matches(reference, _parts(alias)) for reference in references)
+                or re.search(rf"(?<![\w.]){re.escape(alias.casefold())}(?![\w.])", plain)
             }
         )
         if named:

@@ -141,6 +141,19 @@ def test_free_sql_naming_a_sliced_table_with_spacing_comments_or_partial_qualifi
         chosen.refuse(sql)
 
 
+def test_a_comment_marker_inside_a_string_literal_never_hides_a_sliced_table(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT '--', * FROM main.shop.orders",
+        "SELECT '/*', x FROM main.shop.orders WHERE c='*/'",
+        'SELECT "--", * FROM main.shop.orders',
+        "SELECT '--' AS a, * FROM main . shop . orders",
+        'SELECT "a"main.shop.orders',
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+
+
 def test_names_are_plain_identifiers() -> None:
     assert plain_table("a.b.c") == "a.b.c"
     assert plain_column("region_code") == "region_code"
