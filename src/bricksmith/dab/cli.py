@@ -922,6 +922,32 @@ def _genie_doctor(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if broken else EXIT_OK
 
 
+def _genie_retire(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_feedback, genie_retire  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415
+    from bricksmith.monitor.cli import load_rows  # noqa: PLC0415
+
+    project = Path(args.project).resolve()
+    _name, spec = genie_feedback.find_declaration(project, load_settings(project).genie_spaces, args.agent)
+    port = genie_retire.connect(context_from_args(args))
+    space_id = genie_retire.resolve(port, spec.title, args.space_id)
+    history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
+    messages = load_rows(args.messages) if args.messages else None
+    plan = genie_retire.plan_retirement(project, spec.key, space_id, history=history, messages=messages)
+    payload: dict[str, object] = {**plan.to_dict(project), "applied": False}
+    if not args.apply:
+        emit(args, payload, f"{plan.to_text(project)}\npreview: nothing written or trashed (pass --apply to retire)")
+        return EXIT_OK
+    record = genie_retire.retire(project, plan, port, messages)
+    payload["applied"] = True
+    emit(
+        args,
+        payload,
+        f"{plan.to_text(project)}\nexported and trashed {space_id}; recorded in {record.relative_to(project)}",
+    )
+    return EXIT_OK
+
+
 def _genie_rows(args: argparse.Namespace, project: Path) -> list[dict[str, object]]:
     """Return the triage rows: ``--feedback`` table rows, ``--triage``, else ``[portal.genie] triage_path``."""
     from bricksmith.monitor.cli import load_rows  # noqa: PLC0415 - keeps parser construction light
@@ -1025,6 +1051,22 @@ def _register_genie_doctor(commands: argparse._SubParsersAction[argparse.Argumen
     command.add_argument("--max-error-rate", type=float, default=0.1, help="highest acceptable failed-message share")
     command.add_argument("--window-days", type=float, default=7.0, help="days of messages the error rate covers")
     command.set_defaults(handler=_genie_doctor)
+
+
+def _register_genie_retire(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-retire",
+        help="export a deployed Genie agent's body, declaration, benchmarks and usage, then trash it and record it "
+        "(preview by default)",
+        parents=[global_parent()],
+    )
+    command.add_argument("agent", help="key of the declared agent ([bundle] genie_spaces)")
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
+    command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<agent>)")
+    command.add_argument("--messages", help="rows of the Genie usage `messages` table (.csv or .jsonl) to export")
+    command.add_argument("--apply", action="store_true", help="export, trash and record (default: preview)")
+    command.set_defaults(handler=_genie_retire)
 
 
 def _register_genie_import(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -1162,6 +1204,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _register_genie_rollback(commands)
     _register_genie_import(commands)
     _register_genie_doctor(commands)
+    _register_genie_retire(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
