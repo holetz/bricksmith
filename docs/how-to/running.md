@@ -805,6 +805,61 @@ gives `observe`, `estimates` and `simulate`.
 The recorded arrival includes any wait for ready work, so it is an upper bound of a worker's startup. Tasks run on
 threads of one process count as one worker. This is proven with synthetic plans and run logs.
 
+### Launching workers elastically
+
+A fixed pool keeps every worker until the run ends, idle or not. The elastic launcher decides, cycle by cycle and per
+worker class, how many workers the queue needs, and never lets their cost per hour exceed a ceiling you declare:
+
+- **Start.** The backlog of a class is the expected seconds of its ready tasks that no idle or starting worker will
+  take. One more worker starts only while the backlog divided by (alive + starting + 1) workers exceeds the class's
+  startup: ten ready five-second tasks with a one-minute startup run on one worker. A class's `max_workers` caps it.
+- **Critical path.** A ready task on the critical path (the longest remaining path among unfinished tasks) starts a
+  worker even below that threshold when no worker serves the critical path.
+- **Holds.** A pending task is imminent when every unfinished dependency is running, none has overrun its estimate
+  and the latest is expected to end within the class's startup. Imminent tasks are covered first by starting
+  workers, then by busy workers expected to finish before them, then by idle workers held for them; one imminent
+  task and four idle workers hold one and stop three. Holds are recomputed every cycle, so a hold expires as soon as
+  a dependency overruns its estimate. Every other idle worker stops.
+- **Ceiling.** The cost per hour is each class's rate times its alive and starting workers. A start is admitted only
+  within the ceiling, critical-path starts first. A busy or starting worker is never stopped; when a lowered ceiling
+  is already exceeded, held workers stop too and the cycle reports that it stays over the ceiling.
+
+Expected seconds are the run log's medians (`durations_from_runs`), which keep every successful record, quick ones
+included, so a quick task never inherits a long estimate.
+
+Validate the launcher on a recorded run before using it. `--elastic` replays the run with the launcher and with the
+fixed pool (sized by `--max-workers`, or `--workers`) and prints both, with the wall-time and idle-hour differences
+and the highest cost per hour reached:
+
+```bash
+bricksmith run simulate --plan plan.json --elastic --ceiling 12 --rate 2.5 --max-workers 6
+bricksmith run simulate --plan plan.json --elastic --ceiling 12 --rate big=8 --rate 2.5 --startup 90 --json
+```
+
+Each class's startup is the median arrival of its recorded workers (`--startup` replaces it); a class without a rate
+costs nothing. A ceiling that admits no worker while work is pending is refused.
+
+From Python, `decide` returns one cycle for a snapshot of the queue, and `run_launcher` drives a worker pool over a
+frozen queue until every row is terminal, logging each cycle (its starts, holds and stops with their reasons, and the
+cost per hour) on the `bricksmith.runner.launcher` logger and, given a `RunEvents`, as a `launcher_cycle` event:
+
+```python
+from bricksmith.runner.launcher import ClassPolicy, LauncherSettings, ThreadWorkerPool, run_launcher, stoppable_wait
+from bricksmith.runner.queue import run_worker
+
+def work(worker_id, stopped):
+    return run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io,
+                      worker_id=worker_id, wait=stoppable_wait(stopped))
+
+settings = LauncherSettings(12.0, {"default": ClassPolicy(startup_seconds=90, rate_per_hour=2.5, max_workers=6)})
+run_launcher(plan, store, ThreadWorkerPool(work), run_id=run_id, settings=settings, durations=durations)
+```
+
+The pool is a port (`workers`, `start`, `stop`): `ThreadWorkerPool` runs workers on threads of this process and
+stops an idle one through its `wait`. A worker counts as starting until it claims a task or its startup elapsed. A
+pool that submits workers as serverless jobs is not shipped yet; the launcher is proven with synthetic queues and in
+the simulator, not on a workspace.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
