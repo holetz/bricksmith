@@ -68,6 +68,13 @@ estimate is given and `measured` is above `estimate * run_cost_alert_factor`. Th
 for example the usage provider below; the check never queries billing. Send the alerts through the notifier of
 [operations](operations.md).
 
+The run loop enforces the ceiling. `run_plan(..., cost_ceiling=..., measured_cost=...)` takes the ceiling and a
+callable returning the run's cost so far; once the measured cost exceeds the ceiling no task starts, the pending tasks
+end `not-run` with the reason `cost ceiling of N reached`, and the `run_cost_ceiling` alert is delivered through the
+run's `notifier` when one is set. A ceiling without a measure, or one that is not positive, is refused before the run
+starts. On the command line, `run apply --rate PER_HOUR` reads `max_run_cost` and measures the cost as elapsed time
+times the rate; see [jobs and runs](jobs-and-runs.md#stop-a-run-on-its-cost-ceiling).
+
 ## Use the usage provider in a run report
 
 `SystemTablesUsageProvider` implements the `UsageProvider` protocol of [operations](operations.md): a task's usage is
