@@ -194,3 +194,26 @@ def test_the_watcher_config_refuses_what_it_does_not_know(tmp_path: Path, body: 
 
     with pytest.raises(OpsConfigError):
         load_watcher_config(tmp_path)
+
+
+def test_the_watcher_table_coexists_with_the_other_ops_tables(tmp_path: Path) -> None:
+    from bricksmith.ops import load_ops_config  # noqa: PLC0415
+
+    (tmp_path / "bricksmith.toml").write_text(
+        '[ops.watcher]\nmode = "notify"\n\n[[ops.inputs]]\ntable = "main.src.orders_{period}"\nslice = "north"\n'
+    )
+
+    assert load_watcher_config(tmp_path).mode == "notify"
+    assert load_ops_config(tmp_path).inputs[0].slice == "north"
+
+
+@pytest.mark.parametrize(
+    ("template", "scope", "expected"),
+    [
+        ("run {period}", WatchScope("2026-11"), "run 2026-11"),
+        ("run {period} {slice}", WatchScope("2026-11", "north"), "run 2026-11 north"),
+        ("run {period}", WatchScope("2026-11", "north"), "run 2026-11 --slice north"),
+    ],
+)
+def test_the_command_fills_the_scope(template: str, scope: WatchScope, expected: str) -> None:
+    assert WatcherConfig(command=template).command_for(scope) == expected
