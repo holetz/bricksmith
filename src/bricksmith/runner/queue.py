@@ -45,7 +45,7 @@ from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
@@ -420,6 +420,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     exit_process: Callable[[int], object] = os._exit,
     budget: AttemptBudget | None = None,
     revision_policy: RevisionPolicy | None = None,
+    worker_class: str | None = None,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -449,9 +450,15 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     differ (:func:`bricksmith.runner.queue_revision.decide`): refused, it returns at once with no claim; adopted, it
     runs the frozen rows with ``plan``'s entries; pinned, with the opening revision's plan and code. The decision is
     logged and returned on ``WorkerSummary.revision``.
+
+    With ``worker_class`` the worker claims only rows whose plan entry declares that class (``ops = {"worker_class":
+    NAME}``, default ``default``; :func:`bricksmith.runner.simulate.worker_class`) and returns once none of them is left
+    unfinished, so a multi-node worker never takes a light task and a light worker never takes the exclusive one.
+    Without it the worker claims any row and returns when every row is finished.
     """
     from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
     from bricksmith.runner.queue_revision import decide  # noqa: PLC0415 - the policy imports this module
+    from bricksmith.runner.simulate import worker_class as class_of  # noqa: PLC0415 - simulate imports this module
     from bricksmith.storage.provenance import code_revision  # noqa: PLC0415 - only a worker reads the commit
 
     if lease_seconds <= 0 or poll_seconds < 0:
@@ -464,6 +471,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
         return WorkerSummary(owner, revision=setup.decision)
     plan, project_root, options["revision"] = setup.plan, setup.root, setup.revision
     entries = {e.task_id: e for e in plan.entries}
+    mine = {t for t, e in entries.items() if worker_class is None or class_of(e) == worker_class}
     execute = task_worker(
         plan, project_root=project_root, execution=execution, table_io=table_io, run_id=run_id, **options
     )
@@ -475,11 +483,11 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
         rows = _checked_rows(setup.fingerprint, store, run_id)
         if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
             continue
-        finished = all(r.state in TERMINAL for r in rows)
+        finished = all(r.state in TERMINAL for r in rows if r.task_id in mine)
         if finished or (budget is not None and budget.queue_spent(rows)):
             tallies = (tuple(ran), tuple(lost), tuple(timed_out))
             return WorkerSummary(owner, *tallies, exhausted=not finished, revision=setup.decision)
-        claimed = lease.claim(rows)
+        claimed = lease.claim(rows, mine)
         if claimed is None:
             wait(poll_seconds)
             continue
@@ -606,10 +614,12 @@ class _Lease:
     seconds: float
     clock: Callable[[], float]
 
-    def claim(self, rows: Sequence[QueueRow]) -> tuple[QueueRow, str] | None:
-        """Claim the first ready row this worker wins; ``None`` when there is none to win now."""
+    def claim(self, rows: Sequence[QueueRow], among: Collection[str] | None = None) -> tuple[QueueRow, str] | None:
+        """Claim the first ready row this worker wins, among the task ids ``among`` when given; else ``None``."""
         now = self.clock()
         for row in _ready(rows, now):
+            if among is not None and row.task_id not in among:
+                continue
             fence = uuid.uuid4().hex
             try:
                 self.store.claim(row, now=now, owner=self.owner, fence=fence, lease_until=now + self.seconds)
