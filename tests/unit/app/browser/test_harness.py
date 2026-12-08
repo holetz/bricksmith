@@ -2,11 +2,36 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import time
+import warnings
+from typing import TYPE_CHECKING, Any
+
+import pytest
+
+from tests.unit.app.browser.conftest import FirstRenderRetried
 
 if TYPE_CHECKING:
     from tests.unit.app.browser.conftest import Session
     from tests.unit.app.browser.harness import Harness
+
+MODULE = "/static/js/detail.js"
+
+
+def _break(session: Session, path: str, times: int, *, status: int = 0) -> list[str]:
+    """Answer the first ``times`` requests of ``path`` with a reset (or ``status``); return one entry per request."""
+    seen: list[str] = []
+
+    def handle(route: Any) -> None:  # noqa: ANN401 - Playwright's route
+        seen.append(route.request.url)
+        if len(seen) > times:
+            route.continue_()
+        elif status:
+            route.fulfill(status=status, body="")
+        else:
+            route.abort("connectionreset")
+
+    session.page.route(f"**{path}", handle)
+    return seen
 
 
 def test_the_fakes_answer_the_overview_of_both_monitors(session: Session, harness: Harness) -> None:
@@ -30,3 +55,40 @@ def test_reads_in_flight_are_counted(session: Session, harness: Harness) -> None
     for path in ("series", "alerts", "runs"):
         session.page.evaluate("path => fetch(path)", f"/api/stability/{path}?name=orders")
     assert {"alerts", "runs", "series"} <= set(harness.probe.reads)
+
+
+def test_a_module_reset_once_is_opened_again_with_a_warning_and_renders(session: Session, harness: Harness) -> None:
+    seen = _break(session, MODULE, 1)
+    with pytest.warns(FirstRenderRetried, match="detail.js"):
+        session.open(harness.url + "/#/stability/orders/alerts")
+    assert len(seen) == 2
+    assert session.page.locator("[data-test=detail]").count() == 1
+    assert session.console == []  # the lost attempt's console went into the warning
+
+
+def test_a_module_reset_every_time_fails_at_once_with_the_evidence(session: Session, harness: Harness) -> None:
+    _break(session, MODULE, 99)
+    started = time.monotonic()
+    with pytest.raises(pytest.fail.Exception, match=r"did not render .*detail\.js net::ERR_CONNECTION_RESET"):  # noqa: SIM117
+        with pytest.warns(FirstRenderRetried):
+            session.open(harness.url + "/#/stability/orders/alerts")
+    assert time.monotonic() - started < 20  # decided at load, never after a selector deadline
+
+
+def test_a_missing_module_fails_without_a_retry(session: Session, harness: Harness) -> None:
+    seen = _break(session, MODULE, 99, status=404)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FirstRenderRetried)
+        with pytest.raises(pytest.fail.Exception, match=r"detail\.js 404"):
+            session.open(harness.url)
+    assert len(seen) == 1
+
+
+def test_a_lost_stylesheet_or_read_does_not_reopen_the_page(session: Session, harness: Harness) -> None:
+    sheet, read = _break(session, "/static/app.css", 99), _break(session, "/api/overview", 99)
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", FirstRenderRetried)
+        session.open(harness.url)
+    assert len(sheet) == 1
+    assert len(read) >= 1
+    assert session.page.locator("#root > *").count() > 0
