@@ -27,7 +27,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.errors import ValidationError
 from bricksmith.plan.model import RUN
-from bricksmith.runner.queue import SKIPPED
+from bricksmith.runner.queue import EXCLUDED, SKIPPED
 from bricksmith.storage.provenance import UNKNOWN
 
 if TYPE_CHECKING:
@@ -136,7 +136,9 @@ def compatibility(rows: Sequence[QueueRow], plan: Plan) -> str:
         entry = entries.get(row.task_id)
         if entry is None:
             return f"{row.task_id} is no longer in the plan"
-        if (row.state == SKIPPED) != (entry.action != RUN):
+        # An operator-excluded row is a run entry the operator took out of this run, so the new plan must still run it.
+        frozen_skipped = row.state == SKIPPED and row.origin != EXCLUDED
+        if frozen_skipped != (entry.action != RUN):
             return f"{row.task_id} is {'run' if entry.action == RUN else 'skipped'} by the new plan"
         depends = {d for d in entry.depends_on if d in entries}
         if depends != set(row.depends_on):
@@ -169,7 +171,7 @@ def decide(  # noqa: PLR0913 - the queue, the worker and the policy
 
     if not opened:
         return setup(LEGACY)
-    if running == opened:
+    if running == opened and not _unreproducible(running):
         return setup(SAME)
     if chosen.mode == ADOPT_IF_COMPATIBLE:
         reason = compatibility(rows, plan)
@@ -180,9 +182,14 @@ def decide(  # noqa: PLR0913 - the queue, the worker and the policy
     return setup(REFUSED, "the policy refuses another revision")
 
 
+def _unreproducible(revision: str) -> bool:
+    """Tell whether ``revision`` names no reproducible code: an ``unknown`` or ``+dirty`` revision is never the same."""
+    return revision == UNKNOWN or revision.endswith("+dirty")
+
+
 def _pin(artifact: Callable[[str], PinnedRevision], opened: str, fingerprint: str) -> tuple[PinnedRevision | None, str]:
     """Return the opening revision's artifact, or ``None`` and why it cannot be pinned."""
-    if opened == UNKNOWN or opened.endswith("+dirty"):
+    if _unreproducible(opened):
         return None, f"the opening revision {opened} cannot be pinned"
     try:
         pinned = artifact(opened)
