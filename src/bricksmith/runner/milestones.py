@@ -157,17 +157,15 @@ def standing(entries: Iterable[MilestoneEntry]) -> dict[str, MilestoneEntry]:
 
     A declaration makes its milestone stand; an undo whose ``undoes`` is that declaration cancels it, wherever it falls
     in time (the undo names its target, so clock skew between declarers cannot cancel the wrong one). A milestone may
-    be declared again after an undo.
+    be declared again after an undo, whatever clock the new declaration carries: a cancelled declaration never stood, so
+    it removes nothing.
     """
     found = ordered(entries)
     cancelled = {e.undoes for e in found if e.action == UNDO}
     current: dict[str, MilestoneEntry] = {}
     for entry in found:
-        if entry.action == DECLARE:
-            if entry.entry_id in cancelled:
-                current.pop(entry.milestone, None)
-            else:
-                current[entry.milestone] = entry
+        if entry.action == DECLARE and entry.entry_id not in cancelled:
+            current[entry.milestone] = entry
     return current
 
 
