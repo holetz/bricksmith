@@ -3,7 +3,7 @@ type: how-to
 title: "Agent skills"
 description: "How to write router skills over the public CLI, check them with bricksmith agents lint and install them in Claude Code, OpenCode, Codex and VS Code with bricksmith agents install: shapes, rules AP001–AP012, budgets and the five shipped skills."
 resource: "src/bricksmith/agentpack/**"
-timestamp: "2026-12-07T19:50:00-03:00"
+timestamp: "2026-12-08T13:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -126,3 +126,24 @@ A plan with a conflict writes nothing and exits 4; a missing `--project` directo
 registered server runs `bricksmith-mcp --project .` (`${workspaceFolder}` in VS Code), plus `--env` and `--warehouse`
 from `--mcp-env` and `--mcp-warehouse`. A load test installs into a temporary project for each harness and reads it
 back the way that harness does; whether a given harness version lists the skills live is not proved by it.
+
+## Hooks and the guardrail inventory
+
+A hook is only a faster message: harnesses differ in which hooks they run, so a guardrail that matters is also a
+refusal of a registered command, which binds every harness and every person. Everything the library ships to a
+project (this pack, the project template, the plugins) therefore holds no hook that lacks a mapped refusal.
+
+`bricksmith.agentpack.INVENTORY` lists each shippable hook id with the command that refuses the same thing, the exit
+code it returns and the test that runs that refusal with no hook anywhere:
+
+| Hook | Refusal | Exit |
+| --- | --- | --- |
+| `compute-policy` | `bricksmith bundle apply <plan> --apply --json` on a compute the target does not allow | 4 |
+| `registry-override` | `bricksmith registry check --json` on a column type that bypasses the registry | 4 |
+
+`check_guardrails` scans a payload for hook declarations (a file in a `hooks` or `.githooks` directory, a
+`hooks.json`, a `hooks` object in a `settings*.json`, a `.pre-commit-config.yaml` hook `id`) and returns `GR001` for
+a hook with no inventory entry, `GR002` for a refusal that is not a registered command and `GR003` for a proof test
+that does not exist. The test suite runs it over the shipped payload, so adding a hook without its refusal fails in
+the same change. A guard with no CLI refusal (a branch switch in a shared checkout, say) belongs to the harness and
+is not shipped as a hook.
