@@ -211,6 +211,7 @@ class ClusterResource(_Record):
     policy_id: str = ""
     spark_conf: dict[str, str] = field(default_factory=dict)
     custom_tags: dict[str, str] = field(default_factory=dict)
+    spot_executors: str = ""
 
 
 @dataclass(frozen=True)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -39,6 +40,8 @@ def test_a_cluster_is_parsed_with_its_defaults() -> None:
         ({"min_workers": 2}, "autoscale needs"),
         ({"num_workers": -1}, "non-negative"),
         ({"spark_conf": {"a": 1}}, "must be strings"),
+        ({"spot_executors": "oracle", "num_workers": 2}, "spot_executors must be one of"),
+        ({"spot_executors": "aws", "single_node": True}, "a single_node cluster has none"),
     ],
 )
 def test_a_malformed_cluster_fails_when_the_project_is_read(extra: dict[str, object], message: str) -> None:
@@ -206,3 +209,44 @@ def test_the_native_bundle_job_accepts_the_clustered_form(tmp_path: Path) -> Non
     job = bundles.Job.from_dict(job_dict(resources.job("a")))
     assert job.job_clusters
     assert job.job_clusters[0].job_cluster_key == "heavy"
+
+
+@pytest.mark.parametrize(
+    ("cloud", "key", "availability"),
+    [
+        ("aws", "aws_attributes", "SPOT_WITH_FALLBACK"),
+        ("azure", "azure_attributes", "SPOT_WITH_FALLBACK_AZURE"),
+        ("gcp", "gcp_attributes", "PREEMPTIBLE_WITH_FALLBACK_GCP"),
+    ],
+)
+def test_spot_executors_keep_the_driver_on_demand(tmp_path: Path, cloud: str, key: str, availability: str) -> None:
+    cluster = clustered(tmp_path, f'num_workers = 4\nspot_executors = "{cloud}"\n')["job_clusters"][0]["new_cluster"]
+    assert cluster[key] == {"availability": availability, "first_on_demand": 1}
+    assert cluster["num_workers"] == 4
+    assert not {"aws_attributes", "azure_attributes", "gcp_attributes"} - {key} & cluster.keys()
+
+
+def test_a_cluster_without_spot_executors_renders_byte_identical(tmp_path: Path) -> None:
+    spot = CLUSTER.replace("heavy", "wide") + 'num_workers = 4\nspot_executors = "aws"\n'
+    both = JOB + '\n[jobs.b]\nselect = ["main.sales.clean"]\ncluster = "wide"\n'
+    with_spot = build_resources(project(tmp_path / "with", CLUSTER + spot + both)).resources
+    alone = build_resources(project(tmp_path / "alone", CLUSTER + JOB)).resources
+    assert json.dumps(job_dict(with_spot.job("a")), sort_keys=True) == json.dumps(
+        job_dict(alone.job("a")), sort_keys=True
+    )
+    assert parse_settings(cluster_table()).clusters["heavy"].spot_executors == ""
+
+
+def test_the_snapshot_round_trips_spot_executors(tmp_path: Path) -> None:
+    resources = build_resources(project(tmp_path, CLUSTER + 'spot_executors = "gcp"\n' + JOB)).resources
+    assert ResourceSet.from_json(resources.to_json()) == resources
+    cluster = resources.job("a").cluster
+    assert cluster is not None
+    assert cluster.spot_executors == "gcp"
+
+
+def test_the_native_bundle_job_accepts_spot_executors(tmp_path: Path) -> None:
+    bundles = pytest.importorskip("databricks.bundles.jobs")
+    resources = build_resources(project(tmp_path, CLUSTER + 'spot_executors = "aws"\n' + JOB)).resources
+    job = bundles.Job.from_dict(job_dict(resources.job("a")))
+    assert job.job_clusters[0].new_cluster.aws_attributes is not None

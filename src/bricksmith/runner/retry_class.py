@@ -111,7 +111,8 @@ def diagnosis(error: BaseException, compute: str, attempt: int) -> dict[str, str
         "code": OUT_OF_MEMORY,
         "message": (
             f"out of memory on {compute} at attempt {attempt}; not retried on the same profile "
-            f"(raise the compute size or reduce the slice): {error}"
+            "(raise the compute size, reduce the slice, or route the task to a multi-node worker class with "
+            f'ops = {{"worker_class": NAME}}): {error}'
         ),
         "type": type(error).__name__,
     }

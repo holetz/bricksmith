@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import textwrap
 from typing import TYPE_CHECKING
 
@@ -11,6 +12,7 @@ from bricksmith.context import ExecutionContext
 from bricksmith.graph import load_graph
 from bricksmith.plan import build_plan
 from bricksmith.runner import InMemoryTableIO, RetryPolicy, apply_plan
+from bricksmith.runner.queue import FAILED, MemoryQueueStore, freeze_plan, run_worker
 from bricksmith.runner.retry_class import OUT_OF_MEMORY, is_out_of_memory
 from bricksmith.tasks import Task
 
@@ -87,3 +89,29 @@ def test_the_classifier_follows_the_cause_chain_and_ignores_the_bare_word() -> N
     outer.__cause__ = inner
     assert is_out_of_memory(outer)
     assert not is_out_of_memory(RuntimeError("memory table loaded"))
+
+
+def test_a_queue_task_out_of_memory_fails_after_one_claim_and_names_the_multi_node_route(tmp_path: Path) -> None:
+    root = _project(tmp_path)
+    plan = build_plan(load_graph(root))
+    store = MemoryQueueStore()
+    freeze_plan(plan, store, "r1")
+    calls: list[int] = []
+
+    def loader(*_: object) -> type[Task]:
+        class Body(Task):
+            def run(self, ctx: object) -> None:  # noqa: ARG002 - the task API
+                calls.append(1)
+                raise MemoryError
+
+        return Body
+
+    run_worker(
+        plan, store, run_id="r1", project_root=root, execution=CTX, table_io=InMemoryTableIO(), revision="rev",
+        poll_seconds=0, retry=RetryPolicy(max_attempts=3, delay=0), loader=loader, worker_class="default",
+    )  # fmt: skip
+    (row,) = store.rows("r1")
+    assert (row.state, row.claims, len(calls)) == (FAILED, 1, 1)
+    error = json.loads(row.result)["error"]
+    assert error["code"] == OUT_OF_MEMORY
+    assert "route the task to a multi-node worker class" in error["message"]
