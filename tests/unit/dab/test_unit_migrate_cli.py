@@ -245,6 +245,27 @@ def test_genie_spaces_resolve_by_title_and_are_never_guessed() -> None:
     assert migrate.resolve(declared, assembly, {}, job_ids=no_jobs, remote=remote()) == {"genie_spaces.sales": "s-9"}
 
 
+def test_offline_identities_are_taken_as_is_and_never_proven_deployed() -> None:
+    assembly = cast("Any", SimpleNamespace(resources=SimpleNamespace(genie_spaces=())))
+    schema = migrate.Move(
+        "schemas.never_deployed", "a", "units/a", "b", "units/b", migrate.Identity("schema", "main.never_deployed")
+    )
+    job = migrate.Move("jobs.nightly", "a", "units/a", "b", "units/b", migrate.Identity("name", "nightly"))
+    migration = migrate.Migration((job, schema), (), (), (), ("a", "b"))
+    asked: list[Mapping[str, str]] = []
+
+    def job_ids(wanted: Mapping[str, str]) -> dict[str, int]:
+        asked.append(wanted)
+        return {"nightly": 7}
+
+    def remote() -> list[tuple[str, str]]:
+        raise AssertionError("no space binds by title")
+
+    found = migrate.resolve(migration, assembly, {}, job_ids=job_ids, remote=remote)
+    assert found == {"jobs.nightly": "7", "schemas.never_deployed": "main.never_deployed"}
+    assert asked == [{"nightly": "b"}]
+
+
 def run_from_project(
     root: Path,
     monkeypatch: pytest.MonkeyPatch,
