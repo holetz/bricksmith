@@ -1,0 +1,1 @@
+Milestone ledger: a stored time that is not a plausible timestamp no longer bases the next declaration's time or orders entries, a re-declaration recorded after an undo stands whatever clock it carries, and a gate closed because the ledger order cannot be told says why.
