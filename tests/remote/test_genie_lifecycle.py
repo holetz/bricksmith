@@ -205,13 +205,17 @@ class Lab:
         return self.cli("bundle", command, *args, "--project", str(self.root), target=target)
 
     def databricks(self, *args: str, cwd: Path | None = None) -> subprocess.CompletedProcess[str]:
-        """Run the Databricks CLI with the selected profile only; inherited ``DATABRICKS_*`` settings never reach it."""
+        """Run the Databricks CLI with the selected profile only; inherited ``DATABRICKS_*`` settings never reach it.
+
+        ``bundle`` commands run in the project; any other command runs beside it, because the CLI reads the project's
+        ``databricks.yml`` from the working directory and asks for a target there.
+        """
         base = {k: v for k, v in os.environ.items() if not k.startswith(("DATABRICKS_", "BUNDLE_VAR_"))}
         env = {**base, **auth_settings(self.context)}
         env.pop("DATABRICKS_SERVERLESS_COMPUTE_ID", None)
         return subprocess.run(
             ["databricks", *args],
-            cwd=cwd or self.root,
+            cwd=cwd or (self.root if args[0] == "bundle" else self.root.parent),
             env=env,
             capture_output=True,
             text=True,
@@ -301,23 +305,31 @@ class Lab:
         for target in ("ci", "prod"):
             with contextlib.suppress(Exception):
                 self.destroy_target(target)
-        self.databricks("workspace", "delete", self.marker_dir, "--recursive")
-        self.databricks("workspace", "delete", f"/Workspace/Users/{self.user}/.bundle/{self.bundle}", "--recursive")
+        problems: list[str] = []
+        for path in (self.marker_dir, f"/Workspace/Users/{self.user}/.bundle/{self.bundle}"):
+            done = self.databricks("workspace", "delete", path, "--recursive")
+            if done.returncode != 0 and not _gone(done):
+                problems.append(f"delete refused: {done.stderr.strip()[-120:]}")
         if not self.shared_existed:
             listing = self.databricks("workspace", "list", MARKER_DIR, "--output", "json")
             if listing.returncode == 0 and not json.loads(listing.stdout or "[]"):
                 self.databricks("workspace", "delete", MARKER_DIR, "--recursive")
-        return self.leftovers()
+        return [*problems, *self.leftovers()]
 
     def leftovers(self) -> list[str]:
+        """What is still there; a CLI failure other than "does not exist" counts as left (fail closed)."""
         left = [f"space {s.title}" for s in self.spaces()]
-        paths = (self.marker_dir, f"/Workspace/Users/{self.user}/.bundle/{self.bundle}")
-        left.extend(
-            "workspace path"
-            for path in paths
-            if self.databricks("workspace", "get-status", path, "--output", "json").returncode == 0
-        )
+        for path in (self.marker_dir, f"/Workspace/Users/{self.user}/.bundle/{self.bundle}"):
+            done = self.databricks("workspace", "get-status", path, "--output", "json")
+            if done.returncode == 0 or not _gone(done):
+                left.append(f"workspace path ({'present' if done.returncode == 0 else done.stderr.strip()[-120:]})")
         return left
+
+
+def _gone(done: subprocess.CompletedProcess[str]) -> bool:
+    """Whether a Databricks CLI failure says the workspace path does not exist."""
+    text = (done.stderr + done.stdout).casefold()
+    return any(word in text for word in ("does not exist", "doesn't exist", "resource_does_not_exist", "not found"))
 
 
 @pytest.fixture(scope="module")
