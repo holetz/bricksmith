@@ -770,6 +770,41 @@ branch on it), 0 means nothing is; a run with no record is a usage error. A stag
 This is proven with synthetic plans and inputs, a fake Spark session and an in-process queue; a live Free-profile proof
 is not recorded.
 
+### Simulating a queue run
+
+Before changing how many workers a queue gets, or how work is dispatched, replay a recorded run and see what the
+change does to wall time and idle workers. The simulation executes nothing and writes nothing.
+
+```bash
+bricksmith run plan --out plan.json                     # the plan the run was queued from
+bricksmith run simulate --plan plan.json --project .    # replays the most recent run of the run log
+bricksmith run simulate --plan plan.json --run "$RUN" --workers 6 --rate 2.5 --json
+```
+
+It reads the project's run log (`--log` for another store) and replays one run (`--run`, default the most recent)
+over the plan's dependencies; a run recorded from another plan is refused. Each task keeps its recorded outcome and
+span, from its first start to its last finish, so retries count. A failed task blocks its dependents at once, as in
+the queue, and they never run. A task the run did not record runs on its estimate and is listed as estimated.
+
+There is no hindsight: which ready task starts first follows the queue's rule, the longest remaining path over the
+estimates the queue opens with (the median durations of the log's *other* runs, see
+[Scheduling order and weights](#scheduling-order-and-weights)), never the replayed spans. A recorded span only decides
+when a started task ends, and its outcome is known only then.
+
+Workers belong to a class, the task's `ops = {"worker_class": "big"}` (default `default`), and each class has its own
+pool: `--workers [CLASS=]N` (default: the workers the run recorded for that class). A recorded worker arrives when it
+started its first task; a worker beyond the recorded ones arrives at their median, and `--startup SECONDS` replaces
+every arrival. Every worker lives until the run ends, as a queue worker does. `--max-weight N` applies the weight limit
+per class; a task heavier than `N` runs alone, so the run always progresses.
+
+The output gives the simulated wall time and, per class, the workers, worker hours, startup hours (waiting to
+arrive), busy hours, idle hours and, with `--rate [CLASS=]PER_HOUR`, the cost. It compares the wall time with the
+recorded one: a simulation within 10% (`TOLERANCE`) reproduces its run. From Python, `bricksmith.runner.simulate`
+gives `observe`, `estimates` and `simulate`.
+
+The recorded arrival includes any wait for ready work, so it is an upper bound of a worker's startup. Tasks run on
+threads of one process count as one worker. This is proven with synthetic plans and run logs.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
