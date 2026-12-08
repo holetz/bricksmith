@@ -288,9 +288,17 @@ def _touches(entry: PlanEntry, change: Rewritten) -> bool:
     """Tell whether ``change`` can alter what ``entry`` builds.
 
     An entry with a period is touched by a rewrite placed in partitions only when one of them falls inside its period;
-    a rewrite that cannot be placed (no counts, or values that are not dates) touches every reader.
+    a rewrite that cannot be placed (no counts, values that are not dates, or a table version on either side) touches
+    every reader: a new version may replace a partition in place and keep its row count, so counts place a rewrite only
+    when they are the sole evidence.
     """
-    if entry.period is None or not change.changed or not all(_ISO_DATE.fullmatch(v) for v in change.changed):
+    if (
+        entry.period is None
+        or change.before.version
+        or change.after.version
+        or not change.changed
+        or not all(_ISO_DATE.fullmatch(v) for v in change.changed)
+    ):
         return True
     return any(entry.period.start.isoformat() <= v <= entry.period.end.isoformat() for v in change.changed)
 
