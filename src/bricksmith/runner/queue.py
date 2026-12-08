@@ -19,6 +19,9 @@ Every row carries its origin: ``queue`` for a result a worker stored, or an oper
 :mod:`bricksmith.runner.queue_marks` (``outside``, ``excluded``), which :meth:`QueueStore.mark` writes as one
 conditional update. :func:`queue_report` carries a marked origin into the task's result.
 
+With ``cost_ceiling`` and ``measured_cost`` a worker stops claiming once the run's measured cost exceeds the ceiling
+(:attr:`WorkerSummary.stopped`), leaving the rest of the rows for a restart.
+
 With :class:`~bricksmith.runner.ceiling.TaskCeilings` a worker bounds each attempt by its ceiling and retries a task
 that exceeded it only once that attempt provably stopped; otherwise it exits its process with
 :data:`EXIT_TASK_STILL_RUNNING`, so the retry happens in another process after the lease expires.
