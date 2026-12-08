@@ -259,7 +259,8 @@ def test_offline_identities_are_taken_as_is_and_never_proven_deployed() -> None:
         return {"nightly": 7}
 
     def remote() -> list[tuple[str, str]]:
-        raise AssertionError("no space binds by title")
+        msg = "no space binds by title"
+        raise AssertionError(msg)
 
     found = migrate.resolve(migration, assembly, {}, job_ids=job_ids, remote=remote)
     assert found == {"jobs.nightly": "7", "schemas.never_deployed": "main.never_deployed"}
