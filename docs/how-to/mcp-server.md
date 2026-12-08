@@ -79,11 +79,27 @@ is read whole, exactly as a task run would. A project that declares a slice and 
 unfiltered, and `all` is the explicit everything.
 
 `query` is free SQL and cannot be narrowed, so while the slice narrows the rows it refuses a statement that names a
-table declared under `[slice.tables]` and points to the table tools.
-The name matches in any case and any qualification, with quotes, comments and whitespace around the dots ignored (`main . shop . orders`,
-`main./**/shop.orders` and `orders` all refuse). This is deliberately conservative: a table name inside a literal, or a
-column or alias spelled like the table's last part, also refuses. The graph, lineage, catalog, evidence, run,
-freshness and Genie tools read no rows of a sliced table and report no slice.
+table declared under `[slice.tables]` and points to the table tools. Two checks run and either one refuses: the
+earlier check over the raw text (the table's spelling anywhere, such as `my-cat.shop.orders-x`, still refuses), and a
+lexer that tells string literals, comments and quoted identifiers apart before any name is matched, so a comment marker
+inside a literal (`SELECT '/*' AS x, t.* FROM main/**/.shop.orders t`) cannot hide a name. Together they only ever add
+refusals. While the slice narrows:
+
+- A name matches in any case and any qualification, with quotes, comments and whitespace around the dots ignored
+  (`main . shop . orders`, `main./**/shop.orders` and `orders` all refuse). This is deliberately conservative: a table
+  name inside a literal, a comment or a quoted identifier, or a column or alias spelled like the table's last part,
+  also refuses.
+- A relation named dynamically or by path is refused whatever it names: `IDENTIFIER(...)`, `EXECUTE`,
+  `table_changes(...)`, `cloud_files(...)`, every `read_*(...)` reader such as `read_files`, and a quoted path such as
+  ``parquet.`/mnt/data` ``.
+- A relation after `FROM`, `JOIN` or a comma of a `FROM` list must be a subquery, a function call or a plain
+  `[catalog.][schema.]name`; anything else (a literal, a parameter, a name with more than three parts, an unbalanced
+  parenthesis, unterminated text) is refused rather than guessed.
+
+The limit: a text check cannot see what a view or a SQL function reads, so a view or function defined over a sliced
+table is read whole through `query`. Keep such objects out of reach of the server's principal, or read the base table
+with the table tools. The graph, lineage, catalog, evidence, run, freshness and Genie tools read no rows of a sliced
+table and report no slice.
 
 ### Export to a volume
 

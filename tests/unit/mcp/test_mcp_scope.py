@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import random
+import re
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -152,6 +154,154 @@ def test_a_comment_marker_inside_a_string_literal_never_hides_a_sliced_table(tmp
     ):
         with pytest.raises(ValidationError, match="table_profile"):
             chosen.refuse(sql)
+
+
+def test_a_sliced_table_behind_a_literal_comment_marker_or_identifier_is_refused(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT '/*' AS x, t.* FROM main/**/.shop.orders t",
+        "SELECT * FROM IDENTIFIER('main.shop.ord' || 'ers')",
+        "SELECT '--' AS x, t.* FROM main/**/.shop.orders t",
+        'SELECT "/*" AS x, t.* FROM main/**/.shop.orders t -- */',
+        "SELECT 'a\\'/*' AS x, t.* FROM main.shop.orders t",
+        "SELECT r'\\' AS x, t.* FROM main.shop.orders t",
+    ):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
+def test_a_dynamic_or_path_relation_is_refused_whatever_it_names(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM IDENTIFIER('main.shop.items')",
+        "SELECT * FROM identifier (:t)",
+        "SELECT * FROM table_changes('a.b.c', 0)",
+        "SELECT * FROM read_files('/Volumes/a/b/c')",
+        "SELECT * FROM READ_KAFKA(bootstrapServers => 'h')",
+        "SELECT * FROM parquet.`/mnt/data/x`",
+        "SELECT * FROM delta.`s3://bucket/x` t",
+        "SELECT * FROM t JOIN json.`/x` j ON t.a = j.a",
+        "SELECT * FROM main.other.a.b",
+        "SELECT * FROM 'main.shop.items'",
+        "SELECT * FROM t, -1",
+    ):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
+def test_plain_relations_and_from_inside_expressions_stay_accepted(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM main.shop.items",
+        "SELECT * FROM `main`.`shop`.`items` i JOIN other.orders o ON i.id = o.id, lake.x.y",
+        "SELECT * FROM range(10)",
+        "SELECT * FROM (SELECT 1 AS a) q LEFT JOIN LATERAL (SELECT 2) z",
+        "SELECT EXTRACT(YEAR FROM ts), TRIM(BOTH 'x' FROM s), SUBSTRING(s FROM 2) FROM main.shop.items",
+        "SELECT * FROM main.shop.items WHERE a IS DISTINCT FROM 'x'",
+        "SELECT * FROM main.shop.items WHERE EXISTS (SELECT 1 FROM other.orders)",
+        "SELECT 'it''s', 1.5e-3 FROM t",
+        "SELECT identifier FROM t",
+    ):
+        chosen.refuse(sql)
+
+
+def test_unterminated_text_is_refused_under_a_slice(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in ("SELECT 'a FROM t", "SELECT 1 /* FROM t", "SELECT `a FROM t"):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
+def test_a_name_in_a_literal_comment_or_quoted_identifier_still_refuses(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT 'main.shop.orders' AS t",
+        "SELECT 1 -- shop.orders\n",
+        "SELECT 1 /* orders */",
+        "SELECT * FROM `main.shop.orders`",
+        "SELECT * FROM `my-cat`.`shop`.orders x JOIN `main`.shop.`orders` y ON x.a = y.a",
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+
+
+HYPHENATED = PROJECT.replace('"shop.orders" = "region_code"', '"my-cat.shop.orders" = "region_code"')
+
+
+def test_an_unquoted_hyphenated_name_of_a_sliced_table_is_refused(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=HYPHENATED)
+    for sql in (
+        "SELECT * FROM my-cat.shop.orders",
+        "SELECT * FROM my-cat . shop . orders t",
+        "SELECT 1 FROM t WHERE x IN (SELECT a FROM MY-CAT.shop.orders)",
+        "SELECT * FROM `my-cat`.shop.orders",
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+
+
+def test_a_word_glued_to_a_sliced_name_by_a_hyphen_never_hides_it(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=HYPHENATED)
+    for sql in (
+        "SELECT * FROM my-cat.shop.orders-x",
+        "SELECT * FROM x-my-cat.shop.orders",
+        "SELECT my-cat.shop.orders-1 FROM t",
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+
+
+# The refusal of main before the lexer, copied verbatim as the oracle: whatever it refuses must stay refused.
+_MAIN_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+_MAIN_DOT = re.compile(r"\s*\.\s*")
+_MAIN_CHAINS = (re.compile(r"(?<![\w.])\w+(?:\.\w+)*"), re.compile(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*"))
+
+
+def _main_names(statement: str, keys: tuple[str, ...]) -> set[str]:
+    def parts(name: str) -> tuple[str, ...]:
+        return tuple(name.casefold().split("."))
+
+    def matches(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+        size = min(len(left), len(right))
+        return left[-size:] == right[-size:]
+
+    readings = tuple(
+        _MAIN_DOT.sub(".", text.replace("`", mark).replace('"', mark)).casefold()
+        for text in (statement, _MAIN_COMMENT.sub(" ", statement))
+        for mark in ("", " ")
+    )
+    chains = {parts(chain) for text in readings for pattern in _MAIN_CHAINS for chain in pattern.findall(text)}
+    references = {chain[:end] for chain in chains for end in range(1, len(chain) + 1)}
+    plain = statement.replace("`", "").casefold()
+    return {
+        key
+        for key in keys
+        if any(matches(reference, parts(key)) for reference in references)
+        or re.search(rf"(?<![\w.]){re.escape(key.casefold())}(?![\w.])", plain)
+    }
+
+
+_PIECES = (
+    "SELECT", "*", "FROM", "JOIN", "t", "x", "1", ",", ".", " . ", "-", "(", ")", "'", '"', "`", "--", "/*", "*/",
+    "\n", " ", "", "AS", "IDENTIFIER", "WHERE", "my-cat", "main", "shop", "orders", "orders-x", "x-my", "Orders",
+)  # fmt: skip
+
+
+@pytest.mark.parametrize(("text", "key"), [(QUALIFIED, "main.shop.orders"), (HYPHENATED, "my-cat.shop.orders")])
+def test_every_statement_main_refuses_is_still_refused(tmp_path: Path, text: str, key: str) -> None:
+    chosen = scope(tmp_path, "north", text=text)
+    draw = random.Random(489)  # noqa: S311 - a fixed corpus, not a secret
+    glued = (f"{key}-x", f"x-{key}", f"x-{key}-1", f"{key.upper()}-y", key.replace(".", " . "), key)
+    refused = 0
+    for _ in range(3000):
+        pieces = [draw.choice(_PIECES + glued) for _ in range(draw.randint(1, 9))]
+        sql = draw.choice(("", " ")).join(pieces)
+        if not _main_names(sql, (key,)):
+            continue
+        refused += 1
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+    assert refused > 500
 
 
 def test_names_are_plain_identifiers() -> None:
