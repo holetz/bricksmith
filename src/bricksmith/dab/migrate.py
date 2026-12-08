@@ -163,7 +163,7 @@ def read_before(path: Path) -> Before:
         raise ConfigError(msg) from None
     units = data.get("units") if isinstance(data, dict) else None
     if not isinstance(units, list) or not units:
-        msg = f"{path} declares no deployment units: moving resources out of a project-root bundle is not supported"
+        msg = f"{path} declares no deployment units: pass --from-project to migrate a project-root bundle"
         raise ConfigError(msg)
     return parse_before(units, path)
 
