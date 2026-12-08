@@ -1,0 +1,1 @@
+The consumption check no longer passes a query that reads something it cannot resolve next to an in-scope table: `LATERAL`, `STREAM <name>`, `TABLE <name>` and parenthesised sources are now read as tables or reported as unresolved (`not_verified`). `table_references` also returns the names after `LATERAL`, `STREAM` and `TABLE`.

@@ -37,6 +37,10 @@ _CTE = re.compile(
 _NOT_TABLES = frozenset({"lateral", "values", "unnest", "select", "table", "only", "stream", "final"})
 #: Of those, the words that wrap a source in parentheses (``TABLE(...)``, ``STREAM(...)``) rather than build rows.
 _WRAPS_SOURCE = frozenset({"table", "stream"})
+#: Of those, the words that only prefix the source (``LATERAL x``, ``STREAM x``, ``TABLE x``).
+_SOURCE_PREFIXES = frozenset({"lateral", "stream", "table"})
+#: What a parenthesised source may start with to be a subquery whose own ``FROM`` the reader follows.
+_SUBQUERY_STARTS = frozenset({"select", "with", "values"})
 #: Functions whose argument list may contain a ``FROM`` that is not a table source.
 _FROM_INSIDE = frozenset({"extract", "trim", "substring", "substr", "overlay", "position"})
 #: Keywords that end a ``FROM`` list.
@@ -116,15 +120,31 @@ class _Reader:
                 continue
             return ".".join(parts)
 
+    def parenthesised(self) -> bool:
+        """Record a ``(`` source as opaque unless it is a subquery: ``(SELECT``, ``(WITH`` or ``(VALUES``."""
+        following = self.peek(1)
+        if not (following and following[0] == "word" and following[1].lower() in _SUBQUERY_STARTS):
+            self.opaque.append("(...)")
+        return False
+
+    def not_a_table(self, text: str) -> bool:
+        """Handle a word that is no table name: wrappers and prefixes lead to a source, the rest build rows."""
+        if self.word() in _WRAPS_SOURCE and self.peek(1) == ("punct", "("):
+            self.opaque.append(f"{text}(...)")
+        elif self.word() in _SOURCE_PREFIXES:
+            self.at += 1  # ``LATERAL``, ``STREAM name``, ``TABLE name``: the source follows
+            return self.table()
+        return False
+
     def table(self) -> bool:
         """Read one table source and its alias; ``True`` when a table name was recorded."""
         token = self.peek()
+        if token == ("punct", "("):
+            return self.parenthesised()
         if token is None or token[0] not in {"word", "quoted"}:
             return False
         if self.word() in _NOT_TABLES:
-            if self.word() in _WRAPS_SOURCE and self.peek(1) == ("punct", "("):
-                self.opaque.append(f"{token[1]}(...)")
-            return False
+            return self.not_a_table(token[1])
         name = self.name() or ""
         if self.peek() == ("punct", "("):
             self.opaque.append(f"{name}(...)")
@@ -145,6 +165,13 @@ class _Reader:
                 self.name()
         return keep
 
+    def _starts_query(self) -> bool:
+        """Tell whether the ``TABLE`` word just read begins a statement rather than follows ``FROM``."""
+        before = self.tokens[self.at - 2] if self.at >= 2 else None  # noqa: PLR2004 - the token before ``TABLE``
+        if before is None or before in {("punct", "("), ("punct", ";")}:
+            return True
+        return before[0] == "word" and before[1].lower() in {"union", "intersect", "except", "all", "distinct"}
+
     def read(self) -> list[str]:
         callers: list[str] = []
         listing: list[bool] = [False]
@@ -164,6 +191,8 @@ class _Reader:
                 self.table()
             elif lowered in _ENDS_LIST:
                 listing[-1] = False
+            elif lowered == "table" and self._starts_query():
+                self.table()  # ``TABLE name`` as a statement: ``IN (TABLE name)``
             elif lowered in {"from", "join"}:
                 inside = callers and callers[-1] in _FROM_INSIDE
                 if not inside and previous != "distinct":
