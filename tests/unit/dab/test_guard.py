@@ -190,3 +190,9 @@ def test_branch_and_marker_are_parsed(tmp_path: Path) -> None:
     (tmp_path / "bricksmith.toml").write_text(text, encoding="utf-8")
     declared = load_project(tmp_path).targets["prod"]
     assert (declared.branch, declared.marker) == ("release", "/Shared/m.json")
+
+
+def test_an_absent_marker_is_read_as_nothing_recorded_with_the_live_cli_message(tmp_path: Path) -> None:
+    # The Databricks CLI reports a missing workspace file this way, with no error code.
+    cli = FakeCli(read_error="Error: Path (/Shared/.bricksmith/deployed/p-prod.json) doesn't exist.")
+    assert guard.read_marker(tmp_path, CONTEXT, DECLARED, cli) is None
