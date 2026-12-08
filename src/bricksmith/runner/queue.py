@@ -43,6 +43,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import BricksmithError, PlanError, ValidationError
+from bricksmith.ops.events import WORKER_STARTED
 from bricksmith.plan.model import RUN
 from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
@@ -52,6 +53,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.ops.events import RunEvents
     from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan import Plan, PlanEntry
     from bricksmith.runner.ceiling import TaskCeilings
@@ -60,6 +62,7 @@ if TYPE_CHECKING:
     from bricksmith.runner.milestones import MilestoneGate
     from bricksmith.runner.queue_preflight import QueuePreflight
     from bricksmith.runner.queue_revision import RevisionDecision, RevisionPolicy
+    from bricksmith.runner.startup import WorkerStartup
 
 PENDING = "pending"
 CLAIMED = "claimed"
@@ -392,7 +395,8 @@ class WorkerSummary:
     the reason (``cost ceiling of N reached``) when the worker stopped claiming on its cost ceiling, else ``""``; the
     rest stays unfinished and a restart continues it. ``revision`` is
     the worker's code-revision decision (:mod:`bricksmith.runner.queue_revision`); it is a record of the run, not one of
-    the tallies, so two summaries compare equal whatever it holds.
+    the tallies, so two summaries compare equal whatever it holds. ``startup`` is the worker's startup record
+    (:class:`~bricksmith.runner.startup.WorkerStartup`) once it made its first claim, when it was given one.
     """
 
     worker_id: str
@@ -402,6 +406,7 @@ class WorkerSummary:
     exhausted: bool = False
     revision: RevisionDecision | None = field(default=None, compare=False)
     stopped: str = ""
+    startup: WorkerStartup | None = field(default=None, compare=False)
 
 
 def default_worker_id() -> str:
@@ -431,6 +436,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     cost_ceiling: float | None = None,
     measured_cost: Callable[[], float] | None = None,
     notifier: AlertNotifier | None = None,
+    startup: WorkerStartup | None = None,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -473,6 +479,10 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     NAME}``, default ``default``; :func:`bricksmith.runner.simulate.worker_class`) and returns once none of them is left
     unfinished, so a multi-node worker never takes a light task and a light worker never takes the exclusive one.
     Without it the worker claims any row and returns when every row is finished.
+
+    With ``startup`` (the instants a submitter and the entrypoint knew, see :mod:`bricksmith.runner.startup`) the worker
+    stamps its first successful claim, emits one ``worker_started`` event with the record through ``options['events']``
+    and returns the record on ``WorkerSummary.startup``; a worker that claims nothing emits nothing.
     """
     from bricksmith.runner.execute import (  # noqa: PLC0415 - execute imports the task machinery
         check_cost_limits,
@@ -502,6 +512,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     lost: list[str] = []
     timed_out: list[str] = []
     stop = _cost_stop(cost_ceiling, measured_cost, run_id, notifier)
+    stamp = _StartupStamp(startup, owner, worker_class, clock, options.get("events"))
     while True:
         rows = _checked_rows(setup.fingerprint, store, run_id)
         if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
@@ -510,12 +521,20 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
         why = "" if finished else stop()
         if finished or why or (budget is not None and budget.queue_spent(rows)):
             tallies = (tuple(ran), tuple(lost), tuple(timed_out))
-            return WorkerSummary(owner, *tallies, exhausted=not (finished or why), revision=setup.decision, stopped=why)
+            return WorkerSummary(
+                owner,
+                *tallies,
+                exhausted=not (finished or why),
+                revision=setup.decision,
+                stopped=why,
+                startup=stamp.record,
+            )
         claimed = lease.claim(rows, mine)
         if claimed is None:
             wait(poll_seconds)
             continue
         row, fence = claimed
+        stamp.claimed()
         if budget is not None and budget.task_spent(row):
             (ran if lease.finish(row, fence, _exhausted(row.task_id, budget)) else lost).append(row.task_id)
             continue
@@ -528,6 +547,27 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
             if result is None:
                 continue
         (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
+
+
+@dataclass
+class _StartupStamp:
+    """A worker's startup record: stamped at its first successful claim and emitted into the run log once."""
+
+    given: WorkerStartup | None
+    owner: str
+    worker_class: str | None
+    clock: Callable[[], float]
+    events: RunEvents | None
+    record: WorkerStartup | None = None
+
+    def claimed(self) -> None:
+        """Stamp the first claim now, on the first call only; without a given record nothing is stamped."""
+        if self.given is None or self.record is not None:
+            return
+        found = self.given.claimed(self.clock())
+        self.record = replace(found, worker_id=self.owner, worker_class=self.worker_class or found.worker_class)
+        if self.events is not None:
+            self.events.emit(WORKER_STARTED, fields=self.record.to_dict())
 
 
 def _cost_stop(

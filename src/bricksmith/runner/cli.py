@@ -1,4 +1,4 @@
-"""The ``run`` command group: plan, apply, submit, gaps, replay, stale, simulate, validate-plan and preflight."""
+"""The ``run`` command group: plan, apply, submit, gaps, replay, stale, simulate, startup, validate-plan, preflight."""
 
 from __future__ import annotations
 
@@ -436,6 +436,34 @@ def _simulate(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _startup(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.ops.runlog import DEFAULT_PATH  # noqa: PLC0415
+    from bricksmith.runner.startup import read_worker_startups, startup_report  # noqa: PLC0415
+
+    store = Path(args.log) if args.log else Path(args.project) / DEFAULT_PATH
+    if not store.is_file():
+        msg = f"no run log at {store}"
+        raise UsageError(msg)
+    found = read_worker_startups(store, args.run)
+    report = startup_report(found.workers, skipped=found.skipped)
+    emit(args, report.to_dict(), "\n".join(report.lines()))
+    return EXIT_OK
+
+
+def _register_startup(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    startup = commands.add_parser(
+        "startup",
+        help="report how long queue workers took to start, by phase (submit, compute ready, environment installed, "
+        "first claim): median and 90th percentile per worker class, from the run log; writes nothing",
+        parents=[global_parent()],
+    )
+    startup.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    startup.add_argument("--run", metavar="RUN_ID", help="only the workers of this run (default: every run in the log)")
+    startup.add_argument("--log", metavar="PATH", help="the run log store (default: PROJECT/.bricksmith/runlog/...)")
+    startup.set_defaults(handler=_startup)
+
+
 def _register_simulate(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
     simulate = commands.add_parser(
         "simulate",
@@ -559,6 +587,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 
     _register_stale(commands)
     _register_simulate(commands)
+    _register_startup(commands)
 
     validate = commands.add_parser(
         "validate-plan",
