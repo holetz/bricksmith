@@ -1,4 +1,4 @@
-"""The ``run`` command group: plan, apply, submit, gaps, replay, stale, validate-plan and preflight."""
+"""The ``run`` command group: plan, apply, submit, gaps, replay, stale, simulate, validate-plan and preflight."""
 
 from __future__ import annotations
 
@@ -344,8 +344,84 @@ def _register_stale(commands: argparse._SubParsersAction[argparse.ArgumentParser
     stale.set_defaults(handler=_stale)
 
 
+def _per_class(values: list[str], option: str, kind: type[float]) -> dict[str, float]:
+    """Parse ``[CLASS=]VALUE`` options; a bare value is the default class's."""
+    from bricksmith.runner.simulate import DEFAULT_CLASS  # noqa: PLC0415 - keeps parser construction light
+
+    parsed: dict[str, float] = {}
+    for value in values:
+        name, _, number = value.rpartition("=")
+        try:
+            parsed[name.strip() or DEFAULT_CLASS] = kind(number)
+        except ValueError:
+            msg = f"{option} expects [CLASS=]NUMBER, got {value!r}"
+            raise UsageError(msg) from None
+    return parsed
+
+
+def _simulate(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.ops.runlog import DEFAULT_PATH, read_runs  # noqa: PLC0415
+    from bricksmith.runner.simulate import Settings, estimates, observe, simulate  # noqa: PLC0415
+
+    store = Path(args.log) if args.log else Path(args.project) / DEFAULT_PATH
+    log = read_runs(store)
+    run = log.get(args.run) if args.run else next(iter(log.runs), None)
+    if run is None:
+        msg = f"no run {args.run} in {store}" if args.run else f"no run recorded in {store}"
+        raise UsageError(msg)
+    workers = {name: int(count) for name, count in _per_class(args.workers, "--workers", int).items()}
+    settings = Settings(workers, args.startup, _per_class(args.rate, "--rate", float), args.max_weight)
+    result = simulate(read_plan(args.plan), observe(run), estimates(log, run.run_id), settings)
+    recorded = result.recorded_wall_seconds
+    lines = [f"run      {result.run_id}  simulated wall {result.wall_seconds:.0f}s"]
+    if recorded is None or result.deviation is None:
+        lines.append("recorded wall unknown: the run log holds no end for this run")
+    else:
+        verdict = "within" if result.within_tolerance else "outside"
+        lines.append(f"recorded wall {recorded:.0f}s  deviation {result.deviation:+.1%} ({verdict} the tolerance)")
+    for usage in result.classes:
+        cost = "" if usage.cost is None else f"  cost {usage.cost:.2f}"
+        lines.append(
+            f"class    {usage.worker_class}  workers {usage.workers}  worker {usage.worker_hours:.2f}h  "
+            f"startup {usage.startup_hours:.2f}h  busy {usage.busy_hours:.2f}h  idle {usage.idle_hours:.2f}h{cost}"
+        )
+    if result.unrecorded:
+        lines.append("estimated (not recorded): " + ", ".join(result.unrecorded))
+    emit(args, result.to_dict(), "\n".join(lines))
+    return EXIT_OK
+
+
+def _register_simulate(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    simulate = commands.add_parser(
+        "simulate",
+        help="replay a recorded queue run's outcomes and worker startup under the queue's dispatch rules: wall time, "
+        "worker, idle hours and cost per worker class; executes nothing",
+        parents=[global_parent()],
+    )
+    simulate.add_argument("--plan", required=True, help="the plan file the run was queued from (run plan --out)")
+    simulate.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    simulate.add_argument("--run", metavar="RUN_ID", help="the recorded run to replay (default: the most recent)")
+    simulate.add_argument("--log", metavar="PATH", help="the run log store (default: PROJECT/.bricksmith/runlog/...)")
+    simulate.add_argument(
+        "--workers",
+        action="append",
+        default=[],
+        metavar="[CLASS=]N",
+        help="workers of a class (default: the workers the run recorded for it); repeat per class",
+    )
+    simulate.add_argument(
+        "--startup", type=float, metavar="SECONDS", help="every worker's startup, instead of the recorded arrivals"
+    )
+    simulate.add_argument(
+        "--rate", action="append", default=[], metavar="[CLASS=]PER_HOUR", help="cost per worker hour of a class"
+    )
+    simulate.add_argument("--max-weight", type=int, metavar="N", help="the running weight limit per class")
+    simulate.set_defaults(handler=_simulate)
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register the ``run`` commands: plan, apply, submit, gaps, replay, stale, validate-plan and preflight."""
+    """Register the ``run`` commands the module docstring lists."""
     group = subparsers.add_parser("run", help="plan, apply and replay task runs", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
 
@@ -423,6 +499,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     replay.set_defaults(handler=_replay)
 
     _register_stale(commands)
+    _register_simulate(commands)
 
     validate = commands.add_parser(
         "validate-plan",
