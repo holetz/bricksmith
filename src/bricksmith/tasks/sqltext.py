@@ -2,7 +2,8 @@
 
 Standard library only. This is a tokenizer-level reader, not a SQL parser: it finds the names that
 follow ``FROM`` and ``JOIN`` (and the comma-separated tables of a ``FROM`` list), after dropping
-comments, string literals and CTE names. What it cannot follow is left out rather than guessed.
+comments and string literals. A CTE name hides a table only where the CTE is visible. What it cannot
+follow is reported as an opaque source, never dropped.
 """
 
 from __future__ import annotations
@@ -30,9 +31,6 @@ _TOKEN = re.compile(
     """,
     re.VERBOSE | re.DOTALL,
 )
-_CTE = re.compile(
-    r"(?:\bWITH\b|,)\s*(?:RECURSIVE\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*(?:\([^()]*\))?\s*\bAS\s*\(", re.IGNORECASE
-)
 #: Words that are never a table name right after ``FROM`` or ``JOIN``.
 _NOT_TABLES = frozenset({"lateral", "values", "unnest", "select", "table", "only", "stream", "final"})
 #: Of those, the words that wrap a source in parentheses (``TABLE(...)``, ``STREAM(...)``) rather than build rows.
@@ -53,6 +51,7 @@ _ENDS_LIST = frozenset(
         "union",
         "intersect",
         "except",
+        "minus",
         "limit",
         "window",
         "qualify",
@@ -70,6 +69,10 @@ _ENDS_LIST = frozenset(
 _PATH_FORMATS = frozenset({"delta", "parquet", "csv", "json", "text", "binaryfile", "orc", "avro", "xml"})
 #: ``ON`` and ``USING`` close a ``JOIN`` source but leave the list open for a comma-joined source after the condition.
 _JOIN_CONDITION = frozenset({"on", "using"})
+#: Words after which a ``WITH`` list is over and its statement body starts.
+_WITH_ENDS = frozenset({"select", "values", "table", "insert", "from", "update", "delete", "merge"})
+#: Words after which ``TABLE name`` begins a statement: set operators and their ``ALL``/``DISTINCT``/``BY NAME`` forms.
+_SET_WORDS = frozenset({"union", "intersect", "except", "minus", "all", "distinct", "name"})
 _STRING_MASK = "''"
 _BOUNDARY = frozenset(
     {*_ENDS_LIST, "join", "inner", "left", "right", "full", "cross", "natural", "semi", "anti", "outer", "tablesample"}
@@ -91,10 +94,62 @@ def _identifier(kind: str, text: str) -> str:
     return text[1:-1].replace("``", "`") if kind == "quoted" else text
 
 
+def _definition(tokens: list[tuple[str, str]], at: int, *, listing: bool) -> tuple[str, bool] | None:
+    """Return ``(name, recursive)`` when the ``(`` at ``at`` opens a CTE body, else ``None``."""
+    if not listing or at < 2 or tokens[at - 1][0] != "word" or tokens[at - 1][1].lower() != "as":  # noqa: PLR2004
+        return None
+    end = at - 2
+    if tokens[end] == ("punct", ")"):  # a column list: ``name (a, b) AS (``
+        while end >= 0 and tokens[end] != ("punct", "("):
+            end -= 1
+        end -= 1
+    if end < 1 or tokens[end][0] not in {"word", "quoted"}:
+        return None
+    before = tokens[end - 1]
+    recursive = before[0] == "word" and before[1].lower() == "recursive"
+    if before == ("punct", ",") or recursive or (before[0] == "word" and before[1].lower() == "with"):
+        return _identifier(*tokens[end]).lower(), recursive
+    return None
+
+
+def _visible(tokens: list[tuple[str, str]]) -> list[frozenset[str]]:
+    """Return, per token, the CTE names visible there.
+
+    A name is visible from the end of its definition (from its start for ``RECURSIVE``) to the close of the
+    parenthesis level, or the ``;``, that holds its ``WITH``. A ``WITH`` that is not recognised hides nothing.
+    """
+    result: list[frozenset[str]] = []
+    names: list[frozenset[str]] = [frozenset()]
+    closing: list[str | None] = [None]
+    listing: list[bool] = [False]
+    for index, (kind, text) in enumerate(tokens):
+        result.append(names[-1])
+        lowered = text.lower() if kind == "word" else ""
+        if kind == "punct" and text == "(":
+            found = _definition(tokens, index, listing=listing[-1])
+            names.append(names[-1] | {found[0]} if found and found[1] else names[-1])
+            closing.append(found[0] if found else None)
+            listing.append(False)
+        elif kind == "punct" and text == ")" and len(names) > 1:
+            names.pop()
+            listing.pop()
+            name = closing.pop()
+            if name:
+                names[-1] = names[-1] | {name}
+        elif kind == "punct" and text == ";":
+            names[-1] = frozenset()
+            listing[-1] = False
+        elif lowered == "with":
+            listing[-1] = True
+        elif lowered in _WITH_ENDS:
+            listing[-1] = False
+    return result
+
+
 class _Reader:
-    def __init__(self, tokens: list[tuple[str, str]], skip: frozenset[str]) -> None:
+    def __init__(self, tokens: list[tuple[str, str]]) -> None:
         self.tokens = tokens
-        self.skip = skip
+        self.visible = _visible(tokens)
         self.at = 0
         self.found: list[str] = []
         self.opaque: list[str] = []
@@ -143,17 +198,21 @@ class _Reader:
         token = self.peek()
         if token == ("punct", "("):
             return self.parenthesised()
-        if token is None or token[0] not in {"word", "quoted"}:
+        if token is None:
+            return False
+        if token[0] not in {"word", "quoted"}:
+            self.opaque.append(token[1])  # a source the reader does not recognise is never a dropped read
             return False
         if self.word() in _NOT_TABLES:
             return self.not_a_table(token[1])
+        start = self.at
         name = self.name() or ""
         if self.peek() == ("punct", "("):
             self.opaque.append(f"{name}(...)")
             return False  # a table function, not a table
         parts = name.split(".")
         opaque = DYNAMIC in parts or (len(parts) == 2 and parts[0].lower() in _PATH_FORMATS)  # noqa: PLR2004 - fmt.`path`
-        keep = not opaque and not (len(parts) == 1 and name.lower() in self.skip)
+        keep = not opaque and not (len(parts) == 1 and name.lower() in self.visible[start])
         if keep:
             self.found.append(name)
         elif opaque:
@@ -172,7 +231,7 @@ class _Reader:
         before = self.tokens[self.at - 2] if self.at >= 2 else None  # noqa: PLR2004 - the token before ``TABLE``
         if before is None or before in {("punct", "("), ("punct", ";")}:
             return True
-        return before[0] == "word" and before[1].lower() in {"union", "intersect", "except", "all", "distinct"}
+        return before[0] == "word" and before[1].lower() in _SET_WORDS
 
     def read(self) -> list[str]:
         callers: list[str] = []
@@ -194,7 +253,7 @@ class _Reader:
                     joined.pop()
             elif kind == "punct" and text == "," and listing[-1]:
                 self.table()
-            elif lowered in _ENDS_LIST:
+            elif lowered in _ENDS_LIST and not (listing[-1] and self.peek() == ("punct", ",")):
                 listing[-1] = joined[-1] and lowered in _JOIN_CONDITION
                 joined[-1] = listing[-1]
             elif lowered == "table" and self._starts_query():
@@ -234,14 +293,7 @@ def opaque_sources(sql: str) -> tuple[str, ...]:
 
 def _read(sql: str) -> _Reader:
     text = REF_PLACEHOLDER.sub(_REF_STAND_IN, sql)
-    masked = _TOKEN.sub(
-        lambda match: (
-            _STRING_MASK if match.lastgroup == "string" else " " if match.lastgroup == "comment" else match.group()
-        ),
-        text,
-    )
-    ctes = frozenset(name.lower() for name in _CTE.findall(masked))
-    reader = _Reader(_tokens(text), ctes)
+    reader = _Reader(_tokens(text))
     reader.read()
     return reader
 
