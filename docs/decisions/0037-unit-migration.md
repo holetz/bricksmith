@@ -35,10 +35,9 @@ schema. Splitting a bundle must move state, not resources.
 - **Zero recreations or nothing.** A move is a recreation when its kind has no bind identity (a hand-written
   `preserved` entry) or its source unit is no longer declared. The preview counts them; with any, the command exits 4
   and `--apply` refuses.
-- **Resolve what can be resolved first.** `--apply` resolves a job by its deployed name and a Genie space by its
-  `[adopt]` id or single exact title before the first unbind, so a missing or ambiguous name leaves no resource
-  unbound from both units. Schemas, volumes and catalogs bind by full name taken as-is, offline, and are not proven
-  deployed beforehand. A CLI refusal stops the run and every step's
+- **Resolve everything first.** `--apply` resolves every identity (a job by its deployed name, a Genie space by its
+  `[adopt]` id or single exact title; schemas, volumes and catalogs by full name) before the first unbind, so a
+  missing or ambiguous name leaves no resource unbound from both units. A CLI refusal stops the run and every step's
   outcome is reported; nothing is retried or hidden.
 - **Preview by default.** Nothing is called without `--apply`, which is guarded like a deploy (`require_origin`).
   Deploying the affected units is printed as the next step, never run by the migration.
@@ -47,9 +46,8 @@ schema. Splitting a bundle must move state, not resources.
 - **A project with no units.** `--from-project` takes the project-root bundle as the source: the working tree's
   addresses are owned by the pseudo-unit `(project)` (root `.`). Unbinds run in the project root, where the loader
   declares exactly the `BRICKSMITH_UNIT_KEEP` addresses (it still refuses a unit-declaring project root otherwise);
-  the root bundle is retired and never deployed again. The tree stands for what the root deployed. A job or Genie title
-  the root never deployed fails identity resolution before the first unbind; a catalog, schema, volume or declared
-  Genie id is taken as-is, so the CLI refuses it at its own step (the claim is narrowed, not the behavior).
+  the root bundle is retired and never deployed again. The tree stands for what the root deployed, and a mismatch
+  fails identity resolution before the first unbind.
 
 ## Consequences
 

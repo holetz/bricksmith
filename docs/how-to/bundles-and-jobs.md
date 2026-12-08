@@ -388,7 +388,7 @@ moving an existing remote folder is out of scope. Binding a Genie space needs a 
 Splitting a unit, or moving tasks to another unit, changes which unit owns a job, a schema or a space. Deploying that
 as is would delete the resource from the source unit and create it again in the destination. Move the deployment
 state instead, with the Databricks CLI's own unbind and bind
-([decision 0037](../decisions/0037-unit-migration.md)):
+([decision 0037](../decisions/0037-unit-migration.md), amended by [decision 0039](../decisions/0039-migration-resolves-jobs-and-spaces-first.md)):
 
 ```bash
 git checkout <deployed revision>

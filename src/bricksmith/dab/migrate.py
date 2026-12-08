@@ -4,8 +4,9 @@ A migration compares two ownership maps of one project: **before**, the ``bundle
 revision currently deployed, and **after**, the ownership the working tree computes now. Every address whose unit
 changed is a :class:`Move`; it carries the identity ``bundle deployment bind`` needs, derived offline from the current
 assembly. :func:`plan` orders the steps and counts the moves that would be recreated instead of moved; nothing here
-calls a workspace. :func:`resolve` and :func:`execute` are the ``--apply`` half: every identity resolves before the
-first unbind, and the Databricks CLI's own ``bundle deployment unbind``/``bind`` move the state.
+calls a workspace. :func:`resolve` and :func:`execute` are the ``--apply`` half: every job name and Genie title
+resolves before the first unbind (catalog, schema, volume and declared Genie ids are taken as-is), and the Databricks
+CLI's own ``bundle deployment unbind``/``bind`` move the state.
 """
 
 from __future__ import annotations
