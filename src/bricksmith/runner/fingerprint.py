@@ -28,7 +28,7 @@ from bricksmith.errors import PlanError, UsageError
 from bricksmith.plan import Plan, build_batch_plan, build_plan
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Iterable, Mapping
 
     from bricksmith.graph import TaskGraph
     from bricksmith.plan import PlanEntry
@@ -176,15 +176,20 @@ def external_inputs(plan: Plan) -> tuple[str, ...]:
     return tuple(sorted({read.physical for entry in plan.to_run for read in entry.reads} - written))
 
 
-def take_fingerprints(plan: Plan, source: FingerprintSource) -> dict[str, InputFingerprint]:
-    """Fingerprint every external input of ``plan``; a source that raises records the input ``unreadable``."""
+def read_fingerprints(physicals: Iterable[str], source: FingerprintSource) -> dict[str, InputFingerprint]:
+    """Fingerprint each table of ``physicals``; a source that raises records the table ``unreadable``."""
     taken: dict[str, InputFingerprint] = {}
-    for physical in external_inputs(plan):
+    for physical in physicals:
         try:
             taken[physical] = source.fingerprint(physical)
         except Exception:  # noqa: BLE001 - the source is platform code; a failure is a state, not an error
             taken[physical] = InputFingerprint(physical, state=UNREADABLE)
     return taken
+
+
+def take_fingerprints(plan: Plan, source: FingerprintSource) -> dict[str, InputFingerprint]:
+    """Fingerprint every external input of ``plan``; a source that raises records the input ``unreadable``."""
+    return read_fingerprints(external_inputs(plan), source)
 
 
 @dataclass(frozen=True)
@@ -382,6 +387,7 @@ __all__ = [
     "compare",
     "dependents",
     "external_inputs",
+    "read_fingerprints",
     "stale_plan",
     "take_fingerprints",
 ]

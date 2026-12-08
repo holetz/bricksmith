@@ -1,4 +1,4 @@
-"""The ``run`` command group: plan, apply, submit, gaps, replay, validate-plan and preflight."""
+"""The ``run`` command group: plan, apply, submit, gaps, replay, stale, validate-plan and preflight."""
 
 from __future__ import annotations
 
@@ -30,9 +30,11 @@ from bricksmith.runner.service import (
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Callable
 
     from bricksmith.context import ExecutionContext
     from bricksmith.plan import Plan
+    from bricksmith.runner.fingerprint import FingerprintSource
     from bricksmith.runner.proof import LadderResult
     from bricksmith.runner.queue_preflight import ConnectionAccess
     from bricksmith.runner.submit import SubmitRequest
@@ -193,6 +195,58 @@ def _replay(args: argparse.Namespace) -> int:
     return apply_from_args(args, plan, graph, proof=proof)
 
 
+def _spark_source(args: argparse.Namespace) -> FingerprintSource:
+    """Return the fingerprint source over the selected context's Spark session."""
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integrations load where used
+    from bricksmith.runner.fingerprint_spark import SparkFingerprintSource  # noqa: PLC0415
+
+    clients = Clients(context_from_args(args))
+    return SparkFingerprintSource(clients.spark)
+
+
+#: Returns the source ``run stale`` reads the current inputs from; tests replace it.
+source_factory: Callable[[argparse.Namespace], FingerprintSource] = _spark_source
+
+
+def _stale(args: argparse.Namespace) -> int:
+    from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph import load_graph  # noqa: PLC0415
+    from bricksmith.runner.fingerprint import (  # noqa: PLC0415
+        DEFAULT_DIR,
+        FileFingerprintStore,
+        compare,
+        dependents,
+        read_fingerprints,
+        stale_plan,
+    )
+
+    store = FileFingerprintStore(args.dir or Path(args.project) / DEFAULT_DIR)
+    record = store.load(args.run_id)
+    if record is None:
+        msg = f"no fingerprints were recorded for run {args.run_id} in {store.directory}"
+        raise UsageError(msg)
+    rewritten = compare(record, read_fingerprints(record.inputs, source_factory(args)))
+    listed = dependents(record.plan, rewritten)
+    plan = None
+    if listed:
+        graph = load_graph(args.project, context=context_from_args(args))
+        plan = stale_plan(record.plan, [d.task_id for d in listed], graph)
+        if args.out:
+            Path(args.out).write_text(plan.to_json(), encoding="utf-8")
+    lines = [f"run      {args.run_id}  inputs fingerprinted {record.taken}"]
+    lines += [f"rewritten {c.physical}: {c.reason}" for c in rewritten] or ["no input was rewritten"]
+    lines += [f"rerun    {d.task_id}{f'  period {d.period}' if d.period else ''}  ({d.because})" for d in listed]
+    if plan is not None:
+        where = f"saved to {args.out}" if args.out else "add --out FILE to save it"
+        lines.append(f"plan     {plan.fingerprint}  {where}; run it with run apply --plan FILE --authorize OBJECT:OP")
+    payload = {
+        "dependents": [d.to_dict() for d in listed], "plan": plan.to_dict() if plan is not None else None,
+        "rewritten": [c.to_dict() for c in rewritten], "run_id": args.run_id, "taken": record.taken,
+    }  # fmt: skip
+    emit(args, payload, "\n".join(lines))
+    return EXIT_VALIDATION if listed else EXIT_OK
+
+
 def _validate_plan(args: argparse.Namespace) -> int:
     from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.runner.io import default_table_io  # noqa: PLC0415
@@ -272,8 +326,26 @@ def _waive_option(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _register_stale(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    stale = commands.add_parser(
+        "stale",
+        help="compare the inputs a queued run opened with against their current state and plan the minimal rerun; "
+        "exit 1 when something is stale; reads only",
+        parents=[global_parent()],
+    )
+    stale.add_argument("run_id", help="the queued run whose recorded input fingerprints to compare")
+    stale.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    stale.add_argument(
+        "--dir",
+        metavar="DIR",
+        help="where the fingerprint records are kept (default: PROJECT/.bricksmith/fingerprints)",
+    )
+    stale.add_argument("--out", help="write the rerun plan JSON to this file; run it with run apply --plan")
+    stale.set_defaults(handler=_stale)
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``run plan``, ``apply``, ``submit``, ``gaps``, ``replay``, ``validate-plan`` and ``preflight``."""
+    """Register the ``run`` commands: plan, apply, submit, gaps, replay, stale, validate-plan and preflight."""
     group = subparsers.add_parser("run", help="plan, apply and replay task runs", parents=[global_parent()])
     commands = group.add_subparsers(dest="command", required=True)
 
@@ -349,6 +421,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     add_run_options(replay)
     _waive_option(replay)
     replay.set_defaults(handler=_replay)
+
+    _register_stale(commands)
 
     validate = commands.add_parser(
         "validate-plan",
