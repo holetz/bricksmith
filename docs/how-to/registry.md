@@ -256,7 +256,8 @@ date.
   ref, so editing the file cannot raise a ceiling. A ref without the file counts as first adoption; an unknown ref is an
   error.
 - Deleting the file raises every ceiling: with `--against` and a ref that holds ceilings, a missing working file
-  reports every rule at the ref as raised and checks the debt against the ref's ceilings, so the command fails. To
+  reports every rule at the ref as raised and checks the debt against the ref's ceilings, so the command fails. A
+  ref whose file holds no rules still counts as holding the file: its ceilings are 0 and deleting it does not lift them. To
   retire the ratchet, commit the deletion so the ref no longer holds the file.
 
 Without a ceilings file, and without an `--against` ref that holds one, the command only reports and exits 0.

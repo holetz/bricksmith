@@ -10,7 +10,7 @@ from bricksmith.cli.common import emit, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError
 from bricksmith.registry.checks import load_baseline, run_check, write_baseline
 from bricksmith.registry.debt import (
-    ceilings_at,
+    ceilings_ref,
     collect_debt,
     load_ceilings,
     lowered_ceilings,
@@ -86,15 +86,15 @@ def _debt(args: argparse.Namespace) -> int:
         if not refused:
             write_ceilings(args.ceilings, written)
             ceilings, exists = written, True
-    previous = ceilings_at(args.against, args.ceilings, args.repo) if args.against else {}
-    if previous and not exists:
-        # A deleted file lifts every ceiling the ref holds: each is a raise, and the ref's ceilings bound the debt.
-        rows = per_rule(entries, previous)
-        over, raised = over_ceiling(rows, previous), tuple(sorted(previous))
+    committed = ceilings_ref(args.against, args.ceilings, args.repo) if args.against else None
+    if committed is not None and not exists:
+        # A deleted file lifts every ceiling the ref holds, an empty file (ceiling 0 everywhere) included.
+        rows = per_rule(entries, committed)
+        over, raised = over_ceiling(rows, committed), tuple(sorted(committed))
     else:
         rows = per_rule(entries, ceilings)
         over = over_ceiling(rows, ceilings) if exists else ()
-        raised = raised_ceilings(ceilings, previous) if args.against else ()
+        raised = raised_ceilings(ceilings, committed or {}) if args.against else ()
     report: dict[str, Any] = {
         "ok": not (over or raised or refused),
         "ceilings_file": exists,
