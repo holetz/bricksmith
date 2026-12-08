@@ -118,12 +118,16 @@ def daily_rows(
     agent_cost = list(agent_cost)  # read twice below; a generator would be spent
     # An agent-day is counted once: the platform's attributed rows win over the estimate rows of the same day,
     # unless they carry no cost, which would erase the estimate and put nothing in its place.
+    # Cost is parsed only on rows the monitor uses (an agent-day of the month), so a malformed cost on a row it would
+    # skip anyway never takes the monitor down.
     attributed = {
-        (str(row.get("space_id") or ""), day)
+        (agent, day)
         for row in agent_cost
         if str(row.get("method") or "").strip().lower() == "attributed"
-        and _cost(row.get("list_cost")) is not None
+        and (agent := str(row.get("space_id") or ""))
         and (day := _day(row.get("usage_date")))
+        and _in(day, month)
+        and _cost(row.get("list_cost")) is not None
     }
     for row in agent_cost:
         day, agent = _day(row.get("usage_date")), str(row.get("space_id") or "")
