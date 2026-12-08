@@ -134,24 +134,27 @@ def test_the_template_ignores_a_plan_saved_at_the_project_root(tmp_path: Path) -
     assert _run(["git", "check-ignore", "deploy-plan.json"], project).stdout.strip() == "deploy-plan.json"
 
 
-def test_the_template_ignores_the_proof_ledger_and_no_other_local_state(tmp_path: Path) -> None:
+def test_the_template_ignores_the_proof_ledger_and_the_local_run_history(tmp_path: Path) -> None:
+    # Spec 441 ignores all of `.bricksmith/` (the deploy guard refuses untracked files, and rehearsal
+    # evidence must stay untracked); the proof ledger of spec 457 is covered by it, and so is the run log.
     project = tmp_path / "project"
     project.mkdir()
     shutil.copy(PROJECT / ".gitignore", project / ".gitignore")
     _run(["git", "init", "-q"], project)
     ledger = project / ".bricksmith" / "proofs" / "ledger.json"
-    sibling = project / ".bricksmith" / "runlog" / "events.jsonl"
-    for path in (ledger, sibling):
+    runlog = project / ".bricksmith" / "runlog" / "events.jsonl"
+    tracked = project / "src" / "module.py"
+    for path in (ledger, runlog, tracked):
         path.parent.mkdir(parents=True)
         path.write_text("{}", encoding="utf-8")
     ignored = subprocess.run(
-        ["git", "check-ignore", ".bricksmith/proofs/ledger.json", ".bricksmith/runlog/events.jsonl"],
+        ["git", "check-ignore", ".bricksmith/proofs/ledger.json", ".bricksmith/runlog/events.jsonl", "src/module.py"],
         cwd=project,
         capture_output=True,
         text=True,
         check=False,
     )
-    assert ignored.stdout.splitlines() == [".bricksmith/proofs/ledger.json"]
+    assert ignored.stdout.splitlines() == [".bricksmith/proofs/ledger.json", ".bricksmith/runlog/events.jsonl"]
 
 
 def test_the_deploy_checkout_resolves_a_marker_older_than_the_previous_commit(tmp_path: Path) -> None:
