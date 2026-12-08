@@ -17,6 +17,7 @@ from bricksmith.dab.model import GeniePermission, GenieSpaceResource
 from bricksmith.monitor.genie_cost import GenieBudget
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
     from pathlib import Path
 
 NOW = datetime(2026, 12, 8, 12, 0, tzinfo=UTC)
@@ -139,7 +140,7 @@ def test_gd004_judges_the_age_and_the_pass_rate_of_the_latest_finished_run(tmp_p
 
 
 def test_gd005_error_rate_counts_only_this_agent_in_the_window() -> None:
-    def rows(failed: list[object], *, other: bool = False) -> list[dict[str, Any]]:
+    def rows(failed: Sequence[object], *, other: bool = False) -> list[dict[str, Any]]:
         mine = [{"space_id": "s1", "created_at": "2026-12-07T10:00:00+00:00", "failed": f} for f in failed]
         noise = [{"space_id": "s2", "created_at": "2026-12-07T10:00:00+00:00", "failed": True}] * 5
         old = [{"space_id": "s1", "created_at": "2026-11-01T10:00:00+00:00", "failed": True}] * 5
