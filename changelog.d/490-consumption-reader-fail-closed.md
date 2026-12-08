@@ -1,0 +1,1 @@
+Consumption check: the SQL table reader now fails closed. `MINUS TABLE`, a clause keyword used as an alias before a comma source and an unrecognised source token are read instead of dropped, and a CTE name hides a table only where the CTE is visible.
