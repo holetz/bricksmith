@@ -6,7 +6,14 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
-from bricksmith.tasks.sqltext import REF_PLACEHOLDER, opaque_sources, table_references
+from bricksmith.tasks.sqltext import (
+    REF_PLACEHOLDER,
+    mask_literals,
+    opaque_sources,
+    resolve_identifiers,
+    table_references,
+    unrecognised_text,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -27,12 +34,6 @@ NOT_VERIFIED = "not_verified"
 NO_TABLE = "no table"
 
 _PLACEHOLDER = re.compile(r"\{\{\s*([A-Za-z_][A-Za-z0-9_.]*)\s*\}\}")
-#: ``IDENTIFIER('<name>')`` with one literal name, or a comment or string literal to leave as it is.
-_IDENTIFIER = re.compile(
-    r"\bIDENTIFIER\s*\(\s*'([A-Za-z0-9_.`]+)'\s*\)|--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"",
-    re.IGNORECASE | re.DOTALL,
-)
-_MASKED = re.compile(r"--[^\n]*|/\*.*?\*/|'(?:[^']|'')*'|\"(?:[^\"]|\"\")*\"|`(?:[^`]|``)*`", re.DOTALL)
 _JOIN = re.compile(r"\b(?:JOIN|UNION|INTERSECT|EXCEPT)\b", re.IGNORECASE)
 _AGGREGATION = re.compile(
     r"\bGROUP\s+BY\b|\bHAVING\b|\bOVER\s*\(|"
@@ -134,7 +135,7 @@ class Report:
 def _resolve(sql: str) -> str:
     plain = REF_PLACEHOLDER.sub(lambda match: match.group(1), sql)
     plain = _PLACEHOLDER.sub(lambda match: match.group(1), plain)
-    return _IDENTIFIER.sub(lambda match: match.group(1) or match.group(), plain)
+    return resolve_identifiers(plain)
 
 
 def analyze_sql(sql: str) -> SqlFacts:
@@ -142,12 +143,14 @@ def analyze_sql(sql: str) -> SqlFacts:
 
     ``{{logical}}`` and ``{{ref:<name>}}`` placeholders and ``IDENTIFIER('<name>')`` keep their name.
     A source that is not a table name (``read_files(...)``, ``IDENTIFIER(:param)``, a path query) is
-    unresolved, and so is a query in which no table is found at all.
+    unresolved, and so is SQL the reader does not recognise (named by ``unrecognised_text``) and a query in
+    which no table is found at all.
     """
     plain = _resolve(sql)
-    masked = _MASKED.sub(" ", plain)
+    masked = mask_literals(plain)
     tables = table_references(plain)
-    unresolved = opaque_sources(plain) or (() if tables else (NO_TABLE,))
+    unresolved = (*opaque_sources(plain), *(f"unrecognised SQL {text}" for text in unrecognised_text(plain)))
+    unresolved = unresolved or (() if tables else (NO_TABLE,))
     joins = tuple(dict.fromkeys(match.group().upper() for match in _JOIN.finditer(masked)))
     if len(tables) > 1 and not joins:
         joins = ("FROM list",)
