@@ -393,7 +393,7 @@ moving an existing remote folder is out of scope. Binding a Genie space needs a 
 Splitting a unit, or moving tasks to another unit, changes which unit owns a job, a schema or a space. Deploying that
 as is would delete the resource from the source unit and create it again in the destination. Move the deployment
 state instead, with the Databricks CLI's own unbind and bind
-([decision 0037](../decisions/0037-unit-migration.md)):
+([decision 0037](../decisions/0037-unit-migration.md), amended by [decision 0039](../decisions/0039-migration-resolves-jobs-and-spaces-first.md)):
 
 ```bash
 git checkout <deployed revision>
@@ -412,8 +412,9 @@ bricksmith bundle units migrate --from before.json --apply
   **bind** in the destination's root, following the deploy order. While unbinding, bricksmith sets
   `BRICKSMITH_UNIT_KEEP` so the source unit still declares what it releases; the remote resource is untouched.
 - A job binds by its deployed name, a Genie space by its `[adopt]` id or exact title, a schema, volume or catalog by
-  its full name. `--apply` resolves every one before the first unbind: a missing or ambiguous name stops it with
-  nothing run (exit 4).
+  its full name. `--apply` resolves every job name and Genie title before the first unbind: a missing or ambiguous
+  one stops it with nothing run (exit 4). A catalog, schema, volume or declared Genie id is taken as-is and is not
+  proven deployed beforehand.
 - A refused step stops the run; the report shows each step as `unbound`, `bound`, `failed (exit N): …` or
   `not run`. Rerun `--apply`, or bind what is left by hand with `bundle adopt`.
 - Do **not** deploy the source unit before migrating: its deploy would delete what moves. Afterwards, deploy each
@@ -434,8 +435,10 @@ bricksmith bundle units migrate --from-project --apply
 ```
 
 - The working tree stands for what the root bundle deployed: each address the target deploys moves from the
-  project-root bundle (`(project)`, root `.`) to the unit that owns it now. An address the root never deployed fails to
-  resolve before the first unbind (exit 4).
+  project-root bundle (`(project)`, root `.`) to the unit that owns it now. A job or Genie space (by title) the root
+  never deployed fails to resolve before the first unbind (exit 4). A catalog, schema, volume or declared Genie id is
+  not proven: one the root never deployed is refused by the CLI at its own step, after earlier unbinds, so check the
+  preview against what the root deployed; the report shows `failed` and `not run`, and a rerun finishes the rest.
 - Every **unbind** runs in the project root, where `BRICKSMITH_UNIT_KEEP` makes the loader declare exactly the
   addresses being released (outside a migration the project root of a project with units still refuses); then each
   **bind** runs in its unit. `--from` and `--from-project` are exclusive and one is required; the preview is the
