@@ -26,12 +26,11 @@ from statistics import median
 from typing import TYPE_CHECKING
 
 from bricksmith.ops.events import WORKER_STARTED
+from bricksmith.runner.simulate import DEFAULT_CLASS
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-#: The default worker class, as the queue and the simulator name it.
-DEFAULT_CLASS = "default"
 #: The intervals of a startup: allocation of compute, environment install, the wait for a first claim, and the sum.
 PHASES = ("submit_to_ready", "ready_to_installed", "installed_to_claim", "total")
 #: The environment variables a submitter or entrypoint sets, one per instant it knows.
@@ -103,7 +102,7 @@ def _number(value: object) -> float | None:
         number = float(value)  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return None
-    return number if number == number and abs(number) != float("inf") else None  # noqa: PLR0124 - NaN is not equal to itself
+    return number if math.isfinite(number) else None
 
 
 def _between(start: float | None, end: float | None) -> float | None:
