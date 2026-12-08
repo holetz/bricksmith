@@ -26,6 +26,12 @@ if TYPE_CHECKING:
 TABLE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 #: A plain column name.
 COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#: SQL comments: blocks and lines.
+_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+#: Whitespace around a dot of a qualified name.
+_DOT = re.compile(r"\s*\.\s*")
+#: Identifier chains in normalized SQL: plain words, and words with hyphens as a back-quoted name may carry.
+_CHAINS = (re.compile(r"(?<![\w.])\w+(?:\.\w+)*"), re.compile(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*"))
 
 
 def plain_table(name: object) -> str:
@@ -35,6 +41,30 @@ def plain_table(name: object) -> str:
         msg = f"table must be a plain [catalog.][schema.]name, got {text!r}"
         raise ValidationError(msg)
     return text
+
+
+def _parts(name: str) -> tuple[str, ...]:
+    return tuple(name.casefold().split("."))
+
+
+def _matches(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    """Tell whether one name is the other with less qualification (or the same name)."""
+    size = min(len(left), len(right))
+    return left[-size:] == right[-size:]
+
+
+def _readings(statement: str) -> tuple[str, ...]:
+    """Return every case-folded reading of ``statement`` a table name may hide in.
+
+    The text is read with and without its comments (a comment marker may sit inside a string literal, which a text
+    check cannot tell apart), and with identifier quotes dropped or turned into spaces, whitespace around dots
+    collapsed. Matching on all of them only ever adds refusals.
+    """
+    return tuple(
+        _DOT.sub(".", text.replace("`", mark).replace('"', mark)).casefold()
+        for text in (statement, _COMMENT.sub(" ", statement))
+        for mark in ("", " ")
+    )
 
 
 def plain_column(name: object) -> str:
@@ -101,20 +131,41 @@ class Scope:
         scope = self.slice()
         return None if scope is None else f"{scope.dimension}={scope.label()}"
 
+    def _names(self, key: str) -> tuple[tuple[str, ...], ...]:
+        return tuple(_parts(name) for name in (key, *self._aliases(key)))
+
     def column(self, table: str) -> str | None:
-        """Return the column owning the slice in ``table`` (by any name the project knows), else ``None``."""
+        """Return the column owning the slice in ``table`` (by any name the project knows), else ``None``.
+
+        Names match in any case and any qualification: ``orders`` and ``shop.orders`` reach a table declared as
+        ``main.shop.orders``, since the server cannot know the session's current catalog and schema. A name that
+        reaches declared tables with different columns is refused rather than read bare.
+        """
         scope = self.slice()
         if scope is None:
             return None
-        return scope.column_of(table, *self._aliases(table))
+        exact = scope.column_of(table, *self._aliases(table))
+        if exact is not None:
+            return exact
+        wanted = _parts(table)
+        exact_keys = [key for key in scope.tables if any(wanted == name for name in self._names(key))]
+        keys = exact_keys or [key for key in scope.tables if any(_matches(wanted, n) for n in self._names(key))]
+        columns = {scope.tables[key] for key in keys}
+        if len(columns) > 1:
+            msg = (
+                f"table {table!r} is ambiguous under [slice]: it may be {', '.join(sorted(keys))}, sliced by different "
+                "columns; name it fully qualified"
+            )
+            raise ValidationError(msg)
+        return columns.pop() if columns else None
 
     def source(self, table: str) -> str:
         """Return the SQL source of ``table``: the quoted table, or its rows inside the slice when one is declared."""
         name = plain_table(table)
         quoted = quote(name)
         scope = self.slice()
-        column = self.column(name)
-        if scope is None or column is None or scope.everything:
+        column = None if scope is None or scope.everything else self.column(name)
+        if scope is None or column is None:
             return quoted
         values = ", ".join(literal(value) for value in scope.values)
         return f"(SELECT * FROM {quoted} WHERE {quote(column)} IN ({values}))"  # noqa: S608 - quoted and literal
@@ -124,13 +175,19 @@ class Scope:
         scope = self.slice()
         if scope is None or scope.everything:
             return
-        text = statement.replace("`", "").casefold()
+        readings = _readings(statement)
+        chains = {_parts(chain) for text in readings for pattern in _CHAINS for chain in pattern.findall(text)}
+        # A trailing part of a chain may be a column (``orders.region``), so each leading run is a candidate table.
+        references = {chain[:end] for chain in chains for end in range(1, len(chain) + 1)}
+        # The literal spelling of a name or alias, anywhere in the text, still refuses as it always did.
+        plain = statement.replace("`", "").casefold()
         named = sorted(
             {
                 key
                 for key in scope.tables
                 for alias in (key, *self._aliases(key))
-                if re.search(rf"(?<![\w.]){re.escape(alias.casefold())}(?![\w.])", text)
+                if any(_matches(reference, _parts(alias)) for reference in references)
+                or re.search(rf"(?<![\w.]){re.escape(alias.casefold())}(?![\w.])", plain)
             }
         )
         if named:

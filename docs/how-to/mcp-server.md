@@ -70,14 +70,19 @@ server keeps running.
 A project that declares a [`[slice]`](running.md) reads and writes only the rows of the selected values. The server
 honors it in every tool that reads the rows of a table: `table_profile`, `table_compare` and `table_export` read each
 declared table through a filter on its slice column (found by the name given, or by the table's logical or physical
-name in the project graph), and the answer carries the slice (`region=north,south`). A table the slice does not declare
+name in the project graph), and the answer carries the slice (`region=north,south`).
+Names match in any case and any qualification: `orders`, `shop.orders` and `MAIN.shop.orders` all reach a table
+declared as `main.shop.orders`, because the server cannot know the session's current catalog and schema; a name that
+reaches declared tables with different slice columns is refused, never read whole. A table the slice does not declare
 is read whole, exactly as a task run would. A project that declares a slice and gives no selection (no `--slice`, no
 `BRICKSMITH_SLICE`, no default for the `--target`) fails these tools with the library's message; nothing is read
 unfiltered, and `all` is the explicit everything.
 
 `query` is free SQL and cannot be narrowed, so while the slice narrows the rows it refuses a statement that names a
-table declared under `[slice.tables]` (backquotes ignored, any case) and points to the table tools. This is
-deliberately conservative: a table name inside a literal also refuses. The graph, lineage, catalog, evidence, run,
+table declared under `[slice.tables]` and points to the table tools.
+The name matches in any case and any qualification, with quotes, comments and whitespace around the dots ignored (`main . shop . orders`,
+`main./**/shop.orders` and `orders` all refuse). This is deliberately conservative: a table name inside a literal, or a
+column or alias spelled like the table's last part, also refuses. The graph, lineage, catalog, evidence, run,
 freshness and Genie tools read no rows of a sliced table and report no slice.
 
 ### Export to a volume
