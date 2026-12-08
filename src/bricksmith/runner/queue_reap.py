@@ -115,7 +115,8 @@ def reap_queue(  # noqa: PLR0913 - the queue, the time, the liveness and the run
     live = [r for r in rows if r.state == CLAIMED and r.task_id not in reaped]
     closed: list[ReapedRun] = []
     if runlog is not None and runlog.is_file():
-        dead_runs = () if live or not rows else (run_id,)
+        # Only a reap that released a dead claim is evidence the run died; a run between two claims is healthy.
+        dead_runs = (run_id,) if planned and not live else ()
         closed = reap_runs(runlog, alive=alive, dead_runs=dead_runs, apply=apply)
     return QueueReap(run_id, tuple(changes), tuple(closed), applied=apply)
 
