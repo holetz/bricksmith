@@ -1,4 +1,7 @@
-"""The Genie usage table base: one declared table per usage kind (messages, feedback, benchmarks or cost).
+"""The Genie usage table base: one declared table per usage kind.
+
+The kinds are ``messages``, ``feedback``, ``benchmarks``, ``cost`` (warehouse lines), ``agent_cost`` (SQL cost per
+agent) and ``model_cost`` (Genie model DBUs by surface and identity type).
 
 Standard library only. ``class Messages(GenieUsageTable): usage = "messages"`` declares a merge table whose schema,
 keys and primary key come from the kind; the ``usage_*`` attributes travel as ``options["genie_usage"]``. The rows
@@ -82,6 +85,34 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "list_cost": "double",
         "loaded_at": "timestamp",
     },
+    "agent_cost": {
+        "usage_date": "date",
+        "space_id": "string",
+        "warehouse_id": "string",
+        "identity_type": "string",
+        "identity": "string",
+        "method": "string",
+        "queries": "bigint",
+        "duration_ms": "double",
+        "list_cost": "double",
+        "warehouse_list_cost": "double",
+        "capped": "boolean",
+        "complete": "boolean",
+        "loaded_at": "timestamp",
+    },
+    "model_cost": {
+        "usage_date": "date",
+        "surface": "string",
+        "identity_type": "string",
+        "identity": "string",
+        "sku_name": "string",
+        "usage_unit": "string",
+        "free": "boolean",
+        "quantity": "double",
+        "list_cost": "double",
+        "complete": "boolean",
+        "loaded_at": "timestamp",
+    },
 }
 #: The merge keys of each kind.
 KEYS: dict[str, tuple[str, ...]] = {
@@ -89,6 +120,8 @@ KEYS: dict[str, tuple[str, ...]] = {
     "feedback": ("space_id", "message_id", "source", "recorded_at"),
     "benchmarks": ("space", "run_id", "question"),
     "cost": ("usage_date", "warehouse_id", "sku_name"),
+    "agent_cost": ("usage_date", "space_id", "warehouse_id", "identity_type", "identity"),
+    "model_cost": ("usage_date", "surface", "identity_type", "identity", "sku_name"),
 }
 #: The columns that hold message text: written only into a declared restricted scope.
 TEXT_COLUMNS: dict[str, tuple[str, ...]] = {
@@ -96,11 +129,17 @@ TEXT_COLUMNS: dict[str, tuple[str, ...]] = {
     "feedback": ("note", "question", "corrected_sql", "instruction"),
     "benchmarks": (),
     "cost": (),
+    "agent_cost": (),
+    "model_cost": (),
 }
 #: The option key the ``usage_*`` attributes travel under.
 OPTION_KEY = "genie_usage"
 DEFAULT_CONVERSATIONS = 50
 DEFAULT_COST_DAYS = 30
+#: Days at the end of the window whose billing rows may still arrive; their rows are written ``complete = false``.
+DEFAULT_LATENCY_DAYS = 2
+#: How ``agent_cost`` prices an agent's SQL: a time share of the warehouse line, or the platform's attributed cost.
+SQL_COST_METHODS = ("estimate", "attributed")
 #: The attributes the base fixes from the kind; a subclass may not declare them.
 _DERIVED = ("schema", "keys", "primary_key")
 _USAGE_FIELDS = (
@@ -114,6 +153,9 @@ _USAGE_FIELDS = (
     "usage_warehouses",
     "usage_cost_days",
     "usage_run_benchmarks",
+    "usage_sql_cost",
+    "usage_latency_days",
+    "usage_by_identity",
 )
 _SCOPE = re.compile(r"^[A-Za-z0-9_]+\.[A-Za-z0-9_]+$")
 _ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -139,6 +181,32 @@ def _count(value: object, what: str, default: int) -> int:
         msg = f"{what} must be a positive integer, got {value!r}"
         raise ValidationError(msg)
     return value
+
+
+def _flag(values: Mapping[str, object], item: str) -> bool:
+    value = values.get(item) or False
+    if not isinstance(value, bool):
+        msg = f"{item} must be True or False, got {value!r}"
+        raise ValidationError(msg)
+    return value
+
+
+def _cost_options(kind: object, values: Mapping[str, object]) -> dict[str, object]:
+    """Validate the options only the cost kinds read: the SQL cost method, the latency window and identities."""
+    method = values.get("usage_sql_cost") or "estimate"
+    if method not in SQL_COST_METHODS:
+        msg = f"usage_sql_cost must be one of {', '.join(SQL_COST_METHODS)}, got {method!r}"
+        raise ValidationError(msg)
+    latency = values.get("usage_latency_days")
+    latency = DEFAULT_LATENCY_DAYS if latency is None else latency
+    if isinstance(latency, bool) or not isinstance(latency, int) or latency < 0:
+        msg = f"usage_latency_days must be a non-negative integer, got {latency!r}"
+        raise ValidationError(msg)
+    by_identity = _flag(values, "usage_by_identity")
+    if kind not in ("agent_cost", "model_cost") and (values.get("usage_sql_cost") or by_identity):
+        msg = "usage_sql_cost and usage_by_identity apply only to usage = 'agent_cost' or 'model_cost'"
+        raise ValidationError(msg)
+    return {"sql_cost": method, "latency_days": latency, "by_identity": by_identity}
 
 
 def usage_options(values: Mapping[str, object]) -> dict[str, object]:
@@ -171,25 +239,23 @@ def usage_options(values: Mapping[str, object]) -> dict[str, object]:
     if kind == "benchmarks" and not options["history"]:
         msg = "usage = 'benchmarks' needs usage_history: the directory bundle genie-test stores runs in"
         raise ValidationError(msg)
-    run_benchmarks = values.get("usage_run_benchmarks") or False
-    if not isinstance(run_benchmarks, bool):
-        msg = f"usage_run_benchmarks must be True or False, got {run_benchmarks!r}"
-        raise ValidationError(msg)
+    run_benchmarks = _flag(values, "usage_run_benchmarks")
     if run_benchmarks and (kind != "benchmarks" or not options["spaces"]):
         msg = "usage_run_benchmarks needs usage = 'benchmarks' and usage_spaces: the space ids to evaluate"
         raise ValidationError(msg)
     options["run_benchmarks"] = run_benchmarks
     warehouses = _names(values.get("usage_warehouses") or [], "usage_warehouses", _ID)
-    if kind == "cost" and not warehouses:
-        msg = "usage = 'cost' needs usage_warehouses: the SQL warehouse ids the spaces run on"
+    if kind in ("cost", "agent_cost") and not warehouses:
+        msg = f"usage = {kind!r} needs usage_warehouses: the SQL warehouse ids the spaces run on"
         raise ValidationError(msg)
     options["warehouses"] = warehouses
     options["cost_days"] = _count(values.get("usage_cost_days"), "usage_cost_days", DEFAULT_COST_DAYS)
+    options.update(_cost_options(kind, values))
     return options
 
 
 class GenieUsageTable(MergeTable, builtin=True):
-    """A Genie usage table: ``usage`` picks the kind (``messages``, ``feedback``, ``benchmarks`` or ``cost``).
+    """A Genie usage table: ``usage`` picks the kind (one of :data:`SCHEMAS`).
 
     The kind fixes ``schema``, ``keys`` and ``primary_key``. ``usage_spaces`` limits the spaces read (empty: every space
     the identity sees) and ``usage_conversations`` the recent conversations per space. Message text (question, answer,
@@ -198,7 +264,11 @@ class GenieUsageTable(MergeTable, builtin=True):
     ``usage_triage`` is the portal's triage log, ``usage_history`` the benchmark history directory and
     ``usage_warehouses`` with ``usage_cost_days`` the warehouse usage counted as cost. ``usage_run_benchmarks`` makes a
     ``benchmarks`` task first run one benchmark evaluation per ``usage_spaces`` id into ``usage_history`` (the scheduled
-    regression run). Relative paths resolve against the working directory.
+    regression run). ``agent_cost`` prices each agent's SQL on ``usage_warehouses`` by ``usage_sql_cost``
+    (``estimate``: a time share of the warehouse line, the default; ``attributed``: the platform's attributed cost),
+    never above the warehouse line; ``model_cost`` reads the Genie model DBUs by surface, identity type and SKU.
+    ``usage_latency_days`` marks the most recent days ``complete = false``; ``usage_by_identity`` writes the run-as
+    identity itself, which stays empty otherwise. Relative paths resolve against the working directory.
     """
 
     declaration_fields = (*MergeTable.declaration_fields, *_USAGE_FIELDS)
@@ -213,6 +283,9 @@ class GenieUsageTable(MergeTable, builtin=True):
     usage_warehouses: ClassVar[Sequence[str]] = ()
     usage_cost_days: ClassVar[int | None] = None
     usage_run_benchmarks: ClassVar[bool] = False
+    usage_sql_cost: ClassVar[str | None] = None
+    usage_latency_days: ClassVar[int | None] = None
+    usage_by_identity: ClassVar[bool] = False
 
     @classmethod
     def declare(cls, default_name: str, values: Mapping[str, object]) -> TaskDeclaration:
@@ -250,4 +323,4 @@ class GenieUsageTable(MergeTable, builtin=True):
         return build_frame(ctx, self.usage_option(), self.usage_sources(ctx))
 
 
-__all__ = ["KEYS", "OPTION_KEY", "SCHEMAS", "TEXT_COLUMNS", "GenieUsageTable", "usage_options"]
+__all__ = ["KEYS", "OPTION_KEY", "SCHEMAS", "SQL_COST_METHODS", "TEXT_COLUMNS", "GenieUsageTable", "usage_options"]

@@ -7,6 +7,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Adopt the portal in an existing project](portal-adoption.md) — How a Databricks project that already runs quenching adds the portal step by step: configure bricksmith.toml, choose an AI provider, register its own panels, feed the execution trace, map its quenching configuration and migrate gradually.
 * [Select what a diff affects](affected.md) — How to map the files a branch changed to the tasks downstream of them, the Genie spaces, dashboards and docs that read those tasks, and the test files that cover them, and what makes the selection fall back to everything.
 * [Agents](agents.md) — How to use the three read-only omnigent agent bundles, their minimal grants and their dry run.
+* [Agent skills](agent-skills.md) — How to write router skills over the public CLI and check them with bricksmith agents lint: the skill and flow shapes, the rules AP001–AP012, the size budgets and the five skills the library ships.
 * [Desktop tray app](desktop.md) — How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally, cut a release from CI, run it on a project and read the tray and its notifications.
 * [LLM providers](ai.md) — How to talk to a language model through the Databricks AI Gateway, a Claude subscription or an OpenAI-compatible endpoint with bricksmith ai, and how to point OpenCode at the workspace through the local proxy.
 * [Bundles and jobs](bundles-and-jobs.md) — How to define Databricks bundle resources and jobs in Python.
@@ -22,6 +23,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.
 * [Feature store](feature-store.md) — How to declare closing-based feature tables on tasks and build training and scoring sets by exact closing.
 * [Genie agents from apps and agent tools](genie-api.md) — How to ask a Genie agent from an app or an agent tool with bricksmith.genie: Chat and Agent mode, follow-ups, streamed steps, the report's citations and the declared caller identity sent on every call.
+* [Genie agent runbooks](genie-runbooks.md) — How to run a Genie agent in production: check its health with bundle genie-doctor, one numbered runbook per incident (wrong or slow answers, warehouse down or saturated, a broken or renamed source, a revoked grant, a bad deploy) and how to retire an agent with an export.
 * [Genie spaces as code](genie-spaces.md) — How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against.
 * [Governance](governance.md) — How to declare, plan and apply tags, grants and metadata for managed resources.
 * [CI doctor](ci-doctor.md) — How to ask GitHub whether the checks of the pull-request gate are required on the protected branch with bricksmith ci doctor, and how to read its three verdicts.
@@ -29,7 +31,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Panel check](panel-check.md) — How to run every applicable panel validator in one command with bricksmith panel check: consumption boundary, fidelity sheet, numbers contract and report-file validators in one JSON report, with a strict exit that never reads not verified as passed.
 * [Report-file validators](report-files.md) — How to validate a finished JSON report file with bricksmith report-file: schema, unique references, fields that exist in a model and parity between two files, each answering passed, failed or not verified with the reason.
 * [Jobs and runs in the portal](jobs-and-runs.md) — How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline.
-* [Read-only MCP server](mcp-server.md) — How to register the read-only bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, run diagnosis, freshness, guarded query and Genie tools.
+* [MCP server](mcp-server.md) — How to register the bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, evidence, run diagnosis, freshness, guarded query, profile, compare, export and Genie tools.
 * [Model datasets](model-datasets.md) — How to build population, feature, label and training or prediction datasets as ordinary tasks.
 * [Model development stages](model-development.md) — How to declare named samples, labels and an exclusion cascade, and build training and scoring ABTs and predictions from one spine.
 * [Model evaluation and technical documentation](model-evaluation.md) — How to evaluate a model on every sample and closing and render its technical document from a run's persisted artifacts.

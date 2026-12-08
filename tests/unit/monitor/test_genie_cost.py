@@ -1,0 +1,105 @@
+"""Genie spend against budgets on synthetic usage rows: cost per answer and one alert per breached budget."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+
+from bricksmith.errors import ValidationError
+from bricksmith.monitor import genie_cost as gc
+
+
+def cost(day: str, agent: str, list_cost: float | None, *, complete: bool = True) -> dict[str, Any]:
+    return {"usage_date": day, "space_id": agent, "list_cost": list_cost, "complete": complete}
+
+
+def message(day: str, agent: str, *, failed: bool = False) -> dict[str, Any]:
+    return {"created_date": day, "space_id": agent, "failed": failed}
+
+
+ROWS = [
+    cost("2026-03-01", "spaceA", 30.0),
+    cost("2026-03-02", "spaceA", 50.0, complete=False),
+    cost("2026-03-01", "spaceB", None),
+    cost("2026-02-28", "spaceA", 999.0),
+]
+MESSAGES = [
+    message("2026-03-01", "spaceA"),
+    message("2026-03-01", "spaceA"),
+    message("2026-03-01", "spaceA", failed=True),
+    message("2026-03-02", "spaceA"),
+    message("2026-03-01", "spaceB"),
+]
+
+
+def value(report: gc.GenieCostReport, metric: str, agent: str) -> float | None:
+    return next(m.value for m in report.measurements if m.metric == metric and m.subject == agent)
+
+
+def test_daily_rows_give_cost_per_answered_message() -> None:
+    daily = gc.daily_rows(ROWS, MESSAGES, month="2026-03")
+    found = {(row["agent"], row["day"]): row for row in daily}
+    assert set(found) == {("spaceA", "2026-03-01"), ("spaceA", "2026-03-02"), ("spaceB", "2026-03-01")}
+    assert found["spaceA", "2026-03-01"]["answered"] == 2
+    assert found["spaceA", "2026-03-01"]["cost_per_answer"] == pytest.approx(15.0)
+    assert found["spaceA", "2026-03-02"]["complete"] is False
+    assert found["spaceB", "2026-03-01"]["cost_per_answer"] is None
+
+
+def test_month_to_date_spend_counts_incomplete_days_and_names_the_last_complete_one() -> None:
+    report = gc.monitor_genie_cost(ROWS, MESSAGES, month="2026-03")
+    assert value(report, gc.SPEND, "spaceA") == pytest.approx(80.0)
+    assert value(report, gc.ANSWERED, "spaceA") == 3
+    assert value(report, gc.COST_PER_ANSWER, "spaceA") == pytest.approx(80.0 / 3)
+    spend = next(m for m in report.measurements if m.metric == gc.SPEND and m.subject == "spaceA")
+    assert spend.detail["complete_through"] == "2026-03-01"
+    assert report.alerts == ()
+
+
+def test_a_budget_breach_raises_one_alert() -> None:
+    budgets = gc.budgets_from([{"agent": "spaceA", "monthly": 70}, {"agent": "spaceB", "monthly": 10}])
+    report = gc.monitor_genie_cost(ROWS, MESSAGES, budgets, month="2026-03", run_id="r1")
+    assert value(report, gc.BUDGET_USED, "spaceA") == pytest.approx(80.0 / 70)
+    assert len(report.alerts) == 1
+    alert = report.alerts[0]
+    assert alert.kind == gc.KIND
+    assert alert.severity == "critical"
+    assert alert.subject == "spaceA:genie_budget:2026-03:1"
+    assert alert.details["threshold"] == 1.0
+    assert alert.run_id == "r1"
+    assert "ALERT [critical]" in report.to_text()
+
+
+def test_a_warning_threshold_alerts_below_the_whole_budget() -> None:
+    budgets = (gc.GenieBudget("spaceA", 95.0, thresholds=(1.0, 0.5, 0.8)),)
+    report = gc.monitor_genie_cost(ROWS, MESSAGES, budgets, month="2026-03")
+    assert [(a.severity, a.details["threshold"]) for a in report.alerts] == [("warning", 0.8)]
+
+
+def test_an_agent_with_a_budget_and_no_rows_is_measured_at_zero() -> None:
+    report = gc.monitor_genie_cost([], [], (gc.GenieBudget("spaceZ", 5.0),), month="2026-03")
+    assert value(report, gc.BUDGET_USED, "spaceZ") == 0.0
+    assert value(report, gc.COST_PER_ANSWER, "spaceZ") is None
+    assert report.alerts == ()
+
+
+@pytest.mark.parametrize(
+    ("items", "message"),
+    [
+        ([{"agent": "", "monthly": 1}], "needs an agent"),
+        ([{"agent": "a", "monthly": 0}], "monthly must be a positive number"),
+        ([{"agent": "a", "monthly": True}], "monthly must be a positive number"),
+        ([{"agent": "a", "monthly": 1, "thresholds": []}], "thresholds must be positive"),
+        ([{"agent": "a", "monthly": 1, "thresholds": [-0.1]}], "thresholds must be positive"),
+        ([{"agent": "a", "monthly": 1}, {"agent": "a", "monthly": 2}], "declared twice: a"),
+    ],
+)
+def test_bad_budgets_are_refused(items: list[dict[str, Any]], message: str) -> None:
+    with pytest.raises(ValidationError, match=message):
+        gc.budgets_from(items)
+
+
+def test_the_month_must_be_a_calendar_month() -> None:
+    with pytest.raises(ValidationError, match="month must be YYYY-MM"):
+        gc.monitor_genie_cost([], month="March")

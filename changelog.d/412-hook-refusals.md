@@ -1,0 +1,1 @@
+Every hook the library ships to a project must now name the CLI refusal that holds without it: `bricksmith.agentpack.INVENTORY` maps each hook to its refusal and proof test, and `check_guardrails` fails on a hook with no mapping. See [Agent skills](docs/how-to/agent-skills.md#hooks-and-the-guardrail-inventory).

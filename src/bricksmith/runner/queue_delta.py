@@ -7,8 +7,8 @@ commits concurrent writers optimistically, so of two workers claiming the same r
 conflict or matches nothing; the store retries a conflicting update a bounded number of times and the worker's
 read-back of its fencing token decides who owns the row. Freezing is a ``MERGE`` that inserts only the missing rows.
 An operator mark is an ``UPDATE`` guarded by the row's state and ``updated`` stamp as read. A table created before the
-``origin``, ``opened``, ``reclaims`` or ``suspect`` columns gets them from :meth:`DeltaQueueStore.ensure`; a null in one
-of them reads as its default.
+``origin``, ``opened``, ``reclaims``, ``suspect`` or ``revision`` columns gets them from
+:meth:`DeltaQueueStore.ensure`; a null in one of them reads as its default.
 """
 
 from __future__ import annotations
@@ -53,6 +53,7 @@ COLUMNS = (
     ("opened", "DOUBLE"),
     ("reclaims", "INT"),
     ("suspect", "BOOLEAN"),
+    ("revision", "STRING"),
 )
 #: The SQL type each markable field is cast to; the rest are strings.
 _CASTS = {"lease_until": "DOUBLE", "claims": "INT", "reclaims": "INT", "suspect": "BOOLEAN"}
@@ -217,7 +218,7 @@ def _values(row: QueueRow) -> dict[str, object]:
         "depends_on": json.dumps(list(row.depends_on)), "plan_fingerprint": row.plan_fingerprint, "state": row.state,
         "owner": row.owner, "token": row.token, "lease_until": row.lease_until, "claims": row.claims,
         "result": row.result, "updated": row.updated, "origin": row.origin, "opened": row.opened,
-        "reclaims": row.reclaims, "suspect": row.suspect,
+        "reclaims": row.reclaims, "suspect": row.suspect, "revision": row.revision,
     }  # fmt: skip
 
 
@@ -239,8 +240,16 @@ def _row(data: Mapping[str, Any]) -> QueueRow:
         origin=str(data.get("origin") or QUEUE),
         opened=float(data.get("opened") or 0.0),
         reclaims=int(data.get("reclaims") or 0),
-        suspect=bool(data.get("suspect") or False),
+        suspect=_flag(data.get("suspect")),
+        revision=str(data.get("revision") or ""),
     )
+
+
+def _flag(value: object) -> bool:
+    """Read a boolean column; a runner that answers in text (a SQL warehouse) gives ``"true"`` or ``"false"``."""
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
 
 
 __all__ = ["COLUMNS", "DeltaQueueStore", "SparkStatements", "Statements"]

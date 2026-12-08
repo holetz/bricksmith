@@ -227,3 +227,43 @@ revision's run failed. `--report-out` writes the regression report `RegressionRe
 Both sides are commits: commit (or make a work-in-progress commit of) an uncommitted change first. A large
 non-Delta input is held in memory once; prefer Delta inputs, which are pinned by version instead. From Python,
 `bricksmith.quality.counterfactual.run_counterfactual` does the same with any table I/O and versioned store.
+
+## Information-quality measures
+
+Two measures describe how good the information a project delivers is, beyond whether its checks pass. Both read local
+files, never a workspace, and both appear on the portal's [Quality panel](portal.md#quality-panel).
+
+**First published against revised, per table.** Each time a table publishes the value a project tracks for a period
+(a total, a row count: the project chooses), record it in a JSON revision ledger with the table version recorded at
+publication:
+
+```python
+from pathlib import Path
+from bricksmith.quality.measures import read_revisions, record_revision
+
+ledger = Path("quality/revisions.json")
+record_revision(ledger, "main.sales.totals", "2026-11", 1250.0, version=42)  # preview: returns the row
+record_revision(ledger, "main.sales.totals", "2026-11", 1250.0, version=42, apply=True)  # appends it
+report = read_revisions(ledger)
+```
+
+Per table and period, the first row (by date, then version) is the **first-published** value and the last is the
+**revised** one. The report gives both, the deviation `revised - first`, the relative deviation over `|first|` (none
+when the first value is zero) and the number of revisions; per table, how many periods were revised and the largest
+relative deviation. An unreadable row is counted, never measured. A file that exists but is not a JSON list is refused,
+never overwritten.
+
+**Deadline, delay and cause, per delivery.** A delivery is a period whose [milestone](running.md) marks it done.
+Declare each one with its deadline and, when it is late, the cause, so the reason is reviewed with the change:
+
+```python
+from bricksmith.quality.measures import Delivery, deliveries
+
+states = deliveries([Delivery("2026-11", "published", deadline, cause="")], ledger_entries)
+```
+
+Only a standing declaration delivers (an undone one does not). A delivery is `on_time` (declared on or before the
+deadline), `late` (after it, with `delay_days`), `pending` (not declared, deadline ahead) or `overdue` (not declared,
+deadline passed, with the days since). A `late` or `overdue` delivery with no cause is flagged `uncaused`. Dates are
+the UTC date of the milestone declaration. `read_milestones(path)` reads entries from a JSON list of entries or from the
+output of `bricksmith milestone status --json`.

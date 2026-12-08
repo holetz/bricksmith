@@ -5,17 +5,22 @@ Loaded only when this step runs; the flow index is [execute.md](.agents/skills/q
 **When this run's input carried `autonomous`, skip the read below and the mold with it** — a conductor presents the report, not this run; return the content in the fixed shape the caller specified. Otherwise:
 
 ```text
-components_read(verb="read", path=".agents/quenching/references/specs-develop/report-mold.md", sections=["§The report mold"], rules_only=true)
+components_read(verb="read", path=".agents/quenching/references/specs-develop/report-mold.md", sections=["§The report mold", "§The residual sheet"], rules_only=true)
 ```
 
 Emit §The report mold. The single-spec header line carries overall progress; three body blocks:
 
 1. **This session** — fixed. The isolation and its `branch` record, tasks completed, each task's
    commit and the subject recorded for it, any subject that drifted.
-2. **Blocked** — optional. Each blocked task with its reason.
-3. **Written along the way** — optional. The standards written, and the discoveries recorded,
+2. **Written along the way** — optional. The standards written, and the discoveries recorded,
    **quoted** as `/quenching-specs develop` quotes them: the same artifact is owed the same fidelity
    whichever command wrote it.
+3. **§The residual sheet** — optional, the body's last block, per
+   [questions.md](.agents/quenching/references/specs-develop/questions.md) §The residual sheet.
+   Each blocked task is a `D<n>` — its reason as context, option A the recommended way out (the
+   unblocking fix, `/quenching-specs develop <id>` for a plan question, or descoping), each option
+   with its exact command — and so is each recorded `tension:` or scope-changing `decision:` that
+   asks the human to ratify it. A paused run's reason, when it is the human's call, is one too.
 
 Print §The session-size line before the block — `components_read(verb="session_context")`, read once; exit 1 turns the `→` line into a recommendation to run the next stage **in a new session**, exit 0 and 2 leave it an offer.
 
@@ -23,7 +28,7 @@ Print §The session-size line before the block — `components_read(verb="sessio
 
 Close on §The next-step block, its recommended line carrying **this spec's id**:
 `/quenching-specs conclude <id>` at 100%, `/quenching-specs execute <id>` when the run paused
-mid-plan.
+mid-plan — or, when block 3 is printed, its D1 option A.
 
 **At 100%**, after the block, offer once to chain straight into `/quenching-specs conclude` (the `Skill` tool, which takes
 the registry name): the branch review,
