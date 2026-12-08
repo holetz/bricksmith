@@ -474,7 +474,7 @@ def run_plan(  # noqa: PLR0913 - one keyword per documented run setting
     check_authorization(plan)
     limit = concurrency or execution.concurrency
     _check_limits(limit, max_weight, ceiling)
-    _check_cost_limits(cost_ceiling, measured_cost)
+    check_cost_limits(cost_ceiling, measured_cost)
     if milestones is not None and not dry_run:
         milestones.require()
     commit, tag = ("", None) if dry_run else _origin(project_root, execution, revision, origin_lookup)
@@ -560,7 +560,7 @@ def _check_limits(limit: int, max_weight: int | None, ceiling: float | None) -> 
         raise ValidationError(msg)
 
 
-def _check_cost_limits(cost_ceiling: float | None, measured_cost: Callable[[], float] | None) -> None:
+def check_cost_limits(cost_ceiling: float | None, measured_cost: Callable[[], float] | None) -> None:
     """Refuse a cost ceiling that is not positive, and one with nothing to measure the run's cost against."""
     if cost_ceiling is None:
         return
@@ -663,17 +663,28 @@ class _Schedule:
             return f"ceiling of {self.ceiling:g} s reached"
         if self.cost_ceiling is None or self.measured_cost is None:
             return None
-        from bricksmith.ops.budgets import Budgets  # noqa: PLC0415 - only for a run with a cost ceiling
-        from bricksmith.ops.run_cost import RUN_COST_CEILING, check_run_cost  # noqa: PLC0415 - same
+        return cost_stop_reason(self.cost_ceiling, self.measured_cost, run_id=worker.run_id, notifier=worker.notifier)
 
-        alerts = check_run_cost(self.measured_cost(), Budgets(max_run_cost=self.cost_ceiling), run_id=worker.run_id)
-        reached = [a for a in alerts if a.kind == RUN_COST_CEILING]
-        if not reached:
-            return None
-        if worker.notifier is not None:
-            for alert in reached:
-                worker.notifier.notify(alert)
-        return f"cost ceiling of {self.cost_ceiling:g} reached"
+
+def cost_stop_reason(
+    cost_ceiling: float, measured_cost: Callable[[], float], *, run_id: str, notifier: AlertNotifier | None
+) -> str | None:
+    """Return ``cost ceiling of N reached`` once the measured cost exceeds the ceiling, else ``None``.
+
+    The ``run_cost_ceiling`` alert of :func:`bricksmith.ops.run_cost.check_run_cost` is delivered through ``notifier``
+    when one is set. The run loop and the queue worker share this check, so "exceeds" has one definition.
+    """
+    from bricksmith.ops.budgets import Budgets  # noqa: PLC0415 - only for a run with a cost ceiling
+    from bricksmith.ops.run_cost import RUN_COST_CEILING, check_run_cost  # noqa: PLC0415 - same
+
+    alerts = check_run_cost(measured_cost(), Budgets(max_run_cost=cost_ceiling), run_id=run_id)
+    reached = [a for a in alerts if a.kind == RUN_COST_CEILING]
+    if not reached:
+        return None
+    if notifier is not None:
+        for alert in reached:
+            notifier.notify(alert)
+    return f"cost ceiling of {cost_ceiling:g} reached"
 
 
 def _drive(  # noqa: PLR0913 - the scheduler's whole state
