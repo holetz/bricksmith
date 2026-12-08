@@ -16,6 +16,7 @@ from bricksmith.runner.queue import (
     SUSPECT_LOST,
     MemoryQueueStore,
     QueueRow,
+    _Lease,
     freeze_plan,
     settle_lost,
 )
@@ -113,6 +114,22 @@ def test_a_suspect_runs_first_and_alone_then_the_rest(tmp_path: Path) -> None:
     done = row_of(store, "a")
     assert (done.state, done.claims) == (SUCCEEDED, 3)
     assert sorted(t for s in summaries for t in s.ran) == [tid("a"), tid("b"), tid("c")]
+
+
+def test_two_workers_on_one_snapshot_never_claim_two_suspects(tmp_path: Path) -> None:
+    _, store = queued(write_project(tmp_path, {"a": task_file("a"), "b": task_file("b")}))
+    for name in ("a", "b"):
+        lose_twice(store, name)
+    settle_lost(store, store.rows("run-1"), 10.0)
+    stale = store.rows("run-1")
+    assert {r.state for r in stale} == {SUSPECT}
+
+    first = _Lease(store, "A", 30.0, lambda: 11.0).claim(stale)
+    second = _Lease(store, "B", 30.0, lambda: 11.0).claim(stale)
+
+    assert first is not None
+    assert second is None, "a worker that lost a suspect must not move on to the next suspect"
+    assert [(r.task_id, r.state) for r in store.rows("run-1") if r.state == CLAIMED] == [(first[0].task_id, CLAIMED)]
 
 
 def test_a_suspect_waits_for_the_live_claims_to_end(tmp_path: Path) -> None:
