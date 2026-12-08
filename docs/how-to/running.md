@@ -870,6 +870,58 @@ stops an idle one through its `wait`. A worker counts as starting until it claim
 pool that submits workers as serverless jobs is not shipped yet; the launcher is proven with synthetic queues and in
 the simulator, not on a workspace.
 
+### A multi-node class for tasks that do not fit one node
+
+A task that runs out of memory on a single-node worker fails at once, without a retry on the same compute (see
+[Deterministic failures, suspect tasks and attempt budgets](#deterministic-failures-suspect-tasks-and-attempt-budgets));
+its diagnosis names the way out: a larger size, a smaller slice, or a multi-node worker class. Such a class has one
+on-demand driver and executor nodes, and runs one task at a time alone on all of them: a worker of the class is one
+cluster with one queue worker, which claims one task at a time.
+
+Route the task to the class by its declaration, as for any class:
+
+```python
+class Rebuild(Task):
+    outputs = "rebuilt"
+    ops = {"worker_class": "wide"}
+```
+
+Declare the class with the rates per node hour your project pays; bricksmith knows no price. Its cost per hour is the
+driver's rate plus each executor's, and that sum enters the launcher's ceiling and the simulator:
+
+```python
+from bricksmith.runner.compute_class import MultiNodeClass, simulation_rates, with_classes
+from bricksmith.runner.launcher import ClassPolicy, LauncherSettings
+from bricksmith.runner.simulate import Settings, simulate
+
+wide = MultiNodeClass("wide", executors=4, driver_rate_per_hour=2.0, executor_rate_per_hour=1.5, startup_seconds=300)
+wide.cost_per_hour  # 8.0
+settings = with_classes(LauncherSettings(20.0, {"default": ClassPolicy(90, 2.5, 6)}), [wide])
+rates = simulation_rates({"default": 2.5}, [wide])  # {"default": 2.5, "wide": 8.0}
+fixed = simulate(plan, observed, durations, Settings({"default": 6, "wide": 1}, rates=rates))
+grown = simulate(plan, observed, durations, launcher=settings)
+```
+
+`MultiNodeClass.from_cluster("wide", cluster, driver_rate_per_hour=..., executor_rate_per_hour=...)` sizes the class
+from a declared classic cluster (`load_settings(root).clusters["big"]`): its `num_workers` executors, or `max_workers`
+for an autoscale range, since the ceiling must hold at the largest size. A single-node cluster has no executor and is
+refused. Declare `spot_executors` on that cluster to keep the driver on demand and run the executors on spot capacity
+(see [Classic job clusters](bundles-and-jobs.md#classic-job-clusters)).
+
+The class is exclusive: `LauncherSettings` refuses a ceiling below the cost per hour of one of its workers, naming the
+class and both numbers, since not one worker could ever start. Other classes keep their behavior; a ceiling too low for
+them is refused only by the simulator, when no worker can start while work is pending.
+
+A worker routes too: `run_worker(..., worker_class="wide")` claims only the tasks whose class is `wide`, and returns
+once none of them is left unfinished, so a multi-node worker never takes a light task and a light worker never takes
+the exclusive one. A worker without `worker_class` claims any task, as before, so give every worker its class when a
+plan has a multi-node class. `ThreadWorkerPool(work, with_class=True)` calls `work(worker_id, stopped, worker_class)`
+so the body can pass it on.
+
+Free Edition has no classic compute: the class, its routing and its ceiling are proven with synthetic queues and in
+the simulator, the cluster attributes against the bundle schema; a run on a multi-node cluster is **unproven** until
+someone runs it on a workspace that has one.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task

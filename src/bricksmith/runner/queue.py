@@ -19,6 +19,9 @@ Every row carries its origin: ``queue`` for a result a worker stored, or an oper
 :mod:`bricksmith.runner.queue_marks` (``outside``, ``excluded``), which :meth:`QueueStore.mark` writes as one
 conditional update. :func:`queue_report` carries a marked origin into the task's result.
 
+With ``cost_ceiling`` and ``measured_cost`` a worker stops claiming once the run's measured cost exceeds the ceiling
+(:attr:`WorkerSummary.stopped`), leaving the rest of the rows for a restart.
+
 With :class:`~bricksmith.runner.ceiling.TaskCeilings` a worker bounds each attempt by its ceiling and retries a task
 that exceeded it only once that attempt provably stopped; otherwise it exits its process with
 :data:`EXIT_TASK_STILL_RUNNING`, so the retry happens in another process after the lease expires.
@@ -45,10 +48,11 @@ from bricksmith.runner.report import NOT_RUN, RunReport, TaskResult
 from bricksmith.runner.schedule import remaining_paths
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Collection, Iterator, Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
+    from bricksmith.ops.notify import AlertNotifier
     from bricksmith.plan import Plan, PlanEntry
     from bricksmith.runner.ceiling import TaskCeilings
     from bricksmith.runner.fingerprint import FingerprintRecorder
@@ -384,7 +388,9 @@ class WorkerSummary:
     """What one worker did: the tasks it ran to a stored result, those whose lease it lost, those that timed out.
 
     A task whose timeout was stored as its final failure is in ``ran`` and in ``timed_out``. ``exhausted`` tells that
-    the worker stopped because the run reached its queue attempt budget, leaving the rest unfinished. ``revision`` is
+    the worker stopped because the run reached its queue attempt budget, leaving the rest unfinished. ``stopped`` holds
+    the reason (``cost ceiling of N reached``) when the worker stopped claiming on its cost ceiling, else ``""``; the
+    rest stays unfinished and a restart continues it. ``revision`` is
     the worker's code-revision decision (:mod:`bricksmith.runner.queue_revision`); it is a record of the run, not one of
     the tallies, so two summaries compare equal whatever it holds.
     """
@@ -395,6 +401,7 @@ class WorkerSummary:
     timed_out: tuple[str, ...] = ()
     exhausted: bool = False
     revision: RevisionDecision | None = field(default=None, compare=False)
+    stopped: str = ""
 
 
 def default_worker_id() -> str:
@@ -420,6 +427,10 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     exit_process: Callable[[int], object] = os._exit,
     budget: AttemptBudget | None = None,
     revision_policy: RevisionPolicy | None = None,
+    worker_class: str | None = None,
+    cost_ceiling: float | None = None,
+    measured_cost: Callable[[], float] | None = None,
+    notifier: AlertNotifier | None = None,
     **options: Any,  # noqa: ANN401 - the keyword settings of bricksmith.runner.execute.task_worker
 ) -> WorkerSummary:
     """Claim and run ready tasks of the frozen run ``run_id`` until none is pending or claimed; return what it did.
@@ -444,19 +455,37 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     ``attempts_exhausted`` without running it, and once the run's claims reach :attr:`AttemptBudget.queue` the worker
     claims nothing more and returns with ``exhausted`` set.
 
+    With a ``cost_ceiling`` (the ``[ops.budgets] max_run_cost``, in the list-price currency) and a ``measured_cost``
+    (the run's cost so far, supplied by the caller) the worker checks the cost before each claim, as
+    :func:`bricksmith.runner.execute.run_plan` does: once it exceeds the ceiling nothing more is claimed, the
+    ``run_cost_ceiling`` alert goes through ``notifier`` when one is set, and the worker returns with ``stopped`` set to
+    ``cost ceiling of N reached``. The rows stay unfinished, so a restart (or another worker) continues them, and a task
+    already running is not interrupted. A ceiling that is not positive, or without a measure, is refused before any
+    claim.
+
     Before any claim the worker compares its code revision (``options['revision']``, else the Git commit of
     ``project_root``) with the one the queue opened with, and follows ``revision_policy`` (default ``refuse``) when they
     differ (:func:`bricksmith.runner.queue_revision.decide`): refused, it returns at once with no claim; adopted, it
     runs the frozen rows with ``plan``'s entries; pinned, with the opening revision's plan and code. The decision is
     logged and returned on ``WorkerSummary.revision``.
+
+    With ``worker_class`` the worker claims only rows whose plan entry declares that class (``ops = {"worker_class":
+    NAME}``, default ``default``; :func:`bricksmith.runner.simulate.worker_class`) and returns once none of them is left
+    unfinished, so a multi-node worker never takes a light task and a light worker never takes the exclusive one.
+    Without it the worker claims any row and returns when every row is finished.
     """
-    from bricksmith.runner.execute import task_worker  # noqa: PLC0415 - execute imports the task machinery
+    from bricksmith.runner.execute import (  # noqa: PLC0415 - execute imports the task machinery
+        check_cost_limits,
+        task_worker,
+    )
     from bricksmith.runner.queue_revision import decide  # noqa: PLC0415 - the policy imports this module
+    from bricksmith.runner.simulate import worker_class as class_of  # noqa: PLC0415 - simulate imports this module
     from bricksmith.storage.provenance import code_revision  # noqa: PLC0415 - only a worker reads the commit
 
     if lease_seconds <= 0 or poll_seconds < 0:
         msg = "a queue worker needs lease_seconds > 0 and poll_seconds >= 0"
         raise ValidationError(msg)
+    check_cost_limits(cost_ceiling, measured_cost)
     owner = worker_id or default_worker_id()
     running = options.get("revision") or code_revision(str(project_root))
     setup = decide(store.rows(run_id), plan, project_root, running=running, worker=owner, policy=revision_policy)
@@ -464,6 +493,7 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
         return WorkerSummary(owner, revision=setup.decision)
     plan, project_root, options["revision"] = setup.plan, setup.root, setup.revision
     entries = {e.task_id: e for e in plan.entries}
+    mine = {t for t, e in entries.items() if worker_class is None or class_of(e) == worker_class}
     execute = task_worker(
         plan, project_root=project_root, execution=execution, table_io=table_io, run_id=run_id, **options
     )
@@ -471,15 +501,17 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
     ran: list[str] = []
     lost: list[str] = []
     timed_out: list[str] = []
+    stop = _cost_stop(cost_ceiling, measured_cost, run_id, notifier)
     while True:
         rows = _checked_rows(setup.fingerprint, store, run_id)
         if _settle_blocked(store, rows, clock()) or settle_lost(store, rows, clock()):
             continue
-        finished = all(r.state in TERMINAL for r in rows)
-        if finished or (budget is not None and budget.queue_spent(rows)):
+        finished = all(r.state in TERMINAL for r in rows if r.task_id in mine)
+        why = "" if finished else stop()
+        if finished or why or (budget is not None and budget.queue_spent(rows)):
             tallies = (tuple(ran), tuple(lost), tuple(timed_out))
-            return WorkerSummary(owner, *tallies, exhausted=not finished, revision=setup.decision)
-        claimed = lease.claim(rows)
+            return WorkerSummary(owner, *tallies, exhausted=not (finished or why), revision=setup.decision, stopped=why)
+        claimed = lease.claim(rows, mine)
         if claimed is None:
             wait(poll_seconds)
             continue
@@ -496,6 +528,17 @@ def run_worker(  # noqa: PLR0913 - the run's identity, its store, the lease and 
             if result is None:
                 continue
         (ran if lease.finish(row, fence, result) else lost).append(row.task_id)
+
+
+def _cost_stop(
+    cost_ceiling: float | None, measured_cost: Callable[[], float] | None, run_id: str, notifier: AlertNotifier | None
+) -> Callable[[], str]:
+    """Return the check a worker runs before each claim: the reason it must stop on its cost ceiling, else ``""``."""
+    from bricksmith.runner.execute import cost_stop_reason  # noqa: PLC0415 - execute imports the task machinery
+
+    if cost_ceiling is None or measured_cost is None:
+        return lambda: ""
+    return lambda: cost_stop_reason(cost_ceiling, measured_cost, run_id=run_id, notifier=notifier) or ""
 
 
 def _settle_attempt(  # noqa: PLR0913, PLR0917 - the claim, its bounded attempt and the worker's tallies
@@ -606,10 +649,12 @@ class _Lease:
     seconds: float
     clock: Callable[[], float]
 
-    def claim(self, rows: Sequence[QueueRow]) -> tuple[QueueRow, str] | None:
-        """Claim the first ready row this worker wins; ``None`` when there is none to win now."""
+    def claim(self, rows: Sequence[QueueRow], among: Collection[str] | None = None) -> tuple[QueueRow, str] | None:
+        """Claim the first ready row this worker wins, among the task ids ``among`` when given; else ``None``."""
         now = self.clock()
         for row in _ready(rows, now):
+            if among is not None and row.task_id not in among:
+                continue
             fence = uuid.uuid4().hex
             try:
                 self.store.claim(row, now=now, owner=self.owner, fence=fence, lease_until=now + self.seconds)

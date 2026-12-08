@@ -75,6 +75,15 @@ run's `notifier` when one is set. A ceiling without a measure, or one that is no
 starts. On the command line, `run apply --rate PER_HOUR` reads `max_run_cost` and measures the cost as elapsed time
 times the rate; see [jobs and runs](jobs-and-runs.md#stop-a-run-on-its-cost-ceiling).
 
+The queue worker enforces it too. `run_worker(..., cost_ceiling=..., measured_cost=..., notifier=...)` checks the measured
+cost before each claim; once it exceeds the ceiling the worker claims nothing more, delivers the `run_cost_ceiling` alert
+through `notifier` when one is set, and returns with `WorkerSummary.stopped` set to `cost ceiling of N reached`. The rows
+stay unfinished, so a restart without the ceiling (or under a higher one) continues the run, and a task already running is
+not interrupted. A ceiling that is not positive, or one without a measure, is refused before any claim; a ceiling the
+caller declares but gives no measure for protects nothing, so pass the measure (for example elapsed time times a rate).
+Each worker of a shared queue measures with the callable it is given, so a run's total can pass the ceiling by one task per
+worker; give every worker a measure that reads a queue-wide total when that matters.
+
 ## Use the usage provider in a run report
 
 `SystemTablesUsageProvider` implements the `UsageProvider` protocol of [operations](operations.md): a task's usage is

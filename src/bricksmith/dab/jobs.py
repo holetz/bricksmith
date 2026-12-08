@@ -528,6 +528,7 @@ def _cluster_resource(cluster: ClusterSpec) -> ClusterResource:
         policy_id=cluster.policy_id,
         spark_conf=dict(cluster.spark_conf),
         custom_tags=dict(cluster.custom_tags),
+        spot_executors=cluster.spot_executors,
     )
 
 

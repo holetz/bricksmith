@@ -67,11 +67,17 @@ _LOG = logging.getLogger("bricksmith.runner.launcher")
 
 @dataclass(frozen=True)
 class ClassPolicy:
-    """One worker class: its measured startup in seconds, its cost per worker hour and its most workers."""
+    """One worker class: its measured startup in seconds, its cost per worker hour and its most workers.
+
+    ``exclusive`` marks a class whose worker runs one task alone on a whole cluster
+    (:class:`~bricksmith.runner.compute_class.MultiNodeClass`): :class:`LauncherSettings` refuses a ceiling below its
+    rate, since not one of its workers could ever start.
+    """
 
     startup_seconds: float = 0.0
     rate_per_hour: float = 0.0
     max_workers: int | None = None
+    exclusive: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a startup, rate or worker limit out of range."""
@@ -92,10 +98,17 @@ class LauncherSettings:
     default: ClassPolicy = ClassPolicy()
 
     def __post_init__(self) -> None:
-        """Refuse a negative ceiling."""
+        """Refuse a negative ceiling, or one below the cost per hour of one worker of an exclusive class."""
         if self.ceiling_per_hour < 0:
             msg = "the ceiling per hour must be at least 0"
             raise ValidationError(msg)
+        for name, policy in sorted(self.classes.items()):
+            if policy.exclusive and policy.rate_per_hour > self.ceiling_per_hour + _EPSILON:
+                msg = (
+                    f"the ceiling {self.ceiling_per_hour:.2f}/h is below the cost of one worker of the exclusive "
+                    f"class {name} ({policy.rate_per_hour:.2f}/h): raise the ceiling or shrink the class"
+                )
+                raise ValidationError(msg)
 
     def policy(self, worker_class: str) -> ClassPolicy:
         """Return the policy of ``worker_class``."""
@@ -421,14 +434,23 @@ def stoppable_wait(stopped: threading.Event) -> Callable[[float], None]:
 
 
 class ThreadWorkerPool:
-    """A :class:`WorkerPool` of threads in this process, each running ``work(worker_id, stopped)``."""
+    """A :class:`WorkerPool` of threads in this process, each running ``work(worker_id, stopped)``.
+
+    With ``with_class`` the body is called ``work(worker_id, stopped, worker_class)``, so it can pass the class on to
+    :func:`~bricksmith.runner.queue.run_worker` and the worker claims only its class's tasks.
+    """
 
     def __init__(
-        self, work: Callable[[str, threading.Event], object], *, clock: Callable[[], float] = time.time
+        self,
+        work: Callable[..., object],
+        *,
+        clock: Callable[[], float] = time.time,
+        with_class: bool = False,
     ) -> None:
-        """Bind the worker body and the clock launch times are read on."""
+        """Bind the worker body, the clock launch times are read on and whether the body receives the class."""
         self._work = work
         self._clock = clock
+        self._with_class = with_class
         self._lock = threading.Lock()
         self._running: dict[str, tuple[PoolWorker, threading.Thread, threading.Event]] = {}
         self.errors: list[BaseException] = []
@@ -442,7 +464,9 @@ class ThreadWorkerPool:
         """Start one worker thread."""
         worker_id = f"{worker_class}-{uuid.uuid4().hex[:8]}"
         stopped = threading.Event()
-        thread = threading.Thread(target=self._run, args=(worker_id, stopped), name=worker_id, daemon=True)
+        thread = threading.Thread(
+            target=self._run, args=(worker_id, worker_class, stopped), name=worker_id, daemon=True
+        )
         with self._lock:
             self._running[worker_id] = (PoolWorker(worker_id, worker_class, self._clock()), thread, stopped)
         thread.start()
@@ -462,9 +486,12 @@ class ThreadWorkerPool:
         for thread in threads:
             thread.join(timeout)
 
-    def _run(self, worker_id: str, stopped: threading.Event) -> None:
+    def _run(self, worker_id: str, worker_class: str, stopped: threading.Event) -> None:
         try:
-            self._work(worker_id, stopped)
+            if self._with_class:
+                self._work(worker_id, stopped, worker_class)
+            else:
+                self._work(worker_id, stopped)
         except WorkerStoppedError:
             return
         except BaseException as error:  # noqa: BLE001 - kept for the caller, a worker thread must not die silently
