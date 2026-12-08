@@ -16,6 +16,7 @@ append-only Delta table.
 
 from __future__ import annotations
 
+import math
 import time
 import uuid
 from dataclasses import dataclass
@@ -156,15 +157,21 @@ def standing(entries: Iterable[MilestoneEntry]) -> dict[str, MilestoneEntry]:
     """Return each milestone that stands, mapped to the declaration that made it stand.
 
     A declaration makes its milestone stand; an undo whose ``undoes`` is that declaration cancels it, wherever it falls
-    in time (the undo names its target, so clock skew between declarers cannot cancel the wrong one). A milestone may
-    be declared again after an undo, whatever clock the new declaration carries: a cancelled declaration never stood, so
-    it removes nothing.
+    in time (the undo names its target, so clock skew between declarers cannot cancel the wrong one). A cancelled
+    declaration that is later in ledger order than the one standing removes it: undoing the latest declaration closes
+    the gate however many uncancelled declarations came before it (fail closed). :func:`declare` stamps a new
+    declaration after every entry already recorded for its milestone, so a declaration made after an undo is never
+    ordered before the declaration that was cancelled.
     """
     found = ordered(entries)
     cancelled = {e.undoes for e in found if e.action == UNDO}
     current: dict[str, MilestoneEntry] = {}
     for entry in found:
-        if entry.action == DECLARE and entry.entry_id not in cancelled:
+        if entry.action != DECLARE:
+            continue
+        if entry.entry_id in cancelled:
+            current.pop(entry.milestone, None)
+        else:
             current[entry.milestone] = entry
     return current
 
@@ -204,7 +211,11 @@ def declare(  # noqa: PLR0913 - the ledger, the milestone and the declarer's inp
     if held is not None:
         msg = f"milestone {milestone} already stands for period {period} (entry {held.entry_id}, by {held.author})"
         raise MilestoneError(msg)
-    entry = MilestoneEntry(period, milestone, DECLARE, author, _now(now), evidence, uuid.uuid4().hex)
+    at = _now(now)
+    seen = [e.at for e in ledger.entries(period) if e.milestone == milestone]
+    if seen and at <= max(seen):
+        at = math.nextafter(max(seen), math.inf)
+    entry = MilestoneEntry(period, milestone, DECLARE, author, at, evidence, uuid.uuid4().hex)
     return _write(ledger, entry, apply=apply)
 
 

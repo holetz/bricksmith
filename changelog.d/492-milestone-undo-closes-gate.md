@@ -1,0 +1,1 @@
+Milestone ledger: undoing the latest declaration of a milestone closes its gate again even when earlier uncancelled declarations exist, and `declare` stamps a new declaration after every entry already recorded for the milestone so a re-declaration after an undo still stands.
