@@ -132,6 +132,22 @@ def test_two_workers_on_one_snapshot_never_claim_two_suspects(tmp_path: Path) ->
     assert [(r.task_id, r.state) for r in store.rows("run-1") if r.state == CLAIMED] == [(first[0].task_id, CLAIMED)]
 
 
+def test_two_workers_of_different_classes_never_claim_two_suspects(tmp_path: Path) -> None:
+    _, store = queued(write_project(tmp_path, {"a": task_file("a"), "b": task_file("b")}))
+    for name in ("a", "b"):
+        lose_twice(store, name)
+    settle_lost(store, store.rows("run-1"), 10.0)
+    stale = store.rows("run-1")
+
+    first = _Lease(store, "A", 30.0, lambda: 11.0).claim(stale, {tid("a")})
+    second = _Lease(store, "B", 30.0, lambda: 11.0).claim(stale, {tid("b")})
+
+    assert first is not None
+    assert second is None, "a suspect runs alone: the other class's worker must not claim its own suspect"
+    assert [r.task_id for r in store.rows("run-1") if r.state == CLAIMED] == [tid("a")]
+    assert row_of(store, "b").state == SUSPECT
+
+
 def test_a_suspect_waits_for_the_live_claims_to_end(tmp_path: Path) -> None:
     root = write_project(tmp_path, {"a": task_file("a"), "b": task_file("b")})
     plan, store = queued(root)
