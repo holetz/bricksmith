@@ -223,6 +223,21 @@ def test_a_name_in_a_literal_comment_or_quoted_identifier_still_refuses(tmp_path
             chosen.refuse(sql)
 
 
+HYPHENATED = PROJECT.replace('"shop.orders" = "region_code"', '"my-cat.shop.orders" = "region_code"')
+
+
+def test_an_unquoted_hyphenated_name_of_a_sliced_table_is_refused(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=HYPHENATED)
+    for sql in (
+        "SELECT * FROM my-cat.shop.orders",
+        "SELECT * FROM my-cat . shop . orders t",
+        "SELECT 1 FROM t WHERE x IN (SELECT a FROM MY-CAT.shop.orders)",
+        "SELECT * FROM `my-cat`.shop.orders",
+    ):
+        with pytest.raises(ValidationError, match="table_profile"):
+            chosen.refuse(sql)
+
+
 def test_names_are_plain_identifiers() -> None:
     assert plain_table("a.b.c") == "a.b.c"
     assert plain_column("region_code") == "region_code"

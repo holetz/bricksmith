@@ -130,13 +130,34 @@ def _chain(code: list[_Token], k: int) -> int:
     return k
 
 
+def _hyphenated(code: list[_Token]) -> list[_Token]:
+    """Return ``code`` with names joined by a ``-`` touching both sides (``my-cat``) read as one word."""
+    joined: list[_Token] = []
+    for token in code:
+        if (
+            token.kind in ("word", "ident")
+            and len(joined) > 1
+            and _is(joined[-1], "punct", "-")
+            and joined[-1].start == token.start - 1
+            and joined[-2].kind in ("word", "ident")
+            and joined[-2].end == joined[-1].start
+        ):
+            joined.pop()
+            first = joined.pop()
+            token = _Token("word", f"{first.value}-{token.value}", first.start, token.end)  # noqa: PLW2901
+        joined.append(token)
+    return joined
+
+
 def _names(code: list[_Token]) -> set[tuple[str, ...]]:
     """Return every identifier chain of ``code`` and its leading runs, case-folded; quoted parts also split at dots.
 
-    Chains are read with the comments dropped and with each comment breaking the chain it sits in.
+    Chains are read with the comments dropped and with each comment breaking the chain it sits in, and again with
+    names joined by an unspaced hyphen read as one part, as the warehouse may read ``my-cat``.
     """
     names: set[tuple[str, ...]] = set()
-    for tokens in (code, [token for token in code if token.kind != "comment"]):
+    plain = [token for token in code if token.kind != "comment"]
+    for tokens in (code, plain, _hyphenated(code), _hyphenated(plain)):
         k = 0
         while k < len(tokens):
             if tokens[k].kind not in ("word", "ident"):
