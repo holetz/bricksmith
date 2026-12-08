@@ -18,24 +18,38 @@ and to stop, each with its reason, and the cost per hour before and after.
   admitted only within the ceiling (critical-path starts first, then the longest remaining path); above it, held
   workers stop too. A busy or starting worker is never stopped; a cycle still above the ceiling says so.
 
+:func:`run_launcher` drives a :class:`WorkerPool` over a frozen queue (:mod:`bricksmith.runner.queue`): each cycle it
+reads the rows (a claim's ``owner`` is a busy worker, the claim's first sighting dates its elapsed seconds), asks the
+pool for its workers, decides, starts and stops through the pool, logs the cycle on the ``bricksmith.runner.launcher``
+logger and, with ``events``, emits one ``launcher_cycle`` event; it returns once every row is terminal, stopping the
+workers it still has. A worker counts as starting until it claims a task or its class's startup elapsed.
+:class:`ThreadWorkerPool` runs each worker on a thread of this process, typically
+:func:`~bricksmith.runner.queue.run_worker` with the given ``worker_id`` and :func:`stoppable_wait` as its ``wait``.
+
 Expected seconds come from :func:`~bricksmith.runner.schedule.durations_from_runs`, which keeps every successful
 record, quick ones included, so a quick task never inherits a long estimate.
 """
 
 from __future__ import annotations
 
+import logging
+import threading
+import time
+import uuid
 from dataclasses import dataclass, field
 from statistics import median
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
 
 from bricksmith.errors import ValidationError
-from bricksmith.runner.queue import BLOCKED, CLAIMED, FAILED, PENDING, SKIPPED, SUCCEEDED, SUSPECT
+from bricksmith.runner.queue import BLOCKED, CLAIMED, FAILED, PENDING, SKIPPED, SUCCEEDED, SUSPECT, TERMINAL
 from bricksmith.runner.schedule import DEFAULT_SECONDS, remaining_paths
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
-    from bricksmith.plan import PlanEntry
+    from bricksmith.ops.events import RunEvents
+    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.runner.queue import QueueRow, QueueStore
 
 #: A worker submitted that has not yet arrived to claim work.
 STARTING = "starting"
@@ -48,6 +62,7 @@ _BAD = (FAILED, BLOCKED)
 _RUNNING = (CLAIMED, RUNNING)
 _WAITING = (PENDING, SUSPECT)
 _EPSILON = 1e-9
+_LOG = logging.getLogger("bricksmith.runner.launcher")
 
 
 @dataclass(frozen=True)
@@ -366,6 +381,203 @@ def _holds(  # noqa: PLR0913, PLR0917 - one class's hold decision over the share
     return holds, [Stop(w.worker_id, why) for w in spare[len(holds) :]]
 
 
+@dataclass(frozen=True)
+class PoolWorker:
+    """One worker a pool still runs: its id, its class and when it was launched (the launcher's clock)."""
+
+    worker_id: str
+    worker_class: str
+    launched: float
+
+
+class WorkerPool(Protocol):
+    """What the launcher needs from the place workers run."""
+
+    def workers(self) -> list[PoolWorker]:
+        """Return the workers still running."""
+        ...
+
+    def start(self, worker_class: str) -> str:
+        """Start one worker of ``worker_class`` and return its id (the queue ``owner`` of its claims)."""
+        ...
+
+    def stop(self, worker_id: str) -> None:
+        """Ask the idle worker ``worker_id`` to stop."""
+        ...
+
+
+class WorkerStoppedError(Exception):
+    """Raised inside a pool worker when the launcher stopped it; the pool treats it as a normal end."""
+
+
+def stoppable_wait(stopped: threading.Event) -> Callable[[float], None]:
+    """Return a :func:`~bricksmith.runner.queue.run_worker` ``wait`` that ends the worker once ``stopped`` is set."""
+
+    def wait(seconds: float) -> None:
+        if stopped.wait(seconds):
+            raise WorkerStoppedError
+
+    return wait
+
+
+class ThreadWorkerPool:
+    """A :class:`WorkerPool` of threads in this process, each running ``work(worker_id, stopped)``."""
+
+    def __init__(
+        self, work: Callable[[str, threading.Event], object], *, clock: Callable[[], float] = time.time
+    ) -> None:
+        """Bind the worker body and the clock launch times are read on."""
+        self._work = work
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._running: dict[str, tuple[PoolWorker, threading.Thread, threading.Event]] = {}
+        self.errors: list[BaseException] = []
+
+    def workers(self) -> list[PoolWorker]:
+        """Return the workers whose thread is still alive."""
+        with self._lock:
+            return [w for w, thread, _ in self._running.values() if thread.is_alive()]
+
+    def start(self, worker_class: str) -> str:
+        """Start one worker thread."""
+        worker_id = f"{worker_class}-{uuid.uuid4().hex[:8]}"
+        stopped = threading.Event()
+        thread = threading.Thread(target=self._run, args=(worker_id, stopped), name=worker_id, daemon=True)
+        with self._lock:
+            self._running[worker_id] = (PoolWorker(worker_id, worker_class, self._clock()), thread, stopped)
+        thread.start()
+        return worker_id
+
+    def stop(self, worker_id: str) -> None:
+        """Set the worker's stop event."""
+        with self._lock:
+            found = self._running.get(worker_id)
+        if found is not None:
+            found[2].set()
+
+    def join(self, timeout: float | None = None) -> None:
+        """Wait for every worker thread to end."""
+        with self._lock:
+            threads = [thread for _, thread, _ in self._running.values()]
+        for thread in threads:
+            thread.join(timeout)
+
+    def _run(self, worker_id: str, stopped: threading.Event) -> None:
+        try:
+            self._work(worker_id, stopped)
+        except WorkerStoppedError:
+            return
+        except BaseException as error:  # noqa: BLE001 - kept for the caller, a worker thread must not die silently
+            self.errors.append(error)
+
+
+@dataclass(frozen=True)
+class LauncherReport:
+    """What a launcher run did: its cycles, and every worker it started and stopped."""
+
+    cycles: int
+    started: tuple[str, ...]
+    stopped: tuple[str, ...]
+    last: Cycle | None = None
+
+
+@dataclass
+class _Sightings:
+    """What the loop remembers between cycles: when each claim was first seen, and which workers ever claimed."""
+
+    claims: dict[tuple[str, str], float] = field(default_factory=dict)
+    claimed: set[str] = field(default_factory=set)
+
+    def elapsed(self, rows: list[QueueRow], now: float) -> dict[str, float]:
+        found: dict[str, float] = {}
+        for row in rows:
+            if row.state == CLAIMED:
+                first = self.claims.setdefault((row.task_id, row.token), now)
+                found[row.task_id] = now - first
+                self.claimed.add(row.owner)
+        return found
+
+
+def _snapshot(  # noqa: PLR0913, PLR0917 - one cycle's reading of the queue and the pool
+    plan: Plan,
+    rows: list[QueueRow],
+    pool: list[PoolWorker],
+    seen: _Sightings,
+    now: float,
+    settings: LauncherSettings,
+    durations: Mapping[str, float],
+) -> Snapshot:
+    from bricksmith.runner.simulate import worker_class  # noqa: PLC0415 - simulate imports this module
+
+    elapsed = seen.elapsed(rows, now)
+    serving = {r.owner: r.task_id for r in rows if r.state == CLAIMED}
+    workers = tuple(
+        WorkerState(
+            w.worker_id,
+            w.worker_class,
+            ALIVE
+            if w.worker_id in seen.claimed or now - w.launched >= settings.policy(w.worker_class).startup_seconds
+            else STARTING,
+            serving.get(w.worker_id, ""),
+        )
+        for w in pool
+    )
+    entries = plan.to_run
+    classes = {e.task_id: worker_class(e) for e in entries}
+    return Snapshot(entries, {r.task_id: r.state for r in rows}, workers, elapsed, durations, classes)
+
+
+def run_launcher(  # noqa: PLR0913 - the run, its pool and how the loop paces itself
+    plan: Plan,
+    store: QueueStore,
+    pool: WorkerPool,
+    *,
+    run_id: str,
+    settings: LauncherSettings,
+    durations: Mapping[str, float],
+    poll_seconds: float = 5.0,
+    clock: Callable[[], float] = time.time,
+    wait: Callable[[float], None] = time.sleep,
+    events: RunEvents | None = None,
+) -> LauncherReport:
+    """Start, hold and stop ``pool``'s workers for the frozen run ``run_id`` until every row is terminal.
+
+    ``durations`` are the expected seconds per task (:func:`~bricksmith.runner.schedule.durations_from_runs`). The
+    queue must already be frozen (:func:`~bricksmith.runner.queue.freeze_plan`); an empty queue is refused.
+    """
+    if poll_seconds < 0:
+        msg = "poll_seconds must be at least 0"
+        raise ValidationError(msg)
+    seen = _Sightings()
+    started: list[str] = []
+    stopped: list[str] = []
+    cycles = 0
+    last: Cycle | None = None
+    while True:
+        rows = store.rows(run_id)
+        if not rows:
+            msg = f"run {run_id} has no queue rows: freeze the plan before launching workers"
+            raise ValidationError(msg)
+        workers = pool.workers()
+        if all(r.state in TERMINAL for r in rows):
+            for worker in workers:
+                pool.stop(worker.worker_id)
+                stopped.append(worker.worker_id)
+            _LOG.info("launcher %s: every task is terminal; stopped %d worker(s)", run_id, len(workers))
+            return LauncherReport(cycles, tuple(started), tuple(stopped), last)
+        now = clock()
+        last = decide(_snapshot(plan, rows, workers, seen, now, settings, durations), settings)
+        cycles += 1
+        for stop in last.stops:
+            pool.stop(stop.worker_id)
+            stopped.append(stop.worker_id)
+        started += [pool.start(start.worker_class) for start in last.starts]
+        _LOG.info("launcher %s cycle %d: %s", run_id, cycles, last.summary())
+        if events is not None:
+            events.emit("launcher_cycle", fields=last.to_dict())
+        wait(poll_seconds)
+
+
 __all__ = [
     "ALIVE",
     "RUNNING",
@@ -373,10 +585,17 @@ __all__ = [
     "ClassPolicy",
     "Cycle",
     "Hold",
+    "LauncherReport",
     "LauncherSettings",
+    "PoolWorker",
     "Snapshot",
     "Start",
     "Stop",
+    "ThreadWorkerPool",
+    "WorkerPool",
     "WorkerState",
+    "WorkerStoppedError",
     "decide",
+    "run_launcher",
+    "stoppable_wait",
 ]
