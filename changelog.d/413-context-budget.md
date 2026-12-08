@@ -1,0 +1,1 @@
+The fixed context cost of the agent pack is now budgeted: `bricksmith.agentpack.check_budgets` measures each router, flow, skill and the whole pack, and each MCP tool entry and the whole tool catalog, against declared character budgets, and the test suite fails when one is exceeded. See [Agent skills](docs/how-to/agent-skills.md#the-context-budget).
