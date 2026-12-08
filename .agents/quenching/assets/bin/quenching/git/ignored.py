@@ -22,7 +22,9 @@ DEFAULT_REGENERABLE = (
     "*.egg-info", ".eggs", "pip-wheel-metadata", ".cache", ".ipynb_checkpoints",
     ".hypothesis", "node_modules",
     ".quenching/git-base-cache.json", ".quenching/git-ci-cache.json",
-    ".quenching/gate/record.json",
+    # The gate's own directory: `scripts/verify_repo.sh` rewrites `record.json` on every run, and
+    # the logs and repro scripts a verification leaves beside it are output, not work (spec 2348).
+    ".quenching/gate/",
     # `cq deploy --write` regenerates the per-user bootstrap here on every run (deploy/bootstrap.py).
     ".quenching/bootstrap",
 )
@@ -129,6 +131,17 @@ def _read_bytes(path: str) -> bytes | None:
         return None
 
 
+def _is_gate_log(entry: str) -> bool:
+    """Whether `entry` is a gate log straight under the root `.quenching/` — `gate.log`,
+    `gate-<id>.log` — the output of a verification already run (spec 2348).
+
+    A glob the anchored rules cannot express: they stay literal by contract, so the one pattern
+    lives here instead of widening `shared.regenerablePaths`."""
+    parts = _parts(entry)
+    return (len(parts) == 2 and parts[0] == ".quenching"
+            and fnmatch.fnmatch(parts[1], "gate*.log"))
+
+
 def _is_workspace_seed(path: str, entry: str) -> bool:
     """Whether `entry` is a root `.vscode/settings.json` or `.vscode/tasks.json` byte-identical
     (CRLF read as LF) to the seed `cq deploy` writes — the deploy recreates it, so nothing is lost.
@@ -151,11 +164,13 @@ def classify(path: str, entries: list[str], rules: list[str]) -> tuple[list[str]
     A wholly ignored directory is opened to its files, so a cache inside a directory nobody
     declared — `output/.coverage` — is reported as regenerable instead of vanishing from both
     lists, and an unrecognized file inside it is named by its own path. A workspace seed the
-    deploy writes, still intact, is regenerable too (`_is_workspace_seed`)."""
+    deploy writes, still intact, is regenerable too (`_is_workspace_seed`), and so is a root gate log
+    (`_is_gate_log`)."""
     regenerable, unrecognized = [], []
 
     def covered(name: str) -> bool:
-        return is_regenerable(name, rules) or _is_workspace_seed(path, name)
+        return (is_regenerable(name, rules) or _is_gate_log(name)
+                or _is_workspace_seed(path, name))
 
     for entry in entries:
         if is_regenerable(entry, rules):
@@ -171,8 +186,8 @@ def classify(path: str, entries: list[str], rules: list[str]) -> tuple[list[str]
                 # Each leaf is a directory, so it carries the trailing `/` a `dir/` rule needs.
                 leaves = [os.path.relpath(root, path) + "/" for root, dirs, _names in walked
                           if not dirs]
-                covered = bool(leaves) and all(is_regenerable(leaf, rules) for leaf in leaves)
-                (regenerable if covered else unrecognized).append(entry)
+                empty = bool(leaves) and all(is_regenerable(leaf, rules) for leaf in leaves)
+                (regenerable if empty else unrecognized).append(entry)
             for name in files:
                 (regenerable if covered(name) else unrecognized).append(name)
         else:
