@@ -690,7 +690,11 @@ class _Lease:
     clock: Callable[[], float]
 
     def claim(self, rows: Sequence[QueueRow], among: Collection[str] | None = None) -> tuple[QueueRow, str] | None:
-        """Claim the first ready row this worker wins, among the task ids ``among`` when given; else ``None``."""
+        """Claim the first ready row this worker wins, among the task ids ``among`` when given; else ``None``.
+
+        A suspect row this worker loses ends the search: a suspect runs alone, so another worker's suspect run has
+        started and the rows read here are stale.
+        """
         now = self.clock()
         for row in _ready(rows, now):
             if among is not None and row.task_id not in among:
@@ -699,10 +703,14 @@ class _Lease:
             try:
                 self.store.claim(row, now=now, owner=self.owner, fence=fence, lease_until=now + self.seconds)
             except QueueConflictError:
+                if row.state == SUSPECT:
+                    return None
                 continue
             mine = _current(self.store, row)
             if mine is not None and mine.token == fence:
                 return mine, fence
+            if row.state == SUSPECT:
+                return None  # a suspect runs alone: the winner is live now, and this snapshot is stale
         return None
 
     def hold(self, row: QueueRow, fence: str, run: Callable[[], TaskResult]) -> TaskResult:
