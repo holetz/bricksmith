@@ -111,15 +111,19 @@ def daily_rows(
 ) -> list[dict[str, Any]]:
     """Return one row per agent and day of ``month``: SQL list cost, answered messages and cost per answer.
 
-    A day holding both ``attributed`` and ``estimate`` cost rows counts the attributed ones only.
+    A day holding both ``attributed`` and ``estimate`` cost rows counts the attributed ones only; an attributed row
+    with no cost does not displace the estimate.
     """
     days: dict[tuple[str, date], dict[str, Any]] = {}
     agent_cost = list(agent_cost)  # read twice below; a generator would be spent
-    # An agent-day is counted once: the platform's attributed rows win over the estimate rows of the same day.
+    # An agent-day is counted once: the platform's attributed rows win over the estimate rows of the same day,
+    # unless they carry no cost, which would erase the estimate and put nothing in its place.
     attributed = {
         (str(row.get("space_id") or ""), day)
         for row in agent_cost
-        if str(row.get("method") or "").strip().lower() == "attributed" and (day := _day(row.get("usage_date")))
+        if str(row.get("method") or "").strip().lower() == "attributed"
+        and _cost(row.get("list_cost")) is not None
+        and (day := _day(row.get("usage_date")))
     }
     for row in agent_cost:
         day, agent = _day(row.get("usage_date")), str(row.get("space_id") or "")
