@@ -33,7 +33,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.cli.main import main
-from bricksmith.clients import Clients
+from bricksmith.clients import Clients, import_extra
 from bricksmith.env import auth_settings
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
 from tests.fixtures.remote import dotenv_path
@@ -589,10 +589,10 @@ def test_monitors_and_budgets_run_over_the_live_rows(lab: Lab, tmp_path: Path) -
 
 
 def test_triaged_feedback_becomes_a_proposed_declaration_change(lab: Lab, tmp_path: Path) -> None:
-    from databricks.sdk.service.dashboards import GenieFeedbackRating  # noqa: PLC0415 - heavy, loaded where used
+    rating = import_extra("databricks.sdk.service.dashboards", "sdk").GenieFeedbackRating.NEGATIVE
 
     space, conversation, message = lab.ask_once()
-    lab.clients.workspace().genie.send_message_feedback(space, conversation, message, GenieFeedbackRating.NEGATIVE)
+    lab.clients.workspace().genie.send_message_feedback(space, conversation, message, rating)
     rated = [m for m in _usage(lab, "messages") if m["message_id"] == message]
     assert rated and rated[0]["rating"] == "negative", rated
     triage = tmp_path / "triage.jsonl"
