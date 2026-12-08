@@ -1,6 +1,6 @@
 """Input fingerprints: what a run's external inputs looked like when it opened, kept to list the minimal rerun later.
 
-The *external inputs* of a plan are the tables its ``run`` entries read that no entry of the same plan writes
+The *external inputs* of a plan are the tables its ``run`` entries read that no ``run`` entry of it writes
 (:func:`external_inputs`). :func:`take_fingerprints` asks a :class:`FingerprintSource` for one
 :class:`InputFingerprint` per such table: the newest data version (a Delta commit), optionally the row count of each
 partition value, and a state (``ok``, ``missing`` or ``unreadable``). A source that raises is recorded as
@@ -16,18 +16,22 @@ Standard library plus the plan model only; the Spark source lives in :mod:`brick
 
 from __future__ import annotations
 
+import glob
 import json
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
-from bricksmith.errors import UsageError
-from bricksmith.plan import Plan
+from bricksmith.errors import PlanError, UsageError
+from bricksmith.plan import Plan, build_batch_plan, build_plan
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Collection, Mapping
+
+    from bricksmith.graph import TaskGraph
+    from bricksmith.plan import PlanEntry
 
 #: The input was read and its version is recorded.
 OK = "ok"
@@ -38,6 +42,7 @@ UNREADABLE = "unreadable"
 #: The most distinct partition values whose counts are recorded; a table with more records none.
 MAX_PARTITIONS = 400
 RECORD_VERSION = 1
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _RUN_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._=-]*$")
 #: Where a project keeps its records.
 DEFAULT_DIR = Path(".bricksmith") / "fingerprints"
@@ -163,8 +168,11 @@ class FileFingerprintStore:
 
 
 def external_inputs(plan: Plan) -> tuple[str, ...]:
-    """Return the tables the plan's run entries read that no entry of the plan writes, sorted."""
-    written = {target.physical for entry in plan.entries for target in entry.targets}
+    """Return the tables the plan's run entries read that no run entry writes, sorted.
+
+    A table a skipped entry would have written is an input: the run does not rebuild it.
+    """
+    written = {target.physical for entry in plan.to_run for target in entry.targets}
     return tuple(sorted({read.physical for entry in plan.to_run for read in entry.reads} - written))
 
 
@@ -194,12 +202,174 @@ class FingerprintRecorder:
         return record
 
 
+@dataclass(frozen=True)
+class Rewritten:
+    """An input that is not what it was: its fingerprints before and after, and the partition values that differ.
+
+    ``changed`` is empty when either side has no partition counts: the rewrite cannot be placed in a period.
+    """
+
+    physical: str
+    before: InputFingerprint
+    after: InputFingerprint
+    changed: tuple[str, ...] = ()
+
+    @property
+    def reason(self) -> str:
+        """Say what differs, in one line."""
+        if UNREADABLE in (self.before.state, self.after.state):
+            return "could not be compared (a side was unreadable)"
+        if self.before.state != self.after.state:
+            return f"was {self.before.state}, is {self.after.state}"
+        shown = f"; partitions {', '.join(self.changed)}" if self.changed else ""
+        return f"version {self.before.version or '-'} is now {self.after.version or '-'}{shown}"
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "after": self.after.to_dict(), "before": self.before.to_dict(), "changed": list(self.changed),
+            "physical": self.physical, "reason": self.reason,
+        }  # fmt: skip
+
+
+def changed_partitions(before: InputFingerprint, after: InputFingerprint) -> tuple[str, ...]:
+    """Return the partition values whose row count differs or that exist on one side only; empty without counts."""
+    if not before.partitions or not after.partitions:
+        return ()
+    values = set(before.partitions) | set(after.partitions)
+    return tuple(sorted(v for v in values if before.partitions.get(v) != after.partitions.get(v)))
+
+
+def _differs(before: InputFingerprint, after: InputFingerprint) -> bool:
+    if UNREADABLE in (before.state, after.state) or before.state != after.state:
+        return True
+    if before.version != after.version:
+        return True
+    return not before.version and before.partitions != after.partitions
+
+
+def compare(record: FingerprintRecord, current: Mapping[str, InputFingerprint]) -> tuple[Rewritten, ...]:
+    """Return the recorded inputs whose ``current`` fingerprint is not the recorded one, in table order.
+
+    An input is rewritten when its version differs, its state changed, a side was unreadable, or (with no version on
+    either side) its partition counts differ. An input absent from ``current`` counts as unreadable.
+    """
+    found: list[Rewritten] = []
+    for physical, before in sorted(record.inputs.items()):
+        after = current.get(physical) or InputFingerprint(physical, state=UNREADABLE)
+        if _differs(before, after):
+            found.append(Rewritten(physical, before, after, changed_partitions(before, after)))
+    return tuple(found)
+
+
+@dataclass(frozen=True)
+class Dependent:
+    """One plan entry to rerun and why: the input it reads that was rewritten, or the entry it follows."""
+
+    task_id: str
+    period: str
+    segments: tuple[tuple[str, tuple[str, ...]], ...]
+    because: str
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the serializable form."""
+        return {
+            "because": self.because, "period": self.period, "segments": {k: list(v) for k, v in self.segments},
+            "task_id": self.task_id,
+        }  # fmt: skip
+
+
+def _touches(entry: PlanEntry, change: Rewritten) -> bool:
+    """Tell whether ``change`` can alter what ``entry`` builds.
+
+    An entry with a period is touched by a rewrite placed in partitions only when one of them falls inside its period;
+    a rewrite that cannot be placed (no counts, or values that are not dates) touches every reader.
+    """
+    if entry.period is None or not change.changed or not all(_ISO_DATE.fullmatch(v) for v in change.changed):
+        return True
+    return any(entry.period.start.isoformat() <= v <= entry.period.end.isoformat() for v in change.changed)
+
+
+def dependents(plan: Plan, rewritten: Collection[Rewritten]) -> tuple[Dependent, ...]:
+    """Return the run entries to rerun when ``rewritten`` inputs changed: their readers and everything downstream.
+
+    A reader is a run entry that reads a rewritten table (narrowed to the periods the rewrite touches); an entry that
+    depends on a dependent, within the plan, is a dependent too. The order is the plan's.
+    """
+    changes = {c.physical: c for c in rewritten}
+    why: dict[str, str] = {}
+    for entry in plan.to_run:
+        hit = [
+            read.physical
+            for read in entry.reads
+            if read.physical in changes and _touches(entry, changes[read.physical])
+        ]
+        if hit:
+            why[entry.task_id] = f"reads {hit[0]}, rewritten since the run opened"
+    grown = True
+    while grown:
+        grown = False
+        for entry in plan.to_run:
+            upstream = next((d for d in entry.depends_on if d in why), "")
+            if upstream and entry.task_id not in why:
+                why[entry.task_id] = f"follows {upstream}"
+                grown = True
+    return tuple(
+        Dependent(e.task_id, e.period.key if e.period else "", e.segments, why[e.task_id])
+        for e in plan.to_run
+        if e.task_id in why
+    )
+
+
+def stale_plan(plan: Plan, redo: Collection[str], graph: TaskGraph) -> Plan:
+    """Plan only the entries ``redo``: a fresh plan, with no grants, that ``run apply --plan`` runs once authorized.
+
+    It mirrors :func:`bricksmith.runner.replay.replay_plan`: the roots are the tasks to redo, every other run entry of
+    ``plan`` is marked done (listed as skipped, so its dependents are satisfied), and the filters, direction, read
+    fallback, segments and periods of the original selection are kept; a batch plan keeps only the period ends of the
+    entries to redo. A staged run is refused: its rerun would need its staging rule.
+    """
+    s = plan.selection
+    if s.staging:
+        msg = "a staged run cannot be re-planned from fingerprints: plan its rerun with its staging rule"
+        raise PlanError(msg)
+    chosen = set(redo)
+    if not chosen:
+        msg = "nothing to plan: no entry depends on a rewritten input"
+        raise PlanError(msg)
+    others = [e.task_id for e in plan.to_run if e.task_id not in chosen]
+    options = {
+        "roots": tuple(dict.fromkeys(glob.escape(task.partition("@")[0]) for task in sorted(chosen))),
+        "include": s.include,
+        "exclude": s.exclude,
+        "upstream": s.upstream,
+        "downstream": False,
+        "include_static": s.include_static,
+        "partial": s.partial,
+        "done": (*s.done, *others),
+        "present": s.present,
+        "fallback": dict(s.fallback),
+        "segments": dict(s.segments),
+    }
+    if s.batch:
+        ends = sorted({task.partition("@")[2] for task in chosen if "@" in task})
+        return build_batch_plan(graph, [date.fromisoformat(end) for end in ends], **options)
+    return build_plan(
+        graph,
+        period=date.fromisoformat(s.period) if s.period else None,
+        period_exact=s.period_exact,
+        today=date.fromisoformat(s.today) if s.today else None,
+        **options,
+    )
+
+
 __all__ = [
     "DEFAULT_DIR",
     "MAX_PARTITIONS",
     "MISSING",
     "OK",
     "UNREADABLE",
+    "Dependent",
     "FileFingerprintStore",
     "FingerprintRecord",
     "FingerprintRecorder",
@@ -207,6 +377,11 @@ __all__ = [
     "FingerprintStore",
     "InputFingerprint",
     "MemoryFingerprintStore",
+    "Rewritten",
+    "changed_partitions",
+    "compare",
+    "dependents",
     "external_inputs",
+    "stale_plan",
     "take_fingerprints",
 ]

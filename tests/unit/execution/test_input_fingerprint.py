@@ -2,12 +2,17 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING
 
 import pytest
 
-from bricksmith.errors import UsageError
-from bricksmith.plan import Plan
+from bricksmith.context import ExecutionContext
+from bricksmith.errors import PlanError, UsageError
+from bricksmith.graph import load_graph
+from bricksmith.params import Period
+from bricksmith.plan import Plan, build_plan
 from bricksmith.plan.model import RUN, SKIP, PlanEntry, ReadBinding, Selection, Target
 from bricksmith.runner.fingerprint import (
     MISSING,
@@ -18,13 +23,20 @@ from bricksmith.runner.fingerprint import (
     FingerprintRecorder,
     InputFingerprint,
     MemoryFingerprintStore,
+    compare,
+    dependents,
     external_inputs,
+    stale_plan,
     take_fingerprints,
 )
 from bricksmith.runner.queue import MemoryQueueStore, freeze_plan
+from tests.unit.execution.test_task_queue import task_file, tid, write_project
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+
+CTX = ExecutionContext(environment="test", parameters={})
 
 
 def entry(
@@ -164,3 +176,146 @@ def test_a_failing_source_does_not_keep_the_queue_from_opening() -> None:
     record = store.load("run-1")
     assert record is not None
     assert record.inputs["raw.x"].state == UNREADABLE
+
+
+# --- the minimal rerun ---------------------------------------------------------------------------------------------
+
+
+def month(end: str, start: str) -> Period:
+    return Period("month_end", date.fromisoformat(start), date.fromisoformat(end))
+
+
+def known(**versions: str) -> dict[str, InputFingerprint]:
+    return {name.replace("_", "."): InputFingerprint(name.replace("_", "."), v) for name, v in versions.items()}
+
+
+RECORD = FingerprintRecord("run-1", "t", PLAN, known(raw_x="5@t", raw_y="2@t"))
+
+
+def test_an_unchanged_input_lists_nothing() -> None:
+    assert compare(RECORD, known(raw_x="5@t", raw_y="2@t")) == ()
+
+
+def test_a_rewritten_input_lists_exactly_its_dependents() -> None:
+    changed = compare(RECORD, known(raw_x="6@t2", raw_y="2@t"))
+
+    assert [c.physical for c in changed] == ["raw.x"]
+    assert [d.task_id for d in dependents(PLAN, changed)] == ["main.flow.a", "main.flow.b"]
+    reasons = {d.task_id: d.because for d in dependents(PLAN, changed)}
+    assert reasons["main.flow.a"] == "reads raw.x, rewritten since the run opened"
+    assert reasons["main.flow.b"] == "follows main.flow.a"
+
+
+def test_a_reader_of_a_rewritten_input_does_not_drag_in_a_task_that_only_reads_other_inputs() -> None:
+    plan = plan_of(entry("a", "raw.x"), entry("c", "raw.y"), entry("b", "a_t", depends=("a",)))
+    record = FingerprintRecord("run-1", "t", plan, known(raw_x="5@t", raw_y="2@t"))
+
+    changed = compare(record, known(raw_x="6@t2", raw_y="2@t"))
+
+    assert [d.task_id for d in dependents(plan, changed)] == ["main.flow.a", "main.flow.b"]
+
+
+def test_an_unreadable_side_counts_as_rewritten() -> None:
+    now = {"raw.x": InputFingerprint("raw.x", state=UNREADABLE), "raw.y": InputFingerprint("raw.y", "2@t")}
+
+    assert [c.physical for c in compare(RECORD, now)] == ["raw.x"]
+    assert "unreadable" in compare(RECORD, now)[0].reason
+
+
+def test_a_table_that_appeared_or_vanished_is_rewritten() -> None:
+    now = {"raw.x": InputFingerprint("raw.x", state=MISSING), "raw.y": InputFingerprint("raw.y", "2@t")}
+
+    assert compare(RECORD, now)[0].reason == "was ok, is missing"
+
+
+def test_a_missing_input_that_stays_missing_lists_nothing() -> None:
+    gone = {"raw.x": InputFingerprint("raw.x", state=MISSING)}
+    record = FingerprintRecord("run-1", "t", PLAN, gone)
+
+    assert compare(record, gone) == ()
+
+
+def test_partition_counts_decide_when_there_is_no_version() -> None:
+    before = {"raw.x": InputFingerprint("raw.x", partitions={"2026-01-31": 3, "2026-02-28": 4})}
+    record = FingerprintRecord("run-1", "t", PLAN, before)
+    now = {"raw.x": InputFingerprint("raw.x", partitions={"2026-01-31": 3, "2026-02-28": 5})}
+
+    assert compare(record, now)[0].changed == ("2026-02-28",)
+    assert compare(record, before) == ()
+
+
+def test_a_partition_rewrite_lists_only_the_periods_it_touches() -> None:
+    plan = plan_of(
+        entry("jan", "raw.x", period=month("2026-01-31", "2026-01-01")),
+        entry("feb", "raw.x", period=month("2026-02-28", "2026-02-01")),
+        entry("mar", "raw.x", period=month("2026-03-31", "2026-03-01")),
+    )
+    before = {"raw.x": InputFingerprint("raw.x", "5@t", {"2026-01-15": 3, "2026-02-10": 4, "2026-03-02": 1})}
+    after = {"raw.x": InputFingerprint("raw.x", "6@t", {"2026-01-15": 3, "2026-02-10": 9, "2026-03-02": 1})}
+    record = FingerprintRecord("run-1", "t", plan, before)
+
+    listed = dependents(plan, compare(record, after))
+
+    assert [(d.task_id, d.period) for d in listed] == [("main.flow.feb", "2026-02-28")]
+
+
+def test_a_rewrite_that_cannot_be_placed_in_a_period_lists_every_period() -> None:
+    plan = plan_of(
+        entry("jan", "raw.x", period=month("2026-01-31", "2026-01-01")),
+        entry("feb", "raw.x", period=month("2026-02-28", "2026-02-01")),
+    )
+    record = FingerprintRecord("run-1", "t", plan, known(raw_x="5@t"))
+
+    listed = dependents(plan, compare(record, known(raw_x="6@t")))
+
+    assert [d.period for d in listed] == ["2026-01-31", "2026-02-28"]
+
+
+def test_a_segmented_entry_carries_its_segments_into_the_listing() -> None:
+    segmented = replace(entry("a", "raw.x"), segments=(("region", ("south",)),))
+    plan = plan_of(segmented)
+    record = FingerprintRecord("run-1", "t", plan, known(raw_x="5@t"))
+
+    listed = dependents(plan, compare(record, known(raw_x="6@t")))
+
+    assert listed[0].segments == (("region", ("south",)),)
+
+
+def external_project(root: Path) -> Path:
+    """a reads an external table, b follows a, c is unrelated."""
+    reader = task_file("a").replace("outputs = 'a_t'", "outputs = 'a_t'\n    external = 'raw.src.events'")
+    reader = reader.replace(
+        "    def run(self, ctx):\n", "    def run(self, ctx):\n        ctx.read_external('raw.src.events')\n"
+    )
+    return write_project(root, {"a": reader, "b": task_file("b", "a"), "c": task_file("c")})
+
+
+def test_the_rerun_plan_holds_only_the_dependents_and_carries_no_grants(tmp_path: Path) -> None:
+    graph = load_graph(external_project(tmp_path), context=CTX)
+    plan = build_plan(graph)
+    record = FingerprintRecord("run-1", "t", plan, {"raw.src.events": InputFingerprint("raw.src.events", "5@t")})
+    now = {"raw.src.events": InputFingerprint("raw.src.events", "6@t")}
+
+    listed = dependents(plan, compare(record, now))
+    rerun = stale_plan(plan, [d.task_id for d in listed], graph)
+
+    assert [d.task_id for d in listed] == [tid("a"), tid("b")]
+    assert [e.task_id for e in rerun.to_run] == [tid("a"), tid("b")]
+    assert tid("c") not in [e.task_id for e in rerun.entries]
+    assert rerun.grants == ()
+    assert not rerun.errors
+
+
+def test_nothing_to_redo_is_refused(tmp_path: Path) -> None:
+    graph = load_graph(external_project(tmp_path), context=CTX)
+
+    with pytest.raises(PlanError, match="nothing to plan"):
+        stale_plan(build_plan(graph), [], graph)
+
+
+def test_a_staged_run_is_not_replanned(tmp_path: Path) -> None:
+    graph = load_graph(external_project(tmp_path), context=CTX)
+    staged = replace(build_plan(graph), selection=Selection(staging=(("mode", "schema"),)))
+
+    with pytest.raises(PlanError, match="staged run"):
+        stale_plan(staged, [tid("a")], graph)
