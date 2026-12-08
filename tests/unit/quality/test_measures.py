@@ -11,7 +11,7 @@ import pytest
 from bricksmith.errors import ConfigError
 from bricksmith.quality import dimensions as dims
 from bricksmith.quality import measures as m
-from bricksmith.runner.milestones import MemoryMilestoneLedger, declare, undo
+from bricksmith.runner.milestones import MemoryMilestoneLedger, MilestoneEntry, declare, undo
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -124,6 +124,12 @@ def test_a_same_day_revision_is_ordered_by_its_published_version() -> None:
     assert (period.first.value, period.revised.value) == (1, 2)
 
 
+def test_a_same_day_revision_without_a_version_keeps_the_ledger_order() -> None:
+    report = m.revisions([row("t", "p", 100, "2026-11-05", 7), row("t", "p", 110, "2026-11-05")])
+    period = report.tables[0].periods[0]
+    assert (period.first.value, period.revised.value, period.deviation) == (100, 110, 10)
+
+
 @pytest.mark.parametrize(
     "bad",
     [
@@ -231,3 +237,16 @@ def test_read_milestones_takes_entries_or_a_status_payload(tmp_path: Path) -> No
     assert m.read_milestones(tmp_path / "status.json") == ledger.entries("2026-11")
     assert m.read_milestones(tmp_path / "broken.json") == []
     assert m.read_milestones(tmp_path / "absent.json") == []
+
+
+def test_a_milestone_entry_with_an_out_of_range_time_yields_nothing(tmp_path: Path) -> None:
+    ledger = ledger_with(("2026-11", "published", "2026-12-01"))
+    good = ledger.entries("2026-11")[0]
+    bad = {**good.to_dict(), "at": 1e18, "entry_id": "bad"}
+    path = tmp_path / "huge.json"
+    path.write_text(json.dumps([bad, good.to_dict()]))
+    entries = m.read_milestones(path)
+    assert entries == [good]
+    raw = [MilestoneEntry.from_dict(bad)]
+    found = m.deliveries([m.Delivery("2026-11", "published", dt.date(2026, 12, 5))], raw, TODAY)
+    assert (found[0].state, found[0].delay_days) == (m.OVERDUE, 5)

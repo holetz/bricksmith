@@ -242,9 +242,18 @@ def revisions(rows: Iterable[object]) -> RevisionReport:
         grouped.setdefault((found.table, found.period), []).append(found)
     tables: dict[str, list[PeriodRevision]] = {}
     for (table, period), items in sorted(grouped.items()):
-        ordered = sorted(items, key=lambda r: (r.at, -1 if r.version is None else r.version))
+        ordered = _publication_order(items)
         tables.setdefault(table, []).append(PeriodRevision(period, ordered[0], ordered[-1], len(ordered) - 1))
     return RevisionReport(tuple(TableRevisions(t, tuple(p)) for t, p in tables.items()), unreadable)
+
+
+def _publication_order(items: list[Revision]) -> list[Revision]:
+    """Return ``items`` oldest first: by day, then by version only when every row of that day has one.
+
+    The sort is stable, so rows of a day with a missing version keep the ledger's append order instead of a guess.
+    """
+    versioned = {day for day in {r.at for r in items} if all(r.version is not None for r in items if r.at == day)}
+    return sorted(items, key=lambda r: (r.at, (r.version or 0) if r.at in versioned else 0))
 
 
 def _json_rows(path: Path) -> list[object] | None:
@@ -318,6 +327,14 @@ class DeliveryState:
         }  # fmt: skip
 
 
+def _when(stamp: float) -> dt.date | None:
+    """Return the UTC date of an epoch ``stamp``, or ``None`` when it is not a representable time."""
+    try:
+        return dt.datetime.fromtimestamp(stamp, dt.UTC).date()
+    except (OverflowError, OSError, ValueError):
+        return None
+
+
 def deliveries(
     declared: Iterable[Delivery], entries: Iterable[MilestoneEntry], today: dt.date | None = None
 ) -> list[DeliveryState]:
@@ -327,6 +344,8 @@ def deliveries(
     day = today or dt.datetime.now(dt.UTC).date()
     by_period: dict[str, list[MilestoneEntry]] = {}
     for entry in entries:
+        if _when(entry.at) is None:
+            continue
         by_period.setdefault(entry.period, []).append(entry)
     found: list[DeliveryState] = []
     for item in declared:
@@ -335,7 +354,8 @@ def deliveries(
             late = (day - item.deadline).days
             found.append(DeliveryState(item, OVERDUE if late > 0 else PENDING, delay_days=max(late, 0)))
             continue
-        when = dt.datetime.fromtimestamp(held.at, dt.UTC).date()
+        when = _when(held.at)
+        assert when is not None  # noqa: S101 - entries with an unrepresentable time were dropped above
         late = (when - item.deadline).days
         found.append(DeliveryState(item, LATE if late > 0 else ON_TIME, when, held.author, max(late, 0)))
     return found
@@ -356,9 +376,11 @@ def read_milestones(path: Path) -> list[MilestoneEntry]:
     found: list[MilestoneEntry] = []
     for row in rows if isinstance(rows, list) else []:
         try:
-            found.append(MilestoneEntry.from_dict(row))
+            entry = MilestoneEntry.from_dict(row)
         except (KeyError, TypeError, ValueError, AttributeError, MilestoneError):
             continue
+        if _when(entry.at) is not None:
+            found.append(entry)
     return found
 
 
