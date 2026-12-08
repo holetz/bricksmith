@@ -1,14 +1,15 @@
-"""The ``monitor`` command group: ``fit``, ``compare``, ``evaluate`` and ``genie`` (text or ``--json``)."""
+"""The ``monitor`` command group: ``fit``, ``compare``, ``evaluate``, ``genie`` and ``genie-cost`` (text or JSON)."""
 
 from __future__ import annotations
 
 import csv
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
-from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
 from bricksmith.monitor.adapter import MonitorReport, fit_reference, measure, monitor_frames
 from bricksmith.monitor.reference import Reference, resolve_window
 
@@ -164,6 +165,33 @@ def _genie(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if args.fail_on_alert and report.alerts else EXIT_OK
 
 
+def _genie_cost(args: argparse.Namespace) -> int:
+    from bricksmith.monitor.genie_cost import budgets_from, monitor_genie_cost  # noqa: PLC0415 - loaded where used
+
+    budgets: tuple = ()
+    if args.budgets:
+        items = _json(args.budgets)
+        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+            msg = "--budgets must be a JSON list of {agent, monthly, thresholds} objects"
+            raise UsageError(msg)
+        try:
+            budgets = budgets_from(items)
+        except TypeError as error:
+            msg = f"--budgets must be a JSON list of {{agent, monthly, thresholds}} objects: {error}"
+            raise UsageError(msg) from None
+        except ValidationError as error:
+            raise UsageError(error.message) from None
+    month = args.month or datetime.now(UTC).strftime("%Y-%m")
+    try:
+        report = monitor_genie_cost(
+            load_rows(args.agent_cost), load_rows(args.messages) if args.messages else (), budgets, month=month
+        )
+    except ValidationError as error:
+        raise UsageError(error.message) from None
+    emit(args, report.to_dict(), report.to_text())
+    return EXIT_VALIDATION if args.fail_on_alert and report.alerts else EXIT_OK
+
+
 def _source(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--data", help="local .csv or .jsonl file")
     parser.add_argument("--table", help="Spark table (uses the explicit context)")
@@ -180,7 +208,7 @@ def _compare_options(parser: argparse.ArgumentParser) -> None:
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``monitor fit|compare|evaluate|genie``."""
+    """Register ``monitor fit|compare|evaluate|genie|genie-cost``."""
     group = subparsers.add_parser(
         "monitor", help="fit references, compare windows and evaluate alert rules", parents=[global_parent()]
     )
@@ -219,6 +247,19 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     genie.add_argument("--fail-on-alert", action="store_true", help="exit 4 when any alert fires")
     genie.set_defaults(handler=_genie)
+    spend = commands.add_parser(
+        "genie-cost",
+        help="measure Genie agent spend and cost per answer against monthly budgets",
+        parents=[global_parent()],
+    )
+    spend.add_argument(
+        "--agent-cost", required=True, help="rows of the Genie usage `agent_cost` table (.csv or .jsonl)"
+    )
+    spend.add_argument("--messages", help="rows of the Genie usage `messages` table, for answered messages")
+    spend.add_argument("--budgets", help="JSON list of {agent, monthly, thresholds} budgets per agent (space id)")
+    spend.add_argument("--month", help="YYYY-MM to measure (default: the current UTC month)")
+    spend.add_argument("--fail-on-alert", action="store_true", help="exit 4 when any budget alert fires")
+    spend.set_defaults(handler=_genie_cost)
 
 
 __all__ = ["load_rows", "register"]

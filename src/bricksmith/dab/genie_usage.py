@@ -40,6 +40,8 @@ _COST_SQL = (
     "WHERE u.usage_metadata.warehouse_id IN ({ids}) AND u.usage_date >= date_sub(current_date(), {days}) "
     "GROUP BY u.usage_date, u.usage_metadata.warehouse_id, u.sku_name, u.usage_unit"
 )
+#: The kinds read from system tables through the run's SQL.
+_SQL_KINDS = ("cost", "agent_cost", "model_cost")
 #: The time format ``bundle genie-test`` prefixes each stored run's file name with.
 RUN_STAMP = "%Y%m%dT%H%M%SZ"
 
@@ -75,7 +77,7 @@ def default_sources(ctx: TaskContext, options: Mapping[str, Any]) -> UsageSource
     def sql(text: str) -> list[dict[str, Any]]:
         spark = getattr(ctx.io, "spark", None)
         if spark is None:
-            msg = "the Genie cost table needs a Spark session to read system.billing.usage"
+            msg = "the Genie cost table needs a Spark session to read the system tables"
             raise ValidationError(msg)
         return [row.asDict() for row in spark.sql(text).collect()]
 
@@ -89,7 +91,7 @@ def default_sources(ctx: TaskContext, options: Mapping[str, Any]) -> UsageSource
     runs = bool(options.get("run_benchmarks"))
     return UsageSources(
         genie=genie if needs_genie else None,
-        sql=sql if options["kind"] == "cost" else None,
+        sql=sql if options["kind"] in _SQL_KINDS else None,
         quality=quality if runs else None,
         target=(ctx.execution.bundle_target or "") if runs else "",
     )
@@ -344,8 +346,13 @@ def collect(options: Mapping[str, Any], sources: UsageSources, physical: str) ->
             run_benchmarks(options, sources)
         return benchmark_rows(Path(str(options["history"])), options, loaded_at=loaded_at)
     if sources.sql is None:
-        msg = "the Genie usage cost table needs a SQL source"
+        msg = f"the Genie usage {kind} table needs a SQL source"
         raise ValidationError(msg)
+    if kind in ("agent_cost", "model_cost"):
+        from bricksmith.dab import genie_cost  # noqa: PLC0415 - loaded where used
+
+        read = genie_cost.agent_cost if kind == "agent_cost" else genie_cost.model_cost
+        return read(options, sources.sql, loaded_at)
     raw = sources.sql(cost_sql(options["warehouses"], int(options["cost_days"])))
     return cost_rows(raw, loaded_at=loaded_at)
 
