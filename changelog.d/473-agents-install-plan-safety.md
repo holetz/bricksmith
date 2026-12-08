@@ -1,0 +1,1 @@
+`bricksmith agents install` now reports a conflict, and writes nothing, when a symlink, a file where a directory is needed or a directory at the MCP file path stands in a target, so the preview predicts `--apply` and no install is left half-written or follows a symlinked skills directory out of the project.
