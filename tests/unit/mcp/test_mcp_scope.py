@@ -205,6 +205,51 @@ def test_plain_relations_and_from_inside_expressions_stay_accepted(tmp_path: Pat
         chosen.refuse(sql)
 
 
+def test_a_qualified_dynamic_function_is_refused_by_its_last_name_part(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM system.builtin.read_files('/Volumes/x')",
+        "SELECT * FROM builtin.read_files('/Volumes/x')",
+        "SELECT * FROM system.builtin.table_changes('main.shop.ord' || 'ers', 1)",
+        "SELECT * FROM system . builtin . READ_FILES ('/Volumes/x')",
+        "SELECT * FROM system.builtin./**/cloud_files('/x', 'json')",
+        "SELECT * FROM `system`.`builtin`.`read_files`('/Volumes/x')",
+        "SELECT * FROM `system.builtin.read_files`('/Volumes/x')",
+        "SELECT * FROM a.b.identifier('main.shop.items')",
+    ):
+        with pytest.raises(ValidationError, match="dynamically or by path"):
+            chosen.refuse(sql)
+
+
+def test_execute_in_data_or_a_comment_and_a_json_path_field_stay_accepted(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM shop.items WHERE status = 'execute'",
+        "SELECT * FROM shop.items -- do not execute twice",
+        "SELECT * FROM shop.items /* execute */",
+        'SELECT * FROM shop.items WHERE status = "execute immediate"',
+        "SELECT `execute` FROM shop.items",
+        "SELECT x:from, x:a FROM shop.items",
+        "SELECT x:join, x:where FROM shop.items WHERE x:from = 1",
+        "SELECT t.execute FROM shop.items t",
+    ):
+        chosen.refuse(sql)
+
+
+def test_execute_as_a_keyword_and_a_name_in_data_still_refuse(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "EXECUTE IMMEDIATE 'SELECT 1'",
+        "SELECT 1 FROM t WHERE x = (execute immediate 'SELECT 1')",
+        "SELECT * FROM shop.items WHERE s = 'read_files('",
+        "SELECT * FROM shop.items WHERE s = 'main.shop.orders' -- execute",
+        "SELECT x: FROM 'main.shop.items'",
+        "SELECT x : from , FROM shop.items",
+    ):
+        with pytest.raises(ValidationError, match="query refused"):
+            chosen.refuse(sql)
+
+
 def test_unterminated_text_is_refused_under_a_slice(tmp_path: Path) -> None:
     chosen = scope(tmp_path, "north", text=QUALIFIED)
     for sql in ("SELECT 'a FROM t", "SELECT 1 /* FROM t", "SELECT `a FROM t"):
