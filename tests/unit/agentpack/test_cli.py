@@ -63,3 +63,38 @@ def test_missing_path_is_a_usage_error(tmp_path: Path, capsys: pytest.CaptureFix
     code = main(["agents", "lint", "--json", str(tmp_path / "absent")])
     assert code == EXIT_USAGE
     assert json.loads(capsys.readouterr().err)["error"]["code"] == "usage_error"
+
+
+def _install(capsys: pytest.CaptureFixture[str], *argv: str) -> tuple[int, dict[str, object]]:
+    code = main(["agents", "install", "--json", *argv])
+    return code, json.loads(capsys.readouterr().out)
+
+
+def test_install_previews_by_default(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, payload = _install(capsys, "--project", str(tmp_path), "--harness", "claude")
+    assert code == EXIT_OK
+    assert payload["ok"] is True
+    assert payload["applied"] is False
+    assert payload["harnesses"] == [{"name": "claude", "skills_dir": ".claude/skills", "mcp_file": ".mcp.json"}]
+    assert not any(tmp_path.iterdir())
+
+
+def test_install_apply_writes(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code, payload = _install(capsys, "--project", str(tmp_path), "--harness", "codex", "--no-mcp", "--apply")
+    assert code == EXIT_OK
+    assert payload["applied"] is True
+    assert (tmp_path / ".agents" / "skills" / "bricksmith-run" / "SKILL.md").is_file()
+    assert not (tmp_path / ".codex").exists()
+
+
+def test_install_conflict_exits_validation(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / ".mcp.json").write_text("not json", encoding="utf-8")
+    code, payload = _install(capsys, "--project", str(tmp_path), "--harness", "claude", "--apply")
+    assert code == EXIT_VALIDATION
+    assert payload["applied"] is False
+    assert not (tmp_path / ".claude").exists()
+
+
+def test_install_missing_project_is_usage(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["agents", "install", "--project", str(tmp_path / "absent")]) == EXIT_USAGE
+    capsys.readouterr()
