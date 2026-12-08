@@ -68,6 +68,8 @@ _ENDS_LIST = frozenset(
 )
 #: A file-format prefix makes ``fmt.`path` `` a path query, not a table.
 _PATH_FORMATS = frozenset({"delta", "parquet", "csv", "json", "text", "binaryfile", "orc", "avro", "xml"})
+#: ``ON`` and ``USING`` close a ``JOIN`` source but leave the list open for a comma-joined source after the condition.
+_JOIN_CONDITION = frozenset({"on", "using"})
 _STRING_MASK = "''"
 _BOUNDARY = frozenset(
     {*_ENDS_LIST, "join", "inner", "left", "right", "full", "cross", "natural", "semi", "anti", "outer", "tablesample"}
@@ -175,6 +177,7 @@ class _Reader:
     def read(self) -> list[str]:
         callers: list[str] = []
         listing: list[bool] = [False]
+        joined: list[bool] = [False]  # the clause after ``JOIN``: its ``ON``/``USING`` keeps a following comma a source
         previous = ""
         while self.at < len(self.tokens):
             kind, text = self.tokens[self.at]
@@ -183,21 +186,25 @@ class _Reader:
             if kind == "punct" and text == "(":
                 callers.append(previous)
                 listing.append(False)
+                joined.append(False)
             elif kind == "punct" and text == ")":
                 if callers:
                     callers.pop()
                     listing.pop()
+                    joined.pop()
             elif kind == "punct" and text == "," and listing[-1]:
                 self.table()
             elif lowered in _ENDS_LIST:
-                listing[-1] = False
+                listing[-1] = joined[-1] and lowered in _JOIN_CONDITION
+                joined[-1] = listing[-1]
             elif lowered == "table" and self._starts_query():
                 self.table()  # ``TABLE name`` as a statement: ``IN (TABLE name)``
             elif lowered in {"from", "join"}:
                 inside = callers and callers[-1] in _FROM_INSIDE
                 if not inside and previous != "distinct":
                     self.table()
-                    listing[-1] = lowered == "from"
+                    listing[-1] = True  # ``FROM a, b`` and ``JOIN a ON ..., b`` both list sources
+                    joined[-1] = lowered == "join"
             previous = lowered if kind == "word" else ""
         return self.found
 

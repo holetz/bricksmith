@@ -18,6 +18,14 @@ UNRESOLVED = (
     "SELECT a FROM main.ok.t, ((SELECT 1) x, main.raw.secret)",
 )
 
+#: A comma-joined table after ``JOIN ... ON/USING`` is a read like any other and is scope-checked.
+AFTER_JOIN = (
+    "SELECT a FROM main.ok.t a JOIN main.ok.u b ON a.k = b.k, main.raw.secret",
+    "SELECT a FROM main.ok.t a JOIN main.ok.u b USING (k), main.raw.secret",
+    "SELECT a FROM main.ok.t a JOIN main.ok.u b ON (a.k = b.k), main.raw.secret",
+    "SELECT a FROM main.ok.t a JOIN main.ok.u b ON a.k = b.k, read_files('/x')",
+)
+
 STILL_PASSING = (
     "SELECT a FROM main.ok.t",
     "SELECT a FROM (SELECT b FROM main.ok.u) s",
@@ -51,3 +59,19 @@ def test_a_stream_name_is_a_table_and_a_table_statement_is_read() -> None:
     assert table_references("SELECT a FROM STREAM main.raw.s") == ("main.raw.s",)
     assert table_references("TABLE main.raw.s") == ("main.raw.s",)
     assert opaque_sources("SELECT a FROM (main.raw.s)") == ("(...)",)
+
+
+@pytest.mark.parametrize("sql", AFTER_JOIN)
+def test_a_comma_joined_table_after_a_join_condition_is_read(sql: str) -> None:
+    assert _verdict(sql) != "passed"
+
+
+def test_a_comma_joined_name_after_a_join_condition_is_a_table() -> None:
+    sql = "SELECT a FROM main.ok.t a JOIN main.ok.u b ON a.k = b.k, main.raw.secret"
+    assert table_references(sql) == ("main.ok.t", "main.ok.u", "main.raw.secret")
+    assert table_references("SELECT a FROM x JOIN y USING (k) WHERE a IN (1, 2) ORDER BY a, b") == ("x", "y")
+
+
+def test_an_unresolved_source_after_a_join_condition_is_opaque() -> None:
+    sql = "SELECT a FROM main.ok.t a JOIN main.ok.u b ON a.k = b.k, read_files('/x')"
+    assert opaque_sources(sql) == ("read_files(...)",)
