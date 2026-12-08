@@ -16,6 +16,13 @@ with ``max_weight``, within the weight limit (an entry heavier than the limit ru
 workers that arrive at their recorded offsets (a worker beyond the recorded ones at their median; ``startup`` replaces
 them all) and live until the run ends, as a queue worker does. The result is the wall time, worker, startup, busy and
 idle hours and cost per class, and the deviation from the recorded wall time.
+
+With ``launcher`` (:class:`~bricksmith.runner.launcher.LauncherSettings`) the pools are elastic: no worker exists at
+the start, and at every event moment (a task end, a worker arrival, a running task nearing or reaching its expected
+end) :func:`~bricksmith.runner.launcher.decide` starts workers, which arrive after their class's
+``startup_seconds``, and stops idle ones. Each worker then counts from its launch to its stop, and
+:attr:`SimulationResult.peak_cost_per_hour` gives the highest cost per hour any moment reached.
+:func:`measured_startup` gives each class's startup as the run recorded it.
 """
 
 from __future__ import annotations
@@ -27,6 +34,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.errors import ValidationError
 from bricksmith.ops.runlog import BLOCKED, FAILED, RunLog
+from bricksmith.runner.launcher import ALIVE, RUNNING, STARTING, Snapshot, WorkerState, decide
 from bricksmith.runner.schedule import (
     DEFAULT_SECONDS,
     HISTORY_RUNS,
@@ -41,11 +49,12 @@ if TYPE_CHECKING:
 
     from bricksmith.ops.runlog import RunRecord, TaskRecord
     from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.runner.launcher import LauncherSettings
 
 SUCCEEDED = "succeeded"
 SKIPPED = "skipped"
 PENDING = "pending"
-_RUNNING = "running"
+_RUNNING = RUNNING
 #: The outcomes a recorded task can carry into a simulation.
 OUTCOMES = (SUCCEEDED, FAILED, BLOCKED, SKIPPED)
 #: The worker class of a task that declares none.
@@ -186,6 +195,24 @@ class SimulatedTask:
 
 
 @dataclass(frozen=True)
+class SimulatedWorker:
+    """One worker of the simulation: when it was launched, arrived and left (``left`` is the run's end when kept)."""
+
+    worker_class: str
+    index: int
+    launched: float
+    arrived: float
+    left: float
+
+    def to_dict(self) -> dict[str, object]:
+        """Return the JSON form."""
+        return {
+            "arrived": self.arrived, "index": self.index, "launched": self.launched, "left": self.left,
+            "worker_class": self.worker_class,
+        }  # fmt: skip
+
+
+@dataclass(frozen=True)
 class ClassUsage:
     """One worker class's pool over the simulated run, in hours; ``cost`` is ``None`` without a rate."""
 
@@ -216,6 +243,20 @@ class SimulationResult:
     recorded_wall_seconds: float | None
     tasks: tuple[SimulatedTask, ...]
     classes: tuple[ClassUsage, ...]
+    workers: tuple[SimulatedWorker, ...] = ()
+    elastic: bool = False
+
+    @property
+    def peak_cost_per_hour(self) -> float | None:
+        """The highest cost per hour of the launched workers at any moment, ``None`` when no class has a rate."""
+        rates = {c.worker_class: c.rate for c in self.classes if c.rate is not None}
+        if not rates:
+            return None
+        moments = {w.launched for w in self.workers}
+        return max(
+            (sum(rates.get(w.worker_class, 0.0) for w in self.workers if w.launched <= t < w.left) for t in moments),
+            default=0.0,
+        )
 
     @property
     def worker_hours(self) -> float:
@@ -254,11 +295,28 @@ class SimulationResult:
         """Return the JSON form."""
         return {
             "classes": [c.to_dict() for c in self.classes], "cost": self.cost, "deviation": self.deviation,
-            "idle_hours": self.idle_hours, "recorded_wall_seconds": self.recorded_wall_seconds, "run_id": self.run_id,
+            "elastic": self.elastic, "idle_hours": self.idle_hours, "peak_cost_per_hour": self.peak_cost_per_hour,
+            "recorded_wall_seconds": self.recorded_wall_seconds, "run_id": self.run_id,
             "tasks": [t.to_dict() for t in self.tasks], "tolerance": TOLERANCE, "unrecorded": list(self.unrecorded),
             "wall_seconds": self.wall_seconds, "within_tolerance": self.within_tolerance,
-            "worker_hours": self.worker_hours,
+            "worker_hours": self.worker_hours, "workers": [w.to_dict() for w in self.workers],
         }  # fmt: skip
+
+
+def measured_startup(plan: Plan, observed: Observation) -> dict[str, float]:
+    """Return each worker class's startup as ``observed`` recorded it: the median arrival of its workers.
+
+    A class whose tasks no recorded worker started takes the median arrival of every recorded worker (0 when none).
+    """
+    pools = _pools(plan.to_run, observed, Settings())
+    everyone = median_arrival(observed.arrivals)
+    classes = {e.task_id: worker_class(e) for e in plan.to_run}
+    found: dict[str, float] = {}
+    for name in pools:
+        seen = {t.process for t in observed.tasks.values() if t.process and classes.get(t.task_id) == name}
+        recorded = tuple(sorted(observed.workers[p] for p in seen if p in observed.workers))
+        found[name] = median_arrival(recorded) if recorded else everyone
+    return found
 
 
 def _pools(entries: tuple[PlanEntry, ...], observed: Observation, settings: Settings) -> dict[str, list[float]]:
@@ -285,16 +343,36 @@ class _Run:
     end: dict[str, float] = field(default_factory=dict)
     worker: dict[str, int] = field(default_factory=dict)
     running: dict[str, float] = field(default_factory=dict)
+    pools: dict[str, list[_Worker]] = field(default_factory=dict)
+
+
+@dataclass
+class _Worker:
+    """One worker's life: launched, arrives, and leaves when stopped (``None`` while kept)."""
+
+    launched: float
+    arrives: float
+    left: float | None = None
+
+    def present(self) -> float:
+        """Return the arrival when the worker is still kept, else infinity (it can never take work again)."""
+        return self.arrives if self.left is None else float("inf")
 
 
 def simulate(
-    plan: Plan, observed: Observation, durations: Mapping[str, float], settings: Settings | None = None
+    plan: Plan,
+    observed: Observation,
+    durations: Mapping[str, float],
+    settings: Settings | None = None,
+    *,
+    launcher: LauncherSettings | None = None,
 ) -> SimulationResult:
     """Replay ``plan`` with ``observed``'s outcomes, spans and worker arrivals, its priorities from ``durations``.
 
     A run whose plan fingerprint is recorded and differs from ``plan``'s is refused: its outcomes belong to another
     graph. An entry the run did not record runs on its estimate (the median of the known ones, else
-    :data:`~bricksmith.runner.schedule.DEFAULT_SECONDS`) and succeeds.
+    :data:`~bricksmith.runner.schedule.DEFAULT_SECONDS`) and succeeds. With ``launcher`` the pools are elastic (see the
+    module docstring); a ceiling that admits no worker while work is pending stalls the simulation and is refused.
     """
     options = settings or Settings()
     if observed.plan_fingerprint and observed.plan_fingerprint != plan.fingerprint:
@@ -308,35 +386,112 @@ def simulate(
     priority = remaining_paths(entries, durations)
     known = [durations[t] for t in ids if t in durations]
     fallback = float(median(known)) if known else DEFAULT_SECONDS
-    pools = _pools(entries, observed, options)
     run = _Run(dict.fromkeys(ids, PENDING))
+    if launcher is None:
+        run.pools = {
+            name: [_Worker(0.0, a) for a in arrivals] for name, arrivals in _pools(entries, observed, options).items()
+        }
+    else:
+        run.pools = {name: [] for name in sorted(set(classes.values()))}
     now = 0.0
     while True:
         _settle(entries, observed, deps, run, now)
-        for name, arrivals in pools.items():
+        for name, pool in run.pools.items():
+            arrivals = [w.present() for w in pool]
             chosen = _dispatch(entries, name, arrivals, classes, deps, priority, order, run, now, options.max_weight)
             for task_id, worker in chosen:
                 recorded = observed.tasks.get(task_id)
                 spent = recorded.seconds if recorded and recorded.outcome in (SUCCEEDED, FAILED) else None
                 run.state[task_id], run.worker[task_id], run.start[task_id] = _RUNNING, worker, now
                 run.running[task_id] = now + (durations.get(task_id, fallback) if spent is None else spent)
+        if launcher is not None and _launch(entries, classes, durations, run, now, launcher):
+            continue
         pending = [t for t, s in run.state.items() if s == PENDING]
         if not pending and not run.running:
             break
-        waiting = {classes[t] for t in pending}
-        later = [a for name in waiting for a in pools[name] if a > now]
-        moments = list(run.running.values()) + later
-        if not moments:
-            msg = "the simulation stalled: " + ", ".join(sorted(pending))
-            raise ValidationError(msg)
-        now = min(moments)
-        for task_id, ends in list(run.running.items()):
-            if ends <= now:
-                recorded = observed.tasks.get(task_id)
-                run.state[task_id] = recorded.outcome if recorded and recorded.outcome == FAILED else SUCCEEDED
-                run.end[task_id] = ends
-                del run.running[task_id]
-    return _result(entries, observed, pools, classes, run, options)
+        now = _next_moment(pending, classes, durations, fallback, run, now, launcher)
+        _finish(observed, run, now)
+    return _result(entries, observed, classes, run, options, launcher)
+
+
+def _next_moment(  # noqa: PLR0913, PLR0917 - the run's state and what the next event may be
+    pending: list[str],
+    classes: Mapping[str, str],
+    durations: Mapping[str, float],
+    fallback: float,
+    run: _Run,
+    now: float,
+    launcher: LauncherSettings | None,
+) -> float:
+    """Return the next event moment: a task end, an arrival ahead or, elastically, a task nearing its expected end."""
+    waiting = set(run.pools) if launcher is not None else {classes[t] for t in pending}
+    later = [w.arrives for name in waiting for w in run.pools[name] if w.left is None and w.arrives > now]
+    moments = list(run.running.values()) + later
+    if launcher is not None:
+        moments += _nearing(classes, durations, fallback, run, now, launcher)
+    if not moments:
+        msg = "the simulation stalled: " + ", ".join(sorted(pending))
+        if launcher is not None:
+            msg += " (the ceiling admits no worker for them)"
+        raise ValidationError(msg)
+    return min(moments)
+
+
+def _finish(observed: Observation, run: _Run, now: float) -> None:
+    """End every running task whose span ends by ``now``, with its recorded outcome."""
+    for task_id, ends in list(run.running.items()):
+        if ends <= now:
+            recorded = observed.tasks.get(task_id)
+            run.state[task_id] = recorded.outcome if recorded and recorded.outcome == FAILED else SUCCEEDED
+            run.end[task_id] = ends
+            del run.running[task_id]
+
+
+def _nearing(  # noqa: PLR0913, PLR0917 - the moments a hold may begin or expire
+    classes: Mapping[str, str],
+    durations: Mapping[str, float],
+    fallback: float,
+    run: _Run,
+    now: float,
+    launcher: LauncherSettings,
+) -> list[float]:
+    """Return when running tasks reach their expected end, and come within each class's startup of it."""
+    startups = {launcher.policy(name).startup_seconds for name in set(classes.values())}
+    found: list[float] = []
+    for task_id in run.running:
+        expected = run.start[task_id] + durations.get(task_id, fallback)
+        found += [m for m in (expected, *(expected - s for s in startups)) if m > now]
+    return found
+
+
+def _launch(  # noqa: PLR0913, PLR0917 - one launcher cycle over the run's state
+    entries: tuple[PlanEntry, ...],
+    classes: Mapping[str, str],
+    durations: Mapping[str, float],
+    run: _Run,
+    now: float,
+    launcher: LauncherSettings,
+) -> bool:
+    """Apply one :func:`decide` cycle; return whether a started worker arrived at once (dispatch again)."""
+    workers: list[WorkerState] = []
+    serving = {(classes[t], run.worker[t]): t for t in run.running}
+    for name, pool in run.pools.items():
+        for i, worker in enumerate(pool):
+            if worker.left is None:
+                state = ALIVE if worker.arrives <= now else STARTING
+                workers.append(WorkerState(f"{name}#{i}", name, state, serving.get((name, i), "")))
+    states = dict(run.state.items())
+    elapsed = {t: now - run.start[t] for t in run.running}
+    cycle = decide(Snapshot(entries, states, tuple(workers), elapsed, durations, classes), launcher)
+    for stop in cycle.stops:
+        name, _, index = stop.worker_id.rpartition("#")
+        run.pools[name][int(index)].left = now
+    arrived = False
+    for start in cycle.starts:
+        startup = launcher.policy(start.worker_class).startup_seconds
+        run.pools.setdefault(start.worker_class, []).append(_Worker(now, now + startup))
+        arrived = arrived or startup <= 0
+    return arrived
 
 
 def _settle(
@@ -403,10 +558,10 @@ def _dispatch(  # noqa: PLR0913, PLR0917 - one class's dispatch over the run's s
 def _result(  # noqa: PLR0913, PLR0917 - the finished run and what it was simulated with
     entries: tuple[PlanEntry, ...],
     observed: Observation,
-    pools: Mapping[str, list[float]],
     classes: Mapping[str, str],
     run: _Run,
     options: Settings,
+    launcher: LauncherSettings | None,
 ) -> SimulationResult:
     wall = max(run.end.values(), default=0.0)
     tasks = tuple(
@@ -417,15 +572,23 @@ def _result(  # noqa: PLR0913, PLR0917 - the finished run and what it was simula
         for e in entries
     )  # fmt: skip
     usage: list[ClassUsage] = []
-    for name, arrivals in pools.items():
+    lives: list[SimulatedWorker] = []
+    for name, pool in run.pools.items():
+        left = [wall if w.left is None else min(w.left, wall) for w in pool]
+        lives += [
+            SimulatedWorker(name, i, w.launched, w.arrives, end)
+            for i, (w, end) in enumerate(zip(pool, left, strict=True))
+        ]
         busy = sum(t.end - t.start for t in tasks if t.worker_class == name and t.worker is not None) / _HOUR
-        worker_hours = len(arrivals) * wall / _HOUR
-        startup = sum(min(a, wall) for a in arrivals) / _HOUR
-        rate = options.rates.get(name)
+        worker_hours = sum(end - w.launched for w, end in zip(pool, left, strict=True)) / _HOUR
+        startup = sum(min(w.arrives, end) - w.launched for w, end in zip(pool, left, strict=True)) / _HOUR
+        rate = options.rates.get(name) if launcher is None else launcher.policy(name).rate_per_hour
         cost = worker_hours * rate if rate is not None else None
         idle = max(0.0, worker_hours - startup - busy)
-        usage.append(ClassUsage(name, len(arrivals), worker_hours, startup, busy, idle, rate, cost))
-    return SimulationResult(observed.run_id, wall, observed.wall_seconds, tasks, tuple(usage))
+        usage.append(ClassUsage(name, len(pool), worker_hours, startup, busy, idle, rate, cost))
+    return SimulationResult(
+        observed.run_id, wall, observed.wall_seconds, tasks, tuple(usage), tuple(lives), launcher is not None
+    )
 
 
 def _recorded(observed: Observation, task_id: str) -> bool:
@@ -442,8 +605,10 @@ __all__ = [
     "RecordedTask",
     "Settings",
     "SimulatedTask",
+    "SimulatedWorker",
     "SimulationResult",
     "estimates",
+    "measured_startup",
     "median_arrival",
     "observe",
     "simulate",
