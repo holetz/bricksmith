@@ -72,3 +72,45 @@ def test_a_missing_directory_or_contract_is_an_error_result(tmp_path: Path) -> N
     assert "no stored evidence" in call(tmp_path, {"contract": "../etc"})["content"][0]["text"]
     store_evidence(evidence("sales", "passed"), tmp_path)
     assert call(tmp_path, {"contract": "sales", "limit": 99})["isError"] is True
+
+
+def _outside_evidence(tmp_path: Path) -> tuple[Path, Path]:
+    """An evidence directory with a sibling JSON file and a sibling folder of JSON files outside it."""
+    root = tmp_path / "ev"
+    inside = root / "evidence"
+    inside.mkdir(parents=True)
+    (root / "outside.json").write_text("{}", encoding="utf-8")
+    other = root / "other"
+    other.mkdir()
+    (other / "secret.json").write_text("{}", encoding="utf-8")
+    return inside, other
+
+
+def test_a_dots_only_contract_never_leaves_the_evidence_directory(tmp_path: Path) -> None:
+    inside, _ = _outside_evidence(tmp_path)
+    store_evidence(evidence("sales", "passed"), inside)
+    for name in ("..", ".", "...", "../other", "..\\other"):
+        result = call(inside, {"contract": name})
+        assert result["isError"] is True, name
+        assert "no stored evidence" in result["content"][0]["text"]
+        assert "outside" not in json.dumps(result)
+
+
+def test_a_symlink_leaving_the_evidence_directory_is_refused_and_skipped(tmp_path: Path) -> None:
+    inside, other = _outside_evidence(tmp_path)
+    path = store_evidence(evidence("sales", "passed"), inside)
+    (inside / "linked").symlink_to(other, target_is_directory=True)
+    (path.parent / "escape.json").symlink_to(tmp_path / "ev" / "outside.json")
+    assert call(inside, {"contract": "linked"})["isError"] is True
+    listing = call(inside, {})["structuredContent"]["contracts"]
+    assert [c["contract"] for c in listing] == ["sales"]
+    history = call(inside, {"contract": "sales"})["structuredContent"]
+    assert history["files"] == 1
+    assert [e["fingerprint"] for e in history["evidence"]] == [path.stem]
+
+
+def test_a_symlink_staying_inside_the_evidence_directory_still_reads(tmp_path: Path) -> None:
+    inside, _ = _outside_evidence(tmp_path)
+    store_evidence(evidence("sales", "passed"), inside)
+    (inside / "alias").symlink_to(inside / "sales", target_is_directory=True)
+    assert call(inside, {"contract": "alias"})["structuredContent"]["files"] == 1

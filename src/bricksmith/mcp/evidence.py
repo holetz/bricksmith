@@ -42,8 +42,18 @@ def _entry(path: Path) -> dict[str, Any]:
     }
 
 
-def _files(folder: Path) -> list[Path]:
-    return sorted(folder.glob("*.json"), key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
+def _inside(path: Path, root: Path) -> bool:
+    """Whether ``path``, symlinks followed, lies inside the resolved ``root``; anything unresolvable is outside."""
+    try:
+        return path.resolve().is_relative_to(root)
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _files(folder: Path, root: Path) -> list[Path]:
+    """Return the ``*.json`` files of ``folder`` that stay inside ``root`` (escaping symlinks skipped), newest first."""
+    inside = [p for p in folder.glob("*.json") if p.is_file() and _inside(p, root)]
+    return sorted(inside, key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
 
 
 def evidence_lookup(directory: Path, arguments: Arguments) -> dict[str, Any]:
@@ -51,24 +61,25 @@ def evidence_lookup(directory: Path, arguments: Arguments) -> dict[str, Any]:
     if not directory.is_dir():
         msg = f"no evidence directory at {directory}: start the server with --evidence-dir DIR"
         raise ValidationError(msg)
+    root = directory.resolve()
     contract = arguments.get("contract")
     if contract is None:
         contracts = []
-        for folder in sorted(p for p in directory.iterdir() if p.is_dir()):
-            files = _files(folder)
+        for folder in sorted(p for p in directory.iterdir() if p.is_dir() and _inside(p, root)):
+            files = _files(folder, root)
             if files:
                 contracts.append({"contract": folder.name, "files": len(files), "latest": _entry(files[0])})
         return {"contracts": contracts}
     name = _UNSAFE.sub("_", str(contract))
     folder = directory / name
-    if not folder.is_dir():
+    if not name.strip(".") or not folder.is_dir() or not _inside(folder, root):
         msg = f"no stored evidence for contract {name!r}"
         raise ValidationError(msg)
     limit = int(arguments.get("limit", DEFAULT_LIMIT))
     if not 1 <= limit <= MAX_LIMIT:
         msg = f"limit must be between 1 and {MAX_LIMIT}"
         raise ValidationError(msg)
-    files = _files(folder)
+    files = _files(folder, root)
     return {"contract": name, "files": len(files), "evidence": [_entry(p) for p in files[:limit]]}
 
 
