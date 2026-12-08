@@ -23,6 +23,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.
 * [Feature store](feature-store.md) — How to declare closing-based feature tables on tasks and build training and scoring sets by exact closing.
 * [Genie agents from apps and agent tools](genie-api.md) — How to ask a Genie agent from an app or an agent tool with bricksmith.genie: Chat and Agent mode, follow-ups, streamed steps, the report's citations and the declared caller identity sent on every call.
+* [Genie agent runbooks](genie-runbooks.md) — How to run a Genie agent in production: check its health with bundle genie-doctor, one numbered runbook per incident (wrong or slow answers, warehouse down or saturated, a broken or renamed source, a revoked grant, a bad deploy) and how to retire an agent with an export.
 * [Genie spaces as code](genie-spaces.md) — How to declare a Genie space in Python, resolve its tables to physical names, render it as a deterministic bundle resource and read the limits it is checked against.
 * [Governance](governance.md) — How to declare, plan and apply tags, grants and metadata for managed resources.
 * [CI doctor](ci-doctor.md) — How to ask GitHub whether the checks of the pull-request gate are required on the protected branch with bricksmith ci doctor, and how to read its three verdicts.
