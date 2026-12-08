@@ -89,12 +89,15 @@ refusals. While the slice narrows:
   (`main . shop . orders`, `main./**/shop.orders` and `orders` all refuse). This is deliberately conservative: a table
   name inside a literal, a comment or a quoted identifier, or a column or alias spelled like the table's last part,
   also refuses.
-- A relation named dynamically or by path is refused whatever it names: `IDENTIFIER(...)`, `EXECUTE`,
-  `table_changes(...)`, `cloud_files(...)`, every `read_*(...)` reader such as `read_files`, and a quoted path such as
-  ``parquet.`/mnt/data` ``.
+- A relation named dynamically or by path is refused whatever it names: `IDENTIFIER(...)`, `table_changes(...)`,
+  `cloud_files(...)`, every `read_*(...)` reader such as `read_files`, and a quoted path such as
+  ``parquet.`/mnt/data` ``. A function matches by the last part of its name, whatever qualifies it, so
+  `system.builtin.read_files(...)` refuses too. `EXECUTE` refuses as a keyword of the statement itself; the word inside
+  a string literal or a comment (`WHERE status = 'execute'`) does not.
 - A relation after `FROM`, `JOIN` or a comma of a `FROM` list must be a subquery, a function call or a plain
   `[catalog.][schema.]name`; anything else (a literal, a parameter, a name with more than three parts, an unbalanced
-  parenthesis, unterminated text) is refused rather than guessed.
+  parenthesis, unterminated text) is refused rather than guessed. A field read with the JSON path operator, such as
+  `x:from`, is a field, not a `FROM`.
 
 The limit: a text check cannot see what a view or a SQL function reads, so a view or function defined over a sliced
 table is read whole through `query`. Keep such objects out of reach of the server's principal, or read the base table
