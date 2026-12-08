@@ -51,6 +51,17 @@ from bricksmith.ops.report import (
     resource_usage,
 )
 from bricksmith.ops.runs import RunDiagnosis, TaskDiagnosis, diagnose_run
+from bricksmith.ops.watcher import (
+    MemoryStateStore,
+    ReadinessStateStore,
+    RunStarter,
+    Transition,
+    WatcherConfig,
+    WatchError,
+    WatchResult,
+    WatchScope,
+    watch_once,
+)
 
 __all__ = [
     "ERROR_CLASSES",
@@ -74,17 +85,25 @@ __all__ = [
     "ListSink",
     "LogAdapter",
     "LoggingSink",
+    "MemoryStateStore",
     "OpsConfig",
     "OpsConfigError",
     "ReadinessReport",
+    "ReadinessStateStore",
     "RunDiagnosis",
     "RunEvents",
+    "RunStarter",
     "SdkWorkspaceSource",
     "StatisticalAlertError",
     "TableInspector",
     "TableStats",
     "TaskDiagnosis",
     "TaskEstimate",
+    "Transition",
+    "WatchError",
+    "WatchResult",
+    "WatchScope",
+    "WatcherConfig",
     "WebhookAdapter",
     "WorkspaceObject",
     "WorkspaceSource",
@@ -107,4 +126,5 @@ __all__ = [
     "render_ops_report",
     "resource_usage",
     "run_backup",
+    "watch_once",
 ]

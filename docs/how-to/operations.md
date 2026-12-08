@@ -60,6 +60,39 @@ max_null_fraction = { order_id = 0.0 }
 `bricksmith ops readiness` evaluates them against the selected environment (exit 4 when not ready), or use
 `--table NAME --max-age S --min-rows N`. Library: `evaluate_readiness(specs, inspector, now)` with any inspector.
 
+### Watching readiness on a schedule
+
+`ops readiness` answers once. To follow a period as its inputs arrive, schedule `bricksmith ops watch` (a job with a
+cron trigger, or any scheduler: each call is one evaluation):
+
+```toml
+[ops.watcher]
+mode = "notify"                                  # the default; "start" is the only way a run opens by itself
+command = "bricksmith run apply --period {period}"   # printed in the notice; {period} and {slice} are filled in
+
+[[ops.inputs]]
+table = "main.sales.raw_orders_{period}"         # {period} and {slice} may appear in a table name
+slice = "north"                                  # optional: the input belongs to this slice only
+min_rows = 1
+```
+
+```bash
+bricksmith ops watch --table main.ops.readiness_state --period 2026-11 --slice north --slice south
+bricksmith ops watch-history --table main.ops.readiness_state --period 2026-11
+```
+
+Each period (and slice) is a scope whose state is `ready`, `waiting` (an input is missing, stale or incomplete) or
+`unavailable` (metadata could not be read). The state table (`delta.appendOnly`, refused when an existing table lacks
+it) gets one row per **transition**, with the time, the previous state and the findings as evidence; an evaluation that
+finds the same state records and notifies nothing. Each transition is notified once, through the log adapter by default
+(replace `notifier_factory` in `bricksmith.ops.watch_cli`, or pass an `AlertNotifier` to `watch_once`). The first
+observation in `waiting` is recorded without a notice. `ops watch` exits 0 whatever the state.
+
+In `notify` mode nothing starts: the notice and the output carry the command a person runs. `mode = "start"` runs that
+command, as an argument list and without a shell, once on a transition to `ready`; a failed start exits 4 and is never
+retried by the watcher. Library: `watch_once(scope, inputs, inspector, store, config=..., notifier=..., starter=...)`
+with a `MemoryStateStore` or a `DeltaStateStore`.
+
 ## Input guard
 
 `bricksmith run apply` and the deployed entrypoint inspect each task's declared data inputs (`ctx.read`
