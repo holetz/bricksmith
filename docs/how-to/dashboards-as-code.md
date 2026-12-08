@@ -134,6 +134,15 @@ a path query (`` delta.`/path` ``), a name built at run time, and a dataset in w
 1`). Each such read is listed in the verdict's `unresolved` list with its reason; replace it with a literal table name
 to have it checked.
 
+The reader is an allowlist: it passes only SQL it fully accounts for. A statement starts with `SELECT`, `WITH`,
+`VALUES`, `TABLE`, `FROM` or `(`; each source is followed only by `[AS] alias [(columns)]` and then a join, a clause
+keyword (`WHERE`, `GROUP BY`, `ORDER BY`, `LIMIT`, a set operator and so on), `,`, `)`, `;` or the end. Anything else
+(`PIVOT`, `UNPIVOT`, `LATERAL VIEW`, `TABLESAMPLE`, time travel, another statement form, unbalanced parentheses) is
+`not_verified`, with the unrecognised text named as `unrecognised SQL ...`. Literals and comments follow the
+documented Databricks SQL lexical rules: a backslash escapes the next character in a `'...'` or `"..."` literal, an
+`r'...'` raw literal has no escapes, and an unterminated literal or comment, or a comment nested inside another, is
+`not_verified`.
+
 Exit `0` means no failure and no unresolved read, `4` at least one failure or unresolved read and `3` a configuration or
 import error (no `[consumption]` table included); `--json` prints the structured report and `--project` selects the
 root.
