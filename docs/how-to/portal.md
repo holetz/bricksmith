@@ -286,6 +286,28 @@ No ledger, or no row for a `ref`, reads `missing`. The panel is `unknown` with t
 invalid (an unknown key, an undeclared dimension, a repeated id). The summary is `critical` when evidence fails and
 `attention` for stale, missing, overdue or uncovered dimensions.
 
+Below the gaps the screen shows two [information-quality measures](quality.md#information-quality-measures), each
+optional:
+
+```toml
+[portal.quality]
+revisions = "quality/revisions.json"     # rows written by record_revision: table, period, value, version, at
+milestones = "quality/milestones.json"   # milestone entries, or the output of `bricksmith milestone status --json`
+
+[[portal.quality.deliveries]]
+period = "2026-11"
+milestone = "published"                  # the milestone that marks the delivery done
+deadline = "2026-12-05"
+cause = "upstream file arrived late"     # optional; a late or overdue delivery without one is flagged
+```
+
+**Revisions** lists, per table and period, the first-published and the revised value with their versions, the
+deviation and the relative deviation. **Deliveries** lists each declared delivery as `on time`, `late`, `pending` or
+`overdue`, with the declaration date and author, the delay in days and the cause. A late or overdue delivery with no
+declared cause turns the summary to `attention`, and the summary counts late deliveries once any are declared. Both
+files resolve under the project and never outside it; an absent file reads as no rows. An invalid `deliveries` entry
+(an unknown key, a bad date, a repeated period and milestone) makes the panel `unknown` with the reason.
+
 ## The assistant drawer
 
 The **Assistant** button in the top bar opens a chat drawer on every screen. It answers questions about what the portal

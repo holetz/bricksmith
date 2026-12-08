@@ -3,7 +3,7 @@
 **When this run's input carried `autonomous`, skip the read below and the mold with it** — a conductor presents the report, not this run; return the content in the fixed shape the caller specified. Otherwise:
 
 ```text
-components_read(verb="read", path=".agents/quenching/references/specs-develop/report-mold.md", sections=["§The report mold"], rules_only=true)
+components_read(verb="read", path=".agents/quenching/references/specs-develop/report-mold.md", sections=["§The report mold", "§The residual sheet"], rules_only=true)
 ```
 
 Emit §The report mold. The single-spec header line carries the locator, its phase (`plans` until the
@@ -21,12 +21,19 @@ body blocks:
    where>)`, `not performed (<why>)` or `n/a (<why nothing lands outside the gate>)`. A green gate
    proves this checkout, never a deployed target, a real session or the provider, so it never
    stands in for `verified`.
-3. **Unresolved `## Discoveries`** — optional, each line named. They are
-   `/quenching-specs develop`'s discoveries stage to close, and they are easiest to lose at exactly
-   this moment.
+3. **§The residual sheet** — optional, the body's last block. Every residual that asks the human
+   for an action or a decision is one `D<n>` with option A recommended, its reasoning and the exact
+   next command: an unresolved `## Discoveries` line (easiest to lose at exactly this moment), a
+   residual `## Open Decisions` entry, the PR waiting for `/quenching-git pr-create` or
+   `/quenching-git merge`, a spec the sweep captured that waits for a go, a target acceptance
+   `not performed`, and after the merge a `needs-human` row of step 8 or the owed
+   `/quenching-git cleanup`. Under `autonomous` the content returned to the caller carries the same
+   items as compact `NOTE: needs-human: D1 …` lines, per
+   [questions.md](.agents/quenching/references/specs-develop/questions.md) §The residual sheet.
 
 Print §The session-size line before the block — `components_read(verb="session_context")`, read once; exit 1 turns the `→` line into a recommendation to run that handoff **in a new session**, exit 0 and 2 leave it an offer.
 
 Close on §The next-step block, its recommended line naming step 7's handoff — `/quenching-git pr-create`
 or `/quenching-git merge`, whichever was recommended, or `/quenching-specs develop <id>` when
-block 3 has rows and that needs settling first.
+block 3 has rows and that needs settling first; with block 3 printed, the `→` line is its D1 option
+A, and the sheet ends the turn.

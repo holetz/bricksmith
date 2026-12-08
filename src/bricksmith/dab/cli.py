@@ -501,6 +501,36 @@ def _genie_grants(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if missing else EXIT_OK
 
 
+def _genie_warehouses(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_warehouses  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    payload: dict[str, object] = {"warehouses": []}
+    declared = load_settings(project).genie_warehouses
+    if declared is None:
+        emit(args, payload, "no [bundle.genie_warehouses] is declared; nothing to check")
+        return EXIT_OK
+    assembly = build_resources(project, target=args.target or context.bundle_target)
+    payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    spaces = assembly.resources.genie_spaces
+    if not spaces:
+        emit(args, payload, "no genie spaces are declared for this target; nothing to check")
+        return EXIT_OK
+    checks = genie_warehouses.check_warehouses(spaces, declared, genie_warehouses.connect(context))
+    payload["warehouses"] = [check.to_dict() for check in checks]
+    failed = sum(1 for check in checks if check.status is genie_warehouses.Status.FAILED)
+    unknown = sum(1 for check in checks if check.status is genie_warehouses.Status.UNKNOWN)
+    last = f"failed: {failed}, unconfirmed: {unknown}; nothing was changed"
+    emit(args, payload, "\n".join([*(check.text() for check in checks), last]))
+    return EXIT_VALIDATION if failed else EXIT_OK
+
+
 def _genie_check(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_check as check  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415
@@ -1145,5 +1175,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     grants.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     grants.set_defaults(handler=_genie_grants)
+    warehouses = commands.add_parser(
+        "genie-warehouses",
+        help="check that Genie space warehouses carry the declared tags and budget policy (read-only)",
+        parents=[global_parent()],
+    )
+    warehouses.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    warehouses.set_defaults(handler=_genie_warehouses)
     _register_genie_check(commands)
     _register_genie_propose(commands)

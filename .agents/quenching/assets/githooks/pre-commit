@@ -5,6 +5,9 @@
 # judged). Shipped by `cq deploy`; activate per clone: git config core.hooksPath .agents/quenching/assets/githooks
 set -eu
 ROOT="$(git rev-parse --show-toplevel)"
+# A repository without the launcher never adopted quenching: a hooksPath injected from the
+# environment (the OpenCode guard's GIT_CONFIG_*) reaches it too, and there nothing is judged.
+[ -f "$ROOT/.agents/quenching/bin/cq" ] || exit 0
 "$ROOT/.agents/quenching/bin/cq" git identity --staged --root "$ROOT"
 BODY="$ROOT/.agents/quenching/assets/hooks/protect-branches.py"
 [ -f "$BODY" ] || exit 0

@@ -1,5 +1,6 @@
 // The "quality" screen: the declared quality dimensions as a grid, the evidence behind each with its source, the gaps
-// and an action that turns one gap into a spec. Read-only: nothing here runs a check. State is a glyph and a word
+// and an action that turns one gap into a spec; then two information-quality measures: first-published against revised
+// values per table, and each delivery's deadline, delay and cause. Read-only: nothing here runs a check. State is a glyph and a word
 // (the evidence word, such as "stale"), never color alone.
 import { html, useState, useResource, ResourceView, api, StateBadge } from "/static/js/kit.js";
 
@@ -29,6 +30,51 @@ function Dimension({ dim }) {
         <thead><tr><th>Kind</th><th>Reference</th><th>State</th><th>Observed</th><th>Source</th><th>Why</th></tr></thead>
         <tbody>${dim.evidence.map((e) => html`<${Evidence} item=${e} />`)}</tbody>
       </table>`}
+  </section>`;
+}
+
+const DELIVERY = { on_time: "ok", pending: "unknown", late: "attention", overdue: "critical" };
+
+function percent(value) {
+  return value === null || value === undefined ? "—" : `${(value * 100).toFixed(1)}%`;
+}
+
+function Revisions({ data }) {
+  return html`<section class="card" data-test="revisions" aria-label="Revisions">
+    <h3>Revisions: first published against revised</h3>
+    <p class="muted">revision ledger: ${data.ledger ? html`<code>${data.ledger}</code>` : "none declared"}${data.unreadable
+      ? html` · <span data-test="unreadable">${data.unreadable} unreadable rows</span>` : null}</p>
+    ${data.tables.length === 0 ? html`<p data-test="no-revisions">No published values recorded.</p>` : html`<table class="table">
+      <thead><tr><th>Table</th><th>Period</th><th>First published</th><th>Revised</th><th>Revisions</th><th>Deviation</th><th>Relative</th></tr></thead>
+      <tbody>${data.tables.flatMap((t) => t.periods.map((p) => html`<tr data-test="revision" data-table=${t.table} data-period=${p.period} data-changed=${String(p.changed)}>
+        <td>${t.table}</td>
+        <td>${p.period}</td>
+        <td>${p.first} <span class="muted">${p.first_at}${p.first_version === null ? "" : ` v${p.first_version}`}</span></td>
+        <td>${p.revised} <span class="muted">${p.revised_at}${p.revised_version === null ? "" : ` v${p.revised_version}`}</span></td>
+        <td>${p.revisions}</td>
+        <td data-test="deviation">${p.changed ? html`<strong>revised</strong> ${p.deviation}` : "unchanged"}</td>
+        <td>${percent(p.relative)}</td>
+      </tr>`))}</tbody>
+    </table>`}
+  </section>`;
+}
+
+function Deliveries({ data }) {
+  return html`<section class="card" data-test="deliveries" aria-label="Deliveries">
+    <h3>Deliveries: deadline, delay and cause</h3>
+    <p class="muted">milestone entries: ${data.milestones ? html`<code>${data.milestones}</code>` : "none declared"}</p>
+    <table class="table">
+      <thead><tr><th>Period</th><th>Milestone</th><th>Deadline</th><th>State</th><th>Delivered</th><th>Delay (days)</th><th>Cause</th></tr></thead>
+      <tbody>${data.items.map((d) => html`<tr data-test="delivery" data-period=${d.period} data-milestone=${d.milestone} data-state=${d.state}>
+        <td>${d.period}</td>
+        <td>${d.milestone}</td>
+        <td>${d.deadline}</td>
+        <td><span data-test="word" data-word=${d.state}><${StateBadge} state=${DELIVERY[d.state] || "unknown"} /> <strong>${d.state.replace("_", " ")}</strong></span></td>
+        <td>${d.delivered ? html`${d.delivered} <span class="muted">by ${d.author}</span>` : "—"}</td>
+        <td>${d.delay_days}</td>
+        <td>${d.uncaused ? html`<span class="chip marker-blocked" data-test="uncaused">no cause declared</span>` : d.cause || "—"}</td>
+      </tr>`)}</tbody>
+    </table>
   </section>`;
 }
 
@@ -78,6 +124,8 @@ export default function Quality({ panel, tick }) {
           ${d.gaps.map((g) => html`<li data-test="gap" data-kind="evidence" data-id=${g.id}>${g.dimension}: ${g.kind} <code>${g.ref}</code> is ${g.state}${g.overdue ? " and overdue" : ""}
             <${GapSpec} gap=${{ evidence: g.id }} /></li>`)}
         </ul>`}
-      </section>`}<//>
+      </section>
+      <${Revisions} data=${d.revisions} />
+      ${d.deliveries.items.length ? html`<${Deliveries} data=${d.deliveries} />` : null}`}<//>
   </div>`;
 }

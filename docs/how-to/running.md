@@ -187,8 +187,8 @@ bricksmith run apply --env corp --target prod --task main.sales.order_totals --s
 - A proof names a clean Git commit and a bundle target. A dirty tree or a project outside Git records nothing and
   proves nothing, and a new commit starts the ladder again. Proofs live in `.bricksmith/proofs/ledger.json`; keep that
   file out of Git (a tracked ledger would dirty the tree each time it records a proof). A project generated from the
-  template already ignores `.bricksmith/proofs/`; a ledger committed before that stays tracked until
-  `git rm --cached .bricksmith/proofs/ledger.json`.
+  template already ignores `.bricksmith/` (local run state, the ledger included); a ledger committed before that
+  stays tracked until `git rm --cached .bricksmith/proofs/ledger.json`.
 - `--waive-proof REASON` runs without the proofs. The reason, the revision and the date are appended to the ledger,
   and the run prints a `proof` line and carries `proof` (`proved`, `missing`, `revision`, `waiver`) in `--json` and
   in the `--report` file.
@@ -632,7 +632,11 @@ bricksmith queue reopen --table main.ops.task_queue --run-id "$RUN" --failed --b
 blocked task to pending, with claims, reclaims, the suspect flag and results cleared (`reopen_states` in
 `bricksmith.runner.queue_marks`), and writes only with `--apply`. Both take `--json`. These behaviors are proven with
 synthetic tasks on the in-process store, SQL-shape tests of the Delta statements and two worker processes on local
-Spark with Delta; they are not yet proven on a Databricks workspace.
+Spark with Delta. On a Databricks workspace (Free Edition, serverless) two worker processes shared a queue on a Unity
+Catalog table, one through a SQL warehouse and one through Databricks Connect: each task ran exactly once, a killed
+worker's task was taken over after its lease expired, and the dead worker's token could neither renew nor finish the
+row (see the [evidence](../project/evidence/queue-workspace-free.md)). Workers running as Databricks jobs and classic
+clusters are not proven there.
 
 ### Code revisions and deploys during a run
 

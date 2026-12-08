@@ -131,6 +131,27 @@ def test_rows_read_reclaims_and_suspect_and_default_them_on_an_older_table() -> 
     assert (older.reclaims, older.suspect) == (0, False)
 
 
+def test_rows_read_a_warehouse_answer_whose_values_are_all_strings() -> None:
+    base = {
+        "run_id": "run-1", "position": "1", "priority": "2.5", "depends_on": '["main.flow.a"]',
+        "plan_fingerprint": "fp", "owner": "w1", "token": "f1", "lease_until": "35.0", "claims": "1", "result": "",
+        "updated": "5.0", "origin": "queue", "opened": "1.0", "reclaims": "0",
+    }  # fmt: skip
+    sql = Recording(
+        rows=[
+            {**base, "task_id": "main.flow.b", "state": "claimed", "suspect": "false"},
+            {**base, "task_id": "main.flow.c", "state": SUSPECT, "suspect": "true"},
+        ]
+    )
+
+    claimed, suspect = DeltaQueueStore(sql, TABLE).rows("run-1")
+
+    assert (claimed.position, claimed.priority, claimed.lease_until, claimed.claims) == (1, 2.5, 35.0, 1)
+    assert claimed.depends_on == ("main.flow.a",)
+    assert claimed.suspect is False
+    assert suspect.suspect is True
+
+
 def test_a_mark_casts_reclaims_and_suspect() -> None:
     sql = Recording()
     row = QueueRow("run-1", "main.flow.a", 0, 0.0, (), "fp", state="claimed", updated=3.0)
