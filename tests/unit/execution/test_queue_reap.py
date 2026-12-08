@@ -13,6 +13,7 @@ from bricksmith.runner.queue import (
     CLAIMED,
     FAILED,
     PENDING,
+    SUCCEEDED,
     SUSPECT,
     SUSPECT_LOST,
     AttemptBudget,
@@ -74,6 +75,18 @@ def test_a_cancelled_run_record_closes_as_abandoned_and_its_claim_goes_to_suspec
     assert [(c.task_id, c.before, c.after) for c in reap.changes] == [(tid("a"), CLAIMED, SUSPECT)]
     assert [c.run_id for c in reap.closed] == ["run-1"]
     assert read_runs(runlog).get("run-1").state == ABANDONED  # type: ignore[union-attr]
+
+
+def test_a_worker_joining_between_two_claims_leaves_the_run_record_running(tmp_path: Path) -> None:
+    plan, store = opened(tmp_path)
+    store.claim(row_of(store, "a"), now=1.0, owner="elsewhere-41-0a1b2c3d", fence="f", lease_until=31.0)
+    store.finish(row_of(store, "a"), fence="f", state=SUCCEEDED, result="", now=5.0)
+    runlog = cancelled_run(tmp_path, "elsewhere-41")
+
+    rows = freeze_plan(plan, store, "run-1", now=11.0, runlog=runlog, alive=unknown)
+
+    assert {r.task_id: r.state for r in rows} == {tid("a"): SUCCEEDED, tid("b"): PENDING}
+    assert read_runs(runlog).get("run-1").state == RUNNING  # type: ignore[union-attr]
 
 
 def test_a_reap_previews_by_default(tmp_path: Path) -> None:
