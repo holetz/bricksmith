@@ -339,13 +339,13 @@ def deliveries(
     declared: Iterable[Delivery], entries: Iterable[MilestoneEntry], today: dt.date | None = None
 ) -> list[DeliveryState]:
     """Return each declared delivery's state against the milestone ledger's ``entries``, in declaration order."""
-    from bricksmith.runner.milestones import standing  # noqa: PLC0415 - the runner package is heavy; load where used
+    from bricksmith.runner.milestones import UNDO, standing  # noqa: PLC0415 - the runner package is heavy; load where used
 
     day = today or dt.datetime.now(dt.UTC).date()
     by_period: dict[str, list[MilestoneEntry]] = {}
     for entry in entries:
-        if _when(entry.at) is None:
-            continue
+        if entry.action != UNDO and _when(entry.at) is None:
+            continue  # a declaration with no representable time has no delivery date; an undo's time is never read
         by_period.setdefault(entry.period, []).append(entry)
     found: list[DeliveryState] = []
     for item in declared:
@@ -355,7 +355,7 @@ def deliveries(
             found.append(DeliveryState(item, OVERDUE if late > 0 else PENDING, delay_days=max(late, 0)))
             continue
         when = _when(held.at)
-        assert when is not None  # noqa: S101 - entries with an unrepresentable time were dropped above
+        assert when is not None  # noqa: S101 - declarations with an unrepresentable time were dropped above
         late = (when - item.deadline).days
         found.append(DeliveryState(item, LATE if late > 0 else ON_TIME, when, held.author, max(late, 0)))
     return found
@@ -364,9 +364,10 @@ def deliveries(
 def read_milestones(path: Path) -> list[MilestoneEntry]:
     """Return the milestone entries in ``path``: a JSON list of entries, or a ``milestone status --json`` payload.
 
-    An absent or unreadable file, or an unreadable entry, yields nothing for it.
+    An absent or unreadable file, or an unreadable entry, yields nothing for it; an undo is kept whatever its time,
+    because dropping one would let the declaration it cancelled count as delivered.
     """
-    from bricksmith.runner.milestones import MilestoneEntry, MilestoneError  # noqa: PLC0415 - the runner is heavy
+    from bricksmith.runner.milestones import UNDO, MilestoneEntry, MilestoneError  # noqa: PLC0415 - the runner is heavy
 
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -379,7 +380,7 @@ def read_milestones(path: Path) -> list[MilestoneEntry]:
             entry = MilestoneEntry.from_dict(row)
         except (KeyError, TypeError, ValueError, AttributeError, MilestoneError):
             continue
-        if _when(entry.at) is not None:
+        if entry.action == UNDO or _when(entry.at) is not None:  # an undo cancels its target whatever its time
             found.append(entry)
     return found
 
