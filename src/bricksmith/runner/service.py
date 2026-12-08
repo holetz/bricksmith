@@ -524,8 +524,12 @@ def deterministic_conditions(project: Path | str) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*DETERMINISTIC_CONDITIONS, *added)))
 
 
-def run_cost_limit(args: argparse.Namespace) -> tuple[float | None, Callable[[], float] | None]:
-    """Return the run's cost ceiling (``[ops.budgets] max_run_cost``) and its measure, elapsed time times ``--rate``.
+def run_cost_limit(
+    args: argparse.Namespace, start: float | None = None
+) -> tuple[float | None, Callable[[], float] | None]:
+    """Return the run's cost ceiling (``[ops.budgets] max_run_cost``) and its measure.
+
+    The measure is elapsed time times ``--rate``, counted from ``start`` (a monotonic time; default now).
 
     Without a declared ceiling, or on a dry run, there is nothing to enforce. A declared ceiling without ``--rate`` has
     nothing to measure against: it is reported on stderr as not enforced and the run goes on.
@@ -542,7 +546,7 @@ def run_cost_limit(args: argparse.Namespace) -> tuple[float | None, Callable[[],
     if rate is None:
         sys.stderr.write(f"max_run_cost {ceiling:g} declared but not enforced: give --rate to measure the run's cost\n")
         return None, None
-    start = time.monotonic()
+    start = time.monotonic() if start is None else start
     return ceiling, lambda: (time.monotonic() - start) / 3600 * rate
 
 
@@ -555,6 +559,7 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     *,
     ceiling: float | None = None,
     proof: LadderResult | None = None,
+    cost_start: float | None = None,
 ) -> int:
     """Authorize, validate and run ``plan``; print and optionally save the report; return the exit code.
 
@@ -567,7 +572,7 @@ def apply_from_args(  # noqa: PLR0913 - the run's sources and its ceiling
     grants = grants_from(args.authorize)
     reviewed = plan.authorize(*grants) if grants else plan
     io = table_io or default_table_io(context, project_root=args.project)
-    cost_ceiling, measured_cost = run_cost_limit(args)
+    cost_ceiling, measured_cost = run_cost_limit(args, cost_start)
     report = apply_plan(
         reviewed,
         graph,
@@ -624,18 +629,20 @@ def apply_plans(  # noqa: PLR0913 - the run's sources and its ceiling
 ) -> int:
     """Apply ``plans`` in order (a ``--period`` range, oldest first); stop at the first that does not succeed.
 
-    A ``ceiling`` (seconds) bounds the whole sequence: each plan gets what is left of it, and none starts after it.
+    A ``ceiling`` (seconds) bounds the whole sequence: each plan gets what is left of it, and none starts after it. The
+    cost ceiling bounds it too: one cost clock starts with the sequence, so each plan measures from the first.
     """
     if len(plans) > 1 and args.report:
         msg = "--report keeps one run; give --period one date per run to keep each report"
         raise UsageError(msg)
-    deadline = time.monotonic() + ceiling if ceiling is not None else None
+    began = time.monotonic()
+    deadline = began + ceiling if ceiling is not None else None
     for plan in plans:
         left = deadline - time.monotonic() if deadline is not None else None
         if left is not None and left <= 0:
             sys.stderr.write(f"ceiling of {ceiling:g} s reached before period {_label(plan)}\n")
             return EXIT_RUN_FAILED
-        code = apply_from_args(args, plan, graph, table_io, externals, ceiling=left, proof=proof)
+        code = apply_from_args(args, plan, graph, table_io, externals, ceiling=left, proof=proof, cost_start=began)
         if code != EXIT_OK:
             return code
     return EXIT_OK
