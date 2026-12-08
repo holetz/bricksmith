@@ -26,6 +26,12 @@ if TYPE_CHECKING:
 TABLE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 #: A plain column name.
 COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+#: SQL comments: blocks and lines.
+_COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+#: Whitespace around a dot of a qualified name.
+_DOT = re.compile(r"\s*\.\s*")
+#: Identifier chains in normalized SQL: plain words, and words with hyphens as a back-quoted name may carry.
+_CHAINS = (re.compile(r"(?<![\w.])\w+(?:\.\w+)*"), re.compile(r"(?<![\w.-])[\w-]+(?:\.[\w-]+)*"))
 #: A run of word characters: a bare identifier, a keyword or a number.
 _WORD = re.compile(r"\w+")
 #: Calls that name a relation dynamically, refused outright under a narrowing slice; any ``read_*`` call is one too.
@@ -294,6 +300,20 @@ def _matches(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
     return left[-size:] == right[-size:]
 
 
+def _readings(statement: str) -> tuple[str, ...]:
+    """Return every case-folded reading of ``statement`` a table name may hide in.
+
+    The text is read with and without its comments (a comment marker may sit inside a string literal, which a text
+    check cannot tell apart), and with identifier quotes dropped or turned into spaces, whitespace around dots
+    collapsed. Matching on all of them only ever adds refusals.
+    """
+    return tuple(
+        _DOT.sub(".", text.replace("`", mark).replace('"', mark)).casefold()
+        for text in (statement, _COMMENT.sub(" ", statement))
+        for mark in ("", " ")
+    )
+
+
 def plain_column(name: object) -> str:
     """Return ``name`` when it is a plain column name, else raise :class:`ValidationError`."""
     text = str(name)
@@ -400,7 +420,9 @@ class Scope:
     def refuse(self, statement: str) -> None:
         """Refuse a free-SQL ``statement`` that may read a sliced table while the slice narrows the rows.
 
-        The statement is lexed first, so literals and comments never hide or fake a name. It is refused when an
+        Two checks run and either one refuses. The raw-text check matches the table's spelling over readings of the
+        text; it is kept as it was so nothing it refuses is ever accepted. The lexer then tells literals, comments and
+        quoted identifiers apart, so a comment marker inside a literal cannot hide a name: it refuses when an
         identifier chain (or one inside a literal, comment or quoted identifier) names a sliced table in any case and
         qualification; when it names a relation dynamically or by path (``IDENTIFIER(``, ``EXECUTE``,
         ``table_changes(``, ``cloud_files(``, ``read_*(``, a quoted path); and when a relation reference does not
@@ -409,13 +431,35 @@ class Scope:
         scope = self.slice()
         if scope is None or scope.everything:
             return
-        tokens, references, dynamic = _inspect(statement)
+        # Main's raw-text check, kept as it was: the lexer below only ever adds refusals to it.
+        readings = _readings(statement)
+        chains = {_parts(chain) for text in readings for pattern in _CHAINS for chain in pattern.findall(text)}
+        # A trailing part of a chain may be a column (``orders.region``), so each leading run is a candidate table.
+        references = {chain[:end] for chain in chains for end in range(1, len(chain) + 1)}
+        # The literal spelling of a name or alias, anywhere in the text, still refuses as it always did.
+        plain = statement.replace("`", "").casefold()
         named = sorted(
             {
                 key
                 for key in scope.tables
                 for alias in (key, *self._aliases(key))
                 if any(_matches(reference, _parts(alias)) for reference in references)
+                or re.search(rf"(?<![\w.]){re.escape(alias.casefold())}(?![\w.])", plain)
+            }
+        )
+        if named:
+            msg = (
+                f"query refused: it names {', '.join(named)}, declared under [slice] for {self.label()}; free SQL "
+                "cannot be narrowed to the slice, so read it with table_profile, table_compare or table_export"
+            )
+            raise ValidationError(msg)
+        tokens, lexed, dynamic = _inspect(statement)
+        named = sorted(
+            {
+                key
+                for key in scope.tables
+                for alias in (key, *self._aliases(key))
+                if any(_matches(reference, _parts(alias)) for reference in lexed)
             }
         )
         if named:
