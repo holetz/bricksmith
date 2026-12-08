@@ -104,6 +104,9 @@ untouched. The trash is recoverable from the workspace; nothing is purged. After
 
 ## What is unproven
 
-The doctor, the retirement and these runbooks are tested against fakes of the Genie, warehouse and grant reads. They have
-not been run against a live Genie agent on the free tier: the warehouse `state` field, `genie.trash_space` and the grant
-reads are the public documented shapes, and a read the workspace refuses is reported as `unknown`, not as a pass.
+The live proof on the free tier ([evidence](../project/evidence/genie-lifecycle-free.md)) ran the doctor against a
+deployed agent (all six checks read live: the space by title, the warehouse state, the benchmark age and pass rate, the
+error rate and the budget), the retirement (export, then the workspace trash) and the chat and Agent mode client. What
+it could not show on the free tier is listed there: a recovery from the workspace trash, a second identity for the
+identity checks, and consumers declared with grants. A read the workspace refuses is reported as `unknown`, not as a
+pass.

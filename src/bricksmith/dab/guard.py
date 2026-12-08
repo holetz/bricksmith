@@ -39,7 +39,7 @@ type CliRunner = Callable[[Sequence[str], Path, Mapping[str, str]], deploy.CliRe
 
 MARKER_ROOT: Final = "/Shared/.bricksmith/deployed"
 SHOWN_FILES: Final = 5
-_ABSENT: Final = ("does not exist", "not found", "resource_does_not_exist")
+_ABSENT: Final = ("does not exist", "doesn't exist", "not found", "resource_does_not_exist")
 
 
 class DeployGuardError(AuthorizationError):
