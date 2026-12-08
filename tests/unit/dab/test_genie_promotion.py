@@ -60,6 +60,33 @@ def test_an_unchanged_agent_needs_no_evidence(tmp_path: Path) -> None:
     assert not result.changed
 
 
+@pytest.mark.parametrize("field", ["warehouse_id", "description", "parent_path"])
+def test_a_change_of_warehouse_description_or_parent_path_alone_needs_a_rehearsal(tmp_path: Path, field: str) -> None:
+    deployed = GenieSpaceResource(
+        key="sales",
+        title="Sales questions",
+        warehouse_id="wh-1",
+        serialized_space='{"version": 2}',
+        description="old",
+        parent_path="/a",
+    )
+    changed = GenieSpaceResource(
+        key="sales",
+        title="Sales questions",
+        warehouse_id="wh-1",
+        serialized_space='{"version": 2}',
+        description="old",
+        parent_path="/a",
+    )
+    changed = type(changed)(**{**changed.__dict__, field: "new"})
+    result = promotion.gate_space(
+        changed, Entry.deployed(deployed, OTHER, NOW), tmp_path, revision=REVISION, target="prod", min_pass_rate=None
+    )
+    assert result.changed
+    assert not result.ok
+    assert "genie-rehearse --space sales" in result.problems[0]
+
+
 def test_a_change_without_a_rehearsal_is_blocked(tmp_path: Path) -> None:
     result = judge(tmp_path, Entry.deployed(space(body="{}"), OTHER, NOW))
     assert result.changed

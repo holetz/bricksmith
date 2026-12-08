@@ -294,6 +294,16 @@ class GateResult:
         return "\n".join([head, *(f"  FAIL {problem}" for problem in self.problems)])
 
 
+def _same_agent(latest: Entry, space: GenieSpaceResource) -> bool:
+    """Return whether the ledger entry matches ``space`` on title, body, warehouse, description and parent path."""
+    return (
+        latest.fingerprint == fingerprint(space)
+        and latest.warehouse_id == space.warehouse_id
+        and latest.description == space.description
+        and latest.parent_path == space.parent_path
+    )
+
+
 def gate_space(  # noqa: PLR0913 - the evidence location and the threshold are keyword-only settings
     space: GenieSpaceResource,
     latest: Entry | None,
@@ -304,7 +314,7 @@ def gate_space(  # noqa: PLR0913 - the evidence location and the threshold are k
     min_pass_rate: float | None,
 ) -> GateResult:
     """Judge one agent: an unchanged body passes; a change needs a passing rehearsal for ``revision`` on ``target``."""
-    if latest is not None and latest.fingerprint == fingerprint(space):
+    if latest is not None and _same_agent(latest, space):
         return GateResult(space.key, changed=False)
     hint = f"run `bricksmith --target {target} bundle genie-rehearse --space {space.key} --apply` at this revision"
     candidate = find_run(history / "candidate", revision, target, body=fingerprint(space))
