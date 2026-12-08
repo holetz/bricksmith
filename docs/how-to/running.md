@@ -187,8 +187,8 @@ bricksmith run apply --env corp --target prod --task main.sales.order_totals --s
 - A proof names a clean Git commit and a bundle target. A dirty tree or a project outside Git records nothing and
   proves nothing, and a new commit starts the ladder again. Proofs live in `.bricksmith/proofs/ledger.json`; keep that
   file out of Git (a tracked ledger would dirty the tree each time it records a proof). A project generated from the
-  template already ignores `.bricksmith/proofs/`; a ledger committed before that stays tracked until
-  `git rm --cached .bricksmith/proofs/ledger.json`.
+  template already ignores `.bricksmith/` (local run state, the ledger included); a ledger committed before that
+  stays tracked until `git rm --cached .bricksmith/proofs/ledger.json`.
 - `--waive-proof REASON` runs without the proofs. The reason, the revision and the date are appended to the ledger,
   and the run prints a `proof` line and carries `proof` (`proved`, `missing`, `revision`, `waiver`) in `--json` and
   in the `--report` file.
@@ -632,7 +632,55 @@ bricksmith queue reopen --table main.ops.task_queue --run-id "$RUN" --failed --b
 blocked task to pending, with claims, reclaims, the suspect flag and results cleared (`reopen_states` in
 `bricksmith.runner.queue_marks`), and writes only with `--apply`. Both take `--json`. These behaviors are proven with
 synthetic tasks on the in-process store, SQL-shape tests of the Delta statements and two worker processes on local
-Spark with Delta; they are not yet proven on a Databricks workspace.
+Spark with Delta. On a Databricks workspace (Free Edition, serverless) two worker processes shared a queue on a Unity
+Catalog table, one through a SQL warehouse and one through Databricks Connect: each task ran exactly once, a killed
+worker's task was taken over after its lease expired, and the dead worker's token could neither renew nor finish the
+row (see the [evidence](../project/evidence/queue-workspace-free.md)). Workers running as Databricks jobs and classic
+clusters are not proven there.
+
+### Code revisions and deploys during a run
+
+A deploy during a long run changes the code that later workers start with. Record the revision the queue opens
+with, and declare what a worker on another revision does:
+
+```python
+from bricksmith.runner.queue_revision import PinnedRevision, RevisionPolicy
+from bricksmith.storage.provenance import code_revision
+
+freeze_plan(plan, store, run_id, revision=code_revision(str(root)))  # or the version of the deployed artifact
+policy = RevisionPolicy("adopt-if-compatible")  # or "refuse" (the default), or "pin" with an artifact resolver
+summary = run_worker(plan, store, run_id=run_id, project_root=root, execution=ctx, table_io=io, revision_policy=policy)
+print(summary.revision.action)  # same, legacy, adopted, pinned or refused
+```
+
+`freeze_plan(revision=...)` stamps the revision on every row of a new queue; resuming the queue keeps the stored one,
+so the opening revision never changes. Without it the queue's revision is unrecorded and no policy applies, as for a
+queue opened by an earlier version (the `revision` column of an older Delta table is added and read as empty).
+
+Before it claims anything, each worker compares its own revision (the `revision` it is given, else the Git commit of
+`project_root`) with the queue's. The same revision runs as before; a worker whose plan differs from the frozen one
+is still refused, as without a policy. On another revision (an `unknown` or `+dirty` revision counts as another), the
+policy decides:
+
+- `refuse` (the default): the worker returns at once, with no claim and nothing written.
+- `adopt-if-compatible`: the worker runs the frozen tasks with its own plan and code when the frozen entries and
+  their edges are contained in its plan: every frozen task is still there, still run (or still skipped), with
+  exactly the same dependencies. Tasks the new plan adds are allowed but not queued; the queue stays frozen. A
+  missing task, a changed dependency (including a new one on an added task) or a changed action refuses the worker,
+  naming the task. One run then mixes revisions by design, and each write's provenance records the revision that
+  wrote it.
+- `pin`: `RevisionPolicy("pin", artifact=resolve)`, where `resolve(revision)` returns
+  `PinnedRevision(plan, root)`: the opening revision's plan and the directory its task code loads from (an unpacked
+  versioned wheel or a checkout of that commit). The worker runs the frozen tasks from that code and records the
+  opening revision as provenance. The pin is refused when the opening revision is `unknown` or `+dirty` (it names no
+  code), when `resolve` raises, or when the pinned plan is not the frozen one.
+
+Each worker logs its decision once on the `bricksmith.runner.queue` logger (a warning when refused) and returns it on
+`WorkerSummary.revision`, with the opening revision, its own, the policy and the reason. Open production queues from a
+clean commit or an artifact version: two `+dirty` revisions compare equal even when their code differs. Building the
+versioned artifact per deployment unit is not part of this; the resolver is yours. These behaviors are proven with
+synthetic tasks on the in-process store and SQL-shape tests of the Delta column; they are not yet proven on a
+Databricks workspace.
 
 ### Milestones that open the stages of a periodic run
 

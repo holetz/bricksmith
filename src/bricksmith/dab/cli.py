@@ -501,6 +501,36 @@ def _genie_grants(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if missing else EXIT_OK
 
 
+def _genie_warehouses(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_warehouses  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps parser construction light
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    payload: dict[str, object] = {"warehouses": []}
+    declared = load_settings(project).genie_warehouses
+    if declared is None:
+        emit(args, payload, "no [bundle.genie_warehouses] is declared; nothing to check")
+        return EXIT_OK
+    assembly = build_resources(project, target=args.target or context.bundle_target)
+    payload["diagnostics"] = [item.to_dict() for item in assembly.diagnostics]
+    if not assembly.ok:
+        emit(args, payload, "\n".join(item.text() for item in assembly.diagnostics))
+        return EXIT_VALIDATION
+    spaces = assembly.resources.genie_spaces
+    if not spaces:
+        emit(args, payload, "no genie spaces are declared for this target; nothing to check")
+        return EXIT_OK
+    checks = genie_warehouses.check_warehouses(spaces, declared, genie_warehouses.connect(context))
+    payload["warehouses"] = [check.to_dict() for check in checks]
+    failed = sum(1 for check in checks if check.status is genie_warehouses.Status.FAILED)
+    unknown = sum(1 for check in checks if check.status is genie_warehouses.Status.UNKNOWN)
+    last = f"failed: {failed}, unconfirmed: {unknown}; nothing was changed"
+    emit(args, payload, "\n".join([*(check.text() for check in checks), last]))
+    return EXIT_VALIDATION if failed else EXIT_OK
+
+
 def _genie_check(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_check as check  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415
@@ -849,6 +879,75 @@ def _genie_import(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _genie_doctor(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_doctor as doctor  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.build import build_resources  # noqa: PLC0415
+    from bricksmith.monitor.cli import load_rows  # noqa: PLC0415
+    from bricksmith.monitor.genie_cost import budgets_from  # noqa: PLC0415
+
+    context = context_from_args(args)
+    project = Path(args.project).resolve()
+    assembly = build_resources(project, target=args.target or context.bundle_target)
+    if not assembly.ok:
+        emit(args, {"diagnostics": [item.to_dict() for item in assembly.diagnostics]},
+             "\n".join(item.text() for item in assembly.diagnostics))  # fmt: skip
+        return EXIT_VALIDATION
+    resource = next((item for item in assembly.resources.genie_spaces if item.key == args.agent), None)
+    if resource is None:
+        known = ", ".join(item.key for item in assembly.resources.genie_spaces) or "none"
+        msg = f"no genie space {args.agent!r} is declared for this target (declared: {known})"
+        raise UsageError(msg)
+    try:
+        budgets = budgets_from(json.loads(Path(args.budgets).read_text(encoding="utf-8"))) if args.budgets else ()
+    except (OSError, ValueError) as error:
+        msg = f"cannot read --budgets {args.budgets}: {error}"
+        raise UsageError(msg) from error
+    history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key
+    workspace, grants = doctor.connect(context)
+    inputs = doctor.Inputs(
+        grants=grants,
+        history=history,
+        messages=load_rows(args.messages) if args.messages else None,
+        cost=load_rows(args.cost) if args.cost else None,
+        budgets=budgets,
+    )
+    limits = doctor.Thresholds(args.max_benchmark_days, args.min_pass_rate, args.max_error_rate, args.window_days)
+    checks = doctor.diagnose(resource, workspace, inputs, space_id=args.space_id, limits=limits)
+    broken = doctor.failed(checks)
+    payload = {"agent": resource.key, "checks": [check.to_dict() for check in checks], "ok": not broken}
+    unproven = sum(1 for check in checks if check.status is doctor.Status.UNKNOWN)
+    failures = sum(1 for check in checks if check.status is doctor.Status.FAILED)
+    last = f"failed: {failures}, unconfirmed: {unproven}; nothing was changed"
+    emit(args, payload, "\n".join([f"genie agent {resource.key}:", *(check.text() for check in checks), last]))
+    return EXIT_VALIDATION if broken else EXIT_OK
+
+
+def _genie_retire(args: argparse.Namespace) -> int:
+    from bricksmith.dab import genie_feedback, genie_retire  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.dab.spec import load_settings  # noqa: PLC0415
+    from bricksmith.monitor.cli import load_rows  # noqa: PLC0415
+
+    project = Path(args.project).resolve()
+    _name, spec = genie_feedback.find_declaration(project, load_settings(project).genie_spaces, args.agent)
+    port = genie_retire.connect(context_from_args(args))
+    space_id = genie_retire.resolve(port, spec.title, args.space_id)
+    history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / spec.key
+    messages = load_rows(args.messages) if args.messages else None
+    plan = genie_retire.plan_retirement(project, spec.key, space_id, history=history, messages=messages)
+    payload: dict[str, object] = {**plan.to_dict(project), "applied": False}
+    if not args.apply:
+        emit(args, payload, f"{plan.to_text(project)}\npreview: nothing written or trashed (pass --apply to retire)")
+        return EXIT_OK
+    record = genie_retire.retire(project, plan, port, messages)
+    payload["applied"] = True
+    emit(
+        args,
+        payload,
+        f"{plan.to_text(project)}\nexported and trashed {space_id}; recorded in {record.relative_to(project)}",
+    )
+    return EXIT_OK
+
+
 def _genie_rows(args: argparse.Namespace, project: Path) -> list[dict[str, object]]:
     """Return the triage rows: ``--feedback`` table rows, ``--triage``, else ``[portal.genie] triage_path``."""
     from bricksmith.monitor.cli import load_rows  # noqa: PLC0415 - keeps parser construction light
@@ -931,6 +1030,43 @@ def _register_genie_check(commands: argparse._SubParsersAction[argparse.Argument
     )
     command.add_argument("--warehouse-id", help="the SQL warehouse --explain plans on")
     command.set_defaults(handler=_genie_check)
+
+
+def _register_genie_doctor(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-doctor",
+        help="check one declared Genie agent's health in one read-only pass: reachable, warehouse, grants, benchmark "
+        "age and pass rate, error rate and budget (codes GD001-GD006)",
+        parents=[global_parent()],
+    )
+    command.add_argument("agent", help="key of the declared agent ([bundle] genie_spaces)")
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
+    command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<agent>)")
+    command.add_argument("--messages", help="rows of the Genie usage `messages` table (.csv or .jsonl): error rate")
+    command.add_argument("--cost", help="rows of the Genie usage agent cost table (.csv or .jsonl): budget status")
+    command.add_argument("--budgets", help="JSON list of {agent, monthly, thresholds} budgets (agent is the space id)")
+    command.add_argument("--max-benchmark-days", type=float, default=14.0, help="oldest acceptable benchmark run")
+    command.add_argument("--min-pass-rate", type=float, default=0.8, help="lowest acceptable benchmark pass rate")
+    command.add_argument("--max-error-rate", type=float, default=0.1, help="highest acceptable failed-message share")
+    command.add_argument("--window-days", type=float, default=7.0, help="days of messages the error rate covers")
+    command.set_defaults(handler=_genie_doctor)
+
+
+def _register_genie_retire(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    command = commands.add_parser(
+        "genie-retire",
+        help="export a deployed Genie agent's body, declaration, benchmarks and usage, then trash it and record it "
+        "(preview by default)",
+        parents=[global_parent()],
+    )
+    command.add_argument("agent", help="key of the declared agent ([bundle] genie_spaces)")
+    command.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    command.add_argument("--space-id", help="deployed space id (default: the one space titled like the declaration)")
+    command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<agent>)")
+    command.add_argument("--messages", help="rows of the Genie usage `messages` table (.csv or .jsonl) to export")
+    command.add_argument("--apply", action="store_true", help="export, trash and record (default: preview)")
+    command.set_defaults(handler=_genie_retire)
 
 
 def _register_genie_import(commands: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -1067,6 +1203,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     _register_genie_rehearse(commands)
     _register_genie_rollback(commands)
     _register_genie_import(commands)
+    _register_genie_doctor(commands)
+    _register_genie_retire(commands)
     for name, handler, text in (
         ("resources", _resources, "print the resource snapshot/plan (JSON with --json)"),
         ("validate", _validate, "validate resources and jobs; exit 4 on errors"),
@@ -1145,5 +1283,12 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     grants.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
     grants.set_defaults(handler=_genie_grants)
+    warehouses = commands.add_parser(
+        "genie-warehouses",
+        help="check that Genie space warehouses carry the declared tags and budget policy (read-only)",
+        parents=[global_parent()],
+    )
+    warehouses.add_argument("--project", default=".", help="project root holding bricksmith.toml (default: .)")
+    warehouses.set_defaults(handler=_genie_warehouses)
     _register_genie_check(commands)
     _register_genie_propose(commands)

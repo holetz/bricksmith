@@ -51,5 +51,10 @@ carries its own protocol, and without `autonomous` it blocks a spec that still n
 
 ### 4. Relay
 Show its per-spec blocks and totals line unchanged. A spec in state `blocked`, `failed` or
-`continue` is named with its note and left for the human; never retry it here. A spawn that ended without a report is not one of them: the orchestrator resumes it once from `specs_read(verb="status")` with the word `resume` before reporting.
+`continue` is named with its note and left for the human; never retry it here. Then print
+`report-mold.md` §The residual sheet: each such spec, each `needs-human:`/`needs-merge:` NOTE (already
+in its compact `D1 …` form, per
+[questions.md](.agents/quenching/references/specs-develop/questions.md) §The residual sheet),
+each PR left open and each owed `/quenching-git cleanup` is a `D<n>` with option A recommended and
+the exact next command. A spawn that ended without a report is not one of them: the orchestrator resumes it once from `specs_read(verb="status")` with the word `resume` before reporting.
 **Done when:** the report is shown and every non-`done` spec is named.

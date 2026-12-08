@@ -154,15 +154,18 @@ def test_the_client_is_built_once_and_only_when_needed() -> None:
     assert built == [1]
 
 
-def test_the_server_exposes_ten_read_only_tools_without_connecting(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_server_exposes_its_tools_without_connecting_and_only_the_export_writes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     monkeypatch.setenv("BRICKSMITH_WAREHOUSE_ID", "wh-env")
     args = build_parser().parse_args(["--profile", "Nowhere"])
     assert args.warehouse == "wh-env"
     tools = build_tools(args)
-    assert [t.name for t in tools] == ["graph_lookup", "lineage_lookup", "catalog_lookup", "run_diagnosis",
-                                       "table_freshness", "query", "genie_ask", "genie_agents",
+    assert [t.name for t in tools] == ["graph_lookup", "lineage_lookup", "catalog_lookup", "evidence_lookup",
+                                       "run_diagnosis", "table_freshness", "query", "table_profile",
+                                       "table_compare", "table_export", "genie_ask", "genie_agents",
                                        "genie_last_benchmark", "genie_usage"]  # fmt: skip
-    assert all(t.describe()["annotations"]["readOnlyHint"] for t in tools)
+    assert [t.name for t in tools if not t.describe()["annotations"]["readOnlyHint"]] == ["table_export"]
 
 
 def test_workspace_errors_are_validation_errors() -> None:

@@ -121,6 +121,17 @@ class UnitSpec:
 
 
 @dataclass(frozen=True)
+class GenieWarehouseSpec:
+    """What every warehouse a declared Genie space runs on must carry (``[bundle.genie_warehouses]``).
+
+    ``tags`` are custom tags the warehouse must hold with these values; ``budget_policy`` the policy id it must use.
+    """
+
+    tags: Mapping[str, str] = field(default_factory=dict)
+    budget_policy: str = ""
+
+
+@dataclass(frozen=True)
 class ArtifactSpec:
     """The project's versioned code artifact: the package carrying the project and where each version is published.
 
@@ -151,6 +162,7 @@ class BundleSettings:
     jobs: tuple[JobSpec, ...] = ()
     preserved: tuple[str, ...] = ()
     genie_spaces: tuple[str, ...] = ()
+    genie_warehouses: GenieWarehouseSpec | None = None
     units: tuple[UnitSpec, ...] = ()
     artifact: ArtifactSpec | None = None
     paths: Mapping[str, str] = field(default_factory=dict)
@@ -371,8 +383,22 @@ def _units(data: Mapping[str, Any]) -> tuple[UnitSpec, ...]:
 
 
 _BUNDLE_KEYS = {"wheel", "environment_version", "compute", "manage_catalogs", "manage_schemas", "catalogs", "schemas"}
-_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces", "clusters", "artifact"}
+_BUNDLE_KEYS |= {"volumes", "preserved", "genie_spaces", "genie_warehouses", "clusters", "artifact"}
 _ARTIFACT_KEYS = {"package", "source"}
+_GENIE_WAREHOUSE_KEYS = {"tags", "budget_policy"}
+
+
+def _genie_warehouses(bundle: Mapping[str, Any]) -> GenieWarehouseSpec | None:
+    """Read ``[bundle.genie_warehouses]``: the tags and budget policy Genie warehouses must carry."""
+    if "genie_warehouses" not in bundle:
+        return None
+    where = "[bundle.genie_warehouses]"
+    table = _table(bundle["genie_warehouses"], where)
+    _check_keys(table, _GENIE_WAREHOUSE_KEYS, where)
+    spec = GenieWarehouseSpec(tags=_strings(table, "tags", where), budget_policy=_text(table, "budget_policy", where))
+    if not spec.tags and not spec.budget_policy:
+        raise _fail(where, "declare tags, budget_policy or both")
+    return spec
 
 
 def _artifact(bundle: Mapping[str, Any], units: tuple[UnitSpec, ...]) -> ArtifactSpec | None:
@@ -474,6 +500,7 @@ def parse_settings(data: Mapping[str, Any]) -> BundleSettings:
         jobs=tuple(_job(key, raw) for key, raw in sorted(jobs.items())),
         preserved=_list(bundle, "preserved", "[bundle]"),
         genie_spaces=_list(bundle, "genie_spaces", "[bundle]"),
+        genie_warehouses=_genie_warehouses(bundle),
         units=units,
         artifact=_artifact(bundle, units),
         paths=_paths(data),

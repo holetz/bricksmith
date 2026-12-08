@@ -132,3 +132,17 @@ that fails with an out-of-memory error (`MemoryError`, `java.lang.OutOfMemoryErr
 same limit on the same compute. The task ends `failed` with the reason `out of memory` and the error code
 `out_of_memory`; the message names the compute and the attempt, and no `task_retry` event is written. Raise the compute
 size or reduce the slice, then replay. Other errors keep the retry policy.
+
+## Stop a run on its cost ceiling
+
+With `max_run_cost` declared under `[ops.budgets]` (see [costs](costs.md#declare-a-run-cost-ceiling)), give
+`run apply` (and `run replay --apply` or the deployed entrypoint) the cost per hour of the compute:
+
+```bash
+bricksmith run apply --project . --rate 12.5
+```
+
+The run's cost is measured as elapsed time times the rate. Once it exceeds the ceiling no task starts: the tasks still
+pending end `not-run` with the reason `cost ceiling of N reached`, a running task is not interrupted, and the command
+exits with the run-failed code. Without `--rate` the ceiling has nothing to measure against: the run goes on and stderr
+says `max_run_cost N declared but not enforced`. A rate that is not positive is a usage error.

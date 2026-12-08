@@ -35,7 +35,22 @@ TABLE: dict[str, Any] = {
         {"id": "t1", "dimension": "timeliness", "kind": "freshness", "ref": "sales_fresh", "max_age_days": 2},
         {"id": "d1", "dimension": "timeliness", "kind": "document", "ref": "docs/sla.md"},
     ],
+    "revisions": "revisions.json",
+    "milestones": "milestones.json",
+    "deliveries": [
+        {"period": "2026-10", "milestone": "published", "deadline": "2026-11-05"},
+        {"period": "2026-11", "milestone": "published", "deadline": "2026-12-03"},
+    ],
 }
+REVISIONS = [
+    {"table": "sales", "period": "2026-11", "value": 200, "version": 7, "at": "2026-12-01"},
+    {"table": "sales", "period": "2026-11", "value": 210, "version": 9, "at": "2026-12-04"},
+    {"table": "visits", "period": "2026-11", "value": 40, "version": 2, "at": "2026-12-01"},
+]
+ENTRY = {
+    "period": "2026-10", "milestone": "published", "action": "declare", "author": "ops", "evidence": "figures checked",
+    "at": dt.datetime(2026, 11, 4, 9, tzinfo=dt.UTC).timestamp(), "entry_id": "e1", "undoes": "",
+}  # fmt: skip
 
 
 class Point:
@@ -57,6 +72,8 @@ class QualityHarness(Harness):
         (project / "docs").mkdir(parents=True)
         (project / "docs" / "sla.md").write_text("sla")
         (project / "ledger.json").write_text(json.dumps([{"ref": "sales_fresh", "status": "fail", "at": "2026-12-04"}]))
+        (project / "revisions.json").write_text(json.dumps(REVISIONS))
+        (project / "milestones.json").write_text(json.dumps([ENTRY]))
         work: Any = self.work
         panel = Quality(lambda _ctx: work, lambda: dt.date(2026, 12, 5))
         registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
@@ -103,4 +120,27 @@ def test_grid_evidence_and_a_gap_turned_into_a_spec(page: Page) -> None:
     page.page.locator("[data-test=gap][data-kind=uncovered] [data-test=gap-spec]").click()
     page.page.wait_for_selector("[data-test=gap][data-kind=uncovered] [data-test=gap-note]:has-text('spec #301')")
     assert portal.work.calls[1][0] == "Cover the traceability quality dimension"
+    assert page.console == []
+
+
+def test_revision_and_delivery_measures(page: Page) -> None:
+    page.sign_in("#/quality")
+    page.page.wait_for_selector("[data-test=revision]")
+    changed = {
+        r.get_attribute("data-table"): r.get_attribute("data-changed")
+        for r in page.page.locator("[data-test=revision]").all()
+    }
+    assert changed == {"sales": "true", "visits": "false"}
+    sales = page.page.locator("[data-test=revision][data-table=sales]")
+    expect(sales.locator("[data-test=deviation]")).to_have_text("revised 10", use_inner_text=True)
+    assert "5.0%" in sales.inner_text()
+    states = {
+        r.get_attribute("data-period"): r.get_attribute("data-state")
+        for r in page.page.locator("[data-test=delivery]").all()
+    }
+    assert states == {"2026-10": "on_time", "2026-11": "overdue"}
+    overdue = page.page.locator("[data-test=delivery][data-period='2026-11']")
+    assert "overdue" in overdue.inner_text()  # a word, not color
+    expect(overdue.locator("[data-test=uncaused]")).to_have_count(1)
+    page.shot("quality-measures")
     assert page.console == []
