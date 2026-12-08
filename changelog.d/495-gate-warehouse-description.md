@@ -1,0 +1,1 @@
+Genie promotion gate: a change of only the warehouse, the description or the parent path of an agent now needs a passing rehearsal, like a change of title or body; it was promoted with no benchmark proof.
