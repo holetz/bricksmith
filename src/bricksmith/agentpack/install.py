@@ -207,13 +207,41 @@ def _files_under(root: Path) -> Iterable[Path]:
     return sorted(p for p in root.rglob("*") if p.is_file() and "__pycache__" not in p.parts)
 
 
+def _blocked(project: Path, target: Path) -> str | None:
+    """Return why a write to ``target`` would crash or leave ``project``, or ``None`` when it is safe.
+
+    Walks every part from the project down: an existing symlink is never followed, an existing part that is
+    not a directory cannot hold what comes after it, and the final part must be absent or a regular file.
+    """
+    current = project
+    parts = target.relative_to(project).parts
+    for index, part in enumerate(parts):
+        current = current / part
+        shown = current.relative_to(project).as_posix()
+        if current.is_symlink():
+            return f"a symlink stands at {shown}; the install does not follow links"
+        if not current.exists():
+            return None
+        last = index == len(parts) - 1
+        if last and not current.is_file():
+            return "a directory or special file stands where the pack writes a file"
+        if not last and not current.is_dir():
+            return f"a file stands at {shown} where a directory is needed"
+    return None
+
+
 def _skill_actions(project: Path, harness: Harness, files: dict[str, tuple[str, bytes]]) -> list[Action]:
     actions: list[Action] = []
     root = project / harness.skills_dir
-    for relative, (_skill, content) in files.items():
+    blocked_skills: set[str] = set()
+    for relative, (skill, content) in files.items():
         target = root / relative
         path = target.relative_to(project).as_posix()
-        if not target.exists():
+        reason = _blocked(project, target)
+        if reason is not None:
+            blocked_skills.add(skill)
+            actions.append(Action(harness.name, path, CONFLICT, reason))
+        elif not target.exists():
             actions.append(Action(harness.name, path, CREATE, content=content))
         elif target.is_file() and target.read_bytes() == content:
             actions.append(Action(harness.name, path, UNCHANGED))
@@ -221,9 +249,9 @@ def _skill_actions(project: Path, harness: Harness, files: dict[str, tuple[str, 
             actions.append(Action(harness.name, path, UPDATE, content=content))
         else:
             actions.append(Action(harness.name, path, CONFLICT, "a directory stands where the pack writes a file"))
-    for skill in sorted({skill for skill, _ in files.values()}):
+    for skill in sorted({skill for skill, _ in files.values()} - blocked_skills):
         skill_root = root / skill
-        if skill_root.is_dir():
+        if skill_root.is_dir() and _blocked(project, skill_root / ROUTER_FILE) is None:
             for existing in _files_under(skill_root):
                 relative = existing.relative_to(root).as_posix()
                 if relative not in files:
@@ -233,6 +261,13 @@ def _skill_actions(project: Path, harness: Harness, files: dict[str, tuple[str, 
 
 
 def _mcp_action(project: Path, harness: Harness, entry: dict[str, Any]) -> Action:
+    reason = _blocked(project, project / harness.mcp_file)
+    if reason is not None:
+        return Action(harness.name, harness.mcp_file, CONFLICT, reason)
+    return _mcp_registration(project, harness, entry)
+
+
+def _mcp_registration(project: Path, harness: Harness, entry: dict[str, Any]) -> Action:
     target = project / harness.mcp_file
     path = harness.mcp_file
     if not target.exists():
