@@ -1,0 +1,1 @@
+Queue revision policy: `adopt-if-compatible` no longer refuses a queue only because the operator excluded a task, and a worker on a `+dirty` or `unknown` revision is never counted as running the opening revision; it follows the policy instead.
