@@ -734,6 +734,42 @@ script can gate a stage on it. All three take `--json`. The ledger is proven wit
 store, SQL-shape tests of the Delta statements, and a local Spark session with Delta that shows `UPDATE` and `DELETE`
 rejected; it is not yet proven on a Databricks workspace.
 
+### Input fingerprints and the minimal rerun
+
+A source table rewritten after a run read it leaves the run's results stale. Record what the run's external inputs
+looked like when its queue opened, and a later comparison lists only the work that read them. The external inputs are
+the tables the run's entries read that no run entry writes (a table a skipped entry would have written counts).
+
+```python
+from bricksmith.runner.fingerprint import FileFingerprintStore, FingerprintRecorder, DEFAULT_DIR
+from bricksmith.runner.fingerprint_spark import SparkFingerprintSource
+
+recorder = FingerprintRecorder(SparkFingerprintSource(spark), FileFingerprintStore(root / DEFAULT_DIR))
+freeze_plan(plan, store, run_id, fingerprints=recorder)  # taken once, when the queue is new; a restart keeps the record
+```
+
+Each input is recorded with its version (the timestamp of the newest Delta data commit), the row count of each value of
+its partition column when it has exactly one with at most 400 values, and a state: `ok`, `missing` or `unreadable`. A
+source that fails is recorded `unreadable` and never keeps the queue from opening. The record also keeps the plan the
+run opened with, in `<dir>/<run id>.json` (default `.bricksmith/fingerprints` in the project).
+
+```bash
+bricksmith run stale "$RUN" --project .                  # lists the rewritten inputs and the work to rerun
+bricksmith run stale "$RUN" --project . --out rerun.json  # also writes the rerun plan
+bricksmith run apply --plan rerun.json --authorize OBJECT:OP   # review it, then run it with your grants
+```
+
+`run stale` reads the current state through the context's Spark session and writes nothing but `--out`. An input is
+rewritten when its version differs, its state changed or either side was unreadable. The rerun lists the entries that
+read a rewritten input and every entry that depends on them; for a period task whose input has partition counts, only
+the periods holding a changed partition value are listed (a rewrite that cannot be placed in a period lists them all),
+and segments ride along. The plan is built as `run replay` builds one: a fresh plan with no grants, so applying it
+needs its own `--authorize`. Nothing reruns automatically. Exit code 4 means something is stale (so a scheduler can
+branch on it), 0 means nothing is; a run with no record is a usage error. A staged run is not re-planned.
+
+This is proven with synthetic plans and inputs, a fake Spark session and an in-process queue; a live Free-profile proof
+is not recorded.
+
 ## Per-task Spark resource metrics
 
 `--spark-metrics` (or `run_plan(spark_metrics=SparkMetrics(spark))` from `bricksmith.runner.metrics`) gives each task
