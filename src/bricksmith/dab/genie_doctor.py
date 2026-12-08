@@ -230,9 +230,9 @@ def diagnose(  # noqa: PLR0913 - the resource, the workspace, the inputs, the li
     limits = limits or Thresholds()
     now = now or datetime.now(UTC)
     reach, deployed = _reachable(workspace, resource, space_id)
-    skipped = _unknown("GD005", "the agent did not resolve (GD001)")
-    errors = _errors(inputs.messages, deployed, limits, now) if deployed else skipped
-    budget = _budget(inputs, deployed, now) if deployed else _unknown("GD006", "the agent did not resolve (GD001)")
+    unresolved = "the agent did not resolve (GD001)"
+    errors = _errors(inputs.messages, deployed, limits, now) if deployed else _unknown("GD005", unresolved)
+    budget = _budget(inputs, deployed, now) if deployed else _unknown("GD006", unresolved)
     return (
         reach,
         _warehouse(workspace, resource.warehouse_id),

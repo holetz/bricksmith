@@ -472,6 +472,8 @@ The rows of scheduled runs carry the space id in `space`; runs stored by `genie-
 `regression` row is the signal a monitor or alert reads; the task itself does not fail on a regression, so the rows that
 explain it are always written.
 
+When an agent already in production misbehaves, start from the [Genie agent runbooks](genie-runbooks.md): `bundle genie-doctor` checks its health in one pass and each incident has a numbered runbook.
+
 ## Track usage and feedback
 
 `GenieUsageTable` is a table base that loads Genie usage into project tables. Each concrete task sets `usage` to one
