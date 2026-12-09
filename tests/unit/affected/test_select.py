@@ -218,6 +218,165 @@ def test_a_module_the_conftest_imports_selects_everything(select_repo: Path) -> 
     assert report.reasons == ("tests/conftest.py imports a changed module",)
 
 
+def commit(root: Path, files: dict[str, str]) -> None:
+    for relative, text in files.items():
+        write(root, relative, text)
+    git(root, "add", "-A")
+    git(root, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-m", "more")
+
+
+NESTED = {
+    "lib/kit.py": "KIT = 1\n",
+    "tests/web/conftest.py": "from lib.kit import KIT\n",
+    "tests/web/test_page.py": "def test_page():\n    assert True\n",
+}
+
+
+def test_a_module_a_nested_conftest_imports_selects_the_tests_of_its_directory(select_repo: Path) -> None:
+    commit(select_repo, NESTED)
+    touch(select_repo, "lib/kit.py")
+    report = select_affected(select_repo, "HEAD")
+    assert not report.everything
+    assert report.tests == ("tests/web/test_page.py",)
+
+
+def test_a_nested_conftest_with_a_hook_still_selects_everything(select_repo: Path) -> None:
+    hook = "\n\ndef pytest_collection_modifyitems(items):\n    del items\n"
+    commit(select_repo, {**NESTED, "tests/web/conftest.py": NESTED["tests/web/conftest.py"] + hook})
+    touch(select_repo, "lib/kit.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    assert report.reasons == ("tests/web/conftest.py imports a changed module",)
+
+
+PLUGIN = """
+    import pytest
+
+    from lib.remote import connect
+
+
+    @pytest.fixture
+    def remote_link():
+        return connect()
+
+
+    @pytest.fixture(name="remote_table")
+    def make_table(remote_link):
+        return remote_link
+"""
+
+PLUGGED = {
+    "lib/remote.py": "def connect():\n    return 1\n",
+    "tests/conftest.py": 'pytest_plugins = ["tests.fixtures.remote"]\n',
+    "tests/fixtures/remote.py": PLUGIN,
+    "tests/deep/conftest.py": (
+        "import pytest\n\n\n@pytest.fixture\ndef deep_user(remote_table):\n    return remote_table\n"
+    ),
+    "tests/deep/test_deep.py": "def test_deep(deep_user):\n    assert deep_user\n",
+    "tests/deep/test_plain.py": "def test_plain():\n    assert True\n",
+    "tests/test_remote.py": "def test_link(remote_link):\n    assert remote_link\n",
+    "tests/test_marked.py": (
+        'import pytest\n\n\n@pytest.mark.usefixtures("remote_table")\ndef test_marked():\n    assert True\n'
+    ),
+    "tests/test_dynamic.py": "def test_dynamic(request):\n    name = 'x'\n    assert request.getfixturevalue(name)\n",
+}
+
+
+def test_a_module_reached_through_a_root_plugin_selects_the_users_of_its_fixtures(select_repo: Path) -> None:
+    commit(select_repo, PLUGGED)
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert not report.everything
+    assert report.tests == (
+        "tests/deep/test_deep.py",
+        "tests/test_dynamic.py",
+        "tests/test_marked.py",
+        "tests/test_remote.py",
+    )
+
+
+@pytest.mark.parametrize(
+    ("extra", "why"),
+    [
+        ("\n\n@pytest.fixture(autouse=True)\ndef always():\n    return 1\n", "fixture always is autouse"),
+        ("\n\ndef pytest_configure(config):\n    del config\n", "it defines a pytest hook"),
+        ("\n\n@pytest.fixture(name=NAME)\ndef named():\n    return 1\n", "fixture named has a computed name"),
+        ('\n\npytest_plugins = ["tests.fixtures.more"]\n', "it declares its own pytest_plugins"),
+    ],
+)
+def test_a_plugin_that_cannot_be_read_statically_still_selects_everything(
+    select_repo: Path, extra: str, why: str
+) -> None:
+    commit(select_repo, {**PLUGGED, "tests/fixtures/remote.py": textwrap.dedent(PLUGIN) + extra})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    assert report.reasons == (
+        f"tests/conftest.py imports a changed module through plugin tests/fixtures/remote.py: {why}",
+    )
+
+
+AUTOUSE = "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef deep_auto(remote_table):\n    return remote_table\n"
+
+
+def test_an_autouse_fixture_on_a_plugin_fixture_selects_every_test_of_its_directory(select_repo: Path) -> None:
+    commit(select_repo, {**PLUGGED, "tests/deep/conftest.py": AUTOUSE})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert not report.everything
+    assert "tests/deep/test_plain.py" in report.tests
+    assert "tests/test_cleaning.py" not in report.tests
+
+
+def test_an_autouse_host_at_a_tests_root_selects_everything(select_repo: Path) -> None:
+    commit(select_repo, {**PLUGGED, "tests/autos.py": AUTOUSE})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    assert report.reasons == (
+        "tests/conftest.py imports a changed module: an undecidable fixture host in tests uses it",
+    )
+
+
+def test_a_root_conftest_with_a_hook_selects_everything_on_the_plugin_path(select_repo: Path) -> None:
+    conftest = PLUGGED["tests/conftest.py"] + "\n\ndef pytest_configure(config):\n    del config\n"
+    commit(select_repo, {**PLUGGED, "tests/conftest.py": conftest})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    assert report.reasons == (
+        "tests/conftest.py imports a changed module through pytest_plugins: the conftest defines a pytest hook",
+    )
+
+
+def test_a_plugin_outside_the_tests_roots_selects_everything(select_repo: Path) -> None:
+    conftest = 'pytest_plugins = ["tests.fixtures.remote", "lib.plugin"]\n'
+    commit(select_repo, {**PLUGGED, "tests/conftest.py": conftest, "lib/plugin.py": "VALUE = 1\n"})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    why = "tests/conftest.py names the plugin lib/plugin.py outside the tests roots"
+    assert report.reasons == (f"tests/conftest.py imports a changed module through pytest_plugins: {why}",)
+
+
+def test_a_root_conftest_importing_beside_its_plugins_still_selects_everything(select_repo: Path) -> None:
+    conftest = 'from lib.remote import connect\n\npytest_plugins = ["tests.fixtures.remote"]\n'
+    commit(select_repo, {**PLUGGED, "tests/conftest.py": conftest})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    assert report.reasons == ("tests/conftest.py imports a changed module",)
+
+
+def test_computed_plugin_names_still_select_everything(select_repo: Path) -> None:
+    conftest = 'NAMES = ["tests.fixtures.remote"]\npytest_plugins = NAMES\n'
+    commit(select_repo, {**PLUGGED, "tests/conftest.py": conftest})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+    assert report.reasons == ("tests/conftest.py imports a changed module and its pytest_plugins cannot be read",)
+
+
 def test_a_changed_test_selects_only_itself(select_repo: Path) -> None:
     touch(select_repo, "tests/test_side.py")
     assert selected(select_affected(select_repo, "HEAD")) == {

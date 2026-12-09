@@ -25,7 +25,7 @@ It prints one line, `verify_affected: pytest mode=<mode> against <base> — <rea
 | Situation | Mode | Pytest runs |
 | --- | --- | --- |
 | The selector lists tests | `affected` | those files only |
-| The selector selects everything (a `pyproject.toml`, `conftest.py` or unknown path changed, or a conftest imports a changed module) | `full` | the whole suite |
+| The selector selects everything (a `pyproject.toml`, `conftest.py` or unknown path changed, or a changed module reaches the root conftest or a conftest with a hook; a conftest below a tests root selects only its own directory) | `full` | the whole suite |
 | The selector fails, the base ref is missing, or its output is unreadable | `full` | the whole suite |
 | No test selected although a `.py` file changed | `full` | the whole suite |
 | No test selected and no `.py` file changed (documentation only) | `none` | nothing; lint and types still ran |
