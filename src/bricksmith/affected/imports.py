@@ -5,6 +5,11 @@ Every ``.py`` file is a node; a file under a configured root gets the dotted mod
 the file (inside functions too), relative imports included, and from quoted strings equal to a known module name, the
 form ``importlib.import_module("pkg.mod")`` and plugin lists take. Importing ``a.b.c`` also depends on the package
 ``__init__`` files of ``a`` and ``a.b``.
+
+A package ``__init__`` declares lazy re-exports (PEP 562) under ``if TYPE_CHECKING:``: those imports are not edges
+of the package, so importing ``a.b.c`` does not reach the siblings ``a.b`` re-exports. Importing a re-exported name
+(``from a.b import name``) reaches the module that defines it, and binding the package itself (``import a.b``,
+``from a import b``, ``from a.b import *`` or its quoted name) reaches every module it re-exports.
 """
 
 from __future__ import annotations
@@ -21,6 +26,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 _INIT = "__init__"
+_TYPE_CHECKING = "TYPE_CHECKING"
 #: A one-line string literal; a cheap over-approximation of the string constants of a file.
 _LITERAL = re.compile(r"""(["'])([^"'\\\n]{1,300})\1""")
 
@@ -89,13 +95,67 @@ def _with_parents(name: str) -> list[str]:
     return [".".join(parts[:index]) for index in range(1, len(parts) + 1)]
 
 
+def _type_checking(node: ast.stmt) -> bool:
+    """Return whether ``node`` is ``if TYPE_CHECKING:`` (or ``if typing.TYPE_CHECKING:``) with no ``else``."""
+    if not isinstance(node, ast.If) or node.orelse:
+        return False
+    test = node.test
+    return (isinstance(test, ast.Name) and test.id == _TYPE_CHECKING) or (
+        isinstance(test, ast.Attribute) and test.attr == _TYPE_CHECKING
+    )
+
+
+def _reexport_statements(path: str, tree: ast.Module) -> list[ast.ImportFrom]:
+    """Return the ``from ... import`` statements a package ``__init__`` declares under ``if TYPE_CHECKING:``."""
+    if PurePosixPath(path).stem != _INIT:
+        return []
+    return [
+        statement
+        for node in tree.body
+        if _type_checking(node)
+        for statement in cast("ast.If", node).body
+        if isinstance(statement, ast.ImportFrom)
+    ]
+
+
 class _Reader:
-    def __init__(self, names: Mapping[str, tuple[str, ...]], modules: Mapping[str, tuple[str, ...]]) -> None:
+    def __init__(
+        self,
+        names: Mapping[str, tuple[str, ...]],
+        modules: Mapping[str, tuple[str, ...]],
+        declared: Mapping[str, list[ast.ImportFrom]],
+    ) -> None:
         self.names = names
         self.modules = modules
+        self.declared = declared  # init path -> its TYPE_CHECKING re-export statements
+        self._resolved: dict[tuple[str, str], frozenset[str]] = {}
 
-    def targets(self, name: str) -> set[str]:
-        return {path for item in _with_parents(name) for path in self.modules.get(item, ())}
+    def _paths(self, name: str) -> tuple[str, ...]:
+        return self.modules.get(name, ())
+
+    def _exported(self, init: str, name: str) -> frozenset[str]:
+        """Return the files that define ``name`` as a lazy package ``init`` re-exports it (empty if it does not)."""
+        key = (init, name)
+        if key not in self._resolved:
+            self._resolved[key] = frozenset()  # a re-export cycle resolves to what was found before it
+            found: set[str] = set()
+            for node in self.declared.get(init, ()):
+                if any((alias.asname or alias.name) == name for alias in node.names):
+                    found |= self._from(init, node, only=name)
+            self._resolved[key] = frozenset(found)
+        return self._resolved[key]
+
+    def _all_exported(self, init: str) -> set[str]:
+        names = {alias.asname or alias.name for node in self.declared.get(init, ()) for alias in node.names}
+        return {path for name in names for path in self._exported(init, name)}
+
+    def targets(self, name: str, *, whole: bool = True) -> set[str]:
+        """Return the files of ``name`` and its packages; ``whole`` adds what a lazy package re-exports."""
+        found = {path for item in _with_parents(name) for path in self._paths(item)}
+        if whole:
+            for path in self._paths(name):
+                found |= self._all_exported(path)
+        return found
 
     def _package(self, path: str, name: str, level: int) -> str | None:
         parts = name.split(".")
@@ -105,7 +165,7 @@ class _Reader:
             return None
         return ".".join(parts[: len(parts) - (level - 1)])
 
-    def _from(self, path: str, node: ast.ImportFrom) -> set[str]:
+    def _from(self, path: str, node: ast.ImportFrom, only: str | None = None) -> set[str]:
         bases: list[str] = []
         if node.level:
             for name in self.names.get(path, ()):
@@ -117,19 +177,26 @@ class _Reader:
         found: set[str] = set()
         for base in bases:
             if base:
-                found |= self.targets(base)
+                found |= self.targets(base, whole=False)
+            inits = self._paths(base) if base else ()
             for alias in node.names:
-                if alias.name != "*":
-                    found |= self.targets(f"{base}.{alias.name}" if base else alias.name)
+                if only is not None and (alias.asname or alias.name) != only:
+                    continue
+                if alias.name == "*":
+                    found |= {path for init in inits for path in self._all_exported(init)}
+                    continue
+                found |= self.targets(f"{base}.{alias.name}" if base else alias.name)
+                found |= {path for init in inits for path in self._exported(init, alias.name)}
         return found
 
-    def read(self, path: str, source: str) -> frozenset[str]:
-        try:
-            tree = ast.parse(source, filename=path)
-        except (SyntaxError, ValueError):
+    def read(self, path: str, tree: ast.Module | None, source: str) -> frozenset[str]:
+        if tree is None:
             return frozenset()
+        skipped = {id(node) for node in self.declared.get(path, ())}
         found: set[str] = set()
         for node in _statements(tree.body):
+            if id(node) in skipped:
+                continue
             if isinstance(node, ast.Import):
                 for alias in node.names:
                     found |= self.targets(alias.name)
@@ -140,6 +207,13 @@ class _Reader:
                 found |= self.targets(literal)
         found.discard(path)
         return frozenset(found)
+
+
+def _parse(path: str, source: str) -> ast.Module | None:
+    try:
+        return ast.parse(source, filename=path)
+    except (SyntaxError, ValueError):
+        return None
 
 
 def build_import_graph(root: Path, files: Iterable[str], python_roots: Sequence[str]) -> ImportGraph:
@@ -153,14 +227,17 @@ def build_import_graph(root: Path, files: Iterable[str], python_roots: Sequence[
         for name in found:
             modules.setdefault(name, []).append(path)
     frozen = {name: tuple(items) for name, items in modules.items()}
-    reader = _Reader(names, frozen)
-    imports: dict[str, frozenset[str]] = {}
+    sources: dict[str, str] = {}
+    trees: dict[str, ast.Module | None] = {}
     for path in paths:
         try:
-            source = (root / path).read_text(encoding="utf-8")
+            sources[path] = (root / path).read_text(encoding="utf-8")
         except (OSError, UnicodeDecodeError):
-            source = ""
-        imports[path] = reader.read(path, source)
+            sources[path] = ""
+        trees[path] = _parse(path, sources[path])
+    declared = {path: found for path, tree in trees.items() if tree and (found := _reexport_statements(path, tree))}
+    reader = _Reader(names, frozen, declared)
+    imports = {path: reader.read(path, trees[path], sources[path]) for path in paths}
     return ImportGraph(names=names, modules=frozen, imports=imports)
 
 

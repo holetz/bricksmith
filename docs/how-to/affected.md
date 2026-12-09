@@ -43,6 +43,12 @@ Each changed path, in this order:
 
 A changed module that a `conftest.py` imports, directly or not, also selects everything: its fixtures reach every test.
 
+Importing `a.b.c` also imports the `__init__.py` of `a` and `a.b`. A package that re-exports its submodules lazily
+(a module `__getattr__`, PEP 562) declares those re-exports under `if TYPE_CHECKING:` in its `__init__.py`; the
+selector reads them as re-exports, not imports. Importing a submodule then does not reach its siblings, importing a
+re-exported name (`from a.b import name`) reaches the module that defines it, and binding the package itself
+(`import a.b`, `from a import b`, `from a.b import *`) reaches every module it re-exports.
+
 ## What a selection reaches
 
 - **Tasks.** A task whose file is among the affected modules, then every consumer downstream of it over every edge
