@@ -17,6 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.affected.changes import DELETED, ChangeSet, changed_paths, project_files
+from bricksmith.affected.fixtures import fixture_users, parse, plugin_names, read_host
 from bricksmith.affected.imports import ImportGraph, build_import_graph, string_literals
 from bricksmith.errors import ConfigError
 
@@ -27,6 +28,7 @@ if TYPE_CHECKING:
     from bricksmith.graph.model import TaskGraph
 
 PROJECT_FILE = "bricksmith.toml"
+_CONFTEST = "conftest.py"
 #: Files whose change reaches the whole project, whatever the configuration says.
 ALWAYS_EVERYTHING = frozenset({PROJECT_FILE, "pyproject.toml", "uv.lock", "conftest.py"})
 _KEYS = frozenset({"docs", "tests", "python_roots", "dashboards", "global", "ignore"})
@@ -281,10 +283,59 @@ class _Selection:
         for change in self.changes.changes:
             self.classify(change.path, change.status)
         affected = self.imports.importers(self.modules)
-        reached = sorted(path for path in affected if PurePosixPath(path).name == "conftest.py")
-        if reached:
-            self.reasons.append(f"{reached[0]} imports a changed module")
+        for conftest in sorted(path for path in affected if PurePosixPath(path).name == _CONFTEST):
+            if not self._reach(conftest, affected):
+                break
         return affected
+
+    def _top(self, folder: PurePosixPath) -> bool:
+        """Tell whether a conftest in ``folder`` covers a whole tests root: it is that root or one of its parents."""
+        return any(PurePosixPath(root).is_relative_to(folder) for root in self.settings.tests)
+
+    def _hosts(self, extra: Iterable[str]) -> dict[str, str]:
+        """Return path -> text of every file that may declare fixtures: conftests, non-test files under tests roots."""
+        paths = {
+            path
+            for path in self.imports.paths
+            if PurePosixPath(path).name == _CONFTEST
+            or (_under(path, self.settings.tests) and not _is_test(path, self.settings.tests))
+        }
+        return {path: _read(self.root, path) for path in sorted(paths | set(extra))}
+
+    def _reach(self, conftest: str, affected: frozenset[str]) -> bool:
+        """Select what a conftest the change reaches can affect; ``False`` once it gave up with a reason.
+
+        A conftest reached through an ordinary import selects the tests under its own directory, unless it covers a
+        whole tests root or defines a hook (some hooks are not scoped to a directory): then everything. Reached only
+        through modules it names in ``pytest_plugins``, it selects the tests that use those modules' fixtures when each
+        one is decidable (see :mod:`bricksmith.affected.fixtures`), and everything otherwise.
+        """
+        text = _read(self.root, conftest)
+        names = plugin_names(parse(text))
+        if names is None:
+            self.reasons.append(f"{conftest} imports a changed module and its pytest_plugins cannot be read")
+            return False
+        plugins = {path for name in names for path in self.imports.modules.get(name, ())}
+        through = self.imports.imports.get(conftest, frozenset()) & affected
+        folder = PurePosixPath(conftest).parent
+        if through - plugins or not through:
+            if self._top(folder) or read_host(text).hooks:
+                self.reasons.append(f"{conftest} imports a changed module")
+                return False
+            self.tests |= {test.path for test in self.test_files if PurePosixPath(test.path).is_relative_to(folder)}
+        reached = sorted(through & plugins)
+        fixtures: set[str] = set()
+        for plugin in reached:
+            host = read_host(_read(self.root, plugin))
+            why = host.undecidable or ("it defines a pytest hook" if host.hooks else "")
+            if why:
+                self.reasons.append(f"{conftest} imports a changed module through plugin {plugin}: {why}")
+                return False
+            fixtures |= host.names
+        if fixtures:
+            tests = {test.path: test.text for test in self.test_files}
+            self.tests |= fixture_users(fixtures, self._hosts(reached), tests)
+        return True
 
 
 def _downstream(graph: TaskGraph, seeds: set[str]) -> set[str]:
@@ -463,7 +514,10 @@ def select_affected(
 
     Each changed path is classified in this order: an ``ignore`` glob selects nothing; ``bricksmith.toml``,
     ``pyproject.toml``, ``uv.lock``, a ``conftest.py`` or a ``global`` glob selects everything, as does a deleted
-    module; a Python file selects the files that import it, transitively; a file under a docs root selects that doc;
+    module; a Python file selects the files that import it, transitively (a ``conftest.py`` it reaches selects the
+    tests under the conftest's directory, or the users of the fixtures of the ``pytest_plugins`` module it reaches,
+    and everything when the conftest covers a whole tests root, defines a hook or the plugin cannot be read
+    statically); a file under a docs root selects that doc;
     a file under a tests root selects the tests of its folder; a file inside a Python package counts as a change of
     the package; a file a test names selects that test; anything else selects everything. With a ``description`` the
     tasks come from it instead of discovery.
