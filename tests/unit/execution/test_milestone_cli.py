@@ -9,7 +9,7 @@ import pytest
 from bricksmith.cli.main import main
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION
 from bricksmith.runner import milestone_cli
-from bricksmith.runner.milestones import DECLARE, UNDO, MemoryMilestoneLedger, standing
+from bricksmith.runner.milestones import DECLARE, UNDO, MemoryMilestoneLedger, MilestoneEntry, standing
 
 ARGS = ["--table", "main.ops.milestones", "--period", "2026-11"]
 
@@ -88,3 +88,21 @@ def test_status_of_an_empty_period(ledger: MemoryMilestoneLedger, capsys: pytest
     assert run("status", *ARGS) == EXIT_OK
     assert "no milestone entries for period 2026-11" in capsys.readouterr().out
     assert ledger.entries("2026-11") == []
+
+
+def test_status_folds_in_the_store_order_so_it_agrees_with_the_gate(
+    ledger: MemoryMilestoneLedger, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for entry in (
+        MilestoneEntry("2026-11", "inputs-ready", DECLARE, "ana", 100.0, "e", "d1"),
+        MilestoneEntry("2026-11", "inputs-ready", UNDO, "bia", 110.0, "wrong", "u1", undoes="d1"),
+        MilestoneEntry("2026-11", "inputs-ready", DECLARE, "ana", 90.0, "e", "d2"),
+    ):
+        ledger.append(entry)
+
+    code = run("status", *ARGS, "--require", "inputs-ready", "--json")
+
+    assert code == EXIT_OK
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["standing"]["inputs-ready"]["entry_id"] == "d2"
+    assert payload["missing"] == []

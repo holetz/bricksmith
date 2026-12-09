@@ -215,3 +215,58 @@ def test_the_gate_refuses_a_blank_period_or_name() -> None:
         MilestoneGate(MemoryMilestoneLedger(), " ", ("m",))
     with pytest.raises(MilestoneError):
         MilestoneGate(MemoryMilestoneLedger(), PERIOD, ("",))
+
+
+def test_an_undo_with_an_implausible_time_never_bases_the_next_declaration() -> None:
+    ledger = MemoryMilestoneLedger()
+    declared(ledger, "inputs-ready", at=1_796_000_000.0)
+    undo(ledger, PERIOD, "inputs-ready", author="bia", reason="wrong", apply=True, now=1e18)
+
+    again = declared(ledger, "inputs-ready", at=1_796_100_000.0)
+
+    assert again.at == 1_796_100_000.0
+    assert standing(ledger.entries(PERIOD)) == {"inputs-ready": again}
+
+
+def test_an_implausible_declaration_time_never_bases_the_next_one() -> None:
+    ledger = MemoryMilestoneLedger()
+    ledger.append(MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", float("nan"), "e", "a"))
+    undo(ledger, PERIOD, "inputs-ready", author="bia", reason="wrong", apply=True, now=5.0)
+
+    again = declared(ledger, "inputs-ready", at=10.0)
+
+    assert again.at == 10.0
+    assert standing(ledger.entries(PERIOD)) == {"inputs-ready": again}
+
+
+def test_an_implausible_declaration_time_never_wins_by_clock() -> None:
+    bad = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 1e18, "e", "a")
+    good = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "bia", 5.0, "e", "b")
+
+    assert standing([good, bad]) == {"inputs-ready": good}
+
+
+def test_a_ledger_written_before_the_clamp_reads_as_it_did_in_485() -> None:
+    first = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 100.0, "e", "d1")
+    cancel = MilestoneEntry(PERIOD, "inputs-ready", UNDO, "bia", 110.0, "wrong", "u1", undoes="d1")
+    again = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 90.0, "e", "d2")
+
+    assert standing([first, cancel, again]) == {"inputs-ready": again}
+
+
+def test_closing_for_an_unorderable_ledger_says_why() -> None:
+    d2 = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 90.0, "e", "d2")
+    d1 = MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", 100.0, "e", "d1")
+    cancel = MilestoneEntry(PERIOD, "inputs-ready", UNDO, "bia", 110.0, "wrong", "u1", undoes="d1")
+    ledger = MemoryMilestoneLedger()
+    for entry in (d2, d1, cancel):
+        ledger.append(entry)
+
+    with pytest.raises(MilestonesMissingError, match="cannot be told apart"):
+        MilestoneGate(ledger, PERIOD, ("inputs-ready",)).require()
+
+
+def test_an_entry_with_an_unrepresentable_time_still_prints() -> None:
+    entry = MilestoneEntry(PERIOD, "inputs-ready", UNDO, "bia", 1e18, "wrong", "u1", undoes="d1")
+
+    assert "unrepresentable time" in entry.line()
