@@ -311,6 +311,7 @@ class DeliveryState:
     delivered: dt.date | None = None
     author: str = ""
     delay_days: int = 0
+    closed: str = ""
 
     @property
     def uncaused(self) -> bool:
@@ -324,6 +325,7 @@ class DeliveryState:
             "period": d.period, "milestone": d.milestone, "deadline": d.deadline.isoformat(), "cause": d.cause,
             "state": self.state, "delivered": self.delivered.isoformat() if self.delivered else None,
             "author": self.author, "delay_days": self.delay_days, "uncaused": self.uncaused,
+            **({"closed": self.closed} if self.closed else {}),
         }  # fmt: skip
 
 
@@ -336,26 +338,34 @@ def _when(stamp: float) -> dt.date | None:
 
 
 def deliveries(
-    declared: Iterable[Delivery], entries: Iterable[MilestoneEntry], today: dt.date | None = None
+    declared: Iterable[Delivery],
+    entries: Iterable[MilestoneEntry],
+    today: dt.date | None = None,
+    *,
+    append_ordered: bool = False,
 ) -> list[DeliveryState]:
-    """Return each declared delivery's state against the milestone ledger's ``entries``, in declaration order."""
-    from bricksmith.runner.milestones import UNDO, standing  # noqa: PLC0415 - the runner package is heavy; load where used
+    """Return each declared delivery's state against the milestone ledger's ``entries``, in declaration order.
+
+    The milestones are folded by the one fold the run gate and ``milestone status`` use. ``entries`` are in append order
+    only when the caller says so; a file of entries has no such order, so a milestone with a cancelled declaration is
+    then closed and its ``closed`` reason says why.
+    """
+    from bricksmith.runner.milestones import resolve  # noqa: PLC0415 - the runner package is heavy; load where used
 
     day = today or dt.datetime.now(dt.UTC).date()
     by_period: dict[str, list[MilestoneEntry]] = {}
     for entry in entries:
-        if entry.action != UNDO and _when(entry.at) is None:
-            continue  # a declaration with no representable time has no delivery date; an undo's time is never read
-        by_period.setdefault(entry.period, []).append(entry)
+        by_period.setdefault(entry.period, []).append(entry)  # a declaration with no time is folded, never dated
     found: list[DeliveryState] = []
     for item in declared:
-        held = standing(by_period.get(item.period, [])).get(item.milestone)
-        if held is None:
+        resolution = resolve(by_period.get(item.period, []), append_ordered=append_ordered)
+        held = resolution.found.get(item.milestone)
+        when = _when(held.at) if held is not None else None
+        if held is None or when is None:
             late = (day - item.deadline).days
-            found.append(DeliveryState(item, OVERDUE if late > 0 else PENDING, delay_days=max(late, 0)))
+            reason = resolution.closed.get(item.milestone, "")
+            found.append(DeliveryState(item, OVERDUE if late > 0 else PENDING, delay_days=max(late, 0), closed=reason))
             continue
-        when = _when(held.at)
-        assert when is not None  # noqa: S101 - declarations with an unrepresentable time were dropped above
         late = (when - item.deadline).days
         found.append(DeliveryState(item, LATE if late > 0 else ON_TIME, when, held.author, max(late, 0)))
     return found

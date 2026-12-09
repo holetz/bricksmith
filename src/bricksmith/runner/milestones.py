@@ -189,12 +189,40 @@ def standing(entries: Iterable[MilestoneEntry], *, append_ordered: bool = True) 
     carries. Without append order the last-recorded declaration is unknown, so a milestone with any cancelled
     declaration is closed and the reason says so.
     """
-    return _fold(list(entries), append_ordered=append_ordered)[0]
+    return resolve(entries, append_ordered=append_ordered).found
 
 
 def closed_reasons(entries: Iterable[MilestoneEntry], *, append_ordered: bool = True) -> list[str]:
     """Return why each milestone the fold closed was closed, for a refusal to say."""
-    return list(_fold(list(entries), append_ordered=append_ordered)[1].values())
+    return list(resolve(entries, append_ordered=append_ordered).closed.values())
+
+
+@dataclass(frozen=True)
+class Resolution:
+    """What the one fold decides: the milestones that stand and, per closed milestone, why it was closed."""
+
+    found: dict[str, MilestoneEntry]
+    closed: dict[str, str]
+    entries: tuple[MilestoneEntry, ...] = ()
+
+
+def resolve(entries: Iterable[MilestoneEntry], *, append_ordered: bool) -> Resolution:
+    """Fold ``entries`` once: the single decision the gate, ``milestone status`` and the quality deliveries share.
+
+    ``append_ordered`` says whether ``entries`` are in append order; a caller that cannot tell passes ``False``, and a
+    milestone with a cancelled declaration is then closed with the reason stated. A declaration with an implausible
+    clock never orders ahead of a plausible one; when a milestone has both such a declaration and a cancelled one, the
+    order cannot be told and the milestone is closed with the reason stated.
+    """
+    given = list(entries)
+    found, closed = _fold(given, append_ordered=append_ordered)
+    return Resolution(found, closed, tuple(given))
+
+
+def read_standing(ledger: MilestoneLedger, period: str) -> Resolution:
+    """Read ``period`` from ``ledger`` once and resolve it; the result carries the entries as stored."""
+    entries, ordered_by_append = _read(ledger, period)
+    return resolve(entries, append_ordered=ordered_by_append)
 
 
 def _fold(
@@ -219,7 +247,34 @@ def _fold(
                 f"{held.entry_id} was already recorded, and their order cannot be told apart"
             )
     _close_cancelled(given, undone_at, current, closed, append_ordered=append_ordered)
+    _close_unorderable_clock(given, undone_at, current, closed, append_ordered=append_ordered)
     return current, closed
+
+
+def _close_unorderable_clock(
+    given: list[MilestoneEntry],
+    undone_at: dict[str, int],
+    current: dict[str, MilestoneEntry],
+    closed: dict[str, str],
+    *,
+    append_ordered: bool,
+) -> None:
+    """Close a milestone with a cancelled declaration and a declaration whose clock is implausible (#512)."""
+    declared = [e for e in given if e.action == DECLARE]
+    for milestone in {e.milestone for e in declared}:
+        own = [e for e in declared if e.milestone == milestone]
+        unknown = next((e for e in own if not plausible(e.at)), None)
+        cancelled = next((e for e in own if e.entry_id in undone_at), None)
+        if unknown is None or cancelled is None:
+            continue
+        if append_ordered and _re_declared_after_an_undo(given, own[-1]):
+            continue  # recorded after an undo: a re-declaration, which stands whatever clock it carries (#504)
+        current.pop(milestone, None)
+        closed.setdefault(
+            milestone,
+            f"milestone {milestone} is closed: declaration {cancelled.entry_id} was undone and declaration "
+            f"{unknown.entry_id} carries a time no clock could have stamped, so their order cannot be told",
+        )
 
 
 def _close_cancelled(
@@ -271,8 +326,7 @@ def _re_declared_after_an_undo(given: list[MilestoneEntry], latest: MilestoneEnt
 
 
 def _standing(ledger: MilestoneLedger, period: str) -> dict[str, MilestoneEntry]:
-    entries, ordered_by_append = _read(ledger, period)
-    return standing(entries, append_ordered=ordered_by_append)
+    return read_standing(ledger, period).found
 
 
 def _read(ledger: MilestoneLedger, period: str) -> tuple[list[MilestoneEntry], bool]:
@@ -367,13 +421,13 @@ class MilestoneGate:
         """Return the required milestones that do not stand, in the declared order."""
         if not self.required:
             return []
-        found = _standing(self.ledger, self.period)
+        found = read_standing(self.ledger, self.period).found
         return [m for m in dict.fromkeys(self.required) if m not in found]
 
     def reasons(self) -> list[str]:
         """Return why a required milestone was closed rather than never declared, when the ledger can say."""
-        entries, ordered_by_append = _read(self.ledger, self.period)
-        found, closed = _fold(entries, append_ordered=ordered_by_append)
+        resolution = read_standing(self.ledger, self.period)
+        found, closed = resolution.found, resolution.closed
         return [closed[m] for m in dict.fromkeys(self.required) if m not in found and m in closed]
 
     def require(self) -> None:
