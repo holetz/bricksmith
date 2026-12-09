@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 
 class Point:
@@ -58,8 +58,11 @@ class PortfolioHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
+PORTAL_FIXTURE = "portfolio_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[PortfolioHarness]:
+def portfolio_portal(tmp_path: Path) -> Iterator[PortfolioHarness]:
     started = PortfolioHarness(tmp_path).start()
     yield started  # type: ignore[misc]
     started.stop()

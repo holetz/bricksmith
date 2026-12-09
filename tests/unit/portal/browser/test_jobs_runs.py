@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 TOKEN = "d" * 40
 
@@ -93,7 +93,7 @@ class Portal:
 
 
 @pytest.fixture(autouse=True)
-def frozen_now(monkeypatch: pytest.MonkeyPatch) -> None:
+def jobs_runs_frozen_now(monkeypatch: pytest.MonkeyPatch) -> None:
     """Pin the jobs source's clock to the fake runs' frame."""
     real = jobsource.JobsSource.__init__
 
@@ -105,17 +105,20 @@ def frozen_now(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def served(tmp_path: Path) -> Iterator[Portal]:
+def jobs_runs_served(tmp_path: Path) -> Iterator[Portal]:
     """The portal over the fakes."""
     started = Portal(tmp_path).start()
     yield started
     started.stop()
 
 
+PORTAL_FIXTURE = "jobs_runs_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(served: Portal) -> Portal:
+def jobs_runs_portal(jobs_runs_served: Portal) -> Portal:
     """Alias the portal as the ``portal`` the shared ``page`` fixture signs in to."""
-    return served
+    return jobs_runs_served
 
 
 def test_both_panels_are_in_engineering_with_their_state_words(page: Page) -> None:

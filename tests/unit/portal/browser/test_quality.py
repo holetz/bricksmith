@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 TABLE: dict[str, Any] = {
     "dimensions": ["completeness", "timeliness", "traceability"],
@@ -89,8 +89,11 @@ class QualityHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
+PORTAL_FIXTURE = "quality_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[QualityHarness]:
+def quality_portal(tmp_path: Path) -> Iterator[QualityHarness]:
     started = QualityHarness(tmp_path).start()
     yield started  # type: ignore[misc]
     started.stop()

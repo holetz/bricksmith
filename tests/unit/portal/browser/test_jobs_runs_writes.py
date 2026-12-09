@@ -7,13 +7,14 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
-from tests.unit.portal.browser.test_jobs_runs import Portal, frozen_now
+from tests.unit.portal.browser.test_jobs_runs import Portal
+from tests.unit.portal.browser.test_jobs_runs import jobs_runs_frozen_now as frozen_now
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 __all__ = ["frozen_now"]  # the autouse clock pin, re-exported so pytest applies it here too
 
@@ -25,20 +26,23 @@ def read_only() -> bool:
 
 
 @pytest.fixture
-def served(tmp_path: Path, read_only: bool) -> Iterator[Portal]:  # noqa: FBT001 - a fixture value
+def jobs_runs_writes_served(tmp_path: Path, read_only: bool) -> Iterator[Portal]:  # noqa: FBT001 - a fixture value
     """The portal over the fakes."""
     started = Portal(tmp_path, read_only=read_only).start()
     yield started
     started.stop()
 
 
+PORTAL_FIXTURE = "jobs_runs_writes_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(served: Portal) -> Portal:
+def jobs_runs_writes_portal(jobs_runs_writes_served: Portal) -> Portal:
     """Alias the portal as the ``portal`` the shared ``page`` fixture signs in to."""
-    return served
+    return jobs_runs_writes_served
 
 
-def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, served: Portal) -> None:
+def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, jobs_runs_writes_served: Portal) -> None:
     page.sign_in("#/jobs")
     page.page.wait_for_selector("[data-test=jobs-table]")
     page.page.locator("[data-job='1'] [data-test=run-now]").click()
@@ -48,19 +52,19 @@ def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, served: P
     expect(page.page.locator("[data-test=confirm-command]")).to_have_text(
         "databricks jobs run-now 1 --profile free", use_inner_text=True
     )
-    assert served.fake.started == []  # nothing starts before the person confirms
+    assert jobs_runs_writes_served.fake.started == []  # nothing starts before the person confirms
     page.page.locator("[data-test=confirm-cancel]").click()
     expect(confirm).to_have_count(0)
-    assert served.fake.started == []
+    assert jobs_runs_writes_served.fake.started == []
     page.page.locator("[data-job='1'] [data-test=run-now]").click()
     page.page.locator("[data-test=confirm-go]").click()
     expect(page.page.locator("[data-test=outcome]")).to_have_text("Run 99 of job 1 started.")
-    assert served.fake.started == [("run-now", 1)]
+    assert jobs_runs_writes_served.fake.started == [("run-now", 1)]
     page.shot("portal-jobs-run-now")
     assert page.console == []
 
 
-def test_repair_asks_with_the_repair_command_then_starts_it(page: Page, served: Portal) -> None:
+def test_repair_asks_with_the_repair_command_then_starts_it(page: Page, jobs_runs_writes_served: Portal) -> None:
     page.sign_in("#/jobs")
     page.page.locator("[data-test=failures] [data-test=repair]").first.click()
     expect(page.page.locator("[data-test=confirm] h2")).to_have_text(
@@ -70,12 +74,12 @@ def test_repair_asks_with_the_repair_command_then_starts_it(page: Page, served: 
     assert command == "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free"
     page.page.locator("[data-test=confirm-go]").click()
     expect(page.page.locator("[data-test=outcome]")).to_have_text("Repair 7 of run 11 started.")
-    assert served.fake.started == [("repair", 11)]
+    assert jobs_runs_writes_served.fake.started == [("repair", 11)]
     assert page.console == []
 
 
 @pytest.mark.parametrize("read_only", [True])
-def test_a_read_only_portal_offers_no_button_and_starts_nothing(page: Page, served: Portal) -> None:
+def test_a_read_only_portal_offers_no_button_and_starts_nothing(page: Page, jobs_runs_writes_served: Portal) -> None:
     page.sign_in("#/jobs")
     page.page.wait_for_selector("[data-test=jobs-table]")
     page.page.wait_for_load_state("networkidle")  # /api/panels has answered: the absence is the mode, not a wait
@@ -84,5 +88,5 @@ def test_a_read_only_portal_offers_no_button_and_starts_nothing(page: Page, serv
     expect(page.page.locator("[data-job='1']")).to_contain_text(
         "databricks jobs run-now 1 --profile free", use_inner_text=True
     )
-    assert served.fake.started == []
+    assert jobs_runs_writes_served.fake.started == []
     assert page.console == []

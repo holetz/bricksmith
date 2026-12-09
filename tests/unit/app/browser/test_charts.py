@@ -11,7 +11,7 @@ from playwright.sync_api import expect
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-    from tests.unit.app.browser.conftest import Session
+    from tests.fixtures.app_browser import Session
     from tests.unit.app.browser.harness import Harness
 
 CHART = "[data-test=chart]"

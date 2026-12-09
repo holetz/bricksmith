@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 
 class Point:
@@ -58,8 +58,12 @@ class TasksHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
+PORTAL_FIXTURE = "tasks_portal"  # the portal the shared ``page`` fixture signs in to
+pytestmark = pytest.mark.usefixtures(PORTAL_FIXTURE)
+
+
 @pytest.fixture
-def portal(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[TasksHarness]:
+def tasks_portal(tmp_path: Path, request: pytest.FixtureRequest) -> Iterator[TasksHarness]:
     """The tasks portal; ``@pytest.mark.parametrize("portal", [True], indirect=True)`` makes it read-only."""
     started = TasksHarness(tmp_path, read_only=getattr(request, "param", False)).start()
     yield started  # type: ignore[misc]
@@ -243,7 +247,7 @@ def test_the_decide_view_approves_and_notes(page: Page) -> None:
     assert page.console == []
 
 
-@pytest.mark.parametrize("portal", [True], indirect=True)
+@pytest.mark.parametrize("tasks_portal", [True], indirect=True)
 def test_read_only_hides_every_write_control(page: Page) -> None:
     page.sign_in("#/tasks")
     page.page.wait_for_selector("[data-test=card]")
