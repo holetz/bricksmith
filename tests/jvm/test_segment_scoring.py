@@ -86,8 +86,8 @@ class Store:
 class Ctx:
     """The slice of the running task context the model helpers use, for one segment's node."""
 
-    def __init__(self, spark: Any, segment: str) -> None:
-        self.io = SimpleNamespace(spark=spark)
+    def __init__(self, segment_scoring_spark: Any, segment: str) -> None:
+        self.io = SimpleNamespace(spark=segment_scoring_spark)
         self.variant = {"segment": segment}
         self.entry = SimpleNamespace(targets=[SimpleNamespace(physical=f"{SCOPE}.scores_{segment}")])
         self.execution = SimpleNamespace(parameters={})
@@ -98,7 +98,7 @@ class Ctx:
 
 
 @pytest.fixture(scope="module")
-def spark() -> Iterator[Any]:
+def segment_scoring_spark() -> Iterator[Any]:
     pyspark = pytest.importorskip("pyspark")
     if not (Path(pyspark.__file__).parent / "jars").is_dir():
         pytest.skip("classic pyspark is not installed (run with uv run --isolated --with pyspark==4.0.1)")
@@ -120,7 +120,7 @@ def spark() -> Iterator[Any]:
 
 
 @pytest.fixture
-def store(monkeypatch: pytest.MonkeyPatch) -> Store:
+def segment_scoring_store(monkeypatch: pytest.MonkeyPatch) -> Store:
     found = Store()
     monkeypatch.setattr(tasks, "_store", lambda *_: found)
     monkeypatch.setattr(tasks, "get_adapter", lambda _: make_adapter())
@@ -132,10 +132,12 @@ def declare(monkeypatch: pytest.MonkeyPatch, role: str) -> None:
     monkeypatch.setattr(tasks, "model_task", lambda _task: (declared, SPEC))
 
 
-def test_segmented_predict_scores_only_its_segment(spark: Any, store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_segmented_predict_scores_only_its_segment(
+    segment_scoring_spark: Any, segment_scoring_store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
     declare(monkeypatch, "predict")
-    frame = spark.createDataFrame(rows(), SCHEMA)
-    ctx = Ctx(spark, "north")
+    frame = segment_scoring_spark.createDataFrame(rows(), SCHEMA)
+    ctx = Ctx(segment_scoring_spark, "north")
     assert tasks.predict_task(ctx, SimpleNamespace(), frame, output="scores_{segment}") == 6
     written = ctx.written["scores_north"].collect()
     assert sorted(r["entity"] for r in written) == list(range(6))
@@ -144,12 +146,14 @@ def test_segmented_predict_scores_only_its_segment(spark: Any, store: Store, mon
 
 
 def test_a_passthrough_segment_writes_null_scores_with_the_prediction_schema(
-    spark: Any, store: Store, monkeypatch: pytest.MonkeyPatch
+    segment_scoring_spark: Any, segment_scoring_store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     declare(monkeypatch, "predict")
-    ctx = Ctx(spark, "trial")
+    ctx = Ctx(segment_scoring_spark, "trial")
     assert (
-        tasks.predict_task(ctx, SimpleNamespace(), spark.createDataFrame(rows(), SCHEMA), output="scores_{segment}")
+        tasks.predict_task(
+            ctx, SimpleNamespace(), segment_scoring_spark.createDataFrame(rows(), SCHEMA), output="scores_{segment}"
+        )
         == 4
     )
     written = ctx.written["scores_trial"]
@@ -161,14 +165,16 @@ def test_a_passthrough_segment_writes_null_scores_with_the_prediction_schema(
     assert {(r["score"], r["prediction"], r["model"], r["model_version"]) for r in collected} == {
         (None, None, "split_v1", None)
     }
-    assert store.names == []  # no model was resolved for a pass-through segment
+    assert segment_scoring_store.names == []  # no model was resolved for a pass-through segment
 
 
 def test_segmented_evaluate_measures_only_its_segment(
-    spark: Any, store: Store, monkeypatch: pytest.MonkeyPatch
+    segment_scoring_spark: Any, segment_scoring_store: Store, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     declare(monkeypatch, "evaluate")
-    ctx = Ctx(spark, "north")
-    metrics = tasks.evaluate_task(ctx, SimpleNamespace(), spark.createDataFrame(rows(), SCHEMA), output="m_{segment}")
+    ctx = Ctx(segment_scoring_spark, "north")
+    metrics = tasks.evaluate_task(
+        ctx, SimpleNamespace(), segment_scoring_spark.createDataFrame(rows(), SCHEMA), output="m_{segment}"
+    )
     assert metrics["rows"] == 6 and metrics["accuracy"] == 1.0
     assert {r["model_version"] for r in ctx.written["m_north"].collect()} == {2}

@@ -97,7 +97,7 @@ def tables(local_spark: Any, tmp_path: Path) -> Iterator[Any]:  # noqa: ANN401 -
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def validate_plan_spark_root(tmp_path: Path) -> Path:
     path = tmp_path / "project/catalogs/spark_catalog/default/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -108,19 +108,24 @@ def jobs(spark: Any) -> set[int]:  # noqa: ANN401 - Spark session
     return set(spark.sparkContext.statusTracker().getJobIdsForGroup(None))
 
 
-def validate(spark: Any, root: Path, *tasks: str) -> tuple[dict[str, Any], set[int], SparkReads]:  # noqa: ANN401
-    graph = load_graph(root, context=CTX)
+def validate(spark: Any, validate_plan_spark_root: Path, *tasks: str) -> tuple[dict[str, Any], set[int], SparkReads]:  # noqa: ANN401
+    graph = load_graph(validate_plan_spark_root, context=CTX)
     plan = build_plan(graph, roots=[f"spark_catalog.default.{task}" for task in tasks])
     io = SparkReads(spark)
     before = jobs(spark)
-    found = validate_plan_schemas(plan, root, CTX, io, reader=SparkSchemaReader(lambda: spark), timeout=120)
+    found = validate_plan_schemas(
+        plan, validate_plan_spark_root, CTX, io, reader=SparkSchemaReader(lambda: spark), timeout=120
+    )
     started = jobs(spark) - before
     return {check.task_id.rsplit(".", 1)[-1]: check for check in found}, started, io
 
 
-def test_a_lazy_plan_is_validated_with_no_spark_job_and_nothing_written(tables: Any, root: Path) -> None:  # noqa: ANN401
+def test_a_lazy_plan_is_validated_with_no_spark_job_and_nothing_written(
+    tables: Any,  # noqa: ANN401
+    validate_plan_spark_root: Path,
+) -> None:
     rows = tables.table(LIVE).collect()
-    found, started, io = validate(tables, root, "totals", "narrow_totals")
+    found, started, io = validate(tables, validate_plan_spark_root, "totals", "narrow_totals")
     assert started == set()
     assert io.writes == []
     assert sorted(tables.table(LIVE).collect()) == sorted(rows)
@@ -132,6 +137,9 @@ def test_a_lazy_plan_is_validated_with_no_spark_job_and_nothing_written(tables: 
     assert (narrow.live, narrow.live_exists) == ((), False)
 
 
-def test_a_build_that_runs_an_action_starts_jobs_the_lazy_ones_do_not(tables: Any, root: Path) -> None:  # noqa: ANN401
-    _, started, _ = validate(tables, root, "counted_totals")
+def test_a_build_that_runs_an_action_starts_jobs_the_lazy_ones_do_not(
+    tables: Any,  # noqa: ANN401
+    validate_plan_spark_root: Path,
+) -> None:
+    _, started, _ = validate(tables, validate_plan_spark_root, "counted_totals")
     assert started

@@ -63,7 +63,7 @@ class FakeCli:
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def unit_migrate_cli_clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     monkeypatch.delenv(UNIT_KEEP_ENV, raising=False)

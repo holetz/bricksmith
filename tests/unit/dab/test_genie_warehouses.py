@@ -115,7 +115,7 @@ class Orders(Task):
 
 
 @pytest.fixture
-def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def genie_warehouses_declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     for relative, text in {"catalogs/main/sales/orders.py": TASK, "genie/spaces.py": SPACES}.items():
@@ -137,9 +137,11 @@ def run_cli(
 
 
 def test_cli_fails_on_a_missing_tag(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_warehouses_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, out = run_cli(declared, monkeypatch, capsys, FakeReader({"w1": check.WarehouseState({}, "bp-1")}), "--json")
+    code, out = run_cli(
+        genie_warehouses_declared, monkeypatch, capsys, FakeReader({"w1": check.WarehouseState({}, "bp-1")}), "--json"
+    )
     assert code == 4
     [found] = json.loads(out)["warehouses"]
     assert found["status"] == "failed"
@@ -147,10 +149,10 @@ def test_cli_fails_on_a_missing_tag(
 
 
 def test_cli_reports_an_unconfirmed_policy_without_failing(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_warehouses_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     reader = FakeReader({"w1": check.WarehouseState({"owner": "genie"}, None)})
-    code, out = run_cli(declared, monkeypatch, capsys, reader)
+    code, out = run_cli(genie_warehouses_declared, monkeypatch, capsys, reader)
     assert code == 0
     assert "warehouse w1 (sales): unknown" in out
     assert out.rstrip().endswith("failed: 0, unconfirmed: 1; nothing was changed")

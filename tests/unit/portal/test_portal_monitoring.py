@@ -93,7 +93,7 @@ class Settings:
 
 
 @pytest.fixture
-def sql(monkeypatch: pytest.MonkeyPatch) -> Sql:
+def portal_monitoring_sql(monkeypatch: pytest.MonkeyPatch) -> Sql:
     """Put the fake warehouse behind both monitors (the real operations over fake SQL) and the settings table."""
     fake, table = Sql(), Settings()
 
@@ -126,7 +126,9 @@ def test_the_panels_are_built_in_and_say_what_is_missing(tmp_path: Path) -> None
     assert summary.state == "unknown" and "no warehouse" in summary.reason
 
 
-def test_stability_summary_is_critical_with_the_counts_and_the_inbox_lists_what_waits(tmp_path: Path, sql: Sql) -> None:
+def test_stability_summary_is_critical_with_the_counts_and_the_inbox_lists_what_waits(
+    tmp_path: Path, portal_monitoring_sql: Sql
+) -> None:
     summary = STABILITY.summary(_ctx(tmp_path))
     assert summary.state == "critical"
     assert summary.waiting == 2
@@ -142,7 +144,7 @@ def test_stability_summary_is_critical_with_the_counts_and_the_inbox_lists_what_
     }  # fmt: skip
 
 
-def test_model_summary_takes_the_latest_period_of_each_version(tmp_path: Path, sql: Sql) -> None:
+def test_model_summary_takes_the_latest_period_of_each_version(tmp_path: Path, portal_monitoring_sql: Sql) -> None:
     summary = MODELS.summary(_ctx(tmp_path))
     assert summary.state == "critical"  # the lights are yellow, but one critical alert is open
     assert summary.text == "2 models: 0 red, 2 yellow, 1 critical alert"
@@ -174,7 +176,7 @@ def _portal(tmp_path: Path, **options: Any) -> TestClient:  # noqa: ANN401
 
 
 def test_the_mounted_api_serves_the_apps_reads_and_appends_the_apps_rows(
-    tmp_path: Path, sql: Sql, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, portal_monitoring_sql: Sql, caplog: pytest.LogCaptureFixture
 ) -> None:
     client = _portal(tmp_path)
     assert client.get("/api/monitoring/overview").status_code == 401  # behind the session
@@ -189,19 +191,21 @@ def test_the_mounted_api_serves_the_apps_reads_and_appends_the_apps_rows(
         reply = client.post("/api/monitoring/stability/action", headers=JSON, json={**decision, "author": "mallory"})
     assert reply.status_code == 200
     assert reply.json()["action"]["author"] == "ana"  # signed with the identity, never the body
-    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
+    assert portal_monitoring_sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
     assert "route=POST /api/monitoring/stability/action outcome=200" in caplog.text
     assert client.get("/api/monitoring/stability/nope", headers=BEARER).json() == {"error": "not found"}
 
 
-def test_read_only_refuses_the_decision_before_it_reaches_the_warehouse(tmp_path: Path, sql: Sql) -> None:
+def test_read_only_refuses_the_decision_before_it_reaches_the_warehouse(
+    tmp_path: Path, portal_monitoring_sql: Sql
+) -> None:
     client = _portal(tmp_path, read_only=True)
     body = {"name": "orders", "alert_id": "a1", "action": "closed", "reason": "ok"}
     assert client.post("/api/monitoring/stability/action", headers=JSON, json=body).status_code == 403
-    assert not [c for c in sql.calls if c[0].startswith("INSERT")]
+    assert not [c for c in portal_monitoring_sql.calls if c[0].startswith("INSERT")]
 
 
-def test_without_a_settings_table_the_parameter_routes_answer_404(tmp_path: Path, sql: Sql) -> None:
+def test_without_a_settings_table_the_parameter_routes_answer_404(tmp_path: Path, portal_monitoring_sql: Sql) -> None:
     config = PortalConfig(profile="free", warehouse="w", tables={"monitoring": {"scope": "main.mon"}})
     registry = Registry.load(enabled=["stability"])
     app = create_portal(
@@ -212,14 +216,16 @@ def test_without_a_settings_table_the_parameter_routes_answer_404(tmp_path: Path
     assert client.get("/api/monitoring/settings?monitor=stability&name=orders", headers=BEARER).status_code == 404
 
 
-def test_the_portal_reports_both_panels_through_its_summary_route(tmp_path: Path, sql: Sql) -> None:
+def test_the_portal_reports_both_panels_through_its_summary_route(tmp_path: Path, portal_monitoring_sql: Sql) -> None:
     body = _portal(tmp_path).get("/api/summary", headers=BEARER).json()
     states = {p["id"]: p["state"] for p in body["panels"]}
     assert states == {"stability": "critical", "model-monitoring": "critical"}
     assert body["waiting"] == 3  # stability: an alert and a proposal; model monitoring: one alert
 
 
-def test_the_apps_stylesheet_is_scoped_to_one_element_and_linked_not_inlined(tmp_path: Path, sql: Sql) -> None:
+def test_the_apps_stylesheet_is_scoped_to_one_element_and_linked_not_inlined(
+    tmp_path: Path, portal_monitoring_sql: Sql
+) -> None:
     css = _portal(tmp_path).get("/api/monitoring/app.css", headers=BEARER)
     assert css.status_code == 200 and css.headers["content-type"].startswith("text/css")
     text = css.text

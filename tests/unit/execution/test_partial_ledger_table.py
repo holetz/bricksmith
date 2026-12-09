@@ -41,8 +41,8 @@ class Rows:
 
 
 class Catalog:
-    def __init__(self, spark: TableSpark) -> None:
-        self.owner = spark
+    def __init__(self, partial_ledger_table_spark: TableSpark) -> None:
+        self.owner = partial_ledger_table_spark
 
     def tableExists(self, name: str) -> bool:  # noqa: N802 - Spark API name
         return name in self.owner.created
@@ -249,27 +249,29 @@ ONLY = ["--task", TASK, "--no-upstream", "--period", "2026-04-15"]
 
 
 @pytest.fixture
-def spark(monkeypatch: pytest.MonkeyPatch) -> TableSpark:
+def partial_ledger_table_spark(monkeypatch: pytest.MonkeyPatch) -> TableSpark:
     session = TableSpark()
     monkeypatch.setattr("bricksmith.runner.service.ledger_spark", lambda _context: session)
     return session
 
 
-def test_apply_records_partial_periods_in_the_shared_table(tmp_path: Path, spark: TableSpark) -> None:
+def test_apply_records_partial_periods_in_the_shared_table(
+    tmp_path: Path, partial_ledger_table_spark: TableSpark
+) -> None:
     root = write_project(tmp_path, SHARED)
     io = InMemoryTableIO()
     assert run_entrypoint(["--project", str(root), *ONLY, "--segment", "region=north"], table_io=io) == EXIT_OK
-    assert spark.rows[(TASK, APRIL)]["segments"] == '{"region": ["north"]}'
+    assert partial_ledger_table_spark.rows[(TASK, APRIL)]["segments"] == '{"region": ["north"]}'
     assert not PartialLedger.of_project(root).path.exists()
     assert run_entrypoint(["--project", str(root), *ONLY], table_io=io) == EXIT_OK
-    assert spark.rows == {}
+    assert partial_ledger_table_spark.rows == {}
 
 
-def test_the_table_name_maps_through_the_project_naming(tmp_path: Path, spark: TableSpark) -> None:
+def test_the_table_name_maps_through_the_project_naming(tmp_path: Path, partial_ledger_table_spark: TableSpark) -> None:
     root = write_project(tmp_path, SHARED + '[mappings.catalogs]\nops = "ops_test"\n')
     args = ["--project", str(root), *ONLY, "--segment", "region=north"]
     assert run_entrypoint(args, table_io=InMemoryTableIO()) == EXIT_OK
-    assert spark.created == {"ops_test.state.partial_periods"}
+    assert partial_ledger_table_spark.created == {"ops_test.state.partial_periods"}
 
 
 class SessionIO(InMemoryTableIO):
@@ -300,15 +302,18 @@ class PresenceIO(InMemoryTableIO):
         return True
 
 
-def _share_entry(spark: TableSpark) -> None:
-    TablePartialLedger(LEDGER, spark).save({entry(("north",)).key: entry(("north",))}, [])
+def _share_entry(partial_ledger_table_spark: TableSpark) -> None:
+    TablePartialLedger(LEDGER, partial_ledger_table_spark).save({entry(("north",)).key: entry(("north",))}, [])
 
 
 def test_gaps_lists_partial_periods_from_the_shared_table(
-    tmp_path: Path, spark: TableSpark, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    partial_ledger_table_spark: TableSpark,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = write_project(tmp_path, SHARED)
-    _share_entry(spark)
+    _share_entry(partial_ledger_table_spark)
     monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: PresenceIO())
     assert main(["run", "gaps", "--project", str(root), "--period", "2026-04-01..2026-04-30", "--json"]) == EXIT_OK
     out = json.loads(capsys.readouterr().out)
@@ -326,13 +331,16 @@ def test_gaps_names_the_json_ledger_without_the_setting(
 
 
 def test_skip_present_replans_a_period_the_shared_table_marks_partial(
-    tmp_path: Path, spark: TableSpark, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    tmp_path: Path,
+    partial_ledger_table_spark: TableSpark,
+    capsys: pytest.CaptureFixture[str],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     root = write_project(tmp_path, SHARED)
     monkeypatch.setattr("bricksmith.runner.service.default_table_io", lambda _context: PresenceIO())
     args = ["run", "plan", "--project", str(root), *ONLY, "--skip-present", "--json"]
     assert main(args) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["entries"][0]["action"] == "skip"
-    _share_entry(spark)
+    _share_entry(partial_ledger_table_spark)
     assert main(args) == EXIT_OK
     assert json.loads(capsys.readouterr().out)["entries"][0]["action"] == "run"

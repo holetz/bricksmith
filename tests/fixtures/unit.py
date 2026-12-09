@@ -10,6 +10,7 @@ import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
+    from pathlib import Path
 
 
 # QUENCHING PROOF FIXTURE LIBRARY: BEGIN
@@ -39,6 +40,21 @@ def local_spark() -> Iterator[Any]:
         pytest.skip(reason)
     yield session
     session.stop()
+
+
+@pytest.fixture
+def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Hide the caller's target and Databricks settings so a test sees only what it declares."""
+    for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
+        monkeypatch.delenv(key, raising=False)
+
+
+@pytest.fixture
+def pbix(tmp_path: Path) -> Path:
+    """A small ``sales.pbix`` file to publish."""
+    path = tmp_path / "sales.pbix"
+    path.write_bytes(b"report-bytes")
+    return path
 
 
 # QUENCHING PROOF FIXTURE LIBRARY: END

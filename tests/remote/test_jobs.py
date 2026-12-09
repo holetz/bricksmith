@@ -77,14 +77,14 @@ def _build_project(directory: Path) -> None:
         path.write_text(text, encoding="utf-8")
 
 
-def _summary(deployment: Deployment) -> dict[str, object]:
-    result = deployment.cli("summary", "--output", "json")
+def _summary(jobs_deployment: Deployment) -> dict[str, object]:
+    result = jobs_deployment.cli("summary", "--output", "json")
     assert result.returncode == 0, result.stderr[-800:]
     return json.loads(result.stdout)
 
 
 @pytest.fixture
-def deployment(tmp_path: Path, remote_context: ExecutionContext, remote_clients: Clients) -> Iterator[Deployment]:
+def jobs_deployment(tmp_path: Path, remote_context: ExecutionContext, remote_clients: Clients) -> Iterator[Deployment]:
     """Yield the project; teardown destroys the deployment and removes the workspace folder on every path."""
     schema = unique_schema_name(remote_context.schema_prefix or "bricksmith_ci")
     directory = tmp_path / "project"
@@ -108,9 +108,9 @@ def deployment(tmp_path: Path, remote_context: ExecutionContext, remote_clients:
             pytest.fail("bundle schema survived destroy", pytrace=False)
 
 
-def _bundle_folder(deployment: Deployment) -> str:
+def _bundle_folder(jobs_deployment: Deployment) -> str:
     """Return the workspace folder the CLI creates for this bundle (its parent stays a shared area)."""
-    result = deployment.cli("summary", "--output", "json")
+    result = jobs_deployment.cli("summary", "--output", "json")
     if result.returncode != 0:
         return ""
     root_path = str(json.loads(result.stdout).get("workspace", {}).get("root_path", ""))
@@ -118,21 +118,21 @@ def _bundle_folder(deployment: Deployment) -> str:
 
 
 def test_ordered_job_deploys_runs_in_order_and_is_destroyed(
-    deployment: Deployment, remote_clients: Clients, remote_context: ExecutionContext
+    jobs_deployment: Deployment, remote_clients: Clients, remote_context: ExecutionContext
 ) -> None:
     for step in (("validate",), ("deploy",)):
-        result = deployment.cli(*step)
+        result = jobs_deployment.cli(*step)
         assert result.returncode == 0, f"{step[0]} failed:\n{result.stderr[-1500:]}"
     workspace = remote_clients.workspace()
-    summary = _summary(deployment)
+    summary = _summary(jobs_deployment)
     resources = summary["resources"]
     assert isinstance(resources, dict)
     job_id = int(resources["jobs"]["ordered"]["id"])
-    suffix = deployment.schema
+    suffix = jobs_deployment.schema
     schemas = [s.name or "" for s in workspace.schemas.list(catalog_name=remote_context.catalog or "")]
     assert any(name.endswith(suffix) for name in schemas), "the bundle schema resource was not created"
 
-    ran = deployment.cli("run", "ordered")
+    ran = jobs_deployment.cli("run", "ordered")
     assert ran.returncode == 0, f"run failed:\n{(ran.stdout + ran.stderr)[-2500:]}"
     latest = next(iter(workspace.jobs.list_runs(job_id=job_id, limit=1)))
     run = workspace.jobs.get_run(latest.run_id or 0)

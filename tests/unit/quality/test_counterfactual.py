@@ -82,7 +82,7 @@ def commit(root: Path, expression: str, message: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def quality_counterfactual_repo(tmp_path: Path) -> Path:
     git(tmp_path, "init", "-q")
     commit(tmp_path, 'r["amount"]', "base")
     commit(tmp_path, 'r["amount"] * (2 if r["id"] == 2 else 1)', "change")
@@ -91,7 +91,7 @@ def repo(tmp_path: Path) -> Path:
 
 
 def run(  # noqa: PLR0913 - the revisions, the I/O and the optional settings under test
-    repo: Path,
+    quality_counterfactual_repo: Path,
     rev_a: str,
     rev_b: str,
     io: TableIO,
@@ -100,7 +100,7 @@ def run(  # noqa: PLR0913 - the revisions, the I/O and the optional settings und
     keys: Sequence[str] = (),
 ) -> CounterfactualResult:
     return run_counterfactual(
-        repo / "project",
+        quality_counterfactual_repo / "project",
         task=TASK,
         rev_a=rev_a,
         rev_b=rev_b,
@@ -121,9 +121,9 @@ class LiveIO(InMemoryTableIO):
         return rows
 
 
-def test_a_changed_column_fails_on_the_declared_key(repo: Path) -> None:
+def test_a_changed_column_fails_on_the_declared_key(quality_counterfactual_repo: Path) -> None:
     io = InMemoryTableIO({ORDERS: [dict(r) for r in ROWS]})
-    result = run(repo, "HEAD~2", "HEAD~1", io)
+    result = run(quality_counterfactual_repo, "HEAD~2", "HEAD~1", io)
     report = result.report
     assert report.verdict == "fail"
     comparison = report.comparisons[TOTALS]
@@ -132,41 +132,41 @@ def test_a_changed_column_fails_on_the_declared_key(repo: Path) -> None:
     assert result.exit_code == EXIT_VALIDATION
     a, b = (run.to_dict() for run in result.runs)
     assert a["state"] == b["state"] == "succeeded"
-    assert a["commit"] == git(repo, "rev-parse", "HEAD~2")
+    assert a["commit"] == git(quality_counterfactual_repo, "rev-parse", "HEAD~2")
     assert result.to_dict()["inputs"] == [{"mode": MATERIALIZED, "physical": ORDERS, "version": None}]
     assert io.writes == []
 
 
-def test_identical_code_passes_and_both_runs_take_the_reference_date(repo: Path) -> None:
+def test_identical_code_passes_and_both_runs_take_the_reference_date(quality_counterfactual_repo: Path) -> None:
     io = InMemoryTableIO({ORDERS: [dict(r) for r in ROWS]})
-    result = run(repo, "HEAD~2", "HEAD", io)
+    result = run(quality_counterfactual_repo, "HEAD~2", "HEAD", io)
     assert result.report.verdict == "pass"
     assert result.exit_code == EXIT_OK
     assert "counterfactual main.sales.totals" in result.to_text()
     assert result.period == DAY.isoformat()
 
 
-def test_both_runs_read_the_same_frozen_input_while_the_live_table_changes(repo: Path) -> None:
+def test_both_runs_read_the_same_frozen_input_while_the_live_table_changes(quality_counterfactual_repo: Path) -> None:
     io = LiveIO({ORDERS: [dict(r) for r in ROWS]})
-    result = run(repo, "HEAD~2", "HEAD", io)
+    result = run(quality_counterfactual_repo, "HEAD~2", "HEAD", io)
     assert io.reads == [ORDERS]
     assert result.report.verdict == "pass"
     assert result.report.comparisons[TOTALS].matched_keys == len(ROWS)
 
 
-def test_a_versioned_store_pins_the_input(repo: Path) -> None:
+def test_a_versioned_store_pins_the_input(quality_counterfactual_repo: Path) -> None:
     store = InMemoryStore({ORDERS: [dict(r) for r in ROWS]})
     store.put(ORDERS, [dict(r) for r in ROWS[:2]])
-    result = run(repo, "HEAD~2", "HEAD~1", store, store=store)
+    result = run(quality_counterfactual_repo, "HEAD~2", "HEAD~1", store, store=store)
     assert [i.to_dict() for i in result.inputs] == [{"mode": PINNED, "physical": ORDERS, "version": 1}]
     assert store.reads.count(f"{ORDERS}@1") == 2
     assert result.report.comparisons[TOTALS].matched_keys == 2
     assert store.writes == []
 
 
-def test_an_explicit_key_replaces_the_declared_one(repo: Path) -> None:
+def test_an_explicit_key_replaces_the_declared_one(quality_counterfactual_repo: Path) -> None:
     io = InMemoryTableIO({ORDERS: [dict(r) for r in ROWS]})
-    result = run(repo, "HEAD~2", "HEAD~1", io, keys=["id"])
+    result = run(quality_counterfactual_repo, "HEAD~2", "HEAD~1", io, keys=["id"])
     assert result.report.comparisons[TOTALS].plan.keys == ("id",)
 
 
@@ -189,10 +189,20 @@ def test_a_failed_run_is_a_run_failure(tmp_path: Path) -> None:
         ("main.sales.unknown", "HEAD~2", "cannot run"),
     ],
 )
-def test_bad_revisions_and_tasks_are_refused(repo: Path, task: str, rev_a: str, message: str) -> None:
+def test_bad_revisions_and_tasks_are_refused(
+    quality_counterfactual_repo: Path, task: str, rev_a: str, message: str
+) -> None:
     io = InMemoryTableIO({ORDERS: [dict(r) for r in ROWS]})
     with pytest.raises(QualityError, match=message):
-        run_counterfactual(repo / "project", task=task, rev_a=rev_a, rev_b="HEAD", period=DAY, context=CTX, table_io=io)
+        run_counterfactual(
+            quality_counterfactual_repo / "project",
+            task=task,
+            rev_a=rev_a,
+            rev_b="HEAD",
+            period=DAY,
+            context=CTX,
+            table_io=io,
+        )
 
 
 def test_an_undeclared_read_is_refused(tmp_path: Path) -> None:
@@ -248,12 +258,24 @@ def test_a_target_without_a_key_needs_one(tmp_path: Path) -> None:
 
 
 def test_cli_counterfactual_emits_the_result_and_the_gate_exit_code(
-    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+    quality_counterfactual_repo: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    tmp_path: Path,
 ) -> None:
     io = InMemoryTableIO({ORDERS: [dict(r) for r in ROWS]})
     monkeypatch.setattr(quality_cli, "_counterfactual_io", lambda _args: (io, None))
     out = tmp_path / "gate.json"
-    base = ["quality", "counterfactual", "--project", str(repo / "project"), "--task", TASK, "--period", "2026-11-03"]
+    base = [
+        "quality",
+        "counterfactual",
+        "--project",
+        str(quality_counterfactual_repo / "project"),
+        "--task",
+        TASK,
+        "--period",
+        "2026-11-03",
+    ]
     assert main([*base, "--rev-a", "HEAD~2", "--rev-b", "HEAD", "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["regression"]["verdict"] == "pass"
@@ -268,9 +290,11 @@ def test_cli_counterfactual_emits_the_result_and_the_gate_exit_code(
     assert io.writes == []
 
 
-def test_cli_counterfactual_needs_a_valid_period(repo: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_counterfactual_needs_a_valid_period(
+    quality_counterfactual_repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setattr(quality_cli, "_counterfactual_io", lambda _args: (InMemoryTableIO(), None))
-    argv = ["quality", "counterfactual", "--project", str(repo / "project"), "--task", TASK]
+    argv = ["quality", "counterfactual", "--project", str(quality_counterfactual_repo / "project"), "--task", TASK]
     assert main([*argv, "--rev-a", "HEAD", "--rev-b", "HEAD", "--period", "soon"]) == EXIT_VALIDATION
 
 

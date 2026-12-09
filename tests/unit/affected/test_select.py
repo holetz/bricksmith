@@ -119,7 +119,7 @@ def write(root: Path, relative: str, text: str) -> None:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def select_repo(tmp_path: Path) -> Path:
     root = tmp_path / "repo"
     root.mkdir()
     git(root, "init", "-q")
@@ -146,9 +146,9 @@ def selected(report: AffectedReport) -> dict[str, tuple[str, ...]]:
     }
 
 
-def test_a_helper_change_selects_its_tasks_downstream_and_what_reads_them(repo: Path) -> None:
-    touch(repo, "lib/cleaning.py")
-    report = select_affected(repo, "HEAD")
+def test_a_helper_change_selects_its_tasks_downstream_and_what_reads_them(select_repo: Path) -> None:
+    touch(select_repo, "lib/cleaning.py")
+    report = select_affected(select_repo, "HEAD")
     assert report.changed == ("lib/cleaning.py",)
     assert not report.everything
     assert selected(report) == {
@@ -161,9 +161,9 @@ def test_a_helper_change_selects_its_tasks_downstream_and_what_reads_them(repo: 
     assert report.findings == ()
 
 
-def test_a_leaf_task_change_selects_only_that_task_and_its_readers(repo: Path) -> None:
-    touch(repo, "catalogs/main/side/other.py")
-    assert selected(select_affected(repo, "HEAD")) == {
+def test_a_leaf_task_change_selects_only_that_task_and_its_readers(select_repo: Path) -> None:
+    touch(select_repo, "catalogs/main/side/other.py")
+    assert selected(select_affected(select_repo, "HEAD")) == {
         "tasks": ("main.side.other",),
         "genie_spaces": ("side",),
         "dashboards": ("boards/overview.py:SIDE",),
@@ -172,21 +172,21 @@ def test_a_leaf_task_change_selects_only_that_task_and_its_readers(repo: Path) -
     }
 
 
-def test_a_committed_change_is_read_against_the_merge_base(repo: Path) -> None:
-    touch(repo, "catalogs/main/shop/summary.py")
-    git(repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-am", "change")
-    report = select_affected(repo, "HEAD~1")
+def test_a_committed_change_is_read_against_the_merge_base(select_repo: Path) -> None:
+    touch(select_repo, "catalogs/main/shop/summary.py")
+    git(select_repo, "-c", "core.hooksPath=/dev/null", "commit", "-q", "-am", "change")
+    report = select_affected(select_repo, "HEAD~1")
     assert report.tasks == ("main.shop.summary",)
     assert report.tests == ("tests/test_summary.py",)
 
 
 @pytest.mark.parametrize("relative", ["mystery.bin", "bricksmith.toml"])
-def test_an_unknown_path_or_the_project_file_selects_everything(repo: Path, relative: str) -> None:
+def test_an_unknown_path_or_the_project_file_selects_everything(select_repo: Path, relative: str) -> None:
     if relative == "bricksmith.toml":
-        touch(repo, relative)
+        touch(select_repo, relative)
     else:
-        write(repo, relative, "?")
-    report = select_affected(repo, "HEAD")
+        write(select_repo, relative, "?")
+    report = select_affected(select_repo, "HEAD")
     assert report.everything
     assert len(report.reasons) == 1
     assert report.reasons[0].startswith(relative)
@@ -197,30 +197,30 @@ def test_an_unknown_path_or_the_project_file_selects_everything(repo: Path, rela
     assert report.tests == ALL_TESTS
 
 
-def test_an_ignored_path_selects_nothing(repo: Path) -> None:
-    touch(repo, "notes/todo.txt")
-    report = select_affected(repo, "HEAD")
+def test_an_ignored_path_selects_nothing(select_repo: Path) -> None:
+    touch(select_repo, "notes/todo.txt")
+    report = select_affected(select_repo, "HEAD")
     assert not report.everything
     assert selected(report) == dict.fromkeys(selected(report), ())
 
 
-def test_a_deleted_module_falls_back_to_everything(repo: Path) -> None:
-    (repo / "lib/cleaning.py").unlink()
-    report = select_affected(repo, "HEAD")
+def test_a_deleted_module_falls_back_to_everything(select_repo: Path) -> None:
+    (select_repo / "lib/cleaning.py").unlink()
+    report = select_affected(select_repo, "HEAD")
     assert report.everything
     assert "deleted module" in report.reasons[0]
 
 
-def test_a_module_the_conftest_imports_selects_everything(repo: Path) -> None:
-    touch(repo, "lib/helpers.py")
-    report = select_affected(repo, "HEAD")
+def test_a_module_the_conftest_imports_selects_everything(select_repo: Path) -> None:
+    touch(select_repo, "lib/helpers.py")
+    report = select_affected(select_repo, "HEAD")
     assert report.everything
     assert report.reasons == ("tests/conftest.py imports a changed module",)
 
 
-def test_a_changed_test_selects_only_itself(repo: Path) -> None:
-    touch(repo, "tests/test_side.py")
-    assert selected(select_affected(repo, "HEAD")) == {
+def test_a_changed_test_selects_only_itself(select_repo: Path) -> None:
+    touch(select_repo, "tests/test_side.py")
+    assert selected(select_affected(select_repo, "HEAD")) == {
         "tasks": (),
         "genie_spaces": (),
         "dashboards": (),
@@ -229,38 +229,38 @@ def test_a_changed_test_selects_only_itself(repo: Path) -> None:
     }
 
 
-def test_test_data_selects_the_tests_of_its_folder(repo: Path) -> None:
-    touch(repo, "tests/data/sample.csv", "3,4\n")
-    assert select_affected(repo, "HEAD").tests == ("tests/data/test_sample.py",)
+def test_test_data_selects_the_tests_of_its_folder(select_repo: Path) -> None:
+    touch(select_repo, "tests/data/sample.csv", "3,4\n")
+    assert select_affected(select_repo, "HEAD").tests == ("tests/data/test_sample.py",)
 
 
-def test_a_file_a_test_names_selects_that_test(repo: Path) -> None:
-    touch(repo, "assets/readme.txt")
-    report = select_affected(repo, "HEAD")
+def test_a_file_a_test_names_selects_that_test(select_repo: Path) -> None:
+    touch(select_repo, "assets/readme.txt")
+    report = select_affected(select_repo, "HEAD")
     assert not report.everything
     assert report.tests == ("tests/test_assets.py",)
 
 
-def test_a_doc_change_selects_that_doc(repo: Path) -> None:
-    touch(repo, "docs/plain.md")
-    report = select_affected(repo, "HEAD")
+def test_a_doc_change_selects_that_doc(select_repo: Path) -> None:
+    touch(select_repo, "docs/plain.md")
+    report = select_affected(select_repo, "HEAD")
     assert not report.everything
     assert report.docs == ("docs/plain.md",)
     assert report.tasks == ()
 
 
-def test_an_untracked_module_counts_as_a_change(repo: Path) -> None:
-    write(repo, "lib/extra.py", "from lib.cleaning import tidy\n")
-    report = select_affected(repo, "HEAD")
+def test_an_untracked_module_counts_as_a_change(select_repo: Path) -> None:
+    write(select_repo, "lib/extra.py", "from lib.cleaning import tidy\n")
+    report = select_affected(select_repo, "HEAD")
     assert report.changed == ("lib/extra.py",)
     assert not report.everything
 
 
-def test_a_bad_base_ref_is_a_validation_error(repo: Path) -> None:
+def test_a_bad_base_ref_is_a_validation_error(select_repo: Path) -> None:
     with pytest.raises(ValidationError, match="git rev-parse failed"):
-        select_affected(repo, "no-such-ref")
+        select_affected(select_repo, "no-such-ref")
     with pytest.raises(ValidationError, match="invalid base ref"):
-        select_affected(repo, "--all")
+        select_affected(select_repo, "--all")
 
 
 def test_paths_outside_a_project_subdirectory_select_nothing(tmp_path: Path) -> None:
@@ -293,8 +293,10 @@ def test_the_affected_table_is_read_and_checked(tmp_path: Path) -> None:
         load_affected_settings(tmp_path)
 
 
-def test_a_global_glob_selects_everything(repo: Path) -> None:
-    write(repo, "ci/run.txt", "x")
-    report = select_affected(repo, "HEAD", AffectedSettings(always=("ci/**",), dashboards=("boards/overview.py",)))
+def test_a_global_glob_selects_everything(select_repo: Path) -> None:
+    write(select_repo, "ci/run.txt", "x")
+    report = select_affected(
+        select_repo, "HEAD", AffectedSettings(always=("ci/**",), dashboards=("boards/overview.py",))
+    )
     assert report.everything
     assert report.reasons == ("ci/run.txt: changes the whole project",)

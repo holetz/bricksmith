@@ -173,7 +173,7 @@ def _second_runner(clients: Clients) -> str:
 
 
 @pytest.fixture
-def queue(
+def task_queue_queue(
     remote_context: ExecutionContext, remote_clients: Clients, test_schema: str, tmp_path: Path
 ) -> Iterator[Queue]:
     table = f"{remote_context.catalog}.{test_schema}.task_queue"
@@ -184,40 +184,45 @@ def queue(
         found.stop()
 
 
-def test_two_workers_through_a_warehouse_and_spark_run_each_task_exactly_once(queue: Queue) -> None:
-    plan = queue.project({"a": ((), False), "b": (("a",), False), "c": (("a",), False), "d": (("b", "c"), False)})
+def test_two_workers_through_a_warehouse_and_spark_run_each_task_exactly_once(task_queue_queue: Queue) -> None:
+    plan = task_queue_queue.project(
+        {"a": ((), False), "b": (("a",), False), "c": (("a",), False), "d": (("b", "c"), False)}
+    )
 
-    workers = [queue.start("warehouse", "w-warehouse", 60), queue.start(queue.second, "w-second", 60)]
+    workers = [
+        task_queue_queue.start("warehouse", "w-warehouse", 60),
+        task_queue_queue.start(task_queue_queue.second, "w-second", 60),
+    ]
     summaries = [finish(w) for w in workers]
 
-    executed = queue.runs()
+    executed = task_queue_queue.runs()
     assert sorted(executed) == ["a", "b", "c", "d"]
     assert executed[0] == "a"
     assert executed.index("d") > max(executed.index("b"), executed.index("c"))
     assert sorted(t for s in summaries for t in s["ran"]) == [f"main.flow.{n}" for n in "abcd"]
-    assert {(r.state, r.claims, r.suspect) for r in queue.rows().values()} == {(SUCCEEDED, 1, False)}
-    assert queue_report(plan, queue.store, RUN).ok
+    assert {(r.state, r.claims, r.suspect) for r in task_queue_queue.rows().values()} == {(SUCCEEDED, 1, False)}
+    assert queue_report(plan, task_queue_queue.store, RUN).ok
 
 
-def test_a_killed_workers_task_is_taken_over_and_its_stale_token_is_refused(queue: Queue) -> None:
-    plan = queue.project({"a": ((), False), "slow": (("a",), True), "z": (("slow",), False)})
-    doomed = queue.start(queue.second, "doomed", 30)
+def test_a_killed_workers_task_is_taken_over_and_its_stale_token_is_refused(task_queue_queue: Queue) -> None:
+    plan = task_queue_queue.project({"a": ((), False), "slow": (("a",), True), "z": (("slow",), False)})
+    doomed = task_queue_queue.start(task_queue_queue.second, "doomed", 30)
     deadline = time.monotonic() + TIMEOUT
-    while "slow" not in queue.runs():
+    while "slow" not in task_queue_queue.runs():
         assert doomed.poll() is None, doomed.communicate()[1][-4000:]
         assert time.monotonic() < deadline, "the first worker never started the held task"
         time.sleep(1)
-    held = queue.rows()["slow"]
+    held = task_queue_queue.rows()["slow"]
     assert (held.state, held.owner) == (CLAIMED, "doomed")
 
     os.killpg(doomed.pid, signal.SIGKILL)
     doomed.communicate(timeout=60)
-    (queue.root / "release").write_text("", encoding="utf-8")
-    rescuer = finish(queue.start("warehouse", "rescuer", 30))
+    (task_queue_queue.root / "release").write_text("", encoding="utf-8")
+    rescuer = finish(task_queue_queue.start("warehouse", "rescuer", 30))
 
-    assert queue.runs() == ["a", "slow", "slow", "z"]
+    assert task_queue_queue.runs() == ["a", "slow", "slow", "z"]
     assert rescuer == {"ran": ["main.flow.slow", "main.flow.z"], "lost": []}
-    taken = queue.rows()["slow"]
+    taken = task_queue_queue.rows()["slow"]
     assert (taken.state, taken.owner, taken.claims, taken.reclaims, taken.suspect) == (
         SUCCEEDED,
         "rescuer",
@@ -227,8 +232,8 @@ def test_a_killed_workers_task_is_taken_over_and_its_stale_token_is_refused(queu
     )
 
     now = time.time()
-    queue.store.renew(held, fence=held.token, lease_until=now + 60, now=now)
-    queue.store.finish(held, fence=held.token, state=FAILED, result="", now=now)
-    after = queue.rows()["slow"]
+    task_queue_queue.store.renew(held, fence=held.token, lease_until=now + 60, now=now)
+    task_queue_queue.store.finish(held, fence=held.token, state=FAILED, result="", now=now)
+    after = task_queue_queue.rows()["slow"]
     assert (after.state, after.owner, after.token, after.updated) == (SUCCEEDED, "rescuer", taken.token, taken.updated)
-    assert queue_report(plan, queue.store, RUN).ok
+    assert queue_report(plan, task_queue_queue.store, RUN).ok

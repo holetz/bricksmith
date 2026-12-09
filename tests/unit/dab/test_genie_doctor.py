@@ -205,7 +205,7 @@ class Orders(Task):
 
 
 @pytest.fixture
-def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def genie_doctor_declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     for relative, text in {"catalogs/main/sales/orders.py": TASK, "genie/spaces.py": SPACES}.items():
@@ -230,27 +230,27 @@ def run_cli(
 
 
 def test_cli_exits_4_on_a_failed_check_and_names_every_code(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_doctor_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     stopped = FakeWorkspace([RemoteSpace("s1", "Sales")], {"w1": "STOPPED"})
-    code, payload = run_cli(declared, monkeypatch, capsys, stopped)
+    code, payload = run_cli(genie_doctor_declared, monkeypatch, capsys, stopped)
     assert code == 4
     assert [item["code"] for item in payload["checks"]] == list(doctor.CODES)
     assert payload["ok"] is False
 
 
 def test_cli_exits_0_when_nothing_failed_even_with_unconfirmed_checks(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_doctor_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, payload = run_cli(declared, monkeypatch, capsys, healthy_workspace())
+    code, payload = run_cli(genie_doctor_declared, monkeypatch, capsys, healthy_workspace())
     assert code == 0
     assert {item["status"] for item in payload["checks"]} == {"ok", "unknown"}
 
 
 def test_cli_refuses_an_undeclared_agent(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_doctor_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(doctor, "connect", lambda context: (healthy_workspace(), FakeGrants(FULL)))  # noqa: ARG005
-    code = main(["--profile", "p", "bundle", "genie-doctor", "nope", "--project", str(declared)])
+    code = main(["--profile", "p", "bundle", "genie-doctor", "nope", "--project", str(genie_doctor_declared)])
     assert code != 0
     assert "no genie space 'nope'" in capsys.readouterr().err

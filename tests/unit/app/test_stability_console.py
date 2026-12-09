@@ -177,7 +177,7 @@ def _args(**overrides: Any) -> argparse.Namespace:  # noqa: ANN401
 
 
 @pytest.fixture
-def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, _Sql]]:
+def stability_console_served(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, _Sql]]:
     sql, jobs = _Sql(), _Jobs()
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
@@ -197,8 +197,8 @@ def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[tuple[str, _Sql]]:
     sock.close()
 
 
-def test_a_real_request_round_trip(served: tuple[str, _Sql]) -> None:
-    url, sql = served
+def test_a_real_request_round_trip(stability_console_served: tuple[str, _Sql]) -> None:
+    url, sql = stability_console_served
     with urllib.request.urlopen(f"{url}/api/stability/status", timeout=5) as response:  # noqa: S310 - localhost
         assert response.status == 200 and response.headers["Cache-Control"] == "no-store"
         assert json.loads(response.read())["status"][0]["dataset"] == "orders"

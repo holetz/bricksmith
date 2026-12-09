@@ -28,7 +28,7 @@ NAMES = [n for n, _ in FEATURES]
 
 
 @pytest.fixture(scope="module")
-def fitted() -> tuple[LogitModel, list[dict[str, Any]]]:
+def logit_pyfunc_fitted() -> tuple[LogitModel, list[dict[str, Any]]]:
     rows = synthetic_rows(800)
     model = get_adapter("logit").train(SPEC, rows, {})
     assert isinstance(model, LogitModel)
@@ -46,8 +46,10 @@ def same_scores(got: Any, rows: list[dict[str, Any]], model: LogitModel) -> None
     assert got["prediction"].tolist() == [e["prediction"] for e in expected]
 
 
-def test_the_saved_directory_is_a_signed_pyfunc_model(fitted: tuple[LogitModel, list], tmp_path: Path) -> None:
-    model, rows = fitted
+def test_the_saved_directory_is_a_signed_pyfunc_model(
+    logit_pyfunc_fitted: tuple[LogitModel, list], tmp_path: Path
+) -> None:
+    model, rows = logit_pyfunc_fitted
     get_adapter("logit").save(model, tmp_path / "m", FEATURES, rows)
     info = mlflow.models.Model.load(str(tmp_path / "m"))
     flavor = info.flavors["python_function"]
@@ -73,15 +75,17 @@ def test_the_saved_directory_is_a_signed_pyfunc_model(fitted: tuple[LogitModel, 
     )
 
 
-def test_mlflow_pyfunc_scores_like_the_adapter(fitted: tuple[LogitModel, list], tmp_path: Path) -> None:
-    model, rows = fitted
+def test_mlflow_pyfunc_scores_like_the_adapter(logit_pyfunc_fitted: tuple[LogitModel, list], tmp_path: Path) -> None:
+    model, rows = logit_pyfunc_fitted
     get_adapter("logit").save(model, tmp_path / "m", FEATURES, rows)
     loaded = pyfunc.load_model(str(tmp_path / "m"))
     same_scores(loaded.predict(frame(rows)), rows, model)
 
 
-def test_the_pyfunc_refuses_a_missing_or_null_feature(fitted: tuple[LogitModel, list], tmp_path: Path) -> None:
-    model, rows = fitted
+def test_the_pyfunc_refuses_a_missing_or_null_feature(
+    logit_pyfunc_fitted: tuple[LogitModel, list], tmp_path: Path
+) -> None:
+    model, rows = logit_pyfunc_fitted
     get_adapter("logit").save(model, tmp_path / "m", FEATURES, rows)
     scorer = logit_pyfunc.load_pyfunc(str(tmp_path / "m" / PARAMS_FILE))
     with pytest.raises(ValueError, match="lacks features: x2"):

@@ -168,57 +168,69 @@ def staging_schema(remote_context: ExecutionContext, remote_clients: Clients, te
 
 
 @pytest.fixture
-def env(
+def publish_staged_env(
     remote_context: ExecutionContext, remote_clients: Clients, test_schema: str, staging_schema: str, tmp_path: Path
 ) -> Env:
     del staging_schema  # requested for its teardown
     return Env(remote_context, remote_clients, test_schema, tmp_path)
 
 
-def test_a_staged_run_leaves_the_consumed_tables_alone(env: Env) -> None:
-    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
+def test_a_staged_run_leaves_the_consumed_tables_alone(publish_staged_env: Env) -> None:
+    before = {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    }
 
-    env.stage()
+    publish_staged_env.stage()
 
-    assert {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)} == before
-    assert env.rows(env.raw_wip) == [(1, "new"), (2, None), (3, "new")]
-    assert env.rows(env.totals_wip) == [(1, "new"), (2, None)]
-    assert json.loads((env.root / "run.json").read_text(encoding="utf-8"))
+    assert {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    } == before
+    assert publish_staged_env.rows(publish_staged_env.raw_wip) == [(1, "new"), (2, None), (3, "new")]
+    assert publish_staged_env.rows(publish_staged_env.totals_wip) == [(1, "new"), (2, None)]
+    assert json.loads((publish_staged_env.root / "run.json").read_text(encoding="utf-8"))
 
 
-def test_a_held_group_publishes_only_after_release(env: Env) -> None:
-    plan = env.stage()
-    seeded = {t: env.rows(t) for t in (env.raw, env.totals)}
+def test_a_held_group_publishes_only_after_release(publish_staged_env: Env) -> None:
+    plan = publish_staged_env.stage()
+    seeded = {t: publish_staged_env.rows(t) for t in (publish_staged_env.raw, publish_staged_env.totals)}
 
-    report, hold, notify = env.held(plan)
+    report, hold, notify = publish_staged_env.held(plan)
 
     assert _json(hold)["state"] == "held"
     assert _notices(notify) == ["held"]
-    assert {t: env.rows(t) for t in (env.raw, env.totals)} == seeded
-    assert env.rows(env.raw_wip) == [(1, "new"), (2, None), (3, "new")]
+    assert {t: publish_staged_env.rows(t) for t in (publish_staged_env.raw, publish_staged_env.totals)} == seeded
+    assert publish_staged_env.rows(publish_staged_env.raw_wip) == [(1, "new"), (2, None), (3, "new")]
 
     release = ["--hold", str(hold), "--by", "test-reviewer", "--reason", "null notes are expected here"]
-    assert env.cli("publish", "release", *env.project, *release, "--notify", str(notify)) == EXIT_OK
+    assert (
+        publish_staged_env.cli("publish", "release", *publish_staged_env.project, *release, "--notify", str(notify))
+        == EXIT_OK
+    )
     assert _json(hold)["state"] == "released"
 
-    record = env.root / "record.json"
+    record = publish_staged_env.root / "record.json"
     gated = ["--gate-report", str(report), "--hold", str(hold), "--notify", str(notify)]
-    assert env.publish(plan, *gated, "--apply", "--out", str(record)) == EXIT_OK
+    assert publish_staged_env.publish(plan, *gated, "--apply", "--out", str(record)) == EXIT_OK
 
     assert _json(record)["outcome"] == "published"
-    assert env.rows(env.raw) == [(1, "new"), (2, None), (3, "new")]
-    assert env.rows(env.totals) == [(1, "new"), (2, None)]
+    assert publish_staged_env.rows(publish_staged_env.raw) == [(1, "new"), (2, None), (3, "new")]
+    assert publish_staged_env.rows(publish_staged_env.totals) == [(1, "new"), (2, None)]
     assert _json(hold)["state"] == "published"
     assert _notices(notify) == ["held", "released", "published"]
 
 
-def test_an_injected_swap_failure_undoes_the_group(env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
-    plan = env.stage()
-    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
-    monkeypatch.setattr(publish_cli, "publisher_factory", lambda _context: FailingSecondSwap(env.spark))
-    record = env.root / "record.json"
+def test_an_injected_swap_failure_undoes_the_group(publish_staged_env: Env, monkeypatch: pytest.MonkeyPatch) -> None:
+    plan = publish_staged_env.stage()
+    before = {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    }
+    monkeypatch.setattr(publish_cli, "publisher_factory", lambda _context: FailingSecondSwap(publish_staged_env.spark))
+    record = publish_staged_env.root / "record.json"
 
-    assert env.publish(plan, "--apply", "--out", str(record)) == EXIT_RUN_FAILED
+    assert publish_staged_env.publish(plan, "--apply", "--out", str(record)) == EXIT_RUN_FAILED
 
     written = _json(record)
     assert written["outcome"] == "rolled_back"
@@ -228,59 +240,84 @@ def test_an_injected_swap_failure_undoes_the_group(env: Env, monkeypatch: pytest
     assert states == {first: "restored", second: "unchanged"}
     recorded = {d["consumed"]: d["previous_version"] for d in written["destinations"]}
     assert recorded == {t: v for t, (_, v) in before.items()}
-    assert {t: env.rows(t) for t in (env.raw, env.totals)} == {t: rows for t, (rows, _) in before.items()}
-    assert env.version(second) == before[second][1]
-    assert env.version(first) > before[first][1]  # the swap and the restore are versions of their own
+    assert {t: publish_staged_env.rows(t) for t in (publish_staged_env.raw, publish_staged_env.totals)} == {
+        t: rows for t, (rows, _) in before.items()
+    }
+    assert publish_staged_env.version(second) == before[second][1]
+    assert publish_staged_env.version(first) > before[first][1]  # the swap and the restore are versions of their own
 
 
-def test_rollback_returns_a_published_group_to_the_recorded_versions(env: Env) -> None:
-    plan = env.stage()
-    seeded_raw, seeded_version = env.rows(env.raw), env.version(env.raw)
-    env.spark.sql(f"DROP TABLE {env.totals}")  # a destination that did not exist before the publication
-    record = env.root / "record.json"
+def test_rollback_returns_a_published_group_to_the_recorded_versions(publish_staged_env: Env) -> None:
+    plan = publish_staged_env.stage()
+    seeded_raw, seeded_version = (
+        publish_staged_env.rows(publish_staged_env.raw),
+        publish_staged_env.version(publish_staged_env.raw),
+    )
+    publish_staged_env.spark.sql(
+        f"DROP TABLE {publish_staged_env.totals}"
+    )  # a destination that did not exist before the publication
+    record = publish_staged_env.root / "record.json"
 
-    assert env.publish(plan, "--apply", "--out", str(record)) == EXIT_OK
+    assert publish_staged_env.publish(plan, "--apply", "--out", str(record)) == EXIT_OK
     assert _json(record)["outcome"] == "published"
-    assert env.rows(env.totals) == [(1, "new"), (2, None)]
+    assert publish_staged_env.rows(publish_staged_env.totals) == [(1, "new"), (2, None)]
     recorded = {d["consumed"]: d["previous_version"] for d in _json(record)["destinations"]}
-    assert recorded == {env.raw: seeded_version, env.totals: None}
+    assert recorded == {publish_staged_env.raw: seeded_version, publish_staged_env.totals: None}
 
-    assert env.cli("publish", "rollback", str(record), *env.project, "--apply") == EXIT_OK
+    assert publish_staged_env.cli("publish", "rollback", str(record), *publish_staged_env.project, "--apply") == EXIT_OK
 
     states = {d["consumed"]: d["state"] for d in _json(record)["destinations"]}
-    assert (_json(record)["outcome"], states) == ("rolled_back", {env.raw: "restored", env.totals: "dropped"})
-    assert env.rows(env.raw) == seeded_raw
-    assert not env.spark.catalog.tableExists(env.totals)
+    assert (_json(record)["outcome"], states) == (
+        "rolled_back",
+        {publish_staged_env.raw: "restored", publish_staged_env.totals: "dropped"},
+    )
+    assert publish_staged_env.rows(publish_staged_env.raw) == seeded_raw
+    assert not publish_staged_env.spark.catalog.tableExists(publish_staged_env.totals)
 
 
-def test_a_discarded_group_drops_its_staging_tables_only(env: Env) -> None:
-    plan = env.stage()
-    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
-    _, hold, _ = env.held(plan)
+def test_a_discarded_group_drops_its_staging_tables_only(publish_staged_env: Env) -> None:
+    plan = publish_staged_env.stage()
+    before = {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    }
+    _, hold, _ = publish_staged_env.held(plan)
 
     decision = ["--hold", str(hold), "--by", "test-reviewer", "--reason", "the staged notes are wrong"]
-    assert env.cli("publish", "discard", *env.project, *decision, "--apply") == EXIT_OK
+    assert publish_staged_env.cli("publish", "discard", *publish_staged_env.project, *decision, "--apply") == EXIT_OK
 
     assert _json(hold)["state"] == "discarded"
-    assert not env.spark.catalog.tableExists(env.raw_wip)
-    assert not env.spark.catalog.tableExists(env.totals_wip)
-    assert {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)} == before
+    assert not publish_staged_env.spark.catalog.tableExists(publish_staged_env.raw_wip)
+    assert not publish_staged_env.spark.catalog.tableExists(publish_staged_env.totals_wip)
+    assert {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    } == before
 
 
 def test_a_short_table_retention_refuses_the_publication_before_any_swap(
-    env: Env, capsys: pytest.CaptureFixture[str]
+    publish_staged_env: Env, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    plan = env.stage()
-    env.spark.sql(f"ALTER TABLE {env.raw} SET TBLPROPERTIES ('delta.deletedFileRetentionDuration' = 'interval 1 days')")
-    before = {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)}
-    (env.root / "bricksmith.toml").write_text("[publish]\nmin_retention_days = 2\n", encoding="utf-8")
-    record = env.root / "record.json"
+    plan = publish_staged_env.stage()
+    publish_staged_env.spark.sql(
+        f"ALTER TABLE {publish_staged_env.raw} "
+        "SET TBLPROPERTIES ('delta.deletedFileRetentionDuration' = 'interval 1 days')"
+    )
+    before = {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    }
+    (publish_staged_env.root / "bricksmith.toml").write_text("[publish]\nmin_retention_days = 2\n", encoding="utf-8")
+    record = publish_staged_env.root / "record.json"
     capsys.readouterr()  # only the publication's own output is judged
 
-    assert env.publish(plan, "--apply", "--out", str(record)) == EXIT_VALIDATION
+    assert publish_staged_env.publish(plan, "--apply", "--out", str(record)) == EXIT_VALIDATION
 
     refusal = "".join(capsys.readouterr())
-    assert f"{env.raw} (1 days)" in refusal  # read from the table's own properties
-    assert env.totals not in refusal  # Delta's defaults (30 and 7 days) pass the declared 2
+    assert f"{publish_staged_env.raw} (1 days)" in refusal  # read from the table's own properties
+    assert publish_staged_env.totals not in refusal  # Delta's defaults (30 and 7 days) pass the declared 2
     assert not record.exists()
-    assert {t: (env.rows(t), env.version(t)) for t in (env.raw, env.totals)} == before
+    assert {
+        t: (publish_staged_env.rows(t), publish_staged_env.version(t))
+        for t in (publish_staged_env.raw, publish_staged_env.totals)
+    } == before

@@ -158,7 +158,7 @@ def test_a_disallowed_compute_is_refused_by_the_compute_policy(tmp_path: Path) -
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, RowsIO]:
+def submit_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, RowsIO]:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -177,9 +177,9 @@ def saved_sheet(root: Path, monkeypatch: pytest.MonkeyPatch, *fresh_periods: str
 
 
 def test_run_submit_previews_by_default_and_submits_nothing(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    submit_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, _ = project
+    root, _ = submit_project
     monkeypatch.setattr(service, "past_durations", lambda _project: {"main.sales.monthly_sales": 120.0})
     out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28")
     (root / "bricksmith.toml").write_text(f'[bundle]\nwheel = "{WHEEL}"\n', encoding="utf-8")
@@ -198,9 +198,9 @@ def test_run_submit_previews_by_default_and_submits_nothing(
 
 
 def test_run_submit_apply_submits_once_and_refuses_the_duplicate(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    submit_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, _ = project
+    root, _ = submit_project
     out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28")
     submitter = FakeSubmitter()
     monkeypatch.setattr(launcher, "sdk_submitter", lambda _context: submitter)
@@ -215,9 +215,9 @@ def test_run_submit_apply_submits_once_and_refuses_the_duplicate(
 
 
 def test_run_submit_preview_reports_what_apply_would_refuse(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    submit_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, _ = project
+    root, _ = submit_project
     out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28", "2026-03-31")
     capsys.readouterr()
     assert main(["run", "submit", "--project", str(root), "--sheet", str(out), "--target", "dev"]) == EXIT_VALIDATION
@@ -227,9 +227,9 @@ def test_run_submit_preview_reports_what_apply_would_refuse(
 
 
 def test_the_entrypoint_runs_a_saved_sheet_under_its_ceiling(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
+    submit_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, io = project
+    root, io = submit_project
     out = saved_sheet(root, monkeypatch, "2026-01-31", "2026-02-28")
     seen: list[object] = []
     original = service.apply_plan
@@ -245,9 +245,9 @@ def test_the_entrypoint_runs_a_saved_sheet_under_its_ceiling(
 
 
 def test_the_entrypoint_refuses_a_sheet_whose_verdict_is_not_run(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
+    submit_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, io = project
+    root, io = submit_project
     fresh(monkeypatch, "2026-01-31", "2026-02-28", "2026-03-31")
     out = root / "sheet.json"
     assert main(["run", "plan", "--project", str(root), "--period", RANGE, "--sheet", "--out", str(out)]) == EXIT_OK
