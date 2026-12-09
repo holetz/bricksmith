@@ -1,0 +1,1 @@
+CI no longer waits on an apt mirror for Playwright's system libraries: the `checks` job caches the browser and the `.deb` archives on the Playwright version and installs through `scripts/ci_playwright_deps.sh`, which downloads only on a cold cache. `BRICKSMITH_REQUIRE_BROWSER=1` still fails the suite when a library is missing, and no time limit changed.
