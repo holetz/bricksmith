@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import itertools
+
 import pytest
 
 from bricksmith.consumption import (
@@ -42,8 +44,85 @@ def test_table_outside_scope_fails() -> None:
 
 def test_scope_is_a_prefix_not_a_substring() -> None:
     assert in_scope("serve.panels.orders", ["serve.panels"])
-    assert in_scope("SERVE.PANELS", ["serve.panels"])
+    assert in_scope("SERVE.PANELS.ORDERS", ["serve.panels"])
+    assert not in_scope("SERVE.PANELS", ["serve.panels"])  # two parts name no catalog: not proven in scope
     assert not in_scope("serve.panels_extra.orders", ["serve.panels"])
+
+
+ROUND_SIX = KindConfig(scopes=("main.ok",))
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT a FROM main.ok",
+        "SELECT a FROM `main.ok`.t",
+        "SELECT a FROM main.`ok.t`",
+        "SELECT a FROM main.ok.t.x",
+        "SELECT a FROM IDENTIFIER('`main.ok`.t')",
+    ],
+)
+def test_a_name_whose_parts_cannot_be_counted_under_the_scope_is_not_verified(sql: str) -> None:
+    config = parse_config({"dashboards": [], "dashboard": {"scopes": ["main.ok"]}})
+    report = run_check(config, [_dashboard(("d", sql))])
+    (verdict,) = report.verdicts
+    assert verdict.verdict == "not_verified"
+    assert verdict.unresolved
+    assert report.ok is False
+
+
+@pytest.mark.parametrize(
+    ("sql", "expected"),
+    [
+        ("SELECT a FROM main.ok.t", "passed"),
+        ("SELECT a FROM `main`.`ok`.`t`", "passed"),
+        ("SELECT a FROM MAIN.OK.T", "passed"),
+        ("SELECT a AS `x.y` FROM main.ok.t", "passed"),
+        ("SELECT a FROM ok.t", "failed"),
+        ("SELECT a FROM raw.x.y", "failed"),
+        ("SELECT a FROM main.okx.t", "failed"),
+    ],
+)
+def test_three_counted_parts_place_a_name(sql: str, expected: str) -> None:
+    assert check_consumer(_dashboard(("d", sql)), ROUND_SIX).verdict == expected
+
+
+def test_scopes_of_one_two_and_three_parts_place_three_part_names() -> None:
+    assert in_scope("main.ok.t", ["main"])
+    assert in_scope("main.ok.t", ["main.ok"])
+    assert in_scope("main.ok.t", ["main.ok.t"])
+    for name in ("main", "main.ok", "ok.t", "t", "main.ok.t.x", "`main.ok`.t"):
+        assert not in_scope(name, ["main", "main.ok", "main.ok.t"])
+
+
+def test_literal_tables_with_two_parts_are_not_verified() -> None:
+    consumer = Consumer(id="m", kind="semantic_model", tables=("serve.panels",))
+    verdict = check_consumer(consumer, SCOPES)
+    assert verdict.verdict == "not_verified"
+    assert verdict.unresolved
+
+
+def _old_in_scope(table: str, scopes: list[str]) -> bool:
+    name = table.lower()
+    return any(name == scope.lower() or name.startswith(scope.lower() + ".") for scope in scopes)
+
+
+_PARTS = ("main", "ok", "t", "`ok.t`", "`main.ok`", "OK", "x")
+
+
+@pytest.mark.parametrize("scope", ["main", "main.ok", "main.ok.t", "ok", "ok.t"])
+def test_nothing_the_old_textual_rule_failed_passes_or_weakens(scope: str) -> None:
+    kind = KindConfig(scopes=(scope,))
+    for size in range(1, 5):
+        for parts in itertools.product(_PARTS, repeat=size):
+            name = ".".join(parts)
+            sql = f"SELECT a FROM {name}"  # noqa: S608 - synthetic SQL, only read offline
+            verdict = check_consumer(_dashboard(("d", sql)), kind).verdict
+            if not _old_in_scope(name.replace("`", ""), [scope]):
+                assert verdict == "failed", name
+            elif verdict == "passed":
+                assert size == 3, name
+                assert not any("`" in part and "." in part for part in parts), name
 
 
 def test_join_and_aggregation_fail() -> None:
