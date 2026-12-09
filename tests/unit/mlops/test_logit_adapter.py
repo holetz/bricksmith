@@ -57,15 +57,17 @@ def synthetic_rows(n: int = 4000, seed: int = 7) -> list[dict[str, Any]]:
 
 
 @pytest.fixture(scope="module")
-def fitted() -> tuple[LogitModel, list[dict[str, Any]]]:
+def logit_adapter_fitted() -> tuple[LogitModel, list[dict[str, Any]]]:
     rows = synthetic_rows()
     model = get_adapter("logit").train(SPEC, rows, {})
     assert isinstance(model, LogitModel)
     return model, rows
 
 
-def test_the_fit_recovers_the_true_coefficients_with_wald_inference(fitted: tuple[LogitModel, list]) -> None:
-    model, _ = fitted
+def test_the_fit_recovers_the_true_coefficients_with_wald_inference(
+    logit_adapter_fitted: tuple[LogitModel, list],
+) -> None:
+    model, _ = logit_adapter_fitted
     table = {row["term"]: row for row in model.coefficient_table()}
     assert list(table) == [INTERCEPT, "x1", "x2", "noise", "flag"]
     for term, truth in {**TRUE, "flag": 0.4}.items():
@@ -79,9 +81,9 @@ def test_the_fit_recovers_the_true_coefficients_with_wald_inference(fitted: tupl
 
 
 def test_estimates_solve_the_score_equation_and_errors_match_the_fisher_information(
-    fitted: tuple[LogitModel, list],
+    logit_adapter_fitted: tuple[LogitModel, list],
 ) -> None:
-    model, rows = fitted
+    model, rows = logit_adapter_fitted
     x = np.array([[1.0, r["x1"], r["x2"], r["noise"], float(r["flag"])] for r in rows])
     y = np.array([r["y"] for r in rows], dtype=float)
     p = 1 / (1 + np.exp(-(x @ np.array(model.estimates))))
@@ -92,8 +94,8 @@ def test_estimates_solve_the_score_equation_and_errors_match_the_fisher_informat
     assert model.rows == len(rows) and model.log_likelihood < 0  # noqa: PT018
 
 
-def test_alpha_sets_the_confidence_level(fitted: tuple[LogitModel, list]) -> None:
-    model, rows = fitted
+def test_alpha_sets_the_confidence_level(logit_adapter_fitted: tuple[LogitModel, list]) -> None:
+    model, rows = logit_adapter_fitted
     narrow = get_adapter("logit").train(SPEC, rows, {"alpha": 0.5})
     assert isinstance(narrow, LogitModel)
     wide, tight = model.coefficient_table()[1], narrow.coefficient_table()[1]
@@ -101,8 +103,10 @@ def test_alpha_sets_the_confidence_level(fitted: tuple[LogitModel, list]) -> Non
     assert tight["estimate"] == pytest.approx(wide["estimate"])
 
 
-def test_the_adapter_follows_the_protocol_round_trip(fitted: tuple[LogitModel, list], tmp_path: Path) -> None:
-    model, rows = fitted
+def test_the_adapter_follows_the_protocol_round_trip(
+    logit_adapter_fitted: tuple[LogitModel, list], tmp_path: Path
+) -> None:
+    model, rows = logit_adapter_fitted
     adapter: ModelAdapter = get_adapter("logit")
     features = contract_of(SPEC)
     metrics = adapter.evaluate(model, features, "y", rows)
@@ -133,8 +137,8 @@ def test_a_training_run_logs_the_coefficient_table(tmp_path: Path) -> None:
     assert result.metadata.metrics["evaluation"]["rows"] == 200
 
 
-def test_refusals(fitted: tuple[LogitModel, list]) -> None:
-    _, rows = fitted
+def test_refusals(logit_adapter_fitted: tuple[LogitModel, list]) -> None:
+    _, rows = logit_adapter_fitted
     adapter = get_adapter("logit")
     features = contract_of(SPEC)
     with pytest.raises(ModelError, match="both classes"):

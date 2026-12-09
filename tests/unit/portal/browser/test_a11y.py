@@ -8,8 +8,8 @@ import pytest
 from playwright.sync_api import expect
 
 from bricksmith.portal.registry import Registry
+from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.a11y import AllPanels, violations
-from tests.unit.portal.browser.conftest import Page, new_context
 
 if TYPE_CHECKING:
     from collections.abc import Iterator

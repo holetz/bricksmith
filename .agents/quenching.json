@@ -112,7 +112,9 @@
     ],
     "proofExclusions": [
       "examples",
-      "jvm"
+      "jvm",
+      "desktop",
+      "template"
     ],
     "cost": {
       "tempRoot": "isolated",

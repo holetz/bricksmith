@@ -117,7 +117,7 @@ def test_on_behalf_of_listens_for_the_proxy(monkeypatch: pytest.MonkeyPatch) -> 
 
 
 @pytest.fixture
-def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
+def app_cli_served(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     sock = socket.socket()
     sock.bind(("127.0.0.1", 0))
     port = sock.getsockname()[1]
@@ -135,15 +135,15 @@ def served(monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     sock.close()
 
 
-def test_a_real_request_round_trip(served: str) -> None:
-    with urllib.request.urlopen(f"{served}/", timeout=5) as page:  # noqa: S310 - localhost
+def test_a_real_request_round_trip(app_cli_served: str) -> None:
+    with urllib.request.urlopen(f"{app_cli_served}/", timeout=5) as page:  # noqa: S310 - localhost
         assert page.status == 200 and b"/static/js/main.js" in page.read()
-    with urllib.request.urlopen(f"{served}/api/overview", timeout=5) as response:  # noqa: S310
+    with urllib.request.urlopen(f"{app_cli_served}/api/overview", timeout=5) as response:  # noqa: S310
         assert response.headers["Cache-Control"] == "no-store"
         assert json.loads(response.read())["monitors"]["stability"][0]["dataset"] == "orders"
     # No body: the server refuses before reading one, and on Windows the unread bytes reset the connection.
     request = urllib.request.Request(  # noqa: S310
-        f"{served}/api/stability/mark", data=b"", headers={"Content-Type": "text/plain"}, method="POST"
+        f"{app_cli_served}/api/stability/mark", data=b"", headers={"Content-Type": "text/plain"}, method="POST"
     )
     with pytest.raises(urllib.error.HTTPError) as refused:
         urllib.request.urlopen(request, timeout=5)  # noqa: S310

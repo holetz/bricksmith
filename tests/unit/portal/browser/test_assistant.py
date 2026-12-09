@@ -13,11 +13,14 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
+
+
+PORTAL_FIXTURE = "assistant_portal"  # the portal the shared ``page`` fixture signs in to
 
 
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[AssistantHarness]:
+def assistant_portal(tmp_path: Path) -> Iterator[AssistantHarness]:
     """The portal over the fake provider, on its own port (shadows the shell's fixture)."""
     started = AssistantHarness(tmp_path).start()
     yield started

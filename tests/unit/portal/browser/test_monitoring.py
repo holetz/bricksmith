@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 TOKEN = "c" * 40
 TABLES = {"monitoring": {"scope": "main.mon", "settings_table": "main.mon.settings"}}
@@ -81,8 +81,11 @@ def monitored(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Monit
     started.stop()
 
 
+PORTAL_FIXTURE = "monitoring_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(monitored: Monitoring) -> Monitoring:
+def monitoring_portal(monitored: Monitoring) -> Monitoring:
     """Alias the monitoring portal as the ``portal`` the shared ``page`` fixture signs in to."""
     return monitored
 

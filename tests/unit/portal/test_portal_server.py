@@ -76,12 +76,12 @@ class Missing(Panel):
 
 
 @pytest.fixture
-def queue() -> Queue:
+def portal_server_queue() -> Queue:
     return Queue()
 
 
-def _local(tmp_path: Path, queue: Queue, **options: Any) -> TestClient:  # noqa: ANN401
-    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(queue), Point(Missing())])
+def _local(tmp_path: Path, portal_server_queue: Queue, **options: Any) -> TestClient:  # noqa: ANN401
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(portal_server_queue), Point(Missing())])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(refresh_seconds=30), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"), **options,
@@ -90,15 +90,19 @@ def _local(tmp_path: Path, queue: Queue, **options: Any) -> TestClient:  # noqa:
     return TestClient(app, base_url=f"http://{HOST}")
 
 
-def test_health_answers_without_a_session_and_everything_else_needs_one(tmp_path: Path, queue: Queue) -> None:
-    client = _local(tmp_path, queue)
+def test_health_answers_without_a_session_and_everything_else_needs_one(
+    tmp_path: Path, portal_server_queue: Queue
+) -> None:
+    client = _local(tmp_path, portal_server_queue)
     assert client.get("/api/health").json() == {"ok": True, "mode": "local"}
     assert client.get("/api/summary").status_code == 401
     assert client.get("/api/health", headers={"host": "evil.example:9000"}).status_code == 403
 
 
-def test_panels_list_declarations_with_summaries_sections_and_settings(tmp_path: Path, queue: Queue) -> None:
-    body = _local(tmp_path, queue).get("/api/panels", headers=BEARER).json()
+def test_panels_list_declarations_with_summaries_sections_and_settings(
+    tmp_path: Path, portal_server_queue: Queue
+) -> None:
+    body = _local(tmp_path, portal_server_queue).get("/api/panels", headers=BEARER).json()
     assert body["project"] == tmp_path.name
     assert body["sections"] == ["overview", "work", "engineering", "data", "ai", "support"]
     assert body["refresh_seconds"] == 30
@@ -112,8 +116,8 @@ def test_panels_list_declarations_with_summaries_sections_and_settings(tmp_path:
     }  # fmt: skip
 
 
-def test_summary_and_inbox_are_the_trays_aggregate(tmp_path: Path, queue: Queue) -> None:
-    client = _local(tmp_path, queue)
+def test_summary_and_inbox_are_the_trays_aggregate(tmp_path: Path, portal_server_queue: Queue) -> None:
+    client = _local(tmp_path, portal_server_queue)
     summary = client.get("/api/summary", headers=BEARER).json()
     assert summary["state"] == "attention"
     assert summary["waiting"] == 1
@@ -123,8 +127,8 @@ def test_summary_and_inbox_are_the_trays_aggregate(tmp_path: Path, queue: Queue)
     assert client.get("/api/inbox", headers=BEARER).json()["items"][0]["href"] == "#/queue/a"
 
 
-def test_summary_carries_the_effective_notifications_setting(tmp_path: Path, queue: Queue) -> None:
-    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(queue)])
+def test_summary_carries_the_effective_notifications_setting(tmp_path: Path, portal_server_queue: Queue) -> None:
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(portal_server_queue)])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(notifications=False), allowed_hosts=(HOST,),
         session=Session(TOKEN), access=Access(local_author="ana@example.com"),
@@ -134,8 +138,8 @@ def test_summary_carries_the_effective_notifications_setting(tmp_path: Path, que
     assert summary["notifications"] is False
 
 
-def test_reads_answer_refuse_unknown_and_turn_failures_into_unknown(tmp_path: Path, queue: Queue) -> None:
-    client = _local(tmp_path, queue)
+def test_reads_answer_refuse_unknown_and_turn_failures_into_unknown(tmp_path: Path, portal_server_queue: Queue) -> None:
+    client = _local(tmp_path, portal_server_queue)
     assert client.get("/api/panels/queue/rows?q=x", headers=BEARER).json() == {"rows": ["x"]}
     assert client.get("/api/panels/queue/other", headers=BEARER).status_code == 404
     assert client.get("/api/panels/nothing/rows", headers=BEARER).status_code == 404
@@ -147,28 +151,35 @@ def test_reads_answer_refuse_unknown_and_turn_failures_into_unknown(tmp_path: Pa
     assert failed.json() == {"error": "the read failed: RuntimeError", "state": "unknown"}
 
 
-def test_reads_are_cached_per_identity_when_a_cache_is_on(tmp_path: Path, queue: Queue) -> None:
-    client = _local(tmp_path, queue, cache=ReadCache())
+def test_reads_are_cached_per_identity_when_a_cache_is_on(tmp_path: Path, portal_server_queue: Queue) -> None:
+    client = _local(tmp_path, portal_server_queue, cache=ReadCache())
     first = client.get("/api/panels/queue/rows?q=x", headers=BEARER)
     second = client.get("/api/panels/queue/rows?q=x", headers=BEARER)
     assert (first.headers["x-cache"], second.headers["x-cache"]) == ("miss", "hit")
-    assert queue.calls == 1
+    assert portal_server_queue.calls == 1
 
 
 def test_writes_are_refused_read_only_or_absent_and_audited(
-    tmp_path: Path, queue: Queue, caplog: pytest.LogCaptureFixture
+    tmp_path: Path, portal_server_queue: Queue, caplog: pytest.LogCaptureFixture
 ) -> None:
     headers = {**BEARER, "content-type": "application/json"}
     with caplog.at_level(logging.INFO, logger="bricksmith.app.audit"):
-        assert _local(tmp_path, queue).post("/api/panels/queue/rows", headers=headers, content="{}").status_code == 404
-        refused = _local(tmp_path, queue, read_only=True).post("/api/panels/queue/x", headers=headers, content="{}")
+        assert (
+            _local(tmp_path, portal_server_queue)
+            .post("/api/panels/queue/rows", headers=headers, content="{}")
+            .status_code
+            == 404
+        )
+        refused = _local(tmp_path, portal_server_queue, read_only=True).post(
+            "/api/panels/queue/x", headers=headers, content="{}"
+        )
     assert refused.status_code == 403
     assert refused.json()["error"] == "the portal is read-only"
     assert "route=POST /api/panels/queue/x outcome=403" in caplog.text
 
 
-def test_screens_and_static_files_are_served(tmp_path: Path, queue: Queue) -> None:
-    client = _local(tmp_path, queue)
+def test_screens_and_static_files_are_served(tmp_path: Path, portal_server_queue: Queue) -> None:
+    client = _local(tmp_path, portal_server_queue)
     screen = client.get("/screens/queue.js", headers=BEARER)
     assert screen.status_code == 200
     assert screen.headers["content-type"].startswith("text/javascript")
@@ -177,8 +188,8 @@ def test_screens_and_static_files_are_served(tmp_path: Path, queue: Queue) -> No
     assert client.get("/static/vendor/manifest.json").status_code == 401
 
 
-def test_app_mode_takes_the_forwarded_identity_and_roles(tmp_path: Path, queue: Queue) -> None:
-    registry = Registry.load(builtins=(), plugins=[Point(queue)])
+def test_app_mode_takes_the_forwarded_identity_and_roles(tmp_path: Path, portal_server_queue: Queue) -> None:
+    registry = Registry.load(builtins=(), plugins=[Point(portal_server_queue)])
     access = Access({"viewer": ("readers",)}, groups_for=lambda token: ["readers"] if token == "good" else [])  # noqa: S105
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), on_behalf_of=True, access=access
@@ -200,8 +211,8 @@ def test_a_local_portal_needs_a_session(tmp_path: Path) -> None:
         create_portal(Registry([]), project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,))
 
 
-def test_the_shell_page_kit_and_about_screen_are_served(tmp_path: Path, queue: Queue) -> None:
-    client = _local(tmp_path, queue)
+def test_the_shell_page_kit_and_about_screen_are_served(tmp_path: Path, portal_server_queue: Queue) -> None:
+    client = _local(tmp_path, portal_server_queue)
     page = client.get("/", headers=BEARER)
     assert page.status_code == 200
     assert '<script type="module" src="/static/js/shell.js"></script>' in page.text
@@ -256,8 +267,8 @@ def settle(pending: int) -> Callable[[Collection[Future[Summary]], float], None]
     return wait_for
 
 
-def _with_slow(tmp_path: Path, queue: Queue, slow: Slow) -> TestClient:
-    registry = Registry.load(builtins=(), plugins=[Point(queue), Point(slow)])
+def _with_slow(tmp_path: Path, portal_server_queue: Queue, slow: Slow) -> TestClient:
+    registry = Registry.load(builtins=(), plugins=[Point(portal_server_queue), Point(slow)])
     app = create_portal(
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN),
         access=Access(local_author="ana@example.com"),
@@ -268,9 +279,9 @@ def _with_slow(tmp_path: Path, queue: Queue, slow: Slow) -> TestClient:
     return TestClient(app, base_url=f"http://{HOST}")
 
 
-def test_a_slow_panel_never_blocks_the_panel_list_or_the_summary(tmp_path: Path, queue: Queue) -> None:
+def test_a_slow_panel_never_blocks_the_panel_list_or_the_summary(tmp_path: Path, portal_server_queue: Queue) -> None:
     slow = Slow()
-    client = _with_slow(tmp_path, queue, slow)
+    client = _with_slow(tmp_path, portal_server_queue, slow)
     panels = {p["id"]: p for p in client.get("/api/panels", headers=BEARER).json()["panels"]}
     summary = client.get("/api/summary", headers=BEARER).json()
     assert panels["slow"]["summary"]["pending"] is True
@@ -286,19 +297,19 @@ def test_a_slow_panel_never_blocks_the_panel_list_or_the_summary(tmp_path: Path,
     assert slow.calls == 1
 
 
-def test_a_write_drops_the_panels_cached_summary(tmp_path: Path, queue: Queue) -> None:
+def test_a_write_drops_the_panels_cached_summary(tmp_path: Path, portal_server_queue: Queue) -> None:
     slow = Slow()
     slow.gate.set()
-    client = _with_slow(tmp_path, queue, slow)
+    client = _with_slow(tmp_path, portal_server_queue, slow)
     assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 1"
     headers = {**BEARER, "content-type": "application/json"}
     assert client.post("/api/panels/slow/touch", headers=headers, content="{}").status_code == 200
     assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 2"
 
 
-def test_warm_computes_the_local_summaries_before_any_request(tmp_path: Path, queue: Queue) -> None:
+def test_warm_computes_the_local_summaries_before_any_request(tmp_path: Path, portal_server_queue: Queue) -> None:
     slow = Slow()
-    client = _with_slow(tmp_path, queue, slow)
+    client = _with_slow(tmp_path, portal_server_queue, slow)
     portal = cast("Any", client.app).state.portal
     portal.warm()
     slow.gate.set()

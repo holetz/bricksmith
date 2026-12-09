@@ -40,7 +40,7 @@ class {cls}(Task):
 
 
 @pytest.fixture(scope="module")
-def spark() -> Iterator[Any]:
+def spark_metrics_spark() -> Iterator[Any]:
     pyspark = pytest.importorskip("pyspark")
     if not (Path(pyspark.__file__).parent / "jars").is_dir():
         pytest.skip("classic pyspark is not installed (run with uv run --isolated --with pyspark==4.0.1)")
@@ -63,17 +63,17 @@ def spark() -> Iterator[Any]:
     session.stop()
 
 
-def workload(spark: Any, name: str) -> None:
+def workload(spark_metrics_spark: Any, name: str) -> None:
     from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
-    frame = spark.range(0, 200_000, numPartitions=4)
+    frame = spark_metrics_spark.range(0, 200_000, numPartitions=4)
     if name == "shuffled":
         frame.groupBy((f.col("id") % 10).alias("k")).count().collect()
     else:
         frame.filter("id % 1000 = 0").collect()  # a narrow scan: no exchange
 
 
-def test_concurrent_tasks_get_their_own_jobs_and_stages(spark: Any, tmp_path: Path) -> None:
+def test_concurrent_tasks_get_their_own_jobs_and_stages(spark_metrics_spark: Any, tmp_path: Path) -> None:
     root = tmp_path / "p"
     for name in ("shuffled", "scanned"):
         path = root / "catalogs" / "main" / "flow" / f"{name}.py"
@@ -87,7 +87,7 @@ def test_concurrent_tasks_get_their_own_jobs_and_stages(spark: Any, tmp_path: Pa
         class Spark(base):  # type: ignore[valid-type, misc]
             def run(self, ctx: TaskContext) -> None:
                 barrier.wait(timeout=60)
-                workload(spark, cls.lower())
+                workload(spark_metrics_spark, cls.lower())
                 super().run(ctx)
 
         return Spark
@@ -95,7 +95,7 @@ def test_concurrent_tasks_get_their_own_jobs_and_stages(spark: Any, tmp_path: Pa
     plan = build_plan(load_graph(root, context=CTX))
     report = run_plan(
         plan, project_root=root, execution=CTX, table_io=InMemoryTableIO(), concurrency=2, loader=load,
-        run_id="jvm", revision="r", spark_metrics=SparkMetrics(spark),
+        run_id="jvm", revision="r", spark_metrics=SparkMetrics(spark_metrics_spark),
     )  # fmt: skip
     assert report.ok, report.to_json()
     rows = {r.task_id: r.spark for r in report.results}
@@ -115,4 +115,4 @@ def test_concurrent_tasks_get_their_own_jobs_and_stages(spark: Any, tmp_path: Pa
     assert shuffled["cpu_seconds"] > 0
     assert scanned["cpu_seconds"] > 0
     # The job group is cleared from the worker threads: a job run now belongs to no task.
-    assert spark.sparkContext.getLocalProperty("spark.jobGroup.id") is None
+    assert spark_metrics_spark.sparkContext.getLocalProperty("spark.jobGroup.id") is None

@@ -64,21 +64,21 @@ class Failing(Panel):
 
 
 @pytest.fixture
-def ctx(tmp_path: Path) -> PortalContext:
+def portal_registry_ctx(tmp_path: Path) -> PortalContext:
     return PortalContext(tmp_path, cast("Any", None))
 
 
-def test_the_builtins_hold_the_about_panel_and_it_reports_ok(ctx: PortalContext) -> None:
+def test_the_builtins_hold_the_about_panel_and_it_reports_ok(portal_registry_ctx: PortalContext) -> None:
     assert "bricksmith.portal.panels.about" in BUILTINS
     assert "about" in [p.id for p in Registry.load(plugins=[]).panels]
     registry = Registry.load(builtins=ONLY_ABOUT, plugins=[])
     assert [p.id for p in registry.panels] == ["about"]
-    summary = registry.summary(ABOUT, ctx)
+    summary = registry.summary(ABOUT, portal_registry_ctx)
     assert summary.state == "ok"
-    assert ctx.project.name in summary.text
+    assert portal_registry_ctx.project.name in summary.text
     assert "no bricksmith.toml" in summary.text
-    (ctx.project / "bricksmith.toml").write_text("")
-    assert registry.read(ABOUT, "info", ctx, {})["configured"] is True
+    (portal_registry_ctx.project / "bricksmith.toml").write_text("")
+    assert registry.read(ABOUT, "info", portal_registry_ctx, {})["configured"] is True
     assert ABOUT.screen is not None
     assert ABOUT.screen.name == "about.js"
 
@@ -93,44 +93,46 @@ def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -
     assert registry.get("nothing") is None
 
 
-def test_load_failures_bad_panels_and_duplicates_become_unknown_placeholders(ctx: PortalContext) -> None:
+def test_load_failures_bad_panels_and_duplicates_become_unknown_placeholders(
+    portal_registry_ctx: PortalContext,
+) -> None:
     registry = Registry.load(
         builtins=ONLY_ABOUT,
         plugins=[Point("raises", ImportError("no module")), Point("odd", object()), Point("again", ABOUT)],
     )
     broken = {p.id: p for p in registry.panels if isinstance(p, Broken)}
     assert set(broken) == {"raises", "odd", "about-duplicate"}
-    assert "failed to load: ImportError: no module" in str(broken["raises"].available(ctx))
-    assert registry.summary(broken["odd"], ctx).state == "unknown"
-    assert "already registered" in str(registry.summary(broken["about-duplicate"], ctx).reason)
+    assert "failed to load: ImportError: no module" in str(broken["raises"].available(portal_registry_ctx))
+    assert registry.summary(broken["odd"], portal_registry_ctx).state == "unknown"
+    assert "already registered" in str(registry.summary(broken["about-duplicate"], portal_registry_ctx).reason)
 
 
-def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(ctx: PortalContext) -> None:
+def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(portal_registry_ctx: PortalContext) -> None:
     registry = Registry.load(builtins=(), plugins=[Point("w", Missing()), Point("f", Failing())])
     missing, failing = registry.get("warehouse"), registry.get("failing")
     assert missing is not None
     assert failing is not None
-    assert registry.summary(missing, ctx) == Summary("unknown", reason="no warehouse configured")
-    assert registry.summary(failing, ctx).reason == "the summary failed: RuntimeError: boom"
+    assert registry.summary(missing, portal_registry_ctx) == Summary("unknown", reason="no warehouse configured")
+    assert registry.summary(failing, portal_registry_ctx).reason == "the summary failed: RuntimeError: boom"
     with pytest.raises(Unavailable, match="no warehouse"):
-        registry.read(missing, "rows", ctx, {})
+        registry.read(missing, "rows", portal_registry_ctx, {})
     with pytest.raises(KeyError):
-        registry.read(missing, "other", ctx, {})
+        registry.read(missing, "other", portal_registry_ctx, {})
 
 
-def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(ctx: PortalContext) -> None:
+def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(portal_registry_ctx: PortalContext) -> None:
     registry = Registry.load(
         builtins=ONLY_ABOUT, plugins=[Point("q", Waiting()), Point("w", Missing()), Point("f", Failing())]
     )
-    aggregate = registry.aggregate(ctx)
+    aggregate = registry.aggregate(portal_registry_ctx)
     assert aggregate["state"] == "attention"
     assert aggregate["waiting"] == 2
     assert {r["id"]: r["state"] for r in aggregate["panels"]} == {
         "about": "ok", "queue": "attention", "failing": "unknown", "warehouse": "unknown",
     }  # fmt: skip
-    assert [i["id"] for i in registry.inbox(ctx)] == ["a", "b"]
-    assert registry.panels_payload(ctx)[1]["summary"]["waiting"] == 2
-    assert registry.read(registry.panels[1], "rows", ctx, {"q": "x"}) == {"rows": ["x"]}
+    assert [i["id"] for i in registry.inbox(portal_registry_ctx)] == ["a", "b"]
+    assert registry.panels_payload(portal_registry_ctx)[1]["summary"]["waiting"] == 2
+    assert registry.read(registry.panels[1], "rows", portal_registry_ctx, {"q": "x"}) == {"rows": ["x"]}
 
 
 def test_enabled_keeps_only_the_named_panels() -> None:
@@ -139,7 +141,7 @@ def test_enabled_keeps_only_the_named_panels() -> None:
 
 
 def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_stays_in_the_log(
-    ctx: PortalContext, caplog: pytest.LogCaptureFixture
+    portal_registry_ctx: PortalContext, caplog: pytest.LogCaptureFixture
 ) -> None:
     class Raw(Failing):
         def summary(self, ctx: PortalContext) -> Summary:
@@ -150,7 +152,7 @@ def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_st
     failing = registry.get("failing")
     assert failing is not None
     with caplog.at_level("WARNING"):
-        reason = registry.summary(failing, ctx).reason
+        reason = registry.summary(failing, portal_registry_ctx).reason
     assert reason.startswith("the summary failed: table or view not found: a.b.c; ")
     assert "\n" not in reason
     assert "== SQL ==" in caplog.text

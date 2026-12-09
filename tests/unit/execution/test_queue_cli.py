@@ -20,40 +20,40 @@ ARGS = ["--table", "main.ops.task_queue", "--run-id", "run-1"]
 
 
 @pytest.fixture
-def store(monkeypatch: pytest.MonkeyPatch) -> MemoryQueueStore:
+def queue_cli_store(monkeypatch: pytest.MonkeyPatch) -> MemoryQueueStore:
     found = MemoryQueueStore()
     monkeypatch.setattr(queue_cli, "store_factory", lambda _: found)
     return found
 
 
-def states(store: MemoryQueueStore) -> dict[str, str]:
-    return {r.task_id: r.state for r in store.rows("run-1")}
+def states(queue_cli_store: MemoryQueueStore) -> dict[str, str]:
+    return {r.task_id: r.state for r in queue_cli_store.rows("run-1")}
 
 
-def failed_run(tmp_path: Path, store: MemoryQueueStore) -> None:
+def failed_run(tmp_path: Path, queue_cli_store: MemoryQueueStore) -> None:
     """a -> b where a fails: a failed, b blocked."""
     failing = task_file("a").replace(
         "    def run(self, ctx):\n", "    def run(self, ctx):\n        raise RuntimeError('a broke')\n"
     )
     root = write_project(tmp_path, {"a": failing, "b": task_file("b", "a")})
     plan = plan_of(root)
-    freeze_plan(plan, store, "run-1")
-    work(plan, store, root, InMemoryTableIO())
+    freeze_plan(plan, queue_cli_store, "run-1")
+    work(plan, queue_cli_store, root, InMemoryTableIO())
 
 
 def test_status_reports_and_writes_nothing_without_reap(
-    tmp_path: Path, store: MemoryQueueStore, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, queue_cli_store: MemoryQueueStore, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = write_project(tmp_path, {"a": task_file("a"), "b": task_file("b")})
-    freeze_plan(plan_of(root), store, "run-1", now=0.0)
-    row = next(r for r in store.rows("run-1") if r.task_id == tid("a"))
-    store.claim(row, now=1.0, owner="gone", fence="f", lease_until=2.0)
-    before = store.rows("run-1")
+    freeze_plan(plan_of(root), queue_cli_store, "run-1", now=0.0)
+    row = next(r for r in queue_cli_store.rows("run-1") if r.task_id == tid("a"))
+    queue_cli_store.claim(row, now=1.0, owner="gone", fence="f", lease_until=2.0)
+    before = queue_cli_store.rows("run-1")
 
     code = main(["queue", "status", *ARGS, "--project", str(tmp_path), "--budget", "10", "--json"])
 
     assert code == EXIT_OK
-    assert store.rows("run-1") == before
+    assert queue_cli_store.rows("run-1") == before
     payload = json.loads(capsys.readouterr().out)
     assert payload["counts"] == {CLAIMED: 1, PENDING: 1}
     assert [c["task_id"] for c in payload["reap"]["changes"]] == [tid("a")]
@@ -62,47 +62,47 @@ def test_status_reports_and_writes_nothing_without_reap(
 
 
 def test_status_with_reap_releases_dead_claims_to_suspect(
-    tmp_path: Path, store: MemoryQueueStore, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, queue_cli_store: MemoryQueueStore, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = write_project(tmp_path, {"a": task_file("a")})
-    freeze_plan(plan_of(root), store, "run-1", now=0.0)
-    store.claim(store.rows("run-1")[0], now=1.0, owner="gone", fence="f", lease_until=2.0)
+    freeze_plan(plan_of(root), queue_cli_store, "run-1", now=0.0)
+    queue_cli_store.claim(queue_cli_store.rows("run-1")[0], now=1.0, owner="gone", fence="f", lease_until=2.0)
 
     code = main(["queue", "status", *ARGS, "--project", str(tmp_path), "--reap"])
 
     assert code == EXIT_OK
-    assert states(store) == {tid("a"): SUSPECT}
+    assert states(queue_cli_store) == {tid("a"): SUSPECT}
     out = capsys.readouterr().out
     assert "reaped" in out
     assert "suspect" in out
 
 
-def test_status_of_an_unknown_run_is_a_usage_error(store: MemoryQueueStore) -> None:
+def test_status_of_an_unknown_run_is_a_usage_error(queue_cli_store: MemoryQueueStore) -> None:
     assert main(["queue", "status", *ARGS]) == EXIT_USAGE
-    assert store.rows("run-1") == []
+    assert queue_cli_store.rows("run-1") == []
 
 
 def test_reopen_previews_by_default_and_applies_with_apply(
-    tmp_path: Path, store: MemoryQueueStore, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, queue_cli_store: MemoryQueueStore, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    failed_run(tmp_path, store)
-    assert states(store) == {tid("a"): FAILED, tid("b"): BLOCKED}
+    failed_run(tmp_path, queue_cli_store)
+    assert states(queue_cli_store) == {tid("a"): FAILED, tid("b"): BLOCKED}
 
     assert main(["queue", "reopen", *ARGS, "--failed", "--blocked"]) == EXIT_OK
-    assert states(store) == {tid("a"): FAILED, tid("b"): BLOCKED}
+    assert states(queue_cli_store) == {tid("a"): FAILED, tid("b"): BLOCKED}
     assert "preview only" in capsys.readouterr().out
 
     assert main(["queue", "reopen", *ARGS, "--failed", "--blocked", "--apply", "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["applied"] is True
-    assert states(store) == {tid("a"): PENDING, tid("b"): PENDING}
+    assert states(queue_cli_store) == {tid("a"): PENDING, tid("b"): PENDING}
 
 
-@pytest.mark.usefixtures("store")
+@pytest.mark.usefixtures("queue_cli_store")
 def test_reopen_needs_a_state() -> None:
     assert main(["queue", "reopen", *ARGS]) == EXIT_USAGE
 
 
-@pytest.mark.usefixtures("store")
+@pytest.mark.usefixtures("queue_cli_store")
 def test_reopen_of_an_unknown_run_is_refused() -> None:
     assert main(["queue", "reopen", *ARGS, "--failed"]) == EXIT_VALIDATION

@@ -114,7 +114,7 @@ def name(task: str) -> str:
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def validate_plan_root(tmp_path: Path) -> Path:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -132,27 +132,31 @@ class DictReader:
 
 
 def validate(
-    root: Path, *tasks: str, reader: DictReader | None = None, io: InMemoryTableIO | None = None, timeout: float = 5
+    validate_plan_root: Path,
+    *tasks: str,
+    reader: DictReader | None = None,
+    io: InMemoryTableIO | None = None,
+    timeout: float = 5,
 ) -> dict[str, SchemaCheck]:
-    graph = load_graph(root, context=CTX)
+    graph = load_graph(validate_plan_root, context=CTX)
     plan = build_plan(graph, roots=[name(t) for t in tasks])
     backend = io or InMemoryTableIO({"raw.events": object()})
-    found = validate_plan_schemas(plan, root, CTX, backend, reader=reader, timeout=timeout)
+    found = validate_plan_schemas(plan, validate_plan_root, CTX, backend, reader=reader, timeout=timeout)
     return {check.task_id.rsplit(".", 1)[-1]: check for check in found}
 
 
-def test_a_matching_plan_is_ok_against_the_declared_schema_and_the_live_table(root: Path) -> None:
+def test_a_matching_plan_is_ok_against_the_declared_schema_and_the_live_table(validate_plan_root: Path) -> None:
     reader = DictReader({name("matching"): {"id": "bigint", "amount": "decimal(10,2)"}})
     io = InMemoryTableIO({"raw.events": object()})
-    check = validate(root, "matching", reader=reader, io=io)["matching"]
+    check = validate(validate_plan_root, "matching", reader=reader, io=io)["matching"]
     assert (check.state, check.declared, check.live, check.live_exists) == (OK, (), (), True)
     assert check.columns == {"id": "bigint", "amount": "decimal(10,2)"}
     assert io.reads == ["raw.events"]
     assert io.writes == []
 
 
-def test_missing_wrong_and_extra_columns_use_the_wording_the_write_check_raises(root: Path) -> None:
-    check = validate(root, "drifted")["drifted"]
+def test_missing_wrong_and_extra_columns_use_the_wording_the_write_check_raises(validate_plan_root: Path) -> None:
+    check = validate(validate_plan_root, "drifted")["drifted"]
     assert check.state == MISMATCH
     assert check.declared == ("missing: label", "wrong type: id (declared bigint, built int)", "extra: note")
     assert check.live_exists is None
@@ -160,45 +164,45 @@ def test_missing_wrong_and_extra_columns_use_the_wording_the_write_check_raises(
         check_frame("drifted", {"id": "bigint", "label": "string"}, type("F", (), {"dtypes": [("id", "int")]})())
 
 
-def test_a_live_table_that_differs_from_the_built_frame_is_reported(root: Path) -> None:
+def test_a_live_table_that_differs_from_the_built_frame_is_reported(validate_plan_root: Path) -> None:
     reader = DictReader({name("matching"): {"id": "int", "amount": "decimal(10,2)", "old": "string"}})
-    check = validate(root, "matching", reader=reader)["matching"]
+    check = validate(validate_plan_root, "matching", reader=reader)["matching"]
     assert check.state == MISMATCH
     assert check.declared == ()
     assert check.live == ("missing: old", "wrong type: id (live int, built bigint)")
     assert "the live table" in check.reason
 
 
-def test_an_absent_live_table_is_noted_and_not_a_failure(root: Path) -> None:
-    check = validate(root, "matching", reader=DictReader({}))["matching"]
+def test_an_absent_live_table_is_noted_and_not_a_failure(validate_plan_root: Path) -> None:
+    check = validate(validate_plan_root, "matching", reader=DictReader({}))["matching"]
     assert (check.state, check.live_exists) == (OK, False)
 
 
-def test_the_strategy_generated_columns_of_the_live_table_are_ignored(root: Path) -> None:
+def test_the_strategy_generated_columns_of_the_live_table_are_ignored(validate_plan_root: Path) -> None:
     live = {"id": "bigint", "status": "string", "day": "date", "valid_from": "date", "valid_to": "date"}
     reader = DictReader({name("history"): {**live, "is_current": "boolean"}})
-    check = validate(root, "history", reader=reader)["history"]
+    check = validate(validate_plan_root, "history", reader=reader)["history"]
     assert (check.state, check.live) == (OK, ())
 
 
-def test_a_build_that_outlasts_the_timeout_is_flagged_as_real_work(root: Path) -> None:
-    check = validate(root, "busy", timeout=0.05)["busy"]
+def test_a_build_that_outlasts_the_timeout_is_flagged_as_real_work(validate_plan_root: Path) -> None:
+    check = validate(validate_plan_root, "busy", timeout=0.05)["busy"]
     assert check.state == SLOW
     assert "real work while planning" in check.reason
     assert not check.ok
 
 
-def test_a_write_during_the_build_is_refused_and_nothing_is_written(root: Path) -> None:
+def test_a_write_during_the_build_is_refused_and_nothing_is_written(validate_plan_root: Path) -> None:
     io = InMemoryTableIO()
-    check = validate(root, "writer", io=io)["writer"]
+    check = validate(validate_plan_root, "writer", io=io)["writer"]
     assert check.state == FAILED
     assert check.error is not None
     assert "validate-plan writes nothing" in check.error["message"]
     assert io.writes == []
 
 
-def test_a_raising_build_a_non_frame_and_a_plain_task_are_reported(root: Path) -> None:
-    found = validate(root, "broken", "not_a_frame", "notify")
+def test_a_raising_build_a_non_frame_and_a_plain_task_are_reported(validate_plan_root: Path) -> None:
+    found = validate(validate_plan_root, "broken", "not_a_frame", "notify")
     assert found["broken"].state == FAILED
     assert found["broken"].error == {"type": "RuntimeError", "message": "no such column"}
     assert (found["not_a_frame"].state, found["not_a_frame"].reason) == (
@@ -209,26 +213,26 @@ def test_a_raising_build_a_non_frame_and_a_plain_task_are_reported(root: Path) -
     assert found["notify"].ok
 
 
-def test_an_import_failure_is_reported_for_the_task(root: Path) -> None:
-    graph = load_graph(root, context=CTX)
+def test_an_import_failure_is_reported_for_the_task(validate_plan_root: Path) -> None:
+    graph = load_graph(validate_plan_root, context=CTX)
     plan = build_plan(graph, roots=[name("matching")])
 
     def broken_loader(*_: object) -> type:
         msg = "syntax error"
         raise SyntaxError(msg)
 
-    (check,) = validate_plan_schemas(plan, root, CTX, InMemoryTableIO(), loader=broken_loader)
+    (check,) = validate_plan_schemas(plan, validate_plan_root, CTX, InMemoryTableIO(), loader=broken_loader)
     assert (check.state, check.reason) == (FAILED, "import failed")
 
 
-def test_only_the_roots_are_validated_and_the_timeout_must_be_positive(root: Path) -> None:
-    graph = load_graph(root, context=CTX)
+def test_only_the_roots_are_validated_and_the_timeout_must_be_positive(validate_plan_root: Path) -> None:
+    graph = load_graph(validate_plan_root, context=CTX)
     plan = build_plan(graph)
-    assert {c.task_id for c in validate_plan_schemas(plan, root, CTX, InMemoryTableIO(), timeout=0.05)} == {
-        e.task_id for e in plan.to_run
-    }
+    assert {
+        c.task_id for c in validate_plan_schemas(plan, validate_plan_root, CTX, InMemoryTableIO(), timeout=0.05)
+    } == {e.task_id for e in plan.to_run}
     with pytest.raises(ValidationError, match="timeout must be positive"):
-        validate_plan_schemas(plan, root, CTX, InMemoryTableIO(), timeout=0)
+        validate_plan_schemas(plan, validate_plan_root, CTX, InMemoryTableIO(), timeout=0)
 
 
 def test_the_read_only_backend_passes_reads_and_refuses_writes() -> None:
@@ -263,26 +267,28 @@ def test_a_backend_without_spark_gets_no_live_reader() -> None:
     assert reader.columns("a.b.d") is None
 
 
-def cli(monkeypatch: pytest.MonkeyPatch, root: Path, *argv: str) -> int:
+def cli(monkeypatch: pytest.MonkeyPatch, validate_plan_root: Path, *argv: str) -> int:
     monkeypatch.setattr(service, "context_from_args", lambda _: CTX)
     monkeypatch.setattr(run_cli, "context_from_args", lambda _: CTX)
     monkeypatch.setattr(runner_io, "default_table_io", lambda *_, **__: InMemoryTableIO({"raw.events": object()}))
-    return main(["run", "validate-plan", "--project", str(root), *argv])
+    return main(["run", "validate-plan", "--project", str(validate_plan_root), *argv])
 
 
 def test_the_command_exits_zero_when_every_task_matches(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    validate_plan_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli(monkeypatch, root, "--task", name("matching"), "--task", name("notify"), "--json") == EXIT_OK
+    assert (
+        cli(monkeypatch, validate_plan_root, "--task", name("matching"), "--task", name("notify"), "--json") == EXIT_OK
+    )
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
     assert [t["state"] for t in payload["tasks"]] == [OK, SKIPPED]
 
 
 def test_the_command_lists_the_problems_and_exits_with_validation(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    validate_plan_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli(monkeypatch, root, "--task", name("drifted"), "--task", name("broken")) == EXIT_VALIDATION
+    assert cli(monkeypatch, validate_plan_root, "--task", name("drifted"), "--task", name("broken")) == EXIT_VALIDATION
     out = capsys.readouterr().out
     assert "mismatch main.sales.drifted  the built schema differs from the declared schema" in out
     assert "declared wrong type: id (declared bigint, built int)" in out
@@ -290,7 +296,7 @@ def test_the_command_lists_the_problems_and_exits_with_validation(
 
 
 def test_the_command_refuses_a_plan_with_errors(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    validate_plan_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert cli(monkeypatch, root, "--task", "main.sales.unknown") == EXIT_VALIDATION
+    assert cli(monkeypatch, validate_plan_root, "--task", "main.sales.unknown") == EXIT_VALIDATION
     assert "error[" in capsys.readouterr().out

@@ -45,7 +45,7 @@ SALES = GenieSpaceSpec(
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def genie_check_cli_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     write(tmp_path, "catalogs/main/sales/orders.py", TASK)
@@ -86,24 +86,26 @@ class FakeRunner:
 
 
 def test_a_clean_project_passes_offline_without_a_workspace(
-    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_check_cli_project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setattr(check, "connect", lambda context, warehouse: pytest.fail("no workspace"))  # noqa: ARG005
-    code, out = run(capsys, "bundle", "genie-check", "--project", str(project))
+    code, out = run(capsys, "bundle", "genie-check", "--project", str(genie_check_cli_project))
     assert code == 0
     assert out.splitlines()[-2:] == ["sales: ok", "ok: the SQL and benchmarks pass"]
 
 
 def test_findings_exit_4_with_stable_codes_in_json(
-    project: Path, capsys: pytest.CaptureFixture[str], tmp_path_factory: pytest.TempPathFactory
+    genie_check_cli_project: Path, capsys: pytest.CaptureFixture[str], tmp_path_factory: pytest.TempPathFactory
 ) -> None:
     text = SPACES.replace("SUM(o.amount)", "SUM(o.discount)").replace(
         "examples=(", "examples=(ExampleSql('Other?', 'SELECT 1 FROM main.sales.orders'), "
     )
-    write(project, "genie/spaces.py", text)
+    write(genie_check_cli_project, "genie/spaces.py", text)
     columns = tmp_path_factory.mktemp("snapshot") / "columns.json"
     columns.write_text(json.dumps({"dev_main.sales.orders": ["id", "amount"]}), encoding="utf-8")
-    code, out = run(capsys, "--json", "bundle", "genie-check", "--project", str(project), "--columns", str(columns))
+    code, out = run(
+        capsys, "--json", "bundle", "genie-check", "--project", str(genie_check_cli_project), "--columns", str(columns)
+    )
     assert code == 4
     payload = json.loads(out)
     assert payload["ok"] is False
@@ -113,11 +115,11 @@ def test_findings_exit_4_with_stable_codes_in_json(
 
 
 def test_a_space_over_500_benchmarks_is_linted_even_though_it_does_not_render(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    genie_check_cli_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     many = SPACES.replace("benchmarks=(", "benchmarks=tuple(Benchmark(f'q{n}', f'SELECT {n}') for n in range(501)) + (")
-    write(project, "genie/spaces.py", many)
-    code, out = run(capsys, "--json", "bundle", "genie-check", "--project", str(project))
+    write(genie_check_cli_project, "genie/spaces.py", many)
+    code, out = run(capsys, "--json", "bundle", "genie-check", "--project", str(genie_check_cli_project))
     assert code == 4
     payload = json.loads(out)
     assert "genie_limit" in {item["code"] for item in payload["diagnostics"]}
@@ -125,17 +127,17 @@ def test_a_space_over_500_benchmarks_is_linted_even_though_it_does_not_render(
     assert check.BENCHMARK_LIMIT in {item["code"] for item in space["findings"]}
 
 
-def test_warnings_alone_do_not_fail(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_warnings_alone_do_not_fail(genie_check_cli_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
     one = "    Benchmark('How many orders?', 'SELECT COUNT(*) FROM dev_main.sales.orders')"
-    write(project, "genie/spaces.py", SPACES.replace(BENCHMARKS, one))
-    code, out = run(capsys, "bundle", "genie-check", "--project", str(project))
+    write(genie_check_cli_project, "genie/spaces.py", SPACES.replace(BENCHMARKS, one))
+    code, out = run(capsys, "bundle", "genie-check", "--project", str(genie_check_cli_project))
     assert code == 0
     assert "genie_check_benchmark_few" in out
     assert out.rstrip().endswith("(warnings above)")
 
 
 def test_explain_runs_every_statement_and_reports_what_the_warehouse_cannot_plan(
-    project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_check_cli_project: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     runner = FakeRunner()
     seen: list[str] = []
@@ -151,8 +153,8 @@ def test_explain_runs_every_statement_and_reports_what_the_warehouse_cannot_plan
         "parameters=(QueryParameter('id', 'INT', default=('7',)),)), ",
     )
     text = text.replace("import Benchmark,", "import Benchmark, QueryParameter,")
-    write(project, "genie/spaces.py", text)
-    argv = ("--json", "--profile", "p", "bundle", "genie-check", "--project", str(project))
+    write(genie_check_cli_project, "genie/spaces.py", text)
+    argv = ("--json", "--profile", "p", "bundle", "genie-check", "--project", str(genie_check_cli_project))
     code, out = run(capsys, *argv, "--explain", "--warehouse-id", "wh")
     assert code == 4
     assert seen == ["wh"]
@@ -175,7 +177,7 @@ def test_explain_runs_every_statement_and_reports_what_the_warehouse_cannot_plan
     ],
 )
 def test_explain_needs_a_warehouse_and_an_explicit_profile(
-    project: Path, capsys: pytest.CaptureFixture[str], argv: tuple[str, ...], message: str
+    genie_check_cli_project: Path, capsys: pytest.CaptureFixture[str], argv: tuple[str, ...], message: str
 ) -> None:
-    assert main([*argv, "--project", str(project)]) == 2
+    assert main([*argv, "--project", str(genie_check_cli_project)]) == 2
     assert message in capsys.readouterr().err

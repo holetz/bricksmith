@@ -74,37 +74,39 @@ def write_project(root: Path, source: str = PROJECT) -> Path:
 
 
 @pytest.fixture
-def graph(tmp_path: Path) -> TaskGraph:
+def period_controls_graph(tmp_path: Path) -> TaskGraph:
     return load_graph(write_project(tmp_path))
 
 
-def test_a_period_before_the_declared_start_is_refused(graph: TaskGraph) -> None:
-    plan = build_plan(graph, period=date(2026, 2, 10))
+def test_a_period_before_the_declared_start_is_refused(period_controls_graph: TaskGraph) -> None:
+    plan = build_plan(period_controls_graph, period=date(2026, 2, 10))
     assert [i.code for i in plan.errors] == ["period_before_start"]
     message = plan.errors[0].message
     assert "2026-02-28" in message
     assert "2026-03-15" in message
 
 
-def test_the_period_that_contains_the_start_is_allowed(graph: TaskGraph) -> None:
-    assert not build_plan(graph, period=date(2026, 3, 20)).errors
-    assert not build_plan(graph, period=date(2026, 4, 20)).errors
+def test_the_period_that_contains_the_start_is_allowed(period_controls_graph: TaskGraph) -> None:
+    assert not build_plan(period_controls_graph, period=date(2026, 3, 20)).errors
+    assert not build_plan(period_controls_graph, period=date(2026, 4, 20)).errors
 
 
-def test_a_default_period_before_the_start_is_refused(graph: TaskGraph) -> None:
-    assert [i.code for i in build_plan(graph, today=date(2026, 3, 20)).errors] == ["period_before_start"]
-    assert not build_plan(graph, today=date(2026, 5, 2)).errors
+def test_a_default_period_before_the_start_is_refused(period_controls_graph: TaskGraph) -> None:
+    assert [i.code for i in build_plan(period_controls_graph, today=date(2026, 3, 20)).errors] == [
+        "period_before_start"
+    ]
+    assert not build_plan(period_controls_graph, today=date(2026, 5, 2)).errors
 
 
-def test_a_range_step_that_skips_the_task_is_not_refused(graph: TaskGraph) -> None:
-    plan = build_plan(graph, period=date(2026, 2, 10), period_exact=True)
+def test_a_range_step_that_skips_the_task_is_not_refused(period_controls_graph: TaskGraph) -> None:
+    plan = build_plan(period_controls_graph, period=date(2026, 2, 10), period_exact=True)
     assert not plan.errors
 
 
-def test_the_start_travels_in_the_declared_period(graph: TaskGraph) -> None:
-    options = build_plan(graph, period=date(2026, 4, 1)).entry(MONTHLY).targets[0].options
+def test_the_start_travels_in_the_declared_period(period_controls_graph: TaskGraph) -> None:
+    options = build_plan(period_controls_graph, period=date(2026, 4, 1)).entry(MONTHLY).targets[0].options
     assert options["partitions"] == [{"closing": "2026-04-30"}]
-    node = graph.task(MONTHLY)
+    node = period_controls_graph.task(MONTHLY)
     assert node.metadata["period"] == {"column": "closing", "lag": 1, "start": "2026-03-15", "type": "month_end"}
 
 
@@ -385,8 +387,8 @@ def failing_graph(root: Path) -> TaskGraph:
     return load_graph(write_project(root, FAILING_PROJECT))
 
 
-def run_of(plan: Plan, graph: TaskGraph, root: Path) -> RunReport:
-    return apply_plan(plan, graph, project_root=root, execution=CTX, table_io=PresenceIO(set()))
+def run_of(plan: Plan, period_controls_graph: TaskGraph, root: Path) -> RunReport:
+    return apply_plan(plan, period_controls_graph, project_root=root, execution=CTX, table_io=PresenceIO(set()))
 
 
 @pytest.mark.parametrize(

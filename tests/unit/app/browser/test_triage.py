@@ -11,7 +11,7 @@ from playwright.sync_api import expect
 from tests.unit.app.browser.harness import wait_for
 
 if TYPE_CHECKING:
-    from tests.unit.app.browser.conftest import Session
+    from tests.fixtures.app_browser import Session
     from tests.unit.app.browser.harness import Harness
 
 PSI = "orders|amount|psi|2026-01"

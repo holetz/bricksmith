@@ -55,7 +55,7 @@ out({{"type": "result", "subtype": "success", "is_error": False, "result": "Hell
 
 
 @pytest.fixture
-def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def claude_cli_fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     script = tmp_path / "claude"
     script.write_text(FAKE.format(python=sys.executable), encoding="utf-8")
     script.chmod(0o755)
@@ -65,15 +65,15 @@ def fake(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return script
 
 
-def _record(fake: Path) -> dict[str, object]:
-    return json.loads((fake.parent / "record.json").read_text(encoding="utf-8"))
+def _record(claude_cli_fake: Path) -> dict[str, object]:
+    return json.loads((claude_cli_fake.parent / "record.json").read_text(encoding="utf-8"))
 
 
 MESSAGES = [Message("system", "be brief"), Message("user", "say hello")]
 
 
-def test_streams_partial_text_then_usage_without_api_keys_or_tools(fake: Path) -> None:
-    provider = ClaudeSubscriptionProvider(executable=str(fake), model="haiku", max_budget_usd=0.5)
+def test_streams_partial_text_then_usage_without_api_keys_or_tools(claude_cli_fake: Path) -> None:
+    provider = ClaudeSubscriptionProvider(executable=str(claude_cli_fake), model="haiku", max_budget_usd=0.5)
     events = list(provider.stream(MESSAGES))
 
     assert events[:2] == [TextDelta("Hel"), TextDelta("lo")]
@@ -82,7 +82,7 @@ def test_streams_partial_text_then_usage_without_api_keys_or_tools(fake: Path) -
     assert isinstance(usage, Usage)
     assert (usage.input_tokens, usage.output_tokens) == (10, 2)
     assert (usage.model, usage.provider) == ("claude-fake-1", "claude")
-    record = _record(fake)
+    record = _record(claude_cli_fake)
     assert record["api_key"] is False
     assert record["auth_token"] is False
     assert record["stdin"] == "say hello"
@@ -96,11 +96,13 @@ def test_streams_partial_text_then_usage_without_api_keys_or_tools(fake: Path) -
     assert argv[argv.index("--system-prompt") + 1] == "be brief"
 
 
-def test_complete_falls_back_to_the_assistant_message(fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_complete_falls_back_to_the_assistant_message(claude_cli_fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "whole")
-    completion = ClaudeSubscriptionProvider(executable=str(fake)).complete([Message("user", "hi")], model="opus")
+    completion = ClaudeSubscriptionProvider(executable=str(claude_cli_fake)).complete(
+        [Message("user", "hi")], model="opus"
+    )
     assert completion.text == "Hello"
-    argv = _record(fake)["argv"]
+    argv = _record(claude_cli_fake)["argv"]
     assert isinstance(argv, list)
     assert "--system-prompt" not in argv
     assert "--model=opus" in argv
@@ -113,31 +115,33 @@ def test_missing_executable_is_a_clear_config_error(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("mode", ["not-logged-in", "stderr-login"])
-def test_not_logged_in_is_an_auth_error(fake: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+def test_not_logged_in_is_an_auth_error(claude_cli_fake: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)
     with pytest.raises(AIAuthError, match="log in"):
-        ClaudeSubscriptionProvider(executable=str(fake)).complete(MESSAGES)
+        ClaudeSubscriptionProvider(executable=str(claude_cli_fake)).complete(MESSAGES)
 
 
-def test_a_crash_is_a_provider_error_with_the_stderr_line(fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_crash_is_a_provider_error_with_the_stderr_line(
+    claude_cli_fake: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "crash")
     with pytest.raises(AIProviderError, match="segfault in the fake"):
-        ClaudeSubscriptionProvider(executable=str(fake)).complete(MESSAGES)
+        ClaudeSubscriptionProvider(executable=str(claude_cli_fake)).complete(MESSAGES)
 
 
-def test_timeout_kills_the_cli(fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_timeout_kills_the_cli(claude_cli_fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "sleep")
     with pytest.raises(AITimeoutError):
-        ClaudeSubscriptionProvider(executable=str(fake), timeout=0.5).complete(MESSAGES)
+        ClaudeSubscriptionProvider(executable=str(claude_cli_fake), timeout=0.5).complete(MESSAGES)
 
 
-def test_function_tools_are_refused(fake: Path) -> None:
+def test_function_tools_are_refused(claude_cli_fake: Path) -> None:
     with pytest.raises(UsageError):
-        ClaudeSubscriptionProvider(executable=str(fake)).complete(MESSAGES, tools=[{"type": "function"}])
+        ClaudeSubscriptionProvider(executable=str(claude_cli_fake)).complete(MESSAGES, tools=[{"type": "function"}])
 
 
-def test_allowed_tools_are_named_explicitly(fake: Path) -> None:
-    provider = ClaudeSubscriptionProvider(executable=str(fake), allowed_tools=("Read", "Grep"))
+def test_allowed_tools_are_named_explicitly(claude_cli_fake: Path) -> None:
+    provider = ClaudeSubscriptionProvider(executable=str(claude_cli_fake), allowed_tools=("Read", "Grep"))
     assert provider.argv("claude", "sonnet", None)[-2:] == ["--tools", "Read,Grep"]
 
 
@@ -147,13 +151,15 @@ def test_flatten_renders_a_conversation() -> None:
     assert prompt == "User: a\n\nAssistant: b\n\nUser: c"
 
 
-def test_stdout_closing_before_exit_is_not_a_timeout(fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_stdout_closing_before_exit_is_not_a_timeout(claude_cli_fake: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", "late-exit")
     with pytest.raises(AIAuthError, match="log in"):
-        ClaudeSubscriptionProvider(executable=str(fake), timeout=30).complete(MESSAGES)
+        ClaudeSubscriptionProvider(executable=str(claude_cli_fake), timeout=30).complete(MESSAGES)
 
 
-def test_a_model_that_looks_like_a_flag_stays_one_option_value(fake: Path) -> None:
-    argv = ClaudeSubscriptionProvider(executable=str(fake)).argv("claude", "--dangerously-skip-permissions", None)
+def test_a_model_that_looks_like_a_flag_stays_one_option_value(claude_cli_fake: Path) -> None:
+    argv = ClaudeSubscriptionProvider(executable=str(claude_cli_fake)).argv(
+        "claude", "--dangerously-skip-permissions", None
+    )
     assert "--model=--dangerously-skip-permissions" in argv
     assert "--dangerously-skip-permissions" not in argv

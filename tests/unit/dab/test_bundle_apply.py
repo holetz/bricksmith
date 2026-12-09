@@ -42,10 +42,7 @@ class Fake:
         return deploy.CliResult(self.deploy_code, "deployed", "deploy broke" if self.deploy_code else "")
 
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
-        monkeypatch.delenv(key, raising=False)
+pytestmark = pytest.mark.usefixtures("clean_env")
 
 
 def save(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, document: dict[str, Any] = PLAN) -> Path:

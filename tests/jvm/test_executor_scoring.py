@@ -133,7 +133,7 @@ class Collected:
 
 
 @pytest.fixture(scope="module")
-def spark() -> Iterator[Any]:
+def executor_scoring_spark() -> Iterator[Any]:
     pyspark = pytest.importorskip("pyspark")
     if not (Path(pyspark.__file__).parent / "jars").is_dir():
         pytest.skip("classic pyspark is not installed (run with uv run --isolated --with pyspark==4.0.1)")
@@ -172,15 +172,15 @@ def collected(monkeypatch: pytest.MonkeyPatch) -> Collected:
 
 
 @pytest.fixture
-def frame(spark: Any) -> Any:
-    return spark.createDataFrame([tuple(r.values()) for r in synthetic()], SCHEMA).repartition(4)
+def frame(executor_scoring_spark: Any) -> Any:
+    return executor_scoring_spark.createDataFrame([tuple(r.values()) for r in synthetic()], SCHEMA).repartition(4)
 
 
 class Ctx:
     """The slice of the running task context the model helpers use."""
 
-    def __init__(self, spark: Any) -> None:
-        self.io = SimpleNamespace(spark=spark)
+    def __init__(self, executor_scoring_spark: Any) -> None:
+        self.io = SimpleNamespace(spark=executor_scoring_spark)
         self.entry = SimpleNamespace(targets=[SimpleNamespace(physical=NAME)])
         self.execution = SimpleNamespace(parameters={})
         self.written: dict[str, Any] = {}
@@ -195,7 +195,7 @@ def reference(rows: list[dict[str, Any]], adapter: Any) -> tuple[list[int], list
 
 
 def test_predict_frame_equals_the_row_path_without_collecting_the_population(
-    spark: Any, frame: Any, tmp_path: Path, collected: Collected
+    executor_scoring_spark: Any, frame: Any, tmp_path: Path, collected: Collected
 ) -> None:
     adapter, store = make_adapter(), make_store(tmp_path)
     prediction = frame.select("entity", "snapshot_date", "feature_time", "x", "y")
@@ -216,9 +216,9 @@ def test_predict_frame_equals_the_row_path_without_collecting_the_population(
 
 
 def test_predict_task_writes_a_lazy_frame_and_collects_nothing(
-    spark: Any, frame: Any, tmp_path: Path, collected: Collected, monkeypatch: pytest.MonkeyPatch
+    executor_scoring_spark: Any, frame: Any, tmp_path: Path, collected: Collected, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    ctx, task = Ctx(spark), SimpleNamespace(declaration=None)
+    ctx, task = Ctx(executor_scoring_spark), SimpleNamespace(declaration=None)
     from bricksmith.mlops import tasks  # noqa: PLC0415
 
     declared = tasks.ModelTask("scored_v1", "predict", "unused", adapter="plain", alias="champion")
@@ -233,7 +233,7 @@ def test_predict_task_writes_a_lazy_frame_and_collects_nothing(
 
 
 def test_evaluate_frame_equals_the_row_reference_within_tolerance(
-    spark: Any, frame: Any, tmp_path: Path, collected: Collected
+    executor_scoring_spark: Any, frame: Any, tmp_path: Path, collected: Collected
 ) -> None:
     adapter, store = make_adapter(), make_store(tmp_path)
     resolved, metrics, bands = evaluate_frame(
@@ -258,7 +258,7 @@ def test_evaluate_frame_equals_the_row_reference_within_tolerance(
 
 
 def test_evaluate_task_writes_the_metric_and_band_tables(
-    spark: Any, frame: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    executor_scoring_spark: Any, frame: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from bricksmith.mlops import tasks  # noqa: PLC0415
 
@@ -266,7 +266,7 @@ def test_evaluate_task_writes_the_metric_and_band_tables(
     monkeypatch.setattr(tasks, "model_task", lambda _task: (declared, SPEC))
     monkeypatch.setattr(tasks, "_store", lambda _ctx, _clients: make_store(tmp_path))
     monkeypatch.setattr(tasks, "get_adapter", lambda _name: make_adapter())
-    ctx = Ctx(spark)
+    ctx = Ctx(executor_scoring_spark)
     metrics = evaluate_task(ctx, SimpleNamespace(), frame, output="metrics", bands_output="bands")
     assert "ks" in metrics
     table = {r["metric"]: r["value"] for r in ctx.written["metrics"].collect()}
@@ -278,18 +278,20 @@ def test_evaluate_task_writes_the_metric_and_band_tables(
     )
 
 
-def test_one_class_and_empty_inputs_are_undefined_not_invented(spark: Any) -> None:
+def test_one_class_and_empty_inputs_are_undefined_not_invented(executor_scoring_spark: Any) -> None:
     schema = "label int, score double, prediction int"
-    one = spark.createDataFrame([(1, 0.9, 1), (1, 0.4, 0)], schema)
+    one = executor_scoring_spark.createDataFrame([(1, 0.9, 1), (1, 0.4, 0)], schema)
     got = spark_metrics(one)
     assert got["auc"] is None and got["ks"] is None and got["rows"] == 2.0
     assert got == pytest.approx(row_metrics([1, 1], [0.9, 0.4], [1, 0]))
-    empty = spark.createDataFrame([], schema)
+    empty = executor_scoring_spark.createDataFrame([], schema)
     assert spark_metrics(empty) == row_metrics([], [], [])
     assert spark_bands(empty) == []
     assert row_bands([1, 0], [1.0, 0.0])[-1]["band"] == 9  # a score of exactly 1.0 lands in the last band
 
 
-def test_a_missing_feature_column_fails_before_any_batch_runs(spark: Any, frame: Any, tmp_path: Path) -> None:
+def test_a_missing_feature_column_fails_before_any_batch_runs(
+    executor_scoring_spark: Any, frame: Any, tmp_path: Path
+) -> None:
     with pytest.raises(FeatureContractError, match="missing y"):
         predict_frame(make_store(tmp_path), make_adapter(), SPEC, frame.drop("y"), name=NAME, alias="champion")

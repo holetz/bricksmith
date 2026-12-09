@@ -11,7 +11,7 @@ from playwright.sync_api import expect
 from bricksmith.monitor.settings import Change, propose
 
 if TYPE_CHECKING:
-    from tests.unit.app.browser.conftest import Session
+    from tests.fixtures.app_browser import Session
     from tests.unit.app.browser.harness import Harness
 
 OPTION = "(sel) => echarts.getInstanceByDom(document.querySelector(sel)).getOption()"

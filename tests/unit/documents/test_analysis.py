@@ -21,7 +21,7 @@ TESTS = (
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Repo:
+def analysis_repo(tmp_path: Path) -> Repo:
     repo = Repo(tmp_path / "repo")
     repo.write("tests/test_calc.py", TESTS)
     repo.write("src/calc.py", "def test_like():\n    pass\n")
@@ -29,15 +29,15 @@ def repo(tmp_path: Path) -> Repo:
     return repo
 
 
-def _doc(repo: Repo, analysis: str) -> Path:
+def _doc(analysis_repo: Repo, analysis: str) -> Path:
     text = f'+++\nversion = "1.0"\nstatus = "draft"\nowner = "team"\nsources = []\n\n[analysis]\n{analysis}+++\nBody.\n'
-    return repo.write("docs/a.md", text)
+    return analysis_repo.write("docs/a.md", text)
 
 
-def _codes(repo: Repo, analysis: str) -> list[tuple[str, str]]:
-    path = _doc(repo, analysis)
-    repo.commit()
-    found = check_documents(Git(repo.root), [parse_document(path)])
+def _codes(analysis_repo: Repo, analysis: str) -> list[tuple[str, str]]:
+    path = _doc(analysis_repo, analysis)
+    analysis_repo.commit()
+    found = check_documents(Git(analysis_repo.root), [parse_document(path)])
     return [(f.code, f.subject) for f in found]
 
 
@@ -45,19 +45,19 @@ CITED = "tests/test_calc.py::test_ratio"
 GOOD = f'type = "cohort"\nstate = "concluded"\nprovenance = ["table a"]\nlevel = 4\ntests = ["{CITED}"]\n'
 
 
-def test_valid_level_four_record_passes(repo: Repo) -> None:
-    assert _codes(repo, GOOD) == []
+def test_valid_level_four_record_passes(analysis_repo: Repo) -> None:
+    assert _codes(analysis_repo, GOOD) == []
 
 
-def test_nested_and_async_tests_are_found(repo: Repo) -> None:
-    assert _codes(repo, GOOD.replace("test_ratio", "TestX::test_nested")) == []
+def test_nested_and_async_tests_are_found(analysis_repo: Repo) -> None:
+    assert _codes(analysis_repo, GOOD.replace("test_ratio", "TestX::test_nested")) == []
 
 
-def test_missing_cited_test_and_file_fail(repo: Repo) -> None:
+def test_missing_cited_test_and_file_fail(analysis_repo: Repo) -> None:
     body = GOOD.replace(
         '["tests/test_calc.py::test_ratio"]', '["tests/test_calc.py::test_gone", "tests/no.py::t", "bad"]'
     )
-    assert _codes(repo, body) == [
+    assert _codes(analysis_repo, body) == [
         ("test-missing", "tests/test_calc.py::test_gone"),
         ("test-missing-file", "tests/no.py::t"),
         ("test-citation-syntax", "bad"),
@@ -73,17 +73,17 @@ def test_missing_cited_test_and_file_fail(repo: Repo) -> None:
         ("src/calc.py::test_like", "test-not-a-test"),
     ],
 )
-def test_citation_that_is_not_a_collected_test_fails(repo: Repo, cited: str, code: str) -> None:
-    assert _codes(repo, GOOD.replace(CITED, cited)) == [(code, cited)]
+def test_citation_that_is_not_a_collected_test_fails(analysis_repo: Repo, cited: str, code: str) -> None:
+    assert _codes(analysis_repo, GOOD.replace(CITED, cited)) == [(code, cited)]
 
 
-def test_a_method_cited_through_its_class_passes(repo: Repo) -> None:
-    assert _codes(repo, GOOD.replace("test_ratio", "TestX::test_inner")) == []
+def test_a_method_cited_through_its_class_passes(analysis_repo: Repo) -> None:
+    assert _codes(analysis_repo, GOOD.replace("test_ratio", "TestX::test_inner")) == []
 
 
-def test_a_test_removed_later_fails(repo: Repo) -> None:
-    repo.write("tests/test_calc.py", "x = 1\n")
-    assert [c for c, _ in _codes(repo, GOOD)] == ["test-missing"]
+def test_a_test_removed_later_fails(analysis_repo: Repo) -> None:
+    analysis_repo.write("tests/test_calc.py", "x = 1\n")
+    assert [c for c, _ in _codes(analysis_repo, GOOD)] == ["test-missing"]
 
 
 @pytest.mark.parametrize(
@@ -94,24 +94,26 @@ def test_a_test_removed_later_fails(repo: Repo) -> None:
         ('type = "c"\nstate = "concluded"\nprovenance = ["t"]\nlevel = 4\n', "analysis.tests"),
     ],
 )
-def test_level_minimums(repo: Repo, analysis: str, subject: str) -> None:
-    assert _codes(repo, analysis) == [("analysis-minimum", subject)]
+def test_level_minimums(analysis_repo: Repo, analysis: str, subject: str) -> None:
+    assert _codes(analysis_repo, analysis) == [("analysis-minimum", subject)]
 
 
-def test_invalid_fields(repo: Repo) -> None:
-    codes = [c for c, _ in _codes(repo, 'state = "nope"\nlevel = 9\n')]
+def test_invalid_fields(analysis_repo: Repo) -> None:
+    codes = [c for c, _ in _codes(analysis_repo, 'state = "nope"\nlevel = 9\n')]
     assert codes == ["analysis-type", "analysis-state", "analysis-level"]
 
 
-def test_document_without_a_record_is_unchanged(repo: Repo) -> None:
-    path = repo.write("docs/plain.md", '+++\nversion = "1.0"\nstatus = "draft"\nowner = "t"\nsources = []\n+++\nHi\n')
+def test_document_without_a_record_is_unchanged(analysis_repo: Repo) -> None:
+    path = analysis_repo.write(
+        "docs/plain.md", '+++\nversion = "1.0"\nstatus = "draft"\nowner = "t"\nsources = []\n+++\nHi\n'
+    )
     document = parse_document(path)
     assert record(document) is None
     assert render(document) == document.raw.decode()
 
 
-def test_render_shows_level_and_what_it_allows(repo: Repo) -> None:
-    out = render(parse_document(_doc(repo, GOOD)))
+def test_render_shows_level_and_what_it_allows(analysis_repo: Repo) -> None:
+    out = render(parse_document(_doc(analysis_repo, GOOD)))
     assert "validation level: 4 (verified)" in out
     assert LEVELS[4][1] in out
     assert out.rstrip().endswith("Body.")

@@ -71,7 +71,7 @@ class FakeProvider:
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeProvider]:
+def ai_cli_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict[str, FakeProvider]:
     (tmp_path / "bricksmith.toml").write_text(TOML, encoding="utf-8")
     built: dict[str, FakeProvider] = {}
 
@@ -90,7 +90,7 @@ def test_group_is_registered() -> None:
 
 
 def test_providers_lists_names_kinds_and_default(
-    project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str]
+    ai_cli_project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["ai", "providers", "--json"]) == EXIT_OK
     data = json.loads(capsys.readouterr().out)
@@ -100,23 +100,23 @@ def test_providers_lists_names_kinds_and_default(
         ("second", "openai", False),
     ]
     assert data["providers"][1]["api_key_env"] == "SECOND_KEY"
-    assert project == {}  # listing builds and sends nothing
+    assert ai_cli_project == {}  # listing builds and sends nothing
 
 
 def test_ask_streams_text_and_reports_usage_on_stderr(
-    project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str]
+    ai_cli_project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["ai", "ask", "hello", "--system", "be brief", "--model", "m2", "--max-tokens", "64"]) == EXIT_OK
     out = capsys.readouterr()
     assert out.out == "streamed\n"
     assert "fake-model" in out.err
     assert "in 5 / out 2 tokens" in out.err
-    messages, options = project["first"].seen[0]
+    messages, options = ai_cli_project["first"].seen[0]
     assert messages == [Message("system", "be brief"), Message("user", "hello")]
     assert options == {"model": "m2", "max_tokens": 64, "tools": None}
 
 
-@pytest.mark.usefixtures("project")
+@pytest.mark.usefixtures("ai_cli_project")
 def test_ask_json_prints_one_object(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["ai", "ask", "hello", "--json"]) == EXIT_OK
     data = json.loads(capsys.readouterr().out)
@@ -126,21 +126,21 @@ def test_ask_json_prints_one_object(capsys: pytest.CaptureFixture[str]) -> None:
 
 
 def test_ask_no_stream_reads_stdin(
-    project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+    ai_cli_project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr("sys.stdin", io.StringIO("from stdin"))
     assert main(["ai", "ask", "-", "--no-stream"]) == EXIT_OK
     assert capsys.readouterr().out == "whole answer\n"
-    assert project["first"].seen[0][0] == [Message("user", "from stdin")]
+    assert ai_cli_project["first"].seen[0][0] == [Message("user", "from stdin")]
 
 
-def test_ask_empty_prompt_is_a_usage_error(project: dict[str, FakeProvider]) -> None:
+def test_ask_empty_prompt_is_a_usage_error(ai_cli_project: dict[str, FakeProvider]) -> None:
     assert main(["ai", "ask", "  "]) == EXIT_USAGE
-    assert project["first"].seen == []
+    assert ai_cli_project["first"].seen == []
 
 
 def test_check_reports_each_provider_without_failing_fast(
-    project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str]
+    ai_cli_project: dict[str, FakeProvider], capsys: pytest.CaptureFixture[str]
 ) -> None:
     assert main(["ai", "check", "--json"]) == EXIT_RUN_FAILED
     data = json.loads(capsys.readouterr().out)
@@ -148,10 +148,10 @@ def test_check_reports_each_provider_without_failing_fast(
     first, second = data["providers"]
     assert (first["name"], first["ok"], first["model"]) == ("first", True, "fake-model")
     assert (second["name"], second["ok"], second["code"]) == ("second", False, "ai_auth")
-    assert sorted(project) == ["first", "second"]
+    assert sorted(ai_cli_project) == ["first", "second"]
 
 
-@pytest.mark.usefixtures("project")
+@pytest.mark.usefixtures("ai_cli_project")
 def test_check_one_provider(capsys: pytest.CaptureFixture[str]) -> None:
     assert main(["ai", "check", "--provider", "first"]) == EXIT_OK
     assert capsys.readouterr().out.startswith("ok   first")

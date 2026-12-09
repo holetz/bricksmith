@@ -55,7 +55,7 @@ def write_project(root: Path, toml: str = TOML) -> Path:
 
 
 @pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
+def unit_contracts_cli_clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
     for key in (
         "BRICKSMITH_TARGET",
         "BRICKSMITH_TEST_ENV",

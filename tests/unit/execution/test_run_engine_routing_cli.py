@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Path:
+def run_engine_routing_cli_project(tmp_path: Path) -> Path:
     """A run log with an older run, a slice run per class and the run ``now`` of GRAPH, and its saved plan."""
     old = history(GRAPH, {"a": 100, "b": 50, "c": 60, "d": 30})
     std = Recorder("std", "other").started().task("a", 0, 100).task("b", 0, 50).task("d", 0, 30).finished(100)
@@ -35,52 +35,68 @@ def project(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def run(project: Path, *extra: str) -> list[str]:
+def run(run_engine_routing_cli_project: Path, *extra: str) -> list[str]:
     return [
-        "run", "engine-routing", "--project", str(project), "--standard-run", "std", "--accelerated-run", "acc",
-        "--factor", "2", "--rate", "3.6", *extra,
-    ]  # fmt: skip
+        "run",
+        "engine-routing",
+        "--project",
+        str(run_engine_routing_cli_project),
+        "--standard-run",
+        "std",
+        "--accelerated-run",
+        "acc",
+        "--factor",
+        "2",
+        "--rate",
+        "3.6",
+        *extra,
+    ]
 
 
 def test_the_table_names_both_durations_both_costs_and_the_decision_and_writes_nothing(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    run_engine_routing_cli_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(run(project)) == EXIT_OK
+    assert main(run(run_engine_routing_cli_project)) == EXIT_OK
     out = capsys.readouterr().out
     assert "a  100  20  0.1000  0.0400  route (gain)" in out
     assert "b  50  45  0.0500  0.0900  keep (no gain)" in out
     assert 'a  ops = {"worker_class": "accelerated"}' in out
     assert "preview only" in out
-    assert not list(project.glob("*.routing.json"))
+    assert not list(run_engine_routing_cli_project.glob("*.routing.json"))
 
 
-def test_json_carries_the_proposal(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main([*run(project), "--json"]) == EXIT_OK
+def test_json_carries_the_proposal(run_engine_routing_cli_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main([*run(run_engine_routing_cli_project), "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["proposal"]["routed"] == ["a", "d"]
     assert payload["left_out"] == {}
 
 
 def test_out_writes_only_the_proposal_file_and_never_overwrites_it(
-    project: Path, capsys: pytest.CaptureFixture[str]
+    run_engine_routing_cli_project: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    target = project / "proposal.json"
-    assert main(run(project, "--out", str(target))) == EXIT_OK
+    target = run_engine_routing_cli_project / "proposal.json"
+    assert main(run(run_engine_routing_cli_project, "--out", str(target))) == EXIT_OK
     assert json.loads(target.read_text(encoding="utf-8"))["routed"] == ["a", "d"]
-    assert (project / "plan.json").read_text(encoding="utf-8") == GRAPH.to_json()
+    assert (run_engine_routing_cli_project / "plan.json").read_text(encoding="utf-8") == GRAPH.to_json()
     capsys.readouterr()
-    assert main(run(project, "--out", str(target))) == EXIT_USAGE
+    assert main(run(run_engine_routing_cli_project, "--out", str(target))) == EXIT_USAGE
     assert "never overwritten" in capsys.readouterr().err
 
 
-def test_ceiling_replays_a_run_with_and_without_the_routing(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    plan = str(project / "plan.json")
-    assert main([*run(project, "--ceiling", "50", "--run", "now", "--plan", plan), "--json"]) == EXIT_OK
+def test_ceiling_replays_a_run_with_and_without_the_routing(
+    run_engine_routing_cli_project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    plan = str(run_engine_routing_cli_project / "plan.json")
+    assert (
+        main([*run(run_engine_routing_cli_project, "--ceiling", "50", "--run", "now", "--plan", plan), "--json"])
+        == EXIT_OK
+    )
     payload = json.loads(capsys.readouterr().out)
     assert payload["simulator"]["no_more_costly"] is True
-    assert main(run(project, "--ceiling", "50", "--run", "now", "--plan", plan)) == EXIT_OK
+    assert main(run(run_engine_routing_cli_project, "--ceiling", "50", "--run", "now", "--plan", plan)) == EXIT_OK
     assert "simulator  without" in capsys.readouterr().out
 
 
-def test_ceiling_without_a_run_and_a_plan_is_a_usage_error(project: Path) -> None:
-    assert main(run(project, "--ceiling", "50")) == EXIT_USAGE
+def test_ceiling_without_a_run_and_a_plan_is_a_usage_error(run_engine_routing_cli_project: Path) -> None:
+    assert main(run(run_engine_routing_cli_project, "--ceiling", "50")) == EXIT_USAGE

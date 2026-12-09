@@ -118,7 +118,7 @@ def _missing() -> str | None:
 
 
 @pytest.fixture(scope="module")
-def spark() -> Iterator[Any]:
+def milestones_delta_spark() -> Iterator[Any]:
     reason = _missing()
     if reason and os.environ.get("BRICKSMITH_REQUIRE_LOCAL_SPARK") == "true":
         pytest.fail(reason)
@@ -140,10 +140,10 @@ def spark() -> Iterator[Any]:
     session.stop()
 
 
-def test_local_delta_rejects_updates_and_deletes(spark: Any, tmp_path: Path) -> None:  # noqa: ANN401
+def test_local_delta_rejects_updates_and_deletes(milestones_delta_spark: Any, tmp_path: Path) -> None:  # noqa: ANN401
     from bricksmith.runner.queue_delta import SparkStatements  # noqa: PLC0415
 
-    sql = SparkStatements(spark)
+    sql = SparkStatements(milestones_delta_spark)
     table = f"delta.`{tmp_path / 'ledger'}`"
     ledger = DeltaMilestoneLedger(sql, table)
     declare(ledger, "2026-11", "inputs-ready", author="ana", evidence="ok", apply=True, now=1.0)
@@ -156,11 +156,11 @@ def test_local_delta_rejects_updates_and_deletes(spark: Any, tmp_path: Path) -> 
     MilestoneGate(ledger, "2026-11", ("inputs-ready",)).require()
 
 
-def test_local_delta_refuses_a_table_that_is_not_append_only(spark: Any, tmp_path: Path) -> None:  # noqa: ANN401
+def test_local_delta_refuses_a_table_that_is_not_append_only(milestones_delta_spark: Any, tmp_path: Path) -> None:  # noqa: ANN401
     from bricksmith.runner.queue_delta import SparkStatements  # noqa: PLC0415
 
     table = f"delta.`{tmp_path / 'plain'}`"
-    spark.sql(f"CREATE TABLE {table} (period STRING) USING delta")
+    milestones_delta_spark.sql(f"CREATE TABLE {table} (period STRING) USING delta")
 
     with pytest.raises(ConfigError, match=r"without delta\.appendOnly"):
-        DeltaMilestoneLedger(SparkStatements(spark), table).ensure()
+        DeltaMilestoneLedger(SparkStatements(milestones_delta_spark), table).ensure()

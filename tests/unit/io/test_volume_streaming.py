@@ -95,7 +95,7 @@ class FakeFiles:
 
 
 @pytest.fixture(params=["files_api", "filesystem"])
-def store(request: pytest.FixtureRequest, tmp_path: Path) -> ArtifactStore:
+def volume_streaming_store(request: pytest.FixtureRequest, tmp_path: Path) -> ArtifactStore:
     if request.param == "files_api":
         files = FakeFiles()
         FILES_SEEN.append(files)
@@ -116,32 +116,34 @@ def _big_file(path: Path, size: int) -> str:
     return digest.hexdigest()
 
 
-def test_large_file_round_trip_keeps_checksum_and_streams(store: ArtifactStore, tmp_path: Path) -> None:
+def test_large_file_round_trip_keeps_checksum_and_streams(
+    volume_streaming_store: ArtifactStore, tmp_path: Path
+) -> None:
     # 100 MiB on the filesystem client; the in-memory Files API fake holds bytes, so it moves 24 MiB (still 24 chunks)
-    size = (24 if isinstance(store.client, FilesApiVolumeClient) else 100) * 1024 * 1024
+    size = (24 if isinstance(volume_streaming_store.client, FilesApiVolumeClient) else 100) * 1024 * 1024
     source = tmp_path / "big.bin"
     expected = _big_file(source, size)
-    up = store.upload_file("data/big.bin", source)
+    up = volume_streaming_store.upload_file("data/big.bin", source)
     assert (up.size, up.sha256) == (size, expected)
-    down = store.download_file("data/big.bin", tmp_path / "out" / "big.bin")
+    down = volume_streaming_store.download_file("data/big.bin", tmp_path / "out" / "big.bin")
     assert (down.size, down.sha256) == (size, expected)
     assert (tmp_path / "out" / "big.bin").stat().st_size == size
     assert not [p for p in (tmp_path / "out").iterdir() if p.name.startswith(".download-")]
-    client = store.client
+    client = volume_streaming_store.client
     if isinstance(client, FilesApiVolumeClient):
         assert FILES_SEEN[-1].largest_read <= CHUNK
 
 
-def test_upload_refuses_overwrite_when_asked(store: ArtifactStore, tmp_path: Path) -> None:
+def test_upload_refuses_overwrite_when_asked(volume_streaming_store: ArtifactStore, tmp_path: Path) -> None:
     (tmp_path / "a.txt").write_text("one")
-    store.upload_file("a.txt", tmp_path / "a.txt")
+    volume_streaming_store.upload_file("a.txt", tmp_path / "a.txt")
     with pytest.raises(Exception):  # noqa: B017, PT011 - each client raises its own error type
-        store.upload_file("a.txt", tmp_path / "a.txt", overwrite=False)
+        volume_streaming_store.upload_file("a.txt", tmp_path / "a.txt", overwrite=False)
 
 
-def test_download_missing_raises_and_leaves_nothing(store: ArtifactStore, tmp_path: Path) -> None:
+def test_download_missing_raises_and_leaves_nothing(volume_streaming_store: ArtifactStore, tmp_path: Path) -> None:
     with pytest.raises(ArtifactNotFoundError):
-        store.download_file("nope.bin", tmp_path / "x" / "nope.bin")
+        volume_streaming_store.download_file("nope.bin", tmp_path / "x" / "nope.bin")
     assert not (tmp_path / "x" / "nope.bin").exists()
 
 
@@ -162,30 +164,30 @@ def test_failed_download_leaves_no_partial_file(tmp_path: Path) -> None:
     assert list((tmp_path / "out").iterdir()) == []
 
 
-def test_recursive_list_mkdir_and_delete(store: ArtifactStore) -> None:
-    store.mkdir("empty/inner")
-    store.write("a/b/c.txt", "c")
-    store.write("a/d.txt", "d")
-    shallow = {e.name for e in store.list("a")}
-    deep = {(e.name, e.is_dir) for e in store.list("a", recursive=True)}
+def test_recursive_list_mkdir_and_delete(volume_streaming_store: ArtifactStore) -> None:
+    volume_streaming_store.mkdir("empty/inner")
+    volume_streaming_store.write("a/b/c.txt", "c")
+    volume_streaming_store.write("a/d.txt", "d")
+    shallow = {e.name for e in volume_streaming_store.list("a")}
+    deep = {(e.name, e.is_dir) for e in volume_streaming_store.list("a", recursive=True)}
     assert shallow == {"b", "d.txt"}
     assert deep == {("b", True), ("b/c.txt", False), ("d.txt", False)}
-    assert ("inner", True) in {(e.name, e.is_dir) for e in store.list("empty", recursive=True)}
+    assert ("inner", True) in {(e.name, e.is_dir) for e in volume_streaming_store.list("empty", recursive=True)}
     with pytest.raises(PermanentIoError):
-        store.delete("a")
-    store.delete("a", recursive=True)
-    assert store.list("a", recursive=True) == []
-    store.delete("empty/inner")
-    assert not store.exists("a/d.txt")
+        volume_streaming_store.delete("a")
+    volume_streaming_store.delete("a", recursive=True)
+    assert volume_streaming_store.list("a", recursive=True) == []
+    volume_streaming_store.delete("empty/inner")
+    assert not volume_streaming_store.exists("a/d.txt")
 
 
-def test_mkdir_and_recursive_delete_validate_paths(store: ArtifactStore) -> None:
+def test_mkdir_and_recursive_delete_validate_paths(volume_streaming_store: ArtifactStore) -> None:
     with pytest.raises(PathError):
-        store.mkdir("../escape")
+        volume_streaming_store.mkdir("../escape")
     with pytest.raises(PathError):
-        store.delete("a/../..", recursive=True)
+        volume_streaming_store.delete("a/../..", recursive=True)
     with pytest.raises(PathError):
-        store.upload_file("/abs", "/dev/null")
+        volume_streaming_store.upload_file("/abs", "/dev/null")
 
 
 def test_filesystem_refuses_deleting_the_root(tmp_path: Path) -> None:

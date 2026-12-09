@@ -15,7 +15,7 @@ from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from tests.unit.portal.browser.conftest import Page, new_context
+from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import TOKEN, Harness
 
 if TYPE_CHECKING:
@@ -49,8 +49,11 @@ class SupportHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
+PORTAL_FIXTURE = "support_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[SupportHarness]:
+def support_portal(tmp_path: Path) -> Iterator[SupportHarness]:
     """The portal over the support panels, on its own port."""
     started = SupportHarness(tmp_path).start()
     yield started  # type: ignore[misc]

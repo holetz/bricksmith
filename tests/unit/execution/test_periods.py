@@ -81,7 +81,7 @@ class RecordingIO(InMemoryTableIO):
 
 
 @pytest.fixture
-def graph(tmp_path: Path) -> TaskGraph:
+def periods_graph(tmp_path: Path) -> TaskGraph:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -92,8 +92,8 @@ def periods(plan: Plan) -> dict[str, str | None]:
     return {e.task_id.rsplit(".", 1)[-1]: e.period.key if e.period else None for e in plan.entries}
 
 
-def test_without_a_period_each_task_shifts_back_its_own_lag_from_today(graph: TaskGraph) -> None:
-    plan = build_plan(graph, today=TODAY)
+def test_without_a_period_each_task_shifts_back_its_own_lag_from_today(periods_graph: TaskGraph) -> None:
+    plan = build_plan(periods_graph, today=TODAY)
     assert periods(plan) == {"daily_visits": "2026-11-26", "lookup": None, "monthly_sales": "2026-10-31"}
     monthly = plan.entry("main.sales.monthly_sales")
     assert monthly.period == Period("month_end", date(2026, 10, 1), date(2026, 10, 31))
@@ -102,16 +102,16 @@ def test_without_a_period_each_task_shifts_back_its_own_lag_from_today(graph: Ta
     assert monthly.to_dict()["period"] == {"end": "2026-10-31", "start": "2026-10-01", "type": "month_end"}
 
 
-def test_a_given_period_is_normalised_and_lag_is_not_applied(graph: TaskGraph) -> None:
-    plan = build_plan(graph, period=date(2026, 11, 15), today=TODAY)
+def test_a_given_period_is_normalised_and_lag_is_not_applied(periods_graph: TaskGraph) -> None:
+    plan = build_plan(periods_graph, period=date(2026, 11, 15), today=TODAY)
     assert periods(plan) == {"daily_visits": "2026-11-15", "lookup": None, "monthly_sales": "2026-11-30"}
     assert (plan.selection.period, plan.selection.today) == ("2026-11-15", "")
 
 
-def test_the_write_replaces_only_the_period_slice(graph: TaskGraph, tmp_path: Path) -> None:
-    plan = build_plan(graph, today=TODAY)
+def test_the_write_replaces_only_the_period_slice(periods_graph: TaskGraph, tmp_path: Path) -> None:
+    plan = build_plan(periods_graph, today=TODAY)
     io = RecordingIO()
-    report = apply_plan(plan, graph, project_root=tmp_path, execution=CTX, table_io=io)
+    report = apply_plan(plan, periods_graph, project_root=tmp_path, execution=CTX, table_io=io)
     assert report.ok
     monthly = next(name for name in io.options if name.endswith("monthly_sales"))
     assert vars(io.tables[monthly])["period"] == (date(2026, 10, 1), date(2026, 10, 31), "2026-10-31")
@@ -128,27 +128,27 @@ def test_the_write_replaces_only_the_period_slice(graph: TaskGraph, tmp_path: Pa
     assert io.tables[lookup] is None
 
 
-def test_a_range_step_skips_tasks_whose_period_does_not_end_on_it(graph: TaskGraph) -> None:
-    plan = build_plan(graph, period=date(2026, 10, 30), period_exact=True)
+def test_a_range_step_skips_tasks_whose_period_does_not_end_on_it(periods_graph: TaskGraph) -> None:
+    plan = build_plan(periods_graph, period=date(2026, 10, 30), period_exact=True)
     actions = {e.task_id.rsplit(".", 1)[-1]: (e.action, e.reason) for e in plan.entries}
     assert actions["monthly_sales"] == ("skip", "no month_end period ends on 2026-10-30")
     assert actions["daily_visits"] == ("run", "selected")
     assert (
-        build_plan(graph, period=date(2026, 10, 31), period_exact=True).entry("main.sales.monthly_sales").action
+        build_plan(periods_graph, period=date(2026, 10, 31), period_exact=True).entry("main.sales.monthly_sales").action
         == "run"
     )
 
 
-def test_the_plan_round_trips_and_revalidates_with_its_recorded_reference(graph: TaskGraph) -> None:
-    plan = build_plan(graph, today=TODAY)
+def test_the_plan_round_trips_and_revalidates_with_its_recorded_reference(periods_graph: TaskGraph) -> None:
+    plan = build_plan(periods_graph, today=TODAY)
     again = Plan.from_json(plan.to_json())
     assert again == plan
-    validate_plan(again, graph)
+    validate_plan(again, periods_graph)
     with pytest.raises(PlanError, match="fingerprint"):
         Plan.from_json(plan.to_json().replace('"today": "2026-11-28"', '"today": "2026-12-28"'))
     moved = dataclasses.replace(plan, selection=dataclasses.replace(plan.selection, today="2026-12-28"))
     with pytest.raises(StalePlanError):
-        validate_plan(moved, graph)
+        validate_plan(moved, periods_graph)
 
 
 def test_a_project_without_period_tasks_records_no_reference(tmp_path: Path) -> None:

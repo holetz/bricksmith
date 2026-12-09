@@ -34,7 +34,7 @@ def git(cwd: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def guard_repo(tmp_path: Path) -> Path:
     origin = tmp_path / "origin.git"
     work = tmp_path / "work"
     git(tmp_path, "init", "--bare", "-b", "main", str(origin))
@@ -84,62 +84,62 @@ class FakeCli:
         raise AssertionError(args)
 
 
-def check(repo: Path, cli: FakeCli, plan: str | None, **extra: object) -> str:
-    return guard.check_deploy(repo, CONTEXT, DECLARED, plan_revision=plan, cli=cli, **extra)  # type: ignore[arg-type]
+def check(guard_repo: Path, cli: FakeCli, plan: str | None, **extra: object) -> str:
+    return guard.check_deploy(guard_repo, CONTEXT, DECLARED, plan_revision=plan, cli=cli, **extra)  # type: ignore[arg-type]
 
 
-def test_a_clean_level_head_with_a_fresh_plan_passes(repo: Path) -> None:
-    head = git(repo, "rev-parse", "HEAD")
-    assert check(repo, FakeCli(), head) == head
+def test_a_clean_level_head_with_a_fresh_plan_passes(guard_repo: Path) -> None:
+    head = git(guard_repo, "rev-parse", "HEAD")
+    assert check(guard_repo, FakeCli(), head) == head
 
 
-def test_a_dirty_tree_is_refused_with_the_files(repo: Path) -> None:
-    (repo / "a.txt").write_text("changed", encoding="utf-8")
-    (repo / "new.txt").write_text("x", encoding="utf-8")
+def test_a_dirty_tree_is_refused_with_the_files(guard_repo: Path) -> None:
+    (guard_repo / "a.txt").write_text("changed", encoding="utf-8")
+    (guard_repo / "new.txt").write_text("x", encoding="utf-8")
     with pytest.raises(DeployGuardError, match=r"working tree is not clean \(.*a\.txt"):
-        check(repo, FakeCli(), git(repo, "rev-parse", "HEAD"))
+        check(guard_repo, FakeCli(), git(guard_repo, "rev-parse", "HEAD"))
 
 
-def test_a_head_behind_or_ahead_of_the_branch_is_refused(repo: Path) -> None:
-    old = git(repo, "rev-parse", "HEAD")
-    commit(repo, "b.txt")
-    git(repo, "reset", "--hard", old)
+def test_a_head_behind_or_ahead_of_the_branch_is_refused(guard_repo: Path) -> None:
+    old = git(guard_repo, "rev-parse", "HEAD")
+    commit(guard_repo, "b.txt")
+    git(guard_repo, "reset", "--hard", old)
     with pytest.raises(DeployGuardError, match=r"not level with origin/main"):
-        check(repo, FakeCli(), old)
-    commit(repo, "c.txt", push=False)
+        check(guard_repo, FakeCli(), old)
+    commit(guard_repo, "c.txt", push=False)
     with pytest.raises(DeployGuardError, match=r"not level with origin/main"):
-        check(repo, FakeCli(), git(repo, "rev-parse", "HEAD"))
+        check(guard_repo, FakeCli(), git(guard_repo, "rev-parse", "HEAD"))
 
 
-def test_a_stale_or_unrecorded_plan_is_refused(repo: Path) -> None:
-    old = git(repo, "rev-parse", "HEAD")
-    commit(repo, "b.txt")
+def test_a_stale_or_unrecorded_plan_is_refused(guard_repo: Path) -> None:
+    old = git(guard_repo, "rev-parse", "HEAD")
+    commit(guard_repo, "b.txt")
     with pytest.raises(DeployGuardError, match=r"saved plan was made at"):
-        check(repo, FakeCli(), old)
+        check(guard_repo, FakeCli(), old)
     with pytest.raises(DeployGuardError, match=r"records no revision"):
-        check(repo, FakeCli(), None)
-    assert check(repo, FakeCli(), None, check_plan=False)
+        check(guard_repo, FakeCli(), None)
+    assert check(guard_repo, FakeCli(), None, check_plan=False)
 
 
-def test_a_backward_move_is_refused_and_a_forward_one_allowed(repo: Path) -> None:
-    old = git(repo, "rev-parse", "HEAD")
-    new = commit(repo, "b.txt")
+def test_a_backward_move_is_refused_and_a_forward_one_allowed(guard_repo: Path) -> None:
+    old = git(guard_repo, "rev-parse", "HEAD")
+    new = commit(guard_repo, "b.txt")
     ahead = FakeCli(Marker(new, "main", "t"))
-    git(repo, "reset", "--hard", old)
-    git(repo, "push", "--force", "origin", "main")
+    git(guard_repo, "reset", "--hard", old)
+    git(guard_repo, "push", "--force", "origin", "main")
     with pytest.raises(DeployGuardError, match=r"backwards"):
-        check(repo, ahead, old)
+        check(guard_repo, ahead, old)
     behind = FakeCli(Marker(old, "main", "t"))
-    git(repo, "pull", "origin", "main")
-    forward = commit(repo, "c.txt")
-    assert check(repo, behind, forward) == forward
-    assert check(repo, FakeCli(Marker(forward, "main", "t")), forward) == forward
+    git(guard_repo, "pull", "origin", "main")
+    forward = commit(guard_repo, "c.txt")
+    assert check(guard_repo, behind, forward) == forward
+    assert check(guard_repo, FakeCli(Marker(forward, "main", "t")), forward) == forward
 
 
-def test_a_marker_revision_unknown_locally_is_refused(repo: Path) -> None:
-    head = git(repo, "rev-parse", "HEAD")
+def test_a_marker_revision_unknown_locally_is_refused(guard_repo: Path) -> None:
+    head = git(guard_repo, "rev-parse", "HEAD")
     with pytest.raises(DeployGuardError, match=r"unknown to this checkout"):
-        check(repo, FakeCli(Marker("f" * 40, "main", "t")), head)
+        check(guard_repo, FakeCli(Marker("f" * 40, "main", "t")), head)
 
 
 def test_an_undeclared_branch_is_refused() -> None:
@@ -148,21 +148,21 @@ def test_an_undeclared_branch_is_refused() -> None:
         guard.check_deploy(None, CONTEXT, bare, plan_revision=None)  # type: ignore[arg-type]
 
 
-def test_an_unreadable_marker_refuses_instead_of_deploying(repo: Path) -> None:
-    head = git(repo, "rev-parse", "HEAD")
+def test_an_unreadable_marker_refuses_instead_of_deploying(guard_repo: Path) -> None:
+    head = git(guard_repo, "rev-parse", "HEAD")
     with pytest.raises(ConfigError, match=r"cannot read the deploy marker"):
-        check(repo, FakeCli(read_error="permission denied"), head)
+        check(guard_repo, FakeCli(read_error="permission denied"), head)
 
 
-def test_the_marker_round_trips_and_a_failed_write_says_so(repo: Path) -> None:
-    head = git(repo, "rev-parse", "HEAD")
+def test_the_marker_round_trips_and_a_failed_write_says_so(guard_repo: Path) -> None:
+    head = git(guard_repo, "rev-parse", "HEAD")
     cli = FakeCli()
-    written = guard.write_marker(repo, CONTEXT, DECLARED, head, cli)
+    written = guard.write_marker(guard_repo, CONTEXT, DECLARED, head, cli)
     assert written.revision == head
-    assert guard.read_marker(repo, CONTEXT, DECLARED, cli) == written
+    assert guard.read_marker(guard_repo, CONTEXT, DECLARED, cli) == written
     assert any("--overwrite" in call for call in cli.calls)
     with pytest.raises(ConfigError, match=r"deploy succeeded but the marker"):
-        guard.write_marker(repo, CONTEXT, DECLARED, head, FakeCli(fail_write=True))
+        guard.write_marker(guard_repo, CONTEXT, DECLARED, head, FakeCli(fail_write=True))
 
 
 def test_the_default_marker_path_names_project_and_target(tmp_path: Path) -> None:

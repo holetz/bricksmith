@@ -88,7 +88,7 @@ def panel_over(work: FakeWork) -> Portfolio:
 
 
 @pytest.fixture
-def ctx(tmp_path: Path) -> PortalContext:
+def portal_portfolio_ctx(tmp_path: Path) -> PortalContext:
     return PortalContext(tmp_path, None)  # type: ignore[arg-type]
 
 
@@ -99,8 +99,8 @@ def test_the_panel_is_registered_and_obeys_the_contract() -> None:
     assert "portfolio" in [p.id for p in Registry.load(plugins=[]).panels]
 
 
-def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(ctx: PortalContext) -> None:
-    data = panel_over(FakeWork()).portfolio(ctx, {})
+def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(portal_portfolio_ctx: PortalContext) -> None:
+    data = panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {})
     row, broken = data["rows"]
     assert row["id"] == "10"
     assert row["waves"] == [
@@ -116,16 +116,16 @@ def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(ctx: PortalContex
     assert data["tags"] == ["portal", "ui"]
 
 
-def test_the_tag_filter_keeps_epics_and_members_with_the_tag(ctx: PortalContext) -> None:
-    rows = panel_over(FakeWork()).portfolio(ctx, {"tag": "ui"})["rows"]
+def test_the_tag_filter_keeps_epics_and_members_with_the_tag(portal_portfolio_ctx: PortalContext) -> None:
+    rows = panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {"tag": "ui"})["rows"]
     assert [r["id"] for r in rows] == ["10"]
     assert [m["label"] for m in rows[0]["at_risk"]] == ["S2"]
     assert rows[0]["waves"] == [{"wave": 1, "title": "Screens", "done": 0, "blocked": 1, "total": 1}]
-    assert panel_over(FakeWork()).portfolio(ctx, {"tag": "nope"})["rows"] == []
+    assert panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {"tag": "nope"})["rows"] == []
 
 
-def test_gantt_bars_edges_critical_path_milestones_and_undated(ctx: PortalContext) -> None:
-    data = panel_over(FakeWork()).gantt(ctx, {})
+def test_gantt_bars_edges_critical_path_milestones_and_undated(portal_portfolio_ctx: PortalContext) -> None:
+    data = panel_over(FakeWork()).gantt(portal_portfolio_ctx, {})
     bars = {b["id"]: b for b in data["bars"]}
     assert set(bars) == {"11", "12", "13"}
     assert (bars["11"]["start"], bars["11"]["end"], bars["11"]["milestone"]) == ("2026-01-05", "2026-01-20", False)
@@ -142,27 +142,27 @@ def test_gantt_bars_edges_critical_path_milestones_and_undated(ctx: PortalContex
     assert data["reason"] is None
 
 
-def test_gantt_narrows_by_epic_and_tag_and_validates_zoom(ctx: PortalContext) -> None:
+def test_gantt_narrows_by_epic_and_tag_and_validates_zoom(portal_portfolio_ctx: PortalContext) -> None:
     panel = panel_over(FakeWork())
-    assert {b["id"] for b in panel.gantt(ctx, {"epic": "#10"})["bars"]} == {"11", "12", "13"}
-    assert {b["id"] for b in panel.gantt(ctx, {"tag": "ui"})["bars"]} == {"12"}
-    assert panel.gantt(ctx, {"tag": "ui"})["edges"] == []
-    assert panel.gantt(ctx, {"zoom": "month"})["zoom"] == "month"
+    assert {b["id"] for b in panel.gantt(portal_portfolio_ctx, {"epic": "#10"})["bars"]} == {"11", "12", "13"}
+    assert {b["id"] for b in panel.gantt(portal_portfolio_ctx, {"tag": "ui"})["bars"]} == {"12"}
+    assert panel.gantt(portal_portfolio_ctx, {"tag": "ui"})["edges"] == []
+    assert panel.gantt(portal_portfolio_ctx, {"zoom": "month"})["zoom"] == "month"
     with pytest.raises(Refused) as bad:
-        panel.gantt(ctx, {"zoom": "year"})
+        panel.gantt(portal_portfolio_ctx, {"zoom": "year"})
     assert bad.value.status == 422
     with pytest.raises(Refused) as missing:
-        panel.gantt(ctx, {"epic": "13"})
+        panel.gantt(portal_portfolio_ctx, {"epic": "13"})
     assert "work-not-epic" in str(missing.value)
 
 
-def test_a_schedule_without_dates_says_why_and_lists_everything_apart(ctx: PortalContext) -> None:
+def test_a_schedule_without_dates_says_why_and_lists_everything_apart(portal_portfolio_ctx: PortalContext) -> None:
     undated = (ScheduleNode("11", title="Board"), ScheduleNode("12", title="Spec view"))
-    data = panel_over(FakeWork(nodes=undated)).gantt(ctx, {})
+    data = panel_over(FakeWork(nodes=undated)).gantt(portal_portfolio_ctx, {})
     assert data["bars"] == []
     assert [u["id"] for u in data["undated"]] == ["11", "12"]
     assert "start, target or end date" in data["reason"]
-    empty = panel_over(FakeWork(nodes=())).gantt(ctx, {})
+    empty = panel_over(FakeWork(nodes=())).gantt(portal_portfolio_ctx, {})
     assert "derives no schedule" in empty["reason"]
 
 
@@ -171,15 +171,17 @@ def test_the_git_store_fallback_has_no_dates(tmp_path: Path) -> None:
     assert tmp_path
 
 
-def test_summary_counts_members_at_risk(ctx: PortalContext) -> None:
-    summary = panel_over(FakeWork()).summary(ctx)
+def test_summary_counts_members_at_risk(portal_portfolio_ctx: PortalContext) -> None:
+    summary = panel_over(FakeWork()).summary(portal_portfolio_ctx)
     assert (summary.state, summary.waiting) == ("attention", 1)
     assert "2 epics" in summary.text
 
 
-def test_availability_reports_a_project_without_a_store(ctx: PortalContext, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_availability_reports_a_project_without_a_store(
+    portal_portfolio_ctx: PortalContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("QUENCHING_CQ", raising=False)
     # A basetemp inside a checkout must not let git walk up to that checkout's own store branch.
-    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(ctx.project.parent))
-    assert panel_over(FakeWork()).available(ctx) is None
-    assert "no quenching launcher" in (Portfolio().available(ctx) or "")
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(portal_portfolio_ctx.project.parent))
+    assert panel_over(FakeWork()).available(portal_portfolio_ctx) is None
+    assert "no quenching launcher" in (Portfolio().available(portal_portfolio_ctx) or "")

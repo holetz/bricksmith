@@ -23,7 +23,7 @@ def event(run_id: str, name: str, worker_class: str, ready: float, claim: float)
 
 
 @pytest.fixture
-def project(tmp_path: Path) -> Path:
+def run_startup_cli_project(tmp_path: Path) -> Path:
     store = tmp_path / DEFAULT_PATH
     store.parent.mkdir(parents=True)
     lines = [event("r1", "a", "default", 10, 50), event("r1", "b", "default", 20, 70), event("r2", "c", "big", 90, 150)]
@@ -31,8 +31,8 @@ def project(tmp_path: Path) -> Path:
     return tmp_path
 
 
-def test_the_report_covers_every_run_in_json(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", "startup", "--project", str(project), "--json"]) == EXIT_OK
+def test_the_report_covers_every_run_in_json(run_startup_cli_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "startup", "--project", str(run_startup_cli_project), "--json"]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     big, default = payload["classes"]
     assert (big["worker_class"], big["workers"], default["workers"]) == ("big", 1, 2)
@@ -41,22 +41,24 @@ def test_the_report_covers_every_run_in_json(project: Path, capsys: pytest.Captu
     assert payload["skipped"] == 1
 
 
-def test_one_run_and_text_output(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", "startup", "--project", str(project), "--run", "r2"]) == EXIT_OK
+def test_one_run_and_text_output(run_startup_cli_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "startup", "--project", str(run_startup_cli_project), "--run", "r2"]) == EXIT_OK
     out = capsys.readouterr().out
     assert "class    big  workers 1" in out
     assert "default" not in out
 
 
-def test_an_explicit_log_path_is_read(project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_an_explicit_log_path_is_read(
+    run_startup_cli_project: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     moved = tmp_path / "elsewhere.jsonl"
-    (project / DEFAULT_PATH).rename(moved)
+    (run_startup_cli_project / DEFAULT_PATH).rename(moved)
     assert main(["run", "startup", "--log", str(moved), "--json"]) == EXIT_OK
     assert len(json.loads(capsys.readouterr().out)["classes"]) == 2
 
 
-def test_an_unknown_run_is_an_empty_report(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", "startup", "--project", str(project), "--run", "missing"]) == EXIT_OK
+def test_an_unknown_run_is_an_empty_report(run_startup_cli_project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "startup", "--project", str(run_startup_cli_project), "--run", "missing"]) == EXIT_OK
     assert "no worker startup recorded" in capsys.readouterr().out
 
 

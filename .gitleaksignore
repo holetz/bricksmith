@@ -9,3 +9,5 @@ dff56d0f5019e5d4ff3aa57046ecbfb229f9823d:tests/fixtures/ops/chat_card_full.json:
 dff56d0f5019e5d4ff3aa57046ecbfb229f9823d:tests/fixtures/ops/chat_card_bounded.json:generic-api-key:2
 # Lease arithmetic (`lease_until=now + 60`) in the durable-queue workspace proof (spec 420); not a credential.
 ef957ecf3645be0581301e615a522fe34ea4ee21:tests/remote/test_task_queue.py:generic-api-key:230
+# The same lease call after spec 510 moved the queue fixtures out of the test module; not a credential.
+10a642c9d9f42af61ce8b6f6c295269707c94165:tests/remote/test_task_queue.py:generic-api-key:235
