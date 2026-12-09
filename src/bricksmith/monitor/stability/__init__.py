@@ -6,17 +6,15 @@ and persistence alerts, writes the results and applies the declared gate (warn b
 The engine also runs on any rows or DataFrame through :func:`check`. Spark loads only where it is used.
 """
 
-from bricksmith.monitor.stability.backtest import BacktestReport, backtest
-from bricksmith.monitor.stability.config import Baseline, Gate, StabilityConfig, parse_config, parse_declarations
-from bricksmith.monitor.stability.engine import (
-    CheckResult,
-    MemoryStore,
-    Outcome,
-    StabilityGateError,
-    Store,
-    check,
-)
-from bricksmith.monitor.stability.tables import KEYS, SCHEMAS, view_statements
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+
+if TYPE_CHECKING:
+    from bricksmith.monitor.stability.backtest import BacktestReport, backtest
+    from bricksmith.monitor.stability.config import Baseline, Gate, StabilityConfig, parse_config, parse_declarations
+    from bricksmith.monitor.stability.engine import CheckResult, MemoryStore, Outcome, StabilityGateError, Store, check
+    from bricksmith.monitor.stability.tables import KEYS, SCHEMAS, view_statements
 
 __all__ = [
     "KEYS",
@@ -36,3 +34,25 @@ __all__ = [
     "parse_declarations",
     "view_statements",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "BacktestReport": ".backtest",
+        "Baseline": ".config",
+        "CheckResult": ".engine",
+        "Gate": ".config",
+        "KEYS": ".tables",
+        "MemoryStore": ".engine",
+        "Outcome": ".engine",
+        "SCHEMAS": ".tables",
+        "StabilityConfig": ".config",
+        "StabilityGateError": ".engine",
+        "Store": ".engine",
+        "backtest": ".backtest",
+        "check": ".engine",
+        "parse_config": ".config",
+        "parse_declarations": ".config",
+        "view_statements": ".tables",
+    },
+)

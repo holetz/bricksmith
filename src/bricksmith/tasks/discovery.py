@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import ValidationError
+from bricksmith.tasks import genie_usage, models, monitors, tables, workflow
 from bricksmith.tasks.base import BUILTIN_BASES, MIXINS, Task, declare
 from bricksmith.tasks.declaration import DATA, EXTERNAL, READ_METHODS, TEMPORAL, TaskDeclaration, snake_case
 from bricksmith.tasks.diagnostics import ERROR, INFO, WARNING, Diagnostic
@@ -19,6 +20,9 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.tasks.project import Project
+
+#: The modules whose classes register the built-in bases in ``BUILTIN_BASES`` when imported.
+BUILTIN_MODULES = (genie_usage, models, monitors, tables, workflow)
 
 DECLARED = "declared"
 INFERRED = "inferred"

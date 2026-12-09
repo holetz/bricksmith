@@ -73,6 +73,29 @@ def _loaded(*modules: str) -> set[str]:
     return set(json.loads(result.stdout))
 
 
+_SUBMODULES_FIRST = """
+import importlib, json, sys
+packages = json.loads(sys.argv[1])
+for modules in packages.values():
+    for module in modules.values():
+        importlib.import_module(module)
+wrong = [
+    f"{package}.{name}"
+    for package, modules in packages.items()
+    for name, module in modules.items()
+    if getattr(importlib.import_module(package), name) is not getattr(importlib.import_module(module), name)
+]
+print(json.dumps(wrong))
+"""
+
+
+def test_public_names_survive_importing_their_submodules_first() -> None:
+    result = subprocess.run(
+        [sys.executable, "-c", _SUBMODULES_FIRST, json.dumps(PACKAGES)], check=True, capture_output=True, text=True
+    )
+    assert json.loads(result.stdout) == []
+
+
 @pytest.mark.parametrize("package", sorted(PACKAGES))
 def test_importing_a_package_loads_no_lazy_export(package: str) -> None:
     eager = {PACKAGES[package][name] for name in EAGER.get(package, ())}

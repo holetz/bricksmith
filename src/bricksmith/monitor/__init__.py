@@ -5,13 +5,19 @@ DataFrames (aggregated remotely) with identical results; inside a project, ordin
 the results (see ``bricksmith.monitor.persist``). The root import is light: Spark loads where it is used.
 """
 
-from bricksmith.monitor.adapter import MonitorReport, fit_reference, measure, monitor_frames
-from bricksmith.monitor.alerts import Evaluation, alert_events, evaluate
-from bricksmith.monitor.bins import BinSpec
-from bricksmith.monitor.errors import MonitorError
-from bricksmith.monitor.measure import Measurement, Summary
-from bricksmith.monitor.persist import evaluate_stored, load_reference, measurement_rows, reference_row, to_frame
-from bricksmith.monitor.reference import AlertRule, Reference, resolve_window
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+from bricksmith.monitor.adapter import measure
+
+if TYPE_CHECKING:
+    from bricksmith.monitor.adapter import MonitorReport, fit_reference, monitor_frames
+    from bricksmith.monitor.alerts import Evaluation, alert_events, evaluate
+    from bricksmith.monitor.bins import BinSpec
+    from bricksmith.monitor.errors import MonitorError
+    from bricksmith.monitor.measure import Measurement, Summary
+    from bricksmith.monitor.persist import evaluate_stored, load_reference, measurement_rows, reference_row, to_frame
+    from bricksmith.monitor.reference import AlertRule, Reference, resolve_window
 
 __all__ = [
     "AlertRule",
@@ -34,3 +40,27 @@ __all__ = [
     "resolve_window",
     "to_frame",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "AlertRule": ".reference",
+        "BinSpec": ".bins",
+        "Evaluation": ".alerts",
+        "Measurement": ".measure",
+        "MonitorError": ".errors",
+        "MonitorReport": ".adapter",
+        "Reference": ".reference",
+        "Summary": ".measure",
+        "alert_events": ".alerts",
+        "evaluate": ".alerts",
+        "evaluate_stored": ".persist",
+        "fit_reference": ".adapter",
+        "load_reference": ".persist",
+        "measurement_rows": ".persist",
+        "monitor_frames": ".adapter",
+        "reference_row": ".persist",
+        "resolve_window": ".reference",
+        "to_frame": ".persist",
+    },
+)
