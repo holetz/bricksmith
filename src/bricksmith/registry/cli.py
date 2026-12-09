@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 
 def _graph(project: str, today: dt.date | None) -> TaskGraph:
     """Load the task graph of ``project`` offline (tasks are parsed, never imported or run)."""
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when a project is checked
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - discovery only when a project is checked
 
     config = Path(project) / "bricksmith.toml"
     if not config.is_file():

@@ -25,13 +25,14 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import PlanError, UsageError
-from bricksmith.plan import Plan, build_batch_plan, build_plan
+from bricksmith.plan.build import build_batch_plan, build_plan
+from bricksmith.plan.model import Plan
 
 if TYPE_CHECKING:
     from collections.abc import Collection, Iterable, Mapping
 
-    from bricksmith.graph import TaskGraph
-    from bricksmith.plan import PlanEntry
+    from bricksmith.graph.model import TaskGraph
+    from bricksmith.plan.model import PlanEntry
 
 #: The input was read and its version is recorded.
 OK = "ok"

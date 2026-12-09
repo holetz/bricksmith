@@ -352,7 +352,7 @@ def import_space(document: Mapping[str, Any], findings: Findings, key: str | Non
         extra=tuple(reader.extra),
         **fields,
     )
-    from bricksmith.graph import TaskGraph  # noqa: PLC0415 - identifier sources need no project graph
+    from bricksmith.graph.model import TaskGraph  # noqa: PLC0415 - identifier sources need no project graph
 
     rendered = Findings()
     resource = render_space(spec, TaskGraph(), rendered)

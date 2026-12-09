@@ -12,9 +12,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from bricksmith.dashboards import Chart, Counter, Dashboard, Dataset, Filter, Page, Place, Table, Text, render
-from bricksmith.dashboards.model import GRID_WIDTH
-from bricksmith.dashboards.render import LVDASH_VERSION
+from bricksmith.dashboards.model import GRID_WIDTH, Chart, Counter, Dashboard, Dataset, Filter, Page, Place, Table, Text
+from bricksmith.dashboards.render import LVDASH_VERSION, render
 from bricksmith.monitor.stability.tables import (
     PROFILES,
     RUNS,

@@ -65,6 +65,14 @@ uv sync --extra bundle     # databricks-bundles, for bundle resources from Pytho
 The full list is `[project.optional-dependencies]` in `pyproject.toml`. A command that needs a missing extra
 stops with exit code 3 and names the extra to install.
 
+Package `__init__.py` files inside `src/bricksmith` re-export lazily: they list their names for pyright under
+`if TYPE_CHECKING:` and load the defining submodule only when a name is first used, through
+`bricksmith._lazy.lazy_exports`. Code inside the library imports a name from the submodule that defines it,
+not from its package, so importing one module does not load its siblings, and
+`bricksmith tasks affected` selects only the tests that reach the change.
+`tests/unit/test_public_names.py` pins every package's `__all__` and the module that defines each name; a
+new public name updates `tests/unit/public_names.json` in the same change.
+
 ## Try it on an example
 
 The repository ships example projects under `examples/`. Discovery reads task files without importing them,

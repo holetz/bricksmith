@@ -123,7 +123,7 @@ def select_units(root: Path | str, base: str, settings: AffectedSettings | None 
     """
     from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - only when the selection runs
     from bricksmith.dab.units import task_units  # noqa: PLC0415
-    from bricksmith.graph import load_graph  # noqa: PLC0415
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415
 
     project = Path(root).resolve()
     bundle = load_settings(project)

@@ -17,7 +17,7 @@ from bricksmith.tasks.declaration import DATA
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from bricksmith.plan import PlanEntry
+    from bricksmith.plan.model import PlanEntry
 
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 

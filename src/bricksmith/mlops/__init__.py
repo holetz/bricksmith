@@ -7,25 +7,30 @@ MLOps tasks may share their catalog, schema and task scope with data and monitor
 Importing this package loads only the standard library.
 """
 
-from bricksmith.mlops.errors import DatasetError, DatasetValidationError
-from bricksmith.mlops.spec import (
-    METADATA_KEY,
-    ROLES,
-    DatasetDeclaration,
-    ModelSpec,
-    dataset_spec,
-    load_spec_file,
-    parse_declaration,
-    parse_spec,
-)
-from bricksmith.mlops.validate import (
-    DatasetFingerprint,
-    Finding,
-    ValidationReport,
-    fingerprint,
-    validate_dataset,
-    validate_prediction,
-)
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+
+if TYPE_CHECKING:
+    from bricksmith.mlops.errors import DatasetError, DatasetValidationError
+    from bricksmith.mlops.spec import (
+        METADATA_KEY,
+        ROLES,
+        DatasetDeclaration,
+        ModelSpec,
+        dataset_spec,
+        load_spec_file,
+        parse_declaration,
+        parse_spec,
+    )
+    from bricksmith.mlops.validate import (
+        DatasetFingerprint,
+        Finding,
+        ValidationReport,
+        fingerprint,
+        validate_dataset,
+        validate_prediction,
+    )
 
 __all__ = [
     "METADATA_KEY",
@@ -45,3 +50,25 @@ __all__ = [
     "validate_dataset",
     "validate_prediction",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "DatasetDeclaration": ".spec",
+        "DatasetError": ".errors",
+        "DatasetFingerprint": ".validate",
+        "DatasetValidationError": ".errors",
+        "Finding": ".validate",
+        "METADATA_KEY": ".spec",
+        "ModelSpec": ".spec",
+        "ROLES": ".spec",
+        "ValidationReport": ".validate",
+        "dataset_spec": ".spec",
+        "fingerprint": ".validate",
+        "load_spec_file": ".spec",
+        "parse_declaration": ".spec",
+        "parse_spec": ".spec",
+        "validate_dataset": ".validate",
+        "validate_prediction": ".validate",
+    },
+)

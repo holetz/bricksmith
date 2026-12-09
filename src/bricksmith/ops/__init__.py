@@ -1,67 +1,79 @@
 """Operational observability and cost controls: events, reports, readiness, alerts, budgets and code backup."""
 
-from bricksmith.ops.adapters import FileAdapter, LogAdapter, WebhookAdapter
-from bricksmith.ops.backup import (
-    BackupConfig,
-    BackupReport,
-    SdkWorkspaceSource,
-    WorkspaceObject,
-    WorkspaceSource,
-    plan_backup,
-    run_backup,
-)
-from bricksmith.ops.budgets import Budgets, DryRunExplanation, OpsConfig, TaskEstimate, explain_plan, load_ops_config
-from bricksmith.ops.cards import ChatCardAdapter, format_card
-from bricksmith.ops.errors import BudgetExceededError, OpsConfigError, StatisticalAlertError
-from bricksmith.ops.events import (
-    ERROR_CLASSES,
-    Event,
-    EventSink,
-    JsonLinesSink,
-    ListSink,
-    LoggingSink,
-    RunEvents,
-    classify_error,
-)
-from bricksmith.ops.notify import (
-    AlertEvent,
-    AlertNotifier,
-    DeliveryRecord,
-    InMemoryAlertStore,
-    JsonFileAlertStore,
-    alerts_from_report,
-    notify_report,
-)
-from bricksmith.ops.readiness import (
-    InputSpec,
-    ReadinessReport,
-    TableInspector,
-    TableStats,
-    evaluate_completeness,
-    evaluate_freshness,
-    evaluate_readiness,
-)
-from bricksmith.ops.redact import redact_text, redact_value
-from bricksmith.ops.report import (
-    Diagnosis,
-    build_ops_report,
-    diagnose,
-    recovery_guidance,
-    render_ops_report,
-    resource_usage,
-)
-from bricksmith.ops.runs import RunDiagnosis, TaskDiagnosis, diagnose_run
-from bricksmith.ops.watcher import (
-    MemoryStateStore,
-    ReadinessStateStore,
-    RunStarter,
-    Transition,
-    WatcherConfig,
-    WatchError,
-    WatchResult,
-    WatchScope,
-    watch_once,
-)
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+
+if TYPE_CHECKING:
+    from bricksmith.ops.adapters import FileAdapter, LogAdapter, WebhookAdapter
+    from bricksmith.ops.backup import (
+        BackupConfig,
+        BackupReport,
+        SdkWorkspaceSource,
+        WorkspaceObject,
+        WorkspaceSource,
+        plan_backup,
+        run_backup,
+    )
+    from bricksmith.ops.budgets import (
+        Budgets,
+        DryRunExplanation,
+        OpsConfig,
+        TaskEstimate,
+        explain_plan,
+        load_ops_config,
+    )
+    from bricksmith.ops.cards import ChatCardAdapter, format_card
+    from bricksmith.ops.errors import BudgetExceededError, OpsConfigError, StatisticalAlertError
+    from bricksmith.ops.events import (
+        ERROR_CLASSES,
+        Event,
+        EventSink,
+        JsonLinesSink,
+        ListSink,
+        LoggingSink,
+        RunEvents,
+        classify_error,
+    )
+    from bricksmith.ops.notify import (
+        AlertEvent,
+        AlertNotifier,
+        DeliveryRecord,
+        InMemoryAlertStore,
+        JsonFileAlertStore,
+        alerts_from_report,
+        notify_report,
+    )
+    from bricksmith.ops.readiness import (
+        InputSpec,
+        ReadinessReport,
+        TableInspector,
+        TableStats,
+        evaluate_completeness,
+        evaluate_freshness,
+        evaluate_readiness,
+    )
+    from bricksmith.ops.redact import redact_text, redact_value
+    from bricksmith.ops.report import (
+        Diagnosis,
+        build_ops_report,
+        diagnose,
+        recovery_guidance,
+        render_ops_report,
+        resource_usage,
+    )
+    from bricksmith.ops.runs import RunDiagnosis, TaskDiagnosis, diagnose_run
+    from bricksmith.ops.watcher import (
+        MemoryStateStore,
+        ReadinessStateStore,
+        RunStarter,
+        Transition,
+        WatcherConfig,
+        WatchError,
+        WatchResult,
+        WatchScope,
+        watch_once,
+    )
 
 __all__ = [
     "ERROR_CLASSES",
@@ -128,3 +140,72 @@ __all__ = [
     "run_backup",
     "watch_once",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "AlertEvent": ".notify",
+        "AlertNotifier": ".notify",
+        "BackupConfig": ".backup",
+        "BackupReport": ".backup",
+        "BudgetExceededError": ".errors",
+        "Budgets": ".budgets",
+        "ChatCardAdapter": ".cards",
+        "DeliveryRecord": ".notify",
+        "Diagnosis": ".report",
+        "DryRunExplanation": ".budgets",
+        "ERROR_CLASSES": ".events",
+        "Event": ".events",
+        "EventSink": ".events",
+        "FileAdapter": ".adapters",
+        "InMemoryAlertStore": ".notify",
+        "InputSpec": ".readiness",
+        "JsonFileAlertStore": ".notify",
+        "JsonLinesSink": ".events",
+        "ListSink": ".events",
+        "LogAdapter": ".adapters",
+        "LoggingSink": ".events",
+        "MemoryStateStore": ".watcher",
+        "OpsConfig": ".budgets",
+        "OpsConfigError": ".errors",
+        "ReadinessReport": ".readiness",
+        "ReadinessStateStore": ".watcher",
+        "RunDiagnosis": ".runs",
+        "RunEvents": ".events",
+        "RunStarter": ".watcher",
+        "SdkWorkspaceSource": ".backup",
+        "StatisticalAlertError": ".errors",
+        "TableInspector": ".readiness",
+        "TableStats": ".readiness",
+        "TaskDiagnosis": ".runs",
+        "TaskEstimate": ".budgets",
+        "Transition": ".watcher",
+        "WatchError": ".watcher",
+        "WatchResult": ".watcher",
+        "WatchScope": ".watcher",
+        "WatcherConfig": ".watcher",
+        "WebhookAdapter": ".adapters",
+        "WorkspaceObject": ".backup",
+        "WorkspaceSource": ".backup",
+        "alerts_from_report": ".notify",
+        "build_ops_report": ".report",
+        "classify_error": ".events",
+        "diagnose": ".report",
+        "diagnose_run": ".runs",
+        "evaluate_completeness": ".readiness",
+        "evaluate_freshness": ".readiness",
+        "evaluate_readiness": ".readiness",
+        "explain_plan": ".budgets",
+        "format_card": ".cards",
+        "load_ops_config": ".budgets",
+        "notify_report": ".notify",
+        "plan_backup": ".backup",
+        "recovery_guidance": ".report",
+        "redact_text": ".redact",
+        "redact_value": ".redact",
+        "render_ops_report": ".report",
+        "resource_usage": ".report",
+        "run_backup": ".backup",
+        "watch_once": ".watcher",
+    },
+)

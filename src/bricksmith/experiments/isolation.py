@@ -8,9 +8,9 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from bricksmith.experiments.fingerprint import configuration_digest, task_fingerprints
-from bricksmith.graph import load_graph
-from bricksmith.plan import Issue, Plan, ReadBinding, build_plan
-from bricksmith.plan.model import ERROR, RUN, WARNING
+from bricksmith.graph.build import load_graph
+from bricksmith.plan.build import build_plan
+from bricksmith.plan.model import ERROR, RUN, WARNING, Issue, Plan, ReadBinding
 from bricksmith.tasks.declaration import DATA, TEMPORAL
 
 if TYPE_CHECKING:
@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.experiments.revision import Revision
     from bricksmith.experiments.store import ExperimentStore
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 INFO = "info"
 FROZEN = "frozen"

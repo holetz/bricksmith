@@ -7,20 +7,25 @@ scoring; only the spine differs. Importing this package loads only the standard 
 ``rows``, the Spark engine ``spark`` and the optional Unity Catalog Feature Engineering adapter ``uc``.
 """
 
-from bricksmith.mlops.errors import FeatureStoreError
-from bricksmith.mlops.featurestore.config import (
-    FEATURE_TYPES,
-    FREQUENCIES,
-    METADATA_KEY,
-    Feature,
-    FeatureTable,
-    Lookup,
-    feature_table_of,
-    is_closing,
-    parse_feature_table,
-    shift,
-)
-from bricksmith.mlops.featurestore.rows import TrainingSet, build_training_set, check_rows, stamp_availability
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+
+if TYPE_CHECKING:
+    from bricksmith.mlops.errors import FeatureStoreError
+    from bricksmith.mlops.featurestore.config import (
+        FEATURE_TYPES,
+        FREQUENCIES,
+        METADATA_KEY,
+        Feature,
+        FeatureTable,
+        Lookup,
+        feature_table_of,
+        is_closing,
+        parse_feature_table,
+        shift,
+    )
+    from bricksmith.mlops.featurestore.rows import TrainingSet, build_training_set, check_rows, stamp_availability
 
 __all__ = [
     "FEATURE_TYPES",
@@ -39,3 +44,24 @@ __all__ = [
     "shift",
     "stamp_availability",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "FEATURE_TYPES": ".config",
+        "FREQUENCIES": ".config",
+        "Feature": ".config",
+        "FeatureStoreError": "..errors",
+        "FeatureTable": ".config",
+        "Lookup": ".config",
+        "METADATA_KEY": ".config",
+        "TrainingSet": ".rows",
+        "build_training_set": ".rows",
+        "check_rows": ".rows",
+        "feature_table_of": ".config",
+        "is_closing": ".config",
+        "parse_feature_table": ".config",
+        "shift": ".config",
+        "stamp_availability": ".rows",
+    },
+)

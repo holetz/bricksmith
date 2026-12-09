@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.ops.runlog import RunRecord, TaskRecord
-    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.runner.launcher import LauncherSettings
 
 SUCCEEDED = "succeeded"

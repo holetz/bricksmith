@@ -25,9 +25,8 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import UsageError
-from bricksmith.plan import Plan
 from bricksmith.plan.build import plan_again
-from bricksmith.plan.model import RUN
+from bricksmith.plan.model import RUN, Plan
 from bricksmith.storage.provenance import UNKNOWN, read_history
 
 if TYPE_CHECKING:
@@ -35,8 +34,8 @@ if TYPE_CHECKING:
     from datetime import datetime
     from pathlib import Path
 
-    from bricksmith.graph import TaskGraph
-    from bricksmith.plan import PlanEntry
+    from bricksmith.graph.model import TaskGraph
+    from bricksmith.plan.model import PlanEntry
     from bricksmith.runner.periods import PeriodInspector
     from bricksmith.storage.provenance import WriteEvent
 

@@ -21,7 +21,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from bricksmith.ops.runlog import RunLog
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
 
 #: Median CPU seconds from which a task is ``heavy`` / below which it can be ``light``.
 CPU_HEAVY = 900.0

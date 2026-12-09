@@ -14,7 +14,7 @@ from bricksmith.io.transfer import MemoryBookmarkStore, transfer
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.io.contracts import Sink, Source
     from bricksmith.io.transfer import BookmarkStore, TransferReport
 

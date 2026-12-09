@@ -20,7 +20,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.portal.panel import PortalContext, Read
-    from bricksmith.portal.work import Epic, EpicMember, ScheduleNode, SpecSummary, WorkSource
+    from bricksmith.portal.work.models import Epic, EpicMember, ScheduleNode, SpecSummary
+    from bricksmith.portal.work.source import WorkSource
 
 CQ = "cq specs"
 STORE_BRANCH = "quenching"
@@ -44,7 +45,7 @@ def _store_sha(project: Path) -> str:
 
 def _refuse(error: Exception) -> NoReturn:
     """Turn a work-source error into the HTTP refusal the screen shows."""
-    from bricksmith.portal.work import WorkError  # noqa: PLC0415 - loaded where used
+    from bricksmith.portal.work.source import WorkError  # noqa: PLC0415 - loaded where used
 
     if isinstance(error, WorkError):
         raise Refused(422, f"{error.code}: {error.message}" if error.message else error.code) from error
@@ -143,7 +144,7 @@ class Portfolio(Panel):
         if self._source is not None:
             return self._source
         if ctx.project not in self._opened:
-            from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+            from bricksmith.portal.work.factory import open_work_source  # noqa: PLC0415 - loaded where used
 
             self._opened[ctx.project] = open_work_source(ctx.project)
         return self._opened[ctx.project]
@@ -152,7 +153,7 @@ class Portfolio(Panel):
         """Return why no work source can open: neither a launcher nor a store branch."""
         if self._source is not None:
             return None
-        from bricksmith.portal.work import resolve_launcher  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.cli import resolve_launcher  # noqa: PLC0415 - loaded where used
 
         if resolve_launcher(ctx.project) is not None or _store_sha(ctx.project):
             return None

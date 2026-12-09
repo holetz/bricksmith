@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 from bricksmith.errors import AuthorizationError
 from bricksmith.experiments.errors import ExperimentError, IsolationError
 from bricksmith.experiments.run import replan, report_name
-from bricksmith.graph import load_graph
+from bricksmith.graph.build import load_graph
 from bricksmith.tasks.declaration import DATA
 
 if TYPE_CHECKING:
@@ -18,7 +18,7 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.experiments.evidence import Evidence
     from bricksmith.experiments.store import ExperimentStore
-    from bricksmith.quality import RegressionReport
+    from bricksmith.quality.regression import RegressionReport
 
 
 @dataclass(frozen=True)

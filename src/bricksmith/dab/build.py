@@ -22,8 +22,7 @@ from bricksmith.dab.units import (
     unit_slice,
     unpinned_units,
 )
-from bricksmith.graph import load_graph
-from bricksmith.graph.build import graph_naming
+from bricksmith.graph.build import graph_naming, load_graph
 from bricksmith.tasks.diagnostics import ERROR, Diagnostic
 from bricksmith.tasks.project import load_project
 
@@ -35,7 +34,7 @@ if TYPE_CHECKING:
     from bricksmith.dab.jobs import JobEdge
     from bricksmith.dab.spec import BundleSettings
     from bricksmith.dab.units import Owner, UnitContract
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.tasks.naming import Naming
     from bricksmith.tasks.project import Project
 

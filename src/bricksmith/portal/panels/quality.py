@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from bricksmith.portal.panel import PortalContext, Read
-    from bricksmith.portal.work import WorkSource
+    from bricksmith.portal.work.source import WorkSource
 
 TABLE = "quality"
 
@@ -78,7 +78,7 @@ class Quality(Panel):
         """Return the work source of the project."""
         if self._work is not None:
             return self._work(ctx)
-        from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.factory import open_work_source  # noqa: PLC0415 - loaded where used
 
         return open_work_source(ctx.project)
 
@@ -165,7 +165,7 @@ class Quality(Panel):
             title, problem = dimensions.gap_text(row.name, None)
         else:
             raise Refused(422, "evidence or dimension is required")
-        from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
 
         try:
             done = self.work(ctx).capture(title, problem)

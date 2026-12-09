@@ -12,7 +12,7 @@ from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SKIPPED, SUCCEEDE
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
 
 OPS_REPORT_VERSION = 1
 UNAVAILABLE = "unavailable"

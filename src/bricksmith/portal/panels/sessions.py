@@ -11,16 +11,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
-from bricksmith.portal.agent_sessions import Scan, scan
 from bricksmith.portal.agent_sessions.claude import Claude
 from bricksmith.portal.agent_sessions.opencode import ACTIVE_SECONDS, OpenCode
-from bricksmith.portal.agent_sessions.scan import roots
+from bricksmith.portal.agent_sessions.scan import roots, scan
 from bricksmith.portal.panel import Panel, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from bricksmith.portal.agent_sessions import Source
+    from bricksmith.portal.agent_sessions.model import Scan, Source
     from bricksmith.portal.panel import PortalContext, Read
 
 TABLE = "sessions"

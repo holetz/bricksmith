@@ -12,7 +12,7 @@ from bricksmith.experiments.errors import ExperimentError
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from bricksmith.graph import TaskGraph, TaskNode
+    from bricksmith.graph.model import TaskGraph, TaskNode
 
 
 def digest(value: object) -> str:

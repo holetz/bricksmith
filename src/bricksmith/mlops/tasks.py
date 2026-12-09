@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.clients import Clients
-    from bricksmith.tasks import TaskDeclaration
+    from bricksmith.tasks.declaration import TaskDeclaration
 
 MODEL_TASK_KEY = "model_task"
 MODEL_ROLES = ("train", "evaluate", "predict")
@@ -146,7 +146,7 @@ def expand_segments(declaration: TaskDeclaration, root: Path | str) -> TaskDecla
 
 def model_task(task: object) -> tuple[ModelTask, ModelSpec]:
     """Return the declaration and resolved spec of the running ``Train``, ``Evaluate`` or ``Predict`` task."""
-    from bricksmith.tasks import TaskDeclaration  # noqa: PLC0415
+    from bricksmith.tasks.declaration import TaskDeclaration  # noqa: PLC0415
 
     cls = task if isinstance(task, type) else type(task)
     declared = getattr(cls, "declaration", None)

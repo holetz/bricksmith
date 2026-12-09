@@ -6,17 +6,22 @@ table with its inversions. Importing this package loads only the standard librar
 they are used.
 """
 
-from bricksmith.mlops.evaluation.config import (
-    DECREASING,
-    INCREASING,
-    METADATA_KEY,
-    EvaluationConfig,
-    EvaluationError,
-    parse_config,
-)
-from bricksmith.mlops.evaluation.engine import GRADE_PSI, INVERSIONS, WHOLE, EvaluationResult, evaluate
-from bricksmith.mlops.evaluation.tables import table_rows, to_frame, write_options
-from bricksmith.mlops.evaluation.tracking import log_evaluation
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+
+if TYPE_CHECKING:
+    from bricksmith.mlops.evaluation.config import (
+        DECREASING,
+        INCREASING,
+        METADATA_KEY,
+        EvaluationConfig,
+        EvaluationError,
+        parse_config,
+    )
+    from bricksmith.mlops.evaluation.engine import GRADE_PSI, INVERSIONS, WHOLE, EvaluationResult, evaluate
+    from bricksmith.mlops.evaluation.tables import table_rows, to_frame, write_options
+    from bricksmith.mlops.evaluation.tracking import log_evaluation
 
 __all__ = [
     "DECREASING",
@@ -35,3 +40,24 @@ __all__ = [
     "to_frame",
     "write_options",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "DECREASING": ".config",
+        "EvaluationConfig": ".config",
+        "EvaluationError": ".config",
+        "EvaluationResult": ".engine",
+        "GRADE_PSI": ".engine",
+        "INCREASING": ".config",
+        "INVERSIONS": ".engine",
+        "METADATA_KEY": ".config",
+        "WHOLE": ".engine",
+        "evaluate": ".engine",
+        "log_evaluation": ".tracking",
+        "parse_config": ".config",
+        "table_rows": ".tables",
+        "to_frame": ".tables",
+        "write_options": ".tables",
+    },
+)

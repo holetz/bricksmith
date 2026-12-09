@@ -34,7 +34,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
     from pathlib import Path
 
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
     from bricksmith.runner.queue import QueueRow
 
 #: Policy: a worker on another revision claims nothing.

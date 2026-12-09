@@ -27,8 +27,7 @@ from bricksmith.tasks.tables import Table, column_types, schema_problems
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
 
-    from bricksmith.plan import Plan, PlanEntry
-    from bricksmith.plan.model import Target
+    from bricksmith.plan.model import Plan, PlanEntry, Target
     from bricksmith.runner.validate import SchemaReader
 
 SCHEMA = "schema"

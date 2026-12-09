@@ -23,9 +23,8 @@ from bricksmith.ops.events import (
     RunEvents,
 )
 from bricksmith.ops.runlog import process_identity
-from bricksmith.plan import PlanEntry, check_authorization, validate_plan
-from bricksmith.plan.build import DEFAULT_OPERATION
-from bricksmith.plan.model import RUN
+from bricksmith.plan.build import DEFAULT_OPERATION, check_authorization, validate_plan
+from bricksmith.plan.model import RUN, PlanEntry
 from bricksmith.runner.context import TaskContext
 from bricksmith.runner.inputs import check_inputs, period_slices
 from bricksmith.runner.loader import load_task_class
@@ -47,12 +46,12 @@ if TYPE_CHECKING:
 
     from bricksmith.context import ExecutionContext
     from bricksmith.features.record import EngineChoice
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.monitor.stability.config import NotifyPolicy
     from bricksmith.monitor.stability.incident import Upstream
     from bricksmith.ops.events import EventSink
     from bricksmith.ops.notify import AlertNotifier
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
     from bricksmith.protection import PrincipalLookup
     from bricksmith.runner.inputs import InputInspector, InputProblem
     from bricksmith.runner.io import ExternalProvider, TableIO

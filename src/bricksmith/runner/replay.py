@@ -7,12 +7,12 @@ from datetime import date
 from typing import TYPE_CHECKING
 
 from bricksmith.errors import PlanError
-from bricksmith.plan import build_batch_plan, build_plan
+from bricksmith.plan.build import build_batch_plan, build_plan
 from bricksmith.runner.report import BLOCKED, FAILED, NOT_RUN, SUCCEEDED
 
 if TYPE_CHECKING:
-    from bricksmith.graph import TaskGraph
-    from bricksmith.plan import Plan
+    from bricksmith.graph.model import TaskGraph
+    from bricksmith.plan.model import Plan
     from bricksmith.runner.report import RunReport
 
 

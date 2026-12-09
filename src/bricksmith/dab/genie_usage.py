@@ -23,7 +23,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from bricksmith.dab.genie_quality import GenieQualityPort
-    from bricksmith.dashboards import Dashboard
+    from bricksmith.dashboards.model import Dashboard
     from bricksmith.portal.genie.api import GenieApi
     from bricksmith.portal.genie.models import Message
     from bricksmith.runner.context import TaskContext
@@ -427,7 +427,7 @@ def usage_dashboard(
     Deploy it with :func:`bricksmith.dashboards.bundle.dashboard_resources`, whose ``names`` map each logical name to
     the target's physical table. No dataset selects a text column, so the dashboard shows counts only.
     """
-    from bricksmith.dashboards import Chart, Counter, Dashboard, Dataset, Filter, Page, Place, Table  # noqa: PLC0415 - loaded where used
+    from bricksmith.dashboards.model import Chart, Counter, Dashboard, Dataset, Filter, Page, Place, Table  # noqa: PLC0415 - loaded where used
 
     tables = {"messages": messages, "feedback": feedback, "benchmarks": benchmarks, "cost": cost}
     bad = sorted(name for name in tables.values() if not _LOGICAL.match(name))

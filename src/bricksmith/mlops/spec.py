@@ -431,7 +431,7 @@ def dataset_spec(task: object) -> ModelSpec:
     """Return the resolved spec of the running ``ModelDataset`` task, for its ``run``: ``dataset_spec(self)``."""
     import inspect  # noqa: PLC0415
 
-    from bricksmith.tasks import TaskDeclaration  # noqa: PLC0415
+    from bricksmith.tasks.declaration import TaskDeclaration  # noqa: PLC0415
 
     cls = task if isinstance(task, type) else type(task)
     declared = getattr(cls, "declaration", None)

@@ -1,45 +1,45 @@
 """Task declaration API. Discovery lives in ``bricksmith.tasks.discovery`` and is loaded on demand."""
 
-from bricksmith.tasks.base import Task
-from bricksmith.tasks.declaration import (
-    READ_METHODS,
-    TaskDeclaration,
-    TaskReads,
-    variant_key,
-)
-from bricksmith.tasks.genie_usage import GenieUsageTable
-from bricksmith.tasks.models import Evaluate, ModelDataset, Predict, Train
-from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
-from bricksmith.tasks.tables import (
-    AppendTable,
-    FeatureTable,
-    MaterializedView,
-    MergeTable,
-    MetricView,
-    OverwriteTable,
-    Scd2Table,
-    SliceTable,
-    SqlFunction,
-    StaticTable,
-    Table,
-    View,
-)
-from bricksmith.tasks.workflow import (
-    CleanRoomNotebook,
-    Condition,
-    Dashboard,
-    Dbt,
-    ForEach,
-    Notebook,
-    Pipeline,
-    PowerBi,
-    PythonScript,
-    PythonWheel,
-    RunJob,
-    SparkJar,
-    SparkSubmit,
-    Sql,
-)
+from typing import TYPE_CHECKING
+
+from bricksmith._lazy import lazy_exports
+
+if TYPE_CHECKING:
+    from bricksmith.tasks.base import Task
+    from bricksmith.tasks.declaration import READ_METHODS, TaskDeclaration, TaskReads, variant_key
+    from bricksmith.tasks.genie_usage import GenieUsageTable
+    from bricksmith.tasks.models import Evaluate, ModelDataset, Predict, Train
+    from bricksmith.tasks.monitors import ModelMonitor, StabilityMonitor
+    from bricksmith.tasks.tables import (
+        AppendTable,
+        FeatureTable,
+        MaterializedView,
+        MergeTable,
+        MetricView,
+        OverwriteTable,
+        Scd2Table,
+        SliceTable,
+        SqlFunction,
+        StaticTable,
+        Table,
+        View,
+    )
+    from bricksmith.tasks.workflow import (
+        CleanRoomNotebook,
+        Condition,
+        Dashboard,
+        Dbt,
+        ForEach,
+        Notebook,
+        Pipeline,
+        PowerBi,
+        PythonScript,
+        PythonWheel,
+        RunJob,
+        SparkJar,
+        SparkSubmit,
+        Sql,
+    )
 
 __all__ = [
     "READ_METHODS",
@@ -81,3 +81,47 @@ __all__ = [
     "View",
     "variant_key",
 ]
+
+__getattr__, __dir__ = lazy_exports(
+    __name__,
+    {
+        "AppendTable": ".tables",
+        "CleanRoomNotebook": ".workflow",
+        "Condition": ".workflow",
+        "Dashboard": ".workflow",
+        "Dbt": ".workflow",
+        "Evaluate": ".models",
+        "FeatureTable": ".tables",
+        "ForEach": ".workflow",
+        "GenieUsageTable": ".genie_usage",
+        "MaterializedView": ".tables",
+        "MergeTable": ".tables",
+        "MetricView": ".tables",
+        "ModelDataset": ".models",
+        "ModelMonitor": ".monitors",
+        "Notebook": ".workflow",
+        "OverwriteTable": ".tables",
+        "Pipeline": ".workflow",
+        "PowerBi": ".workflow",
+        "Predict": ".models",
+        "PythonScript": ".workflow",
+        "PythonWheel": ".workflow",
+        "READ_METHODS": ".declaration",
+        "RunJob": ".workflow",
+        "Scd2Table": ".tables",
+        "SliceTable": ".tables",
+        "SparkJar": ".workflow",
+        "SparkSubmit": ".workflow",
+        "Sql": ".workflow",
+        "SqlFunction": ".tables",
+        "StabilityMonitor": ".monitors",
+        "StaticTable": ".tables",
+        "Table": ".tables",
+        "Task": ".base",
+        "TaskDeclaration": ".declaration",
+        "TaskReads": ".declaration",
+        "Train": ".models",
+        "View": ".tables",
+        "variant_key": ".declaration",
+    },
+)

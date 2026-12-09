@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
     from bricksmith.context import ExecutionContext
     from bricksmith.dab.spec import JobSpec
-    from bricksmith.graph import TaskGraph, TaskNode
+    from bricksmith.graph.model import TaskGraph, TaskNode
 
 
 def _columns(node: TaskNode) -> tuple[Column, ...]:
@@ -103,7 +103,7 @@ def export_project(
 ) -> ProjectDescription:
     """Load the project under ``root`` offline (its graph and ``[jobs]``) and describe it."""
     from bricksmith.dab.spec import load_settings  # noqa: PLC0415 - keeps the description import light
-    from bricksmith.graph import load_graph  # noqa: PLC0415
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415
 
     graph = load_graph(root, context=context)
     return export_description(graph, load_settings(root).jobs, durations, history)

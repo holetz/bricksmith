@@ -11,16 +11,16 @@ from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError
 if TYPE_CHECKING:
     import argparse
 
-    from bricksmith.affected import AffectedReport, AffectedSettings
+    from bricksmith.affected.select import AffectedReport, AffectedSettings
     from bricksmith.description.model import ProjectDescription
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 #: The report fields ``tasks affected --only`` prints one per line.
 ONLY = ("tasks", "genie_spaces", "dashboards", "docs", "tests")
 
 
 def _graph(args: argparse.Namespace) -> TaskGraph:
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - keeps parser construction light
 
     description = _description(args)
     if description is not None:
@@ -36,7 +36,7 @@ def _description(args: argparse.Namespace) -> ProjectDescription | None:
     path = getattr(args, "description", None)
     if path is None:
         return None
-    from bricksmith.description import load_description  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.description.model import load_description  # noqa: PLC0415 - keeps parser construction light
 
     return load_description(Path(path))
 
@@ -44,7 +44,7 @@ def _description(args: argparse.Namespace) -> ProjectDescription | None:
 def _affected_settings(args: argparse.Namespace) -> AffectedSettings:
     from dataclasses import replace  # noqa: PLC0415 - keeps parser construction light
 
-    from bricksmith.affected import load_affected_settings  # noqa: PLC0415
+    from bricksmith.affected.select import load_affected_settings  # noqa: PLC0415
 
     settings = load_affected_settings(args.project)
     overrides = {
@@ -60,7 +60,7 @@ def _affected_settings(args: argparse.Namespace) -> AffectedSettings:
 
 
 def _affected_report(args: argparse.Namespace) -> AffectedReport:
-    from bricksmith.affected import select_affected  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.affected.select import select_affected  # noqa: PLC0415 - keeps parser construction light
 
     return select_affected(args.project, args.base, _affected_settings(args), _description(args))
 
@@ -127,7 +127,7 @@ def _diagram(args: argparse.Namespace) -> int:
 
 
 def _affected_units(args: argparse.Namespace) -> int:
-    from bricksmith.affected import select_units  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.affected.units import select_units  # noqa: PLC0415 - keeps parser construction light
 
     if args.only or getattr(args, "description", None):
         msg = "--units does not combine with --only or --description"

@@ -31,7 +31,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
     from pathlib import Path
 
-    from bricksmith.graph import TaskGraph, TaskNode
+    from bricksmith.graph.model import TaskGraph, TaskNode
     from bricksmith.runner.periods import PeriodInspector
 
 DEFAULT_OPERATION = "write"

@@ -48,7 +48,7 @@ def _variables(args: argparse.Namespace, default_catalog: str | None) -> dict[st
 def _prepare(args: argparse.Namespace) -> tuple[GovernanceConfig, DesiredState, str | None]:
     config = load_config(args.config)
     if args.project:
-        from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when tasks are included
+        from bricksmith.graph.build import load_graph  # noqa: PLC0415 - discovery only when tasks are included
 
         config = with_task_resources(config, task_resources(load_graph(args.project)))
     context = context_from_args(args)

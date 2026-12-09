@@ -48,7 +48,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
     from bricksmith.ops.events import RunEvents
-    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.runner.queue import QueueRow, QueueStore
 
 #: A worker submitted that has not yet arrived to claim work.

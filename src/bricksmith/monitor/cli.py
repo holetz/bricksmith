@@ -156,7 +156,7 @@ def _genie(args: argparse.Namespace) -> int:
     payload = report.to_dict()
     text = report.to_text()
     if args.changed_table:
-        from bricksmith.affected import spaces_reading  # noqa: PLC0415 - loaded where used
+        from bricksmith.affected.select import spaces_reading  # noqa: PLC0415 - loaded where used
 
         agents = spaces_reading(args.project, args.changed_table)
         payload["rebenchmark"] = list(agents)

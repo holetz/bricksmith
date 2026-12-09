@@ -13,14 +13,9 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.cli.common import context_from_args, emit
 from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED, ConfigError, StalePlanError, UsageError
 from bricksmith.params import expand_periods, parse_date, parse_period_argument, parse_segments
-from bricksmith.plan import (
-    Authorization,
-    Plan,
-    WorkspaceInspector,
-    build_batch_plan,
-    build_plan,
-    resolve_read_fallback,
-)
+from bricksmith.plan.build import build_batch_plan, build_plan
+from bricksmith.plan.fallback import WorkspaceInspector, resolve_read_fallback
+from bricksmith.plan.model import Authorization, Plan
 from bricksmith.runner.execute import RetryPolicy, apply_plan
 from bricksmith.runner.io import default_table_io
 from bricksmith.runner.project_ref import project_root
@@ -33,8 +28,8 @@ if TYPE_CHECKING:
     from datetime import date
 
     from bricksmith.context import ExecutionContext
-    from bricksmith.graph import TaskGraph
-    from bricksmith.plan import TableInspector
+    from bricksmith.graph.model import TaskGraph
+    from bricksmith.plan.fallback import TableInspector
     from bricksmith.runner.inputs import InputInspector
     from bricksmith.runner.io import ExternalProvider, TableIO
     from bricksmith.runner.load import LoadSheet, WriteHistory
@@ -252,7 +247,7 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
     When the target declares ``read_fallback``, each plan's unproduced reads are bound to the first read
     level whose table exists, probed through :data:`inspector_factory`.
     """
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - keeps parser construction light
 
     segments = parse_segments(getattr(args, "segment", None) or ())
     if segments and getattr(args, "skip_present", False):
@@ -360,7 +355,7 @@ def write_or_emit_sheet(args: argparse.Namespace, sheet: LoadSheet, out: str | N
 
 def sheet_plans(args: argparse.Namespace) -> tuple[LoadSheet, TaskGraph]:
     """Read the ``--sheet`` file of ``run apply`` and load the graph its plans are checked against."""
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.runner.load import LoadSheet  # noqa: PLC0415 - only with --sheet
 
     chosen = (args.plan, args.period, args.today, args.skip_present, args.batch, getattr(args, "segment", None))
@@ -393,7 +388,7 @@ def selected_plans(args: argparse.Namespace, table_io: TableIO | None = None) ->
             "a reviewed --plan already carries its period, segments and staging"
         )
         raise UsageError(msg)
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - keeps parser construction light
 
     plan = read_plan(args.plan)
     check_staging_rule(plan, args.project)
