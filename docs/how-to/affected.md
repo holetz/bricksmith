@@ -48,9 +48,14 @@ A changed module that a `conftest.py` imports, directly or not, selects what tha
 - a conftest reached only through a module it names in `pytest_plugins` selects the tests that use that module's
   fixtures: the test files whose text holds a fixture name, also through a fixture of another conftest or fixture file
   that depends on one, and any file that asks `request.getfixturevalue` for a computed name;
-- a conftest or plugin that defines a `pytest_*` hook (some hooks are not scoped to a directory), a plugin with an
-  `autouse` fixture, a computed fixture name, an `import *` or its own `pytest_plugins`, and a `pytest_plugins` that is
-  not a literal list of names all select everything.
+- a fixture host (a conftest or a non-test file under a tests root) that depends on such a fixture and cannot be read
+  statically, for example through an `autouse` fixture that runs without being named, selects every test of its own
+  directory, and everything when that directory is a tests root;
+- a conftest or plugin that defines a `pytest_*` hook (some hooks are not scoped to a directory; on the plugin path
+  this includes the conftest that names the plugin), a plugin with an `autouse` fixture, a computed fixture name, an
+  `import *` or its own `pytest_plugins`, a `pytest_plugins` that is not a literal list of names, and a
+  `pytest_plugins` entry that resolves outside the tests roots (a fixture host the selection never reads) all select
+  everything.
 
 The fixtures are read with `ast`, never imported; every doubt selects more tests, never fewer.
 
