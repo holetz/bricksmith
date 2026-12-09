@@ -177,16 +177,35 @@ def _names(code: list[_Token]) -> set[tuple[str, ...]]:
     return names
 
 
-def _dynamic(code: list[_Token]) -> str | None:
-    """Return the construct of ``code`` that names a relation dynamically or by path, else ``None``."""
+def _field(code: list[_Token], k: int) -> bool:
+    """Tell whether ``code[k]`` is a part of a name or a field: after a ``.``, or glued after a JSON path ``:``."""
+    before = _at(code, k - 1)
+    if _is(before, "punct", "."):
+        return True
+    return (
+        before is not None
+        and _is(before, "punct", ":")
+        and before.end == code[k].start
+        and not _is(_at(code, k - 2), "punct", ":")
+    )
+
+
+def _dynamic(code: list[_Token], *, statement: bool = True) -> str | None:
+    """Return the construct of ``code`` that names a relation dynamically or by path, else ``None``.
+
+    A function is matched by the last part of its name, whatever qualifies it (``system.builtin.read_files(``).
+    ``EXECUTE`` is a keyword only among the statement's own tokens, so it is not looked for in the text of a literal,
+    a comment or a quoted identifier (``statement`` false).
+    """
     for k, token in enumerate(code):
-        word = token.value.casefold()
-        if token.kind != "word" or _is(_at(code, k - 1), "punct", "."):
+        if token.kind not in ("word", "ident"):
             continue
-        if word == "execute":
+        word = token.value.casefold()
+        if statement and token.kind == "word" and word == "execute" and not _is(_at(code, k - 1), "punct", "."):
             return "EXECUTE"
-        if (word in _DYNAMIC or word.startswith("read_")) and _is(_at(code, k + 1), "punct", "("):
-            return f"{word}("
+        last = word.rsplit(".", 1)[-1]
+        if (last in _DYNAMIC or last.startswith("read_")) and _is(_at(code, k + 1), "punct", "("):
+            return f"{last}("
     k = 0
     while k < len(code):
         if code[k].kind not in ("word", "ident"):
@@ -240,7 +259,7 @@ def _unresolved(code: list[_Token]) -> str | None:
             frames.pop()
             continue
         starts = _is(token, "punct", ",") and frame["listing"]
-        if token.kind == "word" and not _is(before, "punct", "."):
+        if token.kind == "word" and not _field(code, k):
             word = token.value.casefold()
             if word in _CLAUSES:
                 frame["listing"] = False
@@ -263,14 +282,16 @@ def _inspect(
 
     Beyond the tokens themselves, the content of each string literal, comment and quoted identifier is lexed again
     (leniently) and inspected the same way, and so is the statement with its identifier quotes dropped, so a lexer
-    that disagrees with the warehouse about where a literal or a name ends still refuses. Text nested deeper than
-    any query needs is refused rather than read.
+    that disagrees with the warehouse about where a literal or a name ends still refuses; only the keyword ``EXECUTE``
+    is looked for in the statement alone, since no such text makes it a keyword. Text nested deeper than any query
+    needs is refused rather than read.
     """
     if depth > _NESTING:
         reason = "quoted text nested too deeply to read"
         raise _refused(reason)
     tokens = _lex(statement, strict=strict)
-    names, dynamic = _names(tokens), _dynamic([token for token in tokens if token.kind != "comment"])
+    code = [token for token in tokens if token.kind != "comment"]
+    names, dynamic = _names(tokens), _dynamic(code, statement=depth == 0)
     inner = [token.value for token in tokens if token.kind in ("text", "comment", "ident") and token.value]
     if "`" in statement or '"' in statement:
         inner.append(statement.replace("`", "").replace('"', ""))
@@ -424,8 +445,9 @@ class Scope:
         text; it is kept as it was so nothing it refuses is ever accepted. The lexer then tells literals, comments and
         quoted identifiers apart, so a comment marker inside a literal cannot hide a name: it refuses when an
         identifier chain (or one inside a literal, comment or quoted identifier) names a sliced table in any case and
-        qualification; when it names a relation dynamically or by path (``IDENTIFIER(``, ``EXECUTE``,
-        ``table_changes(``, ``cloud_files(``, ``read_*(``, a quoted path); and when a relation reference does not
+        qualification; when it names a relation dynamically or by path (``IDENTIFIER(``, ``table_changes(``,
+        ``cloud_files(``, ``read_*(`` matched by the last part of the function name whatever qualifies it, a quoted
+        path, or the keyword ``EXECUTE`` among the statement's own tokens); and when a relation reference does not
         resolve to a plain name. A view or function defined over a sliced table is beyond a text check.
         """
         scope = self.slice()
