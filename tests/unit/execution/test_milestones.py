@@ -270,3 +270,124 @@ def test_an_entry_with_an_unrepresentable_time_still_prints() -> None:
     entry = MilestoneEntry(PERIOD, "inputs-ready", UNDO, "bia", 1e18, "wrong", "u1", undoes="d1")
 
     assert "unrepresentable time" in entry.line()
+
+
+def _d(entry_id: str, at: float) -> MilestoneEntry:
+    return MilestoneEntry(PERIOD, "inputs-ready", DECLARE, "ana", at, "e", entry_id)
+
+
+def _u(entry_id: str, at: float, of: str) -> MilestoneEntry:
+    return MilestoneEntry(PERIOD, "inputs-ready", UNDO, "bia", at, "wrong", entry_id, undoes=of)
+
+
+def test_undoing_the_last_recorded_declaration_closes_the_gate_whatever_the_clocks_say() -> None:
+    # 504: the three ledgers of the Problem, in append order.
+    ledgers = {
+        "later-clock-first": [_d("d1", 100.0), _d("d2", 1e18), _u("u2", 110.0, "d2")],
+        "older-declarations-between": [
+            _d("d1", 100.0),
+            _u("u1", 110.0, "d1"),
+            _d("d2", 95.0),
+            _d("d3", 90.0),
+            _u("u3", 120.0, "d3"),
+        ],
+        "clock-skew": [_d("d1", 300.0), _d("d2", 200.0), _u("u2", 210.0, "d2")],
+    }
+    for name, ledger in ledgers.items():
+        assert standing(ledger) == {}, name
+
+
+def test_closing_for_the_last_recorded_undo_says_why() -> None:
+    ledger = MemoryMilestoneLedger()
+    for entry in (_d("d1", 300.0), _d("d2", 200.0), _u("u2", 210.0, "d2")):
+        ledger.append(entry)
+
+    with pytest.raises(MilestonesMissingError, match="d2"):
+        MilestoneGate(ledger, PERIOD, ("inputs-ready",)).require()
+
+
+def test_an_older_declaration_does_not_come_back_when_the_newer_one_is_undone() -> None:
+    ledger = [_d("d1", 100.0), _d("d2", 200.0), _u("u2", 210.0, "d2")]
+
+    assert standing(ledger) == {}
+    assert standing([*ledger, _d("d3", 50.0)]) == {"inputs-ready": _d("d3", 50.0)}
+
+
+class _UnorderedLedger:
+    """A store that hands entries back by clock and promises no append order (the Delta read)."""
+
+    def __init__(self, *entries: MilestoneEntry) -> None:
+        self._entries = list(entries)
+
+    def ensure(self) -> None:
+        pass
+
+    def append(self, entry: MilestoneEntry) -> None:
+        self._entries.append(entry)
+
+    def entries(self, period: str) -> list[MilestoneEntry]:
+        return sorted((e for e in self._entries if e.period == period), key=lambda e: (e.at, e.entry_id))
+
+
+def test_a_store_without_append_order_closes_a_milestone_with_an_undone_declaration_and_says_so() -> None:
+    ledger = _UnorderedLedger(_d("d1", 100.0), _d("d2", 200.0), _u("u2", 210.0, "d2"))
+    gate = MilestoneGate(ledger, PERIOD, ("inputs-ready",))
+
+    with pytest.raises(MilestonesMissingError, match="append order"):
+        gate.require()
+
+
+def test_a_store_without_append_order_still_passes_a_milestone_never_undone() -> None:
+    ledger = _UnorderedLedger(_d("d1", 100.0), _d("d2", 200.0))
+
+    MilestoneGate(ledger, PERIOD, ("inputs-ready",)).require()
+
+
+def _pre_500_standing(entries: list[MilestoneEntry]) -> dict[str, MilestoneEntry]:
+    """The fold of dfe3efd5 (before #500): clock order, a cancelled later declaration removes the standing one."""
+    found = sorted(entries, key=lambda e: (e.at, e.entry_id))
+    cancelled = {e.undoes for e in found if e.action == UNDO}
+    current: dict[str, MilestoneEntry] = {}
+    for entry in found:
+        if entry.action != DECLARE:
+            continue
+        if entry.entry_id in cancelled:
+            current.pop(entry.milestone, None)
+        else:
+            current[entry.milestone] = entry
+    return current
+
+
+def _small_ledgers() -> list[list[MilestoneEntry]]:
+    # What declare() can write: plausible clocks, each declaration stamped after every earlier one (#492, #500).
+    clocks = (90.0, 100.0, 200.0, 300.0)
+    ledgers: list[list[MilestoneEntry]] = []
+
+    def grow(ledger: list[MilestoneEntry]) -> None:
+        ledgers.append(ledger)
+        if len(ledger) >= 5:
+            return
+        n = len(ledger)
+        seen = max((e.at for e in ledger if e.action == DECLARE), default=0.0)
+        for at in (c for c in clocks if c > seen):
+            grow([*ledger, _d(f"d{n}", at)])
+        for target in [e.entry_id for e in ledger if e.action == DECLARE]:
+            for at in (95.0, 110.0, 210.0):
+                grow([*ledger, _u(f"u{n}", at, target)])
+
+    grow([])
+    return ledgers
+
+
+def test_nothing_closed_before_500_is_open_now_over_every_small_ledger() -> None:
+    ledgers = _small_ledgers()
+    assert len(ledgers) > 1000
+    for ledger in ledgers:
+        opened_now = set(standing(ledger)) - set(_pre_500_standing(ledger))
+        assert not opened_now, ledger
+
+
+def test_a_declaration_standing_now_is_the_one_that_stood_before_500_or_none() -> None:
+    for ledger in _small_ledgers():
+        now, before = standing(ledger), _pre_500_standing(ledger)
+        assert all(before.get(m) == e for m, e in now.items()) or not now, ledger
