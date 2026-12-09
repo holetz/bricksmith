@@ -4,6 +4,11 @@ Standard library only. This is a tokenizer-level reader, not a SQL parser: it fi
 follow ``FROM`` and ``JOIN`` (and the comma-separated tables of a ``FROM`` list), after dropping
 comments and string literals. A CTE name hides a table only where the CTE is visible. What it cannot
 follow is reported as an opaque source, never dropped.
+
+The tokenizer follows the documented Databricks SQL lexical rules (``STRING`` type, Literals): a string
+literal is delimited by ``'`` or ``"``, a backslash escapes the next character, and an ``r``/``R`` prefix makes a
+raw literal with no escapes; an unclosed bracketed comment is an error (``UNCLOSED_BRACKETED_COMMENT``). Nesting
+of bracketed comments is not documented: it is read nested and reported by :func:`unrecognised_text`.
 """
 
 from __future__ import annotations
@@ -20,17 +25,8 @@ DYNAMIC = "__dynamic__"
 REF_PLACEHOLDER = re.compile(r"\{\{\s*ref:\s*([A-Za-z0-9_.\-\[\]=,]+?)\s*\}\}")
 _REF_STAND_IN = "__ref__"
 
-_TOKEN = re.compile(
-    r"""
-    (?P<comment>--[^\n]*|/\*.*?\*/)
-  | (?P<string>'(?:[^']|'')*'|"(?:[^"]|"")*")
-  | (?P<quoted>`(?:[^`]|``)*`)
-  | (?P<word>[A-Za-z_][A-Za-z0-9_$]*)
-  | (?P<punct>[().,;])
-  | (?P<other>\S)
-    """,
-    re.VERBOSE | re.DOTALL,
-)
+_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_$]*")
+_PUNCT = frozenset("().,;")
 #: Words that are never a table name right after ``FROM`` or ``JOIN``.
 _NOT_TABLES = frozenset({"lateral", "values", "unnest", "select", "table", "only", "stream", "final"})
 #: Of those, the words that wrap a source in parentheses (``TABLE(...)``, ``STREAM(...)``) rather than build rows.
@@ -74,20 +70,145 @@ _WITH_ENDS = frozenset({"select", "values", "table", "insert", "from", "update",
 #: Words after which ``TABLE name`` begins a statement: set operators and their ``ALL``/``DISTINCT``/``BY NAME`` forms.
 _SET_WORDS = frozenset({"union", "intersect", "except", "minus", "all", "distinct", "name"})
 _STRING_MASK = "''"
-_BOUNDARY = frozenset(
-    {*_ENDS_LIST, "join", "inner", "left", "right", "full", "cross", "natural", "semi", "anti", "outer", "tablesample"}
+_JOIN_WORDS = frozenset({"join", "inner", "left", "right", "full", "cross", "natural", "semi", "anti", "outer"})
+_BOUNDARY = frozenset({*_ENDS_LIST, *_JOIN_WORDS, "tablesample"})
+#: The words a source and its alias may be followed by; anything else after a source is unrecognised.
+_FOLLOWS_SOURCE = frozenset(
+    {
+        *_JOIN_WORDS,
+        *_JOIN_CONDITION,
+        *(_SET_WORDS - {"all", "distinct", "name"}),
+        "where",
+        "group",
+        "order",
+        "having",
+        "limit",
+        "offset",
+        "window",
+        "qualify",
+        "sort",
+        "cluster",
+        "distribute",
+    }
 )
+#: The words a statement, and the body after a ``WITH`` list, may start with.
+_STATEMENT_STARTS = frozenset({"select", "with", "values", "table", "from"})
 
 
-def _tokens(sql: str) -> list[tuple[str, str]]:
-    result: list[tuple[str, str]] = []
-    for match in _TOKEN.finditer(sql):
-        kind = str(match.lastgroup)
-        if kind == "comment":
+def _bracketed_end(sql: str, start: int) -> tuple[int | None, bool]:
+    """Return the end of the bracketed comment at ``start`` (``None`` when unclosed) and whether it nests."""
+    depth, at, nested = 0, start, False
+    while at < len(sql):
+        if sql.startswith("/*", at):
+            depth += 1
+            nested = nested or depth > 1
+            at += 2
+        elif sql.startswith("*/", at):
+            depth -= 1
+            at += 2
+            if depth == 0:
+                return at, nested
+        else:
+            at += 1
+    return None, nested
+
+
+def _literal_end(sql: str, start: int, closing: str, *, escapes: bool) -> int | None:
+    """Return the end of the literal whose body starts at ``start``, ``None`` when it is never closed."""
+    at = start
+    while at < len(sql):
+        if escapes and sql[at] == "\\":
+            at += 2
+        elif sql[at] == closing:
+            if closing == "`" and sql.startswith("``", at):
+                at += 2
+                continue
+            return at + 1
+        else:
+            at += 1
+    return None
+
+
+def _lex(sql: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
+    """Split ``sql`` into ``(kind, text, start, end)`` lexemes, comments included, and the lexemes it cannot close."""
+    lexemes: list[tuple[str, str, int, int]] = []
+    problems: list[str] = []
+    at = 0
+    while at < len(sql):
+        char = sql[at]
+        if char.isspace():
+            at += 1
             continue
-        text = match.group()
-        result.append(("string", _STRING_MASK) if kind == "string" else (kind, text))
-    return result
+        raw = char in "rR" and sql[at + 1 : at + 2] in {"'", '"'}
+        if sql.startswith("--", at):
+            end = sql.find("\n", at)
+            kind, end = "comment", len(sql) if end < 0 else end
+        elif sql.startswith("/*", at):
+            closed, nested = _bracketed_end(sql, at)
+            if closed is None:
+                problems.append(f"unterminated comment {sql[at : at + 20]!r}")
+            elif nested:
+                problems.append(f"nested comment {sql[at:closed][:40]!r}")
+            kind, end = "comment", len(sql) if closed is None else closed
+        elif char in {"'", '"', "`"} or raw:
+            quote = sql[at + 1] if raw else char
+            closed = _literal_end(sql, at + (2 if raw else 1), quote, escapes=quote != "`" and not raw)
+            kind = "quoted" if quote == "`" else "string"
+            if closed is None:
+                what = "quoted identifier" if kind == "quoted" else "string"
+                problems.append(f"unterminated {what} {sql[at : at + 20]!r}")
+            end = len(sql) if closed is None else closed
+        elif match := _WORD.match(sql, at):
+            kind, end = "word", match.end()
+        else:
+            kind, end = ("punct" if char in _PUNCT else "other"), at + 1
+        lexemes.append((kind, sql[at:end], at, end))
+        at = end
+    return lexemes, problems
+
+
+def _tokens(lexemes: list[tuple[str, str, int, int]]) -> list[tuple[str, str]]:
+    return [
+        ("string", _STRING_MASK) if kind == "string" else (kind, text)
+        for kind, text, _, _ in lexemes
+        if kind != "comment"
+    ]
+
+
+def mask_literals(sql: str) -> str:
+    """Return ``sql`` with each comment, string literal and quoted identifier replaced by one space."""
+    parts: list[str] = []
+    last = 0
+    for kind, _, start, end in _lex(sql)[0]:
+        if kind in {"comment", "string", "quoted"}:
+            parts += [sql[last:start], " "]
+            last = end
+    return "".join([*parts, sql[last:]])
+
+
+_LITERAL_NAME = re.compile(r"'([A-Za-z0-9_.`]+)'")
+
+
+def resolve_identifiers(sql: str) -> str:
+    """Replace each ``IDENTIFIER('<name>')`` written in code (not in a literal or comment) with ``<name>``."""
+    lexemes = [lexeme for lexeme in _lex(sql)[0] if lexeme[0] != "comment"]
+    parts: list[str] = []
+    last = 0
+    for index in range(len(lexemes) - 3):
+        word, opening, literal, closing = lexemes[index : index + 4]
+        name = _LITERAL_NAME.fullmatch(literal[1])
+        if (
+            word[0] == "word"
+            and word[1].lower() == "identifier"
+            and opening[1] == "("
+            and literal[0] == "string"
+            and name
+            and closing[1] == ")"
+            and word[2] >= last
+        ):
+            parts += [sql[last : word[2]], name.group(1)]
+            last = closing[3]
+    return "".join([*parts, sql[last:]])
 
 
 def _identifier(kind: str, text: str) -> str:
@@ -112,13 +233,14 @@ def _definition(tokens: list[tuple[str, str]], at: int, *, listing: bool) -> tup
     return None
 
 
-def _visible(tokens: list[tuple[str, str]]) -> list[frozenset[str]]:
-    """Return, per token, the CTE names visible there.
+def _visible(tokens: list[tuple[str, str]]) -> tuple[list[frozenset[str]], set[int]]:
+    """Return, per token, the CTE names visible there, and the indices of the ``)`` that close a CTE body.
 
     A name is visible from the end of its definition (from its start for ``RECURSIVE``) to the close of the
     parenthesis level, or the ``;``, that holds its ``WITH``. A ``WITH`` that is not recognised hides nothing.
     """
     result: list[frozenset[str]] = []
+    bodies: set[int] = set()
     names: list[frozenset[str]] = [frozenset()]
     closing: list[str | None] = [None]
     listing: list[bool] = [False]
@@ -136,6 +258,7 @@ def _visible(tokens: list[tuple[str, str]]) -> list[frozenset[str]]:
             name = closing.pop()
             if name:
                 names[-1] = names[-1] | {name}
+                bodies.add(index)
         elif kind == "punct" and text == ";":
             names[-1] = frozenset()
             listing[-1] = False
@@ -143,16 +266,35 @@ def _visible(tokens: list[tuple[str, str]]) -> list[frozenset[str]]:
             listing[-1] = True
         elif lowered in _WITH_ENDS:
             listing[-1] = False
-    return result
+    return result, bodies
+
+
+def _pairs(tokens: list[tuple[str, str]]) -> tuple[dict[int, int], bool]:
+    """Return the index of the ``)`` matching each ``(``, and whether every parenthesis is matched."""
+    pairs: dict[int, int] = {}
+    opened: list[int] = []
+    balanced = True
+    for index, token in enumerate(tokens):
+        if token == ("punct", "("):
+            opened.append(index)
+        elif token == ("punct", ")"):
+            if opened:
+                pairs[opened.pop()] = index
+            else:
+                balanced = False
+    return pairs, balanced and not opened
 
 
 class _Reader:
     def __init__(self, tokens: list[tuple[str, str]]) -> None:
         self.tokens = tokens
-        self.visible = _visible(tokens)
+        self.visible, self.bodies = _visible(tokens)
+        self.pairs, balanced = _pairs(tokens)
         self.at = 0
         self.found: list[str] = []
         self.opaque: list[str] = []
+        self.unrecognised: list[str] = [] if balanced else ["unbalanced parentheses"]
+        self.subqueries: set[int] = set()  # the ``)`` that close a parenthesised subquery source
 
     def peek(self, offset: int = 0) -> tuple[str, str] | None:
         index = self.at + offset
@@ -178,11 +320,62 @@ class _Reader:
             return ".".join(parts)
 
     def parenthesised(self) -> bool:
-        """Record a ``(`` source as opaque unless it is a subquery: ``(SELECT``, ``(WITH`` or ``(VALUES``."""
+        """Record a ``(`` source as opaque unless it is a subquery: ``(SELECT``, ``(WITH`` or ``(VALUES``.
+
+        A subquery's alias and follower are checked when the reader reaches its closing ``)``.
+        """
         following = self.peek(1)
         if not (following and following[0] == "word" and following[1].lower() in _SUBQUERY_STARTS):
             self.opaque.append("(...)")
+        elif self.at in self.pairs:
+            self.subqueries.add(self.pairs[self.at])
         return False
+
+    def flag(self, at: int, what: str) -> None:
+        """Record the text from token ``at`` as unrecognised."""
+        text = " ".join(token[1] for token in self.tokens[at : at + 4]) or "end of text"
+        self.unrecognised.append(f"{what}: {text!r}")
+
+    def identifier(self) -> bool:
+        """Consume one word or backtick identifier; ``True`` when one was there."""
+        token = self.peek()
+        if token is None or token[0] not in {"word", "quoted"}:
+            return False
+        self.at += 1
+        return True
+
+    def columns(self) -> bool:
+        """Consume ``(a, b, ...)`` after an alias; ``False``, consuming nothing, when it is not a column list."""
+        end = self.pairs.get(self.at)
+        inside = self.tokens[self.at + 1 : end]
+        if end is None or not inside:
+            return False
+        names = all(token[0] in {"word", "quoted"} for token in inside[::2])
+        commas = all(token == ("punct", ",") for token in inside[1::2])
+        if not (names and commas and len(inside) % 2):
+            return False
+        self.at = end + 1
+        return True
+
+    def account(self) -> None:
+        """Read a source's optional ``[AS] alias [(columns)]`` and flag anything but a recognised follower."""
+        start = self.at
+        if self.word() == "as":
+            self.at += 1
+            aliased = self.identifier()
+            if not aliased:
+                self.flag(start, "unrecognised alias")
+                return
+        else:
+            aliased = self.word() not in {*_BOUNDARY, *_FOLLOWS_SOURCE} and self.identifier()
+        if aliased and self.peek() == ("punct", "(") and not self.columns():
+            self.flag(self.at, "unrecognised alias columns")
+            return
+        following = self.peek()
+        if following is None or following in {("punct", ","), ("punct", ")"), ("punct", ";")}:
+            return
+        if self.word() not in _FOLLOWS_SOURCE:
+            self.flag(self.at, "unrecognised after a source")
 
     def not_a_table(self, text: str) -> bool:
         """Handle a word that is no table name: wrappers and prefixes lead to a source, the rest build rows."""
@@ -191,6 +384,8 @@ class _Reader:
         elif self.word() in _SOURCE_PREFIXES:
             self.at += 1  # ``LATERAL``, ``STREAM name``, ``TABLE name``: the source follows
             return self.table()
+        else:
+            self.flag(self.at, "unrecognised source")
         return False
 
     def table(self) -> bool:
@@ -217,47 +412,77 @@ class _Reader:
             self.found.append(name)
         elif opaque:
             self.opaque.append(name)
-        if self.word() == "as":
-            self.at += 1
-            self.name()
-        else:
-            following = self.peek()
-            if following and following[0] in {"word", "quoted"} and self.word() not in _BOUNDARY:
-                self.name()
+        self.account()
         return keep
 
     def _starts_query(self) -> bool:
         """Tell whether the ``TABLE`` word just read begins a statement rather than follows ``FROM``."""
         before = self.tokens[self.at - 2] if self.at >= 2 else None  # noqa: PLR2004 - the token before ``TABLE``
-        if before is None or before in {("punct", "("), ("punct", ";")}:
+        if before is None or before in {("punct", "("), ("punct", ";")} or self.at - 2 in self.bodies:
             return True
         return before[0] == "word" and before[1].lower() in _SET_WORDS
+
+    def after_with_body(self) -> None:
+        """Flag a ``WITH`` list whose next definition or statement body the reader does not recognise."""
+        following = self.peek()
+        if following in {("punct", ","), ("punct", "(")} or self.word() in _STATEMENT_STARTS:
+            return
+        self.flag(self.at, "unrecognised after WITH")
+
+    def statement(self, index: int, *, starts: bool, nested: bool) -> bool:
+        """Flag a statement start or a ``WITH`` body the reader does not recognise; ``True`` when one starts next."""
+        kind, text = self.tokens[index]
+        if starts and kind != "punct" and text.lower() not in _STATEMENT_STARTS:
+            self.flag(index, "unrecognised statement")
+        if index in self.bodies:
+            self.after_with_body()
+        return (kind, text) == ("punct", ";") and not nested
+
+    def parenthesis(
+        self, index: int, text: str, previous: str, stacks: tuple[list[str], list[bool], list[bool]]
+    ) -> None:
+        """Open or close one parenthesis level; a closed subquery source has its alias and follower checked."""
+        callers, listing, joined = stacks
+        if text == "(":
+            callers.append(previous)
+            listing.append(False)
+            joined.append(False)
+            return
+        if callers:
+            callers.pop()
+            listing.pop()
+            joined.pop()
+        if index in self.subqueries:
+            self.account()
+
+    def statement_table(self, index: int) -> None:
+        """Read ``TABLE name`` where it begins a statement (``IN (TABLE name)``); flag it anywhere else."""
+        if self._starts_query():
+            self.table()
+        else:
+            self.flag(index, "unrecognised TABLE")
 
     def read(self) -> list[str]:
         callers: list[str] = []
         listing: list[bool] = [False]
         joined: list[bool] = [False]  # the clause after ``JOIN``: its ``ON``/``USING`` keeps a following comma a source
         previous = ""
+        starts = True  # the next token begins a statement
         while self.at < len(self.tokens):
             kind, text = self.tokens[self.at]
             lowered = text.lower() if kind == "word" else ""
+            index = self.at
             self.at += 1
-            if kind == "punct" and text == "(":
-                callers.append(previous)
-                listing.append(False)
-                joined.append(False)
-            elif kind == "punct" and text == ")":
-                if callers:
-                    callers.pop()
-                    listing.pop()
-                    joined.pop()
+            starts = self.statement(index, starts=starts, nested=bool(callers))
+            if kind == "punct" and text in {"(", ")"}:
+                self.parenthesis(index, text, previous, (callers, listing, joined))
             elif kind == "punct" and text == "," and listing[-1]:
                 self.table()
             elif lowered in _ENDS_LIST and not (listing[-1] and self.peek() == ("punct", ",")):
                 listing[-1] = joined[-1] and lowered in _JOIN_CONDITION
                 joined[-1] = listing[-1]
-            elif lowered == "table" and self._starts_query():
-                self.table()  # ``TABLE name`` as a statement: ``IN (TABLE name)``
+            elif lowered == "table":
+                self.statement_table(index)
             elif lowered in {"from", "join"}:
                 inside = callers and callers[-1] in _FROM_INSIDE
                 if not inside and previous != "distinct":
@@ -291,9 +516,23 @@ def opaque_sources(sql: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(_read(sql).opaque))
 
 
+def unrecognised_text(sql: str) -> tuple[str, ...]:
+    """Return each piece of ``sql`` the reader cannot account for, without duplicates.
+
+    A table check passes only SQL the reader fully accounts for: every statement starts with ``SELECT``, ``WITH``,
+    ``VALUES``, ``TABLE``, ``FROM`` or ``(``; every source is followed only by ``[AS] alias [(columns)]`` and then a
+    join, a clause keyword, ``,``, ``)``, ``;`` or the end. Each piece named here (``UNPIVOT``, ``PIVOT``,
+    ``LATERAL VIEW``, ``TABLESAMPLE``, time travel, another statement form, unbalanced parentheses, an unterminated or
+    nested comment, an unterminated literal) leaves the read not verified.
+    """
+    return tuple(dict.fromkeys(_read(sql).unrecognised))
+
+
 def _read(sql: str) -> _Reader:
     text = REF_PLACEHOLDER.sub(_REF_STAND_IN, sql)
-    reader = _Reader(_tokens(text))
+    lexemes, problems = _lex(text)
+    reader = _Reader(_tokens(lexemes))
+    reader.unrecognised += problems
     reader.read()
     return reader
 
