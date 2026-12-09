@@ -112,8 +112,12 @@ name = "sales"
 tables = ["serve.panels.orders"]
 ```
 
-A table is in scope when it equals a scope or sits under it. A `{{logical}}` placeholder in dataset SQL is compared by
-its logical name; a literal name is compared as written. Rules (a dataset is a plain read of its table):
+A table is in scope when its name has exactly three parts (`catalog.schema.table`, identifier quotes removed) and its
+leading parts equal every part of a scope of one, two or three parts; names compare case-insensitively. A name the
+check cannot count is `not_verified`, never passed: two parts (they resolve against a session catalog the check cannot
+know offline), one part, four or more, or a quoted part holding a dot (`` `main.ok`.t ``). A `{{logical}}` placeholder
+in dataset SQL is compared by its logical name; a literal name is compared as written. Rules (a dataset is a plain read
+of its table):
 
 | Rule | Fails when |
 | --- | --- |
