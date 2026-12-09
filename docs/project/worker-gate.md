@@ -1,9 +1,9 @@
 ---
 type: project
 title: "The worker gate and pytest-xdist"
-description: "The affected-tests gate a worker runs before opening a pull request, and the assessment of parallelising the suite with pytest-xdist."
+description: "The affected-tests gate a worker runs before opening a pull request, and the CI suite split over pytest-xdist workers with its measured proof."
 resource: "scripts/verify_affected.sh, tests/contract/test_verify_affected.py"
-timestamp: "2026-12-09T14:00:00-03:00"
+timestamp: "2026-12-09T16:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -12,7 +12,8 @@ authority: current
 
 `scripts/verify_affected.sh` is the fast gate a worker runs while building. It sits beside
 `scripts/verify_repo.sh` and never replaces it: the full suite, run by CI and by `verify_repo.sh`, stays the merge
-evidence. CI is unchanged.
+evidence. CI runs that full suite over pytest-xdist workers (see [The CI suite under pytest-xdist](#the-ci-suite-under-pytest-xdist));
+`verify_repo.sh` stays serial.
 
 ## What it runs
 
@@ -42,19 +43,62 @@ fallback rules and the printed reason need.
 - On this spec's own branch (three changed files), `scripts/verify_affected.sh` selected 6 test files, ran 73 tests and took 2m15s wall clock (`/usr/bin/time -v scripts/verify_affected.sh`, exit 0). The full suite takes 8–22 minutes on the same host.
 - The selection depends on the change: a one-line change in `src/bricksmith/tasks/sqltext.py` selects 263 of 564 test files, one in `src/bricksmith/monitor/cli.py` selects 141, and one in `src/bricksmith/runner/milestones.py` selects everything because a test conftest imports it (`bricksmith tasks affected --base origin/main --json`, keys `everything` and `tests`).
 
-## Can pytest-xdist parallelise the suite?
+## The CI suite under pytest-xdist
 
-**Assessment: probably yes, not proven for the whole suite, and not switched on.** `pytest-xdist` is not a dependency.
+Spec 519 slimmed CI without raising a time limit or narrowing the suite (`tests/contract/test_ci_workflow.py` pins the
+shape):
 
-For:
+- `checks` no longer waits for `kernel`. The only steps that needed the kernel JAR, `uv build` and
+  `scripts/verify_dist.py --dist dist --require-kernel`, run in `kernel`, which builds the JAR; the artifact hand-off is
+  gone. The suite never needed the JAR: `tests/jvm` skips without classic pyspark, which the project environment lacks.
+- `checks` runs the whole suite as `uv run pytest --random-order --numprocesses auto --cov --cov-report=`
+  (`pytest-xdist` and `pytest-cov` are development dependencies). pytest-cov combines the workers' coverage and applies
+  `[tool.coverage.report] fail_under`; the `coverage report --skip-covered` step after it is unchanged.
+- `local-spark` is unchanged and runs beside the other two.
 
-- `tests/conftest.py` is already written for it: each pytest process takes its own basetemp, workers receive one from the controller and never prune another's directory, and git isolation runs in every worker's session start.
-- A probe over `tests/unit/monitor`, `tests/unit/tasks` and `tests/contract` (1214 passed, 18 skipped) gave the same outcome serial and parallel: `uv run --with pytest-xdist pytest tests/unit/monitor tests/unit/tasks tests/contract -q` took 92 s; the same with `-n 4` took 52 s (1.8×) on a 12-core, 31 GB host.
+`tests/conftest.py` was already written for workers (one basetemp per pytest process, git isolation in each worker),
+each browser harness binds its own ephemeral port, and `tests/contract/test_dist.py` builds into its own temporary
+directory, so no test is pinned to one worker.
 
-Against, or unproven:
+### Measured
 
-- The probe did not cover the browser tests (`tests/unit/portal/browser/`: one Chromium and a local server per worker), the JVM kernel tests (the session-scoped `spark` fixture starts one Spark session per worker, so memory grows with workers) or `tests/contract/test_dist.py` (builds and installs distributions, the test that timed out when four full suites shared one host).
-- `pytest-random-order` is installed; an order-dependent test would show only under a parallel split, and the speed-up of another run would not tell.
-- Several workers on a host that already runs other gates compete for the same cores; the flakes the load causes are not removed by xdist.
+CI times come from `gh run view <id> --json jobs`.
 
-Recommendation: a follow-up spec adds `pytest-xdist` as a development dependency, runs the full suite twice with `-n 4` and once serial, and requires identical pass and skip counts, with the browser and dist tests either proven safe or pinned to one worker (`--dist loadgroup`). Until then CI and `verify_repo.sh` stay serial.
+| Run | `kernel` | `checks` | Test step | Wall clock | Passed / skipped |
+| --- | --- | --- | --- | --- | --- |
+| Before: main 48369535741 | 18:05:21–18:07:11 (110 s) | 18:07:13–18:14:42 (449 s), after `kernel` | 363 s, serial | 561 s | 10057 / 192 |
+| After: PR #431 48380469971 | 18:59:32–19:01:18 (106 s) | 18:59:32–19:14:23 (891 s of the 900 s limit), beside `kernel` | 249 s, 4 workers | 892 s | 10072 / 192 |
+
+The PR's run took longer overall, 892 s against 561 s. The cause is its `Install Playwright's Chromium` step, which
+took 571 s against 15–22 s in earlier runs: apt fetched 36.0 MB at 64.6 kB/s from the runner's Ubuntu mirror. This
+spec did not change that step. Without it, `checks` takes about 340 s. The change itself shortened the test step from
+363 s to 249 s and removed the 110 s wait for `kernel`. No time limit was raised. Keeping the apt download off the
+critical path is a follow-up spec. The PR's count is higher than main's because the branch carries main's later
+commits and this spec's 4 contract tests.
+
+Counts on one tree (`65d8a56f`), on one host with no other suite running, environment from `uv sync --locked` (the
+default groups, as CI uses). The three runs ran one after another, and the commands differ only in `-n 4`:
+
+| Run | Command | Passed | Skipped |
+| --- | --- | --- | --- |
+| Serial | `BRICKSMITH_REQUIRE_BROWSER=1 uv run pytest --random-order -p no:cacheprovider` | 10072 | 192 |
+| Parallel, first | the same with `-n 4` | 10072 | 192 |
+| Parallel, second | the same with `-n 4` | 10072 | 192 |
+
+The counts are identical, and they match `scripts/verify_repo.sh` on the same tree and the PR's CI run. An earlier
+round reported 10153/171 serial and 10157/171 parallel. Those runs used another tree, before main's later commits
+were merged in and, for the serial run, before `tests/contract/test_ci_workflow.py` existed. They also used another
+environment: the slot's virtualenv still held the `remote` group (Databricks Connect's pyspark, `databricks.bundles`,
+mlflow), which `uv sync --locked` removes. Without those packages, the tests that import them skip instead of running.
+That is why those runs show more passed and fewer skipped. Those figures are not evidence here.
+
+### What stays slow, and why
+
+- `local-spark` spends most of its time in `tests/unit/execution/test_task_queue_delta.py`: locally 190 s and 148 s
+  for its two tests out of 490 s (`python3 scripts/local_spark_check.py --durations=30 <its files>`). They prove lease
+  recovery across real worker processes on Delta; a shorter lease would risk the flake the queue exists to survive.
+- The slowest tests of the main suite (`pytest --durations`) are `tests/contract/test_dist.py` (builds and installs the
+  distributions), the MLflow model round trips in `tests/unit/mlops/` and the Docker PostgreSQL test. Under xdist they
+  run beside the rest instead of in series.
+- `verify_repo.sh` stays serial: on a shared host it runs beside other workers' gates, and parallel workers there
+  would compete for the cores those gates use.

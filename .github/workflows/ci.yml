@@ -13,8 +13,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The JVM feature kernel (decision 0019): the Scala suite runs the shared golden vectors, and the JAR is
-  # handed to the checks job, which ships it inside the wheel.
+  # The JVM feature kernel (decision 0019): the Scala suite runs the shared golden vectors, and the wheel built here
+  # ships the JAR.
   kernel:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -35,11 +35,12 @@ jobs:
         run: uv run --isolated --with pyspark==4.0.1 pytest tests/jvm -q -rs --random-order
         env:
           BRICKSMITH_REQUIRE_KERNEL: "true"
-      - uses: actions/upload-artifact@v7.0.2
-        with:
-          name: kernel-jar
-          path: src/bricksmith/features/_jars/bricksmith-kernel.jar
-          if-no-files-found: error
+      # The wheel ships the JAR this job just built, so the distributions are built and verified here and the checks
+      # job runs beside this one instead of after it.
+      - name: Build the library
+        run: uv build
+      - name: Verify wheel and sdist in clean environments (heavy integrations absent, kernel JAR packaged)
+        run: python3 scripts/verify_dist.py --dist dist --require-kernel
 
   # The tests that need a local SparkSession cannot run in the project environment (Databricks Connect refuses
   # one), so they run here in an isolated classic-pyspark environment and fail when any is skipped.
@@ -59,17 +60,12 @@ jobs:
         run: python3 scripts/local_spark_check.py
 
   checks:
-    needs: kernel
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
-      - uses: actions/download-artifact@v8.0.2
-        with:
-          name: kernel-jar
-          path: src/bricksmith/features/_jars
       - uses: astral-sh/setup-uv@v10.4.0
         with:
           enable-cache: true
@@ -84,18 +80,16 @@ jobs:
         run: uv run ruff format --check
       - name: Types
         run: uv run pyright
-      # Random order proves the tests are independent; the coverage floor is [tool.coverage.report] fail_under.
-      # BRICKSMITH_REQUIRE_BROWSER fails the offline browser tests when Chromium cannot launch instead of skipping them.
-      - name: Tests (random order, under coverage)
-        run: uv run coverage run -m pytest --random-order
+      # The whole suite, split over one pytest-xdist worker per runner core (docs/project/worker-gate.md). Random order
+      # proves the tests are independent; pytest-cov combines the workers' coverage, and the floor is
+      # [tool.coverage.report] fail_under. BRICKSMITH_REQUIRE_BROWSER fails the offline browser tests when Chromium
+      # cannot launch instead of skipping them.
+      - name: Tests (random order, parallel, under coverage)
+        run: uv run pytest --random-order --numprocesses auto --cov --cov-report=
         env:
           BRICKSMITH_REQUIRE_BROWSER: "1"
       - name: Coverage floor
         run: uv run coverage report --skip-covered
-      - name: Build the library
-        run: uv build
-      - name: Verify wheel and sdist in clean environments (heavy integrations absent, kernel JAR packaged)
-        run: python3 scripts/verify_dist.py --dist dist --require-kernel
       # The private denylist never leaves the developer machine; CI runs the generic patterns
       # and gitleaks as a second line behind the local pre-commit and pre-push hooks.
       - name: Leak gate (generic patterns)
