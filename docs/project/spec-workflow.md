@@ -17,6 +17,12 @@ contracts. The [human-decision epic](https://github.com/holetz/bricksmith/blob/q
 Product development remains paused; only the authorized metadata conversion was resumed.
 The source-to-ID/hash mapping is [recorded here](specs-migration.json).
 
+## Generated files and hooks
+
+`.agents/quenching/`, `.claude/`, `.opencode/agents/`, `.codex/`, `.mcp.json` and
+`.github/agents/` are written by `cq deploy --write`; never edit a generated file. Commit
+subjects follow `shared.git.subjectPatterns`, and `.githooks/` chains the shipped githooks.
+
 ## Shared architecture guardrails
 
 These guardrails keep independently developed slices coherent. A slice specification may refine

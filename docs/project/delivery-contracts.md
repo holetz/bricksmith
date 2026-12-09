@@ -97,3 +97,14 @@ request the private source as the default way to fill gaps.
 Release tests must succeed in a clean checkout with no private source, `CLAUDE.local.md` or local
 research notes. A contributor who has only the repository and its configured test environments
 must be able to reproduce the documented evidence.
+
+Implementation rules behind that handoff:
+
+- The historical reference review is not an implementation dependency. Implement from the
+  generic epic and public contracts, without requiring or reopening the private source.
+  Historical pointers may remain in `CLAUDE.local.md`; ignored evidence is not part of the
+  implementation handoff.
+- Implement the generic requirements in the epic, not a translation of reference methods or
+  directories. Copy no implementation bodies, fixtures, vocabulary or Git history. Keep private
+  evidence in ignored local notes; use independent synthetic acceptance tests. See
+  [decision 0010](../decisions/0010-behavior-derived-independent-development.md).

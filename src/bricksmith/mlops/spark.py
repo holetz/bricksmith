@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.mlops.reference import warn_deprecated
 from bricksmith.mlops.spec import to_date
 from bricksmith.mlops.validate import fingerprint, rows_from, validate_dataset, validate_prediction
 
@@ -76,7 +77,11 @@ def _first_match(rules: Any, spec_rules: Any) -> Any:  # noqa: ANN401
 
 
 def build_population(source: Any, spec: ModelSpec) -> tuple[Any, Any]:  # noqa: ANN401
-    """Return ``(population, exclusions)`` DataFrames: sample by key hash, then first matching exclusion reason."""
+    """Return ``(population, exclusions)`` DataFrames: sample by key hash, then first matching exclusion reason.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.spark.build_population")
     from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     base = [f.col(k) for k in spec.key] + [f.to_date(f.col(spec.snapshot)).alias(spec.snapshot)]
@@ -93,7 +98,11 @@ def build_population(source: Any, spec: ModelSpec) -> tuple[Any, Any]:  # noqa: 
 
 
 def build_features(source: Any, spec: ModelSpec) -> Any:  # noqa: ANN401
-    """Project key, snapshot, feature time and features in contract order, cast to the declared types."""
+    """Project key, snapshot, feature time and features in contract order, cast to the declared types.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.spark.build_features")
     from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     return source.select(
@@ -105,7 +114,11 @@ def build_features(source: Any, spec: ModelSpec) -> Any:  # noqa: ANN401
 
 
 def build_labels(source: Any, spec: ModelSpec) -> Any:  # noqa: ANN401
-    """Project key, snapshot, the label and the date it becomes observable."""
+    """Project key, snapshot, the label and the date it becomes observable.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.spark.build_labels")
     from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     snapshot = f.to_date(f.col(spec.snapshot))
@@ -118,7 +131,11 @@ def build_labels(source: Any, spec: ModelSpec) -> Any:  # noqa: ANN401
 
 
 def build_training(population: Any, features: Any, labels: Any, spec: ModelSpec, *, drop_immature: bool = False) -> Any:  # noqa: ANN401
-    """Join on key and snapshot, add the split (gap rows dropped); immature labels stay unless ``drop_immature``."""
+    """Join on key and snapshot, add the split (gap rows dropped); immature labels stay unless ``drop_immature``.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.spark.build_training")
     from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     on = [*spec.key, spec.snapshot]
@@ -143,7 +160,11 @@ def build_training(population: Any, features: Any, labels: Any, spec: ModelSpec,
 
 
 def build_prediction(population: Any, features: Any, spec: ModelSpec, as_of: object) -> Any:  # noqa: ANN401
-    """Return the population rows of the snapshot ``as_of`` joined with the features observed by ``as_of``."""
+    """Return the population rows of the snapshot ``as_of`` joined with the features observed by ``as_of``.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.spark.build_prediction")
     from pyspark.sql import functions as f  # noqa: PLC0415  # pyright: ignore[reportMissingImports]
 
     day = f.lit(to_date(as_of))

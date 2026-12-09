@@ -7,7 +7,7 @@ both engines and every rerun select the same rows.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.mlops.errors import DatasetError, DatasetValidationError
 from bricksmith.mlops.featurestore.config import require_closing, to_day
@@ -58,6 +58,28 @@ def position(row: Mapping[str, Any], development: Development, seed: int) -> flo
 
 def _examples(rows: Sequence[Mapping[str, Any]], development: Development) -> str:
     return ", ".join(key_text(r, development.spine_keys) for r in rows[:_EXAMPLES])
+
+
+class NamedRule(Protocol):
+    """A cascade step: a name and a predicate of the dataset predicate grammar."""
+
+    @property
+    def name(self) -> str:
+        """The rule's name."""
+        ...
+
+    @property
+    def where(self) -> Mapping[str, Any]:
+        """The rule's predicate."""
+        ...
+
+
+def first_rule(rules: Iterable[NamedRule], row: Mapping[str, Any]) -> str | None:
+    """Return the name of the first rule, in cascade order, whose predicate the row meets (``None`` when none).
+
+    It is the cascade's ``exclusion_first``. Rules after the first match are not evaluated.
+    """
+    return next((rule.name for rule in rules if matches(rule.where, row)), None)
 
 
 def apply_cascade(rows: Iterable[Mapping[str, Any]], development: Development) -> list[Row]:
