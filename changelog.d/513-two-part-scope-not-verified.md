@@ -1,0 +1,1 @@
+Consumption check: a table name is placed by its counted parts. It passes as in scope only with three unquoted parts under a declared scope of one, two or three parts; a two-part name (no catalog), a single part, four or more parts or a quoted part holding a dot is now `not_verified` with the reason in `unresolved`. Names the check failed before still fail.

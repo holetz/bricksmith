@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from bricksmith.tasks.sqltext import (
     REF_PLACEHOLDER,
+    _lex,  # the reader's own lexer, so a quoted part is found exactly where the reader found it
     mask_literals,
     opaque_sources,
     resolve_identifiers,
@@ -42,6 +43,8 @@ _AGGREGATION = re.compile(
     re.IGNORECASE,
 )
 _READ = frozenset({"SELECT", "ALL PRIVILEGES"})
+#: ``catalog.schema.table``: the only part count a relation name is placed by.
+_RELATION_PARTS = 3
 
 
 @dataclass(frozen=True)
@@ -65,6 +68,8 @@ class SqlFacts:
     joins: tuple[str, ...]
     aggregations: tuple[str, ...]
     unresolved: tuple[str, ...] = ()
+    #: The lower-cased quoted identifiers holding a dot: a table name containing one cannot have its parts counted.
+    dotted_quotes: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -159,21 +164,75 @@ def analyze_sql(sql: str) -> SqlFacts:
             re.sub(r"\s+", " ", match.group().rstrip("( ").upper()) for match in _AGGREGATION.finditer(masked)
         )
     )
-    return SqlFacts(tables=tables, joins=joins, aggregations=aggregations, unresolved=unresolved)
+    dotted = tuple(
+        dict.fromkeys(
+            body
+            for kind, text, _, _ in _lex(plain)[0]
+            if kind == "quoted" and "." in (body := text[1:-1].replace("``", "`").lower())
+        )
+    )
+    return SqlFacts(tables=tables, joins=joins, aggregations=aggregations, unresolved=unresolved, dotted_quotes=dotted)
 
 
-def in_scope(table: str, scopes: Iterable[str]) -> bool:
-    """Tell whether ``table`` equals a scope or sits under it (``scope.`` prefix); names compare case-insensitively."""
+def _textually_under(table: str, scopes: Iterable[str]) -> bool:
+    """Apply the rule from before parts were counted (a scope or under ``scope.``); its failures stay failed."""
     name = table.lower()
     return any(name == scope.lower() or name.startswith(scope.lower() + ".") for scope in scopes)
 
 
-def _check_tables(consumer: Consumer, tables: Iterable[str], scopes: Sequence[str], where: str) -> list[Finding]:
-    return [
-        Finding(OUT_OF_SCOPE, consumer.id, f"{where}reads {table!r}, outside the {consumer.kind} scopes {list(scopes)}")
-        for table in tables
-        if not in_scope(table, scopes)
-    ]
+def _parts(name: str) -> tuple[str, ...] | None:
+    """Return the lower-cased parts of a dotted name; ``None`` when a part is empty or still quoted."""
+    parts = tuple(name.lower().split("."))
+    return None if any(not part or "`" in part for part in parts) else parts
+
+
+def in_scope(table: str, scopes: Iterable[str]) -> bool:
+    """Tell whether ``table`` is proven to sit under a scope; names compare case-insensitively.
+
+    A relation is ``catalog.schema.table``: ``table`` is in scope only when it has exactly those three parts and its
+    leading parts equal every part of a scope of one, two or three parts. A name of another part count resolves against
+    a catalog or schema the check cannot know offline, so it is never proven in scope.
+    """
+    parts = _parts(table)
+    if parts is None or len(parts) != _RELATION_PARTS:
+        return False
+    return any(
+        scope_parts is not None and scope_parts == parts[: len(scope_parts)]
+        for scope_parts in (_parts(scope) for scope in scopes)
+    )
+
+
+def _uncounted_reason(table: str, quoted: Iterable[str]) -> str | None:
+    """Say why the parts of ``table`` cannot be counted, or ``None`` when they can."""
+    lowered = table.lower()
+    if "`" in table or any(body in lowered for body in quoted):
+        return "a quoted part holds a dot, so its parts cannot be counted"
+    count = len(table.split("."))
+    if count == _RELATION_PARTS - 1:
+        return "two parts name no catalog, so it resolves against one the check cannot know offline"
+    if count != _RELATION_PARTS:
+        return f"{count} parts are not a catalog.schema.table name"
+    return None
+
+
+def _place_tables(
+    consumer: Consumer, tables: Iterable[str], scopes: Sequence[str], where: str, quoted: Iterable[str] = ()
+) -> tuple[list[Finding], list[str]]:
+    """Return the out-of-scope findings and the not-verified reasons of ``tables``.
+
+    Narrowing only: a name the textual rule fails is a finding; a name it passes is passed only when its three counted
+    parts fall under a scope, and is otherwise not verified with its reason.
+    """
+    findings: list[Finding] = []
+    unverified: list[str] = []
+    for table in tables:
+        reason = _uncounted_reason(table, quoted) if _textually_under(table, scopes) else None
+        if reason:
+            unverified.append(f"{where}reads {table!r}: {reason}")
+        elif not in_scope(table, scopes):
+            message = f"{where}reads {table!r}, outside the {consumer.kind} scopes {list(scopes)}"
+            findings.append(Finding(OUT_OF_SCOPE, consumer.id, message))
+    return findings, unverified
 
 
 def _unresolved_reason(dataset: str, read: str) -> str:
@@ -189,11 +248,17 @@ def check_consumer(consumer: Consumer, kind: KindConfig) -> Verdict:
     if not kind.scopes:
         findings.append(Finding(NO_SCOPES, consumer.id, f"no scopes are declared for {consumer.kind}"))
     else:
-        findings += _check_tables(consumer, consumer.tables, kind.scopes, "")
+        placed, uncounted = _place_tables(consumer, consumer.tables, kind.scopes, "")
+        findings += placed
+        unresolved += uncounted
     for name, sql in consumer.queries:
         facts = analyze_sql(sql)
         if kind.scopes:
-            findings += _check_tables(consumer, facts.tables, kind.scopes, f"dataset {name!r} ")
+            placed, uncounted = _place_tables(
+                consumer, facts.tables, kind.scopes, f"dataset {name!r} ", facts.dotted_quotes
+            )
+            findings += placed
+            unresolved += uncounted
         unresolved += (_unresolved_reason(name, read) for read in facts.unresolved)
         if facts.joins:
             findings.append(Finding(JOIN, consumer.id, f"dataset {name!r} combines tables ({', '.join(facts.joins)})"))
