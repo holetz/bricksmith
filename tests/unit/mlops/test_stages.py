@@ -27,6 +27,7 @@ from bricksmith.mlops.stages.rows import (
     build_abt,
     check_prediction,
     composition,
+    first_rule,
     prediction_rows,
     select_sample,
     stratify,
@@ -192,6 +193,15 @@ def test_the_cascade_keeps_every_rule_met_the_first_and_the_flag() -> None:
     assert apply_cascade([{"x": 1}], development(exclusions=None)) == [
         {"x": 1, "exclusion_rules": [], "exclusion_first": None, "excluded": False}
     ]
+
+
+def test_first_rule_is_the_cascade_first_and_stops_at_the_first_match() -> None:
+    dev = development()
+    rows = [{"status": "closed", "tenure": 1}, {"status": "open", "tenure": 2}, {"status": "open", "tenure": None}]
+    assert [first_rule(dev.exclusions, r) for r in rows] == [r["exclusion_first"] for r in apply_cascade(rows, dev)]
+    # A later rule that would raise on this row is never evaluated once an earlier one matched.
+    bad = dataclasses.replace(dev.exclusions[0], name="bad", where={"column": "status", "op": "lt", "value": 1})
+    assert first_rule((*dev.exclusions, bad), {"status": "closed", "tenure": 1}) == "closed"
 
 
 def test_composition_counts_per_closing_and_rule_in_cascade_order() -> None:

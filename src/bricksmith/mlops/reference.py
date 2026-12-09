@@ -79,18 +79,21 @@ def build_population(spec: ModelSpec, rows: Iterable[Mapping[str, Any]]) -> tupl
 
     Rows outside the sample are not part of the cohort and appear in neither list. Every excluded row
     carries ``model`` and ``exclusion_reason``; every kept row carries ``segment`` (first match or null).
+    The reason and the segment are the stages cascade's first rule (``bricksmith.mlops.stages.rows.first_rule``).
     """
+    from bricksmith.mlops.stages.rows import first_rule  # noqa: PLC0415 - stages.rows imports this module
+
     population: list[Row] = []
     exclusions: list[Row] = []
     for row in rows:
         if not in_sample(spec, row):
             continue
         base: Row = {c: row.get(c) for c in (*spec.key, spec.snapshot)}
-        reason = next((r.name for r in spec.exclusions if matches(r.where, row)), None)
+        reason = first_rule(spec.exclusions, row)
         if reason is not None:
             exclusions.append({"model": spec.model, **base, "exclusion_reason": reason})
             continue
-        segment = next((s.name for s in spec.segments if matches(s.where, row)), None)
+        segment = first_rule(spec.segments, row)
         population.append({**base, "segment": segment})
     return population, exclusions
 
