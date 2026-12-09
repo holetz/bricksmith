@@ -10,7 +10,8 @@ literal is delimited by ``'`` or ``"``, a backslash escapes the next character, 
 raw literal with no escapes; an unclosed bracketed comment is an error (``UNCLOSED_BRACKETED_COMMENT``). Nesting
 of bracketed comments is not documented: it is read nested and reported by :func:`unrecognised_text`. A line
 comment ends per the public Spark grammar (``SqlBaseLexer.g4``, ``SIMPLE_COMMENT``): at ``\r`` or ``\n``, continued
-over a backslash-newline. No preceding word makes the reader skip a ``FROM``: one after ``distinct`` is unrecognised.
+over a backslash-newline. No preceding word makes the reader skip a ``FROM``: one after ``distinct`` is unrecognised,
+except in the comparison ``a IS [NOT] DISTINCT FROM b``, whose operands are read like any other expression.
 """
 
 from __future__ import annotations
@@ -95,6 +96,22 @@ _FOLLOWS_SOURCE = frozenset(
 )
 #: The words a statement, and the body after a ``WITH`` list, may start with.
 _STATEMENT_STARTS = frozenset({"select", "with", "values", "table", "from"})
+
+
+#: Words that begin or join a clause and so are never an operand of ``IS [NOT] DISTINCT FROM``.
+_NOT_OPERANDS = frozenset(
+    {*_ENDS_LIST, *_JOIN_WORDS, "distinct", "all", "as", "and", "or", "not", "is", "from", "by", "then", "else", "in"}
+)
+
+
+def _operand(token: tuple[str, str], *, closing: bool) -> bool:
+    """Tell whether ``token`` can end (``closing``) or start an operand of ``IS [NOT] DISTINCT FROM``."""
+    kind, text = token
+    if kind == "punct":
+        return text == (")" if closing else "(")
+    if kind == "other":
+        return text.isdigit()
+    return kind != "word" or text.lower() not in _NOT_OPERANDS
 
 
 def _bracketed_end(sql: str, start: int) -> tuple[int | None, bool]:
@@ -480,6 +497,20 @@ class _Reader:
         else:
             self.flag(index, "unrecognised TABLE")
 
+    def is_comparison(self, index: int) -> bool:
+        """Tell whether the ``FROM`` at ``index`` (after ``distinct``) ends ``a IS [NOT] DISTINCT FROM b``.
+
+        Both operands must be there: one ends right before ``IS [NOT]`` and one starts right after the ``FROM``. A
+        clause keyword or punctuation in their place makes ``is`` an alias or field name, which stays unrecognised.
+        """
+        is_at = index - 2
+        if is_at >= 1 and self.tokens[is_at][1].lower() == "not":
+            is_at -= 1
+        if is_at < 1 or self.tokens[is_at][1].lower() != "is":
+            return False
+        right = self.peek()
+        return _operand(self.tokens[is_at - 1], closing=True) and right is not None and _operand(right, closing=False)
+
     def read(self) -> list[str]:
         callers: list[str] = []
         listing: list[bool] = [False]
@@ -503,8 +534,9 @@ class _Reader:
                 self.statement_table(index)
             elif lowered in {"from", "join"}:
                 inside = callers and callers[-1] in _FROM_INSIDE
-                if not inside and previous == "distinct":  # ``IS DISTINCT FROM`` or an alias ``distinct``: not trusted
-                    self.flag(index - 1, "FROM after DISTINCT")
+                if not inside and previous == "distinct":
+                    if not (lowered == "from" and self.is_comparison(index)):  # an alias ``distinct``: not trusted
+                        self.flag(index - 1, "FROM after DISTINCT")
                 elif not inside:
                     self.table()
                     listing[-1] = True  # ``FROM a, b`` and ``JOIN a ON ..., b`` both list sources

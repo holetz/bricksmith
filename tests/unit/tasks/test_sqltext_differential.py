@@ -85,6 +85,11 @@ DISTINCT_SHAPES = (
     "SELECT a FROM {inside} UNION DISTINCT FROM {out} SELECT a",
     "SELECT a FROM {inside} WHERE a IS DISTINCT FROM b",
     "SELECT a FROM {inside} WHERE a IS NOT DISTINCT FROM (SELECT b FROM {out})",
+    "SELECT a IS DISTINCT FROM b FROM {inside}",
+    "SELECT a IS NOT DISTINCT FROM (SELECT b FROM {out}) FROM {inside}",
+    "SELECT a FROM {inside} WHERE a IS DISTINCT FROM FROM {out}",
+    "SELECT a FROM {inside} WHERE x AND IS DISTINCT FROM {out}",
+    "SELECT a FROM {inside} WHERE b IS DISTINCT FROM c UNION DISTINCT FROM {out} SELECT a",
 )
 QUOTES = ("'\\''", '"\\""', "'\\\\'", "r'\\'", "''''")
 
