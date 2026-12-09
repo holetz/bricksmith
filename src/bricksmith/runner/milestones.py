@@ -123,12 +123,14 @@ class MilestoneLedger(Protocol):
         ...
 
     def entries(self, period: str) -> list[MilestoneEntry]:
-        """Return the period's entries, in any order."""
+        """Return the period's entries; in append order when the ledger sets ``append_ordered``, else in any order."""
         ...
 
 
 class MemoryMilestoneLedger:
     """The entries in process, as an immutable tuple that only :meth:`append` extends."""
+
+    append_ordered = True
 
     def __init__(self) -> None:
         """Start empty."""
@@ -174,25 +176,30 @@ def ordered(entries: Iterable[MilestoneEntry]) -> list[MilestoneEntry]:
     return sorted(entries, key=_clock)
 
 
-def standing(entries: Iterable[MilestoneEntry]) -> dict[str, MilestoneEntry]:
+def standing(entries: Iterable[MilestoneEntry], *, append_ordered: bool = True) -> dict[str, MilestoneEntry]:
     """Return each milestone that stands, mapped to the declaration that made it stand.
 
-    ``entries`` come in ledger order, as the store gives them. A declaration makes its milestone stand; an undo whose
-    ``undoes`` is that declaration cancels it, wherever it falls in time (the undo names its target, so clock skew
-    between declarers cannot cancel the wrong one). Among uncancelled declarations the later clock wins, an implausible
-    time never winning. A cancelled declaration removes the declaration standing when that one was recorded before its
-    undo: undoing the latest declaration closes the gate however many uncancelled declarations came before it (fail
-    closed). A declaration recorded after the undo is a re-declaration and stands whatever clock it carries.
+    ``entries`` come in ledger order, as the store gives them; ``append_ordered=False`` says the store gives no append
+    order. A declaration makes its milestone stand; an undo whose ``undoes`` is that declaration cancels it, wherever it
+    falls in time (the undo names its target, so clock skew between declarers cannot cancel the wrong one). Among
+    uncancelled declarations the later clock wins, an implausible time never winning. When the last-recorded declaration
+    of a milestone is cancelled, the milestone is closed whatever the clocks say, and no older declaration comes back
+    (fail closed, decided in #504). A cancelled declaration also removes the declaration standing when that one was
+    recorded before its undo. A declaration recorded after the undo is a re-declaration and stands whatever clock it
+    carries. Without append order the last-recorded declaration is unknown, so a milestone with any cancelled
+    declaration is closed and the reason says so.
     """
-    return _fold(list(entries))[0]
+    return _fold(list(entries), append_ordered=append_ordered)[0]
 
 
-def closed_reasons(entries: Iterable[MilestoneEntry]) -> list[str]:
+def closed_reasons(entries: Iterable[MilestoneEntry], *, append_ordered: bool = True) -> list[str]:
     """Return why each milestone the fold closed was closed, for a refusal to say."""
-    return list(_fold(list(entries))[1].values())
+    return list(_fold(list(entries), append_ordered=append_ordered)[1].values())
 
 
-def _fold(given: list[MilestoneEntry]) -> tuple[dict[str, MilestoneEntry], dict[str, str]]:
+def _fold(
+    given: list[MilestoneEntry], *, append_ordered: bool = True
+) -> tuple[dict[str, MilestoneEntry], dict[str, str]]:
     position = {e.entry_id: i for i, e in enumerate(given)}
     undone_at = {e.undoes: position[e.entry_id] for e in given if e.action == UNDO}
     current: dict[str, MilestoneEntry] = {}
@@ -211,7 +218,66 @@ def _fold(given: list[MilestoneEntry]) -> tuple[dict[str, MilestoneEntry], dict[
                 f"milestone {entry.milestone} is closed: declaration {entry.entry_id} was undone while declaration "
                 f"{held.entry_id} was already recorded, and their order cannot be told apart"
             )
+    _close_cancelled(given, undone_at, current, closed, append_ordered=append_ordered)
     return current, closed
+
+
+def _close_cancelled(
+    given: list[MilestoneEntry],
+    undone_at: dict[str, int],
+    current: dict[str, MilestoneEntry],
+    closed: dict[str, str],
+    *,
+    append_ordered: bool,
+) -> None:
+    """Close a milestone whose last-recorded declaration was cancelled (any cancelled one when order is unknown)."""
+    last: dict[str, MilestoneEntry] = {}
+    for entry in given:
+        if entry.action == DECLARE:
+            last[entry.milestone] = entry
+    for milestone, latest in last.items():
+        cancelled = [e for e in given if e.action == DECLARE and e.milestone == milestone and e.entry_id in undone_at]
+        if append_ordered and latest.entry_id in undone_at:
+            reason = (
+                f"milestone {milestone} is closed: declaration {latest.entry_id}, the last one recorded, was undone, "
+                "and an older declaration does not stand again"
+            )
+        elif not append_ordered and cancelled:
+            reason = (
+                f"milestone {milestone} is closed: declaration {cancelled[0].entry_id} was undone and the store gives "
+                "no append order to tell which declaration was recorded last"
+            )
+        elif append_ordered and _re_declared_after_an_undo(given, latest):
+            current[milestone] = latest
+            closed.pop(milestone, None)
+            continue
+        else:
+            continue
+        current.pop(milestone, None)
+        if append_ordered:
+            closed.setdefault(milestone, reason)
+        else:
+            closed[milestone] = reason
+
+
+def _re_declared_after_an_undo(given: list[MilestoneEntry], latest: MilestoneEntry) -> bool:
+    """Return whether ``latest`` was recorded after an undo of its milestone: a re-declaration, whatever its clock."""
+    for entry in given:
+        if entry is latest:
+            return False
+        if entry.action == UNDO and entry.milestone == latest.milestone:
+            return True
+    return False
+
+
+def _standing(ledger: MilestoneLedger, period: str) -> dict[str, MilestoneEntry]:
+    entries, ordered_by_append = _read(ledger, period)
+    return standing(entries, append_ordered=ordered_by_append)
+
+
+def _read(ledger: MilestoneLedger, period: str) -> tuple[list[MilestoneEntry], bool]:
+    """Return the period's entries and whether the ledger promises append order (``append_ordered``)."""
+    return ledger.entries(period), bool(getattr(ledger, "append_ordered", False))
 
 
 @dataclass(frozen=True)
@@ -245,7 +311,7 @@ def declare(  # noqa: PLR0913 - the ledger, the milestone and the declarer's inp
     now: float | None = None,
 ) -> LedgerWrite:
     """Declare ``milestone`` for ``period``; a milestone that already stands is refused."""
-    held = standing(ledger.entries(period)).get(milestone)
+    held = _standing(ledger, period).get(milestone)
     if held is not None:
         msg = f"milestone {milestone} already stands for period {period} (entry {held.entry_id}, by {held.author})"
         raise MilestoneError(msg)
@@ -268,7 +334,7 @@ def undo(  # noqa: PLR0913 - the ledger, the milestone and the declarer's inputs
     now: float | None = None,
 ) -> LedgerWrite:
     """Cancel the standing declaration of ``milestone`` by appending an undo; a milestone not standing is refused."""
-    held = standing(ledger.entries(period)).get(milestone)
+    held = _standing(ledger, period).get(milestone)
     if held is None:
         msg = f"milestone {milestone} does not stand for period {period}; there is nothing to undo"
         raise MilestoneError(msg)
@@ -301,14 +367,13 @@ class MilestoneGate:
         """Return the required milestones that do not stand, in the declared order."""
         if not self.required:
             return []
-        found = standing(self.ledger.entries(self.period))
+        found = _standing(self.ledger, self.period)
         return [m for m in dict.fromkeys(self.required) if m not in found]
 
     def reasons(self) -> list[str]:
         """Return why a required milestone was closed rather than never declared, when the ledger can say."""
-        entries = self.ledger.entries(self.period)
-        found = standing(entries)
-        closed = _fold(list(entries))[1]
+        entries, ordered_by_append = _read(self.ledger, self.period)
+        found, closed = _fold(entries, append_ordered=ordered_by_append)
         return [closed[m] for m in dict.fromkeys(self.required) if m not in found and m in closed]
 
     def require(self) -> None:
