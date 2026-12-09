@@ -52,7 +52,7 @@ def _project(tmp_path: Path, sql: str, toml_extra: str = "", sources: str = "") 
 
 
 def test_clean_project_exits_ok(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    root = _project(tmp_path, "SELECT total FROM serve.panels.t", sources='TableSource(identifier="serve.panels.a.b"),')
+    root = _project(tmp_path, "SELECT total FROM serve.panels.t", sources='TableSource(identifier="serve.panels.a"),')
     assert main(["consumption", "check", "--json", "--project", str(root)]) == EXIT_OK
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is True
