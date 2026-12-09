@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import importlib
 import json
 import re
 import shutil
@@ -34,6 +36,9 @@ from bricksmith.mlops.reference import (
     sample_fraction,
 )
 from bricksmith.mlops.validate import check_feature_contract
+
+# The ModelSpec builders are deprecated (decision 0040); this module still proves their outputs.
+pytestmark = pytest.mark.filterwarnings("ignore:.* is deprecated. build model datasets:DeprecationWarning")
 
 EXAMPLES = Path(__file__).resolve().parents[3] / "examples"
 SHARED = EXAMPLES / "shared_schema"
@@ -83,6 +88,32 @@ def test_seeded_sampling_and_exclusions_reproduce_hand_derived_membership() -> N
     assert build_population(upsell(), source()) == (pop, excluded)  # repeatable
     other = replace(upsell(), sample=replace(upsell().sample, seed=8))
     assert build_population(other, source())[0] != pop  # a different seed selects differently
+
+
+@pytest.mark.parametrize(
+    ("module", "call"),
+    [
+        ("reference", lambda m, s: m.build_population(s, source())),
+        ("reference", lambda m, s: m.build_features(s, source())),
+        ("reference", lambda m, s: m.build_labels(s, source())),
+        ("reference", lambda m, s: m.build_training(s, [], [], [])),
+        ("reference", lambda m, s: m.build_prediction(s, [], [], "2026-03-31")),
+        ("spark", lambda m, s: m.build_population(None, s)),
+        ("spark", lambda m, s: m.build_features(None, s)),
+        ("spark", lambda m, s: m.build_labels(None, s)),
+        ("spark", lambda m, s: m.build_training(None, None, None, s)),
+        ("spark", lambda m, s: m.build_prediction(None, None, s, "2026-03-31")),
+    ],
+)
+def test_model_spec_builders_warn_they_are_deprecated_in_favour_of_stages(module: str, call: Any) -> None:  # noqa: ANN401
+    builders = importlib.import_module(f"bricksmith.mlops.{module}")
+    # The Spark builders warn before touching pyspark or their (here absent) DataFrames.
+    with (
+        pytest.warns(DeprecationWarning, match=r"bricksmith\.mlops\.stages") as caught,
+        contextlib.suppress(ImportError, AttributeError),
+    ):
+        call(builders, churn())
+    assert caught[0].filename == __file__  # attributed to the caller
 
 
 def test_exclusions_record_the_first_matching_reason_for_every_excluded_row() -> None:
