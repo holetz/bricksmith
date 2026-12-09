@@ -36,7 +36,7 @@ def _first_line(process: subprocess.Popen[str], seconds: float = 30.0) -> str:
 
 
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[tuple[dict[str, Any], subprocess.Popen[str]]]:
+def portal_cli_portal(tmp_path: Path) -> Iterator[tuple[dict[str, Any], subprocess.Popen[str]]]:
     """A real ``bricksmith portal serve --json --port 0`` child, with the parent's token, stopped after the test."""
     (tmp_path / "bricksmith.toml").write_text("[portal]\nrefresh_seconds = 15\n", encoding="utf-8")
     env = {**os.environ, TOKEN_ENV: TOKEN}
@@ -59,9 +59,9 @@ def _get(url: str, headers: dict[str, str] | None = None) -> tuple[int, dict[str
 
 
 def test_serve_prints_one_handshake_line_and_the_link_works_once(
-    portal: tuple[dict[str, Any], subprocess.Popen[str]],
+    portal_cli_portal: tuple[dict[str, Any], subprocess.Popen[str]],
 ) -> None:
-    line, process = portal
+    line, process = portal_cli_portal
     assert set(line) == {"ok", "url", "port", "pid"}
     assert line["ok"] is True
     assert line["pid"] == process.pid

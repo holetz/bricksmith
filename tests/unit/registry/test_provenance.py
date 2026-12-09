@@ -37,7 +37,7 @@ def _git(root: Path, *args: str) -> str:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> tuple[Path, str]:
+def provenance_repo(tmp_path: Path) -> tuple[Path, str]:
     """A repository holding ``src/orders.py`` with three lines; returns its root and the commit."""
     _git(tmp_path, "init", "-q")
     (tmp_path / "src").mkdir()
@@ -109,36 +109,36 @@ def test_stamps_on_tables_and_table_columns_are_parsed() -> None:
     assert table.columns["order_id"]["reviewed"] == "2026-12-02"
 
 
-def test_unchanged_code_keeps_the_verified_stamp(repo: tuple[Path, str]) -> None:
-    root, commit = repo
+def test_unchanged_code_keeps_the_verified_stamp(provenance_repo: tuple[Path, str]) -> None:
+    root, commit = provenance_repo
     report = coverage(_registry(verified=f"{commit}:src/orders.py"), root)
     assert [e.state for e in report.entries] == ["verified"]
 
 
-def test_changing_the_cited_code_drops_the_stamp(repo: tuple[Path, str]) -> None:
-    root, commit = repo
+def test_changing_the_cited_code_drops_the_stamp(provenance_repo: tuple[Path, str]) -> None:
+    root, commit = provenance_repo
     (root / "src" / "orders.py").write_text("a = 1\nb = 99\nc = 3\n", encoding="utf-8")
     report = coverage(_registry(verified=f"{commit}:src/orders.py"), root)
     assert [e.state for e in report.entries] == ["stale"]
     assert "changed since" in report.entries[0].detail
 
 
-def test_only_the_cited_lines_count(repo: tuple[Path, str]) -> None:
-    root, commit = repo
+def test_only_the_cited_lines_count(provenance_repo: tuple[Path, str]) -> None:
+    root, commit = provenance_repo
     (root / "src" / "orders.py").write_text("a = 1\nb = 2\nc = 99\n", encoding="utf-8")
     assert coverage(_registry(verified=f"{commit}:src/orders.py:1-2"), root).entries[0].state == "verified"
     assert coverage(_registry(verified=f"{commit}:src/orders.py:3-3"), root).entries[0].state == "stale"
 
 
-def test_deleted_code_and_unknown_commit(repo: tuple[Path, str]) -> None:
-    root, commit = repo
+def test_deleted_code_and_unknown_commit(provenance_repo: tuple[Path, str]) -> None:
+    root, commit = provenance_repo
     assert coverage(_registry(verified="0000000:src/orders.py"), root).entries[0].state == "unverifiable"
     (root / "src" / "orders.py").unlink()
     assert coverage(_registry(verified=f"{commit}:src/orders.py"), root).entries[0].state == "stale"
 
 
-def test_coverage_counts_each_state(repo: tuple[Path, str]) -> None:
-    root, commit = repo
+def test_coverage_counts_each_state(provenance_repo: tuple[Path, str]) -> None:
+    root, commit = provenance_repo
     assert coverage(_registry(reviewed="2026-12-01"), root).entries[0].state == "reviewed"
     assert coverage(_registry(), root).entries[0].state == "unstamped"
     data = coverage(_registry(verified=f"{commit}:src/orders.py"), root).to_dict()
@@ -149,8 +149,8 @@ def test_coverage_counts_each_state(repo: tuple[Path, str]) -> None:
 # --- registry check and the coverage command -----------------------------------------------------------------
 
 
-def test_check_fails_when_the_cited_code_changes(repo: tuple[Path, str]) -> None:
-    root, commit = repo
+def test_check_fails_when_the_cited_code_changes(provenance_repo: tuple[Path, str]) -> None:
+    root, commit = provenance_repo
     registry = _registry(verified=f"{commit}:src/orders.py")
     assert run_check(registry, default_preset(), root=root).findings == ()
     (root / "src" / "orders.py").write_text("changed\n", encoding="utf-8")
@@ -160,15 +160,15 @@ def test_check_fails_when_the_cited_code_changes(repo: tuple[Path, str]) -> None
     assert not report.ok
 
 
-def test_unverifiable_stamp_is_a_warning(repo: tuple[Path, str]) -> None:
-    root, _ = repo
+def test_unverifiable_stamp_is_a_warning(provenance_repo: tuple[Path, str]) -> None:
+    root, _ = provenance_repo
     report = run_check(_registry(verified="0000000:src/orders.py"), default_preset(), root=root)
     assert [(f.rule, f.severity) for f in report.findings] == [("provenance.unverifiable", "warning")]
     assert report.ok
 
 
-def test_check_without_a_root_skips_provenance(repo: tuple[Path, str]) -> None:
-    _, commit = repo
+def test_check_without_a_root_skips_provenance(provenance_repo: tuple[Path, str]) -> None:
+    _, commit = provenance_repo
     assert run_check(_registry(verified=f"{commit}:src/missing.py"), default_preset()).findings == ()
 
 
@@ -193,9 +193,9 @@ verified_against = "{commit}:src/orders.py"
 
 
 def test_cli_check_and_provenance_report(
-    repo: tuple[Path, str], tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
+    provenance_repo: tuple[Path, str], tmp_path_factory: pytest.TempPathFactory, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, commit = repo
+    root, commit = provenance_repo
     work = tmp_path_factory.mktemp("registry")
     text = REGISTRY_TEXT.format(commit=commit)
     check = [

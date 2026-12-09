@@ -10,7 +10,7 @@ from bricksmith.portal.work.source import WorkConflictError, WorkError
 if TYPE_CHECKING:
     from pathlib import Path
 
-    from .conftest import FakeCq
+    from tests.fixtures.portal_work import FakeCq
 
 ENVELOPE = {"schema": "management/v1", "version": "1.8.0", "ok": True}
 

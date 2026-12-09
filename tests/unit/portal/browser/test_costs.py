@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 TOKEN = "e" * 40
 NOW = datetime(2026, 12, 10, 12, 0, tzinfo=UTC)
@@ -96,17 +96,21 @@ def budget() -> str:
 
 
 @pytest.fixture
-def served(tmp_path: Path, budget: str) -> Iterator[Portal]:
+def costs_served(tmp_path: Path, budget: str) -> Iterator[Portal]:
     """The portal over the fakes."""
     started = Portal(tmp_path, budget).start()
     yield started
     started.stop()
 
 
+PORTAL_FIXTURE = "costs_portal"  # the portal the shared ``page`` fixture signs in to
+pytestmark = pytest.mark.usefixtures(PORTAL_FIXTURE)
+
+
 @pytest.fixture
-def portal(served: Portal) -> Portal:
+def costs_portal(costs_served: Portal) -> Portal:
     """Alias the portal as the ``portal`` the shared ``page`` fixture signs in to."""
-    return served
+    return costs_served
 
 
 def test_the_panel_is_in_engineering_with_its_state_word(page: Page) -> None:
@@ -149,16 +153,16 @@ def test_the_screen_shows_kpis_tables_charts_and_the_over_budget_alert_in_text(p
     assert page.console == []
 
 
-def test_the_window_and_the_read_again_button_ask_the_warehouse_again(page: Page, served: Portal) -> None:
+def test_the_window_and_the_read_again_button_ask_the_warehouse_again(page: Page, costs_served: Portal) -> None:
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=kpis]")
     # the shell's summary read already filled the cache for the default window: the screen reuses it
     expect(page.page.locator("[data-test=cache]")).to_have_text(re.compile(r"^Cached "), use_inner_text=True)
-    before = len(served.sql.calls)
+    before = len(costs_served.sql.calls)
     assert before == 4
     page.page.select_option("[data-test=window]", "7")
     expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(2)
-    assert len(served.sql.calls) == before + 4
+    assert len(costs_served.sql.calls) == before + 4
     page.page.click("[data-test=read-again]")
     expect(page.page.locator("[data-test=statements]")).to_have_text("12")
     expect(page.page.locator("[data-test=cache]")).to_have_text(re.compile(r"^Read just now"), use_inner_text=True)

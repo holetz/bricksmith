@@ -143,7 +143,9 @@ def _warehouse(clients: Clients) -> str:
 
 
 @pytest.fixture
-def deployment(tmp_path: Path, remote_context: ExecutionContext, remote_clients: Clients) -> Iterator[Deployment]:
+def monitoring_app_deployment(
+    tmp_path: Path, remote_context: ExecutionContext, remote_clients: Clients
+) -> Iterator[Deployment]:
     """Yield the project; teardown destroys the bundle and verifies nothing of the proof is left, on every path."""
     schema = unique_schema_name(remote_context.schema_prefix or "bricksmith_ci")
     app = f"bs-mon-{uuid.uuid4().hex[:8]}"
@@ -202,12 +204,23 @@ def _diagnose(clients: Clients, warehouse: str, scope: str, job_id: int) -> None
             sys.stderr.write(f"TASK {task.task_key} {task.state} {out.error} {(out.logs or '')[-1500:]}\n")
 
 
-def _app_log(deployment: Deployment) -> None:
+def _app_log(monitoring_app_deployment: Deployment) -> None:
     """Print the app's own log (build, start or a refused request) before teardown removes the app."""
     logs = subprocess.run(
-        ["databricks", "apps", "logs", deployment.app, "--profile", deployment.context.profile or ""],
-        env=deployment.environment(), capture_output=True, text=True, check=False, timeout=120,
-    )  # fmt: skip
+        [
+            "databricks",
+            "apps",
+            "logs",
+            monitoring_app_deployment.app,
+            "--profile",
+            monitoring_app_deployment.context.profile or "",
+        ],
+        env=monitoring_app_deployment.environment(),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=120,
+    )
     lines = [ln for ln in (logs.stdout + logs.stderr).splitlines() if "[APP]" in ln or "[SYSTEM]" in ln]
     sys.stderr.write("APP LOG:\n" + "\n".join(lines)[-6000:] + "\n")
 
@@ -248,31 +261,36 @@ class AppClient:
 
 
 def test_decisions_made_in_the_deployed_app_are_honored_by_the_next_run(
-    deployment: Deployment, remote_clients: Clients
+    monitoring_app_deployment: Deployment, remote_clients: Clients
 ) -> None:
     workspace = remote_clients.workspace()
-    scope = f"{deployment.context.catalog}.{deployment.schema}"
-    deployment.ok("validate")
-    deployment.ok("deploy")
-    summary = json.loads(deployment.ok("summary", "--output", "json"))
+    scope = f"{monitoring_app_deployment.context.catalog}.{monitoring_app_deployment.schema}"
+    monitoring_app_deployment.ok("validate")
+    monitoring_app_deployment.ok("deploy")
+    summary = json.loads(monitoring_app_deployment.ok("summary", "--output", "json"))
     assert summary["resources"]["jobs"]["stability_run"]["id"]
 
     # The app's host is known only once the app exists: redeploy with it, then start the app.
-    url = str(workspace.apps.get(deployment.app).url)
-    deployment.allow_host = urlsplit(url).netloc
-    deployment.ok("deploy")
-    deployment.ok("run", "stability_run")  # run 1: the drifted month opens an alert
-    deployment.ok("run", "monitoring")
-    app = AppClient(url, deployment.token())
+    url = str(workspace.apps.get(monitoring_app_deployment.app).url)
+    monitoring_app_deployment.allow_host = urlsplit(url).netloc
+    monitoring_app_deployment.ok("deploy")
+    monitoring_app_deployment.ok("run", "stability_run")  # run 1: the drifted month opens an alert
+    monitoring_app_deployment.ok("run", "monitoring")
+    app = AppClient(url, monitoring_app_deployment.token())
     status, policy = app.wait_ready()
     if status != 200:
-        _app_log(deployment)
+        _app_log(monitoring_app_deployment)
     assert status == 200, f"the deployed app did not answer: {status} {policy}"
     assert policy["policy"]["ignore_max_days"] == 90
 
     overview_status, overview = app.call("GET", "/api/overview")
     if overview_status != 200:
-        _diagnose(remote_clients, deployment.warehouse, scope, int(summary["resources"]["jobs"]["stability_run"]["id"]))
+        _diagnose(
+            remote_clients,
+            monitoring_app_deployment.warehouse,
+            scope,
+            int(summary["resources"]["jobs"]["stability_run"]["id"]),
+        )
     assert overview_status == 200, json.dumps(overview)
     datasets = overview["monitors"]["stability"]
     assert datasets, "the app lists no monitored dataset after the first run"
@@ -298,28 +316,31 @@ def test_decisions_made_in_the_deployed_app_are_honored_by_the_next_run(
     assert mark_status == 200, marked
     reprocess_status, started = app.call("POST", "/api/stability/reprocess", {"periods": PERIODS})
     if reprocess_status != 200:
-        _app_log(deployment)
+        _app_log(monitoring_app_deployment)
     assert reprocess_status == 200, started
     run_id = int(started["reprocess"]["run_id"])
     run = workspace.jobs.wait_get_run_job_terminated_or_skipped(run_id=run_id)
     assert run.state and str(run.state.result_state).endswith("SUCCESS"), run.state
 
     # The reprocess run is the next run: it folded the ignore, the mark and profiled the named periods.
-    runs = _sql(remote_clients, deployment.warehouse, f"SELECT periods_reprocessed FROM {scope}.stability_runs "
-                "ORDER BY started_at DESC LIMIT 1")  # fmt: skip
+    runs = _sql(
+        remote_clients,
+        monitoring_app_deployment.warehouse,
+        f"SELECT periods_reprocessed FROM {scope}.stability_runs ORDER BY started_at DESC LIMIT 1",
+    )
     assert PERIODS.split("..", maxsplit=1)[0] in (runs[0]["periods_reprocessed"] or ""), runs
     queue = _sql(
-        remote_clients, deployment.warehouse,
+        remote_clients, monitoring_app_deployment.warehouse,
         f"SELECT effective_state FROM {scope}.stability_open_alerts WHERE alert_id = '{alert_id}'",
     )  # fmt: skip
     assert queue and queue[0]["effective_state"] == "accepted", queue
     results = _sql(
-        remote_clients, deployment.warehouse,
+        remote_clients, monitoring_app_deployment.warehouse,
         f"SELECT DISTINCT `mark` FROM {scope}.stability_results WHERE period = '{MARKED_PERIOD}'",
     )  # fmt: skip
     assert [r["mark"] for r in results] == ["accepted"], results
     stored = _sql(
-        remote_clients, deployment.warehouse,
+        remote_clients, monitoring_app_deployment.warehouse,
         f"SELECT author FROM {scope}.stability_actions WHERE alert_id = '{alert_id}'",
     )  # fmt: skip
     assert stored and all(r["author"] != "someone-else" for r in stored), stored
@@ -327,4 +348,4 @@ def test_decisions_made_in_the_deployed_app_are_honored_by_the_next_run(
     # Every dashboard dataset answers on the warehouse (the dashboard itself is a deployed bundle resource).
     assert summary["resources"]["dashboards"]["stability"]["id"]
     for item in dashboard_definition(scope=scope)["datasets"]:
-        _sql(remote_clients, deployment.warehouse, "".join(item["queryLines"]))
+        _sql(remote_clients, monitoring_app_deployment.warehouse, "".join(item["queryLines"]))

@@ -59,70 +59,73 @@ class RecordingIO(InMemoryTableIO):
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def period_cli_root(tmp_path: Path) -> Path:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
     return tmp_path
 
 
-def entrypoint(root: Path, *extra: str, io: InMemoryTableIO | None = None) -> int:
-    return run_entrypoint(["--project", str(root), *extra], table_io=io or RecordingIO())
+def entrypoint(period_cli_root: Path, *extra: str, io: InMemoryTableIO | None = None) -> int:
+    return run_entrypoint(["--project", str(period_cli_root), *extra], table_io=io or RecordingIO())
 
 
 def test_entrypoint_period_is_normalised_and_shown_in_the_report(
-    root: Path, capsys: pytest.CaptureFixture[str]
+    period_cli_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     io = RecordingIO()
-    assert entrypoint(root, "--period", "2026-11-15", "--json", io=io) == EXIT_OK
+    assert entrypoint(period_cli_root, "--period", "2026-11-15", "--json", io=io) == EXIT_OK
     report = json.loads(capsys.readouterr().out)
     periods = {r["task_id"]: r.get("period") for r in report["results"]}
     assert periods == {MONTHLY: "2026-11-30", "main.sales.lookup": None}
     assert io.slices == [[{"closing": "2026-11-30"}]]
 
 
-def test_entrypoint_without_a_period_takes_the_last_completed_period(root: Path) -> None:
+def test_entrypoint_without_a_period_takes_the_last_completed_period(period_cli_root: Path) -> None:
     io = RecordingIO()
-    assert entrypoint(root, "--period", "", io=io) == EXIT_OK
+    assert entrypoint(period_cli_root, "--period", "", io=io) == EXIT_OK
     expected = shift_period(period_of(date.today(), "month_end"), 1).key  # noqa: DTZ011 - the runner's own default
     assert io.slices == [[{"closing": expected}]]
 
 
-def test_entrypoint_today_is_the_reference_without_a_period(root: Path) -> None:
+def test_entrypoint_today_is_the_reference_without_a_period(period_cli_root: Path) -> None:
     io = RecordingIO()
-    assert entrypoint(root, "--today", "2026-11-15", "--period", "", io=io) == EXIT_OK
-    assert entrypoint(root, "--today", "2026-11-15", "--period", "2026-03-02", io=io) == EXIT_OK
+    assert entrypoint(period_cli_root, "--today", "2026-11-15", "--period", "", io=io) == EXIT_OK
+    assert entrypoint(period_cli_root, "--today", "2026-11-15", "--period", "2026-03-02", io=io) == EXIT_OK
     assert io.slices == [[{"closing": "2026-10-31"}], [{"closing": "2026-03-31"}]]
 
 
-def test_a_range_runs_every_period_oldest_first(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_a_range_runs_every_period_oldest_first(period_cli_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     io = RecordingIO()
-    assert entrypoint(root, "--period", "2026-08-15..2026-10-31", io=io) == EXIT_OK
+    assert entrypoint(period_cli_root, "--period", "2026-08-15..2026-10-31", io=io) == EXIT_OK
     assert io.slices == [[{"closing": "2026-08-31"}], [{"closing": "2026-09-30"}], [{"closing": "2026-10-31"}]]
     out = capsys.readouterr().out
     assert out.index("period 2026-08-31") < out.index("period 2026-09-30") < out.index("period 2026-10-31")
 
 
-def test_dry_run_lists_the_resolved_period(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+def test_dry_run_lists_the_resolved_period(period_cli_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
     io = RecordingIO()
-    assert entrypoint(root, "--period", "2026-03-02", "--dry-run", io=io) == EXIT_OK
+    assert entrypoint(period_cli_root, "--period", "2026-03-02", "--dry-run", io=io) == EXIT_OK
     assert f"not-run    {MONTHLY}  dry run  period 2026-03-31" in capsys.readouterr().out
     assert io.writes == []
 
 
-def test_run_plan_shows_each_period_of_a_range(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", "plan", "--project", str(root), "--period", "2026-01-01..2026-02-28"]) == EXIT_OK
+def test_run_plan_shows_each_period_of_a_range(period_cli_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "plan", "--project", str(period_cli_root), "--period", "2026-01-01..2026-02-28"]) == EXIT_OK
     out = capsys.readouterr().out
     assert "period 2026-01-31\n" in out
     assert f"run   {MONTHLY}  [root] selected  period 2026-02-28" in out
-    assert main(["run", "plan", "--project", str(root), "--period", "2026-01-01..2026-02-28", "--json"]) == EXIT_OK
+    assert (
+        main(["run", "plan", "--project", str(period_cli_root), "--period", "2026-01-01..2026-02-28", "--json"])
+        == EXIT_OK
+    )
     plans = json.loads(capsys.readouterr().out)
     assert [p["selection"]["period"] for p in plans] == ["2026-01-31", "2026-02-28"]
     assert all(p["selection"]["period_exact"] for p in plans)
 
 
-def test_run_plan_json_carries_the_period_of_a_date(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert main(["run", "plan", "--project", str(root), "--period", "2027-02-10", "--json"]) == EXIT_OK
+def test_run_plan_json_carries_the_period_of_a_date(period_cli_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    assert main(["run", "plan", "--project", str(period_cli_root), "--period", "2027-02-10", "--json"]) == EXIT_OK
     entries = {e["task_id"]: e for e in json.loads(capsys.readouterr().out)["entries"]}
     assert "period" not in entries["main.sales.lookup"]
     assert entries[MONTHLY]["period"] == {"end": "2027-02-28", "start": "2027-02-01", "type": "month_end"}
@@ -147,14 +150,14 @@ def test_run_plan_json_carries_the_period_of_a_date(root: Path, capsys: pytest.C
     ],
 )
 def test_invalid_period_options(
-    root: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], message: str
+    period_cli_root: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], message: str
 ) -> None:
-    assert entrypoint(root, *extra) != EXIT_OK
+    assert entrypoint(period_cli_root, *extra) != EXIT_OK
     assert message in capsys.readouterr().err
 
 
-def test_run_plan_refuses_to_save_a_range(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    out = str(root / "plan.json")
-    code = main(["run", "plan", "--project", str(root), "--period", "2026-01-01..2026-03-31", "--out", out])
+def test_run_plan_refuses_to_save_a_range(period_cli_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    out = str(period_cli_root / "plan.json")
+    code = main(["run", "plan", "--project", str(period_cli_root), "--period", "2026-01-01..2026-03-31", "--out", out])
     assert code == EXIT_USAGE
     assert "--out keeps one plan" in capsys.readouterr().err

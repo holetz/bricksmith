@@ -61,7 +61,7 @@ class Failing(InMemoryPublisher):
 
 
 @pytest.fixture
-def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def publish_cli_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("BRICKSMITH_TARGET", raising=False)
     path = tmp_path / "catalogs/main/web/tables.py"
     path.parent.mkdir(parents=True)
@@ -71,12 +71,23 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 @pytest.fixture
-def staged(root: Path) -> InMemoryTableIO:
+def publish_cli_staged(publish_cli_root: Path) -> InMemoryTableIO:
     """Plan and apply a staged run of both tables, keeping the plan and the report in the project."""
-    plan = root / "plan.json"
-    assert main(["run", "plan", "--project", str(root), "--task", ZONES, "--stage", "--out", str(plan)]) == EXIT_OK
+    plan = publish_cli_root / "plan.json"
+    assert (
+        main(["run", "plan", "--project", str(publish_cli_root), "--task", ZONES, "--stage", "--out", str(plan)])
+        == EXIT_OK
+    )
     io = InMemoryTableIO({RAW: list(CONSUMED), ZONES: list(CONSUMED)})
-    run = ["--project", str(root), "--plan", str(plan), "--no-input-check", "--report", str(root / "report.json")]
+    run = [
+        "--project",
+        str(publish_cli_root),
+        "--plan",
+        str(plan),
+        "--no-input-check",
+        "--report",
+        str(publish_cli_root / "report.json"),
+    ]
     assert run_entrypoint(run, table_io=io) == EXIT_OK
     return io
 
@@ -85,34 +96,40 @@ def use(monkeypatch: pytest.MonkeyPatch, backend: InMemoryPublisher) -> None:
     monkeypatch.setattr(cli, "publisher_factory", lambda _context: backend)
 
 
-def args(root: Path, *more: str) -> list[str]:
-    return ["publish", "--project", str(root), "--plan", str(root / "plan.json"), *more]
+def args(publish_cli_root: Path, *more: str) -> list[str]:
+    return ["publish", "--project", str(publish_cli_root), "--plan", str(publish_cli_root / "plan.json"), *more]
 
 
 def test_without_apply_the_group_is_previewed_and_nothing_changes(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    backend = InMemoryPublisher(staged)
+    backend = InMemoryPublisher(publish_cli_staged)
     use(monkeypatch, backend)
-    assert main(args(root, "--report", str(root / "report.json"))) == EXIT_OK
+    assert main(args(publish_cli_root, "--report", str(publish_cli_root / "report.json"))) == EXIT_OK
     text = capsys.readouterr().out
     assert "group all  (2 tables; preview" in text
     assert f"publish  {RAW} <- {RAW_WIP}  version 0  task {RAW}" in text
     assert f"publish  {ZONES} <- {ZONES_WIP}  version 0  task {ZONES}" in text
     assert backend.calls == []
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
 
 
 def test_apply_publishes_the_staged_tables_and_writes_the_record(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    use(monkeypatch, InMemoryPublisher(staged))
-    out = root / "publish.json"
-    code = main(args(root, "--report", str(root / "report.json"), "--out", str(out), "--apply"))
+    use(monkeypatch, InMemoryPublisher(publish_cli_staged))
+    out = publish_cli_root / "publish.json"
+    code = main(args(publish_cli_root, "--report", str(publish_cli_root / "report.json"), "--out", str(out), "--apply"))
     text = capsys.readouterr().out
     assert code == EXIT_OK
-    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
-    assert staged.tables[RAW] == [{"zone": "east", "visits": 1}]
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    assert publish_cli_staged.tables[RAW] == [{"zone": "east", "visits": 1}]
     assert "outcome    published  (group all)" in text
     record = PublishRecord.from_json(out.read_text(encoding="utf-8"))
     assert record.outcome == "published"
@@ -120,150 +137,189 @@ def test_apply_publishes_the_staged_tables_and_writes_the_record(
 
 
 def test_an_injected_failure_in_the_middle_leaves_every_consumed_table_unchanged(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    use(monkeypatch, Failing(staged, ZONES))
-    out = root / "publish.json"
-    code = main(args(root, "--out", str(out), "--drop-staging", "--apply"))
+    use(monkeypatch, Failing(publish_cli_staged, ZONES))
+    out = publish_cli_root / "publish.json"
+    code = main(args(publish_cli_root, "--out", str(out), "--drop-staging", "--apply"))
     text = capsys.readouterr().out
     assert code == EXIT_RUN_FAILED
-    assert staged.tables[RAW] == CONSUMED
-    assert staged.tables[ZONES] == CONSUMED
-    assert RAW_WIP in staged.tables
+    assert publish_cli_staged.tables[RAW] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
+    assert RAW_WIP in publish_cli_staged.tables
     assert f"restored     {RAW} <- {RAW_WIP}  previous version 0" in text
     assert "outcome    rolled_back" in text
     assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "rolled_back"
 
 
 def test_a_declared_group_publishes_only_its_members(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch
+    publish_cli_root: Path, publish_cli_staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    use(monkeypatch, InMemoryPublisher(staged))
-    assert main(args(root, "--group", "zones", "--apply")) == EXIT_OK
-    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
-    assert staged.tables[RAW] == CONSUMED
-    assert main(args(root, "--group", "nightly")) == EXIT_USAGE
+    use(monkeypatch, InMemoryPublisher(publish_cli_staged))
+    assert main(args(publish_cli_root, "--group", "zones", "--apply")) == EXIT_OK
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    assert publish_cli_staged.tables[RAW] == CONSUMED
+    assert main(args(publish_cli_root, "--group", "nightly")) == EXIT_USAGE
 
 
 def test_a_failed_task_in_the_report_refuses_the_group(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    use(monkeypatch, InMemoryPublisher(staged))
-    report = root / "report.json"
+    use(monkeypatch, InMemoryPublisher(publish_cli_staged))
+    report = publish_cli_root / "report.json"
     data = json.loads(report.read_text(encoding="utf-8"))
     data["results"][-1]["state"] = "failed"
     report.write_text(json.dumps(data), encoding="utf-8")
-    assert main(args(root, "--report", str(report), "--apply")) == EXIT_VALIDATION
+    assert main(args(publish_cli_root, "--report", str(report), "--apply")) == EXIT_VALIDATION
     assert "whole or not at all" in capsys.readouterr().err
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
 
 
 def test_a_protected_destination_needs_a_publish_grant(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
+    plan = json.loads((publish_cli_root / "plan.json").read_text(encoding="utf-8"))
     for entry in plan["entries"]:
         for target in entry["targets"]:
             target["protected"] = True
     del plan["fingerprint"]
-    (root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
-    use(monkeypatch, InMemoryPublisher(staged))
-    assert main(args(root)) == EXIT_OK
+    (publish_cli_root / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    use(monkeypatch, InMemoryPublisher(publish_cli_staged))
+    assert main(args(publish_cli_root)) == EXIT_OK
     assert f"protected: needs --authorize {ZONES}:publish" in capsys.readouterr().out
-    assert main(args(root, "--apply")) == EXIT_VALIDATION
+    assert main(args(publish_cli_root, "--apply")) == EXIT_VALIDATION
     assert "protected destinations need --authorize" in capsys.readouterr().err
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
     grants = ["--authorize", f"{RAW}:publish", "--authorize", f"{ZONES}:publish"]
-    assert main(args(root, *grants, "--apply")) == EXIT_OK
-    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    assert main(args(publish_cli_root, *grants, "--apply")) == EXIT_OK
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
 
 
 def test_a_protected_deploy_target_needs_a_declared_origin(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    toml = root / "bricksmith.toml"
+    toml = publish_cli_root / "bricksmith.toml"
     toml.write_text(
         toml.read_text(encoding="utf-8") + '\n[targets.prod]\nprotected = true\norigins = ["svc-pipeline"]\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(protection, "workspace_principal", lambda _context: "someone")
-    use(monkeypatch, InMemoryPublisher(staged))
-    assert main(args(root, "--target", "prod", "--apply")) != EXIT_OK
+    use(monkeypatch, InMemoryPublisher(publish_cli_staged))
+    assert main(args(publish_cli_root, "--target", "prod", "--apply")) != EXIT_OK
     assert "not a declared origin" in capsys.readouterr().err
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
 
 
 def test_a_plan_that_is_not_staged_is_refused(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert main(["run", "plan", "--project", str(root), "--task", ZONES, "--out", str(root / "plan.json")]) == EXIT_OK
+    assert (
+        main(
+            [
+                "run",
+                "plan",
+                "--project",
+                str(publish_cli_root),
+                "--task",
+                ZONES,
+                "--out",
+                str(publish_cli_root / "plan.json"),
+            ]
+        )
+        == EXIT_OK
+    )
     use(monkeypatch, InMemoryPublisher(InMemoryTableIO()))
     capsys.readouterr()
-    assert main(args(root)) == EXIT_VALIDATION
+    assert main(args(publish_cli_root)) == EXIT_VALIDATION
     assert "not a staged plan" in capsys.readouterr().err
 
 
-def test_a_changed_staging_rule_makes_the_plan_stale(root: Path, staged: InMemoryTableIO) -> None:
-    (root / "bricksmith.toml").write_text('[staging]\nschema_suffix = "_other"\n', encoding="utf-8")
-    assert main(args(root)) == EXIT_VALIDATION
-    assert staged.tables[ZONES] == CONSUMED
+def test_a_changed_staging_rule_makes_the_plan_stale(
+    publish_cli_root: Path, publish_cli_staged: InMemoryTableIO
+) -> None:
+    (publish_cli_root / "bricksmith.toml").write_text('[staging]\nschema_suffix = "_other"\n', encoding="utf-8")
+    assert main(args(publish_cli_root)) == EXIT_VALIDATION
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
 
 
-def published(root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch) -> tuple[InMemoryPublisher, Path]:
-    backend = InMemoryPublisher(staged)
+def published(
+    publish_cli_root: Path, publish_cli_staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch
+) -> tuple[InMemoryPublisher, Path]:
+    backend = InMemoryPublisher(publish_cli_staged)
     use(monkeypatch, backend)
-    out = root / "publish.json"
-    assert main(args(root, "--out", str(out), "--apply")) == EXIT_OK
-    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    out = publish_cli_root / "publish.json"
+    assert main(args(publish_cli_root, "--out", str(out), "--apply")) == EXIT_OK
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
     return backend, out
 
 
-def rollback_args(root: Path, record: Path, *more: str) -> list[str]:
-    return ["publish", "rollback", str(record), "--project", str(root), *more]
+def rollback_args(publish_cli_root: Path, record: Path, *more: str) -> list[str]:
+    return ["publish", "rollback", str(record), "--project", str(publish_cli_root), *more]
 
 
 def test_rollback_restores_the_published_group_to_its_recorded_versions(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _, out = published(root, staged, monkeypatch)
+    _, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
     capsys.readouterr()
-    assert main(rollback_args(root, out, "--apply")) == EXIT_OK
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_OK
     text = capsys.readouterr().out
-    assert staged.tables[RAW] == CONSUMED
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[RAW] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
     assert "outcome    rolled_back  (group all)" in text
     assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "rolled_back"
 
 
 def test_rollback_without_apply_previews_and_changes_nothing(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    backend, out = published(root, staged, monkeypatch)
+    backend, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
     before, calls = out.read_text(encoding="utf-8"), list(backend.calls)
     capsys.readouterr()
-    assert main(rollback_args(root, out)) == EXIT_OK
+    assert main(rollback_args(publish_cli_root, out)) == EXIT_OK
     text = capsys.readouterr().out
     assert "preview, nothing changes without --apply" in text
     assert f"undo   {ZONES}  published  restore {ZONES} to version 0" in text
     assert backend.calls == calls
     assert out.read_text(encoding="utf-8") == before
-    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
 
 
 def test_rollback_can_write_the_updated_record_elsewhere(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch
+    publish_cli_root: Path, publish_cli_staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _, out = published(root, staged, monkeypatch)
-    elsewhere = root / "rolled.json"
-    assert main(rollback_args(root, out, "--out", str(elsewhere), "--apply")) == EXIT_OK
+    _, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
+    elsewhere = publish_cli_root / "rolled.json"
+    assert main(rollback_args(publish_cli_root, out, "--out", str(elsewhere), "--apply")) == EXIT_OK
     assert json.loads(elsewhere.read_text(encoding="utf-8"))["outcome"] == "rolled_back"
     assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "published"
 
 
 def test_a_failed_restore_exits_non_zero_and_a_second_rollback_finishes_it(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    backend, out = published(root, staged, monkeypatch)
+    backend, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
 
     class Stuck(InMemoryPublisher):
         def restore(self, consumed: str, version: int) -> None:
@@ -272,80 +328,89 @@ def test_a_failed_restore_exits_non_zero_and_a_second_rollback_finishes_it(
                 raise RuntimeError(msg)
             super().restore(consumed, version)
 
-    stuck = Stuck(staged)
+    stuck = Stuck(publish_cli_staged)
     stuck.history = backend.history
     use(monkeypatch, stuck)
     capsys.readouterr()
-    assert main(rollback_args(root, out, "--apply")) == EXIT_RUN_FAILED
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_RUN_FAILED
     text = capsys.readouterr().out
     assert "outcome    rollback_incomplete" in text
     assert f"finish by hand: restore {RAW} to version 0" in text
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
     assert json.loads(out.read_text(encoding="utf-8"))["outcome"] == "rollback_incomplete"
     use(monkeypatch, backend)
-    assert main(rollback_args(root, out, "--apply")) == EXIT_OK
-    assert staged.tables[RAW] == CONSUMED
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_OK
+    assert publish_cli_staged.tables[RAW] == CONSUMED
 
 
 def test_a_record_already_rolled_back_or_still_publishing_or_not_a_record_is_refused(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _, out = published(root, staged, monkeypatch)
-    assert main(rollback_args(root, out, "--apply")) == EXIT_OK
+    _, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_OK
     capsys.readouterr()
-    assert main(rollback_args(root, out, "--apply")) == EXIT_VALIDATION
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_VALIDATION
     assert "already rolled back" in capsys.readouterr().err
-    assert main(rollback_args(root, out)) == EXIT_VALIDATION
+    assert main(rollback_args(publish_cli_root, out)) == EXIT_VALIDATION
     data = json.loads(out.read_text(encoding="utf-8"))
     data["outcome"] = "publishing"
     out.write_text(json.dumps(data), encoding="utf-8")
-    assert main(rollback_args(root, out, "--apply")) == EXIT_VALIDATION
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_VALIDATION
     assert "not a finished publication" in capsys.readouterr().err
     out.write_text(json.dumps({"hello": 1}), encoding="utf-8")
-    assert main(rollback_args(root, out, "--apply")) == EXIT_VALIDATION
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_VALIDATION
     assert "unsupported publish record version" in capsys.readouterr().err
     out.write_text(json.dumps({"version": 1}), encoding="utf-8")
-    assert main(rollback_args(root, out, "--apply")) == EXIT_CONFIG
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_CONFIG
     assert "is not a publish record" in capsys.readouterr().err
-    assert main(rollback_args(root, root / "missing.json")) == EXIT_USAGE
-    assert main(["publish", "rollback", "--project", str(root)]) == EXIT_USAGE
+    assert main(rollback_args(publish_cli_root, publish_cli_root / "missing.json")) == EXIT_USAGE
+    assert main(["publish", "rollback", "--project", str(publish_cli_root)]) == EXIT_USAGE
 
 
 def test_publish_needs_a_plan_and_rollback_a_record(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     use(monkeypatch, InMemoryPublisher(InMemoryTableIO()))
-    assert main(["publish", "--project", str(root)]) == EXIT_USAGE
+    assert main(["publish", "--project", str(publish_cli_root)]) == EXIT_USAGE
     assert "publish needs --plan" in capsys.readouterr().err
-    assert main(["publish", "stray.json", "--project", str(root)]) == EXIT_USAGE
+    assert main(["publish", "stray.json", "--project", str(publish_cli_root)]) == EXIT_USAGE
 
 
 def test_a_rollback_of_a_protected_deploy_target_needs_a_declared_origin(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    _, out = published(root, staged, monkeypatch)
-    toml = root / "bricksmith.toml"
+    _, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
+    toml = publish_cli_root / "bricksmith.toml"
     toml.write_text(
         toml.read_text(encoding="utf-8") + '\n[targets.prod]\nprotected = true\norigins = ["svc-pipeline"]\n',
         encoding="utf-8",
     )
     monkeypatch.setattr(protection, "workspace_principal", lambda _context: "someone")
-    assert main(rollback_args(root, out, "--target", "prod", "--apply")) != EXIT_OK
+    assert main(rollback_args(publish_cli_root, out, "--target", "prod", "--apply")) != EXIT_OK
     assert "not a declared origin" in capsys.readouterr().err
-    assert staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "east", "visits": 10}]
 
 
 def test_a_destination_with_short_history_retention_refuses_publication(
-    root: Path, staged: InMemoryTableIO, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    toml = root / "bricksmith.toml"
+    toml = publish_cli_root / "bricksmith.toml"
     toml.write_text(toml.read_text(encoding="utf-8") + "\n[publish]\nmin_retention_days = 7\n", encoding="utf-8")
-    backend = InMemoryPublisher(staged)
+    backend = InMemoryPublisher(publish_cli_staged)
     backend.retention[ZONES] = 1.0
     use(monkeypatch, backend)
-    assert main(args(root, "--apply")) == EXIT_VALIDATION
+    assert main(args(publish_cli_root, "--apply")) == EXIT_VALIDATION
     assert f"{ZONES} (1 days)" in capsys.readouterr().err
     assert backend.calls == []
-    assert staged.tables[ZONES] == CONSUMED
+    assert publish_cli_staged.tables[ZONES] == CONSUMED
     backend.retention[ZONES] = 7.0
-    assert main(args(root, "--apply")) == EXIT_OK
+    assert main(args(publish_cli_root, "--apply")) == EXIT_OK

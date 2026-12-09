@@ -25,7 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.unit.portal.browser.conftest import Page
+    from tests.fixtures.portal_browser import Page
 
 TABLES = {"dashboards": ["Sales"], "stale_hours": 24, "semantic": SEMANTIC}
 
@@ -58,8 +58,11 @@ class BIHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
+PORTAL_FIXTURE = "bi_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[BIHarness]:
+def bi_portal(tmp_path: Path) -> Iterator[BIHarness]:
     started = BIHarness(tmp_path).start()
     yield started  # type: ignore[misc]
     started.stop()
@@ -80,7 +83,7 @@ def test_the_dashboards_tab_shows_owner_and_the_freshness_of_every_source_table(
     assert not page.console
 
 
-def test_the_models_tab_shows_history_and_refresh_warns_when_already_running(page: Page, portal: BIHarness) -> None:
+def test_the_models_tab_shows_history_and_refresh_warns_when_already_running(page: Page, bi_portal: BIHarness) -> None:
     page.sign_in("#/bi/models")
     sales = page.page.locator("[data-test=model][data-id=m1]")
     sales.wait_for()
@@ -90,12 +93,12 @@ def test_the_models_tab_shows_history_and_refresh_warns_when_already_running(pag
     )
     sales.locator("[data-test=refresh-model]").click()
     page.page.wait_for_selector("[data-test=notice][data-kind=ok]")
-    assert portal.provider.triggered == ["m1"]
-    portal.provider.trigger_error = AlreadyRunning("m1")
+    assert bi_portal.provider.triggered == ["m1"]
+    bi_portal.provider.trigger_error = AlreadyRunning("m1")
     sales.locator("[data-test=refresh-model]").click()
     page.page.wait_for_selector("[data-test=notice][data-kind=warning]")
     expect(page.page.locator("[data-test=notice]")).to_contain_text("already running", use_inner_text=True)
-    assert portal.provider.triggered == ["m1"]
+    assert bi_portal.provider.triggered == ["m1"]
     page.shot("bi-models")
     assert not page.console
 

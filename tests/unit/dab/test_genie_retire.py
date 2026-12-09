@@ -150,7 +150,7 @@ class Orders(Task):
 
 
 @pytest.fixture
-def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def genie_retire_declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     for relative, text in {"catalogs/main/sales/orders.py": TASK, "genie/spaces.py": SPACES}.items():
@@ -171,24 +171,24 @@ def run_cli(
 
 
 def test_cli_previews_by_default_and_trashes_nothing(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_retire_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     port = FakePort()
-    code, payload = run_cli(declared, monkeypatch, capsys, port)
+    code, payload = run_cli(genie_retire_declared, monkeypatch, capsys, port)
     assert code == 0
     assert payload["applied"] is False
     assert payload["space_id"] == "s1"
     assert port.trashed == []
-    assert not (declared / ".bricksmith" / "genie" / "sales" / "retired").exists()
+    assert not (genie_retire_declared / ".bricksmith" / "genie" / "sales" / "retired").exists()
 
 
 def test_cli_apply_exports_trashes_and_records(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_retire_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     port = FakePort()
-    code, payload = run_cli(declared, monkeypatch, capsys, port, "--apply")
+    code, payload = run_cli(genie_retire_declared, monkeypatch, capsys, port, "--apply")
     assert code == 0
     assert payload["applied"] is True
     assert port.trashed == ["s1"]
-    assert (declared / payload["directory"] / "agent.json").is_file()
-    assert (declared / ".bricksmith" / "genie" / retirement.RECORD).is_file()
+    assert (genie_retire_declared / payload["directory"] / "agent.json").is_file()
+    assert (genie_retire_declared / ".bricksmith" / "genie" / retirement.RECORD).is_file()

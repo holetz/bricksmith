@@ -46,13 +46,6 @@ PUBLISHING = ImportState("imp-1", "Publishing")
 DONE = ImportState("imp-1", "Succeeded", ("rep-1",), ("ds-1",))
 
 
-@pytest.fixture
-def pbix(tmp_path: Path) -> Path:
-    path = tmp_path / "sales.pbix"
-    path.write_bytes(b"report-bytes")
-    return path
-
-
 def test_the_plan_reads_the_file_and_writes_no_artifact(tmp_path: Path, pbix: Path) -> None:
     root = tmp_path / "artifacts"
     plan = plan_publish("ws-1", "Sales", pbix, artifact_root=root)

@@ -67,7 +67,7 @@ class History:
 
 
 @pytest.fixture
-def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, RowsIO]:
+def load_sheet_cli_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, RowsIO]:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -82,9 +82,9 @@ def fresh(monkeypatch: pytest.MonkeyPatch, *periods: str) -> None:
 
 
 def test_run_plan_sheet_prints_the_verdict_and_saves_the_sheet(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    load_sheet_cli_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, _ = project
+    root, _ = load_sheet_cli_project
     fresh(monkeypatch, "2026-01-31", "2026-02-28")
     out = root / "sheet.json"
     args = ["run", "plan", "--project", str(root), "--period", RANGE, "--sheet", "--budget", "600"]
@@ -99,9 +99,9 @@ def test_run_plan_sheet_prints_the_verdict_and_saves_the_sheet(
 
 
 def test_run_apply_sheet_builds_only_the_stale_periods_under_the_ceiling(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
+    load_sheet_cli_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, io = project
+    root, io = load_sheet_cli_project
     fresh(monkeypatch, "2026-01-31", "2026-02-28")
     out = root / "sheet.json"
     plan = ["run", "plan", "--project", str(root), "--period", RANGE, "--sheet", "--budget", "600", "--out", str(out)]
@@ -121,9 +121,9 @@ def test_run_apply_sheet_builds_only_the_stale_periods_under_the_ceiling(
 
 
 def test_run_apply_refuses_a_sheet_whose_verdict_is_not_run(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    load_sheet_cli_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    root, io = project
+    root, io = load_sheet_cli_project
     fresh(monkeypatch, "2026-01-31", "2026-02-28", "2026-03-31")
     out = root / "sheet.json"
     assert main(["run", "plan", "--project", str(root), "--period", RANGE, "--sheet", "--out", str(out)]) == EXIT_OK
@@ -132,9 +132,9 @@ def test_run_apply_refuses_a_sheet_whose_verdict_is_not_run(
 
 
 def test_the_sheet_options_refuse_what_they_cannot_combine_with(
-    project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
+    load_sheet_cli_project: tuple[Path, RowsIO], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    root, _ = project
+    root, _ = load_sheet_cli_project
     fresh(monkeypatch)
     base = ["--project", str(root), "--period", RANGE]
     assert main(["run", "plan", *base, "--budget", "60"]) == EXIT_USAGE

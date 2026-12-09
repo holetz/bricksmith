@@ -60,7 +60,7 @@ RAW_ROWS = [{"zone": "east", "visits": 1}, {"zone": "west", "visits": 2}]
 
 
 @pytest.fixture
-def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def slice_cli_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("BRICKSMITH_SLICE", raising=False)
     monkeypatch.delenv("BRICKSMITH_TARGET", raising=False)
     path = tmp_path / "catalogs/main/web/tables.py"
@@ -70,52 +70,56 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def entrypoint(root: Path, *extra: str) -> tuple[int, InMemoryTableIO]:
+def entrypoint(slice_cli_root: Path, *extra: str) -> tuple[int, InMemoryTableIO]:
     io = InMemoryTableIO({RAW: list(RAW_ROWS)})
-    selection = ["--project", str(root), "--task", ZONES, "--no-upstream", "--partial", "--no-input-check"]
+    selection = ["--project", str(slice_cli_root), "--task", ZONES, "--no-upstream", "--partial", "--no-input-check"]
     return run_entrypoint([*selection, *extra], table_io=io), io
 
 
-def test_a_sliced_run_writes_only_the_slice_and_names_it(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, io = entrypoint(root, "--slice", "west")
+def test_a_sliced_run_writes_only_the_slice_and_names_it(
+    slice_cli_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, io = entrypoint(slice_cli_root, "--slice", "west")
     assert code == EXIT_OK
     assert io.tables[ZONES] == [{"zone": "west", "visits": 2}]
     assert io.properties[ZONES]["bricksmith.slice.values"] == "west"
     assert "slice      zone=west" in capsys.readouterr().out
 
 
-def test_all_runs_everything(root: Path) -> None:
-    code, io = entrypoint(root, "--slice", "all")
+def test_all_runs_everything(slice_cli_root: Path) -> None:
+    code, io = entrypoint(slice_cli_root, "--slice", "all")
     assert code == EXIT_OK
     assert io.tables[ZONES] == RAW_ROWS
     assert io.properties[ZONES]["bricksmith.slice.values"] == "all"
 
 
-def test_the_target_default_applies_without_a_selection(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code, io = entrypoint(root, "--target", "dev")
+def test_the_target_default_applies_without_a_selection(
+    slice_cli_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    code, io = entrypoint(slice_cli_root, "--target", "dev")
     assert code == EXIT_OK
     assert io.tables[ZONES] == [{"zone": "east", "visits": 1}]
     assert "slice      zone=east  (@pilot)" in capsys.readouterr().out
 
 
-def test_the_environment_selects_when_no_argument_does(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_the_environment_selects_when_no_argument_does(slice_cli_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("BRICKSMITH_SLICE", "west")
-    code, io = entrypoint(root)
+    code, io = entrypoint(slice_cli_root)
     assert code == EXIT_OK
     assert io.tables[ZONES] == [{"zone": "west", "visits": 2}]
 
 
 @pytest.mark.parametrize(("extra", "message"), [(("--slice", " "), "is empty"), ((), "has no default")])
 def test_an_empty_or_missing_selection_fails_before_anything_runs(
-    root: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], message: str
+    slice_cli_root: Path, capsys: pytest.CaptureFixture[str], extra: tuple[str, ...], message: str
 ) -> None:
-    code, io = entrypoint(root, *extra)
+    code, io = entrypoint(slice_cli_root, *extra)
     assert code != EXIT_OK
     assert io.writes == []
     assert message in capsys.readouterr().err
 
 
-def test_run_apply_accepts_the_option(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    code = main(["run", "apply", "--project", str(root), "--task", ZONES, "--slice", "", "--dry-run"])
+def test_run_apply_accepts_the_option(slice_cli_root: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    code = main(["run", "apply", "--project", str(slice_cli_root), "--task", ZONES, "--slice", "", "--dry-run"])
     assert code != EXIT_OK
     assert "is empty" in capsys.readouterr().err

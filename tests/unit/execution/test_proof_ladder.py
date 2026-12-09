@@ -119,7 +119,7 @@ TASK = "main.web.zone_visits"
 
 
 @pytest.fixture
-def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def proof_ladder_root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for name in ("BRICKSMITH_SLICE", "BRICKSMITH_TARGET", "BRICKSMITH_ENV"):
         monkeypatch.delenv(name, raising=False)
     path = tmp_path / "catalogs/main/web/tables.py"
@@ -131,60 +131,77 @@ def root(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     return tmp_path
 
 
-def run(root: Path, *extra: str, env: str = "corp") -> int:
-    base = ["run", "apply", "--project", str(root), "--env", env, "--target", "dev", "--task", TASK]
+def run(proof_ladder_root: Path, *extra: str, env: str = "corp") -> int:
+    base = ["run", "apply", "--project", str(proof_ladder_root), "--env", env, "--target", "dev", "--task", TASK]
     return main([*base, "--no-upstream", "--partial", "--no-input-check", *extra])
 
 
-def test_a_paid_apply_is_refused_until_both_rungs_are_recorded(root: Path, capsys: pytest.CaptureFixture[str]) -> None:
-    assert run(root, "--slice", "all") == EXIT_VALIDATION
+def test_a_paid_apply_is_refused_until_both_rungs_are_recorded(
+    proof_ladder_root: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert run(proof_ladder_root, "--slice", "all") == EXIT_VALIDATION
     assert "missing plan, slice" in capsys.readouterr().err
-    assert run(root, "--dry-run", "--slice", "all") == EXIT_OK
-    assert proof.proved_rungs(root, REV, "dev") == (proof.PLAN,)
-    assert run(root, "--slice", "all") == EXIT_VALIDATION
-    assert run(root, "--slice", "east") == EXIT_OK  # a sliced real run is the slice rung, with the plan proved
-    assert proof.proved_rungs(root, REV, "dev") == (proof.PLAN, proof.SLICE)
+    assert run(proof_ladder_root, "--dry-run", "--slice", "all") == EXIT_OK
+    assert proof.proved_rungs(proof_ladder_root, REV, "dev") == (proof.PLAN,)
+    assert run(proof_ladder_root, "--slice", "all") == EXIT_VALIDATION
+    assert (
+        run(proof_ladder_root, "--slice", "east") == EXIT_OK
+    )  # a sliced real run is the slice rung, with the plan proved
+    assert proof.proved_rungs(proof_ladder_root, REV, "dev") == (proof.PLAN, proof.SLICE)
     capsys.readouterr()
-    assert run(root, "--slice", "all") == EXIT_OK
+    assert run(proof_ladder_root, "--slice", "all") == EXIT_OK
     assert "proof      plan + slice proved" in capsys.readouterr().out
 
 
 def test_a_waiver_runs_a_paid_apply_and_is_shown_in_the_summary_json_and_report(
-    root: Path, capsys: pytest.CaptureFixture[str]
+    proof_ladder_root: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    report = root / "report.json"
-    assert run(root, "--slice", "all", "--waive-proof", "tiny backfill", "--report", str(report)) == EXIT_OK
+    report = proof_ladder_root / "report.json"
+    assert (
+        run(proof_ladder_root, "--slice", "all", "--waive-proof", "tiny backfill", "--report", str(report)) == EXIT_OK
+    )
     assert "waived" in capsys.readouterr().out
     saved = json.loads(report.read_text(encoding="utf-8"))
     assert saved["proof"]["waiver"] == "tiny backfill" and saved["proof"]["missing"] == ["plan", "slice"]
     assert RunReport.from_json(report.read_text(encoding="utf-8")).proof == saved["proof"]
-    assert run(root, "--slice", "all", "--waive-proof", "again", "--json") == EXIT_OK
+    assert run(proof_ladder_root, "--slice", "all", "--waive-proof", "again", "--json") == EXIT_OK
     assert json.loads(capsys.readouterr().out)["proof"]["waiver"] == "again"
 
 
-def test_a_free_apply_needs_no_proof_and_leaves_the_ledger_alone(root: Path) -> None:
-    assert run(root, "--slice", "all", env="free") == EXIT_OK
-    assert run(root, "--slice", "east", env="free") == EXIT_OK
-    assert proof.proved_rungs(root, REV, "dev") == (proof.SLICE,)
+def test_a_free_apply_needs_no_proof_and_leaves_the_ledger_alone(proof_ladder_root: Path) -> None:
+    assert run(proof_ladder_root, "--slice", "all", env="free") == EXIT_OK
+    assert run(proof_ladder_root, "--slice", "east", env="free") == EXIT_OK
+    assert proof.proved_rungs(proof_ladder_root, REV, "dev") == (proof.SLICE,)
 
 
-def test_a_dirty_tree_cannot_hold_a_proof(root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_a_dirty_tree_cannot_hold_a_proof(proof_ladder_root: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(proof, "code_revision", lambda _cwd=None: f"{REV}+dirty")
-    assert run(root, "--dry-run", "--slice", "all") == EXIT_OK
-    assert proof.proved_rungs(root, f"{REV}+dirty", "dev") == ()
-    assert run(root, "--slice", "east") == EXIT_VALIDATION
+    assert run(proof_ladder_root, "--dry-run", "--slice", "all") == EXIT_OK
+    assert proof.proved_rungs(proof_ladder_root, f"{REV}+dirty", "dev") == ()
+    assert run(proof_ladder_root, "--slice", "east") == EXIT_VALIDATION
 
 
 def test_a_paid_submit_apply_is_refused_before_anything_is_submitted(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    proof_ladder_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     from bricksmith.runner import submit as launcher  # noqa: PLC0415
     from bricksmith.runner.load import LoadSheet  # noqa: PLC0415
 
-    sheet = root / "sheet.json"
+    sheet = proof_ladder_root / "sheet.json"
     sheet.write_text(LoadSheet("run", "measured load, no budget given", (), (), 10.0, 60).to_json(), encoding="utf-8")
     built: list[object] = []
     monkeypatch.setattr(launcher, "sdk_submitter", lambda _context: built.append(1))
-    base = ["run", "submit", "--project", str(root), "--sheet", str(sheet), "--env", "corp", "--target", "dev"]
+    base = [
+        "run",
+        "submit",
+        "--project",
+        str(proof_ladder_root),
+        "--sheet",
+        str(sheet),
+        "--env",
+        "corp",
+        "--target",
+        "dev",
+    ]
     assert main([*base, "--apply", "--root", "/Workspace/x", "--wheel", "bricksmith==1"]) == EXIT_VALIDATION
     assert "missing plan, slice" in capsys.readouterr().err and built == []

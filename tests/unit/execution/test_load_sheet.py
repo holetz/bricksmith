@@ -93,7 +93,7 @@ def unchanged(revision: str, path: str) -> bool:  # noqa: ARG001 - the check's s
 
 
 @pytest.fixture
-def graph(tmp_path: Path) -> TaskGraph:
+def load_sheet_graph(tmp_path: Path) -> TaskGraph:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -103,9 +103,16 @@ def graph(tmp_path: Path) -> TaskGraph:
     return load_graph(tmp_path)
 
 
-def plans(graph: TaskGraph) -> tuple[Plan, ...]:
+def plans(load_sheet_graph: TaskGraph) -> tuple[Plan, ...]:
     return tuple(
-        build_plan(graph, roots=[TASK], upstream=False, period=date.fromisoformat(p), period_exact=True, partial=True)
+        build_plan(
+            load_sheet_graph,
+            roots=[TASK],
+            upstream=False,
+            period=date.fromisoformat(p),
+            period_exact=True,
+            partial=True,
+        )
         for p in PERIODS
     )
 
@@ -114,10 +121,10 @@ def states(sheet: LoadSheet) -> dict[str, tuple[str, str]]:
     return {p.period: (p.state, p.reason) for t in sheet.tasks for p in t.periods}
 
 
-def test_a_written_period_with_unchanged_code_and_inputs_is_fresh_and_skipped(graph: TaskGraph) -> None:
+def test_a_written_period_with_unchanged_code_and_inputs_is_fresh_and_skipped(load_sheet_graph: TaskGraph) -> None:
     history = History({TABLE: [write(p) for p in PERIODS[:2]]})
     sheet = build_load_sheet(
-        plans(graph), graph, history=history, code_changed=unchanged, presence=Rows(set(PERIODS)),
+        plans(load_sheet_graph), load_sheet_graph, history=history, code_changed=unchanged, presence=Rows(set(PERIODS)),
         durations={TASK: 30.0},
     )  # fmt: skip
     found = states(sheet)
@@ -127,11 +134,11 @@ def test_a_written_period_with_unchanged_code_and_inputs_is_fresh_and_skipped(gr
     assert (task.asked, task.fresh, task.build, task.estimate_seconds) == (3, 2, 1, 30.0)
     assert [p.to_run == () for p in sheet.plans] == [True, True, False]
     for plan in sheet.plans:
-        validate_plan(plan, graph)
+        validate_plan(plan, load_sheet_graph)
     assert sheet.verdict == RUN_VERDICT and sheet.ceiling_seconds == MIN_CEILING
 
 
-def test_a_change_in_the_task_code_makes_the_period_stale(graph: TaskGraph) -> None:
+def test_a_change_in_the_task_code_makes_the_period_stale(load_sheet_graph: TaskGraph) -> None:
     history = History({TABLE: [write(p, revision="old1") for p in PERIODS]})
     seen: list[tuple[str, str]] = []
 
@@ -139,72 +146,105 @@ def test_a_change_in_the_task_code_makes_the_period_stale(graph: TaskGraph) -> N
         seen.append((revision, path))
         return revision == "old1"
 
-    sheet = build_load_sheet(plans(graph), graph, history=history, code_changed=changed, durations={TASK: 10.0})
+    sheet = build_load_sheet(
+        plans(load_sheet_graph), load_sheet_graph, history=history, code_changed=changed, durations={TASK: 10.0}
+    )
     assert {s for s, _ in states(sheet).values()} == {BUILD}
     assert states(sheet)["2026-01-31"][1] == "task code changed since old1"
     assert seen[0] == ("old1", "catalogs/main/sales/tables.py")
 
 
-def test_a_rewritten_input_makes_the_period_stale(graph: TaskGraph) -> None:
+def test_a_rewritten_input_makes_the_period_stale(load_sheet_graph: TaskGraph) -> None:
     rewritten = WriteEvent(WRITTEN + timedelta(hours=1), "MERGE", data=True)
     layout = WriteEvent(WRITTEN + timedelta(hours=2), "OPTIMIZE", data=False)
     history = History({TABLE: [write(p) for p in PERIODS], ORDERS: [layout, rewritten]})
-    sheet = build_load_sheet(plans(graph), graph, history=history, code_changed=unchanged, durations={TASK: 10.0})
+    sheet = build_load_sheet(
+        plans(load_sheet_graph), load_sheet_graph, history=history, code_changed=unchanged, durations={TASK: 10.0}
+    )
     assert states(sheet)["2026-02-28"] == (BUILD, f"input {ORDERS} rewritten since the last write")
     older = History(
         {TABLE: [write(p) for p in PERIODS], ORDERS: [WriteEvent(WRITTEN - timedelta(days=1), "WRITE", data=True)]}
     )
-    assert build_load_sheet(plans(graph), graph, history=older, code_changed=unchanged).verdict == DO_NOT_RUN
+    assert (
+        build_load_sheet(plans(load_sheet_graph), load_sheet_graph, history=older, code_changed=unchanged).verdict
+        == DO_NOT_RUN
+    )
 
 
-def test_missing_rows_a_sliced_write_and_an_uncommitted_revision_are_built(graph: TaskGraph) -> None:
+def test_missing_rows_a_sliced_write_and_an_uncommitted_revision_are_built(load_sheet_graph: TaskGraph) -> None:
     history = History({TABLE: [write("2026-01-31", slice_="zone=north"), write("2026-02-28"), write("2026-03-31")]})
     sheet = build_load_sheet(
-        plans(graph), graph, history=history, code_changed=git_code_check("."), presence=Rows({"2026-01-31"}),
-    )  # fmt: skip
+        plans(load_sheet_graph),
+        load_sheet_graph,
+        history=history,
+        code_changed=git_code_check("."),
+        presence=Rows({"2026-01-31"}),
+    )
     found = states(sheet)
     assert found["2026-01-31"] == (BUILD, "last write covered only zone=north")
     assert found["2026-02-28"] == (BUILD, "no rows, or a segment rerun left it partial")
     assert git_code_check(".")("abc+dirty", "x.py") and git_code_check(".")("unknown", "x.py")
 
 
-def test_nothing_to_build_is_do_not_run(graph: TaskGraph) -> None:
+def test_nothing_to_build_is_do_not_run(load_sheet_graph: TaskGraph) -> None:
     history = History({TABLE: [write(p) for p in PERIODS]})
-    sheet = build_load_sheet(plans(graph), graph, history=history, code_changed=unchanged)
+    sheet = build_load_sheet(plans(load_sheet_graph), load_sheet_graph, history=history, code_changed=unchanged)
     assert (sheet.verdict, sheet.reason, sheet.ceiling_seconds) == (DO_NOT_RUN, "every asked period is fresh", None)
 
 
-def test_an_unmeasured_task_with_several_periods_is_reduced_and_one_period_runs(graph: TaskGraph) -> None:
+def test_an_unmeasured_task_with_several_periods_is_reduced_and_one_period_runs(load_sheet_graph: TaskGraph) -> None:
     empty = History({})
-    sheet = build_load_sheet(plans(graph), graph, history=empty, code_changed=unchanged)
+    sheet = build_load_sheet(plans(load_sheet_graph), load_sheet_graph, history=empty, code_changed=unchanged)
     assert sheet.verdict == REDUCE and sheet.fits == 1 and sheet.unmeasured == (TASK,)
-    one = build_load_sheet(plans(graph)[:1], graph, history=empty, code_changed=unchanged, budget=900)
+    one = build_load_sheet(
+        plans(load_sheet_graph)[:1], load_sheet_graph, history=empty, code_changed=unchanged, budget=900
+    )
     assert (one.verdict, one.estimate_seconds, one.ceiling_seconds) == (RUN_VERDICT, None, 900)
 
 
-def test_the_budget_judges_the_estimate_and_caps_the_ceiling(graph: TaskGraph) -> None:
+def test_the_budget_judges_the_estimate_and_caps_the_ceiling(load_sheet_graph: TaskGraph) -> None:
     empty = History({})
-    run = build_load_sheet(plans(graph), graph, history=empty, code_changed=unchanged, durations={TASK: 100.0})
+    run = build_load_sheet(
+        plans(load_sheet_graph), load_sheet_graph, history=empty, code_changed=unchanged, durations={TASK: 100.0}
+    )
     assert (run.estimate_seconds, run.ceiling_seconds, run.timeout_seconds) == (300.0, 600, 600)
     capped = build_load_sheet(
-        plans(graph), graph, history=empty, code_changed=unchanged, durations={TASK: 100.0}, budget=400, margin=3,
-    )  # fmt: skip
+        plans(load_sheet_graph),
+        load_sheet_graph,
+        history=empty,
+        code_changed=unchanged,
+        durations={TASK: 100.0},
+        budget=400,
+        margin=3,
+    )
     assert (capped.verdict, capped.ceiling_seconds) == (RUN_VERDICT, 400)
     shrink = build_load_sheet(
-        plans(graph), graph, history=empty, code_changed=unchanged, durations={TASK: 100.0}, budget=250,
-    )  # fmt: skip
+        plans(load_sheet_graph),
+        load_sheet_graph,
+        history=empty,
+        code_changed=unchanged,
+        durations={TASK: 100.0},
+        budget=250,
+    )
     assert (shrink.verdict, shrink.fits) == (REDUCE, 2)
     stop = build_load_sheet(
-        plans(graph), graph, history=empty, code_changed=unchanged, durations={TASK: 100.0}, budget=50
+        plans(load_sheet_graph),
+        load_sheet_graph,
+        history=empty,
+        code_changed=unchanged,
+        durations={TASK: 100.0},
+        budget=50,
     )
     assert (stop.verdict, stop.fits) == (DO_NOT_RUN, 0)
     with pytest.raises(UsageError, match="margin"):
-        build_load_sheet(plans(graph), graph, history=empty, code_changed=unchanged, margin=0.5)
+        build_load_sheet(plans(load_sheet_graph), load_sheet_graph, history=empty, code_changed=unchanged, margin=0.5)
 
 
-def test_the_sheet_round_trips_through_json(graph: TaskGraph) -> None:
+def test_the_sheet_round_trips_through_json(load_sheet_graph: TaskGraph) -> None:
     history = History({TABLE: [write("2026-01-31")]})
-    sheet = build_load_sheet(plans(graph), graph, history=history, code_changed=unchanged, durations={TASK: 5.0})
+    sheet = build_load_sheet(
+        plans(load_sheet_graph), load_sheet_graph, history=history, code_changed=unchanged, durations={TASK: 5.0}
+    )
     again = LoadSheet.from_json(sheet.to_json())
     assert again.to_dict() == sheet.to_dict()
     assert [p.fingerprint for p in again.plans] == [p.fingerprint for p in sheet.plans]

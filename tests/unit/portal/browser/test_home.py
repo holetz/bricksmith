@@ -18,7 +18,7 @@ from bricksmith.portal.panels.home import PANEL as HOME
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from tests.unit.portal.browser.conftest import Page, new_context
+from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point, Warehouse
 
 if TYPE_CHECKING:
@@ -97,8 +97,11 @@ class HomeHarness(Harness):
         self._thread = threading.Thread(target=self.server.run, daemon=True)
 
 
+PORTAL_FIXTURE = "home_portal"  # the portal the shared ``page`` fixture signs in to
+
+
 @pytest.fixture
-def portal(tmp_path: Path) -> Iterator[HomeHarness]:
+def home_portal(tmp_path: Path) -> Iterator[HomeHarness]:
     started = HomeHarness(tmp_path).start()
     yield started  # type: ignore[misc]
     started.stop()

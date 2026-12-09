@@ -60,7 +60,7 @@ PROJECT = """
 
 
 @pytest.fixture(scope="module")
-def spark() -> Iterator[Any]:
+def counterfactual_spark() -> Iterator[Any]:
     pyspark = pytest.importorskip("pyspark")
     if not (Path(pyspark.__file__).parent / "jars").is_dir():
         pytest.skip("classic pyspark is not installed (run with uv run --isolated --with pyspark==4.0.1)")
@@ -99,7 +99,7 @@ def commit(root: Path, expression: str) -> None:
 
 
 @pytest.fixture
-def repo(tmp_path: Path) -> Path:
+def counterfactual_repo(tmp_path: Path) -> Path:
     git(tmp_path, "init", "-q")
     commit(tmp_path, 'F.col("amount")')
     commit(tmp_path, 'F.when(F.col("id") % 2 == 0, F.col("amount") * 2).otherwise(F.col("amount"))')
@@ -110,9 +110,9 @@ def repo(tmp_path: Path) -> Path:
 class LiveIO(InMemoryTableIO):
     """Replaces the live input after every read, so only a frozen read stays identical across the runs."""
 
-    def __init__(self, spark: Any, rows: int) -> None:
-        super().__init__({ORDERS: orders(spark, rows)})
-        self.spark = spark
+    def __init__(self, counterfactual_spark: Any, rows: int) -> None:
+        super().__init__({ORDERS: orders(counterfactual_spark, rows)})
+        self.spark = counterfactual_spark
         self.size = rows
 
     def read(self, physical: str) -> object:
@@ -122,14 +122,23 @@ class LiveIO(InMemoryTableIO):
         return frame
 
 
-def orders(spark: Any, rows: int) -> Any:
-    return spark.range(1, rows + 1).selectExpr("id", "cast(id * 1.5 as double) as amount")
+def orders(counterfactual_spark: Any, rows: int) -> Any:
+    return counterfactual_spark.range(1, rows + 1).selectExpr("id", "cast(id * 1.5 as double) as amount")
 
 
-def test_a_change_is_keyed_on_the_declared_key_over_frozen_frames(repo: Path, spark: Any) -> None:
-    io = LiveIO(spark, 40)
+def test_a_change_is_keyed_on_the_declared_key_over_frozen_frames(
+    counterfactual_repo: Path, counterfactual_spark: Any
+) -> None:
+    io = LiveIO(counterfactual_spark, 40)
     result = run_counterfactual(
-        repo, task=TASK, rev_a="HEAD~2", rev_b="HEAD~1", period=DAY, context=CTX, table_io=io, sample_limit=3
+        counterfactual_repo,
+        task=TASK,
+        rev_a="HEAD~2",
+        rev_b="HEAD~1",
+        period=DAY,
+        context=CTX,
+        table_io=io,
+        sample_limit=3,
     )
     assert io.reads == [ORDERS]
     assert [i.mode for i in result.inputs] == [MATERIALIZED]
@@ -142,9 +151,11 @@ def test_a_change_is_keyed_on_the_declared_key_over_frozen_frames(repo: Path, sp
     assert io.writes == []
 
 
-def test_an_equivalent_rewrite_passes(repo: Path, spark: Any) -> None:
-    io = LiveIO(spark, 25)
-    result = run_counterfactual(repo, task=TASK, rev_a="HEAD~2", rev_b="HEAD", period=DAY, context=CTX, table_io=io)
+def test_an_equivalent_rewrite_passes(counterfactual_repo: Path, counterfactual_spark: Any) -> None:
+    io = LiveIO(counterfactual_spark, 25)
+    result = run_counterfactual(
+        counterfactual_repo, task=TASK, rev_a="HEAD~2", rev_b="HEAD", period=DAY, context=CTX, table_io=io
+    )
     assert result.report.verdict == "pass"
     assert result.report.comparisons[TOTALS].matched_keys == 25
     assert result.exit_code == EXIT_OK

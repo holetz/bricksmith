@@ -69,12 +69,12 @@ def write_project(root: Path, source: str = PROJECT) -> Path:
 
 
 @pytest.fixture
-def graph(tmp_path: Path) -> TaskGraph:
+def segment_rerun_graph(tmp_path: Path) -> TaskGraph:
     return load_graph(write_project(tmp_path))
 
 
-def test_a_segment_rerun_limits_the_period_slice_to_the_selected_values(graph: TaskGraph) -> None:
-    plan = build_plan(graph, roots=[VISITS], period=APRIL, segments={"region": ("north", "south")})
+def test_a_segment_rerun_limits_the_period_slice_to_the_selected_values(segment_rerun_graph: TaskGraph) -> None:
+    plan = build_plan(segment_rerun_graph, roots=[VISITS], period=APRIL, segments={"region": ("north", "south")})
     assert not plan.errors
     entry = plan.entry(VISITS)
     assert entry.targets[0].options["partitions"] == [
@@ -86,25 +86,30 @@ def test_a_segment_rerun_limits_the_period_slice_to_the_selected_values(graph: T
     assert entry.to_dict()["segments"] == {"region": ["north", "south"]}
 
 
-def test_several_dimensions_give_one_slice_per_combination(graph: TaskGraph) -> None:
+def test_several_dimensions_give_one_slice_per_combination(segment_rerun_graph: TaskGraph) -> None:
     segments = {"channel": ("web",), "region": ("north", "south")}
-    options = build_plan(graph, roots=[VISITS], period=APRIL, segments=segments).entry(VISITS).targets[0].options
+    options = (
+        build_plan(segment_rerun_graph, roots=[VISITS], period=APRIL, segments=segments)
+        .entry(VISITS)
+        .targets[0]
+        .options
+    )
     assert options["partitions"] == [
         {"channel": "web", "day": "2026-04-30", "region": "north"},
         {"channel": "web", "day": "2026-04-30", "region": "south"},
     ]
 
 
-def test_a_plan_without_segments_is_unchanged(graph: TaskGraph) -> None:
-    plan = build_plan(graph, roots=[VISITS], period=APRIL)
+def test_a_plan_without_segments_is_unchanged(segment_rerun_graph: TaskGraph) -> None:
+    plan = build_plan(segment_rerun_graph, roots=[VISITS], period=APRIL)
     assert plan.entry(VISITS).targets[0].options["partitions"] == [{"day": "2026-04-30"}]
     assert "segments" not in plan.to_dict()["selection"]  # pyright: ignore[reportOperatorIssue]
     assert "segments" not in plan.entry(VISITS).to_dict()
 
 
-def test_segments_change_the_fingerprint_and_round_trip(graph: TaskGraph) -> None:
-    whole = build_plan(graph, roots=[VISITS], period=APRIL)
-    part = build_plan(graph, roots=[VISITS], period=APRIL, segments={"region": ("north",)})
+def test_segments_change_the_fingerprint_and_round_trip(segment_rerun_graph: TaskGraph) -> None:
+    whole = build_plan(segment_rerun_graph, roots=[VISITS], period=APRIL)
+    part = build_plan(segment_rerun_graph, roots=[VISITS], period=APRIL, segments={"region": ("north",)})
     assert whole.fingerprint != part.fingerprint
     again = Plan.from_json(part.to_json())
     assert again.fingerprint == part.fingerprint
@@ -112,40 +117,40 @@ def test_segments_change_the_fingerprint_and_round_trip(graph: TaskGraph) -> Non
     assert again.entry(VISITS).segments == (("region", ("north",)),)
 
 
-def test_a_period_task_without_the_dimension_is_refused(graph: TaskGraph) -> None:
-    plan = build_plan(graph, roots=[TOTALS], period=APRIL, segments={"region": ("north",)})
+def test_a_period_task_without_the_dimension_is_refused(segment_rerun_graph: TaskGraph) -> None:
+    plan = build_plan(segment_rerun_graph, roots=[TOTALS], period=APRIL, segments={"region": ("north",)})
     codes = [i.code for i in plan.errors]
     assert codes == ["segment_column_missing"]
     assert TOTALS in plan.errors[0].message
     assert "region" in plan.errors[0].message
 
 
-def test_a_segment_selection_without_a_period_task_is_refused(graph: TaskGraph) -> None:
-    plan = build_plan(graph, roots=[STORES], segments={"region": ("north",)})
+def test_a_segment_selection_without_a_period_task_is_refused(segment_rerun_graph: TaskGraph) -> None:
+    plan = build_plan(segment_rerun_graph, roots=[STORES], segments={"region": ("north",)})
     assert [i.code for i in plan.errors] == ["segment_without_period_task"]
 
 
-def test_a_task_without_a_period_runs_whole_in_a_segment_run(graph: TaskGraph) -> None:
-    plan = build_plan(graph, roots=[STORES, VISITS], period=APRIL, segments={"region": ("north",)})
+def test_a_task_without_a_period_runs_whole_in_a_segment_run(segment_rerun_graph: TaskGraph) -> None:
+    plan = build_plan(segment_rerun_graph, roots=[STORES, VISITS], period=APRIL, segments={"region": ("north",)})
     assert not plan.errors
     assert plan.entry(STORES).segments == ()
     assert "partitions" not in plan.entry(STORES).targets[0].options
 
 
-def test_a_batch_plan_keeps_the_segments_on_each_period(graph: TaskGraph) -> None:
+def test_a_batch_plan_keeps_the_segments_on_each_period(segment_rerun_graph: TaskGraph) -> None:
     plan = build_batch_plan(
-        graph, [date(2026, 3, 31), date(2026, 4, 30)], roots=[VISITS], segments={"region": ("north",)}
+        segment_rerun_graph, [date(2026, 3, 31), date(2026, 4, 30)], roots=[VISITS], segments={"region": ("north",)}
     )
     assert plan.selection.segments == (("region", ("north",)),)
     slices = [e.targets[0].options["partitions"] for e in plan.to_run]
     assert slices == [[{"day": "2026-03-31", "region": "north"}], [{"day": "2026-04-30", "region": "north"}]]
 
 
-def test_replanning_keeps_the_segments(graph: TaskGraph) -> None:
+def test_replanning_keeps_the_segments(segment_rerun_graph: TaskGraph) -> None:
     from bricksmith.plan.build import plan_again  # noqa: PLC0415 - the function under test
 
-    plan = build_plan(graph, roots=[VISITS], period=APRIL, segments={"region": ("north",)})
-    assert plan_again(plan, graph).fingerprint == plan.fingerprint
+    plan = build_plan(segment_rerun_graph, roots=[VISITS], period=APRIL, segments={"region": ("north",)})
+    assert plan_again(plan, segment_rerun_graph).fingerprint == plan.fingerprint
 
 
 def test_listed_partitions_may_name_columns_beyond_the_layout() -> None:

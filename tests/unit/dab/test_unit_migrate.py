@@ -80,10 +80,7 @@ def migration(root: Path, before: Path) -> migrate.Migration:
     return migrate.plan(migrate.read_before(before), assembly, settings.units, settings.adopt)
 
 
-@pytest.fixture(autouse=True)
-def clean_env(monkeypatch: pytest.MonkeyPatch) -> None:
-    for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
-        monkeypatch.delenv(key, raising=False)
+pytestmark = pytest.mark.usefixtures("clean_env")
 
 
 def test_splitting_one_unit_into_two_moves_without_recreations(

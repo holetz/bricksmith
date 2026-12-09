@@ -129,21 +129,21 @@ def text(events: list[tuple[str, Any]]) -> str:
 
 
 @pytest.fixture
-def env(tmp_path: Path) -> Env:
+def portal_assistant_env(tmp_path: Path) -> Env:
     return Env(tmp_path, Fake(["Hel", "lo ", "there"]))
 
 
-def test_listing_the_providers_builds_nothing_and_shows_no_secret(env: Env) -> None:
-    info = env.client.get("/api/assistant").json()
+def test_listing_the_providers_builds_nothing_and_shows_no_secret(portal_assistant_env: Env) -> None:
+    info = portal_assistant_env.client.get("/api/assistant").json()
     assert [p["name"] for p in info["providers"]] == ["fake", "other"]
     assert info["configured"] is True
     assert info["limits"]["budget_tokens"] == 60000
-    assert env.built == []
-    assert env.client.get("/api/assistant/conversations").json() == {"conversations": []}
+    assert portal_assistant_env.built == []
+    assert portal_assistant_env.client.get("/api/assistant/conversations").json() == {"conversations": []}
 
 
-def test_a_message_streams_deltas_then_usage_and_is_kept_locally(env: Env) -> None:
-    status, events = env.chat(message="hi", provider="fake", context={"panel": "jobs", "view": ""})
+def test_a_message_streams_deltas_then_usage_and_is_kept_locally(portal_assistant_env: Env) -> None:
+    status, events = portal_assistant_env.chat(message="hi", provider="fake", context={"panel": "jobs", "view": ""})
     assert status == 200
     assert names(events) == ["start", "delta", "delta", "delta", "usage", "done"]
     assert text(events) == "Hello there"
@@ -151,12 +151,12 @@ def test_a_message_streams_deltas_then_usage_and_is_kept_locally(env: Env) -> No
     assert usage["input_tokens"] == 10
     assert usage["conversation"] == {"input_tokens": 10, "output_tokens": 5, "budget": 60000}
     cid = events[0][1]["conversation"]
-    saved = env.client.get(f"/api/assistant/conversations/{cid}").json()
+    saved = portal_assistant_env.client.get(f"/api/assistant/conversations/{cid}").json()
     assert [m["role"] for m in saved["messages"]] == ["user", "assistant"]
     assert saved["messages"][1]["content"] == "Hello there"
-    assert (env.state / f"{cid}.json").is_file()
-    assert not any(env.project.rglob("*.json")), "a conversation never lands in the repository"
-    sent = env.fake.calls[0]["messages"]
+    assert (portal_assistant_env.state / f"{cid}.json").is_file()
+    assert not any(portal_assistant_env.project.rglob("*.json")), "a conversation never lands in the repository"
+    sent = portal_assistant_env.fake.calls[0]["messages"]
     assert sent[0].role == "system"
     assert "Screen context" in sent[-1].content
     assert "jobs" in sent[-1].content
@@ -186,11 +186,11 @@ def test_a_follow_up_replays_the_history_and_totals_the_tokens(tmp_path: Path) -
     assert [c["id"] for c in env.client.get("/api/assistant/conversations").json()["conversations"]] == [cid]
 
 
-def test_provider_and_model_come_from_the_request(env: Env) -> None:
-    env.chat(message="hi", provider="other", model="big-1")
-    assert env.built == ["other"]
-    assert env.fake.calls[0]["model"] == "big-1"
-    assert env.fake.calls[0]["max_tokens"] == 1024
+def test_provider_and_model_come_from_the_request(portal_assistant_env: Env) -> None:
+    portal_assistant_env.chat(message="hi", provider="other", model="big-1")
+    assert portal_assistant_env.built == ["other"]
+    assert portal_assistant_env.fake.calls[0]["model"] == "big-1"
+    assert portal_assistant_env.fake.calls[0]["max_tokens"] == 1024
 
 
 @pytest.mark.parametrize(
@@ -207,10 +207,12 @@ def test_provider_and_model_come_from_the_request(env: Env) -> None:
         ({"message": "hi", "conversation": "../../etc/passwd"}, 404),
     ],
 )
-def test_bad_requests_are_refused_before_a_provider_is_built(env: Env, body: dict, status: int) -> None:
-    code, _ = env.chat(**body)
+def test_bad_requests_are_refused_before_a_provider_is_built(
+    portal_assistant_env: Env, body: dict, status: int
+) -> None:
+    code, _ = portal_assistant_env.chat(**body)
     assert code == status
-    assert env.built == []
+    assert portal_assistant_env.built == []
 
 
 def test_no_provider_configured_says_how(tmp_path: Path) -> None:
@@ -302,13 +304,15 @@ def test_clearing_one_or_all_conversations(tmp_path: Path) -> None:
     assert env.client.get("/api/assistant/conversations").json() == {"conversations": []}
 
 
-def test_the_routes_need_the_session_and_a_json_post(env: Env) -> None:
-    anonymous = TestClient(env.app, base_url=f"http://{HOST}")
+def test_the_routes_need_the_session_and_a_json_post(portal_assistant_env: Env) -> None:
+    anonymous = TestClient(portal_assistant_env.app, base_url=f"http://{HOST}")
     assert anonymous.get("/api/assistant").status_code == 401
     assert anonymous.post("/api/assistant/chat", json={"message": "hi"}).status_code == 401
-    plain = env.client.post("/api/assistant/chat", content="hi", headers={"content-type": "text/plain"})
+    plain = portal_assistant_env.client.post(
+        "/api/assistant/chat", content="hi", headers={"content-type": "text/plain"}
+    )
     assert plain.status_code == 415
-    assert env.client.delete("/api/assistant/conversations/0123456789abcdef").status_code == 405
+    assert portal_assistant_env.client.delete("/api/assistant/conversations/0123456789abcdef").status_code == 405
 
 
 def test_the_state_directory_is_outside_the_project_and_per_caller(tmp_path: Path) -> None:

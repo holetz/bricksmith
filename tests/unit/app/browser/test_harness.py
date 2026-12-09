@@ -8,10 +8,10 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.unit.app.browser.conftest import FirstRenderRetried
+from tests.fixtures.app_browser import FirstRenderRetried
 
 if TYPE_CHECKING:
-    from tests.unit.app.browser.conftest import Session
+    from tests.fixtures.app_browser import Session
     from tests.unit.app.browser.harness import Harness
 
 MODULE = "/static/js/detail.js"

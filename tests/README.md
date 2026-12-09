@@ -24,7 +24,7 @@ for inspection, pass `--basetemp <dir>` or set `BRICKSMITH_KEEP_PYTEST_TMP=1`; d
 pruned after 24 hours.
 
 <!-- quenching-proof-readme-start -->
-<!-- quenching-proof-readme-sha256 b8dc82816213d0515750d64565309426c893b5106bc05fc7c445605884fc7dcf -->
+<!-- quenching-proof-readme-sha256 5de0f97bf5d2d775067dec41b7a8949b90423cd34835d74c1800768856e5a704 -->
 ## Declared proof layers
 
 ### contract
@@ -33,7 +33,7 @@ pruned after 24 hours.
 - Reach: tree
 - Budget: 300
 - Required: yes
-- Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
+- Fixture modules: `fixtures/app_browser.py`, `fixtures/jvm.py`, `fixtures/portal_browser.py`, `fixtures/portal_work.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### jvm
 - Proves: the `jvm` proof contract declared by the target.
@@ -41,7 +41,7 @@ pruned after 24 hours.
 - Reach: session
 - Budget: 600
 - Required: no
-- Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
+- Fixture modules: `fixtures/app_browser.py`, `fixtures/jvm.py`, `fixtures/portal_browser.py`, `fixtures/portal_work.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### remote
 - Proves: the `remote` proof contract declared by the target.
@@ -49,7 +49,7 @@ pruned after 24 hours.
 - Reach: workspace
 - Budget: 3600
 - Required: no
-- Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
+- Fixture modules: `fixtures/app_browser.py`, `fixtures/jvm.py`, `fixtures/portal_browser.py`, `fixtures/portal_work.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### unit
 - Proves: the `unit` proof contract declared by the target.
@@ -57,7 +57,7 @@ pruned after 24 hours.
 - Reach: session
 - Budget: 120
 - Required: yes
-- Fixture modules: `fixtures/jvm.py`, `fixtures/remote.py`, `fixtures/unit.py`
+- Fixture modules: `fixtures/app_browser.py`, `fixtures/jvm.py`, `fixtures/portal_browser.py`, `fixtures/portal_work.py`, `fixtures/remote.py`, `fixtures/unit.py`
 
 ### Declared cost contract
 - Temp root: `isolated` — outside the repository, removed when the run ends

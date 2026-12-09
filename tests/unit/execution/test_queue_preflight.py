@@ -75,7 +75,7 @@ def name(task: str) -> str:
 
 
 @pytest.fixture
-def plan(tmp_path: Path) -> Plan:
+def queue_preflight_plan(tmp_path: Path) -> Plan:
     path = tmp_path / "catalogs/main/sales/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -125,10 +125,10 @@ MATCHING = {
 }
 
 
-def test_a_plan_without_divergence_passes(plan: Plan) -> None:
+def test_a_plan_without_divergence_passes(queue_preflight_plan: Plan) -> None:
     reader = Columns(MATCHING)
     access = Connections(allowed=True)
-    report = preflight_plan(plan, reader=reader, access=access)
+    report = preflight_plan(queue_preflight_plan, reader=reader, access=access)
     assert report.ok
     assert report.findings == ()
     assert report.not_checked == ()
@@ -137,13 +137,13 @@ def test_a_plan_without_divergence_passes(plan: Plan) -> None:
     assert access.checked == ["crm"]  # each connection once; a read with no connection is not checked
 
 
-def test_a_missing_table_passes(plan: Plan) -> None:
-    assert preflight_plan(plan, reader=Columns({})).findings == ()
+def test_a_missing_table_passes(queue_preflight_plan: Plan) -> None:
+    assert preflight_plan(queue_preflight_plan, reader=Columns({})).findings == ()
 
 
-def test_a_divergent_schema_names_task_table_and_column(plan: Plan) -> None:
+def test_a_divergent_schema_names_task_table_and_column(queue_preflight_plan: Plan) -> None:
     live = {**MATCHING, name("orders"): {"id": "int", "amount": "decimal(10,2)", "note": "string"}}
-    report = preflight_plan(plan, reader=Columns(live))
+    report = preflight_plan(queue_preflight_plan, reader=Columns(live))
     assert not report.ok
     assert report.findings == (
         PreflightFinding(name("orders"), SCHEMA, name("orders"), "wrong type: id (declared bigint, table int)"),
@@ -151,19 +151,19 @@ def test_a_divergent_schema_names_task_table_and_column(plan: Plan) -> None:
     )
 
 
-def test_a_declared_column_missing_from_the_table_is_a_finding(plan: Plan) -> None:
+def test_a_declared_column_missing_from_the_table_is_a_finding(queue_preflight_plan: Plan) -> None:
     live = {**MATCHING, name("clients"): {"id": "bigint"}}
-    (finding,) = preflight_plan(plan, reader=Columns(live)).findings
+    (finding,) = preflight_plan(queue_preflight_plan, reader=Columns(live)).findings
     assert (finding.task_id, finding.cause) == (name("clients"), "missing: name")
 
 
-def test_generated_columns_are_not_extra_but_other_columns_are(plan: Plan) -> None:
+def test_generated_columns_are_not_extra_but_other_columns_are(queue_preflight_plan: Plan) -> None:
     history = {**MATCHING[name("history")], "audit": "string"}
-    (finding,) = preflight_plan(plan, reader=Columns({**MATCHING, name("history"): history})).findings
+    (finding,) = preflight_plan(queue_preflight_plan, reader=Columns({**MATCHING, name("history"): history})).findings
     assert finding.cause == "extra: audit"
 
 
-def test_skipped_entries_are_not_checked(tmp_path: Path, plan: Plan) -> None:
+def test_skipped_entries_are_not_checked(tmp_path: Path, queue_preflight_plan: Plan) -> None:
     resumed = build_plan(load_graph(tmp_path, context=CTX), done=(name("clients"),))
     assert {e.task_id for e in resumed.entries if e.action == "skip"} == {name("clients")}
     reader = Columns({name("clients"): {"other": "string"}})
@@ -171,12 +171,12 @@ def test_skipped_entries_are_not_checked(tmp_path: Path, plan: Plan) -> None:
     report = preflight_plan(resumed, reader=reader, access=access)
     assert [f.task_id for f in report.findings] == [name("orders")]
     assert name("clients") not in reader.asked
-    assert plan.fingerprint != resumed.fingerprint
+    assert queue_preflight_plan.fingerprint != resumed.fingerprint
 
 
-def test_a_denied_connection_names_identity_connection_and_task(plan: Plan) -> None:
+def test_a_denied_connection_names_identity_connection_and_task(queue_preflight_plan: Plan) -> None:
     access = Connections(allowed=False)
-    report = preflight_plan(plan, reader=Columns(MATCHING), access=access)
+    report = preflight_plan(queue_preflight_plan, reader=Columns(MATCHING), access=access)
     assert [(f.task_id, f.kind, f.subject) for f in report.findings] == [
         (name("clients"), CONNECTION, "crm"),
         (name("orders"), CONNECTION, "crm"),
@@ -187,8 +187,8 @@ def test_a_denied_connection_names_identity_connection_and_task(plan: Plan) -> N
     assert access.checked == ["crm"]
 
 
-def test_a_side_without_a_reader_is_not_checked_never_passed(plan: Plan) -> None:
-    report = preflight_plan(plan)
+def test_a_side_without_a_reader_is_not_checked_never_passed(queue_preflight_plan: Plan) -> None:
+    report = preflight_plan(queue_preflight_plan)
     assert report.ok
     assert report.not_checked == (SCHEMA, CONNECTION)
     assert report.lines() == [
@@ -198,16 +198,16 @@ def test_a_side_without_a_reader_is_not_checked_never_passed(plan: Plan) -> None
     assert report.to_dict() == {"ok": True, "findings": [], "not_checked": ["schema", "connection"]}
 
 
-def test_require_raises_with_every_finding(plan: Plan) -> None:
+def test_require_raises_with_every_finding(queue_preflight_plan: Plan) -> None:
     live = {**MATCHING, name("orders"): {"id": "bigint"}}
     preflight = QueuePreflight(reader=Columns(live), access=Connections(allowed=False))
     with pytest.raises(QueuePreflightError) as caught:
-        preflight.require(plan)
+        preflight.require(queue_preflight_plan)
     assert isinstance(caught.value, ValidationError)
     assert len(caught.value.report.findings) == 3
     assert "missing: amount" in str(caught.value)
     assert "cannot use connection crm" in str(caught.value)
-    assert QueuePreflight(reader=Columns(MATCHING), access=Connections(allowed=True)).require(plan).ok
+    assert QueuePreflight(reader=Columns(MATCHING), access=Connections(allowed=True)).require(queue_preflight_plan).ok
 
 
 class MetadataOnlyFrame:
@@ -237,10 +237,10 @@ class MetadataOnlySpark:
         raise AssertionError(msg)
 
 
-def test_the_spark_reader_reads_metadata_only(plan: Plan) -> None:
+def test_the_spark_reader_reads_metadata_only(queue_preflight_plan: Plan) -> None:
     live = {**MATCHING, name("clients"): {"id": "bigint", "name": "int"}}
     spark = MetadataOnlySpark(live)
-    report = preflight_plan(plan, reader=SparkSchemaReader(lambda: spark))
+    report = preflight_plan(queue_preflight_plan, reader=SparkSchemaReader(lambda: spark))
     assert [f.cause for f in report.findings] == ["wrong type: name (declared string, table int)"]
 
 

@@ -263,7 +263,7 @@ class Orders(Task):
 
 
 @pytest.fixture
-def declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+def genie_grants_declared(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     for relative, text in {"catalogs/main/sales/orders.py": TASK, "genie/spaces.py": SPACES}.items():
@@ -294,11 +294,11 @@ def granted(*principals: str) -> FakeGrants:
 
 
 def test_cli_reports_a_missing_grant_and_exits_4(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_grants_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     fake = granted("analysts", "owner@example.com", "sp-1")
     fake.uc["analysts"][("table", "dev_main.sales.orders")] = set()
-    code, out = run_cli(declared, monkeypatch, capsys, fake, "--json")
+    code, out = run_cli(genie_grants_declared, monkeypatch, capsys, fake, "--json")
     assert code == 4
     [found] = json.loads(out)["spaces"]
     assert [(item["code"], item["principal"], item["securable"]) for item in found["findings"]] == [
@@ -313,9 +313,9 @@ def test_cli_reports_a_missing_grant_and_exits_4(
 
 
 def test_cli_text_passes_when_every_consumer_holds_the_grants(
-    declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    genie_grants_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code, out = run_cli(declared, monkeypatch, capsys, granted("analysts", "owner@example.com", "sp-1"))
+    code, out = run_cli(genie_grants_declared, monkeypatch, capsys, granted("analysts", "owner@example.com", "sp-1"))
     assert code == 0
     assert "service_principal sp-1: CAN_RUN, api caller" in out
     assert out.rstrip().endswith("ok: every consumer holds the grants")

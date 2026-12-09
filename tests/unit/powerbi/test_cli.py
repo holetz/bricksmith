@@ -62,13 +62,6 @@ def argv(pbix: Path, *extra: str) -> list[str]:
     ]
 
 
-@pytest.fixture
-def pbix(tmp_path: Path) -> Path:
-    path = tmp_path / "sales.pbix"
-    path.write_bytes(b"report-bytes")
-    return path
-
-
 def test_the_group_is_registered_and_offers_the_client_conflict_modes() -> None:
     assert "bricksmith.powerbi.cli" in GROUPS
     with pytest.raises(SystemExit):

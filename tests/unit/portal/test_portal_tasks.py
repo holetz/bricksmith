@@ -160,7 +160,7 @@ def work() -> FakeWork:
 
 
 @pytest.fixture
-def panel(work: FakeWork) -> Tasks:
+def portal_tasks_panel(work: FakeWork) -> Tasks:
     return Tasks(work)  # type: ignore[arg-type]
 
 
@@ -195,8 +195,8 @@ def test_a_launcher_makes_the_panel_available(tmp_path: Path, monkeypatch: pytes
     assert Tasks().available(_ctx(tmp_path)) is None
 
 
-def test_the_board_groups_open_specs_by_stage_in_rank_order(tmp_path: Path, panel: Tasks) -> None:
-    board = panel.board(_ctx(tmp_path), {})
+def test_the_board_groups_open_specs_by_stage_in_rank_order(tmp_path: Path, portal_tasks_panel: Tasks) -> None:
+    board = portal_tasks_panel.board(_ctx(tmp_path), {})
     stages = [c["stage"] for c in board["columns"]]
     assert stages == ["captured", "proposed", "designed", "ready", "approved", "executing", "blocked", "reviewing"]
     cards = {c["stage"]: [card["id"] for card in c["cards"]] for c in board["columns"]}
@@ -219,30 +219,30 @@ def test_the_board_groups_open_specs_by_stage_in_rank_order(tmp_path: Path, pane
     assert len(board["version"]) == 16
 
 
-def test_the_board_filters_by_epic_tag_and_text(tmp_path: Path, panel: Tasks) -> None:
+def test_the_board_filters_by_epic_tag_and_text(tmp_path: Path, portal_tasks_panel: Tasks) -> None:
     ctx = _ctx(tmp_path)
 
     def ids(query: dict[str, str]) -> list[str]:
-        return [card["id"] for c in panel.board(ctx, query)["columns"] for card in c["cards"]]
+        return [card["id"] for c in portal_tasks_panel.board(ctx, query)["columns"] for card in c["cards"]]
 
     assert ids({"epic": "10"}) == ["12", "13", "11"]
-    by_epic = panel.board(ctx, {"epic": "10"})
+    by_epic = portal_tasks_panel.board(ctx, {"epic": "10"})
     epic_view = next(card for c in by_epic["columns"] for card in c["cards"] if card["id"] == "13")
     assert (epic_view["blocked"], epic_view["waiting_on"]) == (True, ["S1"])
     assert ids({"tag": "ui"}) == ["11"]
     assert ids({"q": "VIEW"}) == ["12", "13"]
     assert ids({"q": "#14"}) == ["14"]
-    assert panel.board(ctx, {"tag": "portal"})["shown"] == 2
+    assert portal_tasks_panel.board(ctx, {"tag": "portal"})["shown"] == 2
     with pytest.raises(Refused) as refused:
-        panel.board(ctx, {"epic": "99"})
+        portal_tasks_panel.board(ctx, {"epic": "99"})
     assert refused.value.status == 422
 
 
-def test_read_only_viewer_and_the_store_fallback_hide_writes(tmp_path: Path, panel: Tasks) -> None:
-    assert panel.board(_ctx(tmp_path, extras={"read_only": True}), {})["writable"] is False
-    viewer = panel.board(_ctx(tmp_path, role="viewer"), {})
+def test_read_only_viewer_and_the_store_fallback_hide_writes(tmp_path: Path, portal_tasks_panel: Tasks) -> None:
+    assert portal_tasks_panel.board(_ctx(tmp_path, extras={"read_only": True}), {})["writable"] is False
+    viewer = portal_tasks_panel.board(_ctx(tmp_path, role="viewer"), {})
     assert (viewer["writable"], viewer["can_approve"]) == (False, False)
-    operator = panel.board(_ctx(tmp_path, role="operator"), {})
+    operator = portal_tasks_panel.board(_ctx(tmp_path, role="operator"), {})
     assert (operator["writable"], operator["can_approve"]) == (True, False)
     fallback = Tasks(GitStoreSource(tmp_path))
     rights = fallback._rights(_ctx(tmp_path))  # noqa: SLF001 - the fallback's rights without a store to read
@@ -253,9 +253,9 @@ def test_read_only_viewer_and_the_store_fallback_hide_writes(tmp_path: Path, pan
 
 
 def test_the_spec_read_carries_sections_tasks_discoveries_decisions_records_and_links(
-    tmp_path: Path, panel: Tasks
+    tmp_path: Path, portal_tasks_panel: Tasks
 ) -> None:
-    spec = panel.spec(_ctx(tmp_path), {"id": "#12"})
+    spec = portal_tasks_panel.spec(_ctx(tmp_path), {"id": "#12"})
     assert [s["heading"] for s in spec["sections"]] == ["Problem", "Design", "Risks"]
     assert spec["sections"][0]["body"].startswith("The **board**")
     assert spec["sections"][2] == {"heading": "Risks", "state": "absent", "body": ""}
@@ -268,17 +268,19 @@ def test_the_spec_read_carries_sections_tasks_discoveries_decisions_records_and_
     assert spec["cli"] == "cq specs show 12 --json"
     assert (spec["ready"], spec["complexity"]) == (True, "medium")
     with pytest.raises(Refused, match="id is required"):
-        panel.spec(_ctx(tmp_path), {})
+        portal_tasks_panel.spec(_ctx(tmp_path), {})
     with pytest.raises(Refused) as refused:
-        panel.spec(_ctx(tmp_path), {"id": "404"})
+        portal_tasks_panel.spec(_ctx(tmp_path), {"id": "404"})
     assert (refused.value.status, refused.value.message) == (422, "sp-not-found: no spec 404")
 
 
-def test_the_epic_reads_carry_waves_members_edges_and_blocked_members(tmp_path: Path, panel: Tasks) -> None:
-    assert panel.epics(_ctx(tmp_path), {})["epics"] == [
+def test_the_epic_reads_carry_waves_members_edges_and_blocked_members(
+    tmp_path: Path, portal_tasks_panel: Tasks
+) -> None:
+    assert portal_tasks_panel.epics(_ctx(tmp_path), {})["epics"] == [
         {"id": "10", "title": "Portal epic", "stage": "executing", "phase": "plans"}
     ]
-    epic = panel.epic(_ctx(tmp_path), {"id": "10"})
+    epic = portal_tasks_panel.epic(_ctx(tmp_path), {"id": "10"})
     assert epic["waves"] == ["Screens", "Polish"]
     assert [m["label"] for m in epic["members"]] == ["S1", "S2", "S3"]
     assert epic["edges"] == [{"from": "S1", "to": "S3"}, {"from": "S2", "to": "S3"}]
@@ -287,20 +289,20 @@ def test_the_epic_reads_carry_waves_members_edges_and_blocked_members(tmp_path: 
     assert epic["critical_path"] == ["S1", "S3"]
     assert epic["cli"] == "cq specs status 10 --json"
     with pytest.raises(Refused, match="work-not-epic"):
-        panel.epic(_ctx(tmp_path), {"id": "11"})
+        portal_tasks_panel.epic(_ctx(tmp_path), {"id": "11"})
 
 
-def test_decide_summary_and_inbox_list_what_waits_for_a_person(tmp_path: Path, panel: Tasks) -> None:
+def test_decide_summary_and_inbox_list_what_waits_for_a_person(tmp_path: Path, portal_tasks_panel: Tasks) -> None:
     ctx = _ctx(tmp_path)
-    decide = panel.decide(ctx, {})
+    decide = portal_tasks_panel.decide(ctx, {})
     assert [(i["spec"], i["kind"], i["actions"]) for i in decide["items"]] == [
         ("12", "approval", ["approve", "note"]), ("14", "decision", ["note"]),
     ]  # fmt: skip
     assert decide["items"][0]["title"] == "Spec view"
-    summary = panel.summary(ctx)
+    summary = portal_tasks_panel.summary(ctx)
     assert (summary.state, summary.waiting) == ("attention", 2)
     assert summary.text == "6 open · 2 waiting for a decision"
-    inbox = panel.inbox(ctx)
+    inbox = portal_tasks_panel.inbox(ctx)
     assert [(i.id, i.href, i.kind) for i in inbox] == [
         ("approval-12", "#/tasks/spec:12", "approval"), ("decision-14", "#/tasks/spec:14", "decision"),
     ]  # fmt: skip
@@ -312,54 +314,63 @@ def test_decide_summary_and_inbox_list_what_waits_for_a_person(tmp_path: Path, p
     assert (inbox[1].role, dict(inbox[1].action)) == ("viewer", {})
 
 
-def test_rank_moves_within_the_board_and_refuses_a_stale_version(tmp_path: Path, panel: Tasks, work: FakeWork) -> None:
+def test_rank_moves_within_the_board_and_refuses_a_stale_version(
+    tmp_path: Path, portal_tasks_panel: Tasks, work: FakeWork
+) -> None:
     ctx = _ctx(tmp_path)
-    version = panel.board(ctx, {})["version"]
-    done = panel.rank(ctx, {"spec": "13", "before": "12", "version": version})
+    version = portal_tasks_panel.board(ctx, {})["version"]
+    done = portal_tasks_panel.rank(ctx, {"spec": "13", "before": "12", "version": version})
     assert done["ok"] is True
     assert work.calls == [("rank", ("13", "12", None))]
-    ready = next(c for c in panel.board(ctx, {})["columns"] if c["stage"] == "ready")
+    ready = next(c for c in portal_tasks_panel.board(ctx, {})["columns"] if c["stage"] == "ready")
     assert [card["id"] for card in ready["cards"]] == ["13", "12"]
     with pytest.raises(Refused) as stale:
-        panel.rank(ctx, {"spec": "12", "before": "13", "version": version})
+        portal_tasks_panel.rank(ctx, {"spec": "12", "before": "13", "version": version})
     assert stale.value.status == 409
     assert len(work.calls) == 1
     with pytest.raises(Refused, match="exactly one"):
-        panel.rank(ctx, {"spec": "12", "version": version})
+        portal_tasks_panel.rank(ctx, {"spec": "12", "version": version})
 
 
-def test_writes_map_work_errors_to_refusals(tmp_path: Path, panel: Tasks, work: FakeWork) -> None:
+def test_writes_map_work_errors_to_refusals(tmp_path: Path, portal_tasks_panel: Tasks, work: FakeWork) -> None:
     ctx = _ctx(tmp_path)
-    version = panel.board(ctx, {})["version"]
+    version = portal_tasks_panel.board(ctx, {})["version"]
     work.fail_with = WorkConflictError("sp-stale-write", "moved")
     with pytest.raises(Refused) as conflict:
-        panel.rank(ctx, {"spec": "13", "before": "12", "version": version})
+        portal_tasks_panel.rank(ctx, {"spec": "13", "before": "12", "version": version})
     assert conflict.value.status == 409
     work.fail_with = WorkError("work-not-ready", "missing sections: Risks")
     with pytest.raises(Refused) as not_ready:
-        panel.approve(ctx, {"spec": "15"})
+        portal_tasks_panel.approve(ctx, {"spec": "15"})
     assert (not_ready.value.status, not_ready.value.message) == (422, "work-not-ready: missing sections: Risks")
 
 
-def test_capture_note_and_approve_validate_and_call_the_store(tmp_path: Path, panel: Tasks, work: FakeWork) -> None:
+def test_capture_note_and_approve_validate_and_call_the_store(
+    tmp_path: Path, portal_tasks_panel: Tasks, work: FakeWork
+) -> None:
     ctx = _ctx(tmp_path)
-    assert panel.capture(ctx, {"title": "  A   new\tidea ", "problem": "It hurts."}) == {"ok": True, "spec": "17"}
-    assert panel.note(ctx, {"spec": "12", "text": "line one\nline two"}) == {"ok": True, "spec": "12"}
-    assert panel.approve(ctx, {"spec": "12"}) == {"ok": True, "spec": "12"}
+    assert portal_tasks_panel.capture(ctx, {"title": "  A   new\tidea ", "problem": "It hurts."}) == {
+        "ok": True,
+        "spec": "17",
+    }
+    assert portal_tasks_panel.note(ctx, {"spec": "12", "text": "line one\nline two"}) == {"ok": True, "spec": "12"}
+    assert portal_tasks_panel.approve(ctx, {"spec": "12"}) == {"ok": True, "spec": "12"}
     assert work.calls == [("capture", ("A new idea", "It hurts.")), ("note", ("12", "line one line two")),
                           ("approve", "12")]  # fmt: skip
     for bad in ({"title": "", "problem": "x"}, {"title": "x" * 201, "problem": "x"}, {"title": "x"}):
         with pytest.raises(Refused) as refused:
-            panel.capture(ctx, bad)
+            portal_tasks_panel.capture(ctx, bad)
         assert refused.value.status == 422
 
 
-def test_the_routes_serve_the_reads_and_writes_with_roles(tmp_path: Path, panel: Tasks, work: FakeWork) -> None:
+def test_the_routes_serve_the_reads_and_writes_with_roles(
+    tmp_path: Path, portal_tasks_panel: Tasks, work: FakeWork
+) -> None:
     class Point:
         name = "tasks"
 
         def load(self) -> Tasks:
-            return panel
+            return portal_tasks_panel
 
     roles = {"op": ["ops"], "lead": ["ops", "leads"]}
     access = Access({"operator": ("ops",), "approver": ("leads",)}, groups_for=lambda token: roles.get(token or "", []))
@@ -377,12 +388,14 @@ def test_the_routes_serve_the_reads_and_writes_with_roles(tmp_path: Path, panel:
     assert work.calls == [("approve", "12")]
 
 
-def test_a_local_read_only_portal_refuses_every_tasks_write(tmp_path: Path, panel: Tasks, work: FakeWork) -> None:
+def test_a_local_read_only_portal_refuses_every_tasks_write(
+    tmp_path: Path, portal_tasks_panel: Tasks, work: FakeWork
+) -> None:
     class Point:
         name = "tasks"
 
         def load(self) -> Tasks:
-            return panel
+            return portal_tasks_panel
 
     app = create_portal(Registry.load(builtins=(), plugins=[Point()]), project=tmp_path, config=PortalConfig(),
                         allowed_hosts=(HOST,), session=Session(TOKEN), read_only=True)  # fmt: skip
@@ -398,18 +411,18 @@ CRAFTED_IDS = ["--help", "-x", "1;2", "12 --json", "../12", "a/b#x", "owner/repo
 
 @pytest.mark.parametrize("crafted", CRAFTED_IDS)
 def test_a_crafted_spec_id_is_refused_before_it_reaches_the_store(
-    tmp_path: Path, panel: Tasks, work: FakeWork, crafted: str
+    tmp_path: Path, portal_tasks_panel: Tasks, work: FakeWork, crafted: str
 ) -> None:
     ctx = _ctx(tmp_path)
     before = list(work.calls)
     for call in (
-        lambda: panel.spec(ctx, {"id": crafted}),
-        lambda: panel.epic(ctx, {"id": crafted}),
-        lambda: panel.note(ctx, {"spec": crafted, "text": "x"}),
-        lambda: panel.approve(ctx, {"spec": crafted}),
-        lambda: panel.rank(ctx, {"spec": crafted, "before": "12", "version": "x"}),
-        lambda: panel.rank(ctx, {"spec": "12", "before": crafted, "version": "x"}),
-        lambda: panel.rank(ctx, {"spec": "12", "after": crafted, "version": "x"}),
+        lambda: portal_tasks_panel.spec(ctx, {"id": crafted}),
+        lambda: portal_tasks_panel.epic(ctx, {"id": crafted}),
+        lambda: portal_tasks_panel.note(ctx, {"spec": crafted, "text": "x"}),
+        lambda: portal_tasks_panel.approve(ctx, {"spec": crafted}),
+        lambda: portal_tasks_panel.rank(ctx, {"spec": crafted, "before": "12", "version": "x"}),
+        lambda: portal_tasks_panel.rank(ctx, {"spec": "12", "before": crafted, "version": "x"}),
+        lambda: portal_tasks_panel.rank(ctx, {"spec": "12", "after": crafted, "version": "x"}),
     ):
         with pytest.raises(Refused) as caught:
             call()
@@ -417,5 +430,5 @@ def test_a_crafted_spec_id_is_refused_before_it_reaches_the_store(
     assert work.calls == before
 
 
-def test_plain_and_cross_repository_spec_ids_pass(tmp_path: Path, panel: Tasks) -> None:
-    assert panel.spec(_ctx(tmp_path), {"id": "#12"})["id"] == "12"
+def test_plain_and_cross_repository_spec_ids_pass(tmp_path: Path, portal_tasks_panel: Tasks) -> None:
+    assert portal_tasks_panel.spec(_ctx(tmp_path), {"id": "#12"})["id"] == "12"

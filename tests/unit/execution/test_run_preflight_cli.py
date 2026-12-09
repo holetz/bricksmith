@@ -44,7 +44,7 @@ TOTALS = "main.books.totals"
 
 
 @pytest.fixture
-def root(tmp_path: Path) -> Path:
+def run_preflight_cli_root(tmp_path: Path) -> Path:
     path = tmp_path / "catalogs/main/books/tables.py"
     path.parent.mkdir(parents=True)
     path.write_text(textwrap.dedent(PROJECT), encoding="utf-8")
@@ -72,7 +72,7 @@ class Connections:
 
 def run(
     monkeypatch: pytest.MonkeyPatch,
-    root: Path,
+    run_preflight_cli_root: Path,
     *argv: str,
     tables: Mapping[str, Mapping[str, str]] | None,
     access: Connections | Exception,
@@ -88,24 +88,24 @@ def run(
         return access
 
     monkeypatch.setattr(queue_preflight_uc, "connect", connect)
-    return main(["run", "preflight", "--project", str(root), *argv])
+    return main(["run", "preflight", "--project", str(run_preflight_cli_root), *argv])
 
 
 MATCHING = {LEDGER: {"id": "bigint", "amount": "double"}, TOTALS: {"id": "bigint"}}
 
 
 def test_a_clean_plan_prints_ok_and_exits_zero(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    run_preflight_cli_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    assert run(monkeypatch, root, tables=MATCHING, access=Connections(allowed=True)) == EXIT_OK
+    assert run(monkeypatch, run_preflight_cli_root, tables=MATCHING, access=Connections(allowed=True)) == EXIT_OK
     assert capsys.readouterr().out.strip() == "ok"
 
 
 def test_findings_name_task_column_and_connection_as_json(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    run_preflight_cli_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     tables = {**MATCHING, TOTALS: {"id": "string"}}
-    code = run(monkeypatch, root, "--json", tables=tables, access=Connections(allowed=False))
+    code = run(monkeypatch, run_preflight_cli_root, "--json", tables=tables, access=Connections(allowed=False))
     assert code == EXIT_VALIDATION
     payload = json.loads(capsys.readouterr().out)
     assert payload["ok"] is False
@@ -118,17 +118,20 @@ def test_findings_name_task_column_and_connection_as_json(
 
 
 def test_the_selection_limits_what_is_checked(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    run_preflight_cli_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     tables = {**MATCHING, LEDGER: {"id": "int"}}
-    assert run(monkeypatch, root, "--task", TOTALS, tables=tables, access=RuntimeError("never asked")) == EXIT_OK
+    assert (
+        run(monkeypatch, run_preflight_cli_root, "--task", TOTALS, tables=tables, access=RuntimeError("never asked"))
+        == EXIT_OK
+    )
     assert capsys.readouterr().out.strip() == "ok"
 
 
 def test_without_a_workspace_or_spark_the_sides_are_not_checked(
-    root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    run_preflight_cli_root: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    code = run(monkeypatch, root, tables=None, access=MissingExtraError("install bricksmith[sdk]"))
+    code = run(monkeypatch, run_preflight_cli_root, tables=None, access=MissingExtraError("install bricksmith[sdk]"))
     assert code == EXIT_OK
     assert capsys.readouterr().out.splitlines() == [
         "not-checked  schema: no live schema reader was given",

@@ -56,7 +56,7 @@ def spec(title: str, extra: str = "", body: str = "## Problem\n\nx\n") -> str:
 
 
 @pytest.fixture
-def store(make_store: Callable[[dict[str, str]], Path]) -> GitStoreSource:
+def gitstore_store(make_store: Callable[[dict[str, str]], Path]) -> GitStoreSource:
     tasks = "## Tasks\n\n- [x] 1.1 a\n- [ ] 1.2 b\n"
     repo = make_store(
         {
@@ -91,9 +91,9 @@ def test_split_sections() -> None:
     assert split_sections("intro\n## A\n\nx\n## B\ny") == {"A": "x", "B": "y"}
 
 
-def test_specs_with_derived_stages(store: GitStoreSource) -> None:
-    by_id = {s.id: s for s in store.specs()}
-    assert [s.id for s in store.specs()] == ["1", "2", "3", "4", "5"]
+def test_specs_with_derived_stages(gitstore_store: GitStoreSource) -> None:
+    by_id = {s.id: s for s in gitstore_store.specs()}
+    assert [s.id for s in gitstore_store.specs()] == ["1", "2", "3", "4", "5"]
     assert by_id["2"].stage == "archive"
     assert by_id["2"].phase == "archive"
     assert by_id["3"].stage == "captured"
@@ -103,21 +103,21 @@ def test_specs_with_derived_stages(store: GitStoreSource) -> None:
     assert by_id["2"].epic == "1"
 
 
-def test_spec_detail(store: GitStoreSource) -> None:
-    detail = store.spec("4")
+def test_spec_detail(gitstore_store: GitStoreSource) -> None:
+    detail = gitstore_store.spec("4")
     assert detail.ready
     assert not detail.approved
     assert [t.checked for t in detail.tasks] == [True, False]
-    assert store.spec("3").missing[0] == "Proposal"
-    assert store.spec("5").approved
+    assert gitstore_store.spec("3").missing[0] == "Proposal"
+    assert gitstore_store.spec("5").approved
     with pytest.raises(WorkError) as err:
-        store.spec("99")
+        gitstore_store.spec("99")
     assert err.value.code == "sp-not-found"
 
 
-def test_epic_membership_from_tasks(store: GitStoreSource) -> None:
-    assert [e.id for e in store.epics()] == ["1"]
-    epic = store.epic("1")
+def test_epic_membership_from_tasks(gitstore_store: GitStoreSource) -> None:
+    assert [e.id for e in gitstore_store.epics()] == ["1"]
+    epic = gitstore_store.epic("1")
     assert [m.label for m in epic.members] == ["S1", "S2", "S3"]
     s2, s3 = epic.members[1], epic.members[2]
     assert s2.after == ("S1",)
@@ -131,24 +131,24 @@ def test_epic_membership_from_tasks(store: GitStoreSource) -> None:
     assert epic.progress.total == 3
     assert epic.progress.ready == 1
     with pytest.raises(WorkError) as err:
-        store.epic("3")
+        gitstore_store.epic("3")
     assert err.value.code == "work-not-epic"
 
 
-def test_waiting_schedule_activity(store: GitStoreSource) -> None:
-    assert [w.spec for w in store.waiting()] == ["4"]
-    assert store.schedule().nodes == ()
-    events = store.activity()
+def test_waiting_schedule_activity(gitstore_store: GitStoreSource) -> None:
+    assert [w.spec for w in gitstore_store.waiting()] == ["4"]
+    assert gitstore_store.schedule().nodes == ()
+    events = gitstore_store.activity()
     assert events
     assert events[0].kind == "commit"
 
 
-def test_writes_are_refused(store: GitStoreSource) -> None:
+def test_writes_are_refused(gitstore_store: GitStoreSource) -> None:
     for call in (
-        lambda: store.capture("t", "p"),
-        lambda: store.approve("4"),
-        lambda: store.rank("4", before="3"),
-        lambda: store.note("4", "x"),
+        lambda: gitstore_store.capture("t", "p"),
+        lambda: gitstore_store.approve("4"),
+        lambda: gitstore_store.rank("4", before="3"),
+        lambda: gitstore_store.note("4", "x"),
     ):
         with pytest.raises(WorkError) as err:
             call()
