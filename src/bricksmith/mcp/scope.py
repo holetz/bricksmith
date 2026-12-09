@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import BricksmithError, ValidationError
+from bricksmith.mcp.sqlguard import line_comment_end
 from bricksmith.storage.sql import literal, quote
 
 if TYPE_CHECKING:
@@ -28,6 +29,10 @@ TABLE = re.compile(r"^[A-Za-z0-9_]+(\.[A-Za-z0-9_]+){0,2}$")
 COLUMN = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 #: SQL comments: blocks and lines.
 _COMMENT = re.compile(r"/\*.*?\*/|--[^\n]*", re.DOTALL)
+#: A line comment per the Spark lexer: it ends at ``\r`` or ``\n`` and continues over a backslash-newline.
+_SPARK_COMMENT = re.compile(r"--(?:\\\n|[^\r\n])*")
+#: SQL comments with line comments read per the Spark lexer; a further reading beside ``_COMMENT``.
+_SPARK_COMMENTS = re.compile(r"/\*.*?\*/|--(?:\\\n|[^\r\n])*", re.DOTALL)
 #: Whitespace around a dot of a qualified name.
 _DOT = re.compile(r"\s*\.\s*")
 #: Identifier chains in normalized SQL: plain words, and words with hyphens as a back-quoted name may carry.
@@ -83,6 +88,18 @@ def _quoted(statement: str, i: int, *, raw: bool, strict: bool) -> tuple[str, in
         return (value.replace("``", "`") if mark == "`" else value), end + 1
 
 
+def _comment_end(statement: str, start: int, *, strict: bool) -> int:
+    """Return where the line comment at ``start`` ends; strict refuses one read two ways, lenient reads it as Spark."""
+    end = line_comment_end(statement, start)
+    if end is not None:
+        return end
+    if strict:
+        reason = "a line comment read two ways"
+        raise _refused(reason)
+    match = _SPARK_COMMENT.match(statement, start)
+    return match.end() if match else len(statement)
+
+
 def _lex(statement: str, *, strict: bool = True) -> list[_Token]:
     """Split ``statement`` into tokens; strict refuses unterminated text, lenient lets it run to the end."""
     tokens: list[_Token] = []
@@ -92,8 +109,7 @@ def _lex(statement: str, *, strict: bool = True) -> list[_Token]:
         if char.isspace():
             i += 1
         elif statement.startswith("--", i):
-            end = statement.find("\n", i)
-            end = n if end < 0 else end
+            end = _comment_end(statement, i, strict=strict)
             tokens.append(_Token("comment", statement[i + 2 : end], i, end))
             i = end
         elif statement.startswith("/*", i):
@@ -322,15 +338,16 @@ def _matches(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
 
 
 def _readings(statement: str) -> tuple[str, ...]:
-    """Return every case-folded reading of ``statement`` a table name may hide in.
+    r"""Return every case-folded reading of ``statement`` a table name may hide in.
 
     The text is read with and without its comments (a comment marker may sit inside a string literal, which a text
-    check cannot tell apart), and with identifier quotes dropped or turned into spaces, whitespace around dots
-    collapsed. Matching on all of them only ever adds refusals.
+    check cannot tell apart), with line comments ended at the first ``\n`` and again per the Spark lexer, and with
+    identifier quotes dropped or turned into spaces, whitespace around dots collapsed. Matching on all of them only
+    ever adds refusals.
     """
     return tuple(
         _DOT.sub(".", text.replace("`", mark).replace('"', mark)).casefold()
-        for text in (statement, _COMMENT.sub(" ", statement))
+        for text in (statement, _COMMENT.sub(" ", statement), _SPARK_COMMENTS.sub(" ", statement))
         for mark in ("", " ")
     )
 
