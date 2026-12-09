@@ -7,11 +7,15 @@ coverage and in random order. These tests pin that shape so a later edit cannot 
 
 from __future__ import annotations
 
+import re
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 import yaml
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 pytestmark = pytest.mark.contract
 
@@ -56,3 +60,38 @@ def test_the_kernel_job_verifies_the_distributions_that_ship_its_jar() -> None:
     assert runs.index("uv build") > build
     assert runs.index("python3 scripts/verify_dist.py --dist dist --require-kernel") > runs.index("uv build")
     assert not any("upload-artifact" in step.get("uses", "") for step in _jobs()["kernel"]["steps"])
+
+
+def _checks_steps() -> list[dict[str, Any]]:
+    return _jobs()["checks"]["steps"]
+
+
+def _step_index(predicate: Callable[[dict[str, Any]], bool]) -> int:
+    return next(i for i, step in enumerate(_checks_steps()) if predicate(step))
+
+
+def test_the_playwright_install_is_cached_and_needs_no_apt_fetch_on_a_warm_cache() -> None:
+    """Spec 523: a slow Ubuntu mirror took the apt step from 20 s to 571 s, so the .debs and the browser are cached."""
+    steps = _checks_steps()
+    cache = _step_index(lambda s: s.get("uses", "").startswith("actions/cache@"))
+    install = _step_index(lambda s: s.get("run") == "scripts/ci_playwright_deps.sh")
+    tests = _step_index(lambda s: "pytest" in s.get("run", ""))
+    assert cache < install < tests
+    # Pinned by a full commit SHA with the version as a comment, like every action this spec adds.
+    uses = steps[cache]["uses"]
+    assert re.fullmatch(r"actions/cache@[0-9a-f]{40}", uses), uses
+    assert re.search(rf"{re.escape(uses)} # v\d+", WORKFLOW.read_text(encoding="utf-8"))
+    # Both the browser and the apt archives are restored, keyed on the Playwright version.
+    assert {"~/.cache/ms-playwright", "~/.cache/apt-archives"} <= set(steps[cache]["with"]["path"].split())
+    assert "steps.playwright.outputs.version" in steps[cache]["with"]["key"]
+    assert any(s.get("id") == "playwright" for s in steps[:cache])
+    # No step installs the system libraries through an uncached apt download, and the script never skips a failure.
+    assert not any("--with-deps" in run for run in _runs("checks"))
+    script = (WORKFLOW.parents[2] / "scripts" / "ci_playwright_deps.sh").read_text(encoding="utf-8")
+    assert "set -euo pipefail" in script
+    assert "--no-download" in script
+
+
+def test_a_missing_browser_library_still_fails_the_suite_loudly() -> None:
+    tests = _checks_steps()[_step_index(lambda s: "pytest" in s.get("run", ""))]
+    assert tests["env"]["BRICKSMITH_REQUIRE_BROWSER"] == "1"
