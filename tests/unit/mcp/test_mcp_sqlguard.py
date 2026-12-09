@@ -72,3 +72,33 @@ def test_wrap_caps_rows_and_survives_a_trailing_comment() -> None:
     for bad in (0, MAX_ROWS + 1):
         with pytest.raises(ValidationError, match="limit"):
             wrap("SELECT 1", bad)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SELECT 1 -- c\rUNION ALL SELECT 1; DELETE FROM main.raw.secret",
+        "SELECT 1 -- c\rUNION ALL SELECT 1",
+        "SELECT 1 -- c\\\n; DELETE FROM t\n",
+        "SELECT 1 -- c\\\nFROM t",
+    ],
+)
+def test_a_line_comment_read_two_ways_is_refused(text: str) -> None:
+    # Spark ends a line comment at \r or \n, continued over a backslash-newline; the first \n is the other reading.
+    with pytest.raises(ValidationError, match="query refused") as raised:
+        guard_select(text)
+    assert "a line comment read two ways" in raised.value.message
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("SELECT 1 -- c\r\nFROM t", "SELECT 1 -- c\r\nFROM t"),
+        ("SELECT 1 -- c\r", "SELECT 1 -- c"),
+        ("SELECT 1 -- c\\", "SELECT 1 -- c\\"),
+        ("SELECT 1 -- c\\\r\nFROM t", "SELECT 1 -- c\\\r\nFROM t"),
+        ("SELECT 1 -- a \\ b\nFROM t", "SELECT 1 -- a \\ b\nFROM t"),
+    ],
+)
+def test_a_line_comment_both_readings_agree_on_is_accepted(text: str, expected: str) -> None:
+    assert guard_select(text) == expected
