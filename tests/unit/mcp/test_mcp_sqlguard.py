@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import random
+import re
+
 import pytest
 
 from bricksmith.errors import ValidationError
-from bricksmith.mcp.sqlguard import MAX_ROWS, guard_select, skeleton, wrap
+from bricksmith.mcp.sqlguard import MAX_ROWS, REFUSED, guard_select, skeleton, wrap
 
 
 @pytest.mark.parametrize(
@@ -102,3 +105,63 @@ def test_a_line_comment_read_two_ways_is_refused(text: str) -> None:
 )
 def test_a_line_comment_both_readings_agree_on_is_accepted(text: str, expected: str) -> None:
     assert guard_select(text) == expected
+
+
+# The guard before line comments ended at \r, frozen as the oracle: whatever it refuses must stay refused.
+_ORACLE_WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _oracle_refuses(text: str) -> bool:
+    out, i, n = [], 0, len(text)
+    while i < n:
+        char = text[i]
+        if text.startswith("--", i):
+            end = text.find("\n", i)
+            end = n if end < 0 else end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            if end < 0:
+                return True
+            end += 2
+        elif char in "'\"`":
+            end = i + 1
+            while end < n and text[end] != char:
+                end += 2 if text[end] == "\\" and char != "`" else 1
+            if end >= n:
+                return True
+            end += 1
+        else:
+            out.append(char)
+            i += 1
+            continue
+        out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
+        i = end
+    blank = "".join(out).rstrip()
+    blank = blank.removesuffix(";")
+    words = [w.upper() for w in _ORACLE_WORD.findall(blank)]
+    return ";" in blank or not words or words[0] not in ("SELECT", "WITH") or bool(set(words) & REFUSED)
+
+
+_PIECES = (
+    "SELECT", "WITH", "1", "t", "FROM", "UNION ALL", "DELETE", "DROP", "x", ";", ",", "(", ")", "'", '"', "`", "--",
+    "/*", "*/", "\n", "\r", "\r\n", "\\", "\\\n", "\\\r\n", " ", "", "-- c\r", "-- c\\\n", "'a'", "`b`",
+)  # fmt: skip
+
+
+def test_no_statement_the_frozen_guard_refuses_is_accepted() -> None:
+    draw = random.Random(505)  # noqa: S311 - a fixed corpus, not a secret
+    refused, accepted = 0, []
+    for _ in range(20000):
+        pieces = [draw.choice(_PIECES) for _ in range(draw.randint(1, 10))]
+        sql = draw.choice(("", " ")).join(pieces)
+        if not _oracle_refuses(sql):
+            continue
+        refused += 1
+        try:
+            guard_select(sql)
+        except ValidationError:
+            pass
+        else:
+            accepted.append(sql)
+    assert accepted == []
+    assert refused > 20000 // 4
