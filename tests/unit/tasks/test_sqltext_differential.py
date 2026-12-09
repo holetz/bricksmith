@@ -7,6 +7,9 @@ corpus, every statement it made ``failed`` or ``not_verified`` is still not ``pa
 misplaced its literal, so its refusal was an accident, and passing it reads nothing outside the scope. Every
 statement built only from recognised shapes that passed before still passes.
 
+Spec 503 adds a FROM after ``distinct`` and line comments read by the Spark lexer (ended at ``\\r``, continued over a
+backslash-newline): narrowing only, so the same two properties hold over those shapes.
+
 Run: ``uv run pytest tests/unit/tasks/test_sqltext_differential.py -q``.
 """
 
@@ -19,6 +22,7 @@ import itertools
 from bricksmith.consumption import Consumer, KindConfig, check_consumer
 from tests.unit.tasks import sqltext_before
 from tests.unit.tasks.test_sqltext_allowlist import LEXICAL_HOLES, RECOGNISED, SOURCE_HOLES
+from tests.unit.tasks.test_sqltext_distinct_comments import COMMENT_HOLES, DISTINCT_HOLES
 from tests.unit.tasks.test_sqltext_fail_closed import HOLES as FAIL_CLOSED_HOLES
 from tests.unit.tasks.test_sqltext_fail_closed import PASSING as FAIL_CLOSED_PASSING
 from tests.unit.tasks.test_sqltext_unresolved_reads import AFTER_JOIN, STILL_PASSING, UNRESOLVED
@@ -26,7 +30,16 @@ from tests.unit.tasks.test_sqltext_unresolved_reads import AFTER_JOIN, STILL_PAS
 SCOPES = ("main.ok",)
 INSIDE = ("main.ok.t", "`main`.`ok`.`t`", "{{ref:main.ok.t}}", "IDENTIFIER('main.ok.t')", "{{main.ok.t}}")
 OUTSIDE = ("main.raw.secret", "`main`.raw.secret", "{{ref:main.raw.secret}}", "IDENTIFIER('main.raw.secret')")
-SELECTS = ("a", "a, 'x' AS s", "a /* c */", "a -- c\n", "a, 'it''s' AS s", 'a, "q" AS s', "a, 'it\\'s' AS s")
+SELECTS = (
+    "a",
+    "a, 'x' AS s",
+    "a /* c */",
+    "a -- c\n",
+    "a -- c\r\n",
+    "a, 'it''s' AS s",
+    'a, "q" AS s',
+    "a, 'it\\'s' AS s",
+)
 ALIASES = ("", " x", " AS x", " AS x (a, b)", " x (a)", " `x`")
 TAILS = ("", " WHERE a = 1", " ORDER BY a", " LIMIT 3", " QUALIFY a = 1", ";", " WHERE a IN (SELECT a FROM main.ok.t)")
 #: What may follow the first source before a second one: recognised forms and every form the reviews found.
@@ -53,6 +66,25 @@ SECOND = (
     " WHERE a IN (TABLE {out})",
     " WHERE EXISTS (SELECT 1 FROM {out})",
     "",
+)
+#: What may end a line comment: the Spark lexer ends it at ``\r`` or ``\n`` and continues it over a backslash-newline.
+LINE_ENDS = ("\n", "\r\n", "\r", "\\\n", "\\\r\n", " \\ \n")
+#: What may follow a line comment's end: a second source, or a bracketed comment that hides one from one reading.
+AFTER_COMMENT = (
+    ", {out}",
+    " JOIN {out} ON 1 = 1",
+    "/* {nl} , {out} */",
+    "FROM {out}",
+    " WHERE EXISTS (SELECT 1 FROM {out})",
+)
+#: A FROM written after ``distinct``: an alias, a field, a set quantifier and the comparison.
+DISTINCT_SHAPES = (
+    "SELECT a AS distinct FROM {out} WHERE EXISTS (SELECT 1 FROM {inside})",
+    "SELECT t.distinct FROM {out} t WHERE EXISTS (SELECT 1 FROM {inside})",
+    "SELECT is distinct FROM {out}, {inside}",
+    "SELECT a FROM {inside} UNION DISTINCT FROM {out} SELECT a",
+    "SELECT a FROM {inside} WHERE a IS DISTINCT FROM b",
+    "SELECT a FROM {inside} WHERE a IS NOT DISTINCT FROM (SELECT b FROM {out})",
 )
 QUOTES = ("'\\''", '"\\""', "'\\\\'", "r'\\'", "''''")
 
@@ -93,12 +125,31 @@ def _adversarial() -> list[str]:
     ]
     corpus += [f"SELECT a /* /* */ FROM main.ok.t -- */ FROM {out}" for out in OUTSIDE]
     corpus += [f"WITH c AS (SELECT a FROM main.ok.t) TABLE {out}" for out in OUTSIDE]
-    return [*corpus, *LEXICAL_HOLES, *SOURCE_HOLES, *FAIL_CLOSED_HOLES, *UNRESOLVED, *AFTER_JOIN]
+    corpus += [
+        f"SELECT a {head}-- c{end}{after.format(out=out, nl=nl)}"
+        for head, end, after, out, nl in itertools.product(
+            ("", "FROM main.ok.t "), LINE_ENDS, AFTER_COMMENT, OUTSIDE[:2], LINE_ENDS[:3]
+        )
+    ]
+    corpus += [
+        shape.format(out=out, inside=inside)
+        for shape, out, inside in itertools.product(DISTINCT_SHAPES, OUTSIDE, INSIDE[:3])
+    ]
+    return [
+        *corpus,
+        *LEXICAL_HOLES,
+        *SOURCE_HOLES,
+        *FAIL_CLOSED_HOLES,
+        *UNRESOLVED,
+        *AFTER_JOIN,
+        *DISTINCT_HOLES,
+        *COMMENT_HOLES,
+    ]
 
 
 def _lexically_moved(sql: str) -> bool:
     """Tell whether the documented lexical rules may end a literal or comment elsewhere than the frozen reader."""
-    return "\\" in sql or sql.count("/*") > 1
+    return "\\" in sql or "\r" in sql or sql.count("/*") > 1
 
 
 def _names_outside(sql: str) -> bool:
@@ -128,5 +179,11 @@ def test_recognised_shapes_that_passed_before_still_pass() -> None:
 
 def test_the_problem_statements_passed_before_and_are_refused_now() -> None:
     problem = (*LEXICAL_HOLES[:1], LEXICAL_HOLES[2], *SOURCE_HOLES)
+    assert [sqltext_before.verdict(sql, SCOPES) for sql in problem] == ["passed"] * len(problem)
+    assert "passed" not in [_verdict(sql) for sql in problem]
+
+
+def test_the_503_problem_statements_passed_before_and_are_refused_now() -> None:
+    problem = (*DISTINCT_HOLES[:2], *COMMENT_HOLES)  # the statements of the 503 Problem
     assert [sqltext_before.verdict(sql, SCOPES) for sql in problem] == ["passed"] * len(problem)
     assert "passed" not in [_verdict(sql) for sql in problem]
