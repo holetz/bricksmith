@@ -44,10 +44,11 @@ class MilestonesMissingError(ValidationError):
 
     code = "milestones_missing"
 
-    def __init__(self, period: str, missing: Sequence[str]) -> None:
-        """Name the period and every missing milestone."""
-        self.period, self.missing = period, tuple(missing)
-        super().__init__(f"period {period} is missing required milestones: {', '.join(self.missing)}")
+    def __init__(self, period: str, missing: Sequence[str], reasons: Sequence[str] = ()) -> None:
+        """Name the period and every missing milestone, and why a declared one was closed when that is known."""
+        self.period, self.missing, self.reasons = period, tuple(missing), tuple(reasons)
+        text = f"period {period} is missing required milestones: {', '.join(self.missing)}"
+        super().__init__("; ".join([text, *self.reasons]))
 
 
 @dataclass(frozen=True)
@@ -105,7 +106,7 @@ class MilestoneEntry:
 
     def line(self) -> str:
         """Return the one-line text form."""
-        when = datetime.fromtimestamp(self.at, tz=UTC).isoformat(timespec="seconds")
+        when = _iso(self.at)
         target = f" (undoes {self.undoes})" if self.undoes else ""
         return f"{when}  {self.action:<7}  {self.milestone}  by {self.author}{target}: {self.evidence}"
 
@@ -148,32 +149,69 @@ class MemoryMilestoneLedger:
         return [e for e in self._entries if e.period == period]
 
 
+def plausible(at: float) -> bool:
+    """Return whether ``at`` is a time a clock could have stamped: finite and representable as a UTC instant."""
+    try:
+        datetime.fromtimestamp(at, tz=UTC)
+    except (OverflowError, OSError, ValueError):
+        return False
+    return True
+
+
+def _iso(at: float) -> str:
+    if not plausible(at):
+        return f"unrepresentable time ({at!r})"
+    return datetime.fromtimestamp(at, tz=UTC).isoformat(timespec="seconds")
+
+
+def _clock(entry: MilestoneEntry) -> tuple[float, str]:
+    """Order by clock, an implausible time ranking as the earliest: it never wins an order, only loses one."""
+    return (entry.at if plausible(entry.at) else -math.inf, entry.entry_id)
+
+
 def ordered(entries: Iterable[MilestoneEntry]) -> list[MilestoneEntry]:
-    """Return ``entries`` in ledger order: by time, then by entry id."""
-    return sorted(entries, key=lambda e: (e.at, e.entry_id))
+    """Return ``entries`` by time, then by entry id; an implausible time ranks first and never orders the rest."""
+    return sorted(entries, key=_clock)
 
 
 def standing(entries: Iterable[MilestoneEntry]) -> dict[str, MilestoneEntry]:
     """Return each milestone that stands, mapped to the declaration that made it stand.
 
-    A declaration makes its milestone stand; an undo whose ``undoes`` is that declaration cancels it, wherever it falls
-    in time (the undo names its target, so clock skew between declarers cannot cancel the wrong one). A cancelled
-    declaration that is later in ledger order than the one standing removes it: undoing the latest declaration closes
-    the gate however many uncancelled declarations came before it (fail closed). :func:`declare` stamps a new
-    declaration after every entry already recorded for its milestone, so a declaration made after an undo is never
-    ordered before the declaration that was cancelled.
+    ``entries`` come in ledger order, as the store gives them. A declaration makes its milestone stand; an undo whose
+    ``undoes`` is that declaration cancels it, wherever it falls in time (the undo names its target, so clock skew
+    between declarers cannot cancel the wrong one). Among uncancelled declarations the later clock wins, an implausible
+    time never winning. A cancelled declaration removes the declaration standing when that one was recorded before its
+    undo: undoing the latest declaration closes the gate however many uncancelled declarations came before it (fail
+    closed). A declaration recorded after the undo is a re-declaration and stands whatever clock it carries.
     """
-    found = ordered(entries)
-    cancelled = {e.undoes for e in found if e.action == UNDO}
+    return _fold(list(entries))[0]
+
+
+def closed_reasons(entries: Iterable[MilestoneEntry]) -> list[str]:
+    """Return why each milestone the fold closed was closed, for a refusal to say."""
+    return list(_fold(list(entries))[1].values())
+
+
+def _fold(given: list[MilestoneEntry]) -> tuple[dict[str, MilestoneEntry], dict[str, str]]:
+    position = {e.entry_id: i for i, e in enumerate(given)}
+    undone_at = {e.undoes: position[e.entry_id] for e in given if e.action == UNDO}
     current: dict[str, MilestoneEntry] = {}
-    for entry in found:
+    closed: dict[str, str] = {}
+    for entry in ordered(given):
         if entry.action != DECLARE:
             continue
-        if entry.entry_id in cancelled:
-            current.pop(entry.milestone, None)
-        else:
+        if entry.entry_id not in undone_at:
             current[entry.milestone] = entry
-    return current
+            closed.pop(entry.milestone, None)
+            continue
+        held = current.get(entry.milestone)
+        if held is not None and position[held.entry_id] < undone_at[entry.entry_id]:
+            del current[entry.milestone]
+            closed[entry.milestone] = (
+                f"milestone {entry.milestone} is closed: declaration {entry.entry_id} was undone while declaration "
+                f"{held.entry_id} was already recorded, and their order cannot be told apart"
+            )
+    return current, closed
 
 
 @dataclass(frozen=True)
@@ -212,7 +250,7 @@ def declare(  # noqa: PLR0913 - the ledger, the milestone and the declarer's inp
         msg = f"milestone {milestone} already stands for period {period} (entry {held.entry_id}, by {held.author})"
         raise MilestoneError(msg)
     at = _now(now)
-    seen = [e.at for e in ledger.entries(period) if e.milestone == milestone]
+    seen = [e.at for e in ledger.entries(period) if e.milestone == milestone and plausible(e.at)]
     if seen and at <= max(seen):
         at = math.nextafter(max(seen), math.inf)
     entry = MilestoneEntry(period, milestone, DECLARE, author, at, evidence, uuid.uuid4().hex)
@@ -266,8 +304,15 @@ class MilestoneGate:
         found = standing(self.ledger.entries(self.period))
         return [m for m in dict.fromkeys(self.required) if m not in found]
 
+    def reasons(self) -> list[str]:
+        """Return why a required milestone was closed rather than never declared, when the ledger can say."""
+        entries = self.ledger.entries(self.period)
+        found = standing(entries)
+        closed = _fold(list(entries))[1]
+        return [closed[m] for m in dict.fromkeys(self.required) if m not in found and m in closed]
+
     def require(self) -> None:
         """Raise :class:`MilestonesMissingError` naming every missing milestone; return when all stand."""
         missing = self.missing()
         if missing:
-            raise MilestonesMissingError(self.period, missing)
+            raise MilestonesMissingError(self.period, missing, self.reasons())

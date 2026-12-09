@@ -77,8 +77,9 @@ def _status(args: argparse.Namespace) -> int:
     from bricksmith.runner.milestones import MilestoneGate, ordered, standing  # noqa: PLC0415
 
     ledger = ledger_factory(args)
-    entries = ordered(ledger.entries(args.period))
-    found = standing(entries)
+    stored = ledger.entries(args.period)
+    entries = ordered(stored)
+    found = standing(stored)  # store order is the evidence after an undo
     missing = MilestoneGate(ledger, args.period, tuple(args.require)).missing()
     payload: dict[str, object] = {
         "period": args.period,
