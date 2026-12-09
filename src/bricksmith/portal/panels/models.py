@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.models import Registry
     from bricksmith.portal.panel import PortalContext, Read
-    from bricksmith.portal.work import WorkSource
+    from bricksmith.portal.work.source import WorkSource
 
 MAX_REASON = 2_000
 
@@ -92,7 +92,7 @@ class Models(Panel):
         """Return the work source of the project."""
         if self._work is not None:
             return self._work(ctx)
-        from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.factory import open_work_source  # noqa: PLC0415 - loaded where used
 
         return open_work_source(ctx.project)
 
@@ -166,7 +166,7 @@ class Models(Panel):
         name = name.strip()
         found = self.detail(ctx, {"name": name})
         title, problem = models.review_text(name, found, " ".join(reason.split()))
-        from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
 
         try:
             done = self.work(ctx).capture(title, problem)

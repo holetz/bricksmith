@@ -13,7 +13,7 @@ from bricksmith.params import expand_periods
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.params import DateWindow
     from bricksmith.runner.io import TableIO
 

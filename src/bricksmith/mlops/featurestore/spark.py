@@ -107,7 +107,7 @@ def check_frame(frame: DataFrame, definition: FeatureTable) -> DataFrame:
 
 def read_pinned(spark: SparkSession, table: str) -> tuple[DataFrame, int | None]:
     """Read ``table`` at its current Delta version and return the frame with that version (``None``: unversioned)."""
-    from bricksmith.storage import current_version  # noqa: PLC0415 - keep the import light
+    from bricksmith.storage.history import current_version  # noqa: PLC0415 - keep the import light
     from bricksmith.storage.sql import quote  # noqa: PLC0415
 
     version = current_version(spark, table)

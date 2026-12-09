@@ -183,7 +183,7 @@ def validate_prediction_frame(frame: Any, spec: ModelSpec, *, as_of: object) -> 
 
 def table_versions(spark: Any, names: list[str]) -> dict[str, int | None]:  # noqa: ANN401
     """Return the current Delta version of each table (None when it is not a Delta table)."""
-    from bricksmith.storage import current_version  # noqa: PLC0415
+    from bricksmith.storage.history import current_version  # noqa: PLC0415
 
     return {name: current_version(spark, name) for name in names}
 

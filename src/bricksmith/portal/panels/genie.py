@@ -127,7 +127,7 @@ class Genie(Panel):
     def work(self, ctx: PortalContext) -> Capture:
         """Return the work source of the project (opened once)."""
         if self._work is None:
-            from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+            from bricksmith.portal.work.factory import open_work_source  # noqa: PLC0415 - loaded where used
 
             self._work = open_work_source(ctx.project)
         return self._work
@@ -228,7 +228,7 @@ class Genie(Panel):
 
     def _capture(self, ctx: PortalContext, fields: Mapping[str, str], cls: str) -> str:
         """Capture the spec a ``fix`` asks for through the work source; a refusal stops the triage."""
-        from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
 
         if ctx.extras.get("read_only") or ctx.role == "viewer":
             raise Refused(403, "writes are unavailable here")
@@ -260,7 +260,7 @@ class Genie(Panel):
         return {"class": parse_class(answer), "raw": answer[:300]}
 
     def _default_suggest(self, ctx: PortalContext, text: str) -> str:
-        from bricksmith.ai import Message  # noqa: PLC0415 - kept off the root import
+        from bricksmith.ai.base import Message  # noqa: PLC0415 - kept off the root import
         from bricksmith.ai.config import load_ai_config, make_provider  # noqa: PLC0415
 
         config = load_ai_config(ctx.project).select(settings(ctx).get("provider"))

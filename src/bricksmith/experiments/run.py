@@ -9,9 +9,9 @@ from typing import TYPE_CHECKING
 from bricksmith.experiments.errors import ExperimentError
 from bricksmith.experiments.isolation import IsolationPlan, plan_isolation
 from bricksmith.experiments.store import ExperimentIO
-from bricksmith.plan import Authorization
-from bricksmith.quality import GatePolicy, RegressionReport, build_regression_report
-from bricksmith.runner import RetryPolicy, RunReport, run_plan
+from bricksmith.plan.model import Authorization
+from bricksmith.quality.regression import GatePolicy, RegressionReport, build_regression_report
+from bricksmith.runner.execute import RetryPolicy, run_plan
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from bricksmith.experiments.evidence import Evidence
     from bricksmith.experiments.store import ExperimentStore
     from bricksmith.runner.io import TableIO
+    from bricksmith.runner.report import RunReport
 
 
 @dataclass(frozen=True)

@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from bricksmith.context import ExecutionContext
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.mlops.store import ModelStore
 
 
@@ -49,7 +49,7 @@ def locate(args: argparse.Namespace) -> Located:
 
     A segmented model needs ``--segment``: its tasks are that segment's nodes and its name ``<model>__<segment>``.
     """
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.mlops.spec import segment_model_name  # noqa: PLC0415
     from bricksmith.mlops.store import registered_name  # noqa: PLC0415
 
@@ -93,8 +93,9 @@ def _store(located: Located) -> ModelStore:
 
 
 def _train(args: argparse.Namespace) -> int:
-    from bricksmith.plan import build_plan  # noqa: PLC0415
-    from bricksmith.runner import apply_plan, default_table_io  # noqa: PLC0415
+    from bricksmith.plan.build import build_plan  # noqa: PLC0415
+    from bricksmith.runner.execute import apply_plan  # noqa: PLC0415
+    from bricksmith.runner.io import default_table_io  # noqa: PLC0415
 
     found = locate(args)
     if found.train_task is None:

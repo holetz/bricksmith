@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from bricksmith.dab.jobs import Findings
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 #: The ``serialized_space`` schema version this renderer writes.
 SPACE_VERSION: Final = 2

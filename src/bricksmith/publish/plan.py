@@ -31,7 +31,7 @@ from bricksmith.tasks.project import PROJECT_FILE
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
     from bricksmith.runner.report import RunReport
 
 #: The group of every staged table of the run, used when no group is named.

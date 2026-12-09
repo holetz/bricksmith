@@ -251,7 +251,7 @@ def guard(root: Path | str, base_ref: str, consumers: Mapping[str, Iterable[str]
     Besides published columns, a view that disappears while a task read or an entry of ``consumers`` (a label mapped
     to the logical names it reads, such as :func:`bricksmith.dashboards.reads`) still names it is a violation.
     """
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when the guard runs
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - discovery only when the guard runs
 
     project = Path(root).resolve()
     with tempfile.TemporaryDirectory(prefix="bricksmith-guard-") as scratch:

@@ -6,12 +6,14 @@ import threading
 from typing import TYPE_CHECKING, Protocol
 
 from bricksmith.experiments.errors import ExperimentError, IsolationError
-from bricksmith.quality import ComparisonReport, Tolerance, compare_rows, plan_comparison
+from bricksmith.quality.plan import Tolerance, plan_comparison
+from bricksmith.quality.rows import compare_rows
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.experiments.revision import CompareSpec
+    from bricksmith.quality.report import ComparisonReport
     from bricksmith.runner.io import TableIO
 
 

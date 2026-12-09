@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from bricksmith.dab.jobs import JobEdge
     from bricksmith.dab.model import JobResource, JobTask, ResourceSet
     from bricksmith.dab.spec import ArtifactSpec, BundleSettings, UnitSpec
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 
 @dataclass(frozen=True)

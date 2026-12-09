@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from bricksmith.context import ExecutionContext
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
     from bricksmith.runner.fingerprint import FingerprintSource
     from bricksmith.runner.launcher import LauncherSettings
     from bricksmith.runner.proof import LadderResult
@@ -158,7 +158,7 @@ def _submit(args: argparse.Namespace) -> int:
 
 def _gaps(args: argparse.Namespace) -> int:
     from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
-    from bricksmith.graph import load_graph  # noqa: PLC0415
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415
     from bricksmith.params import parse_period_argument  # noqa: PLC0415
     from bricksmith.runner.periods import find_gaps  # noqa: PLC0415
 
@@ -180,7 +180,7 @@ def _gaps(args: argparse.Namespace) -> int:
 
 
 def _replay(args: argparse.Namespace) -> int:
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.runner.replay import replay_plan  # noqa: PLC0415
     from bricksmith.runner.report import RunReport  # noqa: PLC0415
 
@@ -212,7 +212,7 @@ source_factory: Callable[[argparse.Namespace], FingerprintSource] = _spark_sourc
 
 def _stale(args: argparse.Namespace) -> int:
     from bricksmith.cli.common import emit  # noqa: PLC0415 - keeps parser construction light
-    from bricksmith.graph import load_graph  # noqa: PLC0415
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415
     from bricksmith.runner.fingerprint import (  # noqa: PLC0415
         DEFAULT_DIR,
         FileFingerprintStore,

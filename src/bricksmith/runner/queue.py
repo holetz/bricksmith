@@ -55,7 +55,7 @@ if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.ops.events import RunEvents
     from bricksmith.ops.notify import AlertNotifier
-    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.runner.ceiling import TaskCeilings
     from bricksmith.runner.fingerprint import FingerprintRecorder
     from bricksmith.runner.io import TableIO

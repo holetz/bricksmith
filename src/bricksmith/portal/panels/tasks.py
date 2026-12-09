@@ -21,7 +21,8 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from bricksmith.portal.panel import PortalContext, Read
-    from bricksmith.portal.work import SpecSummary, WorkSource
+    from bricksmith.portal.work.models import SpecSummary
+    from bricksmith.portal.work.source import WorkSource
 
 #: The derived stages of an open spec, in board order; any other stage gets a column after these.
 STAGES = ("captured", "proposed", "designed", "ready", "approved", "executing", "blocked")
@@ -82,7 +83,7 @@ def _spec_ref(value: object, name: str = "id") -> str:
 
 def _refuse(error: Exception) -> NoReturn:
     """Turn a work-source error into the HTTP refusal the screen shows."""
-    from bricksmith.portal.work import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
+    from bricksmith.portal.work.source import WorkConflictError, WorkError  # noqa: PLC0415 - loaded where used
 
     if isinstance(error, WorkConflictError):
         raise Refused(409, f"the store changed since you loaded it ({error.code}); reload and try again") from error
@@ -129,7 +130,7 @@ class Tasks(Panel):
         if self._source is not None:
             return self._source
         if ctx.project not in self._opened:
-            from bricksmith.portal.work import open_work_source  # noqa: PLC0415 - loaded where used
+            from bricksmith.portal.work.factory import open_work_source  # noqa: PLC0415 - loaded where used
 
             self._opened[ctx.project] = open_work_source(ctx.project)
         return self._opened[ctx.project]
@@ -138,7 +139,7 @@ class Tasks(Panel):
         """Return why no work source can open: neither a launcher nor a store branch."""
         if self._source is not None:
             return None
-        from bricksmith.portal.work import resolve_launcher  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.cli import resolve_launcher  # noqa: PLC0415 - loaded where used
 
         if resolve_launcher(ctx.project) is not None or _store_sha(ctx.project):
             return None
@@ -149,7 +150,7 @@ class Tasks(Panel):
         return _store_sha(ctx.project)
 
     def _rights(self, ctx: PortalContext) -> dict[str, Any]:
-        from bricksmith.portal.work import GitStoreSource  # noqa: PLC0415 - loaded where used
+        from bricksmith.portal.work.gitstore import GitStoreSource  # noqa: PLC0415 - loaded where used
 
         fallback = isinstance(self.work(ctx), GitStoreSource)
         writable = not ctx.extras.get("read_only") and not fallback and ctx.role != "viewer"

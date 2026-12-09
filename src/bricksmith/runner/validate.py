@@ -22,7 +22,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.context import ExecutionContext
-    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.runner.io import TableIO
     from bricksmith.tasks.base import Task
 

@@ -49,7 +49,7 @@ def _history(path: str | None, known: set[str]) -> dict[str, list[float]] | None
 
 def _export(args: argparse.Namespace) -> int:
     from bricksmith.description.export import export_project  # noqa: PLC0415 - keeps parser construction light
-    from bricksmith.graph import load_graph  # noqa: PLC0415
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415
 
     context = context_from_args(args) if getattr(args, "target", None) else None
     known = {task.id for task in load_graph(args.project, context=context).tasks} if args.history else set()
@@ -75,7 +75,7 @@ def _export(args: argparse.Namespace) -> int:
 
 
 def _check(args: argparse.Namespace) -> int:
-    from bricksmith.description import load_description  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.description.model import load_description  # noqa: PLC0415 - keeps parser construction light
 
     description = load_description(Path(args.file))
     counts = {
@@ -90,7 +90,7 @@ def _check(args: argparse.Namespace) -> int:
 
 
 def _schema(_args: argparse.Namespace) -> int:
-    from bricksmith.description import description_schema  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.description.schema import description_schema  # noqa: PLC0415 - keeps parser construction light
 
     sys.stdout.write(json.dumps(description_schema(), indent=2, sort_keys=True) + "\n")
     return EXIT_OK

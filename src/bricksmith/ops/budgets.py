@@ -16,7 +16,7 @@ from bricksmith.plan.model import RUN
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
 
 PROJECT_FILE = "bricksmith.toml"
 MAINTENANCE_OPERATIONS = frozenset({"cluster", "optimize", "vacuum"})

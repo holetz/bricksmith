@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
     from bricksmith.dab.spec import BundleSettings
-    from bricksmith.graph import TaskGraph, TaskNode
+    from bricksmith.graph.model import TaskGraph, TaskNode
 
 #: The wheel's console script that runs ``bricksmith.runner.entrypoint:main``, which raises ``SystemExit``
 #: with the run's non-zero exit code so a failed run fails its job task.

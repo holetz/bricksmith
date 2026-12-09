@@ -30,7 +30,7 @@ from bricksmith.runner.service import add_selection_options, plan_from_args, rea
 if TYPE_CHECKING:
     import argparse
 
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
 
 
 def default_inspector(args: argparse.Namespace) -> TableInspector:

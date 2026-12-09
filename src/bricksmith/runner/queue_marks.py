@@ -45,7 +45,7 @@ from bricksmith.storage.sql import quote
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
     from bricksmith.runner.queue import QueueStore
     from bricksmith.runner.queue_delta import Statements
 

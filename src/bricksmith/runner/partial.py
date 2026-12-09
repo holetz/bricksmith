@@ -28,7 +28,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from bricksmith.params import DateWindow
-    from bricksmith.plan import Plan
+    from bricksmith.plan.model import Plan
     from bricksmith.runner.periods import PeriodInspector
     from bricksmith.runner.report import RunReport
 

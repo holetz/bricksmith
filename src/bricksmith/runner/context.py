@@ -12,7 +12,7 @@ if TYPE_CHECKING:
 
     from bricksmith.context import ExecutionContext
     from bricksmith.params import Period
-    from bricksmith.plan import PlanEntry, Target
+    from bricksmith.plan.model import PlanEntry, Target
     from bricksmith.runner.io import ExternalProvider, Segments, TableIO
     from bricksmith.slicing import ExecutionSlice
 

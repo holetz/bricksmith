@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
     from bricksmith.clients import Client
     from bricksmith.context import ExecutionContext
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
     from bricksmith.plan.model import Plan
 
 

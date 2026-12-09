@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import EXIT_RUN_FAILED
-from bricksmith.plan import Authorization
+from bricksmith.plan.model import Authorization
 from bricksmith.quality.compare import compare, is_frame, plan_for_frames
 from bricksmith.quality.errors import QualityError
 from bricksmith.quality.plan import plan_comparison
@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from datetime import date
 
     from bricksmith.context import ExecutionContext
-    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.quality.plan import Tolerance
     from bricksmith.quality.report import ComparisonReport
     from bricksmith.runner.io import TableIO
@@ -251,8 +251,8 @@ class CounterfactualResult:
 
 
 def _plan(root: Path, task: str, period: date, context: ExecutionContext, commit: str) -> tuple[Plan, PlanEntry]:
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - the graph loads only when a counterfactual runs
-    from bricksmith.plan import build_plan  # noqa: PLC0415
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - the graph loads only when a counterfactual runs
+    from bricksmith.plan.build import build_plan  # noqa: PLC0415
 
     graph = load_graph(root, context=context, today=period)
     plan = build_plan(graph, roots=[task], upstream=False, partial=True, period=period, today=period)
@@ -340,7 +340,7 @@ def run_counterfactual(  # noqa: PLR0913 - one keyword per documented setting
     Nothing is written through ``table_io``: it is only read, once per input, when ``store`` has no version for it.
     A target only one revision wrote fails the gate; a target with no declared ``primary_key`` needs ``keys``.
     """
-    from bricksmith.runner import run_plan  # noqa: PLC0415 - the runner loads only when a counterfactual runs
+    from bricksmith.runner.execute import run_plan  # noqa: PLC0415 - the runner loads only when a counterfactual runs
 
     root = Path(project)
     commits = (resolve_revision(root, rev_a), resolve_revision(root, rev_b))

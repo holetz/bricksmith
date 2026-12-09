@@ -5,12 +5,14 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.experiments.errors import ExperimentError
-from bricksmith.quality import ComparisonReport, Tolerance, compare, plan_for_frames
+from bricksmith.quality.compare import compare, plan_for_frames
+from bricksmith.quality.plan import Tolerance
 from bricksmith.storage.sql import quote
 
 if TYPE_CHECKING:
     from bricksmith.context import ExecutionContext
     from bricksmith.experiments.revision import CompareSpec
+    from bricksmith.quality.report import ComparisonReport
 
 HISTORY_LIMIT = 10000
 

@@ -11,7 +11,7 @@ from bricksmith.errors import ValidationError
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 type Arguments = Mapping[str, Any]
 type Handler = Callable[[Arguments], dict[str, Any]]
@@ -89,11 +89,11 @@ class Tool:
 
 def _graph(project: Path, description: Path | None = None) -> TaskGraph:
     if description is not None:
-        from bricksmith.description import load_description  # noqa: PLC0415 - read per call, so edits are seen
         from bricksmith.description.graph import graph_from_description  # noqa: PLC0415
+        from bricksmith.description.model import load_description  # noqa: PLC0415 - read per call, so edits are seen
 
         return graph_from_description(load_description(description))
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - loaded per call, so project edits are seen
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - loaded per call, so project edits are seen
 
     if not (project / "bricksmith.toml").is_file():
         msg = f"{project / 'bricksmith.toml'} not found: --project must be a project root holding bricksmith.toml"
@@ -159,8 +159,9 @@ def lineage_lookup(project: Path, arguments: Arguments, description: Path | None
 
 def catalog_lookup(project: Path, arguments: Arguments, description: Path | None = None) -> dict[str, Any]:
     """Return one table's catalog entry (registry columns when a registry is found), or the table list."""
-    from bricksmith.catalogdocs import build_catalog, to_dict  # noqa: PLC0415 - loaded where used
-    from bricksmith.registry import load_registry  # noqa: PLC0415
+    from bricksmith.catalogdocs.model import build_catalog  # noqa: PLC0415 - loaded where used
+    from bricksmith.catalogdocs.render import to_dict  # noqa: PLC0415 - loaded where used
+    from bricksmith.registry.model import load_registry  # noqa: PLC0415
     from bricksmith.registry.project import project_registry  # noqa: PLC0415
 
     graph = _graph(project, description)

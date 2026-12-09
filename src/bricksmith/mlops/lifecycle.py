@@ -19,7 +19,7 @@ from bricksmith.mlops.tasks import MODEL_TASK_KEY, parse_model_task
 if TYPE_CHECKING:
     from collections.abc import Collection
 
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 CONSUMER_ROLES = ("evaluate", "predict")
 

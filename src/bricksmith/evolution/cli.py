@@ -40,7 +40,7 @@ def _declared(args: argparse.Namespace) -> Declaration:
     """Load ``--declared``, or read the declaration of the Table task ``table`` names and target its table."""
     if args.declared:
         return load_declaration(args.declared)
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when a task id is given
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - discovery only when a task id is given
 
     args.table, declaration = task_declaration(load_graph(args.project), args.table)
     return declaration

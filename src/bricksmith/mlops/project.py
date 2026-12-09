@@ -6,13 +6,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.graph import load_graph
+from bricksmith.graph.build import load_graph
 from bricksmith.mlops.errors import DatasetError
 from bricksmith.mlops.spec import ModelSpec, parse_declaration
 from bricksmith.mlops.validate import Finding
 
 if TYPE_CHECKING:
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 REQUIRED_UPSTREAM = {
     "training": ("population", "features", "labels"),

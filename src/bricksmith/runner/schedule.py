@@ -19,9 +19,9 @@ from bricksmith.errors import ValidationError
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
-    from bricksmith.description import ProjectDescription
+    from bricksmith.description.model import ProjectDescription
     from bricksmith.ops.runlog import RunLog
-    from bricksmith.plan import PlanEntry
+    from bricksmith.plan.model import PlanEntry
 
 #: How many of the most recent runs feed the estimates.
 HISTORY_RUNS = 10

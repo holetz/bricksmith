@@ -35,7 +35,7 @@ def _live(args: argparse.Namespace, graph: TaskGraph) -> tuple[dict[str, WritePr
 
 
 def _write_pages(args: argparse.Namespace, report: CatalogReport) -> None:
-    from bricksmith.catalogdocs import to_pages, write_pages  # noqa: PLC0415
+    from bricksmith.catalogdocs.pages import to_pages, write_pages  # noqa: PLC0415
 
     directory = Path(args.pages)
     source_root = Path(os.path.relpath(Path(args.project).resolve(), directory.resolve())).as_posix()
@@ -48,17 +48,18 @@ def _write_pages(args: argparse.Namespace, report: CatalogReport) -> None:
 
 
 def _render(args: argparse.Namespace) -> int:
-    from bricksmith.catalogdocs import build_catalog, to_json, to_markdown  # noqa: PLC0415 - keeps parser light
-    from bricksmith.graph import load_graph  # noqa: PLC0415
-    from bricksmith.registry import load_registry  # noqa: PLC0415
+    from bricksmith.catalogdocs.model import build_catalog  # noqa: PLC0415 - keeps parser light
+    from bricksmith.catalogdocs.render import to_json, to_markdown  # noqa: PLC0415 - keeps parser light
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415
+    from bricksmith.registry.model import load_registry  # noqa: PLC0415
 
     if args.pages and (args.output or args.format == "json" or args.json):
         msg = "--pages writes Markdown pages; it cannot be combined with --output, --format json or --json"
         raise UsageError(msg)
     registry = load_registry(args.registry) if args.registry else None
     if args.description:
-        from bricksmith.description import load_description  # noqa: PLC0415
         from bricksmith.description.graph import graph_from_description  # noqa: PLC0415
+        from bricksmith.description.model import load_description  # noqa: PLC0415
 
         graph = graph_from_description(load_description(Path(args.description)))
     else:

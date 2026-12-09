@@ -24,7 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping, Sequence
 
     from bricksmith.description.model import ProjectDescription
-    from bricksmith.graph import TaskGraph
+    from bricksmith.graph.model import TaskGraph
 
 PROJECT_FILE = "bricksmith.toml"
 #: Files whose change reaches the whole project, whatever the configuration says.
@@ -388,7 +388,7 @@ def select_from(
 
     A ``description`` replaces task discovery: the graph comes from it and no task module is imported.
     """
-    from bricksmith.graph import load_graph  # noqa: PLC0415 - discovery only when the selection runs
+    from bricksmith.graph.build import load_graph  # noqa: PLC0415 - discovery only when the selection runs
 
     project = Path(root).resolve()
     selection = _Selection(project, changes, files, settings)

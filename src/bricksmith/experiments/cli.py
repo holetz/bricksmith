@@ -19,7 +19,7 @@ from bricksmith.experiments.promotion import (
 )
 from bricksmith.experiments.revision import load_revision
 from bricksmith.experiments.run import compare_revision, run_revision
-from bricksmith.quality import GatePolicy, RegressionReport
+from bricksmith.quality.regression import GatePolicy, RegressionReport
 
 if TYPE_CHECKING:
     import argparse

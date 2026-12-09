@@ -30,7 +30,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
     from bricksmith.ops.runlog import RunLog
-    from bricksmith.plan import Plan, PlanEntry
+    from bricksmith.plan.model import Plan, PlanEntry
     from bricksmith.runner.ceiling import TaskCeilings
     from bricksmith.runner.simulate import Observation, SimulationResult
 
