@@ -130,3 +130,26 @@ def test_an_agent_day_with_estimate_and_attributed_rows_counts_once_with_attribu
     assert value(only_double, gc.SPEND, "spaceA") == pytest.approx(10.0)
     assert value(only_double, gc.BUDGET_USED, "spaceA") == pytest.approx(10.0 / 15.0)
     assert only_double.alerts == ()
+
+
+@pytest.mark.parametrize(
+    "unused",
+    [
+        {"usage_date": "2026-02-10", "space_id": "spaceA"},  # another month
+        {"usage_date": "2026-03-01", "space_id": ""},  # no agent
+        {"usage_date": "not-a-day", "space_id": "spaceA"},  # unreadable day
+    ],
+)
+def test_a_malformed_cost_on_a_row_the_monitor_does_not_use_is_skipped(unused: dict[str, Any]) -> None:
+    rows = [
+        {**cost("2026-03-01", "spaceA", 10.0), "method": "estimate", "identity_type": "user"},
+        {**unused, "list_cost": "n/a", "method": "attributed", "identity_type": ""},
+    ]
+    (day,) = gc.daily_rows(rows, [], month="2026-03")
+    assert day["list_cost"] == pytest.approx(10.0)
+
+
+def test_a_malformed_cost_on_a_used_row_still_raises() -> None:
+    rows = [{**cost("2026-03-01", "spaceA", None), "list_cost": "n/a", "method": "attributed"}]
+    with pytest.raises(ValueError, match="n/a"):
+        gc.daily_rows(rows, [], month="2026-03")
