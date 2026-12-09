@@ -299,6 +299,36 @@ def test_a_directory_scoped_collection_hook_selects_only_its_directory(select_re
     assert report.tests == ("tests/web/test_page.py",)
 
 
+def test_a_collection_hook_that_marks_every_item_through_the_session_selects_everything(select_repo: Path) -> None:
+    hook = SCOPED.replace(
+        "def pytest_collection_modifyitems(items):", "def pytest_collection_modifyitems(session, items):"
+    )
+    hook = hook.replace(
+        "                item.add_marker(skip)\n",
+        "                for other in session.items:\n                    other.add_marker(skip)\n",
+    )
+    commit(select_repo, _nested(hook))
+    touch(select_repo, "lib/kit.py")
+    assert select_affected(select_repo, "HEAD").everything
+
+
+def test_a_directory_hook_scoped_to_the_resolved_file_directory_stays_scoped(select_repo: Path) -> None:
+    commit(select_repo, _nested(SCOPED.replace("Path(__file__).parent", "Path(__file__).resolve().parent")))
+    touch(select_repo, "lib/kit.py")
+    report = select_affected(select_repo, "HEAD")
+    assert not report.everything
+    assert report.tests == ("tests/web/test_page.py",)
+
+
+def test_a_root_conftest_that_star_imports_an_autouse_override_selects_everything(select_repo: Path) -> None:
+    conftest = "from tests.helpers.autos import *\n# remote_table is overridden there\n" + PLUGGED["tests/conftest.py"]
+    files = {**PLUGGED, "tests/conftest.py": conftest, "tests/helpers/autos.py": OVERRIDE}
+    commit(select_repo, files)
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything or "tests/deep/test_plain.py" in report.tests
+
+
 @pytest.mark.parametrize(
     ("old", "new"),
     [
@@ -311,6 +341,13 @@ def test_a_directory_scoped_collection_hook_selects_only_its_directory(select_re
         ),
         ("def pytest_collection_modifyitems(items):", "def pytest_sessionfinish(items):"),
         ("    for item in items:\n", "    items.clear()\n    for item in items:\n"),
+        ("    here = Path(__file__).parent\n", "    here = Path(__file__).parent.parent\n"),
+        ("    here = Path(__file__).parent\n", "    here = Path(__file__).resolve().parent.parent\n"),
+        ("                item.add_marker(skip)\n", "                item.session.items[0].add_marker(skip)\n"),
+        (
+            "                item.add_marker(skip)\n",
+            "                every = item\n                every.session.items[0].add_marker(skip)\n",
+        ),
     ],
 )
 def test_a_collection_hook_that_may_act_on_other_items_selects_everything(

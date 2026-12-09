@@ -121,7 +121,8 @@ def read_host(source: str) -> FixtureHost:
     if tree is None:
         return FixtureHost(undecidable="the file does not parse")
     names: set[str] = set()
-    undecidable = _OWN_PLUGINS if _plugin_values(tree) else ""
+    own = _OWN_PLUGINS if _plugin_values(tree) else ""
+    undecidable = ""
     for node in tree.body:
         if isinstance(node, ast.ImportFrom):
             if any(alias.name == "*" for alias in node.names):
@@ -134,7 +135,7 @@ def read_host(source: str) -> FixtureHost:
                 name, why = _fixture_name(node, decorator)
                 names.add(name)
                 undecidable = undecidable or why
-    return FixtureHost(names=frozenset(names), undecidable=undecidable)
+    return FixtureHost(names=frozenset(names), undecidable=undecidable or own)
 
 
 def _words(names: Iterable[str]) -> re.Pattern[str]:
@@ -246,9 +247,42 @@ def _hooks(tree: ast.Module) -> Iterator[ast.FunctionDef | ast.AsyncFunctionDef]
             yield node
 
 
+def _path_of_file(value: ast.expr) -> bool:
+    """Tell whether ``value`` is ``Path(__file__)``, optionally followed by ``.resolve()`` or ``.absolute()``."""
+    if isinstance(value, ast.Call) and isinstance(value.func, ast.Attribute):
+        return value.func.attr in {"resolve", "absolute"} and not value.args and _path_of_file(value.func.value)
+    return (
+        isinstance(value, ast.Call)
+        and isinstance(value.func, ast.Name)
+        and value.func.id == "Path"
+        and len(value.args) == 1
+        and not value.keywords
+        and isinstance(value.args[0], ast.Name)
+        and value.args[0].id == "__file__"
+    )
+
+
 def _here(value: ast.expr) -> bool:
-    """Tell whether ``value`` derives only from ``Path(__file__)``: the directory the file lives in."""
-    return _loads(value) == {"Path", "__file__"}
+    """Tell whether ``value`` is exactly the directory the file lives in: ``Path(__file__).parent``."""
+    return isinstance(value, ast.Attribute) and value.attr == "parent" and _path_of_file(value.value)
+
+
+_ITEM_ATTRIBUTES = frozenset({"add_marker", "fspath"})
+_REACHING_ATTRIBUTES = frozenset({"session", "config", "items", "pluginmanager"})
+
+
+def _item_confined(node: ast.AST) -> bool:
+    """Tell whether ``node`` only uses ``item`` through ``add_marker`` and ``fspath`` and never reaches other items."""
+    held = {id(item.value) for item in ast.walk(node) if isinstance(item, ast.Attribute)}
+    for item in ast.walk(node):
+        if isinstance(item, ast.Attribute):
+            if item.attr in _REACHING_ATTRIBUTES:
+                return False
+            if isinstance(item.value, ast.Name) and item.value.id == "item" and item.attr not in _ITEM_ATTRIBUTES:
+                return False
+        if isinstance(item, ast.Name) and item.id == "item" and isinstance(item.ctx, ast.Load) and id(item) not in held:
+            return False
+    return True
 
 
 def _guard(test: ast.expr, here: set[str]) -> bool:
@@ -269,10 +303,12 @@ def _directory_scoped(hook: ast.FunctionDef | ast.AsyncFunctionDef, taint: set[s
     """Tell whether a collection hook only acts on the items under the directory of its own file.
 
     The shape is narrow on purpose: assignments that never read ``items``, and ``for item in items:`` loops that hold
-    only ``if <path>.is_relative_to(<directory of __file__>):`` blocks (no ``else``) whose body never reads ``items``.
-    Whatever else it does, it may act on every item.
+    only ``if <path>.is_relative_to(Path(__file__).parent):`` blocks (no ``else``) whose body reads no parameter of the
+    hook and uses ``item`` only through ``add_marker`` and ``fspath``, never reaching ``session``, ``config`` or another
+    item. Whatever else it does, it may act on every item.
     """
-    if hook.name != _COLLECTION_HOOK or "items" not in {arg.arg for arg in hook.args.args} or "Path" in taint:
+    params = {arg.arg for arg in hook.args.args}
+    if hook.name != _COLLECTION_HOOK or "items" not in params or "Path" in taint:
         return False
     here: set[str] = set()
     for node in hook.body:
@@ -280,10 +316,16 @@ def _directory_scoped(hook: ast.FunctionDef | ast.AsyncFunctionDef, taint: set[s
             continue
         if isinstance(node, ast.Assign) and all(isinstance(target, ast.Name) for target in node.targets):
             targets = {target.id for target in node.targets if isinstance(target, ast.Name)}
-            if targets & {"items", "item"} or _loads(node.value) & {"items", "item"}:
+            if (
+                targets & (params | {"item"})
+                or _loads(node.value) & (params | {"item"})
+                or not _item_confined(node.value)
+            ):
                 return False
             if _here(node.value):
                 here |= targets
+            else:
+                here -= targets
             continue
         if not (
             isinstance(node, ast.For)
@@ -298,7 +340,7 @@ def _directory_scoped(hook: ast.FunctionDef | ast.AsyncFunctionDef, taint: set[s
         for inner in node.body:
             if not (isinstance(inner, ast.If) and not inner.orelse and _guard(inner.test, here)):
                 return False
-            if "items" in _loads(inner) - _loads(inner.test) or "items" in _stores(inner):
+            if (_loads(inner) | _stores(inner)) & params or not _item_confined(inner):
                 return False
     return True
 

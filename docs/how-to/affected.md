@@ -58,12 +58,15 @@ A changed module that a `conftest.py` imports, directly or not, selects what tha
   uses none leaves the rules above in force. A hook that does use one selects everything (on the plugin path this
   includes the conftest that names the plugin, and a plugin's own hook), unless it is a `pytest_collection_modifyitems`
   of one narrow shape, which keeps the conftest's directory scope: plain assignments that never read `items`, and
-  `for item in items:` loops holding only `if <path>.is_relative_to(<Path(__file__) directory>):` blocks without an
-  `else` that never read `items`; at a tests root it still selects everything;
+  `for item in items:` loops holding only `if <path>.is_relative_to(Path(__file__).parent):` blocks (`resolve()` or
+  `absolute()` allowed, a further `.parent` is not) without an `else`, whose body reads no parameter of the hook and
+  uses `item` only through `add_marker` and `fspath` (never `session`, `config` or another item); at a tests root it
+  still selects everything;
 - a plugin with an `autouse` fixture, a computed fixture name, an `import *` or its own `pytest_plugins`, a
   `pytest_plugins` that is not a literal list of names, and a `pytest_plugins` entry that resolves outside the tests
   roots (a fixture host the selection never reads) all select everything. A fixture host that is unreadable only
-  because it names `pytest_plugins` and declares no fixture adds nothing: its plugins are hosts of their own.
+  because it names `pytest_plugins` (not also `import *` or an autouse fixture) and declares no fixture adds nothing:
+  its plugins are hosts of their own.
 
 The fixtures are read with `ast`, never imported; every doubt selects more tests, never fewer.
 
