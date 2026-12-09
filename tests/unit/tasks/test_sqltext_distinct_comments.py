@@ -48,7 +48,7 @@ COMPARISONS = (
     "SELECT a FROM main.ok.t WHERE t.a is not distinct from other.cat.col",
     "SELECT a FROM main.ok.t WHERE (a + 1) IS DISTINCT FROM 'x'",
     "SELECT a FROM main.ok.t WHERE `a` IS DISTINCT FROM NULL",
-    "SELECT a FROM main.ok.t x JOIN main.ok.u y ON x.a IS NOT DISTINCT FROM y.a",
+    "SELECT a FROM main.ok.t x WHERE x.a IS NOT DISTINCT FROM 1 AND x.b IS DISTINCT FROM x.c",
     "SELECT CASE WHEN a IS DISTINCT FROM 1 THEN 2 END FROM main.ok.t",
 )
 #: Where the text after ``DISTINCT`` stays unrecognised: no operand on a side, or ``is`` is an alias or a field.
@@ -67,7 +67,7 @@ STILL_FLAGGED = (
 def test_is_distinct_from_is_a_comparison_and_reads_no_column_as_a_table(sql: str) -> None:
     assert unrecognised_text(sql) == ()
     assert _verdict(sql) == "passed"
-    assert table_references(sql) == ("main.ok.t",) or table_references(sql) == ("main.ok.t", "main.ok.u")
+    assert table_references(sql) == ("main.ok.t",)
 
 
 @pytest.mark.parametrize(
