@@ -74,22 +74,24 @@ def _undo(args: argparse.Namespace) -> int:
 
 
 def _status(args: argparse.Namespace) -> int:
-    from bricksmith.runner.milestones import MilestoneGate, ordered, standing  # noqa: PLC0415
+    from bricksmith.runner.milestones import ordered, read_standing  # noqa: PLC0415
 
     ledger = ledger_factory(args)
-    stored = ledger.entries(args.period)
-    entries = ordered(stored)
-    found = standing(stored)  # store order is the evidence after an undo
-    missing = MilestoneGate(ledger, args.period, tuple(args.require)).missing()
+    resolution = read_standing(ledger, args.period)  # the fold the gate runs, over the same read
+    entries = ordered(resolution.entries)
+    found = resolution.found
+    missing = [m for m in dict.fromkeys(args.require) if m not in found]
     payload: dict[str, object] = {
         "period": args.period,
         "entries": [e.to_dict() for e in entries],
         "standing": {name: entry.to_dict() for name, entry in sorted(found.items())},
         "required": list(args.require),
         "missing": missing,
+        "closed": dict(sorted(resolution.closed.items())),
     }
     lines = [e.line() for e in entries] or [f"no milestone entries for period {args.period}"]
     lines.append("standing: " + (", ".join(sorted(found)) or "none"))
+    lines.extend(reason for _, reason in sorted(resolution.closed.items()))
     if args.require:
         lines.append("missing: " + (", ".join(missing) or "none"))
     emit(args, payload, "\n".join(lines))

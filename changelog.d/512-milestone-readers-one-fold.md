@@ -1,0 +1,1 @@
+Milestone status, the quality deliveries and the run gate now share one fold, so they cannot disagree on the Delta store, and a milestone with an undone declaration and an implausible clock closes instead of opening.

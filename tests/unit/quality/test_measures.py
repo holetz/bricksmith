@@ -277,3 +277,37 @@ def test_read_milestones_keeps_an_undo_with_an_unrepresentable_time(tmp_path: Pa
     assert [e.entry_id for e in entries_read] == [good.entry_id, "undo-1"]
     found = m.deliveries([m.Delivery("2026-11", "published", dt.date(2026, 12, 5))], entries_read, TODAY)
     assert (found[0].state, found[0].delay_days) == (m.OVERDUE, 5)
+
+
+def _delta_rows(*rows: MilestoneEntry) -> list[MilestoneEntry]:
+    return sorted(rows, key=lambda e: (e.at, e.entry_id))
+
+
+def test_deliveries_close_a_milestone_the_gate_closes_where_the_store_gives_no_append_order() -> None:
+    t0 = at("2026-12-01")
+    rows = _delta_rows(
+        MilestoneEntry("2026-11", "published", "declare", "ops", t0, "e", "d1"),
+        MilestoneEntry("2026-11", "published", "undo", "ops", t0 + 10, "wrong", "u1", undoes="d1"),
+        MilestoneEntry("2026-11", "published", "declare", "ops", t0 + 20, "e", "d2"),
+    )
+    declared = [m.Delivery("2026-11", "published", dt.date(2026, 12, 5))]
+
+    found = m.deliveries(declared, rows, TODAY)
+
+    assert (found[0].state, found[0].delay_days) == (m.OVERDUE, 5)
+    assert "append order" in found[0].closed
+    assert m.deliveries(declared, rows, TODAY, append_ordered=True)[0].state == m.ON_TIME
+
+
+def test_deliveries_close_a_milestone_whose_cancelled_declaration_has_an_implausible_clock() -> None:
+    t0 = at("2026-12-01")
+    rows = [
+        MilestoneEntry("2026-11", "published", "declare", "ops", 1e18, "e", "d1"),
+        MilestoneEntry("2026-11", "published", "declare", "ops", t0, "e", "d2"),
+        MilestoneEntry("2026-11", "published", "undo", "ops", t0 + 10, "wrong", "u1", undoes="d1"),
+    ]
+    declared = [m.Delivery("2026-11", "published", dt.date(2026, 12, 5))]
+
+    for ordered_by_append in (True, False):
+        found = m.deliveries(declared, rows, TODAY, append_ordered=ordered_by_append)
+        assert found[0].state == m.OVERDUE, ordered_by_append

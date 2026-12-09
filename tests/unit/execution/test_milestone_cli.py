@@ -106,3 +106,51 @@ def test_status_folds_in_the_store_order_so_it_agrees_with_the_gate(
     payload = json.loads(capsys.readouterr().out)
     assert payload["standing"]["inputs-ready"]["entry_id"] == "d2"
     assert payload["missing"] == []
+
+
+class _DeltaLikeLedger(MemoryMilestoneLedger):
+    """Rows come back by clock and no append order is promised, as the Delta read gives them."""
+
+    append_ordered = False
+
+    def entries(self, period: str) -> list[MilestoneEntry]:
+        return sorted(super().entries(period), key=lambda e: (e.at, e.entry_id))
+
+
+def test_status_closes_a_milestone_the_gate_closes_and_says_why_on_a_store_without_append_order(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    found = _DeltaLikeLedger()
+    monkeypatch.setattr(milestone_cli, "ledger_factory", lambda _: found)
+    for entry in (
+        MilestoneEntry("2026-11", "m", DECLARE, "ana", 1000.0, "e", "d1"),
+        MilestoneEntry("2026-11", "m", UNDO, "bia", 1010.0, "wrong", "u1", undoes="d1"),
+        MilestoneEntry("2026-11", "m", DECLARE, "ana", 1020.0, "e", "d2"),
+    ):
+        found.append(entry)
+
+    code = run("status", *ARGS, "--require", "m", "--json")
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == EXIT_VALIDATION
+    assert payload["standing"] == {}
+    assert payload["missing"] == ["m"]
+    assert "append order" in payload["closed"]["m"]
+
+
+def test_status_closes_a_milestone_whose_cancelled_declaration_has_an_implausible_clock(
+    ledger: MemoryMilestoneLedger, capsys: pytest.CaptureFixture[str]
+) -> None:
+    for entry in (
+        MilestoneEntry("2026-11", "m", DECLARE, "ana", 1e18, "e", "d1"),
+        MilestoneEntry("2026-11", "m", DECLARE, "ana", 100.0, "e", "d2"),
+        MilestoneEntry("2026-11", "m", UNDO, "bia", 110.0, "wrong", "u1", undoes="d1"),
+    ):
+        ledger.append(entry)
+
+    code = run("status", *ARGS, "--require", "m", "--json")
+
+    payload = json.loads(capsys.readouterr().out)
+    assert code == EXIT_VALIDATION
+    assert payload["standing"] == {}
+    assert payload["missing"] == ["m"]
