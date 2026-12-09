@@ -1,4 +1,4 @@
-"""Read table references and logical-name placeholders from SQL text.
+r"""Read table references and logical-name placeholders from SQL text.
 
 Standard library only. This is a tokenizer-level reader, not a SQL parser: it finds the names that
 follow ``FROM`` and ``JOIN`` (and the comma-separated tables of a ``FROM`` list), after dropping
@@ -8,7 +8,9 @@ follow is reported as an opaque source, never dropped.
 The tokenizer follows the documented Databricks SQL lexical rules (``STRING`` type, Literals): a string
 literal is delimited by ``'`` or ``"``, a backslash escapes the next character, and an ``r``/``R`` prefix makes a
 raw literal with no escapes; an unclosed bracketed comment is an error (``UNCLOSED_BRACKETED_COMMENT``). Nesting
-of bracketed comments is not documented: it is read nested and reported by :func:`unrecognised_text`.
+of bracketed comments is not documented: it is read nested and reported by :func:`unrecognised_text`. A line
+comment ends per the public Spark grammar (``SqlBaseLexer.g4``, ``SIMPLE_COMMENT``): at ``\r`` or ``\n``, continued
+over a backslash-newline. No preceding word makes the reader skip a ``FROM``: one after ``distinct`` is unrecognised.
 """
 
 from __future__ import annotations
@@ -129,6 +131,23 @@ def _literal_end(sql: str, start: int, closing: str, *, escapes: bool) -> int | 
     return None
 
 
+def _line_comment_end(sql: str, start: int, problems: list[str]) -> int:
+    r"""Return where the line comment at ``start`` ends per the Spark lexer, reporting a second reading that disagrees.
+
+    ``SIMPLE_COMMENT: '--' ('\\\n' | ~[\r\n])* '\r'? '\n'?``: the comment ends at ``\r`` or ``\n`` and continues over a
+    backslash-newline. The end the reader used before (the first ``\n``) is the second reading: where the two
+    differ, other than by a ``\r\n`` pair, the comment is unrecognised, so no disagreement passes a check.
+    """
+    at = start + 2
+    while at < len(sql) and sql[at] not in "\r\n":
+        at += 2 if sql.startswith("\\\n", at) else 1
+    newline = sql.find("\n", start)
+    before = len(sql) if newline < 0 else newline
+    if before not in {at, at + 1}:
+        problems.append(f"line comment read two ways {sql[start : start + 20]!r}")
+    return at
+
+
 def _lex(sql: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
     """Split ``sql`` into ``(kind, text, start, end)`` lexemes, comments included, and the lexemes it cannot close."""
     lexemes: list[tuple[str, str, int, int]] = []
@@ -141,8 +160,7 @@ def _lex(sql: str) -> tuple[list[tuple[str, str, int, int]], list[str]]:
             continue
         raw = char in "rR" and sql[at + 1 : at + 2] in {"'", '"'}
         if sql.startswith("--", at):
-            end = sql.find("\n", at)
-            kind, end = "comment", len(sql) if end < 0 else end
+            kind, end = "comment", _line_comment_end(sql, at, problems)
         elif sql.startswith("/*", at):
             closed, nested = _bracketed_end(sql, at)
             if closed is None:
@@ -485,7 +503,9 @@ class _Reader:
                 self.statement_table(index)
             elif lowered in {"from", "join"}:
                 inside = callers and callers[-1] in _FROM_INSIDE
-                if not inside and previous != "distinct":
+                if not inside and previous == "distinct":  # ``IS DISTINCT FROM`` or an alias ``distinct``: not trusted
+                    self.flag(index - 1, "FROM after DISTINCT")
+                elif not inside:
                     self.table()
                     listing[-1] = True  # ``FROM a, b`` and ``JOIN a ON ..., b`` both list sources
                     joined[-1] = lowered == "join"
@@ -523,7 +543,8 @@ def unrecognised_text(sql: str) -> tuple[str, ...]:
     ``VALUES``, ``TABLE``, ``FROM`` or ``(``; every source is followed only by ``[AS] alias [(columns)]`` and then a
     join, a clause keyword, ``,``, ``)``, ``;`` or the end. Each piece named here (``UNPIVOT``, ``PIVOT``,
     ``LATERAL VIEW``, ``TABLESAMPLE``, time travel, another statement form, unbalanced parentheses, an unterminated or
-    nested comment, an unterminated literal) leaves the read not verified.
+    nested comment, a line comment whose end the first newline reads otherwise, a ``FROM`` after ``distinct``, an
+    unterminated literal) leaves the read not verified.
     """
     return tuple(dict.fromkeys(_read(sql).unrecognised))
 
