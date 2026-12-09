@@ -28,15 +28,35 @@ def _refuse(reason: str) -> ValidationError:
     return ValidationError(f"query refused: {reason}; only one read-only SELECT or WITH statement is accepted")
 
 
+def line_comment_end(text: str, start: int) -> int | None:
+    r"""Return where the line comment at ``start`` ends per the Spark lexer, or ``None`` when another reading disagrees.
+
+    ``SIMPLE_COMMENT: '--' ('\\\n' | ~[\r\n])* '\r'? '\n'?``: the comment ends at ``\r`` or ``\n`` and continues over a
+    backslash-newline. The end read before (the first ``\n``) is the other reading: where the two differ, other than by
+    a ``\r\n`` pair, the warehouse and a reader could disagree on what is code, so the caller refuses.
+    """
+    at, n = start + 2, len(text)
+    while at < n and text[at] not in "\r\n":
+        at += 2 if text.startswith("\\\n", at) else 1
+    newline = text.find("\n", start)
+    before = n if newline < 0 else newline
+    return at if before == at or (before == at + 1 and text[at] == "\r") else None
+
+
 def skeleton(text: str) -> str:
-    """Return ``text`` with comments, string literals and quoted identifiers blanked (same length, newlines kept)."""
+    r"""Return ``text`` with comments, string literals and quoted identifiers blanked (same length, newlines kept).
+
+    A line comment ends at ``\r`` or ``\n`` per the Spark lexer; one another reading ends elsewhere is refused.
+    """
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
         char = text[i]
         if text.startswith("--", i):
-            end = text.find("\n", i)
-            end = n if end < 0 else end
+            end = line_comment_end(text, i)
+            if end is None:
+                reason = "a line comment read two ways"
+                raise _refuse(reason)
         elif text.startswith("/*", i):
             end = text.find("*/", i + 2)
             if end < 0:
@@ -92,4 +112,4 @@ def wrap(query: str, limit: int) -> str:
     return f"SELECT * FROM (\n{query}\n) AS q LIMIT {limit}"  # noqa: S608 - the query passed guard_select
 
 
-__all__ = ["MAX_ROWS", "REFUSED", "guard_select", "skeleton", "wrap"]
+__all__ = ["MAX_ROWS", "REFUSED", "guard_select", "line_comment_end", "skeleton", "wrap"]
