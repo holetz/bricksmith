@@ -62,24 +62,35 @@ directory, so no test is pinned to one worker.
 
 ### Measured
 
-Before, on main at the base of spec 519 (run 48369535741, `gh run view 48369535741 --json jobs`): `kernel` 110 s, then
-`checks` 449 s, of which the test step took 363 s (10057 passed, 192 skipped, total coverage 93 %); `local-spark` 292 s
-beside them. The run took 562 s from first job start to last job end, the `kernel` → `checks` chain being the critical
-path. Five other green runs that day gave `checks` 493–580 s with a test step of 393–466 s.
+CI times come from `gh run view <id> --json jobs`.
 
-Identical counts, on one tree and one host:
+| Run | `kernel` | `checks` | Test step | Wall clock | Passed / skipped |
+| --- | --- | --- | --- | --- | --- |
+| Before: main 48369535741 | 18:05:21–18:07:11 (110 s) | 18:07:13–18:14:42 (449 s), after `kernel` | 363 s, serial | 561 s | 10057 / 192 |
+| After: PR #431 48380469971 | 18:59:32–19:01:18 (106 s) | 18:59:32–19:14:23 (891 s of the 900 s limit), beside `kernel` | 249 s, 4 workers | 892 s | 10072 / 192 |
+
+The PR's run took longer overall, 892 s against 561 s. The cause is its `Install Playwright's Chromium` step, which
+took 571 s against 15–22 s in earlier runs: apt fetched 36.0 MB at 64.6 kB/s from the runner's Ubuntu mirror. This
+spec did not change that step. Without it, `checks` takes about 340 s. The change itself shortened the test step from
+363 s to 249 s and removed the 110 s wait for `kernel`. No time limit was raised. Keeping the apt download off the
+critical path is a follow-up spec. The PR's count is higher than main's because the branch carries main's later
+commits and this spec's 4 contract tests.
+
+Counts on one tree (`65d8a56f`), on one host with no other suite running, environment from `uv sync --locked` (the
+default groups, as CI uses). The three runs ran one after another, and the commands differ only in `-n 4`:
 
 | Run | Command | Passed | Skipped |
 | --- | --- | --- | --- |
-| Serial | `BRICKSMITH_REQUIRE_BROWSER=1 uv run coverage run -m pytest --random-order` | 10153 | 171 |
-| Parallel, first | `BRICKSMITH_REQUIRE_BROWSER=1 uv run pytest --random-order -n 4 --cov --cov-report=` | 10157 | 171 |
-| Parallel, second | the same command again | 10157 | 171 |
+| Serial | `BRICKSMITH_REQUIRE_BROWSER=1 uv run pytest --random-order -p no:cacheprovider` | 10072 | 192 |
+| Parallel, first | the same with `-n 4` | 10072 | 192 |
+| Parallel, second | the same with `-n 4` | 10072 | 192 |
 
-The serial run collected before `tests/contract/test_ci_workflow.py` (4 tests) existed; with it the three runs report
-identical counts, and both parallel runs passed the coverage floor (93 %). The host was shared with other workers'
-gates during these runs, so their durations are not before/after evidence; CI's are.
-
-After: the pull request's own CI run, read the same way, is quoted in spec 519's `## Discoveries`.
+The counts are identical, and they match `scripts/verify_repo.sh` on the same tree and the PR's CI run. An earlier
+round reported 10153/171 serial and 10157/171 parallel. Those runs used another tree, before main's later commits
+were merged in and, for the serial run, before `tests/contract/test_ci_workflow.py` existed. They also used another
+environment: the slot's virtualenv still held the `remote` group (Databricks Connect's pyspark, `databricks.bundles`,
+mlflow), which `uv sync --locked` removes. Without those packages, the tests that import them skip instead of running.
+That is why those runs show more passed and fewer skipped. Those figures are not evidence here.
 
 ### What stays slow, and why
 
