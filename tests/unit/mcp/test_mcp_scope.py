@@ -393,3 +393,25 @@ def test_the_default_aliases_come_from_the_project_graph_and_survive_a_project_w
     assert chosen.column("shop.orders") == "region_code"
     assert chosen.column("lake.shop.other") is None
     chosen.refuse("SELECT * FROM shop.items")
+
+
+def test_a_line_comment_read_two_ways_is_refused_under_a_slice(tmp_path: Path) -> None:
+    # Spark ends a line comment at \r or \n, continued over a backslash-newline; the first \n is the other reading.
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT 1 -- c\rEXECUTE IMMEDIATE 'SELECT 1'",
+        "SELECT * FROM shop.items -- c\\\nWHERE 1 = 1",
+    ):
+        with pytest.raises(ValidationError, match="a line comment read two ways"):
+            chosen.refuse(sql)
+
+
+def test_a_line_comment_both_readings_agree_on_stays_accepted(tmp_path: Path) -> None:
+    chosen = scope(tmp_path, "north", text=QUALIFIED)
+    for sql in (
+        "SELECT * FROM shop.items -- c\r\nWHERE 1 = 1",
+        "SELECT * FROM shop.items -- c\\\r\nWHERE 1 = 1",
+        "SELECT * FROM shop.items -- a \\ b\n",
+        "SELECT 1 -- c\r",
+    ):
+        chosen.refuse(sql)

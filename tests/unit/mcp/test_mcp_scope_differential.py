@@ -2,7 +2,8 @@
 
 The oracle is the refusal as it stood before the lexer (raw text only), frozen here. About 19,000 synthetic statements
 are drawn from pieces that mix sliced names with the shapes the lexer reads: literals, comments, quoted identifiers,
-qualified functions, ``EXECUTE`` and JSON path fields. Every statement the oracle refuses must still be refused.
+qualified functions, ``EXECUTE``, JSON path fields, and line comments ended by a lone ``\\r`` or continued over
+a backslash-newline. Every statement the oracle refuses must still be refused.
 
 Run: ``uv run pytest tests/unit/mcp/test_mcp_scope_differential.py -q``
 """
@@ -73,6 +74,7 @@ _PIECES = (
     "`", "--", "/*", "*/", "\n", " ", "", "r", "\\", "execute", "EXECUTE", "IMMEDIATE", "x:from", "x:a", "'execute'",
     "-- execute\n", "/* execute */", "system", "builtin", "system.builtin.", "read_files", "table_changes",
     "IDENTIFIER", "('/Volumes/x')", "my-cat", "main", "shop", "orders", "items", "Orders", "orders-x", "x-my",
+    "\r", "\r\n", "\\\n", "\\\r\n", "-- x\r", "-- x\\\n", "-- execute\r", "--\\",
 )  # fmt: skip
 
 
