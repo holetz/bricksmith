@@ -391,3 +391,64 @@ def test_a_declaration_standing_now_is_the_one_that_stood_before_500_or_none() -
     for ledger in _small_ledgers():
         now, before = standing(ledger), _pre_500_standing(ledger)
         assert all(before.get(m) == e for m, e in now.items()) or not now, ledger
+
+
+def _clock_ledgers() -> list[list[MilestoneEntry]]:
+    # Every ledger of up to four entries over the clocks {1, 2, 3, 1e18}, in append order (#512).
+    clocks = (1.0, 2.0, 3.0, 1e18)
+    ledgers: list[list[MilestoneEntry]] = []
+
+    def grow(ledger: list[MilestoneEntry]) -> None:
+        ledgers.append(ledger)
+        if len(ledger) >= 4:
+            return
+        n = len(ledger)
+        for at in clocks:
+            grow([*ledger, _d(f"d{n}", at)])
+        for target in [e.entry_id for e in ledger if e.action == DECLARE]:
+            for at in clocks:
+                grow([*ledger, _u(f"u{n}", at, target)])
+
+    grow([])
+    return ledgers
+
+
+def _as_delta_rows(ledger: list[MilestoneEntry]) -> list[MilestoneEntry]:
+    return sorted(ledger, key=lambda e: (e.at, e.entry_id))
+
+
+def test_nothing_closed_on_dfe3efd5_is_open_now_over_every_ledger_with_an_implausible_clock() -> None:
+    ledgers = _clock_ledgers()
+    assert len(ledgers) > 1000
+    for ledger in ledgers:
+        before = set(_pre_500_standing(ledger))
+        assert not set(standing(ledger)) - before, ("append order", ledger)
+        assert not set(standing(_as_delta_rows(ledger), append_ordered=False)) - set(
+            _pre_500_standing(_as_delta_rows(ledger))
+        ), ("clock order", ledger)
+
+
+def test_an_implausible_clock_never_opens_what_a_plausible_one_would_close() -> None:
+    ledger = [_d("d1", 1e18), _d("d2", 100.0), _u("u1", 110.0, "d1")]
+
+    assert standing(ledger) == {}
+    gate = MilestoneGate(_UnorderedLedger(*ledger), PERIOD, ("inputs-ready",))
+    assert gate.missing() == ["inputs-ready"]
+
+
+def test_the_gate_and_the_status_fold_agree_over_every_ledger_whatever_the_store_order() -> None:
+    from bricksmith.runner.milestones import read_standing  # noqa: PLC0415
+
+    for ledger in _clock_ledgers():
+        for store in (_UnorderedLedger(*ledger), _OrderedLedger(*ledger)):
+            state = read_standing(store, PERIOD)
+            gate = MilestoneGate(store, PERIOD, ("inputs-ready",))
+            assert (gate.missing() == []) == ("inputs-ready" in state.found), ledger
+            assert gate.reasons() == ([state.closed["inputs-ready"]] if "inputs-ready" in state.closed else []), ledger
+
+
+class _OrderedLedger(_UnorderedLedger):
+    append_ordered = True
+
+    def entries(self, period: str) -> list[MilestoneEntry]:
+        return [e for e in self._entries if e.period == period]
