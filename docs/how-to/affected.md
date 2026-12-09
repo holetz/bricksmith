@@ -41,7 +41,18 @@ Each changed path, in this order:
 8. a file a test names (its path, its file name, or a string equal to one of its leading folders) selects that test;
 9. anything else selects everything, and the report says which path did it.
 
-A changed module that a `conftest.py` imports, directly or not, also selects everything: its fixtures reach every test.
+A changed module that a `conftest.py` imports, directly or not, selects what that conftest's fixtures can reach:
+
+- a conftest below a tests root selects the tests under its own directory, since its fixtures are visible only there;
+- a conftest at a tests root or above it (the root `tests/conftest.py`) selects everything;
+- a conftest reached only through a module it names in `pytest_plugins` selects the tests that use that module's
+  fixtures: the test files whose text holds a fixture name, also through a fixture of another conftest or fixture file
+  that depends on one, and any file that asks `request.getfixturevalue` for a computed name;
+- a conftest or plugin that defines a `pytest_*` hook (some hooks are not scoped to a directory), a plugin with an
+  `autouse` fixture, a computed fixture name, an `import *` or its own `pytest_plugins`, and a `pytest_plugins` that is
+  not a literal list of names all select everything.
+
+The fixtures are read with `ast`, never imported; every doubt selects more tests, never fewer.
 
 Importing `a.b.c` also imports the `__init__.py` of `a` and `a.b`. A package that re-exports its submodules lazily
 (a module `__getattr__`, PEP 562) declares those re-exports under `if TYPE_CHECKING:` in its `__init__.py`; the
