@@ -19,9 +19,13 @@ import argparse
 import re
 import sys
 from dataclasses import dataclass
-from pathlib import Path
+from typing import TYPE_CHECKING
 
-ROOT = Path(__file__).resolve().parent.parent
+from bootstrap import ROOT
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
 FRAGMENTS = "changelog.d"
 CHANGELOG = "CHANGELOG.md"
 NAME = re.compile(r"^(?P<stem>[a-z0-9][a-z0-9-]*)(?P<security>\.security)?\.md$")
