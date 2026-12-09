@@ -307,8 +307,10 @@ class _Selection:
 
         A conftest reached through an ordinary import selects the tests under its own directory, unless it covers a
         whole tests root or defines a hook (some hooks are not scoped to a directory): then everything. Reached only
-        through modules it names in ``pytest_plugins``, it selects the tests that use those modules' fixtures when each
-        one is decidable (see :mod:`bricksmith.affected.fixtures`), and everything otherwise.
+        through modules it names in ``pytest_plugins``, it selects the tests that use those modules' fixtures, plus the
+        directory of an undecidable host (an autouse fixture, ...) that depends on one, when the conftest defines no
+        hook, no conftest names a plugin outside the tests roots and each plugin is decidable (see
+        :mod:`bricksmith.affected.fixtures`); otherwise, or when that directory covers a tests root, everything.
         """
         text = _read(self.root, conftest)
         names = plugin_names(parse(text))
@@ -324,6 +326,14 @@ class _Selection:
                 return False
             self.tests |= {test.path for test in self.test_files if PurePosixPath(test.path).is_relative_to(folder)}
         reached = sorted(through & plugins)
+        return not reached or self._reach_plugins(conftest, text, reached)
+
+    def _reach_plugins(self, conftest: str, text: str, reached: Sequence[str]) -> bool:
+        """Select the users of the fixtures of the ``reached`` plugins of ``conftest``; ``False`` once it gave up."""
+        why = "the conftest defines a pytest hook" if read_host(text).hooks else self._plugin_outside_tests()
+        if why:
+            self.reasons.append(f"{conftest} imports a changed module through pytest_plugins: {why}")
+            return False
         fixtures: set[str] = set()
         for plugin in reached:
             host = read_host(_read(self.root, plugin))
@@ -332,10 +342,30 @@ class _Selection:
                 self.reasons.append(f"{conftest} imports a changed module through plugin {plugin}: {why}")
                 return False
             fixtures |= host.names
-        if fixtures:
-            tests = {test.path: test.text for test in self.test_files}
-            self.tests |= fixture_users(fixtures, self._hosts(reached), tests)
+        if not fixtures:
+            return True
+        tests = {test.path: test.text for test in self.test_files}
+        users = fixture_users(fixtures, self._hosts(reached), tests)
+        top = sorted(path for path in users.folders if self._top(PurePosixPath(path)))
+        if top:
+            self.reasons.append(f"{conftest} imports a changed module: an undecidable fixture host in {top[0]} uses it")
+            return False
+        self.tests |= users.tests
+        for path in users.folders:
+            self.tests |= {test.path for test in self.test_files if PurePosixPath(test.path).is_relative_to(path)}
         return True
+
+    def _plugin_outside_tests(self) -> str:
+        """Return why a conftest's plugin is a fixture host the selection never reads (outside the tests roots)."""
+        for conftest in sorted(path for path in self.imports.paths if PurePosixPath(path).name == _CONFTEST):
+            names = plugin_names(parse(_read(self.root, conftest)))
+            if names is None:
+                return f"the pytest_plugins of {conftest} cannot be read"
+            for name in names:
+                outside = [path for path in self.imports.modules.get(name, ()) if not _under(path, self.settings.tests)]
+                if outside:
+                    return f"{conftest} names the plugin {outside[0]} outside the tests roots"
+        return ""
 
 
 def _downstream(graph: TaskGraph, seeds: set[str]) -> set[str]:

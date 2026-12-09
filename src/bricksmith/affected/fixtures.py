@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import re
 from dataclasses import dataclass
+from pathlib import PurePosixPath
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -132,28 +133,46 @@ def _words(names: Iterable[str]) -> re.Pattern[str]:
     return re.compile(r"\b(?:" + "|".join(re.escape(name) for name in sorted(names)) + r")\b")
 
 
-def fixture_users(names: Iterable[str], hosts: Mapping[str, str], tests: Mapping[str, str]) -> frozenset[str]:
+@dataclass(frozen=True)
+class FixtureUsers:
+    """The test files that may use a changed fixture, and the folders whose every test may.
+
+    ``folders`` holds the directory of each undecidable host (an ``autouse`` fixture, a computed name, ...) whose
+    fixtures depend on a known one: an autouse fixture runs for every test under its directory without being named.
+    """
+
+    tests: frozenset[str] = frozenset()
+    folders: frozenset[str] = frozenset()
+
+
+def fixture_users(names: Iterable[str], hosts: Mapping[str, str], tests: Mapping[str, str]) -> FixtureUsers:
     """Return the test files (keys of ``tests``, path -> text) that may use a fixture in ``names``.
 
     The names grow to a fixed point first: a fixture-hosting file of ``hosts`` (path -> text) that mentions a known
     name, or asks for a fixture by a computed name, adds the names it declares, since its fixtures may depend
-    on a known one. A test matches when its text holds a known name as a word or asks for a computed fixture.
+    on a known one; when that host is undecidable its whole directory is selected too. A test matches when its text
+    holds a known name as a word or asks for a computed fixture.
     """
     known = set(names)
     if not known:
-        return frozenset()
+        return FixtureUsers()
     readings = {path: read_host(text) for path, text in hosts.items()}
+    folders: set[str] = set()
     grown = True
     while grown:
         grown = False
         pattern = _words(known)
         for path, text in hosts.items():
-            extra = readings[path].names - known
+            reading = readings[path]
+            extra = reading.names - known
             if extra and (pattern.search(text) or _DYNAMIC.search(text)):
                 known |= extra
                 grown = True
+                if reading.undecidable:
+                    folders.add(PurePosixPath(path).parent.as_posix())
     pattern = _words(known)
-    return frozenset(path for path, text in tests.items() if pattern.search(text) or _DYNAMIC.search(text))
+    users = frozenset(path for path, text in tests.items() if pattern.search(text) or _DYNAMIC.search(text))
+    return FixtureUsers(tests=users, folders=frozenset(folders))
 
 
-__all__ = ["FixtureHost", "fixture_users", "parse", "plugin_names", "read_host"]
+__all__ = ["FixtureHost", "FixtureUsers", "fixture_users", "parse", "plugin_names", "read_host"]
