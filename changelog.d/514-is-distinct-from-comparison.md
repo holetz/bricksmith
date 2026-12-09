@@ -1,0 +1,1 @@
+Consumption check: `a IS [NOT] DISTINCT FROM b` is read as a comparison again, so an in-scope statement that uses it is `passed` instead of `not_verified`; its operands are still read (a subquery operand outside the scope fails), and every other `FROM` after `distinct` stays unrecognised.
