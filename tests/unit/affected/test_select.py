@@ -328,6 +328,27 @@ def test_an_autouse_fixture_on_a_plugin_fixture_selects_every_test_of_its_direct
     assert "tests/test_cleaning.py" not in report.tests
 
 
+OVERRIDE = (
+    "import pytest\n\n\n@pytest.fixture(autouse=True)\ndef remote_table(remote_table):\n    return remote_table\n"
+)
+
+
+def test_an_autouse_override_of_a_plugin_fixture_selects_every_test_of_its_directory(select_repo: Path) -> None:
+    commit(select_repo, {**PLUGGED, "tests/deep/conftest.py": OVERRIDE})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert not report.everything
+    assert "tests/deep/test_plain.py" in report.tests
+    assert "tests/test_cleaning.py" not in report.tests
+
+
+def test_an_autouse_override_at_a_tests_root_selects_everything(select_repo: Path) -> None:
+    commit(select_repo, {**PLUGGED, "tests/autos.py": OVERRIDE})
+    touch(select_repo, "lib/remote.py")
+    report = select_affected(select_repo, "HEAD")
+    assert report.everything
+
+
 def test_an_autouse_host_at_a_tests_root_selects_everything(select_repo: Path) -> None:
     commit(select_repo, {**PLUGGED, "tests/autos.py": AUTOUSE})
     touch(select_repo, "lib/remote.py")

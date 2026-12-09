@@ -150,7 +150,8 @@ def fixture_users(names: Iterable[str], hosts: Mapping[str, str], tests: Mapping
 
     The names grow to a fixed point first: a fixture-hosting file of ``hosts`` (path -> text) that mentions a known
     name, or asks for a fixture by a computed name, adds the names it declares, since its fixtures may depend
-    on a known one; when that host is undecidable its whole directory is selected too. A test matches when its text
+    on a known one; when that host is undecidable its whole directory is selected too, even when it adds no new
+    name (an ``autouse`` override of a known fixture still runs for every test there). A test matches when its text
     holds a known name as a word or asks for a computed fixture.
     """
     known = set(names)
@@ -164,12 +165,14 @@ def fixture_users(names: Iterable[str], hosts: Mapping[str, str], tests: Mapping
         pattern = _words(known)
         for path, text in hosts.items():
             reading = readings[path]
+            if not (pattern.search(text) or _DYNAMIC.search(text)):
+                continue
+            if reading.undecidable:
+                folders.add(PurePosixPath(path).parent.as_posix())
             extra = reading.names - known
-            if extra and (pattern.search(text) or _DYNAMIC.search(text)):
+            if extra:
                 known |= extra
                 grown = True
-                if reading.undecidable:
-                    folders.add(PurePosixPath(path).parent.as_posix())
     pattern = _words(known)
     users = frozenset(path for path, text in tests.items() if pattern.search(text) or _DYNAMIC.search(text))
     return FixtureUsers(tests=users, folders=frozenset(folders))
