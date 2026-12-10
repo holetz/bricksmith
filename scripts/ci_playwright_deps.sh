@@ -35,3 +35,8 @@ else
   sudo apt-get update
   "${apt_install[@]}" "${packages[@]}"
 fi
+
+# apt runs as root and leaves root-owned `lock` and `partial` entries behind; hand the directory back to the runner
+# user so actions/cache can read and save it, or the cache is never written and every run pays the mirror again.
+sudo chown -R "$(id -u):$(id -g)" "$archives"
+rm -f "$archives/lock"

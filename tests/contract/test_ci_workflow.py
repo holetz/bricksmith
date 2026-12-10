@@ -91,6 +91,8 @@ def test_the_playwright_install_is_cached_and_needs_no_apt_fetch_on_a_warm_cache
     script = (WORKFLOW.parents[2] / "scripts" / "ci_playwright_deps.sh").read_text(encoding="utf-8")
     assert "set -euo pipefail" in script
     assert "--no-download" in script
+    # apt leaves root-owned entries in the archive directory; without the chown actions/cache cannot save it.
+    assert 'chown -R "$(id -u):$(id -g)" "$archives"' in script
 
 
 def test_a_missing_browser_library_still_fails_the_suite_loudly() -> None:
