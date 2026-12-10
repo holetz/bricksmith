@@ -53,3 +53,5 @@ and scoring.
 - The model dataset API is unchanged. Consolidating it onto these stages is a possible follow-up.
 - `as_of` is declared, not derived from the label table, so parsing reads no data.
 - Excluded rows are scored. A project that scores only eligible rows filters `excluded` itself.
+- Amended by [0040](0040-model-datasets-onto-stages.md): the consolidation happened. The model dataset builders are
+  a deprecated facade over these stages; `ModelSpec` is unchanged.

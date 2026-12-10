@@ -75,6 +75,8 @@ dev = [
   "playwright>=1.65.2",
   "copier>=9.19.1",
   "jsonschema>=4",
+  "pytest-xdist>=3.8.0",
+  "pytest-cov>=7.1.0",
 ]
 # Heavy integrations for tests/remote; deliberately not a default group (see docs/project/specifications.md).
 remote = [

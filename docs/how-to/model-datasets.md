@@ -3,7 +3,7 @@ type: how-to
 title: "Model datasets"
 description: "How to build population, feature, label and training or prediction datasets as ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-12-06T01:00:00-03:00"
+timestamp: "2026-12-09T15:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -15,8 +15,13 @@ so they share the project's discovery, graph and runner with data, quality and m
 model can live in the same schema as its feature tasks or in a dedicated one; nothing here depends on
 a catalog, schema or folder name.
 
-For closing-based models built on the [feature store](feature-store.md), with named samples, an exclusion cascade
-and one spine for training and scoring, see [model development stages](model-development.md).
+> **Deprecated builders.** The dataset builders on this page (`build_population`, `build_features`, `build_labels`,
+> `build_training` and `build_prediction`, in `bricksmith.mlops.spark` and `bricksmith.mlops.reference`) are
+> deprecated and emit a `DeprecationWarning`. They still work and nothing is removed in this release. Build new
+> models with [model development stages](model-development.md): named samples of closings, an exclusion cascade
+> that keeps excluded rows, and the [feature store](feature-store.md) spine for training and scoring. `ModelSpec`
+> and the rest of this page (validation, fingerprints, the CLI) are unchanged. See
+> [decision 0040](../decisions/0040-model-datasets-onto-stages.md).
 
 ## Explicit declaration
 
@@ -61,12 +66,15 @@ class ChurnPopulation(ModelDataset):
 ## Construction
 
 `bricksmith.mlops.spark` works on DataFrames; `bricksmith.mlops.reference` is the same logic over
-lists of row dicts (the oracle in unit tests).
+lists of row dicts (the oracle in unit tests). The five `build_*` builders of both modules are deprecated (see the
+note at the top); validation, fingerprints and provenance are not.
 
 - `build_population` keeps the keys whose seeded hash fraction (first 32 bits of
   `sha256("<seed>:<key>")` over 2^32) is below the sample fraction, then records every excluded row
   with its first matching reason (`model`, key, snapshot, `exclusion_reason`) and assigns the first
-  matching segment to the others.
+  matching segment to the others. In the row reference, the reason and the segment come from the exclusion
+  cascade of model development stages (`bricksmith.mlops.stages.rows.first_rule`); the Spark builder computes
+  the same first match.
 - `build_features` / `build_labels` project the contract (types cast, order kept; the label also
   gets `label_time = snapshot + maturity_days`).
 - `build_training` joins on key and snapshot, adds `split`, drops rows in the gap between the

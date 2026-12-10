@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import warnings
 from datetime import timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +16,15 @@ if TYPE_CHECKING:
     from bricksmith.mlops.spec import ModelSpec
 
 Row = dict[str, Any]
+DEPRECATED = (
+    "is deprecated: build model datasets with bricksmith.mlops.stages (named samples of closings, the kept "
+    "exclusion cascade and the feature store spine); see docs/how-to/model-development.md"
+)
+
+
+def warn_deprecated(name: str) -> None:
+    """Warn that the ``ModelSpec`` dataset builder ``name`` is deprecated in favour of ``bricksmith.mlops.stages``."""
+    warnings.warn(f"{name} {DEPRECATED}", DeprecationWarning, stacklevel=3)
 
 
 def key_text(row: Mapping[str, Any], key: Sequence[str]) -> str:
@@ -79,30 +89,44 @@ def build_population(spec: ModelSpec, rows: Iterable[Mapping[str, Any]]) -> tupl
 
     Rows outside the sample are not part of the cohort and appear in neither list. Every excluded row
     carries ``model`` and ``exclusion_reason``; every kept row carries ``segment`` (first match or null).
+    The reason and the segment are the stages cascade's first rule (``bricksmith.mlops.stages.rows.first_rule``).
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
     """
+    warn_deprecated("bricksmith.mlops.reference.build_population")
+    from bricksmith.mlops.stages.rows import first_rule  # noqa: PLC0415 - stages.rows imports this module
+
     population: list[Row] = []
     exclusions: list[Row] = []
     for row in rows:
         if not in_sample(spec, row):
             continue
         base: Row = {c: row.get(c) for c in (*spec.key, spec.snapshot)}
-        reason = next((r.name for r in spec.exclusions if matches(r.where, row)), None)
+        reason = first_rule(spec.exclusions, row)
         if reason is not None:
             exclusions.append({"model": spec.model, **base, "exclusion_reason": reason})
             continue
-        segment = next((s.name for s in spec.segments if matches(s.where, row)), None)
+        segment = first_rule(spec.segments, row)
         population.append({**base, "segment": segment})
     return population, exclusions
 
 
 def build_features(spec: ModelSpec, rows: Iterable[Mapping[str, Any]]) -> list[Row]:
-    """Project key, snapshot, feature time and the features in contract order."""
+    """Project key, snapshot, feature time and the features in contract order.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.reference.build_features")
     cols = (*spec.key, spec.snapshot, spec.feature_time, *(f.name for f in spec.features))
     return [{c: row.get(c) for c in cols} for row in rows]
 
 
 def build_labels(spec: ModelSpec, rows: Iterable[Mapping[str, Any]]) -> list[Row]:
-    """Project key, snapshot, the label and the date it becomes observable."""
+    """Project key, snapshot, the label and the date it becomes observable.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.reference.build_labels")
     return [
         {
             **{c: row.get(c) for c in (*spec.key, spec.snapshot)},
@@ -139,7 +163,10 @@ def build_training(
 
     Immature labels are kept unless ``drop_immature`` (with ``spec.reference_date``), so validation can
     diagnose them; a leak is never silently repaired.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
     """
+    warn_deprecated("bricksmith.mlops.reference.build_training")
     feats = {_join_key(spec, r): r for r in features}
     labs = {_join_key(spec, r): r for r in labels}
     out: list[Row] = []
@@ -171,7 +198,11 @@ def build_prediction(
     features: Iterable[Mapping[str, Any]],
     as_of: object,
 ) -> list[Row]:
-    """Rows of the population snapshot ``as_of`` with their features, using only features observed by ``as_of``."""
+    """Rows of the population snapshot ``as_of`` with their features, using only features observed by ``as_of``.
+
+    .. deprecated:: Use :mod:`bricksmith.mlops.stages`; this builder keeps its outputs and warns.
+    """
+    warn_deprecated("bricksmith.mlops.reference.build_prediction")
     day = to_date(as_of)
     feats = {
         _join_key(spec, r): r
