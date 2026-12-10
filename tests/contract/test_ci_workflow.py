@@ -20,6 +20,7 @@ if TYPE_CHECKING:
 pytestmark = pytest.mark.contract
 
 WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
+WORKFLOWS = WORKFLOW.parent
 #: The time limits in force when spec 519 started; slimming never raises them.
 CEILINGS = {"kernel": 20, "local-spark": 15, "checks": 15}
 
@@ -95,3 +96,13 @@ def test_the_playwright_install_is_cached_and_needs_no_apt_fetch_on_a_warm_cache
 def test_a_missing_browser_library_still_fails_the_suite_loudly() -> None:
     tests = _checks_steps()[_step_index(lambda s: "pytest" in s.get("run", ""))]
     assert tests["env"]["BRICKSMITH_REQUIRE_BROWSER"] == "1"
+
+
+@pytest.mark.parametrize("name", ["ci.yml", "copilot-setup-steps.yml"])
+def test_every_action_is_pinned_by_commit_sha_with_the_version_as_a_comment(name: str) -> None:
+    """Spec 523 task 2.1 (#526): a movable tag can change under the workflow, a commit SHA cannot."""
+    lines = (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
+    uses = [line for line in lines if re.match(r"\s*(- )?uses:", line)]
+    assert uses, name
+    for line in uses:
+        assert re.search(r"uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d[\w.]*$", line), line
