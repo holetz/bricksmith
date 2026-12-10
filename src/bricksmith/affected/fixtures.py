@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 _FIXTURE = "fixture"
 _HOOK_PREFIX = "pytest_"
 _PLUGINS = "pytest_plugins"
+_OWN_PLUGINS = "it declares its own pytest_plugins"
 #: ``request.getfixturevalue(<not a literal>)``: the fixture it asks for cannot be read, so the file matches any name.
 _DYNAMIC = re.compile(r"""getfixturevalue\(\s*(?!["'])""")
 
@@ -111,7 +112,8 @@ def read_host(source: str) -> FixtureHost:
         return FixtureHost(undecidable="the file does not parse")
     names: set[str] = set()
     hooks = False
-    undecidable = "it declares its own pytest_plugins" if _plugin_values(tree) else ""
+    own = _OWN_PLUGINS if _plugin_values(tree) else ""
+    undecidable = ""
     for node in tree.body:
         if isinstance(node, ast.ImportFrom):
             if any(alias.name == "*" for alias in node.names):
@@ -126,7 +128,7 @@ def read_host(source: str) -> FixtureHost:
                 name, why = _fixture_name(node, decorator)
                 names.add(name)
                 undecidable = undecidable or why
-    return FixtureHost(names=frozenset(names), hooks=hooks, undecidable=undecidable)
+    return FixtureHost(names=frozenset(names), hooks=hooks, undecidable=undecidable or own)
 
 
 def _words(names: Iterable[str]) -> re.Pattern[str]:
@@ -150,8 +152,10 @@ def fixture_users(names: Iterable[str], hosts: Mapping[str, str], tests: Mapping
 
     The names grow to a fixed point first: a fixture-hosting file of ``hosts`` (path -> text) that mentions a known
     name, or asks for a fixture by a computed name, adds the names it declares, since its fixtures may depend
-    on a known one; when that host is undecidable its whole directory is selected too. A test matches when its text
-    holds a known name as a word or asks for a computed fixture.
+    on a known one; when that host is undecidable its whole directory is selected too, even when it adds no new
+    name (an ``autouse`` override of a known fixture still runs for every test there). A file that is only
+    unreadable because it names ``pytest_plugins`` and declares no fixture adds nothing: its plugins are hosts of
+    their own. A test matches when its text holds a known name as a word or asks for a computed fixture.
     """
     known = set(names)
     if not known:
@@ -164,12 +168,14 @@ def fixture_users(names: Iterable[str], hosts: Mapping[str, str], tests: Mapping
         pattern = _words(known)
         for path, text in hosts.items():
             reading = readings[path]
+            if not (pattern.search(text) or _DYNAMIC.search(text)):
+                continue
+            if reading.undecidable and (reading.names or reading.undecidable != _OWN_PLUGINS):
+                folders.add(PurePosixPath(path).parent.as_posix())
             extra = reading.names - known
-            if extra and (pattern.search(text) or _DYNAMIC.search(text)):
+            if extra:
                 known |= extra
                 grown = True
-                if reading.undecidable:
-                    folders.add(PurePosixPath(path).parent.as_posix())
     pattern = _words(known)
     users = frozenset(path for path, text in tests.items() if pattern.search(text) or _DYNAMIC.search(text))
     return FixtureUsers(tests=users, folders=frozenset(folders))

@@ -50,7 +50,9 @@ A changed module that a `conftest.py` imports, directly or not, selects what tha
   that depends on one, and any file that asks `request.getfixturevalue` for a computed name;
 - a fixture host (a conftest or a non-test file under a tests root) that depends on such a fixture and cannot be read
   statically, for example through an `autouse` fixture that runs without being named, selects every test of its own
-  directory, and everything when that directory is a tests root;
+  directory, and everything when that directory is a tests root, even when it only overrides a fixture it already
+  mentions; a host unreadable only because it names `pytest_plugins` (not also `import *` or an autouse fixture) and
+  declares no fixture adds nothing, since its plugins are hosts of their own;
 - a conftest or plugin that defines a `pytest_*` hook (some hooks are not scoped to a directory; on the plugin path
   this includes the conftest that names the plugin), a plugin with an `autouse` fixture, a computed fixture name, an
   `import *` or its own `pytest_plugins`, a `pytest_plugins` that is not a literal list of names, and a

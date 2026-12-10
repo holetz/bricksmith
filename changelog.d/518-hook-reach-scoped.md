@@ -1,0 +1,1 @@
+`bricksmith tasks affected`: an `autouse` or unreadable fixture host that only overrides a fixture it already mentions now selects its whole directory (a tests root → everything), and a conftest that only names `pytest_plugins` and declares no fixture no longer selects its directory. A `pytest_*` hook in a reached conftest or plugin still selects everything.
