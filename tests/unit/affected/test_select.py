@@ -240,124 +240,13 @@ def test_a_module_a_nested_conftest_imports_selects_the_tests_of_its_directory(s
     assert report.tests == ("tests/web/test_page.py",)
 
 
-def _nested(extra: str) -> dict[str, str]:
-    return {**NESTED, "tests/web/conftest.py": NESTED["tests/web/conftest.py"] + extra}
-
-
-@pytest.mark.parametrize(
-    "hook",
-    [
-        "\n\ndef pytest_collection_modifyitems(items):\n    del items\n    print(KIT)\n",
-        "\n\nLABEL = str(KIT)\n\n\ndef pytest_configure(config):\n    del config\n    print(LABEL)\n",
-        "\n\ndef pytest_configure(config):\n    del config\n    from lib.kit import KIT as inner\n    print(inner)\n",
-        "\n\ndef pytest_configure(config):\n    del config\n    __import__('lib.kit')\n",
-    ],
-)
-def test_a_nested_conftest_with_a_hook_that_uses_the_changed_module_still_selects_everything(
-    select_repo: Path, hook: str
-) -> None:
-    commit(select_repo, _nested(hook))
+def test_a_nested_conftest_with_a_hook_still_selects_everything(select_repo: Path) -> None:
+    hook = "\n\ndef pytest_collection_modifyitems(items):\n    del items\n"
+    commit(select_repo, {**NESTED, "tests/web/conftest.py": NESTED["tests/web/conftest.py"] + hook})
     touch(select_repo, "lib/kit.py")
     report = select_affected(select_repo, "HEAD")
     assert report.everything
     assert report.reasons == ("tests/web/conftest.py imports a changed module",)
-
-
-def test_a_nested_conftest_with_a_hook_that_uses_no_changed_module_selects_its_directory(select_repo: Path) -> None:
-    hook = "\n\ndef pytest_collection_modifyitems(items):\n    del items\n"
-    hook += "\n\ndef pytest_configure(config):\n    del config\n"
-    commit(select_repo, _nested(hook))
-    touch(select_repo, "lib/kit.py")
-    report = select_affected(select_repo, "HEAD")
-    assert not report.everything
-    assert report.tests == ("tests/web/test_page.py",)
-
-
-SCOPED = """
-from pathlib import Path
-
-import pytest
-
-
-def pytest_collection_modifyitems(items):
-    \"\"\"Skip the tests here unless enabled.\"\"\"
-    enabled = bool(KIT)
-    skip = pytest.mark.skip(reason="off")
-    here = Path(__file__).parent
-    for item in items:
-        if Path(str(item.fspath)).is_relative_to(here):
-            if not enabled:
-                item.add_marker(skip)
-"""
-
-
-def test_a_directory_scoped_collection_hook_selects_only_its_directory(select_repo: Path) -> None:
-    commit(select_repo, {**_nested(SCOPED), "tests/other/test_other.py": "def test_other():\n    assert True\n"})
-    touch(select_repo, "lib/kit.py")
-    report = select_affected(select_repo, "HEAD")
-    assert not report.everything
-    assert report.tests == ("tests/web/test_page.py",)
-
-
-def test_a_collection_hook_that_marks_every_item_through_the_session_selects_everything(select_repo: Path) -> None:
-    hook = SCOPED.replace(
-        "def pytest_collection_modifyitems(items):", "def pytest_collection_modifyitems(session, items):"
-    )
-    hook = hook.replace(
-        "                item.add_marker(skip)\n",
-        "                for other in session.items:\n                    other.add_marker(skip)\n",
-    )
-    commit(select_repo, _nested(hook))
-    touch(select_repo, "lib/kit.py")
-    assert select_affected(select_repo, "HEAD").everything
-
-
-def test_a_directory_hook_scoped_to_the_resolved_file_directory_stays_scoped(select_repo: Path) -> None:
-    commit(select_repo, _nested(SCOPED.replace("Path(__file__).parent", "Path(__file__).resolve().parent")))
-    touch(select_repo, "lib/kit.py")
-    report = select_affected(select_repo, "HEAD")
-    assert not report.everything
-    assert report.tests == ("tests/web/test_page.py",)
-
-
-def test_a_root_conftest_that_star_imports_an_autouse_override_selects_everything(select_repo: Path) -> None:
-    conftest = "from tests.helpers.autos import *\n# remote_table is overridden there\n" + PLUGGED["tests/conftest.py"]
-    files = {**PLUGGED, "tests/conftest.py": conftest, "tests/helpers/autos.py": OVERRIDE}
-    commit(select_repo, files)
-    touch(select_repo, "lib/remote.py")
-    report = select_affected(select_repo, "HEAD")
-    assert report.everything or "tests/deep/test_plain.py" in report.tests
-
-
-@pytest.mark.parametrize(
-    ("old", "new"),
-    [
-        ("        if Path(str(item.fspath)).is_relative_to(here):\n", "        if enabled:\n"),
-        ("                item.add_marker(skip)\n", "                items.sort(key=str)\n"),
-        ("    here = Path(__file__).parent\n", "    here = Path(str(KIT))\n"),
-        (
-            "                item.add_marker(skip)\n",
-            "                item.add_marker(skip)\n        else:\n            items.clear()\n",
-        ),
-        ("def pytest_collection_modifyitems(items):", "def pytest_sessionfinish(items):"),
-        ("    for item in items:\n", "    items.clear()\n    for item in items:\n"),
-        ("    here = Path(__file__).parent\n", "    here = Path(__file__).parent.parent\n"),
-        ("    here = Path(__file__).parent\n", "    here = Path(__file__).resolve().parent.parent\n"),
-        ("                item.add_marker(skip)\n", "                item.session.items[0].add_marker(skip)\n"),
-        (
-            "                item.add_marker(skip)\n",
-            "                every = item\n                every.session.items[0].add_marker(skip)\n",
-        ),
-    ],
-)
-def test_a_collection_hook_that_may_act_on_other_items_selects_everything(
-    select_repo: Path, old: str, new: str
-) -> None:
-    assert old in SCOPED
-    commit(select_repo, _nested(SCOPED.replace(old, new)))
-    touch(select_repo, "lib/kit.py")
-    report = select_affected(select_repo, "HEAD")
-    assert report.everything
 
 
 PLUGIN = """
@@ -410,7 +299,7 @@ def test_a_module_reached_through_a_root_plugin_selects_the_users_of_its_fixture
     ("extra", "why"),
     [
         ("\n\n@pytest.fixture(autouse=True)\ndef always():\n    return 1\n", "fixture always is autouse"),
-        ("\n\ndef pytest_configure(config):\n    connect()\n", "it has a pytest hook that uses a changed module"),
+        ("\n\ndef pytest_configure(config):\n    del config\n", "it defines a pytest hook"),
         ("\n\n@pytest.fixture(name=NAME)\ndef named():\n    return 1\n", "fixture named has a computed name"),
         ('\n\npytest_plugins = ["tests.fixtures.more"]\n', "it declares its own pytest_plugins"),
     ],
@@ -460,14 +349,13 @@ def test_an_autouse_override_at_a_tests_root_selects_everything(select_repo: Pat
     assert report.everything
 
 
-def test_an_autouse_host_at_a_tests_root_selects_everything(select_repo: Path) -> None:
-    commit(select_repo, {**PLUGGED, "tests/autos.py": AUTOUSE})
+def test_a_root_conftest_that_star_imports_an_autouse_override_selects_everything(select_repo: Path) -> None:
+    conftest = "from tests.helpers.autos import *\n# remote_table is overridden there\n" + PLUGGED["tests/conftest.py"]
+    files = {**PLUGGED, "tests/conftest.py": conftest, "tests/helpers/autos.py": OVERRIDE}
+    commit(select_repo, files)
     touch(select_repo, "lib/remote.py")
     report = select_affected(select_repo, "HEAD")
-    assert report.everything
-    assert report.reasons == (
-        "tests/conftest.py imports a changed module: an undecidable fixture host in tests uses it",
-    )
+    assert report.everything or "tests/deep/test_plain.py" in report.tests
 
 
 def test_a_root_conftest_that_only_names_plugins_adds_no_directory_when_it_mentions_a_fixture(
@@ -481,29 +369,25 @@ def test_a_root_conftest_that_only_names_plugins_adds_no_directory_when_it_menti
     assert "tests/deep/test_plain.py" not in report.tests
 
 
-def test_a_root_conftest_with_a_hook_that_uses_a_changed_module_selects_everything_on_the_plugin_path(
-    select_repo: Path,
-) -> None:
-    conftest = "import importlib\n\n" + PLUGGED["tests/conftest.py"]
-    conftest += (
-        "\n\ndef pytest_configure(config):\n    del config\n    importlib.import_module('tests.fixtures.remote')\n"
-    )
-    commit(select_repo, {**PLUGGED, "tests/conftest.py": conftest})
+def test_an_autouse_host_at_a_tests_root_selects_everything(select_repo: Path) -> None:
+    commit(select_repo, {**PLUGGED, "tests/autos.py": AUTOUSE})
     touch(select_repo, "lib/remote.py")
     report = select_affected(select_repo, "HEAD")
     assert report.everything
-    why = "the conftest has a pytest hook that uses a changed module"
-    assert report.reasons == (f"tests/conftest.py imports a changed module through pytest_plugins: {why}",)
+    assert report.reasons == (
+        "tests/conftest.py imports a changed module: an undecidable fixture host in tests uses it",
+    )
 
 
-def test_a_root_conftest_with_hooks_that_use_no_changed_module_keeps_the_plugin_narrowing(select_repo: Path) -> None:
+def test_a_root_conftest_with_a_hook_selects_everything_on_the_plugin_path(select_repo: Path) -> None:
     conftest = PLUGGED["tests/conftest.py"] + "\n\ndef pytest_configure(config):\n    del config\n"
     commit(select_repo, {**PLUGGED, "tests/conftest.py": conftest})
     touch(select_repo, "lib/remote.py")
     report = select_affected(select_repo, "HEAD")
-    assert not report.everything
-    assert "tests/deep/test_plain.py" not in report.tests
-    assert "tests/test_remote.py" in report.tests
+    assert report.everything
+    assert report.reasons == (
+        "tests/conftest.py imports a changed module through pytest_plugins: the conftest defines a pytest hook",
+    )
 
 
 def test_a_plugin_outside_the_tests_roots_selects_everything(select_repo: Path) -> None:

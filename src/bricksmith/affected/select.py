@@ -17,16 +17,7 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, cast
 
 from bricksmith.affected.changes import DELETED, ChangeSet, changed_paths, project_files
-from bricksmith.affected.fixtures import (
-    HOOKS_GLOBAL,
-    HOOKS_NONE,
-    HOOKS_SCOPED,
-    fixture_users,
-    hook_reach,
-    parse,
-    plugin_names,
-    read_host,
-)
+from bricksmith.affected.fixtures import fixture_users, parse, plugin_names, read_host
 from bricksmith.affected.imports import ImportGraph, build_import_graph, string_literals
 from bricksmith.errors import ConfigError
 
@@ -243,7 +234,6 @@ class _Selection:
         self.doc_files = [path for path in files if path.endswith(".md") and _under(path, settings.docs)]
         self.reasons: list[str] = []
         self.modules: set[str] = set()
-        self._affected_names: set[str] = set()
         self.docs: set[str] = set()
         self.tests: set[str] = set()
         self.findings: list[str] = []
@@ -293,15 +283,10 @@ class _Selection:
         for change in self.changes.changes:
             self.classify(change.path, change.status)
         affected = self.imports.importers(self.modules)
-        self._affected_names = {name for name, paths in self.imports.modules.items() if affected.intersection(paths)}
         for conftest in sorted(path for path in affected if PurePosixPath(path).name == _CONFTEST):
             if not self._reach(conftest, affected):
                 break
         return affected
-
-    def _hooks(self, text: str) -> str:
-        """Return what the hooks of ``text`` do with the changed modules (see :func:`hook_reach`)."""
-        return hook_reach(text, self._affected_names, self.imports.modules.keys())
 
     def _top(self, folder: PurePosixPath) -> bool:
         """Tell whether a conftest in ``folder`` covers a whole tests root: it is that root or one of its parents."""
@@ -321,15 +306,13 @@ class _Selection:
         """Select what a conftest the change reaches can affect; ``False`` once it gave up with a reason.
 
         A conftest reached through an ordinary import selects the tests under its own directory, unless it covers a
-        whole tests root or has a hook that uses a changed module and may act on any test (see
-        :func:`bricksmith.affected.fixtures.hook_reach`): then everything. Reached only through modules it names in
-        ``pytest_plugins``, it selects the tests that use those modules' fixtures, plus the directory of an undecidable
-        host (an autouse fixture, ...) that depends on one, when no such hook sits in the conftest or a plugin, no
-        conftest names a plugin outside the tests roots and each plugin is decidable (see
+        whole tests root or defines a hook (some hooks are not scoped to a directory): then everything. Reached only
+        through modules it names in ``pytest_plugins``, it selects the tests that use those modules' fixtures, plus the
+        directory of an undecidable host (an autouse fixture, ...) that depends on one, when the conftest defines no
+        hook, no conftest names a plugin outside the tests roots and each plugin is decidable (see
         :mod:`bricksmith.affected.fixtures`); otherwise, or when that directory covers a tests root, everything.
         """
         text = _read(self.root, conftest)
-        hooks = self._hooks(text)
         names = plugin_names(parse(text))
         if names is None:
             self.reasons.append(f"{conftest} imports a changed module and its pytest_plugins cannot be read")
@@ -338,25 +321,23 @@ class _Selection:
         through = self.imports.imports.get(conftest, frozenset()) & affected
         folder = PurePosixPath(conftest).parent
         if through - plugins or not through:
-            if self._top(folder) or hooks == HOOKS_GLOBAL:
+            if self._top(folder) or read_host(text).hooks:
                 self.reasons.append(f"{conftest} imports a changed module")
                 return False
             self.tests |= {test.path for test in self.test_files if PurePosixPath(test.path).is_relative_to(folder)}
         reached = sorted(through & plugins)
-        return not reached or self._reach_plugins(conftest, reached, hooks)
+        return not reached or self._reach_plugins(conftest, text, reached)
 
-    def _reach_plugins(self, conftest: str, reached: Sequence[str], hooks: str) -> bool:
+    def _reach_plugins(self, conftest: str, text: str, reached: Sequence[str]) -> bool:
         """Select the users of the fixtures of the ``reached`` plugins of ``conftest``; ``False`` once it gave up."""
-        covers = hooks == HOOKS_GLOBAL or (hooks == HOOKS_SCOPED and self._top(PurePosixPath(conftest).parent))
-        why = "the conftest has a pytest hook that uses a changed module" if covers else self._plugin_outside_tests()
+        why = "the conftest defines a pytest hook" if read_host(text).hooks else self._plugin_outside_tests()
         if why:
             self.reasons.append(f"{conftest} imports a changed module through pytest_plugins: {why}")
             return False
         fixtures: set[str] = set()
         for plugin in reached:
             host = read_host(_read(self.root, plugin))
-            hook = "it has a pytest hook that uses a changed module"
-            why = host.undecidable or (hook if self._hooks(_read(self.root, plugin)) != HOOKS_NONE else "")
+            why = host.undecidable or ("it defines a pytest hook" if host.hooks else "")
             if why:
                 self.reasons.append(f"{conftest} imports a changed module through plugin {plugin}: {why}")
                 return False
@@ -565,8 +546,8 @@ def select_affected(
     ``pyproject.toml``, ``uv.lock``, a ``conftest.py`` or a ``global`` glob selects everything, as does a deleted
     module; a Python file selects the files that import it, transitively (a ``conftest.py`` it reaches selects the
     tests under the conftest's directory, or the users of the fixtures of the ``pytest_plugins`` module it reaches,
-    and everything when the conftest covers a whole tests root, has a hook that uses a changed module or the
-    plugin cannot be read statically); a file under a docs root selects that doc;
+    and everything when the conftest covers a whole tests root, defines a hook or the plugin cannot be read
+    statically); a file under a docs root selects that doc;
     a file under a tests root selects the tests of its folder; a file inside a Python package counts as a change of
     the package; a file a test names selects that test; anything else selects everything. With a ``description`` the
     tasks come from it instead of discovery.

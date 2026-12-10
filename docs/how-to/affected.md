@@ -51,22 +51,13 @@ A changed module that a `conftest.py` imports, directly or not, selects what tha
 - a fixture host (a conftest or a non-test file under a tests root) that depends on such a fixture and cannot be read
   statically, for example through an `autouse` fixture that runs without being named, selects every test of its own
   directory, and everything when that directory is a tests root, even when it only overrides a fixture it already
-  mentions;
-- a `pytest_*` hook only counts when it uses a changed module: its body (decorators and defaults included) loads a
-  name an import of an affected module binds, directly or through a module-level name derived from one, or it imports
-  one itself or reaches modules dynamically (`importlib`, `__import__`, `globals`, `vars`, `eval`, `exec`). A hook that
-  uses none leaves the rules above in force. A hook that does use one selects everything (on the plugin path this
-  includes the conftest that names the plugin, and a plugin's own hook), unless it is a `pytest_collection_modifyitems`
-  of one narrow shape, which keeps the conftest's directory scope: plain assignments that never read `items`, and
-  `for item in items:` loops holding only `if <path>.is_relative_to(Path(__file__).parent):` blocks (`resolve()` or
-  `absolute()` allowed, a further `.parent` is not) without an `else`, whose body reads no parameter of the hook and
-  uses `item` only through `add_marker` and `fspath` (never `session`, `config` or another item); at a tests root it
-  still selects everything;
-- a plugin with an `autouse` fixture, a computed fixture name, an `import *` or its own `pytest_plugins`, a
-  `pytest_plugins` that is not a literal list of names, and a `pytest_plugins` entry that resolves outside the tests
-  roots (a fixture host the selection never reads) all select everything. A fixture host that is unreadable only
-  because it names `pytest_plugins` (not also `import *` or an autouse fixture) and declares no fixture adds nothing:
-  its plugins are hosts of their own.
+  mentions; a host unreadable only because it names `pytest_plugins` (not also `import *` or an autouse fixture) and
+  declares no fixture adds nothing, since its plugins are hosts of their own;
+- a conftest or plugin that defines a `pytest_*` hook (some hooks are not scoped to a directory; on the plugin path
+  this includes the conftest that names the plugin), a plugin with an `autouse` fixture, a computed fixture name, an
+  `import *` or its own `pytest_plugins`, a `pytest_plugins` that is not a literal list of names, and a
+  `pytest_plugins` entry that resolves outside the tests roots (a fixture host the selection never reads) all select
+  everything.
 
 The fixtures are read with `ast`, never imported; every doubt selects more tests, never fewer.
 
