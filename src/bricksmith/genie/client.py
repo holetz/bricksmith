@@ -421,10 +421,13 @@ def connect(  # noqa: PLR0913 - the profile or the forwarded token, plus the cli
     if token is not None and not host:
         msg = "a forwarded token needs the workspace host"
         raise ConfigError(msg)
-    from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration loaded where used
+    from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration loaded where used
+    from bricksmith.context import ExecutionContext  # noqa: PLC0415
 
-    sdk = import_extra("databricks.sdk", "genie")
-    client = sdk.WorkspaceClient(profile=profile) if token is None else sdk.WorkspaceClient(host=host, token=token)
+    if token is None:
+        client = Clients(ExecutionContext("genie", profile=profile)).workspace()
+    else:  # the caller's forwarded token is no context: the allow-list of the no-ambient-client test names this branch
+        client = import_extra("databricks.sdk", "genie").WorkspaceClient(host=host, token=token)
     return GenieClient(SdkTransport(client), caller, timeout=timeout, poll=poll)
 
 
