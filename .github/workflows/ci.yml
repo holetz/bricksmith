@@ -60,13 +60,14 @@ jobs:
         run: python3 scripts/local_spark_check.py
 
   # The extras' own tests: the dependency groups the default sync leaves out (the `remote` group carries the heavy
-  # integrations), so the unit tests that import them run instead of skipping. A skip budget keeps a silently
-  # skipped integration from passing.
+  # integrations), so the unit tests that import them run instead of skipping. The browser tests (Playwright is
+  # installed by `checks`) and the local-Spark tests (`local-spark`) skip here: 203 skips measured on the first run,
+  # so the budget is a ceiling above that and a new silent skip of an integration still trips it once it grows past it.
   extras:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EXTRAS_SKIP_BUDGET: "40"
+      EXTRAS_SKIP_BUDGET: "220"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0

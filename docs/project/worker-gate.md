@@ -55,7 +55,7 @@ shape):
   (`pytest-xdist` and `pytest-cov` are development dependencies). pytest-cov combines the workers' coverage and applies
   `[tool.coverage.report] fail_under`; the `coverage report --skip-covered` step after it is unchanged.
 - `local-spark` is unchanged and runs beside the other jobs.
-- `extras` (spec 531) is a fourth job: `uv sync --locked --group remote`, then `tests/unit` with the integrations the default sync leaves out installed, and a skip budget (`EXTRAS_SKIP_BUDGET`) that fails the job when more tests skip than the budget allows. It does not replace `checks`; coverage stays measured there. See [Compatibility](compatibility.md).
+- `extras` (spec 531) is a fourth job: `uv sync --locked --group remote`, then `tests/unit` with the integrations the default sync leaves out installed, and a skip budget (`EXTRAS_SKIP_BUDGET`) that fails the job when more tests skip than the budget allows. The budget is 220: the first CI run skipped 203 (the browser tests, which `checks` runs with Playwright, and the local-Spark tests, which `local-spark` runs). It does not replace `checks`; coverage stays measured there. See [Compatibility](compatibility.md).
 
 `tests/conftest.py` was already written for workers (one basetemp per pytest process, git isolation in each worker),
 each browser harness binds its own ephemeral port, and `tests/contract/test_dist.py` builds into its own temporary
