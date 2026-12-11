@@ -37,9 +37,10 @@ type Factory = Callable[[str], Any]
 
 def workspace_for(profile: str) -> Any:  # noqa: ANN401 - a WorkspaceClient
     """Build a workspace client for one explicit profile (the ``portal`` extra)."""
-    from bricksmith.clients import import_extra  # noqa: PLC0415 - the SDK only where used
+    from bricksmith.clients import Clients  # noqa: PLC0415 - the SDK only where used
+    from bricksmith.context import ExecutionContext  # noqa: PLC0415
 
-    return import_extra("databricks.sdk", "portal").WorkspaceClient(profile=profile)
+    return Clients(ExecutionContext("portal", profile=profile)).workspace()
 
 
 class Jobs(Panel):

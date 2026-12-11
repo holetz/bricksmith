@@ -64,16 +64,14 @@ def sync_tables(workspace: Any, names: Iterable[str]) -> list[str]:  # noqa: ANN
 
 
 def sync_after_serving(names: Sequence[str], workspace: Any = None) -> list[str]:  # noqa: ANN401 - a WorkspaceClient
-    """Start the snapshot updates a run declared (``serving_sync``); build the run's own client when none is given."""
+    """Start the snapshot updates a run declared (``serving_sync``) through the run's own client.
+
+    No client is never built here: without one the sync is reported and nothing starts.
+    """
     if not names:
         return []
     if workspace is None:
-        try:
-            from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration, loaded where used
-
-            workspace = import_extra("databricks.sdk", "sdk").WorkspaceClient()
-        except Exception as error:  # noqa: BLE001 - no client, no sync: reported, never raised
-            return [f"lakebase sync: {error}"]
+        return ["lakebase sync: no workspace client in this run"]
     return sync_tables(workspace, names)
 
 

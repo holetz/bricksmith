@@ -304,6 +304,10 @@ def test_connect_needs_an_explicit_profile_or_a_forwarded_token(monkeypatch: pyt
     fake = types.ModuleType("databricks.sdk")
     fake.WorkspaceClient = lambda **kw: built.append(kw) or FakeWorkspace({})  # type: ignore[attr-defined]
     monkeypatch.setitem(sys.modules, "databricks.sdk", fake)
+    monkeypatch.setattr(
+        "bricksmith.clients._workspace",
+        lambda context: built.append({"profile": context.profile}) or FakeWorkspace({}),
+    )
     client = connect(CALLER, profile="free", timeout=30)
     assert isinstance(client.transport, SdkTransport)
     assert client.timeout == 30
