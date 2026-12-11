@@ -771,6 +771,14 @@
       "render_report": "bricksmith.reports.render",
       "write_report": "bricksmith.reports.render"
     },
+    "bricksmith.routines": {
+      "Routine": "bricksmith.routines.model",
+      "RoutineContext": "bricksmith.routines.model",
+      "RoutineFinding": "bricksmith.routines.model",
+      "RoutineResult": "bricksmith.routines.model",
+      "RoutineSpec": "bricksmith.routines.config",
+      "load_routines": "bricksmith.routines.config"
+    },
     "bricksmith.runner": {
       "ExternalProvider": "bricksmith.runner.io",
       "InMemoryTableIO": "bricksmith.runner.io",

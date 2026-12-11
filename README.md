@@ -8,8 +8,10 @@ resources (jobs, schemas, volumes) are built natively in Python — nothing is g
 The same library grows to include a column registry with a naming grammar, a model development
 flow and data and model monitoring, with agent skills that cover the work end to end.
 
-> **Status:** planning. Public repository, nothing released yet. See the [roadmap](docs/vision/roadmap.md)
-> and [development epic](https://github.com/holetz/bricksmith/blob/quenching/specs/5.md).
+> **Status:** pre-release; nothing published; the offline gate is green and remote proof on the
+> Free profile exists up to model registration. See the [roadmap](docs/vision/roadmap.md),
+> the [release-readiness matrix](docs/project/evidence/release-readiness.md) and the
+> [development epic](https://github.com/holetz/bricksmith/blob/quenching/specs/5.md).
 
 ## One library, growing capabilities
 
@@ -59,9 +61,10 @@ Attributes are literals, so discovery reads them statically; projects add their 
 `SilverTable(MergeTable)` with defaults) and Databricks job tasks such as notebooks and conditions
 are classes in the same graph. See [tasks and the dependency graph](docs/how-to/tasks-and-graph.md).
 
-This is the planned layout contract; task discovery is planned in slice BS-02. The template will
-show both shared and dedicated scopes. Heavy external integrations may have optional dependency
-extras within `bricksmith`; installing a capability will not require a separate bricksmith wheel.
+This is the layout contract; task discovery reads it statically. The [template](docs/how-to/template.md)
+and the [examples](examples/) show both shared and dedicated scopes. Heavy external integrations are
+optional dependency extras within `bricksmith`; installing a capability does not require a
+separate bricksmith wheel.
 See [decision 0009](docs/decisions/0009-one-library-shared-task-scopes.md).
 
 Development uses generic behavioral requirements and independently designed examples and tests.
@@ -74,13 +77,16 @@ source code, vocabulary or history into the library. See
 ```
 src/bricksmith/ the library and its internal modules
 tests/          library tests and the leak gate
-scripts/        setup and the leak gate
-docs/           roadmap and decision records
+scripts/        setup, the leak gate and the full gate
+docs/           roadmap, decision records and how-to guides
+template/       the static copier template for a new data project
+examples/       four example projects (shared schema, dedicated scope, model flow, governance)
+plugins/bricksmith-omnigent/  read-only agent bundles
+desktop/        the optional tray app
+jvm/            the JVM feature kernel
 ```
 
-`template/` (the static copier template for a new data project, see [project template](docs/how-to/template.md)).
-Planned: `examples/` (the rendered template,
-deployed by the end-to-end tests) and `plugins/bricksmith/` (the optional Claude Code plugin).
+See the [project template](docs/how-to/template.md).
 The three delivery contracts and installation/update proofs are specified in
 [delivery contracts](docs/project/delivery-contracts.md). Additional agent adapters are extensions.
 
@@ -91,6 +97,7 @@ scripts/setup.sh          # hooks, uv sync, denylist check — once per clone
 uv run ruff check && uv run ruff format --check
 uv run pyright
 uv run pytest
+scripts/verify_repo.sh    # the full gate in one command
 ```
 
 Commits and pushes go through a leak gate (`scripts/leak_check.py`): generic patterns plus a
@@ -100,7 +107,7 @@ private denylist kept outside the repository. See
 For remote tests, configure [.env.example](.env.example) as an ignored `.env`. It can register
 both a primary Free Edition profile and a supplementary corporate profile, with explicit test
 destinations. Select one environment per run; the library will not load dotenv or authenticate
-on import. The profile/context runner is still planned. See
+on import. `bricksmith env check` runs the staged preflight of the selected profile and context. See
 [test setup and proof stages](docs/project/databricks-tests.md).
 
 ## License

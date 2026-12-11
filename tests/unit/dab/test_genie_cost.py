@@ -169,3 +169,53 @@ def test_the_cost_kinds_get_a_sql_source() -> None:
     ctx: Any = SimpleNamespace(execution=SimpleNamespace(bundle_target=""), io=SimpleNamespace(spark=None))
     for kind, values in (("agent_cost", {"usage_warehouses": ("w1",)}), ("model_cost", {})):
         assert usage.default_sources(ctx, options(kind, **values)).sql is not None
+
+
+def test_the_cost_statements_share_the_priced_usage_join() -> None:
+    from bricksmith.billing import tables  # noqa: PLC0415
+    from bricksmith.billing.pricing import priced_usage  # noqa: PLC0415
+
+    part = priced_usage()
+    for statement in (cost.warehouse_sql(["w1"], 7), cost.model_sql(7), usage.cost_sql(["w1"], 7)):
+        assert part.from_clause in statement
+        assert part.money in statement
+    assert tables.QUERY_HISTORY in cost.query_sql(["w1"], 7)
+    assert tables.ATTRIBUTED_COST in cost.attributed_sql(["w1"], 7)
+
+
+def test_an_unavailable_attributed_table_falls_back_to_the_estimate_with_a_reason() -> None:
+    seen: list[str] = []
+
+    def sql(text: str) -> list[dict[str, Any]]:
+        seen.append(text)
+        if "attributed_cost" in text:
+            msg = "[TABLE_OR_VIEW_NOT_FOUND] The table or view `system`.`billing`.`attributed_cost` cannot be found"
+            raise RuntimeError(msg)
+        if "system.query.history" in text:
+            return [query(DAY, "w1", "spaceA", "a@x.org", 1, 1.0)]
+        return [line(DAY, "w1", 2.0)]
+
+    notes: list[str] = []
+    chosen = options("agent_cost", usage_warehouses=("w1",), usage_sql_cost="attributed")
+    rows = cost.agent_cost(chosen, sql, NOW, notes)
+    assert {row["method"] for row in rows} == {cost.ESTIMATE}
+    assert len(notes) == 1
+    assert "system.billing.attributed_cost" in notes[0]
+    assert "TABLE_OR_VIEW_NOT_FOUND" in notes[0]
+    assert any("system.query.history" in text for text in seen)
+
+
+def test_an_unknown_probe_answer_keeps_the_attributed_read() -> None:
+    def sql(text: str) -> list[dict[str, Any]]:
+        if text.startswith("SELECT 1 FROM"):
+            msg = "PERMISSION_DENIED: no select"
+            raise RuntimeError(msg)
+        if "attributed_cost" in text:
+            return [{"usage_date": DAY, "warehouse_id": "w1", "space_id": "spaceA", "list_cost": 1.0}]
+        return [line(DAY, "w1", 2.0)]
+
+    notes: list[str] = []
+    chosen = options("agent_cost", usage_warehouses=("w1",), usage_sql_cost="attributed")
+    rows = cost.agent_cost(chosen, sql, NOW, notes)
+    assert {row["method"] for row in rows} == {cost.ATTRIBUTED}
+    assert notes == []

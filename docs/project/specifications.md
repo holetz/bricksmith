@@ -11,7 +11,7 @@ authority: current
 # Canonical specification navigation
 
 The `quenching` branch is the sole specification store; use `cq specs`.
-Both hosts select the git backend; GitHub cards are disabled. Product work remains paused.
+Both hosts select the git backend; GitHub cards are disabled. Product work is open; the active epics are listed with `cq specs list`.
 
 - [Development epic](https://github.com/holetz/bricksmith/blob/quenching/specs/5.md)
 - [Human-decision epic](https://github.com/holetz/bricksmith/blob/quenching/specs/6.md)
