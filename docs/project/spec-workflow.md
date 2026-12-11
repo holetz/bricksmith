@@ -45,7 +45,7 @@ them and must record any deviation.
   - Data and registry: `registry/`, `quality/`, `io/`, `features/`, `description/`, `catalogdocs/`,
     `documents/`, `reportfiles/`, `reports/`, `dashboards/`, `powerbi/`, `fidelity/`.
   - MLOps: `experiments/`, `mlops/`.
-  - Monitoring and operations: `monitor/`, `ops/`, `hygiene/`, `consumption/`, `panelcheck/`.
+  - Monitoring and operations: `monitor/`, `ops/`, `hygiene/`, `consumption/`, `panelcheck/`, `routines/`.
   - Governance: `governance/`.
   - AI and agents: `ai/`, `genie/`, `agentpack/`, `mcp/`.
   - Surfaces: `portal/`, `app/`.
