@@ -623,6 +623,12 @@
       "resolve_read_fallback": "bricksmith.plan.fallback",
       "validate_plan": "bricksmith.plan.build"
     },
+    "bricksmith.platformkb": {
+      "PlatformConfig": "bricksmith.platformkb.config",
+      "Record": "bricksmith.platformkb.model",
+      "Source": "bricksmith.platformkb.config",
+      "load_config": "bricksmith.platformkb.config"
+    },
     "bricksmith.portal.agent_sessions": {
       "Scan": "bricksmith.portal.agent_sessions.model",
       "Session": "bricksmith.portal.agent_sessions.model",
