@@ -1,0 +1,1 @@
+The model datasets how-to now teaches `bricksmith.mlops.stages`: its worked example builds the population with `apply_cascade` and `composition`, and training and scoring datasets with `build_abt`, instead of the deprecated `bricksmith.mlops.spark` builders. See [Model datasets](docs/how-to/model-datasets.md) and [decision 0040](docs/decisions/0040-model-datasets-onto-stages.md).
