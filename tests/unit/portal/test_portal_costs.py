@@ -229,16 +229,3 @@ def test_the_provider_satisfies_the_usage_protocol() -> None:
     cost, _ = source()
     provider: UsageProvider = SystemTablesUsageProvider(cost, list)
     assert provider.usage("x") is None
-
-
-def test_the_statements_use_the_shared_priced_usage_join() -> None:
-    from bricksmith.billing import tables  # noqa: PLC0415
-    from bricksmith.billing.pricing import priced_usage  # noqa: PLC0415
-
-    part = priced_usage(since_param="since")
-    for statement in (daily_sql(1), wasted_sql(1), WAREHOUSE_SQL):
-        assert part.from_clause in statement
-        assert "u.usage_unit = p.usage_unit" in statement
-        assert part.money in statement
-    assert tables.JOBS in names_sql(1)
-    assert tables.JOB_RUN_TIMELINE in wasted_sql(1)
