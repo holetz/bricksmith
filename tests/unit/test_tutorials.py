@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 import pytest
+
+from bricksmith.cli.main import build_parser
 
 pytestmark = pytest.mark.docs
 
@@ -46,9 +49,36 @@ def test_each_page_ends_by_linking_the_next(position: int) -> None:
     assert text.rstrip().splitlines()[-1].startswith("Next: ")
 
 
-@pytest.mark.parametrize("name", ["index.md", *PATH])
+@pytest.mark.parametrize("name", ["index.md", "quickstart.md", *PATH])
 def test_every_relative_link_resolves(name: str) -> None:
     page = TUTORIALS / name
     targets = _local_links(page.read_text(encoding="utf-8"))
     missing = [target for target in targets if not (page.parent / target).exists()]
     assert missing == []
+
+
+def test_index_links_the_quickstart() -> None:
+    assert "](quickstart.md)" in (TUTORIALS / "index.md").read_text(encoding="utf-8")
+
+
+def test_every_bricksmith_command_of_the_quickstart_resolves_in_the_real_parser() -> None:
+    text = (TUTORIALS / "quickstart.md").read_text(encoding="utf-8")
+    commands = [
+        line.removeprefix("uv run ")
+        for block in re.findall(r"```bash\n(.*?)```", text, flags=re.DOTALL)
+        for line in block.splitlines()
+        if line.startswith("uv run bricksmith")
+    ]
+    assert len(commands) >= 7
+    parser = build_parser()
+    for command in commands:
+        argv = shlex.split(command)[1:]
+        try:
+            parser.parse_args(argv)
+        except SystemExit as exit_:
+            pytest.fail(f"{command!r} does not parse (exit {exit_.code})")
+
+
+def test_the_quickstart_is_linked_from_the_template_guide_and_the_readme() -> None:
+    assert "tutorials/quickstart.md" in (DOCS / "how-to" / "template.md").read_text(encoding="utf-8")
+    assert "docs/tutorials/quickstart.md" in (DOCS.parent / "README.md").read_text(encoding="utf-8")

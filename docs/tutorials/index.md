@@ -15,3 +15,5 @@ path needs a corporate workspace.
 3. [Bundles from Python](bundles-from-python.md) — How a Databricks bundle gets its resources from Python code instead of YAML, and how to review a deploy before applying it.
 4. [Repository layout](repository-layout.md) — Where tasks, configuration, registry, tests and bundle files live in a bricksmith project, and why the folders carry meaning.
 5. [From task classes to job tasks](tasks-to-jobs.md) — How a task class becomes a node of the graph and then a job task with its dependencies.
+
+The [quickstart](quickstart.md) is outside the path: it runs the whole route once on the project template, from a built wheel to a deployed job.
