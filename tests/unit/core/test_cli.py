@@ -8,6 +8,7 @@ import sys
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.main import main
+from bricksmith.errors import EXIT_PLATFORM, EXIT_UNEXPECTED
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -75,3 +76,27 @@ def test_errors_are_structured_with_stable_exit_codes(capsys: pytest.CaptureFixt
     assert err["error"]["code"] == "config_error"
     assert main(["context", "show", "--env-file", "/nonexistent/.env"]) == 3
     assert "error[config_error]" in capsys.readouterr().err
+
+
+def _fail_parsing_with(monkeypatch: pytest.MonkeyPatch, error: Exception) -> None:
+    class Parser:
+        @staticmethod
+        def parse_args(_: object) -> None:
+            raise error
+
+    monkeypatch.setattr("bricksmith.cli.main.build_parser", Parser)
+
+
+def test_a_platform_refusal_exits_with_the_platform_code(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    base = type("DatabricksError", (Exception,), {"__module__": "databricks.sdk.errors.base"})
+    refusal = type("PermissionDenied", (base,), {"__module__": "databricks.sdk.errors.platform"})("no grant")
+    _fail_parsing_with(monkeypatch, refusal)
+    assert main(["--json", "context", "show"]) == EXIT_PLATFORM
+    assert json.loads(capsys.readouterr().err)["error"]["code"] == "platform_permission_denied"
+
+
+def test_a_plain_bug_still_exits_unexpected(monkeypatch: pytest.MonkeyPatch) -> None:
+    _fail_parsing_with(monkeypatch, RuntimeError("bug"))
+    assert main(["--json", "context", "show"]) == EXIT_UNEXPECTED
