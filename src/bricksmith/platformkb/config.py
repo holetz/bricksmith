@@ -5,6 +5,10 @@
 dir = "platform"            # the store directory, relative to the file holding the table (default: platform)
 cloud = "aws"               # selects the default release-notes feed: aws or gcp (default: aws)
 
+[[platform.watch]]          # optional: an item of the platform surface the project uses (see surface.py)
+id = "serverless-gpu"
+terms = ["serverless gpu"]
+
 [[platform.sources]]        # optional: replaces the default sources
 name = "databricks-docs"
 url = "https://docs.databricks.com/aws/en/feed.xml"
@@ -30,7 +34,7 @@ from bricksmith.tasks.project import PROJECT_FILE
 KINDS = ("rss", "atom")
 CLOUDS = {"aws": "https://docs.databricks.com/aws/en/feed.xml", "gcp": "https://docs.databricks.com/gcp/en/feed.xml"}
 DEFAULT_DIR = "platform"
-_KEYS = {"dir", "cloud", "sources"}
+_KEYS = {"dir", "cloud", "sources", "watch"}
 _SOURCE_KEYS = {"name", "url", "kind"}
 _NAME = re.compile(r"^[a-z0-9][a-z0-9._-]*$")
 _WHERE = "[platform]"
@@ -97,6 +101,10 @@ def parse_config(table: dict[str, Any], base: Path) -> PlatformConfig:
     if cloud not in CLOUDS and "sources" not in table:
         msg = f"{_WHERE}: cloud {cloud!r} has no default feed ({', '.join(CLOUDS)}); declare [[platform.sources]]"
         raise ValidationError(msg)
+    if "watch" in table:
+        from bricksmith.platformkb.surface import parse_items  # noqa: PLC0415 - loaded where used
+
+        parse_items(table["watch"], f"{_WHERE} watch")
     declared = table.get("sources")
     if declared is None:
         sources = _default_sources(cloud)
