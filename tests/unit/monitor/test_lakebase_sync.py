@@ -109,15 +109,12 @@ def test_sync_after_serving_uses_the_given_client() -> None:
     assert ws.pipelines.started == ["p-1"]
 
 
-def test_sync_after_serving_reports_a_client_that_cannot_be_built(monkeypatch: pytest.MonkeyPatch) -> None:
-    from bricksmith import clients  # noqa: PLC0415 - patched where the sync imports it
+def test_no_client_is_reported_without_importing_the_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
+    import sys  # noqa: PLC0415 - the check is about the module table
 
-    def refuse(module: str, extra: str) -> Any:  # noqa: ANN401
-        msg = f"{module} needs {extra}"
-        raise RuntimeError(msg)
-
-    monkeypatch.setattr(clients, "import_extra", refuse)
-    assert sync_after_serving(("a.b.c",)) == ["lakebase sync: databricks.sdk needs sdk"]
+    monkeypatch.delitem(sys.modules, "databricks.sdk", raising=False)
+    assert sync_after_serving(("a.b.c",)) == ["lakebase sync: no workspace client in this run"]
+    assert "databricks.sdk" not in sys.modules
 
 
 @pytest.mark.parametrize(
