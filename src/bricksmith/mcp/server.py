@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING, Any, TextIO
 
 from bricksmith.errors import BricksmithError
 from bricksmith.mcp.tools import ArgumentError, Tool, offline_tools
+from bricksmith.platform_errors import translate
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
@@ -120,6 +121,16 @@ class Server:
             payload = tool.handler(arguments)
         except Exception as error:  # noqa: BLE001 - a failing tool answers with an error result, the server lives on
             self._record(tool, arguments, started, ok=False)
+            platform = None if isinstance(error, BricksmithError) else translate(error)
+            if platform is not None:
+                return _result(
+                    request_id,
+                    {
+                        "content": [{"type": "text", "text": f"{platform.code}: {platform.message}"}],
+                        "structuredContent": {"error": platform.to_dict()},
+                        "isError": True,
+                    },
+                )
             text = error.message if isinstance(error, BricksmithError) else f"{type(error).__name__}: {error}"
             return _result(request_id, {"content": [{"type": "text", "text": text}], "isError": True})
         self._record(tool, arguments, started, ok=True)
