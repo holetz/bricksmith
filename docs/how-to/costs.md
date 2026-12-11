@@ -42,6 +42,22 @@ panel is `unknown` with `billing query timed out after 120 s (cancelled); narrow
 shorter window, or read again once the warehouse is warm. In your own code, `SqlRunner(client, warehouse_id,
 timeout_seconds=120)` gives any statement the same bound; without `timeout_seconds` it is unbounded, as before.
 
+## One join, one set of table names
+
+Every statement that prices usage, the portal's Costs screen and the Genie usage and cost tables, is built from
+`bricksmith.billing`. `priced_usage()` renders the single join of `system.billing.usage` with
+`system.billing.list_prices` (matching SKU, cloud, usage unit and the price-validity interval, with the price cast to
+`DOUBLE`), so the two never show different money for the same warehouse and day. The table names are constants in
+`bricksmith.billing.tables`; a test refuses any other module that spells a `system.billing.` or `system.lakeflow.`
+table. A SKU priced in more than one unit now matches only the price of its own unit, so the portal's figures can
+differ from earlier ones for such a SKU; the unpriced DBU stays visible.
+
+A missing table is reported, never raised blindly. `bricksmith.billing.probe(runner, table)` runs `SELECT 1 FROM
+<table> LIMIT 0` once per runner and answers `available`, `unavailable` (the error names a missing table or schema) or
+`unknown` (a permission refusal or any other error, with its reason). The Genie `agent_cost` table with
+`usage_sql_cost = "attributed"` probes the Beta `system.billing.attributed_cost` first: when it is `unavailable` the
+duration-share estimate is used and the reason is logged.
+
 ## Declare a budget
 
 ```toml

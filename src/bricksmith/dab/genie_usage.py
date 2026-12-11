@@ -16,6 +16,7 @@ from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.billing.pricing import priced_usage
 from bricksmith.errors import ValidationError
 from bricksmith.tasks.genie_usage import SCHEMAS, TEXT_COLUMNS
 
@@ -28,15 +29,12 @@ if TYPE_CHECKING:
     from bricksmith.portal.genie.models import Message
     from bricksmith.runner.context import TaskContext
 
+_PRICED = priced_usage()
 #: The cost statement: usage of the declared warehouses joined with the list price in force, per day and SKU.
 _COST_SQL = (
     "SELECT u.usage_date AS usage_date, u.usage_metadata.warehouse_id AS warehouse_id, u.sku_name AS sku_name, "
-    "u.usage_unit AS usage_unit, SUM(u.usage_quantity) AS quantity, "
-    "SUM(u.usage_quantity * CAST(p.pricing.default AS DOUBLE)) AS list_cost "
-    "FROM system.billing.usage AS u LEFT JOIN system.billing.list_prices AS p "
-    "ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit "
-    "AND u.usage_start_time >= p.price_start_time "
-    "AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time) "
+    f"u.usage_unit AS usage_unit, SUM(u.usage_quantity) AS quantity, {_PRICED.money} AS list_cost "
+    f"{_PRICED.from_clause} "
     "WHERE u.usage_metadata.warehouse_id IN ({ids}) AND u.usage_date >= date_sub(current_date(), {days}) "
     "GROUP BY u.usage_date, u.usage_metadata.warehouse_id, u.sku_name, u.usage_unit"
 )

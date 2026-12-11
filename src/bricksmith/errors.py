@@ -8,6 +8,7 @@ EXIT_USAGE = 2
 EXIT_CONFIG = 3
 EXIT_VALIDATION = 4
 EXIT_RUN_FAILED = 5
+EXIT_PLATFORM = 6
 
 EXIT_CODES: dict[int, str] = {
     EXIT_OK: "success",
@@ -16,6 +17,7 @@ EXIT_CODES: dict[int, str] = {
     EXIT_CONFIG: "configuration, authentication or missing-extra error",
     EXIT_VALIDATION: "invalid input rejected before any remote call",
     EXIT_RUN_FAILED: "a run finished with failed or blocked tasks",
+    EXIT_PLATFORM: "the Databricks platform refused or failed a call (permission, missing object, availability)",
 }
 
 
@@ -84,3 +86,34 @@ class AuthorizationError(PlanError):
     """A mutation is not authorized by the reviewed plan, or an authorization exceeds its scope."""
 
     code = "authorization_error"
+
+
+class PlatformError(BricksmithError):
+    """The Databricks platform refused or failed a call; not a bricksmith bug."""
+
+    code = "platform_error"
+    exit_code = EXIT_PLATFORM
+
+
+class PlatformAuthError(ConfigError):
+    """The platform rejected the credentials (expired or missing token)."""
+
+    code = "platform_unauthenticated"
+
+
+class PlatformPermissionError(PlatformError):
+    """The caller lacks a grant the call needs."""
+
+    code = "platform_permission_denied"
+
+
+class PlatformNotFoundError(PlatformError):
+    """The addressed workspace object does not exist."""
+
+    code = "platform_not_found"
+
+
+class PlatformUnavailableError(PlatformError):
+    """The platform is rate limiting, unavailable or timed out."""
+
+    code = "platform_unavailable"

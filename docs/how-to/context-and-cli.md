@@ -43,8 +43,22 @@ the workspace. See [.env.example](../../.env.example) and the
 | 2 | usage error |
 | 3 | configuration, authentication or missing extra |
 | 4 | invalid input |
+| 5 | a run finished with failed or blocked tasks |
+| 6 | the Databricks platform refused or failed a call |
 
-With `--json`, errors are written to stderr as `{"error": {"code": ..., "message": ...}}`.
+Exit 1 is a bug in bricksmith; report it. A Databricks SDK exception is never exit 1: it is translated
+to a stable `code` so scripts can branch on the cause.
+
+| `code` | Exit | Cause |
+|---|---|---|
+| `platform_unauthenticated` | 3 | the token or credentials were rejected |
+| `platform_permission_denied` | 6 | a grant is missing |
+| `platform_not_found` | 6 | the workspace object does not exist |
+| `platform_unavailable` | 6 | rate limited, unavailable, timed out or an internal platform error |
+| `platform_error` | 6 | any other platform error |
+
+With `--json`, errors are written to stderr as `{"error": {"code": ..., "message": ...}}`. A failing
+MCP tool carries the same `code` in `structuredContent.error`.
 
 ## Examples
 
