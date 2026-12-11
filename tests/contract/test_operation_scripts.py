@@ -67,8 +67,22 @@ def test_build_kernel_refuses_when_sbt_leaves_no_jar(tmp_path: Path, monkeypatch
 
 def test_lowest_check_resolves_the_lowest_direct_versions_with_every_extra() -> None:
     command = lowest_check.command([])
-    assert command[:7] == ["uv", "run", "--isolated", "--resolution", "lowest-direct", "--all-extras", "pytest"]
+    assert command[:7] == [
+        "uv",
+        "run",
+        "--isolated",
+        "--no-project",
+        "--resolution",
+        "lowest-direct",
+        "--with-editable",
+    ]
     assert command[-1] == "tests/unit"
+    withs = {command[i + 1] for i, arg in enumerate(command) if arg == "--with"}
+    assert set(lowest_check.TEST_TOOLS) <= withs
+    assert all(">=" in tool for tool in lowest_check.TEST_TOOLS)
+    # Every extra's and the remote group's requirement is a direct one, so its floor is what gets resolved.
+    assert {"databricks-sdk>=0.171", "databricks-connect>=17.3,<20", "mlflow>=3.18"} <= withs
+    assert all(">=" in requirement for requirement in lowest_check.declared_requirements())
 
 
 def test_lowest_check_runs_in_the_repository_and_returns_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
