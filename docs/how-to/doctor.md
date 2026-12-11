@@ -34,7 +34,13 @@ compare) is neither.
 | `DR006` | the editable install points at another tree | `uv sync` from this tree |
 | `DR007` | `uv.lock` differs from `pyproject.toml` (`uv lock --check`) | `uv lock` |
 | `DR008` | the environment file holds an unknown or retired `BRICKSMITH_` key | rename or remove it |
+| `DR009` | an installed integration is outside the range its extra declares | install a version inside the range |
 
 `DR005` is skipped without `--profile`. `DR008` reads `--env-file`, else `.env` in the project; a
 retired key names its replacement and other unknown keys get the closest known key as a
 suggestion. Keys without the `BRICKSMITH_` prefix are not judged.
+
+`DR009` reads the ranges from the installed `bricksmith` distribution's own metadata, so it needs
+no network and no copy of the ranges. It checks only the packages an extra declares and that are
+installed (`>=`, `<` and `==` clauses), names the package, the installed version and the range
+when one is outside, and is skipped when no extra's dependency is installed.

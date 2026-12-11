@@ -7,7 +7,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.main import main
-from bricksmith.doctor import CODES, FAILED, OK, SKIPPED, Probes, run_doctor
+from bricksmith.doctor import (
+    CODES,
+    FAILED,
+    OK,
+    SKIPPED,
+    Probes,
+    _installed_version,
+    _requirements,
+    run_doctor,
+)
 
 if TYPE_CHECKING:
     import pytest
@@ -22,6 +31,7 @@ def _probes(tmp_path: Path, **over: object) -> Probes:
         environ={},
         run=lambda argv, _cwd: (calls.append(argv), 0)[1],
         editable_target=lambda: str(tmp_path),
+        requirements=list,
     )
     for key, value in over.items():
         setattr(base, key, value)
@@ -126,3 +136,40 @@ def test_cli_json_and_exit_code(tmp_path: Path, capsys: pytest.CaptureFixture[st
     row = next(f for f in payload["findings"] if f["code"] == "DR008")
     assert row["status"] == FAILED
     assert code == 3
+
+
+def _ranges_probes(tmp_path: Path, installed: dict[str, str]) -> Probes:
+    requirements = [
+        'databricks-sdk>=0.171; extra == "sdk"',
+        'databricks-connect<20,>=17.3; extra == "spark"',
+        'psycopg[binary]>=3.3.6; extra == "postgres"',
+        "pytest>=1",
+    ]
+    return _probes(tmp_path, requirements=lambda: requirements, installed_version=installed.get)
+
+
+def test_dependency_ranges_pass_when_installed_versions_are_inside(tmp_path: Path) -> None:
+    probes = _ranges_probes(tmp_path, {"databricks-sdk": "0.171.0", "databricks-connect": "18.3.9", "psycopg": "3.10"})
+    finding = _by_code(tmp_path, probes)["DR009"]
+    assert finding.status == OK, finding.detail  # type: ignore[attr-defined]
+
+
+def test_dependency_ranges_fail_naming_package_version_and_range(tmp_path: Path) -> None:
+    probes = _ranges_probes(tmp_path, {"databricks-sdk": "0.170.9", "databricks-connect": "20.0"})
+    finding = _by_code(tmp_path, probes)["DR009"]
+    assert finding.status == FAILED  # type: ignore[attr-defined]
+    assert "databricks-sdk 0.170.9 is outside >=0.171" in finding.detail  # type: ignore[attr-defined]
+    assert "databricks-connect 20.0 is outside <20,>=17.3" in finding.detail  # type: ignore[attr-defined]
+    assert finding.instruction  # type: ignore[attr-defined]
+
+
+def test_dependency_ranges_skip_when_no_extra_is_installed(tmp_path: Path) -> None:
+    finding = _by_code(tmp_path, _ranges_probes(tmp_path, {}))["DR009"]
+    assert finding.status == SKIPPED  # type: ignore[attr-defined]
+
+
+def test_dependency_ranges_read_the_installed_distribution(tmp_path: Path) -> None:
+    finding = _by_code(tmp_path, _probes(tmp_path, requirements=_requirements, installed_version=_installed_version))[
+        "DR009"
+    ]
+    assert finding.status in {OK, SKIPPED}, finding.detail  # type: ignore[attr-defined]
