@@ -13,6 +13,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.clients import Clients
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.lakebase import sync_after_serving
@@ -262,14 +263,20 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
     return failed
 
 
-def sync_serving(declaration: Declaration) -> list[str]:
+def sync_serving(declaration: Declaration, ctx: TaskContext) -> list[str]:
     """Start the snapshot sync of the Lakebase tables a declaration lists (``serving_sync``); return the failures.
 
     Called only once the serving tables were written. A failure is returned, never raised: the copy lags and the app
     answers from the warehouse until the next sync.
     """
     names = declaration.config.serving_sync
-    return [f"lakebase sync {error}" for error in sync_after_serving(names)] if names else []
+    if not names:
+        return []
+    try:
+        workspace = Clients(ctx.execution).workspace()
+    except Exception as error:  # noqa: BLE001 - no client, no sync: reported, never raised
+        return [f"lakebase sync: {error}"]
+    return [f"lakebase sync {error}" for error in sync_after_serving(names, workspace)]
 
 
 def _resolved_config(
@@ -312,7 +319,7 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
             _write(ctx, store, kind, result.tables[kind])  # an empty write creates the table for dashboards
     view_errors = create_views(spark, declaration)
     serving_errors = create_serving(spark, declaration, run_id)
-    sync_errors = sync_serving(declaration) if spark is not None and not serving_errors else []
+    sync_errors = sync_serving(declaration, ctx) if spark is not None and not serving_errors else []
     if notifier is not None:
         for event in result.notifications:
             notifier.notify(event)  # never raises: delivery cannot fail the task, and runs after the rows are stored

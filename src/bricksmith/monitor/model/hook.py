@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.clients import Clients
 from bricksmith.monitor.adapter import is_rows
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.lakebase import sync_after_serving
@@ -248,14 +249,20 @@ def create_serving(spark: Any, declaration: Declaration, run_id: str) -> list[st
     return failed
 
 
-def sync_serving(declaration: Declaration) -> list[str]:
+def sync_serving(declaration: Declaration, ctx: TaskContext) -> list[str]:
     """Start the snapshot sync of the Lakebase tables a declaration lists (``serving_sync``); return the failures.
 
     Called only once the serving tables were written. A failure is returned, never raised: the copy lags and the app
     answers from the warehouse until the next sync.
     """
     names = declaration.config.serving_sync
-    return [f"lakebase sync {error}" for error in sync_after_serving(names)] if names else []
+    if not names:
+        return []
+    try:
+        workspace = Clients(ctx.execution).workspace()
+    except Exception as error:  # noqa: BLE001 - no client, no sync: reported, never raised
+        return [f"lakebase sync: {error}"]
+    return [f"lakebase sync {error}" for error in sync_after_serving(names, workspace)]
 
 
 def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outcome:
@@ -284,7 +291,7 @@ def _check_one(ctx: TaskContext, declaration: Declaration, run_id: str) -> Outco
     errors = create_serving(spark, declaration, run_id)
     if errors:
         outcome["message"] = f"{outcome['message']} (serving not written: {'; '.join(errors)})"
-    elif spark is not None and (synced := sync_serving(declaration)):
+    elif spark is not None and (synced := sync_serving(declaration, ctx)):
         outcome["message"] = f"{outcome['message']} ({'; '.join(synced)})"
     return Outcome(**{**outcome, "output": declaration.output})
 

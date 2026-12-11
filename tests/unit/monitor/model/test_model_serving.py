@@ -146,17 +146,22 @@ def test_serving_sync_needs_serving() -> None:
         parse_config({**BASE, "serving_sync": ["lb.s.t"]})
 
 
+def _ctx() -> Any:  # noqa: ANN401 - a task context fake
+    return SimpleNamespace(execution=object())
+
+
 def test_sync_serving_starts_the_declared_tables_and_reports_failures(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hook, "Clients", lambda _execution: SimpleNamespace(workspace=lambda: "ws"))
     started: list[tuple[str, ...]] = []
 
-    def sync(names: tuple[str, ...]) -> list[str]:
+    def sync(names: tuple[str, ...], _workspace: object) -> list[str]:
         started.append(names)
         return [f"{names[0]}: refused"]
 
     monkeypatch.setattr(hook, "sync_after_serving", sync)
-    assert hook.sync_serving(_declaration(serving=True)) == []
+    assert hook.sync_serving(_declaration(serving=True), _ctx()) == []
     assert started == []
-    errors = hook.sync_serving(_declaration(serving=True, serving_sync=["lb.s.t", "lb.s.u"]))
+    errors = hook.sync_serving(_declaration(serving=True, serving_sync=["lb.s.t", "lb.s.u"]), _ctx())
     assert started == [("lb.s.t", "lb.s.u")]
     assert errors == ["lakebase sync lb.s.t: refused"]
 
@@ -216,12 +221,13 @@ def _run_with(monkeypatch: pytest.MonkeyPatch, *, serving_errors: list[str], syn
     monkeypatch.setattr(hook, "_write", lambda *_a: None)
     monkeypatch.setattr(hook, "input_version", lambda *_a: "")
     monkeypatch.setattr(hook, "create_serving", lambda *_a: serving_errors)
-    monkeypatch.setattr(hook, "sync_after_serving", lambda names: started.append(names) or sync)
+    monkeypatch.setattr(hook, "Clients", lambda _execution: SimpleNamespace(workspace=lambda: "ws"))
+    monkeypatch.setattr(hook, "sync_after_serving", lambda names, _ws: started.append(names) or sync)
     result = SimpleNamespace(
         tables={key: [] for key in TABLE_KINDS}, outcome=Outcome(model="churn", status="ok", message="ok")
     )
     monkeypatch.setattr(hook, "check", lambda *_a, **_k: result)
-    ctx = SimpleNamespace(io=SimpleNamespace(read=lambda _p: object(), spark=object()), task_id="t")
+    ctx = SimpleNamespace(io=SimpleNamespace(read=lambda _p: object(), spark=object()), task_id="t", execution=object())
     declaration = _declaration(serving=True, serving_sync=["lb.s.t"])
     outcome = hook._check_one(ctx, declaration, "run-1")  # noqa: SLF001  # pyright: ignore[reportArgumentType]
     assert started == ([] if serving_errors else [("lb.s.t",)])
