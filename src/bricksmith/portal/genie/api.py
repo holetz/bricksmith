@@ -47,13 +47,12 @@ class SdkGenie:
         if profile is None and token is None:
             msg = "Genie needs an explicit Databricks profile ([portal] profile) or the caller's token"
             raise ConfigError(msg)
-        from bricksmith.clients import import_extra  # noqa: PLC0415 - heavy integration loaded where used
+        from bricksmith.clients import Clients, import_extra  # noqa: PLC0415 - heavy integration loaded where used
+        from bricksmith.context import ExecutionContext  # noqa: PLC0415
 
-        sdk = import_extra("databricks.sdk", "portal")
-        client = (
-            sdk.WorkspaceClient(host=host, token=token) if profile is None else sdk.WorkspaceClient(profile=profile)
-        )
-        return cls(client)
+        if profile is None:  # the caller's forwarded token is no context: the no-ambient-client allow-list names it
+            return cls(import_extra("databricks.sdk", "portal").WorkspaceClient(host=host, token=token))
+        return cls(Clients(ExecutionContext("portal", profile=profile)).workspace())
 
     def spaces(self) -> list[Space]:
         """List spaces, each completed with its description and sources when the listing omits them."""
