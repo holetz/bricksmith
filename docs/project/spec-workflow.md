@@ -14,7 +14,7 @@ Specifications, epics, tasks, outcomes and handoffs live on the `quenching` git 
 Use `cq specs`; both agent hosts share the same git backend and cards are disabled.
 The [canonical development epic](https://github.com/holetz/bricksmith/blob/quenching/specs/5.md) preserves the original acceptance
 contracts. The [human-decision epic](https://github.com/holetz/bricksmith/blob/quenching/specs/6.md) retains never-forced choices.
-Product development remains paused; only the authorized metadata conversion was resumed.
+Product development is open: the active epics are listed with `cq specs list`.
 The source-to-ID/hash mapping is [recorded here](specs-migration.json).
 
 ## Generated files and hooks
@@ -30,12 +30,25 @@ them and must record any deviation.
 
 - **Root dependencies stay empty.** The CLI uses `argparse`; data formats use the standard library
   (`tomllib`, `json`). Heavy integrations are extras of the one distribution and are imported
-  inside the functions that use them: `spark` (Databricks Connect), `sdk` (Databricks SDK),
-  `bundle` (`databricks-bundles`), `mlops` (MLflow and a small model library).
-- **Module map** under `src/bricksmith`: `errors`, `context`, `params`, `env`, `clients`, `cli/`,
-  `tasks/` (declaration and discovery), `graph/`, `plan/`, `runner/`, `storage/`, `evolution/`,
-  `dab/`, `registry/`, `quality/`, `io/`, `experiments/`, `mlops/`, `monitor/`, `ops/`,
-  `governance/`, `catalogdocs/`. Capabilities import each other freely; no fixed direction.
+  inside the functions that use them. The extras are `spark` (Databricks Connect), `sdk`
+  (Databricks SDK), `bundle` (`databricks-bundles`), `mlops` (MLflow and a small model library),
+  `features` (Databricks feature engineering), `feature-engines` (numpy and pyarrow), `glm`
+  (numpy), `postgres` (psycopg and its pool), `app` (SDK, FastAPI and uvicorn), `ai` (SDK),
+  `genie` (SDK), `portal` (SDK, FastAPI and uvicorn), `mcp` (SDK), `keyring` and
+  `report-files` (JSON Schema validation).
+- **Module map** under `src/bricksmith`, by capability. Capabilities import each other freely;
+  no fixed direction.
+  - Core modules: `errors`, `context`, `params`, `env`, `clients`, `protection`, `preflight`,
+    `compute_policy`, `staging`, `slicing`, `doctor`.
+  - Framework and bundle: `cli/`, `tasks/` (declaration and discovery), `graph/`, `plan/`,
+    `runner/`, `storage/`, `evolution/`, `dab/`, `affected/`, `ci/`, `sandbox/`, `publish/`.
+  - Data and registry: `registry/`, `quality/`, `io/`, `features/`, `description/`, `catalogdocs/`,
+    `documents/`, `reportfiles/`, `reports/`, `dashboards/`, `powerbi/`, `fidelity/`.
+  - MLOps: `experiments/`, `mlops/`.
+  - Monitoring and operations: `monitor/`, `ops/`, `hygiene/`, `consumption/`, `panelcheck/`.
+  - Governance: `governance/`.
+  - AI and agents: `ai/`, `genie/`, `agentpack/`, `mcp/`.
+  - Surfaces: `portal/`, `app/`.
 - **Project layout** is `catalogs/<catalog>/<schema>/**/<module>.py` by default, with a
   `bricksmith.toml` project file for mappings, exclusions and policies. Location gives the logical
   scope; task kind never does.
@@ -87,7 +100,9 @@ record any change in the slice specification.
 
 ## Current writer limitation
 
-Stock CQ 6.4.0 git-store writes add `--no-verify`; use the explicitly documented temporary
-process adapter to preserve normal hooks until the upstream fix is available. Read-only CQ
-commands remain safe. See [migration provenance](specs-migration.md). No tool catalog or
-execution grant was expanded during this conversion.
+Last checked 2026-12-11 against CQ 8.2.2: the spec store is written with `commit-tree` and
+`push --no-verify` by design, behind a declared allowlist, so no repository hook runs on a store
+write; no process adapter is needed. Commits on a work branch go through `git_write(verb="commit")`,
+which never passes `--no-verify`, so the repository's hooks run. See
+[migration provenance](specs-migration.md). No tool catalog or execution grant was expanded during
+this conversion.
