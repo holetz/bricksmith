@@ -180,7 +180,7 @@ def test_render_writes_digests_and_the_config_file_sets_the_directory(
     assert code == 0
     code, out, _ = run(capsys, "platform", "render", "--config", config, "--frontmatter", "--json")
     assert code == 0
-    assert json.loads(out)["written"] == ["digest/2026-12.md", "index.md"]
+    assert json.loads(out)["written"] == ["digest/2026-12.md", "digest/index.md", "index.md"]
     assert (folder / "digest" / "2026-12.md").read_text(encoding="utf-8").startswith("---\ntype: project")
     first = {p: p.read_bytes() for p in folder.rglob("*") if p.is_file()}
     run(capsys, "platform", "render", "--config", config, "--frontmatter")

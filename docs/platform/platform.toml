@@ -1,0 +1,5 @@
+# This repository's platform knowledge store: read with `--config docs/platform/platform.toml`.
+# The default sources are used: the AWS release-notes feed and the release feeds of the Python SDK and the CLI.
+[platform]
+dir = "."
+cloud = "aws"

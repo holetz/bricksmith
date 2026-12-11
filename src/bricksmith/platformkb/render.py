@@ -75,6 +75,13 @@ def _digest(month: str, records: Sequence[Record], *, frontmatter: bool) -> str:
     return "".join(parts)
 
 
+def _pages(months: dict[str, list[Record]], prefix: str) -> str:
+    return "".join(
+        f"* [Platform changes of {month}]({prefix}{month}.md) — {_description(month, len(months[month]))}\n"
+        for month in sorted(months, reverse=True)
+    )
+
+
 def _index(months: dict[str, list[Record]], total: int) -> str:
     lines = [
         "# `platform/` — the platform knowledge store\n\n",
@@ -88,12 +95,15 @@ def _index(months: dict[str, list[Record]], total: int) -> str:
         ),
     ]
     if months:
-        lines.append("\n## Pages\n\n")
-        lines.extend(
-            f"* [Platform changes of {month}]({DIGEST}/{month}.md) — {_description(month, len(months[month]))}\n"
-            for month in sorted(months, reverse=True)
-        )
+        lines.append(f"\n## Sections\n\n* [{DIGEST}/]({DIGEST}/{INDEX}) — the monthly digests, newest first\n")
     return "".join(lines)
+
+
+def _digest_index(months: dict[str, list[Record]]) -> str:
+    return (
+        f"# `{DIGEST}/` — monthly digests\n\nOne page per month of publication (`type: project`).\n\n## Pages\n\n"
+        + _pages(months, "")
+    )
 
 
 def render(records: Sequence[Record], directory: Path, *, frontmatter: bool = False) -> list[Path]:
@@ -107,6 +117,10 @@ def render(records: Sequence[Record], directory: Path, *, frontmatter: bool = Fa
         page = directory / DIGEST / f"{month}.md"
         page.write_text(_digest(month, group, frontmatter=frontmatter), encoding="utf-8", newline="\n")
         written.append(page)
+    if months:
+        digest_index = directory / DIGEST / INDEX
+        digest_index.write_text(_digest_index(months), encoding="utf-8", newline="\n")
+        written.append(digest_index)
     index = directory / INDEX
     index.write_text(_index(months, len(records)), encoding="utf-8", newline="\n")
     written.append(index)

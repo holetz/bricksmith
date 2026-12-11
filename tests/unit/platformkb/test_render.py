@@ -31,6 +31,7 @@ def test_one_digest_per_month_and_an_index(tmp_path: Path) -> None:
     assert [p.relative_to(tmp_path).as_posix() for p in written] == [
         "digest/2026-11.md",
         "digest/2026-12.md",
+        "digest/index.md",
         "index.md",
     ]
     december = (tmp_path / "digest/2026-12.md").read_text(encoding="utf-8")
@@ -40,8 +41,10 @@ def test_one_digest_per_month_and_an_index(tmp_path: Path) -> None:
     assert "Genie \\[agents\\]" in december
     assert "### Uncategorized" in (tmp_path / "digest/2026-11.md").read_text(encoding="utf-8")
     index = (tmp_path / "index.md").read_text(encoding="utf-8")
-    assert index.index("2026-12.md") < index.index("2026-11.md")
     assert "4 records in 2 months" in index
+    assert "(digest/index.md)" in index
+    pages = (tmp_path / "digest/index.md").read_text(encoding="utf-8")
+    assert pages.index("(2026-12.md)") < pages.index("(2026-11.md)")
 
 
 def test_rendering_twice_writes_the_same_bytes(tmp_path: Path) -> None:
