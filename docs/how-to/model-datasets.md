@@ -3,7 +3,7 @@ type: how-to
 title: "Model datasets"
 description: "How to build population, feature, label and training or prediction datasets as ordinary tasks."
 resource: "src/bricksmith/mlops/**"
-timestamp: "2026-12-09T15:00:00-03:00"
+timestamp: "2026-12-11T13:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -15,13 +15,13 @@ so they share the project's discovery, graph and runner with data, quality and m
 model can live in the same schema as its feature tasks or in a dedicated one; nothing here depends on
 a catalog, schema or folder name.
 
-> **Deprecated builders.** The dataset builders on this page (`build_population`, `build_features`, `build_labels`,
-> `build_training` and `build_prediction`, in `bricksmith.mlops.spark` and `bricksmith.mlops.reference`) are
-> deprecated and emit a `DeprecationWarning`. They still work and nothing is removed in this release. Build new
-> models with [model development stages](model-development.md): named samples of closings, an exclusion cascade
-> that keeps excluded rows, and the [feature store](feature-store.md) spine for training and scoring. `ModelSpec`
-> and the rest of this page (validation, fingerprints, the CLI) are unchanged. See
-> [decision 0040](../decisions/0040-model-datasets-onto-stages.md).
+> **Build the datasets on stages.** Population, training and scoring datasets are built with
+> [model development stages](model-development.md) (`bricksmith.mlops.stages`): named samples of closings, an
+> exclusion cascade that keeps excluded rows, and the [feature store](feature-store.md) spine. The older builders
+> (`build_population`, `build_features`, `build_labels`, `build_training` and `build_prediction`, in
+> `bricksmith.mlops.spark` and `bricksmith.mlops.reference`) are deprecated and emit a `DeprecationWarning`; they
+> still work and nothing is removed in this release. `ModelSpec` and the rest of this page (validation,
+> fingerprints, the CLI) are unchanged. See [decision 0040](../decisions/0040-model-datasets-onto-stages.md).
 
 ## Explicit declaration
 
@@ -30,8 +30,30 @@ each dataset task points to it with its `model`, `role` and `spec` attributes:
 
 ```python
 from bricksmith.mlops import dataset_spec
-from bricksmith.mlops.spark import build_population
+from bricksmith.mlops.stages import parse_development
 from bricksmith.tasks import ModelDataset
+
+SAMPLES = {
+    "train": {"role": "train", "start": "2026-01-31", "end": "2026-01-31"},
+    "evaluation": {"role": "out_of_time", "start": "2026-03-31", "end": "2026-03-31"},
+    "live": {"role": "prediction", "start": "2026-03-31", "end": "2026-03-31"},
+}
+
+
+def development(task):
+    """Return the development of this model: the spec's key and exclusions over closings of its snapshot column."""
+    spec = dataset_spec(task)  # the resolved spec of this task
+    return parse_development(
+        {
+            "model": spec.model,
+            "entity_keys": list(spec.key),
+            "closing": spec.snapshot,
+            "as_of": "2026-04-30",  # the latest closing whose performance is observed
+            "samples": SAMPLES,
+            "label": {"name": spec.label.name, "horizon": 1, "definition": "churns within the next closing"},
+            "exclusions": [{"name": rule.name, "where": dict(rule.where)} for rule in spec.exclusions],
+        }
+    )
 
 
 class ChurnPopulation(ModelDataset):
@@ -41,11 +63,20 @@ class ChurnPopulation(ModelDataset):
     spec = "models/churn_v1.toml"
 
     def run(self, ctx):
-        spec = dataset_spec(self)  # the resolved spec of this task
-        population, exclusions = build_population(ctx.read("customer_features"), spec)
+        from bricksmith.mlops.stages.spark import apply_cascade, composition
+
+        declared = development(self)
+        spine = ctx.read("customer_features")  # one row per customer and closing, with the columns the rules read
+        population = apply_cascade(spine, declared)  # every row stays, flagged by the first rule it meets
         ctx.write("churn_population", population)
-        ctx.write("churn_exclusions", exclusions)
+        ctx.write("churn_exclusions", composition(population, declared))  # per closing and rule
 ```
+
+The training task reads the population and the labels, and `build_abt(population, declared, "train", labels=labels)`
+returns the rows of one sample with the excluded ones dropped; a label that is immature, missing or repeated stops
+the build. The prediction task uses `build_abt(population, declared, "live", purpose="scoring")`, which keeps the
+excluded rows with their `excluded` flag so a scoring task can filter them or let monitoring count them. The
+complete tasks are in `examples/shared_schema/catalogs/demo/ml/churn.py`.
 
 - `model` is the identity: an explicit identifier. The spec must declare the same `model`,
   otherwise the task fails with `dataset_declaration`; a moved or swapped file never selects
@@ -65,23 +96,24 @@ class ChurnPopulation(ModelDataset):
 
 ## Construction
 
-`bricksmith.mlops.spark` works on DataFrames; `bricksmith.mlops.reference` is the same logic over
-lists of row dicts (the oracle in unit tests). The five `build_*` builders of both modules are deprecated (see the
-note at the top); validation, fingerprints and provenance are not.
+`bricksmith.mlops.stages.spark` works on DataFrames; `bricksmith.mlops.stages.rows` is the same logic over lists of
+row dicts (the oracle in unit tests). The [stages page](model-development.md) declares samples, label and cascade;
+the pieces a dataset task uses are:
 
-- `build_population` keeps the keys whose seeded hash fraction (first 32 bits of
-  `sha256("<seed>:<key>")` over 2^32) is below the sample fraction, then records every excluded row
-  with its first matching reason (`model`, key, snapshot, `exclusion_reason`) and assigns the first
-  matching segment to the others. In the row reference, the reason and the segment come from the exclusion
-  cascade of model development stages (`bricksmith.mlops.stages.rows.first_rule`); the Spark builder computes
-  the same first match.
-- `build_features` / `build_labels` project the contract (types cast, order kept; the label also
-  gets `label_time = snapshot + maturity_days`).
-- `build_training` joins on key and snapshot, adds `split`, drops rows in the gap between the
-  windows; immature labels are kept unless `drop_immature=True`, so validation can diagnose them.
-- `build_prediction` takes the `as_of` snapshot and only features observed by then.
-- `provenance_frame` and `resolve_fingerprint` record model, dataset, fingerprint, config hash, input
-  table versions and counts in a table written by the training task.
+- `apply_cascade(frame, development)` adds `exclusion_rules`, `exclusion_first` and `excluded` to every row; no row
+  is dropped. `composition(population, development)` counts the excluded rows per closing and rule, which is the
+  `*_exclusions` output. A seeded key sample has no stages equivalent: keep it as a filter on the spine
+  (`sample_column(spec)` in `bricksmith.mlops.spark` is not deprecated).
+- `build_abt(population, development, sample, labels=labels)` selects the closings of one named sample and attaches
+  the labels. Training drops excluded rows; `purpose="scoring"` keeps them, flagged.
+- Features and labels are plain projections of the contract (types cast, order kept; the label also gets
+  `label_time = snapshot + maturity_days`), written by their own tasks and joined to the ABT on key and closing.
+- `provenance_frame` and `resolve_fingerprint` (not deprecated) record model, dataset, fingerprint, config hash,
+  input table versions and counts in a table written by the training task.
+
+The five `build_*` builders of `bricksmith.mlops.spark` and `bricksmith.mlops.reference` still work but warn: they
+select by a seeded hash fraction, record excluded rows in a separate table and split by `train_until` and
+`evaluation_from`. Existing models can keep them while they migrate.
 
 ## Validation and fingerprint
 
