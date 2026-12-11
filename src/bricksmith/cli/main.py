@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from bricksmith.cli.common import BricksmithParser, add_global_options, emit_error
 from bricksmith.cli.groups import GROUPS
 from bricksmith.errors import EXIT_UNEXPECTED, BricksmithError
+from bricksmith.platform_errors import translate
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -35,5 +36,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         emit_error(error, as_json=as_json)
         return error.exit_code
     except Exception as error:  # noqa: BLE001 - last-resort mapping to the unexpected exit code
+        platform = translate(error)
+        if platform is not None:
+            emit_error(platform, as_json=as_json)
+            return platform.exit_code
         emit_error(BricksmithError(f"{type(error).__name__}: {error}"), as_json=as_json)
         return EXIT_UNEXPECTED

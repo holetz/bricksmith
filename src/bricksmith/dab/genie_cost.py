@@ -14,37 +14,39 @@ without the agent id, so it is reported by surface, identity type and SKU only. 
 
 from __future__ import annotations
 
+import logging
 import re
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.billing import tables
+from bricksmith.billing.pricing import priced_usage
+from bricksmith.billing.probe import UNAVAILABLE, probe
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, Sequence
 
+_PRICED = priced_usage()
 #: Each warehouse's daily list cost (every SKU), from billable usage joined with the price in force.
 _WAREHOUSE_SQL = (
     "SELECT u.usage_date AS usage_date, u.usage_metadata.warehouse_id AS warehouse_id, "
-    "SUM(u.usage_quantity * CAST(p.pricing.default AS DOUBLE)) AS list_cost "
-    "FROM system.billing.usage AS u LEFT JOIN system.billing.list_prices AS p "
-    "ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit "
-    "AND u.usage_start_time >= p.price_start_time "
-    "AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time) "
+    f"{_PRICED.money} AS list_cost {_PRICED.from_clause} "
     "WHERE u.usage_metadata.warehouse_id IN ({ids}) AND u.usage_date >= date_sub(current_date(), {days}) "
     "GROUP BY u.usage_date, u.usage_metadata.warehouse_id"
 )
 #: Every query on the warehouses, per day, agent (null for a query no agent ran) and run-as identity.
 _QUERY_SQL = (
-    "SELECT to_date(start_time) AS usage_date, compute.warehouse_id AS warehouse_id, "
+    "SELECT to_date(start_time) AS usage_date, compute.warehouse_id AS warehouse_id, "  # noqa: S608
     "query_source.genie_space_id AS space_id, executed_by AS identity, COUNT(*) AS queries, "
     "SUM(total_duration_ms) AS duration_ms "
-    "FROM system.query.history "
+    f"FROM {tables.QUERY_HISTORY} "
     "WHERE compute.warehouse_id IN ({ids}) AND start_time >= date_sub(current_date(), {days}) "
     "GROUP BY to_date(start_time), compute.warehouse_id, query_source.genie_space_id, executed_by"
 )
 #: The platform's attributed SQL cost per day, warehouse and agent (beta table).
 _ATTRIBUTED_SQL = (
-    "SELECT usage_date, warehouse_id, genie_space_id AS space_id, SUM(attributed_list_cost) AS list_cost "
-    "FROM system.billing.attributed_cost "
+    "SELECT usage_date, warehouse_id, genie_space_id AS space_id, SUM(attributed_list_cost) AS list_cost "  # noqa: S608
+    f"FROM {tables.ATTRIBUTED_COST} "
     "WHERE warehouse_id IN ({ids}) AND genie_space_id IS NOT NULL AND usage_date >= date_sub(current_date(), {days}) "
     "GROUP BY usage_date, warehouse_id, genie_space_id"
 )
@@ -52,11 +54,8 @@ _ATTRIBUTED_SQL = (
 _MODEL_SQL = (
     "SELECT u.usage_date AS usage_date, u.usage_metadata.genie.surface AS surface, "
     "u.identity_metadata.run_as AS identity, u.sku_name AS sku_name, u.usage_unit AS usage_unit, "
-    "SUM(u.usage_quantity) AS quantity, SUM(u.usage_quantity * CAST(p.pricing.default AS DOUBLE)) AS list_cost "
-    "FROM system.billing.usage AS u LEFT JOIN system.billing.list_prices AS p "
-    "ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_unit = p.usage_unit "
-    "AND u.usage_start_time >= p.price_start_time "
-    "AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time) "
+    f"SUM(u.usage_quantity) AS quantity, {_PRICED.money} AS list_cost "
+    f"{_PRICED.from_clause} "
     "WHERE u.billing_origin_product LIKE 'GENIE%' AND u.usage_date >= date_sub(current_date(), {days}) "
     "GROUP BY u.usage_date, u.usage_metadata.genie.surface, u.identity_metadata.run_as, u.sku_name, u.usage_unit"
 )
@@ -66,6 +65,7 @@ SERVICE_PRINCIPAL = "service_principal"
 UNKNOWN = "unknown"
 ESTIMATE = "estimate"
 ATTRIBUTED = "attributed"
+LOG = logging.getLogger(__name__)
 
 
 def _ids(warehouses: Sequence[str]) -> str:
@@ -265,12 +265,30 @@ def _today(now: datetime) -> date:
 
 
 def agent_cost(
-    options: Mapping[str, Any], sql: Callable[[str], Sequence[Mapping[str, Any]]], now: datetime
-) -> list[dict[str, Any]]:
-    """Run the statements the option's method needs and return the ``agent_cost`` rows."""
+    options: Mapping[str, Any], sql: Callable[[str], Sequence[Mapping[str, Any]]], now: datetime,
+    notes: list[str] | None = None,
+) -> list[dict[str, Any]]:  # fmt: skip
+    """Run the statements the option's method needs and return the ``agent_cost`` rows.
+
+    The ``attributed`` method reads a Beta table: when the probe finds it unavailable the estimate runs instead and the
+    reason is appended to ``notes`` (and logged); an ``unknown`` answer keeps the attributed read, which raises its own
+    error if the table is unreadable.
+    """
     warehouses, days = options["warehouses"], int(options["cost_days"])
+    method = options["sql_cost"]
+    if method == ATTRIBUTED:
+        availability = probe(sql, tables.ATTRIBUTED_COST)
+        if availability.state == UNAVAILABLE:
+            note = (
+                f"sql_cost = 'attributed' needs {tables.ATTRIBUTED_COST}, which is unavailable "
+                f"({availability.reason}); the estimate is used instead"
+            )
+            LOG.warning(note)
+            if notes is not None:
+                notes.append(note)
+            method = ESTIMATE
     lines = sql(warehouse_sql(warehouses, days))
-    if options["sql_cost"] == ATTRIBUTED:
+    if method == ATTRIBUTED:
         found = sql(attributed_sql(warehouses, days))
         return agent_cost_rows(
             lines, attributed=found, today=_today(now), latency_days=int(options["latency_days"]), loaded_at=now
