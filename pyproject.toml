@@ -17,23 +17,23 @@ classifiers = [
 dependencies = []
 
 [project.optional-dependencies]
-spark = ["databricks-connect"]
-sdk = ["databricks-sdk"]
+spark = ["databricks-connect>=17.3,<20"]
+sdk = ["databricks-sdk>=0.171"]
 bundle = ["databricks-bundles>=1.28"]
-mlops = ["mlflow", "scikit-learn"]
-features = ["databricks-feature-engineering"]
-feature-engines = ["numpy", "pyarrow"]
-glm = ["numpy"]
+mlops = ["mlflow>=3.18", "scikit-learn>=1.9"]
+features = ["databricks-feature-engineering>=0.18"]
+feature-engines = ["numpy>=2.5", "pyarrow>=24"]
+glm = ["numpy>=2.5"]
 postgres = [
     "psycopg[binary]>=3.3.6",
     "psycopg-pool>=3.2",
 ]
-app = ["databricks-sdk", "fastapi", "uvicorn"]
-ai = ["databricks-sdk"]
-genie = ["databricks-sdk"]
-portal = ["databricks-sdk", "fastapi", "uvicorn"]
-mcp = ["databricks-sdk"]
-keyring = ["keyring"]
+app = ["databricks-sdk>=0.171", "fastapi>=0.143", "uvicorn>=0.54"]
+ai = ["databricks-sdk>=0.171"]
+genie = ["databricks-sdk>=0.171"]
+portal = ["databricks-sdk>=0.171", "fastapi>=0.143", "uvicorn>=0.54"]
+mcp = ["databricks-sdk>=0.171"]
+keyring = ["keyring>=25.7"]
 report-files = ["jsonschema>=4"]
 
 [project.scripts]
@@ -82,9 +82,9 @@ dev = [
 remote = [
   "databricks-bundles>=1.28",
   "databricks-connect>=17.3,<20",
-  "databricks-sdk",
-  "mlflow",
-  "scikit-learn",
+  "databricks-sdk>=0.171",
+  "mlflow>=3.18",
+  "scikit-learn>=1.9",
 ]
 
 [tool.ruff]
