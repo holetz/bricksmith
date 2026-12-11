@@ -34,6 +34,8 @@ if TYPE_CHECKING:
     from bricksmith.platformkb.triage import TriageEntry
 
 HIGH, MEDIUM, LOW = "high", "medium", "low"
+#: How many days back ``platform impact`` and the routine read records by default.
+WINDOW_DAYS = 30
 DEPRECATION_WORDS = ("deprecat", "end of support", "end of life", "will be removed", "retire")
 BEHAVIOR_WORDS = ("behavior change", "breaking", "no longer", "now requires")
 #: ``(impact class, code, severity)`` in the order the classes are tried.
