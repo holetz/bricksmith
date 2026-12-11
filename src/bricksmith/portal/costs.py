@@ -23,6 +23,9 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.billing import tables
+from bricksmith.billing.pricing import priced_usage
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
 
@@ -39,13 +42,10 @@ UNIT = "DBU"
 _TOP = 20
 _WASTED = 50
 
-_PRICED = """FROM system.billing.usage u
-LEFT JOIN system.billing.list_prices p
-  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_start_time >= p.price_start_time
-  AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time)
-  AND (p.price_end_time IS NULL OR p.price_end_time > CAST(:since AS TIMESTAMP))"""
-_MONEY = "SUM(CASE WHEN p.pricing.default IS NULL THEN 0 ELSE u.usage_quantity * p.pricing.default END)"
-_UNPRICED = "SUM(CASE WHEN p.pricing.default IS NULL THEN u.usage_quantity ELSE 0 END)"
+_PRICE = priced_usage(since_param="since")
+_PRICED = _PRICE.from_clause
+_MONEY = _PRICE.money
+_UNPRICED = _PRICE.unpriced
 
 
 def _marks(count: int) -> tuple[str, list[str]]:
@@ -69,7 +69,7 @@ def names_sql(count: int) -> str:
     """Return the statement of the latest name of each of ``count`` jobs."""
     marks, _ = _marks(count)
     return (
-        "SELECT job_id, MAX_BY(name, change_time) AS name FROM system.lakeflow.jobs "  # noqa: S608
+        f"SELECT job_id, MAX_BY(name, change_time) AS name FROM {tables.JOBS} "  # noqa: S608
         f"WHERE job_id IN ({marks}) GROUP BY job_id"
     )
 
@@ -80,7 +80,7 @@ def wasted_sql(count: int) -> str:
     failed = ", ".join(f"'{r}'" for r in FAILED_RESULTS)
     return (
         "WITH runs AS (SELECT job_id, run_id, MIN(period_start_time) AS started, "  # noqa: S608
-        "MAX_BY(result_state, period_end_time) AS result FROM system.lakeflow.job_run_timeline "
+        f"MAX_BY(result_state, period_end_time) AS result FROM {tables.JOB_RUN_TIMELINE} "
         f"WHERE period_start_time >= CAST(:since AS TIMESTAMP) AND job_id IN ({marks}) GROUP BY job_id, run_id), "
         f"spend AS (SELECT u.usage_metadata.job_run_id AS run_id, p.currency_code AS currency, "
         f"SUM(u.usage_quantity) AS dbus, {_MONEY} AS cost {_PRICED} "
@@ -410,7 +410,7 @@ class SystemTablesUsageProvider:
         value = self._spend().get(task_id)
         if not value:
             return None
-        return {"value": value, "unit": UNIT, "source": "system.billing.usage"}
+        return {"value": value, "unit": UNIT, "source": tables.USAGE}
 
 
 __all__ = [
