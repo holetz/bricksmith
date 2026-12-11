@@ -224,7 +224,9 @@ warehouse (counted at `GET /api/lakebase`). Needs the `postgres` extra and `--se
 1. **Declare the sync.** Declare `serving: true` and `serving_sync: [catalog.schema.<prefix>serving_status, ...]` (the
    names of the synced tables, a list of `catalog.schema.table`) on the monitor (on a class: `stability_serving`, `stability_serving_sync`, `monitoring_serving` and
    `monitoring_serving_sync`). After the serving tables are written
-   the run starts a snapshot update of each; a failed trigger is added to the run's message and never fails the run.
+   the run starts a snapshot update of each, through the workspace client of the run's own context (the one selected
+   explicitly, never one resolved from the environment or `DEFAULT`); a failed trigger, or a client that cannot be
+   built, is added to the run's message and never fails the run.
    Snapshot mode needs no Change Data Feed.
 2. **Create the store.** With a Lakebase **Provisioned** database, declare the resources from Python:
    `lakebase_resources(scope=..., catalog=..., schema=...)` from `bricksmith.app.bundle` returns the database
