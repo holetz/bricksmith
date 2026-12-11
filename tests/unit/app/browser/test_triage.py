@@ -6,6 +6,7 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Any
 
+import pytest
 from playwright.sync_api import expect
 
 from tests.unit.app.browser.harness import wait_for
@@ -394,6 +395,27 @@ def test_a_single_alert_decision_rolls_back_and_conflicts_like_a_bulk_one(sessio
     expect(session.page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(0)
 
 
+def _read_again(session: Session, harness: Harness, before: int, names: set[str]) -> None:
+    """Wait for the reads ``names`` after ``before``; when they never come, fail with the evidence of the moment.
+
+    A miss has three possible causes (the budget under load, a write that never went out, a read the page never
+    issued) and the evidence tells them apart: what was read after ``before``, what the page posted, which requests
+    failed or were refused, and what the page and the fake stability store say.
+    """
+    if wait_for(lambda: names <= set(harness.probe.reads[before:])):
+        return
+    selection = session.page.locator("[data-test=selection]").inner_text()
+    notice = session.page.locator("[data-test=notice]")
+    shown = notice.inner_text() if notice.count() else ""
+    pytest.fail(
+        f"no {sorted(names - set(harness.probe.reads[before:]))} read after the decision: "
+        f"reads after: {harness.probe.reads[before:]}; posted: {[url for url, _ in session.posts]}; "
+        f"failed: {session.failed}; refused: {session.refused}; console: {session.console}; "
+        f"selection: {selection!r}; notice: {shown!r}; decisions recorded: {len(harness.stability.decisions)}",
+        pytrace=False,
+    )
+
+
 def test_refresh_after_a_decision_reads_only_the_alerts_actions_and_status(session: Session, harness: Harness) -> None:
     _open(session, harness)
     expect(session.page.locator("[data-test=chart], [data-test=alerts-table]").first).to_be_visible()
@@ -401,6 +423,6 @@ def test_refresh_after_a_decision_reads_only_the_alerts_actions_and_status(sessi
     before = len(harness.probe.reads)
     _box(session, PSI).check()
     _save(session)
-    assert wait_for(lambda: {"alerts", "actions", "status"} <= set(harness.probe.reads[before:]))
+    _read_again(session, harness, before, {"alerts", "actions", "status"})
     expect(session.page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(1)
     assert not {"series", "marks"} & set(harness.probe.reads[before:])
