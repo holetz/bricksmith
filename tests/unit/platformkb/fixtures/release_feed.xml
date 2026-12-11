@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0">
+  <channel>
+    <title>Synthetic platform release notes</title>
+    <link>https://notes.example.org/</link>
+    <description>A feed authored for the bricksmith tests.</description>
+    <item>
+      <title>Attributed cost table (Beta)</title>
+      <link>https://notes.example.org/2026/attributed-cost</link>
+      <guid isPermaLink="false">note-3</guid>
+      <pubDate>Tue, 08 Dec 2026 09:30:00 GMT</pubDate>
+      <category>Product</category>
+      <category>System tables &amp; audit logs</category>
+      <description>&lt;p&gt;A new billing table attributes cost to &lt;b&gt;workloads&lt;/b&gt;.&lt;/p&gt;</description>
+    </item>
+    <item>
+      <title>Databricks Runtime 19.0 is generally available</title>
+      <link>https://notes.example.org/2026/runtime-19</link>
+      <guid isPermaLink="false">note-2</guid>
+      <pubDate>Mon, 07 Dec 2026 12:00:00 +0000</pubDate>
+      <category>Databricks Runtime</category>
+      <description>Runtime 19.0 ships a newer Spark and Python.</description>
+    </item>
+    <item>
+      <title>Genie agents (Public Preview)</title>
+      <link>https://notes.example.org/2026/genie-agents</link>
+      <guid isPermaLink="false">note-1</guid>
+      <pubDate>Sun, 06 Dec 2026 08:00:00 GMT</pubDate>
+      <category>Genie</category>
+      <description>Agents answer multi-step questions.</description>
+    </item>
+    <item>
+      <title>Serverless compute 5 is coming</title>
+      <link>https://notes.example.org/2026/serverless-5</link>
+      <guid isPermaLink="false">note-0</guid>
+      <pubDate>Sat, 05 Dec 2026 08:00:00 GMT</pubDate>
+      <category>whatscoming</category>
+      <description>Planned for next quarter.</description>
+    </item>
+    <item>
+      <title>An item with no date</title>
+      <link>https://notes.example.org/2026/no-date</link>
+      <guid>note-x</guid>
+      <description>Unusable.</description>
+    </item>
+    <item>
+      <title>An item with an insecure link</title>
+      <link>http://notes.example.org/2026/insecure</link>
+      <guid>note-y</guid>
+      <pubDate>Sat, 05 Dec 2026 08:00:00 GMT</pubDate>
+    </item>
+  </channel>
+</rss>

@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <id>tag:example.org,2026:releases</id>
+  <title>Synthetic releases</title>
+  <updated>2026-12-08T10:00:00Z</updated>
+  <entry>
+    <id>tag:example.org,2026:release/2.0.0</id>
+    <title>v2.0.0 is generally available</title>
+    <link rel="alternate" type="text/html" href="https://example.org/releases/2.0.0"/>
+    <updated>2026-12-08T10:00:00Z</updated>
+    <summary type="html">&lt;ul&gt;&lt;li&gt;Adds a client&lt;/li&gt;&lt;/ul&gt;</summary>
+    <category term="Release"/>
+  </entry>
+  <entry>
+    <id>tag:example.org,2026:release/2.1.0-rc</id>
+    <title>v2.1.0 (Beta)</title>
+    <link href="https://example.org/releases/2.1.0"/>
+    <published>2026-12-09T08:00:00+00:00</published>
+    <updated>2026-12-09T09:00:00Z</updated>
+    <content type="text">Release candidate.</content>
+  </entry>
+  <entry>
+    <title>An entry with no id</title>
+    <link href="https://example.org/releases/none"/>
+    <updated>2026-12-09T09:00:00Z</updated>
+  </entry>
+</feed>

@@ -48,6 +48,7 @@ them and must record any deviation.
   - Monitoring and operations: `monitor/`, `ops/`, `hygiene/`, `consumption/`, `panelcheck/`, `billing/`, `routines/`.
   - Governance: `governance/`.
   - AI and agents: `ai/`, `genie/`, `agentpack/`, `mcp/`.
+  - Platform knowledge: `platformkb/`.
   - Surfaces: `portal/`, `app/`.
 - **Project layout** is `catalogs/<catalog>/<schema>/**/<module>.py` by default, with a
   `bricksmith.toml` project file for mappings, exclusions and policies. Location gives the logical
