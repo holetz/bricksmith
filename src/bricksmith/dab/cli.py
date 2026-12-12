@@ -885,7 +885,7 @@ def _genie_import(args: argparse.Namespace) -> int:
 
 
 def _doctor_rows(
-    args: argparse.Namespace, resource: GenieSpaceResource, limits: object
+    args: argparse.Namespace, resource: GenieSpaceResource, window_days: float
 ) -> tuple[list[dict[str, object]] | None, list[dict[str, object]] | None]:
     """Return the messages and agent cost rows: from the usage tables with ``--from-tables``, else from the files."""
     from datetime import UTC, datetime, timedelta  # noqa: PLC0415 - keeps parser construction light
@@ -897,7 +897,7 @@ def _doctor_rows(
     reject_files(args, "messages", "cost")
     now = datetime.now(UTC)
     month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    window = now - timedelta(days=getattr(limits, "window_days", 7.0))
+    window = now - timedelta(days=window_days)
     found = genie_table_rows(
         args, {"messages": min(month, window), "agent_cost": month}, warehouse=resource.warehouse_id
     )
@@ -950,7 +950,7 @@ def _genie_doctor(args: argparse.Namespace) -> int:
     history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key
     workspace, grants = doctor.connect(context)
     limits = doctor.Thresholds(args.max_benchmark_days, args.min_pass_rate, args.max_error_rate, args.window_days)
-    messages, cost = _doctor_rows(args, resource, limits)
+    messages, cost = _doctor_rows(args, resource, limits.window_days)
     if not args.budgets:
         budgets = _declared_budgets(project, resource, workspace, args.space_id)
     inputs = doctor.Inputs(grants=grants, history=history, messages=messages, cost=cost, budgets=budgets)
