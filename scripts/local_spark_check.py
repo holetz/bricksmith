@@ -52,7 +52,8 @@ configure_spark_with_delta_pip(builder).getOrCreate().stop()
 """
 #: Seconds to wait after each failed warm-up attempt but the last: four attempts in all.
 BACKOFF = (15, 30, 60)
-WARM_TIMEOUT = 300
+#: Per attempt; four of them plus the backoff stay inside the job's 15-minute limit, so the step reports Ivy's error.
+WARM_TIMEOUT = 180
 
 
 def warm() -> int:
