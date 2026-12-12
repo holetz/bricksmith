@@ -17,6 +17,8 @@ BUILTINS: dict[str, str] = {
     "platform-impact": "bricksmith.platformkb.routine:platform_impact",
     "finops": "bricksmith.costs.routine:finops",
     "genie": "bricksmith.dab.genie_routine:run",
+    "maintenance": "bricksmith.evolution.routine:maintenance",
+    "stability": "bricksmith.monitor.stability.routine:stability",
 }
 
 
