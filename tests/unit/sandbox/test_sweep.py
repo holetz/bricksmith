@@ -93,6 +93,35 @@ def test_apply_drops_exactly_the_candidates(tmp_path: Path) -> None:
     assert lister.dropped == expected and list(report.dropped) == expected and report.applied
 
 
+def test_physical_names_compare_case_insensitively(tmp_path: Path) -> None:
+    root = project(tmp_path, '[targets.dev]\nschema_prefix = "Dev_{user}_"\n\n[targets.prod]\n')
+    stale = SandboxObject("main.dev_ana_sales.stale", "view", {}, OLD)  # Unity Catalog lists names lowercase
+    lister = FakeLister({"main.Dev_ana_sales": [stale]})
+    report = sweep(root, CTX, lister, today=TODAY, apply=True)
+    assert [d.full_name for d in report.decisions] == ["main.dev_ana_sales.stale"]
+    assert lister.dropped == ["main.dev_ana_sales.stale"]
+
+
+def test_a_case_only_collision_with_another_naming_is_refused(tmp_path: Path) -> None:
+    targets = '[targets.dev]\nschema_prefix = "X_"\n\n[targets.prod]\nschema_prefix = "x_"\n'
+    with pytest.raises(ConfigError, match="also uses"):
+        sweep(project(tmp_path, targets), CTX, listing(), today=TODAY)
+
+
+def test_a_failing_drop_keeps_the_record_of_the_others(tmp_path: Path) -> None:
+    class Flaky(FakeLister):
+        def drop(self, full_name: str) -> None:
+            if full_name.endswith(".expired"):
+                raise RuntimeError("denied")
+            super().drop(full_name)
+
+    lister = Flaky(listing().schemas)
+    report = sweep(project(tmp_path), CTX, lister, today=TODAY, apply=True)
+    assert list(report.dropped) == ["main.dev_ana_sales.badtag", "main.dev_ana_sales.stale"]
+    assert report.failed == (("main.dev_ana_sales.expired", "RuntimeError: denied"),)
+    assert report.to_dict()["failed"] == [{"name": "main.dev_ana_sales.expired", "error": "RuntimeError: denied"}]
+
+
 @pytest.mark.parametrize(
     ("targets", "shared"),
     [
