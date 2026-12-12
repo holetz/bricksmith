@@ -316,10 +316,17 @@ def condition_sql(check: Check, relation: str = INPUT, other: str | None = None)
         return " AND ".join(parts)
     if check.kind == "freshness":
         column = quote(cols[0])
-        return (
-            f"(SELECT unix_micros(CAST(max({column}) AS TIMESTAMP)) FROM {relation}) "
-            f">= unix_micros(current_timestamp()) - {_max_age_micros(check)}"
+        # A DATE and a TIMESTAMP_NTZ read as UTC, like both check engines; casting either to TIMESTAMP would
+        # read the wall clock in the session time zone. A TIMESTAMP is an instant and needs no reading.
+        epoch = "timestamp_ntz'1970-01-01 00:00:00'"
+        newest = (
+            f"(SELECT CASE typeof(m) "
+            f"WHEN 'date' THEN CAST(datediff(m, date'1970-01-01') AS BIGINT) * 86400000000 "
+            f"WHEN 'timestamp_ntz' THEN timestampdiff(MICROSECOND, {epoch}, m) "
+            f"ELSE unix_micros(CAST(m AS TIMESTAMP)) END "
+            f"FROM (SELECT max({column}) AS m FROM {relation}))"
         )
+        return f"{newest} >= unix_micros(current_timestamp()) - {_max_age_micros(check)}"
     if other is None:
         msg = "a cardinality condition needs the other relation"
         raise QualityError(msg)
