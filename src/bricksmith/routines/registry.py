@@ -18,6 +18,9 @@ BUILTINS: dict[str, str] = {
     "finops": "bricksmith.costs.routine:finops",
     "genie": "bricksmith.dab.genie_routine:run",
     "maintenance": "bricksmith.evolution.routine:maintenance",
+    "governance-drift": "bricksmith.governance.routine:governance_drift",
+    "sandbox-sweep": "bricksmith.sandbox.routine:sandbox_sweep",
+    "code-backup": "bricksmith.ops.backup_routine:code_backup",
     "stability": "bricksmith.monitor.stability.routine:stability",
 }
 
