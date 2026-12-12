@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, NamedTuple
 
 from bricksmith.context import ExecutionContext
 from bricksmith.errors import BricksmithError, ValidationError
-from bricksmith.mcp.sqlguard import line_comment_end
+from bricksmith.mcp.sqlguard import block_comment_close, line_comment_end
 from bricksmith.storage.sql import literal, quote
 
 if TYPE_CHECKING:
@@ -113,12 +113,12 @@ def _lex(statement: str, *, strict: bool = True) -> list[_Token]:
             tokens.append(_Token("comment", statement[i + 2 : end], i, end))
             i = end
         elif statement.startswith("/*", i):
-            end = statement.find("*/", i + 2)
-            if end < 0 and strict:
+            close = block_comment_close(statement, i)
+            if close is None and strict:
                 reason = "an unterminated block comment"
                 raise _refused(reason)
-            stop = n if end < 0 else end + 2
-            tokens.append(_Token("comment", statement[i + 2 : n if end < 0 else end], i, stop))
+            stop = n if close is None else close
+            tokens.append(_Token("comment", statement[i + 2 : n if close is None else close - 2], i, stop))
             i = stop
         elif char in "`\"'":
             raw = char != "`" and bool(tokens) and tokens[-1].end == i and tokens[-1].value in ("r", "R")

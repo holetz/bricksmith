@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.errors import ConfigError, ValidationError
-from bricksmith.mcp.scope import Scope, plain_column, plain_table
+from bricksmith.mcp.scope import Scope, _lex, plain_column, plain_table
 from bricksmith.mcp.server import Server
 from bricksmith.mcp.tools import ArgumentError, Tool
 from bricksmith.mcp.workspace import Workspace, workspace_tools
@@ -415,3 +415,23 @@ def test_a_line_comment_both_readings_agree_on_stays_accepted(tmp_path: Path) ->
         "SELECT 1 -- c\r",
     ):
         chosen.refuse(sql)
+
+
+@pytest.mark.parametrize(
+    ("sql", "kinds"),
+    [
+        ("/* a /* b */ c */ x", [("comment", " a /* b */ c "), ("word", "x")]),
+        ("/* a /*+ b */ x", [("comment", " a /*+ b "), ("word", "x")]),
+        ("/*/ x */ y", [("comment", "/ x "), ("word", "y")]),
+        ("/**/ x", [("comment", ""), ("word", "x")]),
+    ],
+)
+def test_the_scope_lexer_ends_a_block_comment_as_the_spark_lexer_does(sql: str, kinds: list[tuple[str, str]]) -> None:
+    # BRACKETED_COMMENT nests, except that a /*+ never opens a level; one helper serves the guard and the lexer.
+    assert [(token.kind, token.value) for token in _lex(sql)] == kinds
+
+
+def test_the_scope_lexer_refuses_an_unterminated_nested_comment_when_strict() -> None:
+    with pytest.raises(ValidationError, match="an unterminated block comment"):
+        _lex("/* a /* b */ c")
+    assert [token.kind for token in _lex("/* a /* b */ c", strict=False)] == ["comment"]

@@ -21,7 +21,6 @@ from typing import TYPE_CHECKING
 from urllib.parse import unquote, urlsplit
 
 from bricksmith.env import (
-    CONFLICTING_AUTH,
     ENV_FIELDS,
     ENV_NAME,
     KEY_CONCURRENCY,
@@ -207,7 +206,7 @@ def _authentication(p: Probes, profile: str | None) -> Finding:
         return Finding("DR005", name, SKIPPED, "no profile selected (pass --profile or set the environment's profile)")
     try:
         require_profile_defined(profile, p.environ)
-        check_auth_conflicts({k: p.environ[k] for k in CONFLICTING_AUTH if k in p.environ}, profile=profile, host=None)
+        check_auth_conflicts(dict(p.environ), profile=profile, host=None)
     except ConfigError as error:
         return Finding("DR005", name, FAILED, str(error),
                        "define the profile in the config file; unset conflicting DATABRICKS_* variables")  # fmt: skip

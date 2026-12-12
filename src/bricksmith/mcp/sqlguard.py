@@ -43,17 +43,18 @@ def line_comment_end(text: str, start: int) -> int | None:
     return at if before == at or (before == at + 1 and text[at] == "\r") else None
 
 
-def block_comment_end(text: str, start: int) -> int:
-    """Return where the block comment at ``start`` ends; the Spark lexer nests ``/* ... */`` comments.
+def block_comment_close(text: str, start: int) -> int | None:
+    """Return where the block comment opening at ``start`` ends per the Spark lexer, or ``None`` when unterminated.
 
-    A ``/*+`` hint comment is code to Spark, so it is refused instead of modelled.
+    ``BRACKETED_COMMENT: '/*' {!isHint()}? ( BRACKETED_COMMENT | . )*? '*/'`` (SqlBaseLexer.g4): inside the comment a
+    ``/*`` opens a nested level only when not followed by ``+`` (the nested rule's predicate fails there, so ``.`` takes
+    the ``/``); a ``*/`` closes one level. ``/*/`` opens and does not close (the ``*`` is spent on the opening).
+    The opening itself is not checked: a top-level ``/*+`` is ``HENT_START``, code to Spark (see
+    :func:`block_comment_end`).
     """
-    if text.startswith("/*+", start):
-        reason = "a hint comment"
-        raise _refuse(reason)
     depth, at, n = 1, start + 2, len(text)
     while at < n:
-        if text.startswith("/*", at):
+        if text.startswith("/*", at) and not text.startswith("/*+", at):
             depth += 1
             at += 2
         elif text.startswith("*/", at):
@@ -63,8 +64,23 @@ def block_comment_end(text: str, start: int) -> int:
                 return at
         else:
             at += 1
-    reason = "an unterminated block comment"
-    raise _refuse(reason)
+    return None
+
+
+def block_comment_end(text: str, start: int) -> int:
+    """Return where the block comment at ``start`` ends; refuse a hint comment and an unterminated one.
+
+    A top-level ``/*+`` is ``HENT_START`` to Spark, code and not a comment, so it is refused instead of modelled.
+    The rest follows :func:`block_comment_close`.
+    """
+    if text.startswith("/*+", start):
+        reason = "a hint comment"
+        raise _refuse(reason)
+    end = block_comment_close(text, start)
+    if end is None:
+        reason = "an unterminated block comment"
+        raise _refuse(reason)
+    return end
 
 
 def _raw_prefix_at(text: str, i: int) -> bool:
@@ -77,7 +93,10 @@ def _raw_prefix_at(text: str, i: int) -> bool:
 def skeleton(text: str) -> str:
     r"""Return ``text`` with comments, string literals and quoted identifiers blanked (same length, newlines kept).
 
-    A line comment ends at ``\r`` or ``\n`` per the Spark lexer; one another reading ends elsewhere is refused.
+    Read per SqlBaseLexer.g4: ``SIMPLE_COMMENT`` and ``BRACKETED_COMMENT`` (see :func:`line_comment_end` and
+    :func:`block_comment_close`; a line comment another reading ends elsewhere is refused), ``STRING_LITERAL`` and
+    ``DOUBLEQUOTED_STRING`` (a backslash escapes any one character), raw ``R'..'`` / ``R".."`` (no escapes) and
+    ``BACKQUOTED_IDENTIFIER`` (a doubled backquote reads as two adjacent identifiers).
     """
     out: list[str] = []
     i, n = 0, len(text)
@@ -143,4 +162,13 @@ def wrap(query: str, limit: int) -> str:
     return f"SELECT * FROM (\n{query}\n) AS q LIMIT {limit}"  # noqa: S608 - the query passed guard_select
 
 
-__all__ = ["MAX_ROWS", "REFUSED", "block_comment_end", "guard_select", "line_comment_end", "skeleton", "wrap"]
+__all__ = [
+    "MAX_ROWS",
+    "REFUSED",
+    "block_comment_close",
+    "block_comment_end",
+    "guard_select",
+    "line_comment_end",
+    "skeleton",
+    "wrap",
+]
