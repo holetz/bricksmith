@@ -145,7 +145,7 @@ interrupted run leaves it unchanged and a rerun resumes and skips already commit
 | `max_rows` / `max_bytes` reached | stops cleanly (`truncated=True`), bookmark advances to what was delivered |
 | First batch over `max_bytes` | `LimitExceededError` |
 
-Limits of the guarantee: the bookmark column must be unique and increasing; a transfer is atomic
+Limits of the guarantee: the bookmark column must be unique and increasing, and its values `int`, `str`, `datetime`, `date` or `Decimal` (other types fail up front with a `ValidationError`); a transfer is atomic
 per batch, never across source, sink and bookmark store (no distributed transaction); a sink without
 transactions gives at-least-once. Stores: `MemoryBookmarkStore`, `FileBookmarkStore(dir)` (works on
 a volume path) or your own `BookmarkStore`.

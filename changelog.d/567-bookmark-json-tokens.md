@@ -1,0 +1,1 @@
+Incremental transfers accept a `datetime`, `date` or `Decimal` bookmark column: tokens, the file bookmark store and the SQL sink ledger encode them as tagged JSON that round-trips; int and str bookmarks keep their existing format, and any other bookmark type fails up front with a `ValidationError` naming it.
