@@ -40,4 +40,5 @@ GROUPS: tuple[str, ...] = (
     "bricksmith.routines.cli",
     "bricksmith.agentpack.cli",
     "bricksmith.platformkb.cli",
+    "bricksmith.costs.cli",
 )
