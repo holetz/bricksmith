@@ -34,7 +34,7 @@ const withKey = (map, keys, value) => {
 };
 
 export function AlertsTab({
-  kind, name, resource, policy, selected, setSelected, reloadDecisions, onError, rows, actions, series, theme,
+  kind, name, resource, policy, policyError, selected, setSelected, reloadDecisions, onError, rows, actions, series, theme,
 }) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [sort, setSort] = useState({ column: "", dir: 1 });
@@ -261,7 +261,10 @@ export function AlertsTab({
       ${panelRow ? html`<${AlertPanel} row=${panelRow} kind=${kind} actions=${actions} series=${series} theme=${theme}
         onClose=${() => setOpenId("")} />` : null}
     </div>
-    <form class="action-bar" key=${version} onSubmit=${submit} data-test="action-bar">
+    <form class="action-bar" key=${version} onSubmit=${submit} data-test="action-bar"
+      data-policy=${policy ? "ready" : policyError ? "error" : "loading"}>
+      ${!policy && policyError ? html`<p class="banner" role="alert" data-test="policy-error">
+        The acceptance policy could not be read: ${policyError}</p>` : null}
       <p class="target" data-test="selection">${chosen.length ? `${chosen.length} selected` : focus ? "Focused: " + focus : "No alert selected"}</p>
       <label class="field"><span>${label("action")}</span>
         <select name="action" value=${action} onChange=${(e) => setAction(e.target.value)}>
