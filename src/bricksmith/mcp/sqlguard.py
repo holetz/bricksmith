@@ -43,6 +43,30 @@ def line_comment_end(text: str, start: int) -> int | None:
     return at if before == at or (before == at + 1 and text[at] == "\r") else None
 
 
+def block_comment_end(text: str, start: int) -> int:
+    """Return where the block comment at ``start`` ends; the Spark lexer nests ``/* ... */`` comments.
+
+    A ``/*+`` hint comment is code to Spark, so it is refused instead of modelled.
+    """
+    if text.startswith("/*+", start):
+        reason = "a hint comment"
+        raise _refuse(reason)
+    depth, at, n = 1, start + 2, len(text)
+    while at < n:
+        if text.startswith("/*", at):
+            depth += 1
+            at += 2
+        elif text.startswith("*/", at):
+            depth -= 1
+            at += 2
+            if depth == 0:
+                return at
+        else:
+            at += 1
+    reason = "an unterminated block comment"
+    raise _refuse(reason)
+
+
 def _raw_prefix_at(text: str, i: int) -> bool:
     """Return whether ``text[i]`` is a standalone ``r``/``R`` directly before a single or double quote."""
     if text[i] not in "rR" or i + 1 >= len(text) or text[i + 1] not in "'\"":
@@ -65,11 +89,7 @@ def skeleton(text: str) -> str:
                 reason = "a line comment read two ways"
                 raise _refuse(reason)
         elif text.startswith("/*", i):
-            end = text.find("*/", i + 2)
-            if end < 0:
-                reason = "an unterminated block comment"
-                raise _refuse(reason)
-            end += 2
+            end = block_comment_end(text, i)
         elif char in _CLOSERS or _raw_prefix_at(text, i):
             # A Spark raw literal (r'...' / R"...") has no escapes: it ends at the next matching quote.
             raw = char in "rR"
@@ -123,4 +143,4 @@ def wrap(query: str, limit: int) -> str:
     return f"SELECT * FROM (\n{query}\n) AS q LIMIT {limit}"  # noqa: S608 - the query passed guard_select
 
 
-__all__ = ["MAX_ROWS", "REFUSED", "guard_select", "line_comment_end", "skeleton", "wrap"]
+__all__ = ["MAX_ROWS", "REFUSED", "block_comment_end", "guard_select", "line_comment_end", "skeleton", "wrap"]

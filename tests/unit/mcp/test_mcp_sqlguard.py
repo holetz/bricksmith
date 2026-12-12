@@ -22,6 +22,7 @@ from bricksmith.mcp.sqlguard import MAX_ROWS, REFUSED, guard_select, skeleton, w
         ("SELECT 'it\\'s; insert' FROM t", "SELECT 'it\\'s; insert' FROM t"),
         ("-- insert into t\nSELECT 1 /* ; drop */", "-- insert into t\nSELECT 1 /* ; drop */"),
         ("SELECT 1; -- trailing note", "SELECT 1"),
+        ("SELECT 1 /* a /* b ; drop */ c ; drop */", "SELECT 1 /* a /* b ; drop */ c ; drop */"),
         ("SELECT replace(name, 'a', 'b') FROM t", "SELECT replace(name, 'a', 'b') FROM t"),
     ],
 )
@@ -55,6 +56,20 @@ def test_accepted_statements(text: str, expected: str) -> None:
     ],
 )
 def test_refused_statements(text: str, reason: str) -> None:
+    with pytest.raises(ValidationError, match="query refused") as raised:
+        guard_select(text)
+    assert reason in raised.value.message
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("SELECT 1 /* /* */ ' */ FROM t; DROP TABLE t; -- '", "more than one statement"),
+        ("SELECT 1 /* a /* b */ c", "an unterminated block comment"),
+        ("SELECT /*+ BROADCAST(t) */ 1 FROM t", "a hint comment"),
+    ],
+)
+def test_nested_block_comments_and_hints(text: str, reason: str) -> None:
     with pytest.raises(ValidationError, match="query refused") as raised:
         guard_select(text)
     assert reason in raised.value.message
