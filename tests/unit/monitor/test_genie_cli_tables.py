@@ -57,7 +57,7 @@ class FakeRunner:
 
 
 @pytest.fixture
-def runner(monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
+def genie_table_runner(monkeypatch: pytest.MonkeyPatch) -> FakeRunner:
     for key in ("BRICKSMITH_TARGET", "BRICKSMITH_TEST_ENV", "DATABRICKS_HOST", "DATABRICKS_CONFIG_PROFILE"):
         monkeypatch.delenv(key, raising=False)
     fake = FakeRunner({kind: [] for kind in USAGE})
@@ -89,10 +89,10 @@ COST = [{"usage_date": TODAY, "space_id": "s1", "list_cost": 15.0, "complete": T
 
 
 def test_monitor_genie_from_tables_gives_what_the_files_give(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path)
-    runner.data.update(messages=MESSAGES, benchmarks=BENCHMARKS)
+    genie_table_runner.data.update(messages=MESSAGES, benchmarks=BENCHMARKS)
     base = ["--json", "monitor", "genie", "--fail-on-alert"]
     files = [
         "--messages", write_rows(tmp_path / "m.jsonl", MESSAGES),
@@ -106,19 +106,19 @@ def test_monitor_genie_from_tables_gives_what_the_files_give(
     assert expected["measurements"]
 
 
-def test_the_statements_select_no_text_column(tmp_path: Path, runner: FakeRunner) -> None:
-    runner.data.update(messages=MESSAGES, benchmarks=BENCHMARKS)
+def test_the_statements_select_no_text_column(tmp_path: Path, genie_table_runner: FakeRunner) -> None:
+    genie_table_runner.data.update(messages=MESSAGES, benchmarks=BENCHMARKS)
     root = declare(tmp_path)
     args = ["--profile", "p", "monitor", "genie", "--from-tables", "--warehouse", "w1", "--project", str(root)]
     assert main(args) == EXIT_OK
-    messages = next(s for s in runner.statements if "`messages`" in s)
+    messages = next(s for s in genie_table_runner.statements if "`messages`" in s)
     assert "`answer`" not in messages
     assert "`question`" not in messages
     assert "`sql`" not in messages
 
 
 def test_from_tables_with_a_file_flag_for_the_same_kind_is_a_usage_error(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path)
     rows = write_rows(tmp_path / "m.jsonl", MESSAGES)
@@ -126,31 +126,33 @@ def test_from_tables_with_a_file_flag_for_the_same_kind_is_a_usage_error(
         args = ["--profile", "p", "monitor", command, "--from-tables", "--warehouse", "w1", "--project", str(root)]
         assert main([*args, flag, rows]) == EXIT_USAGE
         assert "do not also pass --messages" in capsys.readouterr().err
-    assert runner.statements == []
+    assert genie_table_runner.statements == []
 
 
 def test_a_missing_table_kind_is_named_and_nothing_runs(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path, ("messages",))
     args = ["--profile", "p", "monitor", "genie", "--from-tables", "--warehouse", "w1", "--project", str(root)]
     assert main(args) == EXIT_USAGE
     assert "kind benchmarks" in capsys.readouterr().err
-    assert runner.statements == []
+    assert genie_table_runner.statements == []
 
 
-def test_from_tables_needs_a_warehouse(tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]) -> None:
+def test_from_tables_needs_a_warehouse(
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+) -> None:
     root = declare(tmp_path)
     assert main(["--profile", "p", "monitor", "genie", "--from-tables", "--project", str(root)]) == EXIT_USAGE
     assert "--warehouse" in capsys.readouterr().err
-    assert runner.statements == []
+    assert genie_table_runner.statements == []
 
 
 def test_genie_cost_from_tables_reads_the_budgets_of_the_project_file(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path, toml="[genie.budgets.s1]\nmonthly = 10\n")
-    runner.data.update(agent_cost=COST, messages=MESSAGES)
+    genie_table_runner.data.update(agent_cost=COST, messages=MESSAGES)
     args = ["--profile", "p", "--json", "monitor", "genie-cost", "--from-tables", "--warehouse", "w1"]
     code = main([*args, "--project", str(root), "--month", MONTH, "--fail-on-alert"])
     payload = json.loads(capsys.readouterr().out)
@@ -161,7 +163,7 @@ def test_genie_cost_from_tables_reads_the_budgets_of_the_project_file(
 
 
 def test_genie_cost_takes_exactly_one_source(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path)
     cost = write_rows(tmp_path / "c.jsonl", COST)
@@ -169,14 +171,14 @@ def test_genie_cost_takes_exactly_one_source(
     both = ["--profile", "p", "monitor", "genie-cost", "--agent-cost", cost, "--from-tables", "--project", str(root)]
     assert main(both) == EXIT_USAGE
     assert "exactly one of --agent-cost" in capsys.readouterr().err
-    assert runner.statements == []
+    assert genie_table_runner.statements == []
 
 
 def test_a_budgets_file_wins_over_the_project_file(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path, toml="[genie.budgets.s1]\nmonthly = 10\n")
-    runner.data.update(agent_cost=COST, messages=MESSAGES)
+    genie_table_runner.data.update(agent_cost=COST, messages=MESSAGES)
     file = tmp_path / "budgets.json"
     file.write_text(json.dumps([{"agent": "s1", "monthly": 1000}]), encoding="utf-8")
     args = ["--profile", "p", "--json", "monitor", "genie-cost", "--from-tables", "--warehouse", "w1"]
@@ -185,19 +187,19 @@ def test_a_budgets_file_wins_over_the_project_file(
 
 
 def test_propose_from_tables_reports_the_backlog_from_messages_and_feedback(
-    tmp_path: Path, runner: FakeRunner, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path, genie_table_runner: FakeRunner, capsys: pytest.CaptureFixture[str]
 ) -> None:
     root = declare(tmp_path, toml='[bundle]\ngenie_spaces = ["genie/sales.py"]\n')
     (root / "genie").mkdir()
     (root / "genie" / "sales.py").write_text(SPACES, encoding="utf-8")
     old = [{**MESSAGES[0], "created_at": stamp(30)}]
-    runner.data.update(messages=old, feedback=[])
+    genie_table_runner.data.update(messages=old, feedback=[])
     args = ["--profile", "p", "--json", "bundle", "genie-propose", "sales", "--space-id", "s1", "--project", str(root)]
     code = main([*args, "--from-tables", "--warehouse", "w1", "--max-age-days", "7"])
     payload = json.loads(capsys.readouterr().out)
     assert code == EXIT_VALIDATION
     assert payload["backlog"][0]["open"] == 1
     assert payload["backlog"][0]["over_limit"] == 1
-    assert not any("`answer`" in s for s in runner.statements)
+    assert not any("`answer`" in s for s in genie_table_runner.statements)
     feedback_file = write_rows(tmp_path / "f.jsonl", [])
     assert main([*args, "--from-tables", "--warehouse", "w1", "--feedback", feedback_file]) == EXIT_USAGE
