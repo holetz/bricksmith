@@ -1,0 +1,1 @@
+A job's `trigger_tables` are now logical table names, resolved to the physical name the table has on the target being built, so one `trigger_tables` value and its `trigger` contract work on every target (a `dev_` catalog prefix no longer breaks the contract). A name no task produces is emitted as written. See [Bundles and jobs](docs/how-to/bundles-and-jobs.md).
