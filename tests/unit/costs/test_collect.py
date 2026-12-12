@@ -50,6 +50,7 @@ def test_usage_rows_carry_attribution_priced_and_a_null_effective_cost() -> None
     assert (second["resource_kind"], second["attribution"], second["priced"]) == ("warehouse", "tag:project=p1", False)
     assert (third["resource_kind"], third["resource_id"], third["attribution"]) == ("none", "", "unattributed")
     assert first["collected_at"] == NOW
+    assert (first["unpriced_quantity"], second["unpriced_quantity"]) == (0.0, 1.0)
 
 
 def test_wasted_rows_and_the_kind_dispatch() -> None:

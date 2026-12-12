@@ -1,0 +1,1 @@
+`costs report` and the FO005 check now count the same unpriced quantity on a partly priced usage row: collected `usage_daily` rows carry a new nullable `unpriced_quantity` column, and rows without it fall back to the previous rule.

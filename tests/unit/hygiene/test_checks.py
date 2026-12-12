@@ -83,6 +83,18 @@ def test_unreadable_notebook_fails(tmp_path: Path) -> None:
     assert _rules(root) == [("notebook_unreadable", "src/broken.ipynb")]
 
 
+@pytest.mark.parametrize("body", ['{"cells": null}', '{"cells": 3}', '{"cells": {"a": 1}}', "[]"])
+def test_notebook_with_malformed_cells_is_unreadable_and_the_check_goes_on(tmp_path: Path, body: str) -> None:
+    root = _repo(tmp_path)
+    (root / "src" / "broken.ipynb").write_text(body, encoding="utf-8")
+    (root / "src" / "explore.ipynb").write_text(_notebook([{"output_type": "stream"}]), encoding="utf-8")
+    _commit(root)
+    assert sorted(_rules(root)) == [
+        ("notebook_outputs", "src/explore.ipynb"),
+        ("notebook_unreadable", "src/broken.ipynb"),
+    ]
+
+
 @pytest.mark.parametrize("name", ["order report.py", "relatório.py"])
 def test_path_with_space_or_non_ascii_fails(tmp_path: Path, name: str) -> None:
     root = _repo(tmp_path)

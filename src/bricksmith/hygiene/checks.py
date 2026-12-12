@@ -151,8 +151,10 @@ def _notebook(root: Path, path: str) -> Finding | None:
     try:
         document = json.loads((root / path).read_text(encoding="utf-8"))
         cells = document.get("cells", [])
-        saved = any(isinstance(cell, dict) and cell.get("outputs") for cell in cells)
+        saved = isinstance(cells, list) and any(isinstance(cell, dict) and cell.get("outputs") for cell in cells)
     except (OSError, UnicodeDecodeError, ValueError, AttributeError):
+        return Finding(NOTEBOOK_UNREADABLE, path, "not a readable notebook JSON document")
+    if not isinstance(cells, list):
         return Finding(NOTEBOOK_UNREADABLE, path, "not a readable notebook JSON document")
     if saved:
         return Finding(NOTEBOOK_OUTPUTS, path, "cells carry saved outputs; clear them before committing")

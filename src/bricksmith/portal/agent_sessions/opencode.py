@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import shlex
 import sqlite3
 import time
 from pathlib import Path
@@ -84,12 +85,13 @@ class OpenCode:
         state = "ended" if archived else ("active" if recent else "idle")
         branch = branch_of(directory)
         web = ""
+        resume = f"cd {shlex.quote(directory)} && opencode --session {shlex.quote(sid)}"
         if self.url:
             encoded = base64.urlsafe_b64encode(directory.encode()).decode().rstrip("=")
             web = f"{self.url}/{encoded}/session/{sid}"
         return Session(
             harness="opencode", id=sid, title=str(title or sid), directory=directory, branch=branch, state=state,
             last_activity=last, subagents=children.get(sid, 0), tokens=sum(int(c or 0) for c in counts) or None,
-            cost=float(cost) if cost else None, url=web, resume=f"cd {directory} && opencode --session {sid}",
+            cost=float(cost) if cost else None, url=web, resume=resume,
             spec=spec_of(branch),
         )  # fmt: skip

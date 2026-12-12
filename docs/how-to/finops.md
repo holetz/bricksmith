@@ -55,7 +55,7 @@ Each `usage_daily` row carries the date, SKU, unit, quantity, `list_cost`, `curr
 3. `tag:<key>=<value>`: the row carries the first declared tag key that has a value.
 4. `unattributed`: none of the above. Spend never disappears; it lands here.
 
-A row with no list price keeps its `quantity`, has a null `list_cost` and `priced = false`. `effective_cost` is null:
+A row with no list price keeps its `quantity`, has a null `list_cost` and `priced = false`. `unpriced_quantity` carries the part of the quantity with no price, so a partly priced row (a price window starting mid-day) keeps its priced `list_cost` and reports only the unpriced part to `costs report` and FO005. `effective_cost` is null:
 the cost columns of `system.billing` are not confirmed yet. The `wasted` rows are runs that ended `FAILED`, `ERROR` or
 `TIMED_OUT`, with the DBU and list cost they burned.
 

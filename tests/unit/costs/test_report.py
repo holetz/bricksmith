@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.costs import report
+from bricksmith.costs.checks import unpriced_of
 from bricksmith.errors import ValidationError
 
 if TYPE_CHECKING:
@@ -96,3 +97,12 @@ def test_the_html_is_self_contained_and_carries_the_rows(tmp_path: Path) -> None
 def test_the_html_by_day_draws_a_line(tmp_path: Path) -> None:
     page = report.write_html(tmp_path / "d.html", report.build(ROWS, as_of=AS_OF, by="day")).read_text(encoding="utf-8")
     assert "<polyline" in page
+
+
+def test_a_partly_priced_row_is_counted_by_its_unpriced_quantity_as_fo005_does() -> None:
+    partly = {**row("2026-12-09", "job:a", "JOBS", 30.0, 10.0), "unpriced_quantity": 4.0, "priced": False}
+    found = report.build([partly], as_of=AS_OF)
+    assert found["unpriced_quantity"] == unpriced_of(partly) == 4.0
+    assert found["total_list_cost"] == 30.0
+    old = row("2026-12-09", "job:a", "NEW", None, 5.0)
+    assert report.build([old], as_of=AS_OF)["unpriced_quantity"] == unpriced_of(old) == 5.0

@@ -47,7 +47,7 @@ from bricksmith.ops import (
     render_ops_report,
     resource_usage,
 )
-from bricksmith.ops.notify import bound_payload
+from bricksmith.ops.notify import JsonFileAlertStore, bound_payload
 from bricksmith.plan import build_plan
 from bricksmith.runner import InMemoryTableIO, RetryPolicy, RunReport, run_plan
 
@@ -1336,3 +1336,30 @@ def test_url_empty_user_scan_is_linear_at_4k_and_64k() -> None:
     small, large = run(4_000), run(64_000)
     assert large < 5
     assert large < max(small, 0.01) * 16 * 4
+
+
+def test_json_file_alert_store_writes_atomically_and_warns_once_on_a_corrupt_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = tmp_path / "state" / "dedup.json"
+    store = JsonFileAlertStore(path)
+    store.record("a", 1.0)
+    store.record("b", 2.0)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"a": 1.0, "b": 2.0}
+    assert [p.name for p in path.parent.iterdir()] == ["dedup.json"]
+    assert store.last_delivered("a") == 1.0
+    path.write_text('{"a": 1.', encoding="utf-8")
+    with caplog.at_level(logging.WARNING, logger="bricksmith.ops.alerts"):
+        assert store.last_delivered("a") is None
+        assert store.last_delivered("b") is None
+    assert [r.levelno for r in caplog.records] == [logging.WARNING]
+    store.record("c", 3.0)
+    assert json.loads(path.read_text(encoding="utf-8")) == {"c": 3.0}
+
+
+def test_json_file_alert_store_does_not_warn_for_a_missing_file(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level(logging.WARNING, logger="bricksmith.ops.alerts"):
+        assert JsonFileAlertStore(tmp_path / "none.json").last_delivered("a") is None
+    assert not caplog.records

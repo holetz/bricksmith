@@ -114,6 +114,13 @@ def test_missing_executable_is_a_clear_config_error(tmp_path: Path) -> None:
         list(provider.stream(MESSAGES))
 
 
+def test_an_oversized_system_prompt_is_a_provider_error(claude_cli_fake: Path) -> None:
+    provider = ClaudeSubscriptionProvider(executable=str(claude_cli_fake))
+    messages = [Message("system", "x" * 4_000_000), Message("user", "hi")]
+    with pytest.raises(AIProviderError, match="cannot start the Claude Code CLI"):
+        provider.complete(messages)
+
+
 @pytest.mark.parametrize("mode", ["not-logged-in", "stderr-login"])
 def test_not_logged_in_is_an_auth_error(claude_cli_fake: Path, monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
     monkeypatch.setenv("FAKE_CLAUDE_MODE", mode)

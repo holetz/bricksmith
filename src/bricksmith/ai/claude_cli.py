@@ -141,14 +141,19 @@ class _Run:
 
     def __init__(self, argv: list[str], env: dict[str, str], prompt: str, timeout: float) -> None:
         posix = os.name == "posix"
-        self.process = subprocess.Popen(  # noqa: S603 - argv is built from configuration, never a shell string
-            argv,
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            env=env,
-            start_new_session=posix,
-        )
+        try:
+            self.process = subprocess.Popen(  # noqa: S603 - argv is built from configuration, never a shell string
+                argv,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                env=env,
+                start_new_session=posix,
+            )
+        except OSError as error:
+            cause = error.strerror or type(error).__name__
+            msg = f"cannot start the Claude Code CLI: {cause} (an oversized system prompt overflows the argument list)"
+            raise AIProviderError(msg) from error
         self.timed_out = False
         self.stderr = b""
         self._timer = threading.Timer(timeout, self._expire)

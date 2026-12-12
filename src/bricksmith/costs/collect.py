@@ -105,6 +105,7 @@ def usage_rows(
             "resource_kind": kind, "resource_id": identifier or "", "run_as": item.get("run_as"),
             "quantity": _number(item.get("quantity")), "list_cost": _number(item.get("list_cost")),
             "currency": item.get("currency"), "priced": not _number(item.get("unpriced")),
+            "unpriced_quantity": _number(item.get("unpriced")) or 0.0,
             "effective_cost": None,
             "attribution": resolve({"job_id": job, "warehouse_id": warehouse, "tags": tags}, resources, tag_keys),
             "collected_at": collected_at,
