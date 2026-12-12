@@ -114,3 +114,18 @@ def test_a_symlink_staying_inside_the_evidence_directory_still_reads(tmp_path: P
     store_evidence(evidence("sales", "passed"), inside)
     (inside / "alias").symlink_to(inside / "sales", target_is_directory=True)
     assert call(inside, {"contract": "alias"})["structuredContent"]["files"] == 1
+
+
+def test_a_copied_entry_under_another_name_or_contract_is_invalid(tmp_path: Path) -> None:
+    path = store_evidence(evidence("orders", "passed"), tmp_path)
+    (tmp_path / "revenue").mkdir()
+    (tmp_path / "revenue" / path.name).write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    renamed = path.parent / "anything.json"
+    renamed.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    other = call(tmp_path, {"contract": "revenue"})["structuredContent"]["evidence"]
+    assert [(e["valid"], e["passed"]) for e in other] == [(False, False)]
+    assert "contract folder" in other[0]["error"]
+    found = {e["fingerprint"]: e for e in call(tmp_path, {"contract": "orders"})["structuredContent"]["evidence"]}
+    assert (found["anything"]["valid"], found["anything"]["passed"]) == (False, False)
+    assert "fingerprint" in found["anything"]["error"]
+    assert found[path.stem]["valid"] is True
