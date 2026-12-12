@@ -59,6 +59,37 @@ copier render and update tests (`copier` was not installed then; it is now in th
 dependency group, so the gate runs them). The Spark proofs did not run in the gate; the copier
 proof is the one in [template-copier](template-copier.md).
 
+## Release rehearsal of 0.1.0 (2026-12-12)
+
+Command: `python3 scripts/release.py rehearse 0.1.0` (recipe `just release-rehearse 0.1.0`, spec 536) on commit
+`7337f554d930` of the `plan/536-release-rehearsal` branch (the tree of `main` at `a2146609` plus this spec's
+commits), Linux x86_64, with the private denylist present and no sbt on the machine. The rehearsal runs on a
+`git archive HEAD` copy; nothing was written in the working tree, tagged or published. Exit: 4 (one step failed).
+
+```text
+release rehearsal 0.1.0 at 7337f554d930 on 2026-12-12 (private denylist)
+  passed   version (0.0s) - set 0.1.0, dropped the Private :: Do Not Upload classifier
+  failed   template pin (0.0s) - template pins 0.0.0, not 0.1.0; change the pin in template/project/pyproject.toml.jinja from ==0.0.0 to ==0.1.0 together with the version
+  passed   changelog (0.79s) - 253 fragment(s) consumed
+  skipped  kernel (0.0s) - no sbt
+  passed   build (25.23s)
+  passed   clean install (20.67s)
+  skipped  kernel packaging (0.0s) - no sbt; --require-kernel not run
+  passed   leak scan, tree (12.86s) - with the private denylist
+  passed   leak scan, history (38.18s) - 2488 commit(s) scanned with the private denylist
+result: 6 passed, 1 failed, 2 skipped
+```
+
+What it shows:
+
+- The `template pin` failure is the expected pre-release state: the template pins `bricksmith[bundle]==0.0.0`, and the
+  real release changes the version and the pin together. It is a reminder, not a defect to fix before the release.
+- The wheel and sdist build from the bumped copy and install cleanly with every module importable.
+- The full-history private-denylist scan ran and found nothing across 2488 commits; the tree scan found nothing.
+- The JVM kernel build and its `--require-kernel` check were **skipped** (no sbt on this machine); a later run on a
+  machine with the JDK and sbt completes that line. They are not recorded as passed.
+- 253 changelog fragments were rendered into one `0.1.0` section; grouping them is the human's editorial choice.
+
 ## Workspace capability matrix
 
 Stages follow [BS-00](bs-00-free.md): configured, authenticated, compute-tested, resources-tested,
@@ -91,11 +122,12 @@ of them is claimed as a rerun on 2026-12-06.
   for what Free cannot do (model registration), and none was made.
 - **Unity Catalog model registration on Free**: not supported (see the matrix); the lifecycle
   tasks that depend on it are unproven.
-- **JVM kernel packaging check** (`--require-kernel`) and a **0.1.0 release artifact**.
+- **JVM kernel packaging check** (`--require-kernel`) and a published **0.1.0 release artifact**; the rehearsal
+  built the 0.1.0 archives in a temporary copy only.
 - **Template**: conflict handling on update, install from a release wheel, deploy of a rendered
   project.
 - **Claude Code plugin** manifest, load and behavior, and agent-harness runs of the omnigent
   bundles: human-gated surfaces (epic 6), not exercised.
-- **Full-history private-denylist scan**: not executed for this page; it remains the gate of any
-  publication or visibility change.
+- **Full-history private-denylist scan**: executed once by the 0.1.0 rehearsal above, over the history up to that commit;
+  a new scan is still the gate of any publication or visibility change.
 - **Release approval**: none implied.
