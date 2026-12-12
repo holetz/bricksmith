@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -15,6 +15,13 @@ from bricksmith.monitor.reference import Reference, resolve_window
 
 if TYPE_CHECKING:
     import argparse
+    from collections.abc import Iterable, Mapping
+
+    from bricksmith.context import ExecutionContext
+    from bricksmith.monitor.stability.sql import SqlRunner
+
+#: How far back messages are read by ``monitor genie --from-tables`` when no window is named.
+DEFAULT_WINDOW_DAYS = 30
 
 
 def _scalar(text: str) -> object:
@@ -60,6 +67,58 @@ def _json(path: str) -> Any:  # noqa: ANN401
     except (OSError, ValueError) as error:
         msg = f"cannot read JSON file {path}: {error}"
         raise UsageError(msg) from None
+
+
+def genie_runner(context: ExecutionContext, warehouse: str) -> SqlRunner:
+    """Return the SQL runner the ``--from-tables`` reads go through: one warehouse, the explicit context's workspace."""
+    from bricksmith.clients import Clients  # noqa: PLC0415 - heavy integration, loaded where used
+    from bricksmith.dab.genie_rows import STATEMENT_SECONDS  # noqa: PLC0415
+    from bricksmith.monitor.stability.sql import SqlRunner  # noqa: PLC0415
+
+    return SqlRunner(Clients(context).workspace(), warehouse, timeout_seconds=STATEMENT_SECONDS)
+
+
+def genie_table_rows(
+    args: argparse.Namespace, since: Mapping[str, datetime], *, warehouse: str | None = None
+) -> dict[str, list[dict[str, Any]]]:
+    """Read each usage kind in ``since`` (kind -> start of its window) from the project's tables, or refuse.
+
+    The project is ``--project`` (default the working directory) and the target the explicit context's; a kind with no
+    declared table is a usage error naming it, before any statement runs. ``warehouse`` defaults ``--warehouse``.
+    """
+    from bricksmith.dab import genie_rows  # noqa: PLC0415 - loaded where used
+
+    chosen = args.warehouse or warehouse
+    if not chosen or "${" in chosen:
+        msg = "--from-tables needs --warehouse, the SQL warehouse the usage tables are read on"
+        raise UsageError(msg)
+    context = context_from_args(args)
+    try:
+        tables = genie_rows.resolve(args.project or ".", target=context.bundle_target, context=context)
+    except ValidationError as error:
+        raise UsageError(error.message) from None
+    tables.require(since)
+    runner = genie_runner(context, chosen)
+    return {kind: genie_rows.load(runner, tables, kind, since=start) for kind, start in since.items()}
+
+
+def reject_files(args: argparse.Namespace, *names: str) -> None:
+    """Refuse ``--from-tables`` together with a file flag for a kind the tables would supply."""
+    given = [f"--{name.replace('_', '-')}" for name in names if getattr(args, name, None)]
+    if given:
+        msg = f"--from-tables reads the rows from the usage tables; do not also pass {', '.join(given)}"
+        raise UsageError(msg)
+
+
+def from_tables_options(parser: argparse.ArgumentParser) -> None:
+    """Add ``--from-tables`` and ``--warehouse`` to a Genie command."""
+    parser.add_argument(
+        "--from-tables",
+        action="store_true",
+        help="read the rows from the project's declared Genie usage tables instead of exported files "
+        "(needs --warehouse and an explicit --profile)",
+    )
+    parser.add_argument("--warehouse", help="the SQL warehouse id --from-tables reads on")
 
 
 def _fit(args: argparse.Namespace) -> int:
@@ -133,8 +192,10 @@ def _evaluate(args: argparse.Namespace) -> int:
 def _genie(args: argparse.Namespace) -> int:
     from bricksmith.monitor.genie import monitor_genie, rules_from  # noqa: PLC0415 - loaded where used
 
-    if not (args.messages or args.benchmarks):
-        msg = "pass --messages, --benchmarks or both (.csv or .jsonl rows of the Genie usage tables)"
+    if args.from_tables:
+        reject_files(args, "messages", "benchmarks")
+    elif not (args.messages or args.benchmarks):
+        msg = "pass --messages, --benchmarks or both (.csv or .jsonl rows of the Genie usage tables), or --from-tables"
         raise UsageError(msg)
     if args.changed_table and not args.project:
         msg = "--changed-table needs --project, the project whose Genie agents are declared"
@@ -146,9 +207,10 @@ def _genie(args: argparse.Namespace) -> int:
         except (TypeError, ValueError) as error:
             msg = f"--rules must be a JSON list of alert rule fields: {error}"
             raise UsageError(msg) from None
+    messages, benchmarks = _genie_inputs(args)
     report = monitor_genie(
-        load_rows(args.messages) if args.messages else (),
-        load_rows(args.benchmarks) if args.benchmarks else (),
+        messages,
+        benchmarks,
         rules,
         window_start=args.window_start,
         window_end=args.window_end,
@@ -165,31 +227,83 @@ def _genie(args: argparse.Namespace) -> int:
     return EXIT_VALIDATION if args.fail_on_alert and report.alerts else EXIT_OK
 
 
-def _genie_cost(args: argparse.Namespace) -> int:
-    from bricksmith.monitor.genie_cost import budgets_from, monitor_genie_cost  # noqa: PLC0415 - loaded where used
+def _genie_inputs(args: argparse.Namespace) -> tuple[Iterable[dict[str, Any]], Iterable[dict[str, Any]]]:
+    if not args.from_tables:
+        return (
+            load_rows(args.messages) if args.messages else (),
+            load_rows(args.benchmarks) if args.benchmarks else (),
+        )
+    from bricksmith.dab.genie_rows import benchmark_since  # noqa: PLC0415 - loaded where used
+    from bricksmith.dab.genie_usage import parse_time  # noqa: PLC0415
 
-    budgets: tuple = ()
+    now = datetime.now(UTC)
+    start = parse_time(args.window_start) if args.window_start else now - timedelta(days=DEFAULT_WINDOW_DAYS)
+    if start is None:
+        msg = f"--window-start must be an ISO date or time, got {args.window_start!r}"
+        raise UsageError(msg)
+    found = genie_table_rows(args, {"messages": start, "benchmarks": benchmark_since(now)})
+    return found["messages"], found["benchmarks"]
+
+
+def _file_budgets(path: str) -> tuple[Any, ...]:
+    from bricksmith.monitor.genie_cost import budgets_from  # noqa: PLC0415 - loaded where used
+
+    items = _json(path)
+    if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
+        msg = "--budgets must be a JSON list of {agent, monthly, thresholds} objects"
+        raise UsageError(msg)
+    try:
+        return budgets_from(items)
+    except TypeError as error:
+        msg = f"--budgets must be a JSON list of {{agent, monthly, thresholds}} objects: {error}"
+        raise UsageError(msg) from None
+    except ValidationError as error:
+        raise UsageError(error.message) from None
+
+
+def _cost_inputs(args: argparse.Namespace, month: str) -> tuple[Iterable[dict[str, Any]], Iterable[dict[str, Any]]]:
+    if not args.from_tables:
+        return load_rows(args.agent_cost), load_rows(args.messages) if args.messages else ()
+    try:
+        first = datetime.strptime(f"{month}-01", "%Y-%m-%d").replace(tzinfo=UTC)
+    except ValueError:
+        msg = f"month must be YYYY-MM, got {month!r}"
+        raise UsageError(msg) from None
+    found = genie_table_rows(args, {"agent_cost": first, "messages": first})
+    return found["agent_cost"], found["messages"]
+
+
+def _genie_cost(args: argparse.Namespace) -> int:
+    from bricksmith.monitor.genie_cost import monitor_genie_cost  # noqa: PLC0415 - loaded where used
+
+    if bool(args.agent_cost) == bool(args.from_tables):
+        msg = "pass exactly one of --agent-cost (a .csv or .jsonl file) or --from-tables"
+        raise UsageError(msg)
+    if args.from_tables:
+        reject_files(args, "messages")
+    budgets: tuple[Any, ...] = ()
     if args.budgets:
-        items = _json(args.budgets)
-        if not isinstance(items, list) or not all(isinstance(item, dict) for item in items):
-            msg = "--budgets must be a JSON list of {agent, monthly, thresholds} objects"
-            raise UsageError(msg)
-        try:
-            budgets = budgets_from(items)
-        except TypeError as error:
-            msg = f"--budgets must be a JSON list of {{agent, monthly, thresholds}} objects: {error}"
-            raise UsageError(msg) from None
-        except ValidationError as error:
-            raise UsageError(error.message) from None
+        budgets = _file_budgets(args.budgets)
+    elif args.from_tables or args.project:
+        budgets = _project_budgets(args)
     month = args.month or datetime.now(UTC).strftime("%Y-%m")
     try:
-        report = monitor_genie_cost(
-            load_rows(args.agent_cost), load_rows(args.messages) if args.messages else (), budgets, month=month
-        )
+        agent_cost, messages = _cost_inputs(args, month)
+        report = monitor_genie_cost(agent_cost, messages, budgets, month=month)
     except ValidationError as error:
         raise UsageError(error.message) from None
     emit(args, report.to_dict(), report.to_text())
     return EXIT_VALIDATION if args.fail_on_alert and report.alerts else EXIT_OK
+
+
+def _project_budgets(args: argparse.Namespace) -> tuple[Any, ...]:
+    """Return the ``[genie.budgets]`` of the project; a key is read as the space id the cost rows carry."""
+    from bricksmith.monitor.genie_cost import load_budgets  # noqa: PLC0415 - loaded where used
+
+    try:
+        return load_budgets(args.project or ".")
+    except ValidationError as error:
+        raise UsageError(error.message) from None
 
 
 def _source(parser: argparse.ArgumentParser) -> None:
@@ -246,19 +360,24 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="a changed source table; repeat. Lists agents to re-benchmark",
     )
     genie.add_argument("--fail-on-alert", action="store_true", help="exit 4 when any alert fires")
+    from_tables_options(genie)
     genie.set_defaults(handler=_genie)
     spend = commands.add_parser(
         "genie-cost",
         help="measure Genie agent spend and cost per answer against monthly budgets",
         parents=[global_parent()],
     )
-    spend.add_argument(
-        "--agent-cost", required=True, help="rows of the Genie usage `agent_cost` table (.csv or .jsonl)"
-    )
+    spend.add_argument("--agent-cost", help="rows of the Genie usage `agent_cost` table (.csv or .jsonl)")
     spend.add_argument("--messages", help="rows of the Genie usage `messages` table, for answered messages")
-    spend.add_argument("--budgets", help="JSON list of {agent, monthly, thresholds} budgets per agent (space id)")
+    spend.add_argument(
+        "--budgets",
+        help="JSON list of {agent, monthly, thresholds} budgets per agent (space id); default: [genie.budgets] of "
+        "--project, where a key is the space id",
+    )
+    spend.add_argument("--project", help="project root holding bricksmith.toml (--from-tables; default: .)")
     spend.add_argument("--month", help="YYYY-MM to measure (default: the current UTC month)")
     spend.add_argument("--fail-on-alert", action="store_true", help="exit 4 when any budget alert fires")
+    from_tables_options(spend)
     spend.set_defaults(handler=_genie_cost)
 
 
