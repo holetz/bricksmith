@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import subprocess
 from typing import TYPE_CHECKING, Any
@@ -92,6 +93,20 @@ def test_unreadable_rules_are_not_verified(status: int) -> None:
 def test_network_failure_is_not_verified() -> None:
     report = check_gate(Fake({RULES: OSError("cannot read the provider answer: URLError")}), REPO, "main", ["checks"])
     assert report.verdict == NOT_VERIFIED
+
+
+class _TruncatedOpener:
+    def open(self, *_args: object, **_kwargs: object) -> object:
+        partial = b"partial"
+        raise http.client.IncompleteRead(partial)
+
+
+def test_truncated_http_answer_is_not_verified(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bricksmith.ci.doctor.OPENER", _TruncatedOpener())
+    provider = GitHubProvider("https://api.example.test", None)
+    report = check_gate(provider, REPO, "main", ["checks"])
+    assert report.verdict == NOT_VERIFIED
+    assert "IncompleteRead" in report.reason
 
 
 def test_default_branch_is_asked_when_not_given() -> None:
