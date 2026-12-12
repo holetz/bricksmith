@@ -61,6 +61,66 @@ def test_refused_statements(text: str, reason: str) -> None:
     assert reason in raised.value.message
 
 
+# Each case is read per SqlBaseLexer.g4: BRACKETED_COMMENT ``'/*' {!isHint()}? ( BRACKETED_COMMENT | . )*? '*/'``,
+# SIMPLE_COMMENT, STRING_LITERAL / DOUBLEQUOTED_STRING (a backslash escapes one character), raw R'..' / R".." (no
+# escapes) and BACKQUOTED_IDENTIFIER. ``None`` is what Spark reads as one statement (accepted); a string is the refusal.
+_SPARK_READINGS = [
+    # nested comments: each inner /* opens a level, each */ closes one
+    ("SELECT 1 /* a /* b */ c */", None),
+    ("SELECT 1 /* /* /* */ */ */ ; ", None),
+    ("SELECT 1 /* /* */ ; DROP TABLE t */", None),  # one comment to the last */
+    ("SELECT 1 /* a /* b */ c ; DROP TABLE t", "an unterminated block comment"),
+    ("SELECT 1 /* a */ */ ; DROP TABLE t", "more than one statement"),  # the stray */ is code
+    # a /*+ nested in a comment never opens a level: the comment ends at the first */
+    ("SELECT 1 /* x /*+ y */", None),
+    ("SELECT 1 /* /*+ */ ; DROP TABLE t -- */", "more than one statement"),
+    ("SELECT 1 /* /*+ */ */ ; DROP TABLE t", "more than one statement"),
+    ("SELECT 1 /* /* /*+ */ */ */ ; DROP TABLE t", "more than one statement"),  # the third */ is stray code
+    # a /*+ at the top level is HENT_START, code to Spark: refused, never modelled
+    ("SELECT /*+ BROADCAST(t) */ 1 FROM t", "a hint comment"),
+    ("SELECT 1 /*+ x */ ; DROP TABLE t", "a hint comment"),
+    # overlaps: /*/ opens (the * is spent) and does not close
+    ("SELECT 1 /*/ ; DROP TABLE t", "an unterminated block comment"),
+    ("SELECT 1 /*/ */", None),
+    ("SELECT 1 /**/", None),
+    ("SELECT 1 /***/", None),
+    ("SELECT 1 /* /*/ */ */", None),  # the inner /*/ opens a level
+    ("SELECT 1 /* a", "an unterminated block comment"),
+    # strings inside comments are text; comments inside strings are text
+    ("SELECT 1 /* ' */ ; DROP TABLE t -- '", "more than one statement"),
+    ("SELECT 1 /* ' */ , 2", None),
+    ("SELECT '/*' ; DROP TABLE t ; '*/'", "more than one statement"),
+    ("SELECT '/*' , 2 /* ' */", None),
+    ("SELECT '--' , 2", None),
+    ("SELECT 1 -- ' \n, 2", None),
+    # backslash escapes one character in '..' and ".."; a raw literal has none
+    ("SELECT 'a\\' ; DROP TABLE t ; ' FROM t", None),
+    ("SELECT r'a\\' ; DROP TABLE t ; '", "an unterminated quoted text"),
+    ('SELECT R"a\\" ; DROP TABLE t ; "', "an unterminated quoted text"),
+    ("SELECT 'it\\'s' FROM t", None),
+    ('SELECT "a\\" ; x" FROM t', None),
+    # backquote: a doubled backquote is two adjacent identifiers, and there is no escape
+    ("SELECT `a``b` FROM t", None),
+    ("SELECT `a\\` ; DROP TABLE t ; `` FROM t", "more than one statement"),
+    # unterminated forms
+    ("SELECT 'a", "an unterminated quoted text"),
+    ('SELECT "a', "an unterminated quoted text"),
+    ("SELECT `a", "an unterminated quoted text"),
+    ("SELECT 'a\\'", "an unterminated quoted text"),
+    ("SELECT xr'a' FROM t", None),  # a word glued to r is an identifier, then an ordinary literal
+]
+
+
+@pytest.mark.parametrize(("text", "reading"), _SPARK_READINGS)
+def test_the_guard_reads_comments_and_strings_as_the_spark_lexer_does(text: str, reading: str | None) -> None:
+    if reading is None:
+        assert guard_select(text) == text.strip().removesuffix(";").strip()
+        return
+    with pytest.raises(ValidationError, match="query refused") as raised:
+        guard_select(text)
+    assert reading in raised.value.message
+
+
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
