@@ -138,6 +138,10 @@ def _freshness(check: Check, frame: Any, now: dt.datetime | None) -> CheckResult
     top = f.max(f.col(column))
     if type_name == "date":
         newest_expr = f.datediff(top, f.lit("1970-01-01").cast("date")).cast("long") * (86_400 * MICROS)
+    elif type_name == "timestamp_ntz":
+        # A wall-clock value reads as UTC, like the rows engine; a cast to TIMESTAMP would use the session time zone.
+        epoch = f.lit("1970-01-01 00:00:00").cast("timestamp_ntz")
+        newest_expr = f.timestamp_diff("MICROSECOND", epoch, top)
     else:
         newest_expr = f.unix_micros(top.cast("timestamp"))
     newest = frame.agg(newest_expr.alias("t")).collect()[0]["t"]
