@@ -103,7 +103,7 @@ A declared `primary_key` is informational in Unity Catalog, so bricksmith enforc
 table strategy. Before anything is created or changed, the write plan checks that no primary-key column is null
 and that the key is unique in the input; a violation raises `WriteCheckError` and nothing is written. A strategy
 that already checks the same columns as `keys` (merge, append, scd2, `replace_partitions`) does not repeat the
-check. An scd2 key that spans the generated history columns is not an input property and is not checked.
+check; `overwrite` and `static_refresh` check no keys of their own, so the primary-key check always runs for them. An scd2 key that spans the generated history columns is not an input property and is not checked.
 
 ```python
 class LegacyExtract(OverwriteTable):
