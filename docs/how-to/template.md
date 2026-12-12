@@ -85,7 +85,8 @@ the `[hygiene]` folders. Workspace hosts and credentials are never rendered: the
   restores the run ledger from the workflow cache, runs `bricksmith platform sync` and `bricksmith routine run --due`,
   then `bricksmith routine status --fail-on-overdue`, and saves the ledger even when a step failed. A failed routine
   and an overdue one both fail the job. It runs in the `routines` environment, which carries the same
-  `DATABRICKS_HOST` variable and `DATABRICKS_TOKEN` secret as the deploy recipe. The rendered `bricksmith.toml` declares
+  `DATABRICKS_HOST` variable and `DATABRICKS_TOKEN` secret as the deploy recipe, and the run step adds the library's `sdk`
+  and `spark` extras for that step only. The rendered `bricksmith.toml` declares
   `platform-impact` weekly and `finops` and `governance-drift` daily but disabled until their inputs exist.
 
 After the first push, `bricksmith ci doctor` asks GitHub whether the pull-request check is actually required on the
