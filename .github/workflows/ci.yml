@@ -56,6 +56,28 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: true
+      # Spark resolves the delta-spark jars through Ivy from Maven, and a repository that did not answer has failed the
+      # test workers (spec 603). Spark 4 keeps its Ivy repository in ~/.ivy2.5.2, cached on the pins the check owns,
+      # and the warm-up resolves it once, with retries, before the tests. The save runs right after the warm-up, only
+      # on a miss, so a later test failure still keeps the warm cache.
+      - name: Restore Spark's Ivy repository
+        id: ivy
+        uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.ivy2.5.2/cache
+            ~/.ivy2.5.2/jars
+          key: ivy-${{ runner.os }}-${{ hashFiles('scripts/local_spark_check.py') }}
+      - name: Resolve delta-spark once, with retries
+        run: python3 scripts/local_spark_check.py --warm
+      - name: Save Spark's Ivy repository
+        if: steps.ivy.outputs.cache-hit != 'true'
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: |
+            ~/.ivy2.5.2/cache
+            ~/.ivy2.5.2/jars
+          key: ivy-${{ runner.os }}-${{ hashFiles('scripts/local_spark_check.py') }}
       - name: Local-pyspark parity tests (a skip fails)
         run: python3 scripts/local_spark_check.py
 
