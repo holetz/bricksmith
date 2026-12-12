@@ -101,3 +101,13 @@ def test_a_missing_source_or_a_broken_pointer_is_a_usage_error(tmp_path: Path) -
     (tmp_path / "orders" / "LATEST").write_text("latest\n", encoding="utf-8")
     with pytest.raises(UsageError, match="does not name a version"):
         artifacts.latest(tmp_path, "orders")
+
+
+@pytest.mark.parametrize("reserved", ["manifest.json", "LATEST"])
+def test_a_source_named_after_the_stores_own_files_is_refused(tmp_path: Path, reserved: str) -> None:
+    root = tmp_path / "artifacts"
+    with pytest.raises(UsageError, match="collides"):
+        artifacts.store(root, "orders", report(tmp_path, b"payload", name=reserved), now=lambda: FIXED)
+    assert not (root / "orders").exists()
+    stored, _ = artifacts.store(root, "orders", report(tmp_path, b"payload"), now=lambda: FIXED)
+    assert stored.version == 1
