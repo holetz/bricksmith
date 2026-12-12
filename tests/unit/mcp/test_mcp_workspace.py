@@ -162,10 +162,12 @@ def test_the_server_exposes_its_tools_without_connecting_and_only_the_export_wri
     assert args.warehouse == "wh-env"
     tools = build_tools(args)
     sustain = {"routine_status", "platform_search", "cost_overview", "runs_recent"}
-    assert [t.name for t in tools if t.name not in sustain] == ["graph_lookup", "lineage_lookup", "catalog_lookup", "evidence_lookup",
-                                       "run_diagnosis", "table_freshness", "query", "table_profile",
-                                       "table_compare", "table_export", "genie_ask", "genie_agents",
-                                       "genie_last_benchmark", "genie_usage"]  # fmt: skip
+    names = [t.name for t in tools if t.name not in sustain]
+    assert names == [
+        "graph_lookup", "lineage_lookup", "catalog_lookup", "evidence_lookup", "run_diagnosis", "table_freshness",
+        "query", "table_profile", "table_compare", "table_export", "genie_ask", "genie_agents",
+        "genie_last_benchmark", "genie_usage",
+    ]  # fmt: skip
     assert [t.name for t in tools if not t.describe()["annotations"]["readOnlyHint"]] == ["table_export"]
 
 
