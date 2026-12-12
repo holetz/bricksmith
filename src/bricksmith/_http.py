@@ -9,6 +9,7 @@ library is imported, and the root package never imports this module.
 from __future__ import annotations
 
 import urllib.request
+from http.client import HTTPException
 from urllib.parse import urlsplit
 
 REDIRECT_CODES = frozenset({301, 302, 303, 307, 308})
@@ -33,4 +34,4 @@ def redirect_note(code: int, location: str | None) -> str:
     return f"HTTP {code} redirect to {host or 'an unknown host'} refused"
 
 
-__all__ = ["OPENER", "REDIRECT_CODES", "NoRedirect", "redirect_note"]
+__all__ = ["OPENER", "REDIRECT_CODES", "HTTPException", "NoRedirect", "redirect_note"]
