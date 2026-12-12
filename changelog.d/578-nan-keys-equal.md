@@ -1,0 +1,1 @@
+The pure-Python quality engine now treats two NaN keys as one key in the grain check, the cardinality check and row comparison, matching Spark's grouping, so duplicate and unmatched NaN keys are no longer missed.
