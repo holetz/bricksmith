@@ -31,6 +31,16 @@ it from the release wheel: `uv pip install /path/to/bricksmith-0.1.0-py3-none-an
 Workspace hosts, profile names and credentials stay in `.env` or your Databricks configuration;
 they are not template answers and never enter tracked files.
 
+## Routines
+
+`bricksmith.toml` declares the sustainment routines under `[routines]`: `platform-impact` runs weekly, `finops` and
+`governance-drift` are declared off until their inputs exist (a cost table, `governance.toml`). The built-in
+routines also include `maintenance`, `sandbox-sweep`, `code-backup`, `stability`, `genie` and `doctor`; add one with its
+own `[routines.<name>]` table. `.github/workflows/routines.yml` runs the due ones daily and on demand, keeps the run
+ledger in the workflow cache and fails the job on a failed or overdue routine. It reads the workspace through the
+`routines` environment: its `DATABRICKS_HOST` variable and `DATABRICKS_TOKEN` secret, as the deploy workflow does.
+Locally: `uv run bricksmith routine list`, `routine run <name>` and `routine status`.
+
 ## Update from the template
 
 ```bash

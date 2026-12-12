@@ -34,6 +34,52 @@ implementation. `every` is required. Unknown keys, a bad duration or an unknown 
 with a `validation_error` (exit 4) before anything runs. `doctor` is the built-in: it runs the
 [project doctor](doctor.md) and turns each failed check into a finding.
 
+## Built-in routines
+
+Each wraps an existing command's function and turns its report into findings. All read by default; the three that
+change something need `apply = true` in the routine's `options`, and none of them applies on its own.
+
+| Routine | Wraps | Finding when | `apply = true` |
+| --- | --- | --- | --- |
+| `doctor` | [`doctor`](doctor.md) | a prerequisite check fails | none |
+| `platform-impact` | [`platform impact`](platform-knowledge.md) | a platform change touches the project | none |
+| `finops` | [`costs check`](finops.md) | a FinOps rule fails or warns | none |
+| `genie` | [Genie checks](genie-runbooks.md) | a quality, cost or doctor check fails | none |
+| `maintenance` | `schema maintain` | a declared table has a due cluster, optimize or vacuum step (`maintenance_due`) | runs the steps |
+| `governance-drift` | `governance audit` | a control is missing, drifted, unverified or unavailable | never |
+| `sandbox-sweep` | `sandbox sweep` | an object is past its expiry or untagged past `untagged_days` (`sandbox_expired`, `sandbox_untagged`) | drops the candidates |
+| `code-backup` | `ops backup-code` | a declared folder selects no file (`backup_empty`) or its archive was not written (`backup_unwritten`) | writes the archives |
+| `stability` | `stability status` | a dataset's last run failed its gate (`stability_gate_failed`) or errored, or its latest period is red | never |
+
+The routines that read the workspace (`maintenance` with `apply`, `governance-drift`, `sandbox-sweep`, `code-backup`,
+`stability`) need an explicit context, so run them with `routine run --env <name>`; without one they answer `unknown`.
+Their options:
+
+```toml
+[routines.maintenance]
+every = "1d"
+options = { apply = false }          # a table's `schedule = "7d"` (a duration) skips it until 7d after the last applied run
+
+[routines.governance-drift]
+every = "1d"
+options = { config = "governance.toml", tasks = true, variables = { schema = "gold" } }
+
+[routines.sandbox-sweep]
+every = "1d"
+options = { apply = false }          # needs [sandbox]; true drops the expired and stale objects
+
+[routines.code-backup]
+every = "1d"
+options = { apply = false, date = "2026-12-12" }   # needs [ops.backup]; a preview proves the selection, not a backup
+
+[routines.stability]
+every = "1d"
+options = { warehouse = "<id>", scope = "main.monitor", prefix = "stability_" }
+```
+
+`code-backup` does not look for the last archive on the volume: with `apply = true` it is the ledger that tells a
+backup is stale, as `routine status --fail-on-overdue` fails when the last successful run is older than `every`.
+
 ## The contract
 
 A routine is `Callable[[RoutineContext], RoutineResult]`:

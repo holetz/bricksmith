@@ -1,0 +1,56 @@
+name: routines
+
+# Runs the project's due sustainment routines (`[routines]` in bricksmith.toml) once a day and on demand.
+# The run ledger lives in the workflow cache between runs, so `routine run --due` and the overdue check judge
+# cadence across runs. A routine that fails fails the job; an overdue routine fails it too, so a check that
+# stopped running is as visible as one that failed. Routines read by default: nothing here applies a change.
+
+on:
+  schedule:
+    - cron: "17 6 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: routines
+  cancel-in-progress: false
+
+jobs:
+  routines:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    # The environment carries the workspace the routines read: its host is a variable and its token a secret,
+    # never a tracked value (the same contract as deploy.yml). Routines that read no workspace need neither.
+    environment: routines
+    env:
+      BRICKSMITH_ENVIRONMENT: ci
+      BRICKSMITH_CI_WORKSPACE_HOST: ${{ vars.DATABRICKS_HOST }}
+      DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.0
+        with:
+          enable-cache: true
+      - name: Install
+        run: uv sync
+      - name: Restore the ledger
+        uses: actions/cache/restore@v4.2.0
+        with:
+          path: .bricksmith/routines
+          key: routines-ledger-${{ github.run_id }}
+          restore-keys: routines-ledger-
+      - name: Sync the platform knowledge
+        # The platform facts the routines read are fetched, never remembered.
+        run: uv run bricksmith platform sync
+      - name: Run the due routines
+        run: uv run bricksmith routine run --due --env ci
+      - name: Fail on an overdue routine
+        run: uv run bricksmith routine status --fail-on-overdue
+      - name: Save the ledger
+        if: always()
+        uses: actions/cache/save@v4.2.0
+        with:
+          path: .bricksmith/routines
+          key: routines-ledger-${{ github.run_id }}
