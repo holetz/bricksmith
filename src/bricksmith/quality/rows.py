@@ -184,7 +184,7 @@ def _eligible(value: object) -> bool:
 
 
 def _key(row: Mapping[str, object], keys: Sequence[str]) -> tuple[object, ...]:
-    return tuple(row.get(k) for k in keys)
+    return tuple(canonical_value(row.get(k)) for k in keys)
 
 
 def _stats(

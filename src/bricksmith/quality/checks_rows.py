@@ -17,16 +17,21 @@ from bricksmith.quality.checks import (
     _unavailable,
     _verdict,
 )
+from bricksmith.quality.rows import canonical_value
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+
+
+def _row_key(row: Mapping[str, object], cols: Sequence[str]) -> tuple[object, ...]:
+    return tuple(canonical_value(row.get(c)) for c in cols)  # NaN keys are one key, as in Spark
 
 
 def _key_stats(rows: Sequence[Mapping[str, object]], cols: Sequence[str]) -> tuple[Counter[tuple[object, ...]], int]:
     counts: Counter[tuple[object, ...]] = Counter()
     nulls = 0
     for row in rows:
-        key = tuple(row.get(c) for c in cols)
+        key = _row_key(row, cols)
         if any(v is None for v in key):
             nulls += 1
         else:
@@ -75,7 +80,7 @@ def _grain(check: Check, rows: Sequence[Mapping[str, object]], limit: int | None
     if nulls:
         problems.append(f"{nulls} row(s) with a null key")
     offending = {k for k, n in counts.items() if n > 1}
-    offending.update(key for key in (tuple(r.get(c) for c in check.columns) for r in rows) if None in key)
+    offending.update(key for key in (_row_key(r, check.columns) for r in rows) if None in key)
     samples = [dict(zip(check.columns, k, strict=True)) for k in sorted(offending, key=_tuple_key)]
     observed = {"duplicate_groups": groups, "duplicate_rows": dup_rows, "null_key_rows": nulls, "rows": len(rows)}
     return _verdict(check, problems, observed, samples[:limit] if limit else ())
@@ -97,7 +102,7 @@ def _cardinality(
         problems.append(f"{unmatched} data row(s) have no match in the other relation")
     observed = {"data_invalid_groups": ldup, "other_invalid_groups": rdup, "unmatched_rows": unmatched}
     unmatched_keys = {k for k in lcounts if k not in rcounts}
-    null_keys = (tuple(row.get(c) for c in check.columns) for row in rows)
+    null_keys = (_row_key(row, check.columns) for row in rows)
     unmatched_keys.update(key for key in null_keys if any(v is None for v in key))
     ordered = sorted(unmatched_keys, key=_tuple_key)
     samples = [dict(zip(check.columns, k, strict=True)) for k in ordered]
