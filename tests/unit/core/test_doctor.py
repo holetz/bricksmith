@@ -107,6 +107,17 @@ def test_profile_authentication(tmp_path: Path) -> None:
     assert _by_code(tmp_path, _probes(tmp_path))["DR005"].status == SKIPPED  # type: ignore[attr-defined]
 
 
+def test_exported_config_profile_conflict_fails_authentication(tmp_path: Path) -> None:
+    cfg = tmp_path / "cfg"
+    cfg.write_text("[a]\nhost = https://example.invalid\n", encoding="utf-8")
+    base = {"DATABRICKS_CONFIG_FILE": str(cfg)}
+    clash = _by_code(tmp_path, _probes(tmp_path, environ={**base, "DATABRICKS_CONFIG_PROFILE": "b"}), profile="a")
+    assert clash["DR005"].status == FAILED  # type: ignore[attr-defined]
+    assert "DATABRICKS_CONFIG_PROFILE" in clash["DR005"].detail  # type: ignore[attr-defined]
+    same = _by_code(tmp_path, _probes(tmp_path, environ={**base, "DATABRICKS_CONFIG_PROFILE": "a"}), profile="a")
+    assert same["DR005"].status == OK  # type: ignore[attr-defined]
+
+
 def test_env_file_unknown_and_retired_keys(tmp_path: Path) -> None:
     env = tmp_path / ".env"
     env.write_text(
