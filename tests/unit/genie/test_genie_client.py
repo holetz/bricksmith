@@ -320,3 +320,18 @@ def test_the_package_import_loads_no_sdk() -> None:
     code = "import bricksmith.genie.client, sys; print([m for m in sys.modules if m.startswith('databricks')])"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "[]"
+
+
+def test_the_sse_parser_survives_a_utf8_character_split_across_chunks() -> None:
+    body = 'data: {"t":"relatório"}\n\n'.encode()
+    cut = body.index("ó".encode()) + 1
+    events = list(parse_sse([body[:cut], body[cut:]]))
+    assert [e.data for e in events] == [{"t": "relatório"}]
+    assert [e.data for e in parse_sse(bytes([b]) for b in body)] == [{"t": "relatório"}]
+
+
+def test_the_sse_parser_joins_a_crlf_split_across_chunks() -> None:
+    events = list(parse_sse(['data: {"a":\r', '\ndata: "b"}\r', "\n\r", "\n"]))
+    assert [e.data for e in events] == [{"a": "b"}]
+    assert [e.data for e in parse_sse(['data: {"a": 1}\r', "\r"])] == [{"a": 1}]
+    assert [e.data for e in parse_sse(['data: {"a": 1}\n\r'])] == [{"a": 1}]
