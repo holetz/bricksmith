@@ -26,7 +26,7 @@ ENV_FIELDS = ("PROFILE", "WORKSPACE_HOST", "CATALOG", "SCHEMA_PREFIX", "COMPUTE"
 # Exported unified-auth settings that would silently override or mix with a selected profile.
 CONFLICTING_AUTH = ("DATABRICKS_HOST", "DATABRICKS_TOKEN", "DATABRICKS_CLIENT_ID", "DATABRICKS_CLIENT_SECRET")
 ENV_NAME = re.compile(r"[a-z][a-z0-9_]*")
-_LINE = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)")
+_LINE = re.compile(r"(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)")
 
 
 def env_key(environment: str, field: str) -> str:
@@ -35,6 +35,8 @@ def env_key(environment: str, field: str) -> str:
 
 
 def _unquote(raw: str, line_no: int) -> str:
+    if raw[:1].isspace() and raw.lstrip().startswith("#"):
+        return ""  # a blank slot followed by a comment is blank, never the comment text
     raw = raw.strip()
     if raw[:1] in {'"', "'"}:
         end = raw.find(raw[0], 1)
@@ -75,6 +77,9 @@ def load_dotenv(path: str | Path) -> dict[str, str]:
 def normalize_host(host: str) -> str:
     """Return a canonical ``https://host`` URL or raise when the value is not a workspace host."""
     parts = urlsplit(host.strip())
+    if "@" in parts.netloc:
+        msg = "workspace host must not carry credentials (user:password@); remove them from the host"
+        raise ConfigError(msg)
     if parts.scheme != "https" or not parts.netloc or parts.path.strip("/") or parts.query:
         msg = f"workspace host {host!r} must look like https://<host>"
         raise ConfigError(msg)
