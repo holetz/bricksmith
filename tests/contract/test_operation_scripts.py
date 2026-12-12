@@ -103,3 +103,10 @@ def test_lowest_check_is_registered_and_routed() -> None:
     justfile = (REPO / "justfile").read_text(encoding="utf-8")
     assert "| `lowest_check.py` | `lowest-check` | active |" in registry
     assert "python3 scripts/lowest_check.py" in justfile
+
+
+def test_release_rehearsal_is_registered_and_routed() -> None:
+    registry = (REPO / "scripts" / "registry.md").read_text(encoding="utf-8")
+    justfile = (REPO / "justfile").read_text(encoding="utf-8")
+    assert "| `release.py` | `release-rehearse` | active |" in registry
+    assert "python3 scripts/release.py rehearse {{version}}" in justfile
