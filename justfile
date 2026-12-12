@@ -40,6 +40,10 @@ build-kernel *args:
 verify-dist *args:
     python3 scripts/verify_dist.py {{args}}
 
+# Rehearse a release of <version> in a temporary copy of HEAD: nothing is written, tagged or published.
+release-rehearse version *args:
+    python3 scripts/release.py rehearse {{version}} {{args}}
+
 # Time the feature engines per aggregate family.
 features-benchmark *args:
     uv run python scripts/features_benchmark.py {{args}}
