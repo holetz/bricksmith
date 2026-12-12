@@ -76,12 +76,13 @@ def load_dotenv(path: str | Path) -> dict[str, str]:
 
 def normalize_host(host: str) -> str:
     """Return a canonical ``https://host`` URL or raise when the value is not a workspace host."""
-    parts = urlsplit(host.strip())
-    if "@" in parts.netloc:
+    value = host.strip()
+    parts = urlsplit(value)
+    if "@" in value:
         msg = "workspace host must not carry credentials (user:password@); remove them from the host"
         raise ConfigError(msg)
     if parts.scheme != "https" or not parts.netloc or parts.path.strip("/") or parts.query:
-        msg = f"workspace host {host!r} must look like https://<host>"
+        msg = "workspace host must look like https://<host>"
         raise ConfigError(msg)
     return f"https://{parts.netloc.lower()}"
 
