@@ -1,0 +1,1 @@
+A malformed slice default, a truncated or hand-edited plan file and a datetime window now raise `ConfigError`, `PlanError` and `ValidationError` instead of a raw `TypeError`, `KeyError` or `JSONDecodeError`.

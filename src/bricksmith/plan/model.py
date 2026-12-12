@@ -377,15 +377,22 @@ class Plan:
         if data.get("version") != PLAN_VERSION:
             msg = f"unsupported plan version {data.get('version')!r}; expected {PLAN_VERSION}"
             raise PlanError(msg)
-        auth = data.get("authorizations", {"grants": [], "plan": ""})
-        plan = cls(
-            selection=Selection.from_dict(data["selection"]),
-            graph_fingerprint=data["graph_fingerprint"],
-            entries=tuple(PlanEntry.from_dict(item) for item in data["entries"]),
-            issues=tuple(Issue.from_dict(item) for item in data["issues"]),
-            grants=tuple(Authorization(g["object"], tuple(g["operations"])) for g in auth["grants"]),
-            granted_for=auth["plan"],
-        )
+        try:
+            auth = data.get("authorizations", {"grants": [], "plan": ""})
+            plan = cls(
+                selection=Selection.from_dict(data["selection"]),
+                graph_fingerprint=data["graph_fingerprint"],
+                entries=tuple(PlanEntry.from_dict(item) for item in data["entries"]),
+                issues=tuple(Issue.from_dict(item) for item in data["issues"]),
+                grants=tuple(Authorization(g["object"], tuple(g["operations"])) for g in auth["grants"]),
+                granted_for=auth["plan"],
+            )
+        except KeyError as error:
+            msg = f"the plan is malformed: missing field {error.args[0]!r}"
+            raise PlanError(msg) from None
+        except (TypeError, ValueError, AttributeError) as error:
+            msg = f"the plan is malformed: {type(error).__name__}: {error}"
+            raise PlanError(msg) from None
         if "fingerprint" in data and data["fingerprint"] != plan.fingerprint:
             msg = "the plan content does not match its fingerprint; it was edited after review"
             raise PlanError(msg)
@@ -398,4 +405,12 @@ class Plan:
     @classmethod
     def from_json(cls, text: str) -> Plan:
         """Rebuild a plan from :meth:`to_json` output."""
-        return cls.from_dict(json.loads(text))
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError as error:
+            msg = f"the plan is not valid JSON: {error}"
+            raise PlanError(msg) from None
+        if not isinstance(data, dict):
+            msg = "the plan must be a JSON object"
+            raise PlanError(msg)
+        return cls.from_dict(data)  # pyright: ignore[reportUnknownArgumentType]

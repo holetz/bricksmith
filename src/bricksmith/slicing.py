@@ -148,7 +148,10 @@ def parse_slice_config(table: object, targets: tuple[str, ...] | None = None) ->
         if targets is not None and target not in targets:
             msg = f"{_WHERE}: defaults name target {target!r}, which is not declared under [targets]"
             raise ConfigError(msg)
-        text = ",".join(selection) if isinstance(selection, list) else selection  # pyright: ignore[reportUnknownArgumentType]
+        if isinstance(selection, list) and all(isinstance(item, str) for item in selection):  # pyright: ignore[reportUnknownVariableType]
+            text: object = ",".join(selection)  # pyright: ignore[reportUnknownArgumentType]
+        else:
+            text = selection
         if not isinstance(text, str):
             msg = f"{_WHERE}: the default of {target!r} must be a selection string or a list of values"
             raise ConfigError(msg)

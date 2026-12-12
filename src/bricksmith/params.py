@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -29,6 +29,9 @@ def require_identifier(value: str, what: str) -> str:
 
 def parse_date(value: str | date, what: str = "date") -> date:
     """Parse an ISO ``YYYY-MM-DD`` date."""
+    if isinstance(value, datetime):
+        msg = f"{what} {value!r} is a datetime; give a date (YYYY-MM-DD) so no time of day is silently dropped"
+        raise ValidationError(msg)
     if isinstance(value, date):
         return value
     try:
