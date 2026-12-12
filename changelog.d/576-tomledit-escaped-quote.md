@@ -1,0 +1,1 @@
+The portal settings editor no longer deletes the rest of a table after a value containing an escaped quote followed by a bracket (for example `"a\"[b"`): bracket balancing now honours backslash escapes in basic strings, and never in literal strings.
