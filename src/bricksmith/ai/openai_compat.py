@@ -226,13 +226,19 @@ class OpenAICompatibleProvider:
         except ValueError as error:
             msg = f"{self.name}: the answer is not JSON"
             raise AIProviderError(msg) from error
-        choices = data.get("choices") or [{}]
-        choice = choices[0]
+        choices = (data.get("choices") or [{}]) if isinstance(data, dict) else None
+        choice = choices[0] if isinstance(choices, list) and choices else None
+        if not isinstance(data, dict) or not isinstance(choice, dict):
+            msg = f"{self.name}: the answer is not a chat completion object"
+            raise AIProviderError(msg)
         if choice.get("finish_reason") == _CONTENT_FILTER:
             msg = f"{self.name}: the answer was filtered"
             raise AIRefusedError(msg)
         message = choice.get("message") or {}
         usage = data.get("usage") or {}
+        if not isinstance(message, dict) or not isinstance(usage, dict):
+            msg = f"{self.name}: the answer is not a chat completion object"
+            raise AIProviderError(msg)
         return Completion(
             text=message.get("content") or "",
             usage=Usage(

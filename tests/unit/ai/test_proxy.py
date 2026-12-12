@@ -359,3 +359,19 @@ def test_upstream_redirects_are_relayed_never_followed(status: int, scheme: str)
         for running in (server, redirecting, foreign):
             running.shutdown()
             running.server_close()
+
+
+def test_a_chunked_post_is_refused_with_411_and_never_forwarded(proxy: tuple[str, int]) -> None:
+    _, port = proxy
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+    connection.putrequest("POST", "/v1/chat/completions")
+    connection.putheader("Content-Type", "application/json")
+    connection.putheader("Transfer-Encoding", "chunked")
+    connection.endheaders()
+    connection.send(b"5\r\nhello\r\n0\r\n\r\n")
+    response = connection.getresponse()
+    assert response.status == 411
+    assert json.loads(response.read())["error"]["code"] == "length_required"
+    assert connection.sock is not None
+    assert connection.sock.recv(1) == b""  # the server closed the connection
+    assert Upstream.bodies == []

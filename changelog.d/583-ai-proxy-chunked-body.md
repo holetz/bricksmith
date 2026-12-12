@@ -1,0 +1,1 @@
+The loopback AI proxy answers 411 Length Required to a POST without a Content-Length (chunked) instead of forwarding it without a body and misreading the unread chunks as the next request, and `complete()` raises `AIProviderError` when the answer body, choice, message or usage is not a JSON object.

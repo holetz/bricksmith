@@ -28,6 +28,7 @@ UPSTREAM_TIMEOUT = 600.0
 HTTP_BAD_REQUEST = 400
 HTTP_FORBIDDEN = 403
 HTTP_NOT_FOUND = 404
+HTTP_LENGTH_REQUIRED = 411
 HTTP_UNSUPPORTED_MEDIA = 415
 HTTP_BAD_GATEWAY = 502
 # Credentials the client sent are discarded; hop-by-hop headers are never forwarded.
@@ -129,6 +130,14 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
+    def _post_refusal(self) -> tuple[int, str, str] | None:
+        media = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if media != "application/json":
+            return HTTP_UNSUPPORTED_MEDIA, "unsupported_media_type", "a POST must be application/json"
+        if self.headers.get("Content-Length") is None:
+            return HTTP_LENGTH_REQUIRED, "length_required", "a POST must carry a Content-Length, not a chunked body"
+        return None
+
     def _refusal(self, method: str) -> tuple[int, str, str] | None:
         """Return ``(status, code, message)`` for a request that must never carry the workspace token."""
         if not (self.path == PREFIX or self.path.startswith((PREFIX + "/", PREFIX + "?"))):
@@ -141,9 +150,7 @@ class _Handler(BaseHTTPRequestHandler):
         if not _path_is_clean(self.path):
             return HTTP_BAD_REQUEST, "bad_path", "dot segments, backslashes and encoded separators are refused"
         if method == "POST":
-            media = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
-            if media != "application/json":
-                return HTTP_UNSUPPORTED_MEDIA, "unsupported_media_type", "a POST must be application/json"
+            return self._post_refusal()
         return None
 
     def _forward(self, method: str) -> None:
