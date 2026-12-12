@@ -12,7 +12,6 @@ batch only.
 
 from __future__ import annotations
 
-import json
 import logging
 import re
 from dataclasses import dataclass, field
@@ -20,6 +19,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
 from bricksmith.errors import ValidationError
+from bricksmith.io.bookmarks import decode_bookmark, encode_bookmark
 from bricksmith.io.contracts import Batch, IoRetry, Limits, estimate_bytes
 from bricksmith.io.errors import IoError, LimitExceededError
 
@@ -110,14 +110,14 @@ class FileBookmarkStore:
         path = self._path(key)
         if not path.is_file():
             return BookmarkState()
-        return BookmarkState.from_dict(json.loads(path.read_text(encoding="utf-8")))
+        return BookmarkState.from_dict(decode_bookmark(path.read_text(encoding="utf-8")))  # type: ignore[arg-type]
 
     def save(self, key: str, state: BookmarkState) -> None:
         """Write the state through a temporary file and an atomic rename."""
         self.directory.mkdir(parents=True, exist_ok=True)
         path = self._path(key)
         temp = path.with_suffix(".tmp")
-        temp.write_text(json.dumps(state.to_dict(), sort_keys=True), encoding="utf-8")
+        temp.write_text(encode_bookmark(state.to_dict(), sort_keys=True), encoding="utf-8")
         temp.replace(path)
 
 
@@ -170,7 +170,7 @@ def _deliver(sink: Sink, key: str, batch: Batch, index: int, run: _Run) -> objec
     """Commit ``batch`` once; trim rows an earlier commit already delivered. Return the last bookmark."""
     start, rows = batch.start, batch.rows
     while rows:
-        token = f"{key}:{json.dumps(start)}"
+        token = f"{key}:{encode_bookmark(start)}"
         done = sink.committed(token)
         if done is None:
             sink.write(Batch(batch.columns, rows, start, rows[-1][index]), token)
