@@ -1,6 +1,6 @@
 // The monitoring workspace page: Preact components over the JSON API, no build step. Data is written only as text
 // (escaped by Preact), never as markup.
-import { html, render, useState, useEffect } from "./lib.js";
+import { html, render, useState, useEffect, useRef } from "./lib.js";
 import { useResource } from "./ui.js";
 import { Overview } from "./overview.js";
 import { Detail } from "./detail.js";
@@ -58,7 +58,14 @@ function App() {
   const [notice, setNotice] = useState({ kind: "", text: "" });
   const [loaded, setLoaded] = useState("");
   const overview = useResource("/api/overview", tick);
-  const policy = useResource("/api/policy", 0, (r) => r.policy);
+  // The policy reloads with the page tick, and a failed read is retried once at once: a lost first read must not
+  // leave the action bar unbounded until the page is reloaded.
+  const policy = useResource("/api/policy", tick, (r) => r.policy);
+  const retried = useRef(false);
+  useEffect(() => {
+    if (policy.data) retried.current = false;
+    else if (policy.error && !retried.current) { retried.current = true; policy.reload(); }
+  }, [policy.data, policy.error]);
   useEffect(() => { if (overview.data) setLoaded(new Date().toISOString()); }, [overview.data]);
   useEffect(() => { setNotice({ kind: "", text: "" }); }, [route && route.kind, route && route.name]);
 
@@ -80,7 +87,7 @@ function App() {
       <p class=${notice.kind === "error" ? "banner" : "hint"} role=${notice.kind === "error" ? "alert" : "status"} id="notice"
         data-test="notice">${notice.text}</p>
       ${overview.error && !overview.data ? html`<p class="banner" role="alert">${overview.error}</p>` : null}
-      ${route ? html`<${Detail} kind=${route.kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data}
+      ${route ? html`<${Detail} kind=${route.kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
           theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} go=${(tab) => { location.hash = link(route.kind, route.name, tab); }}
           back=${() => { location.hash = "#/"; }} key=${route.kind + "/" + route.name} />`
         : html`<${Overview} resource=${overview} open=${open} />`}

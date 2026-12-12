@@ -36,6 +36,8 @@ def _open(session: Session, harness: Harness) -> None:
     session.open(harness.url + "/#/stability/orders/alerts")
     expect(session.page.locator("[data-test=alerts]")).to_be_visible()
     session.page.wait_for_selector("[data-test=alerts-table]")
+    # The policy bounds the action bar: wait for it by its marker, so a failed read fails here, not on an attribute.
+    expect(session.page.locator("[data-test=action-bar]")).to_have_attribute("data-policy", "ready")
 
 
 def _rows(session: Session) -> Any:  # noqa: ANN401
@@ -188,6 +190,34 @@ def test_the_action_bar_bounds_the_end_date_by_the_policy(session: Session, harn
     expect(until).to_be_disabled()
     expect(bar.locator("[name=resolution]")).to_be_visible()
     assert bar.locator("[name=reason]").get_attribute("required") is not None
+
+
+def test_a_failed_first_policy_read_is_retried_and_the_bar_recovers(session: Session, harness: Harness) -> None:
+    calls: list[str] = []
+
+    def flaky(route: Any) -> None:  # noqa: ANN401
+        calls.append(route.request.url)
+        if len(calls) == 1:
+            route.fulfill(status=500, content_type=JSON, body='{"error": "policy unavailable"}')
+        else:
+            route.continue_()
+
+    session.page.route("**/api/policy", flaky)
+    _open(session, harness)
+    assert len(calls) >= 2
+    until = session.page.locator("[data-test=action-bar] [name=valid_until]")
+    expect(until).to_have_attribute("min", "2026-02-01")
+    expect(session.page.locator("[data-test=policy-error]")).to_have_count(0)
+
+
+def test_a_policy_that_stays_unreadable_is_shown_in_the_action_bar(session: Session, harness: Harness) -> None:
+    session.page.route(
+        "**/api/policy", lambda route: route.fulfill(status=500, content_type=JSON, body='{"error": "no policy"}')
+    )
+    session.open(harness.url + "/#/stability/orders/alerts")
+    bar = session.page.locator("[data-test=action-bar]")
+    expect(bar).to_have_attribute("data-policy", "error")
+    expect(session.page.locator("[data-test=policy-error]")).to_contain_text("no policy")
 
 
 def test_a_selection_over_the_server_limit_goes_in_confirmed_batches(session: Session, harness: Harness) -> None:

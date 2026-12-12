@@ -13,7 +13,7 @@ import { matchesAlert } from "./charts/core.js";
 const TITLES = { series: "Series", alerts: "Alerts", runs: "Runs", marks: "Marks", settings: "Settings", replay: "Replay" };
 const KIND = { stability: "Dataset", model: "Model" };
 
-export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError, onInfo, onDecided }) {
+export function Detail({ kind, name, tab, tick, policy, policyError, theme, go, back, onError, onInfo, onDecided }) {
   const query = "?name=" + encodeURIComponent(name);
   const base = "/api/" + kind + "/";
   const series = useResource(base + "series" + query, tick, (r) => r.series);
@@ -49,7 +49,7 @@ export function Detail({ kind, name, tab, tick, policy, theme, go, back, onError
       <button type="button" class="btn" onClick=${() => setScope(null)}>Show all alerts</button></div>` : null}
     <div role="tabpanel" aria-labelledby=${"tab-" + current} data-test=${"panel-" + current}>
       ${current === "series" ? html`<${SeriesTab} resource=${series} theme=${theme} onOpenAlerts=${(next) => { setScope(next); go("alerts"); }} />` : null}
-      ${current === "alerts" ? html`<${AlertsTab} kind=${kind} name=${name} resource=${alerts} rows=${rows} policy=${policy}
+      ${current === "alerts" ? html`<${AlertsTab} kind=${kind} name=${name} resource=${alerts} rows=${rows} policy=${policy} policyError=${policyError}
         selected=${live} setSelected=${setSelected} reloadDecisions=${reloadDecisions} onError=${onError}
         actions=${actions.data || []} series=${series.data || []} theme=${theme} />` : null}
       ${current === "runs" ? html`<${RunsTab} resource=${runs} />` : null}
