@@ -414,3 +414,23 @@ def test_a_destination_with_short_history_retention_refuses_publication(
     assert publish_cli_staged.tables[ZONES] == CONSUMED
     backend.retention[ZONES] = 7.0
     assert main(args(publish_cli_root, "--apply")) == EXIT_OK
+
+
+def test_rollback_refuses_a_table_moved_after_publication_unless_forced(
+    publish_cli_root: Path,
+    publish_cli_staged: InMemoryTableIO,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    _, out = published(publish_cli_root, publish_cli_staged, monkeypatch)
+    publish_cli_staged.tables[ZONES] = [{"zone": "later", "visits": 99}]
+    capsys.readouterr()
+    assert main(rollback_args(publish_cli_root, out)) == EXIT_OK
+    preview = capsys.readouterr().out
+    assert f"DRIFTED {ZONES}: now at version 2, but the publication produced 1" in preview
+    assert "unless --force" in preview
+    assert main(rollback_args(publish_cli_root, out, "--apply")) == EXIT_VALIDATION
+    assert publish_cli_staged.tables[ZONES] == [{"zone": "later", "visits": 99}]
+    assert "the tables changed after this publication" in capsys.readouterr().err
+    assert main(rollback_args(publish_cli_root, out, "--apply", "--force")) == EXIT_OK
+    assert publish_cli_staged.tables[ZONES] == CONSUMED

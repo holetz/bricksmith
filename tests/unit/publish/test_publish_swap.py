@@ -9,6 +9,7 @@ import pytest
 
 from bricksmith.errors import PlanError
 from bricksmith.publish import Destination, PublishPlan, PublishRecord
+from bricksmith.publish.plan import DestinationRecord
 from bricksmith.publish.swap import InMemoryPublisher, publish, rollback
 from bricksmith.runner import InMemoryTableIO
 
@@ -258,7 +259,7 @@ def test_a_rollback_leaves_destinations_that_were_never_published_alone() -> Non
     assert record.outcome == "rolled_back"
     with pytest.raises(PlanError, match="already rolled back"):
         rollback(record, backend)
-    mixed = replace(record, outcome="published").with_destination(0, state="published")
+    mixed = replace(record, outcome="published").with_destination(0, state="published", published_version=0)
     backend.history = {n: [copy.deepcopy(rows)] for n, rows in OLD.items()}
     result = rollback(mixed, backend)
     assert states(result) == ["restored", "restored", "unchanged"]
@@ -271,3 +272,43 @@ def test_a_record_still_publishing_is_refused() -> None:
     with pytest.raises(PlanError, match="not a finished publication"):
         rollback(record, backend)
     assert backend.calls == []
+
+
+def test_a_rollback_refuses_a_destination_a_later_publication_moved_and_changes_nothing() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    first = published(io, backend)
+    io.tables["lab.shop.orders"] = [{"later": "publication"}]
+    backend.calls.clear()
+    with pytest.raises(PlanError, match=r"lab\.shop\.orders: now at version 2, but the publication produced 1"):
+        rollback(first, backend)
+    assert backend.calls == []
+    assert io.tables["lab.shop.orders"] == [{"later": "publication"}]
+
+
+def test_a_forced_rollback_restores_a_moved_destination() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    first = published(io, backend)
+    io.tables["lab.shop.orders"] = [{"later": "publication"}]
+    result = rollback(first, backend, force=True)
+    assert result.outcome == "rolled_back"
+    assert io.tables["lab.shop.orders"] == OLD["lab.shop.orders"]
+
+
+def test_a_record_without_the_published_version_is_refused_unless_forced() -> None:
+    io = tables()
+    backend = InMemoryPublisher(io)
+    first = published(io, backend)
+    legacy = replace(first, destinations=tuple(replace(d, published_version=None) for d in first.destinations))
+    with pytest.raises(PlanError, match="no published version"):
+        rollback(legacy, backend)
+    assert rollback(legacy, backend, force=True).outcome == "rolled_back"
+
+
+def test_the_published_version_is_recorded_and_round_trips() -> None:
+    record = published(tables())
+    assert [d.published_version for d in record.destinations] == [1, 1, 1]
+    assert PublishRecord.from_json(record.to_json()) == record
+    legacy = {k: v for k, v in record.destinations[0].to_dict().items() if k != "published_version"}
+    assert DestinationRecord.from_dict(legacy).published_version is None

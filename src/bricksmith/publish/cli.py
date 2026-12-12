@@ -160,18 +160,29 @@ def _gate_stop(args: argparse.Namespace, plan: PublishPlan, report: GateReport) 
 
 
 def _rollback_preview(args: argparse.Namespace, record: PublishRecord, backend: Publisher) -> int:
-    from bricksmith.publish.swap import ROLLBACKABLE, check_rollbackable  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.publish.swap import ROLLBACKABLE, check_rollbackable, drifted  # noqa: PLC0415 - keeps parser construction light
 
     check_rollbackable(record)
+    moved = drifted(record, backend)
     rows: list[dict[str, Any]] = []
     lines = [f"rollback of group {record.group}  (preview, nothing changes without --apply)"]
-    for d in reversed(record.destinations):
+    for index in reversed(range(len(record.destinations))):
+        d = record.destinations[index]
         acts = d.state in ROLLBACKABLE
         statement = backend.undo_statement(d.consumed, d.previous_version)
         rows.append(
-            {**d.to_dict(), "action": statement if acts else None, "current_version": backend.version(d.consumed)}
+            {
+                **d.to_dict(),
+                "action": statement if acts else None,
+                "current_version": backend.version(d.consumed),
+                "drifted": index in moved,
+            }
         )
         lines.append(f"{'undo' if acts else 'leave':6} {d.consumed}  {d.state}" + (f"  {statement}" if acts else ""))
+        if index in moved:
+            lines.append(f"       DRIFTED {moved[index]}")
+    if moved:
+        lines.append("--apply refuses this rollback unless --force: it would discard what changed after publication")
     emit(args, {**record.to_dict(), "applied": False, "destinations": rows}, "\n".join(lines))
     return EXIT_OK
 
@@ -201,7 +212,7 @@ def _rollback(args: argparse.Namespace) -> int:
     def keep(updated: PublishRecord) -> None:
         out.write_text(updated.to_json(), encoding="utf-8")
 
-    result = rollback(record, backend, on_record=keep)
+    result = rollback(record, backend, on_record=keep, force=args.force)
     emit(args, result.to_dict(), _summary(result))
     return EXIT_OK if result.outcome == ROLLED_BACK else EXIT_RUN_FAILED
 
@@ -393,5 +404,11 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     command.add_argument("--reason", help="with release or discard: why")
     command.add_argument("--notify", help="append each notice (held, released, published) to this file as a JSON line")
+    command.add_argument(
+        "--force",
+        action="store_true",
+        help="with rollback: restore even a table whose version is not the one the publication produced "
+        "(or a record that does not hold it)",
+    )
     command.add_argument("--apply", action="store_true", help="swap the tables; without it only print the preview")
     command.set_defaults(handler=_publish)
