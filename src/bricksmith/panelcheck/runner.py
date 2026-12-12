@@ -2,7 +2,8 @@
 
 Every validator answers ``passed``, ``failed`` or ``not_verified`` with its reasons. ``not_verified`` is listed and
 counted but is never read as passed: with ``strict`` it exits non-zero. A validator that raises a library error does
-not hide the others; its check becomes ``not_verified`` with the message.
+not hide the others; its check becomes ``not_verified`` with the message. So does any other exception raised while
+reading a validator's input.
 """
 
 from __future__ import annotations
@@ -16,6 +17,7 @@ from bricksmith.errors import EXIT_CONFIG, EXIT_OK, EXIT_VALIDATION, BricksmithE
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Sequence
 
+    from bricksmith.consumption.checks import Verdict
     from bricksmith.quality.numbers import NumbersSource
 
 PASSED = "passed"
@@ -119,13 +121,16 @@ class PanelReport:
 
 
 def run_checks(checks: Iterable[Check], *, strict: bool = False) -> PanelReport:
-    """Run every check in order; a library error in one becomes its ``not_verified`` entry."""
+    """Run every check in order; any error in one becomes its ``not_verified`` entry."""
     entries: list[Entry] = []
     for check in checks:
         try:
             entries.extend(check.run())
         except BricksmithError as error:
             entries.append(Entry(check.validator, check.subject, NOT_VERIFIED, reasons=(error.message,)))
+        except Exception as error:  # noqa: BLE001 - any unreadable input must not hide the later checks
+            reason = str(error) or type(error).__name__
+            entries.append(Entry(check.validator, check.subject, NOT_VERIFIED, reasons=(reason,)))
     return PanelReport(tuple(entries), strict)
 
 
@@ -149,18 +154,21 @@ def consumption_checks(project: Path) -> list[Check]:
         assert config is not None  # noqa: S101
         governance = load_governance(project / config.governance) if config.governance else None
         report = run_check(config, _consumers(project, config), governance)
-        return [
-            Entry(
-                "consumption",
-                f"{item.kind} {item.consumer}",
-                item.verdict,
-                tuple(Finding(finding.rule, finding.message) for finding in item.findings),
-                item.reasons,
-            )
-            for item in report.verdicts
-        ]
+        return [_consumption_entry(item) for item in report.verdicts]
 
     return [Check("consumption", str(project), run)]
+
+
+def _consumption_entry(item: Verdict) -> Entry:
+    """Fold one consumption verdict; an unresolved read fails it, as ``consumption check`` does."""
+    findings = tuple(Finding(finding.rule, finding.message) for finding in item.findings)
+    verdict = item.verdict
+    if item.unresolved:
+        verdict = FAILED
+        findings += tuple(
+            Finding("consumption.unresolved", f"read could not be resolved: {read}") for read in item.unresolved
+        )
+    return Entry("consumption", f"{item.kind} {item.consumer}", verdict, findings, item.reasons)
 
 
 def fidelity_checks(project: Path, sheet: str | None) -> list[Check]:
@@ -191,8 +199,13 @@ def fidelity_checks(project: Path, sheet: str | None) -> list[Check]:
     return [Check("fidelity", name, run)]
 
 
-def numbers_checks(contract: str | None, source: Callable[[], NumbersSource] | None) -> list[Check]:
-    """Return the numbers check; without a live source it is ``not_verified`` with that reason."""
+def numbers_checks(
+    contract: str | None, source: Callable[[], NumbersSource] | None, project: Path | None = None
+) -> list[Check]:
+    """Return the numbers check; without a live source it is ``not_verified`` with that reason.
+
+    A relative ``contract`` resolves against ``project`` when given.
+    """
     if contract is None:
         return []
 
@@ -202,6 +215,8 @@ def numbers_checks(contract: str | None, source: Callable[[], NumbersSource] | N
         from bricksmith.quality.numbers import evaluate_contract, load_numbers_contract  # noqa: PLC0415
 
         path = Path(contract)
+        if project is not None and not path.is_absolute():
+            path = project / path
         loaded = load_numbers_contract(
             path.read_text(encoding="utf-8"), fmt="json" if path.suffix == ".json" else "toml"
         )
