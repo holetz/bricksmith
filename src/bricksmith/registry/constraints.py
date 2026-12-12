@@ -4,7 +4,8 @@ Three forms are accepted, each over one column:
 
 - ``in('a', 'b')``: allowed values (quoted strings or numbers);
 - ``between(0, 100)``: an inclusive range (numbers or quoted strings such as ISO dates);
-- ``matches('^[A-Z]{2}$')``: a regular expression the whole value must satisfy.
+- ``matches('^[A-Z]{2}$')``: a regular expression the whole value must satisfy
+  (a trailing newline fails it).
 
 A null value passes every form; whether a column may be null is ``not_null``'s concern.
 """
@@ -93,8 +94,10 @@ def render_check(column: str, entry: str) -> str:
     except re.error as error:
         msg = f"check {entry!r} has an invalid pattern: {error}"
         raise ConstraintSyntaxError(msg) from error
-    # Spark RLIKE is a find; anchor it so the whole value must satisfy the pattern.
-    return f"{col} RLIKE {literal('^(?:' + values[0] + ')$')}"
+    # Spark RLIKE is a find; anchor it so the whole value must satisfy the pattern. Java's ``$`` also matches
+    # before a final line terminator, so end with ``\z`` (end of input): 'AB\n' must not pass ``[A-Z]{2}``.
+    anchored = "^(?:" + values[0] + ")\\z"
+    return f"{col} RLIKE {literal(anchored)}"
 
 
 def table_constraints(registry: Registry, table: str, columns: Iterable[str]) -> tuple[ColumnConstraint, ...]:
