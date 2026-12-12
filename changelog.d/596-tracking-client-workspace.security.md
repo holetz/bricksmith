@@ -1,0 +1,1 @@
+The MLflow tracking client no longer falls back to the environment or the `DEFAULT` profile for a context that only sets a workspace host: it refuses with a `ConfigError` unless the exported `DATABRICKS_HOST` names that same workspace, so runs and registered models can no longer land in another workspace.
