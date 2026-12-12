@@ -1,0 +1,1 @@
+Staged runs and the partial-period ledger: a `--stage` run no longer clears or rewrites a partial-period entry, since it writes only staging tables, so a consumed table still partly rebuilt stays listed by `run gaps` and is planned again by `--skip-present`. `--segment` now refuses to combine with `--stage` (usage error). See [Staged runs](docs/how-to/running.md#staged-runs).

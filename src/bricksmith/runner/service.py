@@ -253,6 +253,9 @@ def plans_from_args(args: argparse.Namespace, table_io: TableIO | None = None) -
     if segments and getattr(args, "skip_present", False):
         msg = "--segment rebuilds part of a period; it does not combine with --skip-present"
         raise UsageError(msg)
+    if segments and getattr(args, "stage", False):
+        msg = "--segment rebuilds part of a consumed table; it does not combine with --stage, which leaves it as it was"
+        raise UsageError(msg)
     context = context_from_args(args)
     graph = load_graph(args.project, context=context)
     inspector = presence_inspector(args, table_io)
