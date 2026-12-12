@@ -206,7 +206,7 @@ def build_tools(args: argparse.Namespace) -> list[Tool]:
     from bricksmith.mcp.data import TableTools, table_tools  # noqa: PLC0415
     from bricksmith.mcp.evidence import evidence_tools  # noqa: PLC0415
     from bricksmith.mcp.genie import GenieTools, genie_tools  # noqa: PLC0415
-    from bricksmith.mcp.sustain import offline_sustain_tools  # noqa: PLC0415
+    from bricksmith.mcp.sustain import SustainTools, offline_sustain_tools, sustain_tools  # noqa: PLC0415
     from bricksmith.mcp.workspace import Workspace, workspace_tools  # noqa: PLC0415
 
     scope = _scope(args)
@@ -218,6 +218,7 @@ def build_tools(args: argparse.Namespace) -> list[Tool]:
         *workspace_tools(space),
         *table_tools(TableTools(space, scope)),
         *offline_sustain_tools(args.project),
+        *sustain_tools(SustainTools(args.project, space)),
         *genie_tools(GenieTools(space, caller)),
     ]
 

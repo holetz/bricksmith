@@ -11,16 +11,20 @@ from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.errors import ValidationError
+from bricksmith.errors import BricksmithError, ValidationError
+from bricksmith.mcp.scope import plain_table
 from bricksmith.mcp.tools import Tool
+from bricksmith.storage.sql import quote
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from bricksmith.mcp.tools import Arguments
+    from bricksmith.mcp.workspace import Workspace
 
 #: The most records or runs one answer carries.
 MAX_ROWS = 50
+MAX_WINDOW_DAYS = 366
 UNKNOWN = "unknown"
 
 
@@ -91,6 +95,115 @@ def platform_search(project: Path, arguments: Arguments, clock: Callable[[], dat
     return answer
 
 
+class SustainTools:
+    """The sustainment tools that read the workspace: the cost table through the SQL warehouse and the Jobs API."""
+
+    def __init__(
+        self, project: Path | str, workspace: Workspace, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
+    ) -> None:
+        """Keep the project root, the workspace and the clock; nothing connects until a tool is called."""
+        self._project = Path(project)
+        self._workspace = workspace
+        self._clock = clock
+
+    def cost_overview(self, arguments: Arguments) -> dict[str, Any]:
+        """Return the list-price spend of the last ``window_days`` days grouped by attribution, SKU or day.
+
+        The statement is fixed (the date is computed here, the table name is a validated config value) and reads the
+        table through the execution slice like the data tools; it accepts no SQL.
+        """
+        from bricksmith.costs.config import load_costs_config  # noqa: PLC0415 - loaded where used
+        from bricksmith.costs.report import GROUPS, build  # noqa: PLC0415
+
+        days = int(arguments.get("window_days", 30))
+        if not 1 <= days <= MAX_WINDOW_DAYS:
+            msg = f"window_days must be between 1 and {MAX_WINDOW_DAYS}, got {days}"
+            raise ValidationError(msg)
+        by = str(arguments.get("by", "attribution"))
+        if by not in GROUPS:
+            msg = f"by must be one of {', '.join(GROUPS)}, got {by!r}"
+            raise ValidationError(msg)
+        table = load_costs_config(self._project).table
+        if not table:
+            return unknown("bricksmith.toml declares no [costs] table")
+        scope = self._workspace.scope
+        source = scope.source(table) if scope is not None else quote(plain_table(table))
+        as_of = self._clock().astimezone(UTC).date()
+        since = as_of - timedelta(days=days - 1)
+        statement = (
+            "SELECT usage_date, sku_name, attribution, quantity, list_cost, currency "  # noqa: S608 - validated name
+            f"FROM {source} WHERE usage_date >= CAST('{since.isoformat()}' AS DATE)"
+        )
+        try:
+            rows = self._workspace.run(statement)
+        except ValidationError as error:
+            return unknown(error.message)
+        if not rows:
+            return unknown(f"the cost table {table} has no usage rows since {since.isoformat()}")
+        return {"state": "ok", **build(rows, as_of=as_of, window_days=days, by=by)}
+
+    def runs_recent(self, arguments: Arguments) -> dict[str, Any]:
+        """Return the bundle's recent job runs with their result state, newest first, at most 50."""
+        from bricksmith.portal.jobsource import JobsSource, bundle_name  # noqa: PLC0415 - loaded where used
+
+        limit = _limit(arguments)
+        bundle = bundle_name(self._project)
+        if bundle is None:
+            return unknown("databricks.yml names no bundle, so the runs of the project's jobs cannot be told apart")
+        job, state = arguments.get("job"), arguments.get("state")
+        try:
+            listing = JobsSource(self._workspace.client(), profile="", bundle=bundle, now=self._clock).jobs()
+        except BricksmithError as error:
+            return unknown(error.message)
+        runs = [
+            {
+                "run_id": run["run_id"], "job_id": run["job_id"], "job": item["name"], "started": run["started"],
+                "duration_seconds": _seconds(run["started"], run["ended"]), "state": run["state"],
+                "result": run["result"],
+            }
+            for item in listing["jobs"]
+            for run in item["runs"]
+            if job is None or str(job) in (item["name"], str(item["job_id"]))
+            if state is None or run["state"] == state
+        ]  # fmt: skip
+        runs.sort(key=lambda r: r["started"], reverse=True)
+        return {"state": "ok", "bundle": bundle, "count": len(runs[:limit]), "runs": runs[:limit]}
+
+
+def _seconds(started: str, ended: str) -> int | None:
+    if not started or not ended:
+        return None
+    return int((datetime.fromisoformat(ended) - datetime.fromisoformat(started)).total_seconds())
+
+
+def sustain_tools(tools: SustainTools) -> tuple[Tool, ...]:
+    """Return the sustainment tools that read the workspace through ``tools``."""
+    return (
+        Tool(
+            "cost_overview",
+            "Read what the project spent (list price) in the last window_days days, grouped by attribution, SKU or "
+            "day, from the project cost table inside the execution slice. Takes no SQL; read-only. Answers state "
+            "unknown when no cost table, warehouse or usage is available.",
+            {
+                "window_days": {"type": "integer", "description": f"days to cover, 1..{MAX_WINDOW_DAYS} (default 30)"},
+                "by": {"type": "string", "enum": ["attribution", "sku", "day"], "description": "grouping"},
+            },
+            tools.cost_overview,
+        ),
+        Tool(
+            "runs_recent",
+            f"List the recent runs of the bundle's jobs, newest first, at most {MAX_ROWS}: ids, job name, start, "
+            "duration and result state; never parameters or logs (diagnose one with run_diagnosis). Read-only.",
+            {
+                "job": {"type": "string", "description": "one job, by name or id"},
+                "state": {"type": "string", "enum": ["running", "succeeded", "failed", "canceled", "skipped"]},
+                "limit": {"type": "integer", "description": f"1..{MAX_ROWS} (default {MAX_ROWS})"},
+            },
+            tools.runs_recent,
+        ),
+    )
+
+
 def offline_sustain_tools(
     project: Path | str, clock: Callable[[], datetime] = lambda: datetime.now(UTC)
 ) -> tuple[Tool, ...]:
@@ -119,4 +232,12 @@ def offline_sustain_tools(
     )
 
 
-__all__ = ["MAX_ROWS", "offline_sustain_tools", "platform_search", "routine_status", "unknown"]
+__all__ = [
+    "MAX_ROWS",
+    "SustainTools",
+    "offline_sustain_tools",
+    "platform_search",
+    "routine_status",
+    "sustain_tools",
+    "unknown",
+]

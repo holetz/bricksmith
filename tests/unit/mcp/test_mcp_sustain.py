@@ -4,12 +4,14 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bricksmith.mcp.server import Server
-from bricksmith.mcp.sustain import offline_sustain_tools
+from bricksmith.mcp.sustain import SustainTools, offline_sustain_tools, sustain_tools
+from bricksmith.mcp.workspace import Workspace
 from bricksmith.platformkb.model import Record
 from bricksmith.platformkb.store import Store
 from bricksmith.platformkb.triage import Triage, TriageEntry
@@ -24,6 +26,50 @@ ROUTINES = '[routines.platform-impact]\nevery = "7d"\n\n[routines.finops]\nevery
 
 def server(project: Path) -> Server:
     return Server(offline_sustain_tools(project, lambda: NOW))
+
+
+class Recorder:
+    """A runner factory that records statements and answers with canned rows."""
+
+    def __init__(self, rows: list[dict[str, Any]] | None = None) -> None:
+        self.rows = rows or []
+        self.statements: list[str] = []
+
+    def __call__(self, _client: object, _warehouse: str) -> Any:  # noqa: ANN401
+        def run(statement: str) -> list[dict[str, Any]]:
+            self.statements.append(statement)
+            return self.rows
+
+        return run
+
+
+def live(project: Path, client: object = "client", rows: list[dict[str, Any]] | None = None,
+         warehouse: str | None = "wh-1") -> tuple[Server, Recorder]:  # fmt: skip
+    recorder = Recorder(rows)
+    space = Workspace(lambda: client, warehouse, runner=recorder, clock=lambda: NOW)
+    return Server(sustain_tools(SustainTools(project, space, lambda: NOW))), recorder
+
+
+def job(job_id: int, name: str, bundle: str = "shop") -> Any:  # noqa: ANN401
+    deployment = SimpleNamespace(metadata_file_path=f"/Workspace/Users/x/.bundle/{bundle}/dev/state/metadata.json")
+    return SimpleNamespace(job_id=job_id, settings=SimpleNamespace(name=name, deployment=deployment, schedule=None))
+
+
+def run(run_id: int, job_id: int, start: int, result: str, life: str = "TERMINATED") -> Any:  # noqa: ANN401
+    state = SimpleNamespace(life_cycle_state=life, result_state=result, state_message="boom")
+    return SimpleNamespace(run_id=run_id, job_id=job_id, state=state, start_time=start, end_time=start + 90_000,
+                           trigger="PERIODIC", run_page_url="https://example/x")  # fmt: skip
+
+
+class FakeJobs:
+    def __init__(self, jobs: list[Any], runs: dict[int, list[Any]]) -> None:
+        self._jobs, self._runs = jobs, runs
+
+    def list(self, **_: Any) -> list[Any]:  # noqa: ANN401
+        return self._jobs
+
+    def list_runs(self, job_id: int, **_: Any) -> list[Any]:  # noqa: ANN401
+        return self._runs.get(job_id, [])
 
 
 def call(srv: Server, name: str, arguments: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -139,3 +185,97 @@ def test_unknown_arguments_are_refused(tmp_path: Path, name: str) -> None:
     )
     assert reply is not None
     assert reply["error"]["code"] == -32602
+
+
+COSTS_TOML = '[costs]\ntable = "main.ops.usage_daily"\n'
+USAGE_ROWS = [
+    {"usage_date": "2026-12-10", "sku_name": "JOBS", "attribution": "job:etl", "quantity": "10", "list_cost": "5",
+     "currency": "USD"},
+    {"usage_date": "2026-12-11", "sku_name": "JOBS", "attribution": "unattributed", "quantity": "5",
+     "list_cost": "2.5", "currency": "USD"},
+]  # fmt: skip
+
+
+def test_cost_overview_groups_spend_with_a_fixed_statement(tmp_path: Path) -> None:
+    (tmp_path / "bricksmith.toml").write_text(COSTS_TOML, encoding="utf-8")
+    srv, recorder = live(tmp_path, rows=USAGE_ROWS)
+    answer = call(srv, "cost_overview", {"window_days": 7})
+    assert answer["state"] == "ok"
+    assert answer["total_list_cost"] == 7.5
+    assert [r["key"] for r in answer["rows"]] == ["job:etl", "unattributed"]
+    assert answer["since"] == "2026-12-06"
+    expected = (
+        "SELECT usage_date, sku_name, attribution, quantity, list_cost, currency "
+        "FROM `main`.`ops`.`usage_daily` WHERE usage_date >= CAST('2026-12-06' AS DATE)"
+    )
+    assert recorder.statements == [expected]
+    assert call(srv, "cost_overview", {"by": "sku"})["rows"][0]["key"] == "JOBS"
+
+
+def test_cost_overview_sources_absent_answer_unknown(tmp_path: Path) -> None:
+    (tmp_path / "bricksmith.toml").write_text("", encoding="utf-8")
+    assert call(live(tmp_path)[0], "cost_overview")["state"] == "unknown"
+    (tmp_path / "bricksmith.toml").write_text(COSTS_TOML, encoding="utf-8")
+    no_warehouse = call(live(tmp_path, warehouse=None)[0], "cost_overview")
+    assert no_warehouse["state"] == "unknown"
+    assert "warehouse" in no_warehouse["reason"]
+    empty = call(live(tmp_path, rows=[])[0], "cost_overview")
+    assert empty["state"] == "unknown"
+    assert "no usage rows" in empty["reason"]
+
+
+@pytest.mark.parametrize("arguments", [{"window_days": 0}, {"window_days": 400}, {"by": "user"}])
+def test_cost_overview_refuses_a_bad_window_or_grouping(tmp_path: Path, arguments: dict[str, Any]) -> None:
+    (tmp_path / "bricksmith.toml").write_text(COSTS_TOML, encoding="utf-8")
+    reply = live(tmp_path)[0].handle(
+        {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "cost_overview", "arguments": arguments}}
+    )
+    assert reply is not None
+    assert reply["result"]["isError"] is True
+
+
+def test_runs_recent_lists_only_the_bundle_jobs_newest_first(tmp_path: Path) -> None:
+    (tmp_path / "databricks.yml").write_text("bundle:\n  name: shop\n", encoding="utf-8")
+    client = SimpleNamespace(jobs=FakeJobs(
+        [job(1, "etl"), job(2, "report"), job(3, "other", bundle="elsewhere")],
+        {1: [run(10, 1, 1_000_000, "SUCCESS"), run(11, 1, 3_000_000, "FAILED")],
+         2: [run(20, 2, 2_000_000, "SUCCESS")], 3: [run(30, 3, 9_000_000, "SUCCESS")]},
+    ))  # fmt: skip
+    srv, _ = live(tmp_path, client=client)
+    answer = call(srv, "runs_recent")
+    assert [r["run_id"] for r in answer["runs"]] == [11, 20, 10]
+    assert answer["runs"][0]["duration_seconds"] == 90
+    assert answer["runs"][0]["state"] == "failed"
+    assert set(answer["runs"][0]) == {"run_id", "job_id", "job", "started", "duration_seconds", "state", "result"}
+    assert [r["run_id"] for r in call(srv, "runs_recent", {"state": "failed"})["runs"]] == [11]
+    assert [r["run_id"] for r in call(srv, "runs_recent", {"job": "report"})["runs"]] == [20]
+    assert call(srv, "runs_recent", {"limit": 1})["count"] == 1
+
+
+def test_runs_recent_without_a_bundle_is_unknown(tmp_path: Path) -> None:
+    answer = call(live(tmp_path)[0], "runs_recent")
+    assert answer["state"] == "unknown"
+    assert "bundle" in answer["reason"]
+
+
+def test_runs_recent_bounds_the_limit(tmp_path: Path) -> None:
+    (tmp_path / "databricks.yml").write_text("bundle:\n  name: shop\n", encoding="utf-8")
+    reply = live(tmp_path)[0].handle(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": "runs_recent", "arguments": {"limit": 51}},
+        }
+    )
+    assert reply is not None
+    assert reply["result"]["isError"] is True
+
+
+def test_the_workspace_tools_are_read_only_with_schemas(tmp_path: Path) -> None:
+    space = Workspace(lambda: "client", None)
+    described = {t.name: t.describe() for t in sustain_tools(SustainTools(tmp_path, space))}
+    assert set(described) == {"cost_overview", "runs_recent"}
+    for tool in described.values():
+        assert tool["annotations"]["readOnlyHint"] is True
+        assert tool["inputSchema"]["additionalProperties"] is False
