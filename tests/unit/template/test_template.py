@@ -13,6 +13,8 @@ from typing import Any
 import pytest
 import yaml
 
+from bricksmith.routines.config import load_routines
+
 TEMPLATE = Path(__file__).resolve().parents[3] / "template"
 PROJECT = TEMPLATE / "project"
 COPIER = shutil.which("copier")
@@ -30,6 +32,15 @@ RECIPES = {
     ),
     "nightly.yml": ("schedule:", "SUITE_BUDGET_SECONDS", "--cov", "fail_under"),
     "catalog.yml": ("catalog render", "--pages", "--revision", "registry/columns.toml", "upload-artifact"),
+    "routines.yml": (
+        "schedule:",
+        "workflow_dispatch",
+        "platform sync",
+        "routine run --due",
+        "routine status --fail-on-overdue",
+        "actions/cache/restore",
+        "actions/cache/save",
+    ),
     "deploy.yml": ("schema guard", "bundle plan", "bundle apply", "environment:", "--apply"),
     "genie-benchmarks.yml": (
         "pull_request:",
@@ -190,6 +201,34 @@ def test_genie_recipe_rehearses_only_the_affected_agents_with_read_only_permissi
     assert rehearse["if"] == "steps.affected.outputs.spaces != ''"
     assert "secrets." not in rehearse["run"]
     assert workflow["jobs"]["rehearse"]["env"]["DATABRICKS_TOKEN"].startswith("${{ secrets.")  # never a value
+
+
+def test_routines_recipe_runs_the_due_routines_and_keeps_the_ledger_between_runs() -> None:
+    text = (PROJECT / ".github" / "workflows" / "routines.yml").read_text(encoding="utf-8")
+    workflow = yaml.safe_load(text)
+    assert list(workflow[True]) == ["schedule", "workflow_dispatch"]  # YAML reads the bare key `on` as True
+    assert workflow["permissions"] == {"contents": "read"}
+    steps = workflow["jobs"]["routines"]["steps"]
+    names = [str(step.get("name")) for step in steps]
+    assert names.index("Restore the ledger") < names.index("Run the due routines")
+    assert names.index("Run the due routines") < names.index("Fail on an overdue routine")
+    assert names.index("Fail on an overdue routine") < names.index("Save the ledger")
+    assert steps[names.index("Save the ledger")]["if"] == "always()"  # a failed run still saves its ledger line
+    assert workflow["jobs"]["routines"]["env"]["DATABRICKS_TOKEN"].startswith("${{ secrets.")  # never a value
+    assert "--apply" not in text
+
+
+def test_the_rendered_toml_declares_the_default_routines_the_library_accepts(tmp_path: Path) -> None:
+    text = (PROJECT / "bricksmith.toml.jinja").read_text(encoding="utf-8")
+    plain = "\n".join(line for line in text.splitlines() if "{" not in line.split("#")[0] or "=" not in line)
+    plain = "\n".join(line for line in plain.splitlines() if not line.lstrip().startswith(("{%", "{{")))
+    (tmp_path / "bricksmith.toml").write_text(plain, encoding="utf-8")
+    declared = load_routines(tmp_path)
+    assert {name: spec.enabled for name, spec in declared.items()} == {
+        "finops": False,
+        "governance-drift": False,
+        "platform-impact": True,
+    }
 
 
 def test_catalog_recipe_publishes_the_offline_catalog_of_every_merge_without_a_workspace() -> None:

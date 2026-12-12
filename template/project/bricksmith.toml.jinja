@@ -26,3 +26,16 @@ manage_schemas = true
 [jobs.example]
 select = ["{{ logical_catalog }}.{{ source_schema }}.customer_spend", "{{ logical_catalog }}.{{ downstream_schema }}.customer_spend_band"]
 max_concurrent_runs = 1
+
+# Sustainment routines: `bricksmith routine run --due` runs each enabled routine that never succeeded or is older
+# than its `every`; the `routines.yml` workflow does it daily. Enable the others as their inputs exist.
+[routines.platform-impact]
+every = "7d"
+
+[routines.finops]
+every = "1d"
+enabled = false     # enable after declaring the cost table
+
+[routines.governance-drift]
+every = "1d"
+enabled = false     # enable after adding governance.toml
