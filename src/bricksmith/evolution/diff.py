@@ -156,6 +156,8 @@ def _diff_type(want: Field, have: Field, new: DataType, old: DataType, path: str
         return out
     if isinstance(new, Map) and isinstance(old, Map):
         out = _diff_type(want, have, new.value, old.value, f"{path}.value")
+        if new.value_contains_null != old.value_contains_null:
+            out.append(Change(SET_NULLABLE, f"{path}.value", old.value_contains_null, new.value_contains_null))
         if new.key != old.key:
             out.append(Change(CHANGE_TYPE, f"{path}.key", old.ddl(), new.ddl(), INCOMPATIBLE, want, have))
         return out

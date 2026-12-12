@@ -1,0 +1,1 @@
+A map's `value_contains_null` change is now reported by the schema diff as a nullability change on `<column>.value`, so a declared map whose value nullability differs from the live table no longer drifts silently.

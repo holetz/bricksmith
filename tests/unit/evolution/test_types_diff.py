@@ -158,3 +158,13 @@ def test_live_model_from_spark_json_splits_checks_from_properties() -> None:
     assert live.checks == {"pos": "a > 0"} and live.properties == {"k": "v"} and live.comment == "t"
     assert live.columns[0].comment == "c" and not live.columns[0].nullable
     assert live.to_dict() == TableSchema.from_dict(live.to_dict()).to_dict()
+
+
+def test_map_value_contains_null_change_is_a_set_nullable() -> None:
+    def one(*, flag: bool) -> TableSchema:
+        value = {"key": "string", "map": "int", "value_contains_null": flag}
+        return TableSchema.from_dict({"columns": [{"name": "m", "type": value}]})
+
+    got = [(c.kind, c.path, c.before, c.after) for c in diff_schemas(one(flag=False), one(flag=True))]
+    assert got == [("set_nullable", "m.value", True, False)]
+    assert diff_schemas(one(flag=True), one(flag=True)) == []
