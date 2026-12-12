@@ -45,7 +45,8 @@ task needs more than build, check and write.
 
 Policies shared by every table: `on_empty` is `fail` (default), `skip` or `allow_empty`; `late_input` is
 `fail` (default), `drop` or `accept`; `window` is `{"column", "start", "end"}` (start inclusive, end
-exclusive). `input_checks` and `target_checks` are SQL boolean expressions checked before and after the
+exclusive). With `late_input = "drop"`, `on_empty` judges the input that is left after the late rows are dropped, so a delivery
+that is entirely before `window.start` fails (or skips) instead of replacing the window with nothing. `input_checks` and `target_checks` are SQL boolean expressions checked before and after the
 write ([quality](quality.md)); `evolution` and `maintenance` are the [schema evolution](schema-evolution.md)
 policies. Protected outputs (`protected = True`) need their grant; the check happens before anything is
 read or written. `require_inputs = False` and `optional_inputs = ("name", ...)` exempt a task, or single reads,

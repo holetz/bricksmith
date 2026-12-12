@@ -26,6 +26,7 @@ class Row(dict):  # type: ignore[type-arg]
 class Frame:
     def __init__(self, columns: list[str], rows: list[dict[str, Any]], log: list[str]) -> None:
         self.columns, self.rows, self.log = columns, rows, log
+        self.after_filter: list[dict[str, Any]] | None = None  # rows a filter leaves; None keeps everything
 
     def limit(self, n: int) -> Frame:
         return Frame(self.columns, self.rows[:n], self.log)
@@ -42,7 +43,7 @@ class Frame:
 
     def filter(self, expr: str) -> Frame:
         self.log.append(f"filter {expr}")
-        return self
+        return self if self.after_filter is None else Frame(self.columns, self.after_filter, self.log)
 
     def createOrReplaceTempView(self, name: str) -> None:  # noqa: N802
         self.log.append("view")
@@ -185,6 +186,35 @@ def test_late_input_drop_filters_the_input() -> None:
         "t", frame(spark, columns=["id", "d"]), operation="merge", options=opts(window=window, late_input="drop")
     )
     assert "filter `d` >= '2024-01-02'" in spark.log
+
+
+def _all_late(spark: Fake) -> Frame:
+    data = frame(spark, [{"d": "2023-12-01", "v": 1}], ["d", "v"])
+    data.after_filter = []
+    return data
+
+
+_LATE_WINDOW = {"column": "d", "start": "2024-01-02", "end": "2024-01-05"}
+
+
+def _late_options(**extra: Any) -> dict[str, Any]:  # noqa: ANN401
+    return {"write": "replace_partitions", "partition_by": ["d"], "window": _LATE_WINDOW, "late_input": "drop", **extra}
+
+
+def test_late_input_drop_to_empty_fails_instead_of_wiping_the_window() -> None:
+    spark = Fake({"t": ["d", "v"]})
+    with pytest.raises(EmptyInputError, match="late_input=drop"):
+        SparkTableIO(spark).write("t", _all_late(spark), operation="replace_partitions", options=_late_options())
+    assert mutations(spark) == []
+
+
+def test_late_input_drop_to_empty_follows_on_empty() -> None:
+    spark = Fake({"t": ["d", "v"]})
+    io = SparkTableIO(spark)
+    io.write("t", _all_late(spark), operation="replace_partitions", options=_late_options(on_empty="skip"))
+    assert io.results[-1].state == "skipped" and mutations(spark) == []
+    io.write("t", _all_late(spark), operation="replace_partitions", options=_late_options(on_empty="allow_empty"))
+    assert io.results[-1].state == "applied" and mutations(spark)
 
 
 def test_pre_and_post_hooks_wrap_the_mutation() -> None:

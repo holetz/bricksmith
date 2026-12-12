@@ -1,0 +1,1 @@
+`replace_partitions` and the other windowed writes with `late_input = "drop"` now apply `on_empty` to the input left after the late rows are dropped, so a delivery that is entirely late no longer wipes the window.

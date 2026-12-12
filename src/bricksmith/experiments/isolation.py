@@ -151,6 +151,12 @@ def plan_isolation(
     ``store`` resolves timestamp/current pins and checks existing objects; ``resolved`` supplies the versions
     already frozen in evidence (they win over the revision's own pins, which makes a re-plan reproducible).
     """
+    if revision.backfill is not None:
+        text = (
+            "a [backfill] window is not applied: the rebuild plans only the current period, "
+            "so the revision is refused instead of silently rebuilding a different period"
+        )
+        return _early(revision, [Issue("backfill_unsupported", ERROR, text, revision.backfill.start)])
     baseline = load_graph(root, context=context)
     if not baseline.ok:
         codes = ", ".join(sorted({d.code for d in baseline.errors}))
