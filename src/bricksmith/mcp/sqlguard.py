@@ -43,6 +43,13 @@ def line_comment_end(text: str, start: int) -> int | None:
     return at if before == at or (before == at + 1 and text[at] == "\r") else None
 
 
+def _raw_prefix_at(text: str, i: int) -> bool:
+    """Return whether ``text[i]`` is a standalone ``r``/``R`` directly before a single or double quote."""
+    if text[i] not in "rR" or i + 1 >= len(text) or text[i + 1] not in "'\"":
+        return False
+    return i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+
+
 def skeleton(text: str) -> str:
     r"""Return ``text`` with comments, string literals and quoted identifiers blanked (same length, newlines kept).
 
@@ -63,10 +70,14 @@ def skeleton(text: str) -> str:
                 reason = "an unterminated block comment"
                 raise _refuse(reason)
             end += 2
-        elif char in _CLOSERS:
-            end = i + 1
-            while end < n and text[end] != _CLOSERS[char]:
-                end += 2 if text[end] == "\\" and char != "`" else 1
+        elif char in _CLOSERS or _raw_prefix_at(text, i):
+            # A Spark raw literal (r'...' / R"...") has no escapes: it ends at the next matching quote.
+            raw = char in "rR"
+            quote_at = i + 1 if raw else i
+            quote = text[quote_at]
+            end = quote_at + 1
+            while end < n and text[end] != _CLOSERS[quote]:
+                end += 2 if text[end] == "\\" and quote != "`" and not raw else 1
             if end >= n:
                 reason = "an unterminated quoted text"
                 raise _refuse(reason)
