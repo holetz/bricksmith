@@ -302,3 +302,13 @@ def test_a_jar_task_needs_a_recent_environment_version(tmp_path: Path) -> None:
     assert "unsupported_option" in codes(root)
     (root / "bricksmith.toml").write_text(TOML + '[jobs.a]\nselect = ["main.sales.*"]\n', encoding="utf-8")
     assert codes(root) == set()
+
+
+def test_an_explicit_run_job_to_a_restricted_job_needs_the_consumer_restricted_too(tmp_path: Path) -> None:
+    flow = 'class Again(RunJob):\n    job = "other"\n'
+    restricted = ALL.replace('select = ["main.sales.ping"]\n', 'select = ["main.sales.ping"]\ntargets = ["prod"]\n')
+    restricted = restricted.replace('exclude = ["main.sales.ping"]\n', 'exclude = ["main.sales.ping"]\n')
+    root = project(tmp_path, flow, restricted)
+    assert "target_mismatch" in codes(root)
+    scoped = restricted.replace("[jobs.a]\n", '[jobs.a]\ntargets = ["prod"]\n')
+    assert "target_mismatch" not in codes(project(tmp_path, flow, scoped))

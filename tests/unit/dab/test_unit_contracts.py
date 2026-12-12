@@ -235,3 +235,28 @@ def test_load_resources_binds_the_resolved_ids_or_refuses(tmp_path: Path, monkey
     monkeypatch.setenv(adapter.JOB_IDS_ENV, '{"load": 31}')
     adapter.load_resources(bundle, root / "units" / "serve")
     assert run_job_fields(seen[0]) == [31]
+
+
+def _restrict(toml: str, load: str, report: str = "") -> str:
+    toml = toml.replace('[jobs.load]\nselect = ["main.raw.*"]\n', f'[jobs.load]\nselect = ["main.raw.*"]\n{load}', 1)
+    return toml.replace(
+        '[jobs.report]\nselect = ["main.sales.*"]\n', f'[jobs.report]\nselect = ["main.sales.*"]\n{report}', 1
+    )
+
+
+def test_a_run_job_contract_to_a_restricted_job_needs_the_consumer_restricted_too(tmp_path: Path) -> None:
+    contract = 'contracts = { "main.raw.*" = "run_job:load" }\n'
+    base = JOBS + contract + UNITS
+    unrestricted_consumer = _restrict(base, 'targets = ["prod"]\n')
+    found = errors(build_resources(write_project(tmp_path, unrestricted_consumer)))
+    assert set(found["target_mismatch"]) == {"job load is not deployed to every target of report"}
+    outside = _restrict(base, 'targets = ["prod"]\n', 'targets = ["prod", "dev"]\n')
+    assert "target_mismatch" in errors(build_resources(write_project(tmp_path, outside)))
+
+
+def test_a_run_job_contract_passes_when_the_producer_covers_every_consumer_target(tmp_path: Path) -> None:
+    contract = 'contracts = { "main.raw.*" = "run_job:load" }\n'
+    base = JOBS + contract + UNITS
+    for load, report in (('targets = ["prod"]\n', 'targets = ["prod"]\n'), ("", ""), ("", 'targets = ["prod"]\n')):
+        found = errors(build_resources(write_project(tmp_path, _restrict(base, load, report))))
+        assert "target_mismatch" not in found

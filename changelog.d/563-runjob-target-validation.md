@@ -1,0 +1,1 @@
+A `run_job` contract or task to a job restricted to some targets is now a `target_mismatch` error when the consuming job deploys to every target (it declares no `targets`), instead of passing validation and failing the deploy.
