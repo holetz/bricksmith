@@ -11,7 +11,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.costs.checks import day_of, main_currency
+from bricksmith.costs.checks import day_of, main_currency, unpriced_of
 from bricksmith.errors import ValidationError
 
 if TYPE_CHECKING:
@@ -50,9 +50,10 @@ def build(
         day = day_of(row["usage_date"])
         key = day.isoformat() if by == "day" and day else str(row.get(GROUPS[by]) or "unknown")
         quantity[key] += _num(row.get("quantity"))
+        unpriced += unpriced_of(row)
         if not row.get("currency"):
-            unpriced += _num(row.get("quantity"))
-        elif str(row["currency"]) == currency:
+            continue
+        if str(row["currency"]) == currency:
             cost[key] += _num(row.get("list_cost"))
         else:
             other[str(row["currency"])] += _num(row.get("list_cost"))

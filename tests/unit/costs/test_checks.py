@@ -209,3 +209,10 @@ def test_the_report_serializes_every_rule_with_its_threshold() -> None:
     assert [r["code"] for r in data["rules"]] == ["FO001", "FO002", "FO003", "FO004", "FO005", "FO006"]
     assert data["rules"][0]["threshold"] == "<= 10%"
     assert data["options"]["anomaly_k"] == 4.0
+
+
+def test_a_partly_priced_row_counts_only_its_unpriced_quantity() -> None:
+    rows = [row(date(2026, 12, 5), "job:a", 10.0, quantity=10.0, unpriced_quantity=4.0, priced=False)]
+    found = rule(run_checks(rows, CostsConfig(), AS_OF), "FO005")
+    assert found.state == FAIL
+    assert found.value == "4 unpriced"

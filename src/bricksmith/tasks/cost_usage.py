@@ -39,6 +39,7 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "list_cost": "double",
         "currency": "string",
         "priced": "boolean",
+        "unpriced_quantity": "double",
         "effective_cost": "double",
         "attribution": "string",
         "collected_at": "timestamp",
