@@ -93,7 +93,8 @@ def render_check(column: str, entry: str) -> str:
     except re.error as error:
         msg = f"check {entry!r} has an invalid pattern: {error}"
         raise ConstraintSyntaxError(msg) from error
-    return f"{col} RLIKE {literal(values[0])}"
+    # Spark RLIKE is a find; anchor it so the whole value must satisfy the pattern.
+    return f"{col} RLIKE {literal('^(?:' + values[0] + ')$')}"
 
 
 def table_constraints(registry: Registry, table: str, columns: Iterable[str]) -> tuple[ColumnConstraint, ...]:

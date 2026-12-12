@@ -91,7 +91,7 @@ checks = ["between(0, 100)"]
 
 - `in(...)` lists allowed values (quoted strings, `''` for a quote, or numbers).
 - `between(lo, hi)` is an inclusive range of numbers or quoted strings such as ISO dates.
-- `matches('regex')` requires the value to match the regular expression (Spark `RLIKE`).
+- `matches('regex')` requires the whole value to match the regular expression (Spark `RLIKE`, rendered anchored as `^(?:regex)$`, so a partial match fails).
 
 A null passes every check; `not_null = true` is what rejects nulls. When a task writes a table the registry
 declares (matched by the task's logical output name), each check and `not_null` on a written column becomes a
