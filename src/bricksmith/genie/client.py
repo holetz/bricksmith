@@ -11,6 +11,7 @@ Nothing here imports the Databricks SDK at module load: :func:`connect` builds t
 
 from __future__ import annotations
 
+import codecs
 import json
 import re
 import time
@@ -238,11 +239,18 @@ class AgentReport:
 
 
 def _lines(chunks: Iterable[bytes | str]) -> Iterator[str]:
+    decoder = codecs.getincrementaldecoder("utf-8")(errors="strict")
     pending = ""
     for chunk in chunks:
-        pending += chunk.decode("utf-8") if isinstance(chunk, bytes) else chunk
-        *complete, pending = re.split(r"\r\n|\r|\n", pending)
+        pending += decoder.decode(chunk) if isinstance(chunk, bytes) else chunk
+        # A trailing CR may be the first half of a CRLF split across chunks: hold it until the next chunk.
+        held = "\r" if pending.endswith("\r") else ""
+        *complete, pending = re.split(r"\r\n|\r|\n", pending[: len(pending) - len(held)])
+        pending += held
         yield from complete
+    pending += decoder.decode(b"", final=True)
+    *complete, pending = re.split(r"\r\n|\r|\n", pending)
+    yield from complete
     if pending:
         yield pending
 
