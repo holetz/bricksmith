@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import threading
 import time
 from dataclasses import dataclass, field
@@ -170,11 +172,19 @@ class JsonFileAlertStore:
         """Keep the path; the file is created on first record."""
         self._path = Path(path)
         self._lock = threading.Lock()
+        self._warned = False
 
     def _load(self) -> dict[str, float]:
         try:
             return {str(k): float(v) for k, v in json.loads(self._path.read_text(encoding="utf-8")).items()}
-        except (OSError, ValueError):
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, AttributeError, TypeError) as error:
+            if not self._warned:
+                self._warned = True
+                logging.getLogger("bricksmith.ops.alerts").warning(
+                    "alert dedup store %s is unreadable (%s); treating it as empty", self._path, error
+                )
             return {}
 
     def last_delivered(self, key: str) -> float | None:
@@ -187,7 +197,9 @@ class JsonFileAlertStore:
             data = self._load()
             data[key] = at
             self._path.parent.mkdir(parents=True, exist_ok=True)
-            self._path.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            temporary = self._path.with_name(f"{self._path.name}.{os.getpid()}.tmp")
+            temporary.write_text(json.dumps(data, sort_keys=True), encoding="utf-8")
+            temporary.replace(self._path)
 
 
 @dataclass(frozen=True)
