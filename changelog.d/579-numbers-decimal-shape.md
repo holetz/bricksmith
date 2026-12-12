@@ -1,0 +1,1 @@
+Numbers contract: values compare exactly in decimals, so a difference equal to the tolerance passes as documented, and a measure whose query returns rows without `period` and `value` columns is `unavailable` with the reason instead of aborting the other measures and the stored evidence. See [Quality](docs/how-to/quality.md).
