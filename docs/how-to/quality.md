@@ -131,13 +131,13 @@ bricksmith quality numbers --contract numbers.toml --evidence-dir evidence --rep
 
 Before any query runs, every table of both sides is pinned to its current Delta version and `{alias}` becomes
 `` `catalog`.`schema`.`table` VERSION AS OF n ``; `{periods}` becomes the declared periods as SQL literals. A
-period matches when `|published - check| <= max(absolute, relative * max(|published|, |check|))`. A measure
+period matches when `|published - check| <= max(absolute, relative * max(|published|, |check|))`, computed exactly in decimals. A measure
 answers:
 
 - `passed`: every declared period has exactly one finite value on each side, within the tolerance;
 - `failed`: a period is outside the tolerance, missing or repeated on a side, or null (the reason names it);
 - `unavailable` (not verified): a table cannot be pinned (a view or a missing table; declare the Delta tables it
-  reads) or a query failed. It is never read as passed.
+  reads), a query failed or its result has no `period` and `value` columns. It is never read as passed.
 
 Rows for periods the contract does not declare are ignored. An unknown placeholder, an alias the query never
 uses, a repeated measure or period, or a bad table name is refused offline when the contract loads (JSON

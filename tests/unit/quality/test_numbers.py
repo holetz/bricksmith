@@ -213,9 +213,34 @@ def test_contract_level_refusals() -> None:
         load_numbers_contract("[[measure]]\nname = 'x'")
 
 
-def test_a_query_without_period_and_value_columns_is_refused() -> None:
-    with pytest.raises(QualityError, match="'period' and 'value'"):
-        evaluate_contract(_source([{"month": "2026-01", "v": 1}], GOOD), load_numbers_contract(CONTRACT))
+def test_a_query_without_period_and_value_columns_makes_that_measure_unavailable() -> None:
+    evidence = evaluate_contract(_source([{"month": "2026-01", "v": 1}], GOOD), load_numbers_contract(CONTRACT))
+    (measure,) = evidence.measures
+    assert measure.status == "unavailable" and "'period' and 'value'" in measure.reason
+
+
+def test_a_bad_result_shape_leaves_the_other_measures_running() -> None:
+    other = CONTRACT.split('name = "shop panel"', 1)[1].replace('name = "revenue"', 'name = "orders"')
+    contract = load_numbers_contract(CONTRACT + other.replace("revenue_panel", "order_panel"))
+    versions = {"main.serve.revenue_panel": 7, "main.raw.sales": 12, "main.serve.order_panel": 3}
+    rows = {"revenue_panel": [{"month": "x"}], "order_panel": GOOD, "sales": GOOD}
+    evidence = evaluate_contract(FakeSource(versions, rows), contract)  # type: ignore[arg-type]
+    assert [m.status for m in evidence.measures] == ["unavailable", "passed"]
+
+
+def test_the_tolerance_boundary_is_exact_for_decimals() -> None:
+    contract = load_numbers_contract(CONTRACT.replace("{ absolute = 0.5 }", "{ absolute = 0.01 }"))
+    dec = decimal.Decimal
+    on_edge = _source(
+        [{"period": "2026-01", "value": dec("1.01")}, GOOD[1]], [{"period": "2026-01", "value": dec("1.00")}, GOOD[1]]
+    )
+    (measure,) = evaluate_contract(on_edge, contract).measures
+    assert measure.status == "passed"
+    over = _source(
+        [{"period": "2026-01", "value": dec("1.02")}, GOOD[1]], [{"period": "2026-01", "value": dec("1.00")}, GOOD[1]]
+    )
+    (measure,) = evaluate_contract(over, contract).measures
+    assert measure.status == "failed"
 
 
 class _Row(dict):  # type: ignore[type-arg]

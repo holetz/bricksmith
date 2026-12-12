@@ -11,7 +11,6 @@ import datetime as dt
 import decimal
 import hashlib
 import json
-import math
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -243,13 +242,21 @@ def load_numbers_contract(text: str, *, fmt: str = "toml") -> NumbersContract:
     return NumbersContract(_text(raw.get("name"), "contract name"), tuple(_measure(m) for m in measures))
 
 
-def _number(value: object) -> float | None:
+def _number(value: object) -> decimal.Decimal | None:
+    """Return ``value`` as an exact Decimal (a float through its shortest repr), or None when null or not finite."""
     if isinstance(value, bool) or value is None:
         return None
-    if isinstance(value, int | float | decimal.Decimal):
-        number = float(value)
-        return number if math.isfinite(number) else None
+    if isinstance(value, float):
+        value = decimal.Decimal(repr(value))
+    elif isinstance(value, int):
+        value = decimal.Decimal(value)
+    if isinstance(value, decimal.Decimal):
+        return value if value.is_finite() else None
     return None
+
+
+def _exact(value: float) -> decimal.Decimal:
+    return decimal.Decimal(repr(float(value)))
 
 
 def _period(value: object) -> str:
@@ -441,12 +448,22 @@ def _compare_period(period: str, published: list[object], check: list[object], t
     if not problems and (left is None or right is None):
         problems.append("a value is null or not a finite number")
     if problems or left is None or right is None:
-        return PeriodResult(period, left, right, None, None, within=False, reason="; ".join(problems))
+        return PeriodResult(
+            period,
+            None if left is None else float(left),
+            None if right is None else float(right),
+            None,
+            None,
+            within=False,
+            reason="; ".join(problems),
+        )
     difference = abs(left - right)
-    allowed = max(tolerance.absolute, tolerance.relative * max(abs(left), abs(right)))
+    allowed = max(_exact(tolerance.absolute), _exact(tolerance.relative) * max(abs(left), abs(right)))
     within = difference <= allowed
-    reason = "" if within else f"difference {difference:g} above allowed {allowed:g}"
-    return PeriodResult(period, left, right, difference, allowed, within=within, reason=reason)
+    reason = "" if within else f"difference {float(difference):g} above allowed {float(allowed):g}"
+    return PeriodResult(
+        period, float(left), float(right), float(difference), float(allowed), within=within, reason=reason
+    )
 
 
 def evaluate_measure(source: NumbersSource, measure: Measure) -> MeasureEvidence:
@@ -462,7 +479,10 @@ def evaluate_measure(source: NumbersSource, measure: Measure) -> MeasureEvidence
         except Exception as error:  # noqa: BLE001 - any query failure means the measure was not verified
             reason = f"{side} query failed: {type(error).__name__}: {error}"
             return MeasureEvidence(measure.name, UNAVAILABLE, reason, measure.tolerance, pins)
-        found[side] = _values(rows, f"measure {measure.name!r} {side}")
+        try:
+            found[side] = _values(rows, f"measure {measure.name!r} {side}")
+        except QualityError as error:
+            return MeasureEvidence(measure.name, UNAVAILABLE, str(error), measure.tolerance, pins)
     periods = tuple(
         _compare_period(p, found["published"].get(p, []), found["check"].get(p, []), measure.tolerance)
         for p in measure.periods
