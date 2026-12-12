@@ -103,6 +103,9 @@ def plan_publish(
     if reason:
         return plan
     if not store.exists(relative_file):
+        if store.exists(relative_manifest):
+            reason = f"version {document.version} of {document.id} is already published as a different file"
+            return replace(plan, action="refused", reason=reason, write_file=False)
         return plan
     if hashlib.sha256(store.read(relative_file)).hexdigest() != digest:
         reason = f"version {document.version} of {document.id} is already published with different content"
