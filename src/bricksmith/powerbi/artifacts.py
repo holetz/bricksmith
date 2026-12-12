@@ -134,6 +134,9 @@ def store(
     if not source.is_file():
         msg = f"{source}: not a file"
         raise UsageError(msg)
+    if source.name in (MANIFEST, POINTER):
+        msg = f"{source}: a source named {source.name!r} collides with the store's own file; rename it before storing"
+        raise UsageError(msg)
     folder = _folder(Path(root), name)
     version, reused = next_version(root, name, source)
     if reused:
