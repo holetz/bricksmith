@@ -109,6 +109,11 @@ def skeleton(text: str) -> str:
                 raise _refuse(reason)
         elif text.startswith("/*", i):
             end = block_comment_end(text, i)
+        elif text.startswith("*/", i):
+            # Spark lexes a top-level ``*/`` as HENT_END by longest match, so a ``/*`` that shares its ``/`` is read
+            # differently by the guard and the lexer. Refused outright rather than modelling more of the lexer.
+            reason = "a */ outside a comment"
+            raise _refuse(reason)
         elif char in _CLOSERS or _raw_prefix_at(text, i):
             # A Spark raw literal (r'...' / R"...") has no escapes: it ends at the next matching quote.
             raw = char in "rR"
