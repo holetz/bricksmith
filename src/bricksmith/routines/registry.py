@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 BUILTINS: dict[str, str] = {
     "doctor": "bricksmith.routines.registry:doctor",
     "platform-impact": "bricksmith.platformkb.routine:platform_impact",
+    "finops": "bricksmith.costs.routine:finops",
 }
 
 
