@@ -3,7 +3,7 @@ type: project
 title: "Configure Databricks test environments"
 description: "How this repository configures its free and corporate Databricks test environments."
 resource: "tests/remote/**, .env.example"
-timestamp: "2026-10-13T22:40:13-03:00"
+timestamp: "2026-12-12T15:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -48,6 +48,11 @@ and pytest arguments passed to the script replace it. It currently covers:
 
 The check fails when pytest exits non-zero, when the output reports any skipped test, or when no test passed. An
 empty selection therefore cannot make the check pass.
+
+`python3 scripts/local_spark_check.py --warm` only resolves the delta-spark jars, in the same isolated environment,
+and retries four times with a 15, 30 and 60 second backoff before it fails with Ivy's last error. CI runs it before
+the tests, between restoring and saving Spark's Ivy repository: Spark 4 keeps it in `~/.ivy2.5.2`, not `~/.ivy2`, and
+the cache key hashes the script that holds the pins.
 
 The stability test checks that `check` on rows and on a DataFrame agree on `schema_change`, `missing_column`, the
 shape metrics and the key and distinct scans. The scans use `approx_count_distinct` (about 5% relative error), so
