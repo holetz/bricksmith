@@ -3,7 +3,7 @@ type: how-to
 title: "MCP server"
 description: "How to register the bricksmith-mcp server in an agent harness and use its graph, lineage, catalog, evidence, run diagnosis, freshness, guarded query, profile, compare, export and Genie tools."
 resource: "src/bricksmith/mcp/**"
-timestamp: "2026-12-08T11:00:00-03:00"
+timestamp: "2026-12-12T15:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -125,13 +125,18 @@ once on stderr and never changes an answer. Without the option no file is writte
 
 ### The query guard
 
-`query` accepts exactly one statement that starts with `SELECT` or `WITH`. Outside comments, string literals and
-backquoted identifiers it refuses a second statement and any write, DDL, permission, maintenance or session keyword
-(`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE`, `DROP`, `ALTER`, `TRUNCATE`, `GRANT`, `REVOKE`, `COPY`, `OPTIMIZE`,
-`VACUUM`, `CALL`, `SET`, `USE`, `COMMENT`, and similar). A refused statement never reaches the workspace. A column
-whose name is one of those words is written backquoted (`` `comment` ``). The accepted statement runs as
-`SELECT * FROM (<query>) AS q LIMIT <n>` with a two-minute timeout. The guard is the first layer; the profile's
-read-only grants are the second.
+`query` accepts exactly one statement that starts with `SELECT` or `WITH`, written in a fail-closed subset of SQL.
+First it refuses any text that contains `--`, `/*`, `*/`, a backslash, `$$` or a control character other than tab,
+CR and LF, anywhere, even inside a string literal. Remove comments, and write a backslash as `chr(92)`. Then, outside
+string literals and quoted identifiers, it refuses a second statement and any write, DDL, permission, maintenance or
+session keyword (`INSERT`, `UPDATE`, `DELETE`, `MERGE`, `CREATE`, `DROP`, `ALTER`, `TRUNCATE`, `GRANT`, `REVOKE`,
+`COPY`, `OPTIMIZE`, `VACUUM`, `CALL`, `SET`, `USE`, `COMMENT`, and similar). A refused statement never reaches the
+workspace. A column whose name is one of those words is written backquoted (`` `comment` ``). The accepted statement
+runs as `SELECT * FROM (<query>) AS q LIMIT <n>` with a two-minute timeout.
+
+The guard is a first layer, not the security boundary. The security boundary is the identity of the profile the server
+runs as: use a principal that has only `USE CATALOG`, `USE SCHEMA` and `SELECT` on what it may read, and a warehouse
+it can only read through. See [decision 0041](../decisions/0041-mcp-query-guard-fail-closed-subset.md).
 
 ## Register it in a harness
 

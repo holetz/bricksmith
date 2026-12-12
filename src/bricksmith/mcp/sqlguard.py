@@ -1,14 +1,18 @@
 """The read-only statement guard of the MCP ``query`` tool.
 
-A statement is accepted only when, outside comments, quoted literals and quoted identifiers, it is one statement that
-starts with ``SELECT`` or ``WITH`` and names no write, DDL, permission or session keyword. The accepted text runs
-wrapped as ``SELECT * FROM (<query>) AS q LIMIT <n>``, so it must also be a query expression. This is the first layer;
-the profile's read-only grants are the second.
+The guard accepts a fail-closed subset of SQL instead of mirroring the Spark lexer. A text that contains a comment
+marker (``--``, ``/*``, ``*/``), a backslash, ``$$`` or a control character other than tab, CR and LF is refused before
+any reading, inside literals too. On what remains every string literal, raw literal and quoted identifier ends at its
+next matching quote, so the warehouse and this guard split the text the same way. The text is then accepted only when,
+outside quotes, it is one statement that starts with ``SELECT`` or ``WITH`` and names no write, DDL, permission or
+session keyword. The accepted text runs wrapped as ``SELECT * FROM (<query>) AS q LIMIT <n>``, so it must also be a
+query expression. This is a first layer; the security boundary is the read-only identity of the server's profile.
 """
 
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from bricksmith.errors import ValidationError
 
@@ -21,7 +25,7 @@ REFUSED = frozenset({
 STARTS = ("SELECT", "WITH")
 MAX_ROWS = 1000
 _WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
-_CLOSERS = {"'": "'", '"': '"', "`": "`"}
+_QUOTES = "'\"`"
 
 
 def _refuse(reason: str) -> ValidationError:
@@ -49,8 +53,8 @@ def block_comment_close(text: str, start: int) -> int | None:
     ``BRACKETED_COMMENT: '/*' {!isHint()}? ( BRACKETED_COMMENT | . )*? '*/'`` (SqlBaseLexer.g4): inside the comment a
     ``/*`` opens a nested level only when not followed by ``+`` (the nested rule's predicate fails there, so ``.`` takes
     the ``/``); a ``*/`` closes one level. ``/*/`` opens and does not close (the ``*`` is spent on the opening).
-    The opening itself is not checked: a top-level ``/*+`` is ``HENT_START``, code to Spark (see
-    :func:`block_comment_end`).
+    The opening itself is not checked: a top-level ``/*+`` is ``HENT_START``, code to Spark. Used by the slice scope
+    lexer; :func:`guard_select` refuses every comment before reading.
     """
     depth, at, n = 1, start + 2, len(text)
     while at < n:
@@ -67,69 +71,47 @@ def block_comment_close(text: str, start: int) -> int | None:
     return None
 
 
-def block_comment_end(text: str, start: int) -> int:
-    """Return where the block comment at ``start`` ends; refuse a hint comment and an unterminated one.
-
-    A top-level ``/*+`` is ``HENT_START`` to Spark, code and not a comment, so it is refused instead of modelled.
-    The rest follows :func:`block_comment_close`.
-    """
-    if text.startswith("/*+", start):
-        reason = "a hint comment"
-        raise _refuse(reason)
-    end = block_comment_close(text, start)
-    if end is None:
-        reason = "an unterminated block comment"
-        raise _refuse(reason)
-    return end
+#: Constructs refused anywhere in the text, with what to name and how to rewrite it.
+_FORBIDDEN = (
+    ("--", "a SQL comment (--)", "remove comments"),
+    ("/*", "a SQL comment (/*)", "remove comments"),
+    ("*/", "a comment close (*/)", "remove comments"),
+    ("\\", "a backslash", "write it as chr(92) or drop the escape"),
+    ("$$", "a $$ quoted body", "use a quoted string literal"),
+)
 
 
-def _raw_prefix_at(text: str, i: int) -> bool:
-    """Return whether ``text[i]`` is a standalone ``r``/``R`` directly before a single or double quote."""
-    if text[i] not in "rR" or i + 1 >= len(text) or text[i + 1] not in "'\"":
-        return False
-    return i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")
+def _precheck(text: str) -> None:
+    """Refuse a text outside the accepted subset, before any lexing, wherever the construct appears."""
+    for marker, name, remedy in _FORBIDDEN:
+        if marker in text:
+            reason = f"it contains {name}; {remedy}"
+            raise _refuse(reason)
+    for char in text:
+        if char not in "\t\r\n" and unicodedata.category(char) == "Cc":
+            reason = f"it contains the control character U+{ord(char):04X}; remove it"
+            raise _refuse(reason)
 
 
 def skeleton(text: str) -> str:
-    r"""Return ``text`` with comments, string literals and quoted identifiers blanked (same length, newlines kept).
+    """Return ``text`` with string literals and quoted identifiers blanked (same length, newlines kept).
 
-    Read per SqlBaseLexer.g4: ``SIMPLE_COMMENT`` and ``BRACKETED_COMMENT`` (see :func:`line_comment_end` and
-    :func:`block_comment_close`; a line comment another reading ends elsewhere is refused), ``STRING_LITERAL`` and
-    ``DOUBLEQUOTED_STRING`` (a backslash escapes any one character), raw ``R'..'`` / ``R".."`` (no escapes) and
-    ``BACKQUOTED_IDENTIFIER`` (a doubled backquote reads as two adjacent identifiers).
+    The text must already be inside the accepted subset (see :func:`guard_select`): with no comment and no backslash,
+    each ``'..'``, ``".."`` and backquoted run ends at its next matching quote for every reader.
     """
     out: list[str] = []
     i, n = 0, len(text)
     while i < n:
-        char = text[i]
-        if text.startswith("--", i):
-            end = line_comment_end(text, i)
-            if end is None:
-                reason = "a line comment read two ways"
-                raise _refuse(reason)
-        elif text.startswith("/*", i):
-            end = block_comment_end(text, i)
-        elif text.startswith("*/", i):
-            # Spark lexes a top-level ``*/`` as HENT_END by longest match, so a ``/*`` that shares its ``/`` is read
-            # differently by the guard and the lexer. Refused outright rather than modelling more of the lexer.
-            reason = "a */ outside a comment"
-            raise _refuse(reason)
-        elif char in _CLOSERS or _raw_prefix_at(text, i):
-            # A Spark raw literal (r'...' / R"...") has no escapes: it ends at the next matching quote.
-            raw = char in "rR"
-            quote_at = i + 1 if raw else i
-            quote = text[quote_at]
-            end = quote_at + 1
-            while end < n and text[end] != _CLOSERS[quote]:
-                end += 2 if text[end] == "\\" and quote != "`" and not raw else 1
-            if end >= n:
-                reason = "an unterminated quoted text"
-                raise _refuse(reason)
-            end += 1
-        else:
-            out.append(char)
+        quote = text[i]
+        if quote not in _QUOTES:
+            out.append(quote)
             i += 1
             continue
+        end = text.find(quote, i + 1)
+        if end < 0:
+            reason = "an unterminated quoted text"
+            raise _refuse(reason)
+        end += 1
         out.append("".join("\n" if c == "\n" else " " for c in text[i:end]))
         i = end
     return "".join(out)
@@ -137,6 +119,7 @@ def skeleton(text: str) -> str:
 
 def guard_select(text: str) -> str:
     """Return the statement to run (one trailing ``;`` dropped) or raise :class:`ValidationError` naming the reason."""
+    _precheck(text)
     blank = skeleton(text)
     stripped = blank.rstrip()
     if stripped.endswith(";"):
@@ -171,7 +154,6 @@ __all__ = [
     "MAX_ROWS",
     "REFUSED",
     "block_comment_close",
-    "block_comment_end",
     "guard_select",
     "line_comment_end",
     "skeleton",
