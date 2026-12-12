@@ -1,0 +1,10 @@
+bundle:
+  name: {{ project_name | replace('-', '_') }}
+python:
+  venv_path: .venv
+  resources:
+    - "bricksmith.dab:load_resources"
+targets:
+  dev:
+    mode: development
+    default: true

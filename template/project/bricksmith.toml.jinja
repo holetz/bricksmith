@@ -15,3 +15,14 @@
 [hygiene]
 folders = [".github", "catalogs", "registry", "tests"]
 max_file_bytes = 1000000
+
+# Bundle and job: `bricksmith bundle plan` and `apply` deploy what is declared here. The wheel is the
+# dependency of every bricksmith task; copy the built wheel into `dist/`.
+[bundle]
+wheel = "dist/bricksmith-*.whl"
+environment_version = "3"
+manage_schemas = true
+
+[jobs.example]
+select = ["{{ logical_catalog }}.{{ source_schema }}.customer_spend", "{{ logical_catalog }}.{{ downstream_schema }}.customer_spend_band"]
+max_concurrent_runs = 1

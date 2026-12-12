@@ -32,9 +32,21 @@ second template version, runs `copier update --vcs-ref <tag>` and asserts that t
 lacking the development group) the same command gives 9 passed and 5 skipped, which means the
 render/update proof did not run.
 
+## Install and deploy of a rendered project (2026-12-11, spec 534)
+
+Environment: Linux, Python 3.12, copier from the development group, `uv`, Databricks CLI; the
+selected Free profile (explicit, never `DEFAULT`). Host and identity are not recorded.
+
+| Scenario | Command | State |
+|---|---|---|
+| Template pin equals the library version | `uv run pytest tests/unit/template -q` | passed |
+| Render, install the built wheel into the rendered project, `tasks list`, `run plan`, `bundle validate` and the bundle resources, all without a workspace | `uv run pytest tests/contract/test_template_install.py -q` | passed |
+| Deploy the rendered project, run its job once, destroy it | `BRICKSMITH_RUN_REMOTE_TESTS=true uv run --group remote pytest tests/remote/test_template_deploy.py -q -rs` | **not run**: the render, install, `bundle plan` and file upload succeeded and the schema was created, then the platform refused `jobs/create` with 403 `PERMISSION_DENIED` ("Organization ... has been cancelled or is not active yet"). The test skips with that reason; teardown ran and no schema was left. |
+
+The deploy and run scenario stays open until the same command is rerun on a workspace whose
+organization is active. The refusal is the workspace's state, not a defect found in the template.
+
 ## Not run
 
-- Installing `bricksmith==0.1.0` from a release wheel into a rendered project: no 0.1.0
-  artifact exists; rendered tests ran against the repository's environment.
-- Deploying, running and cleaning up a rendered project on Databricks.
+- Running the rendered project's job on Databricks (see the table above).
 - Conflict detection on `copier update` beyond the clean-merge case.

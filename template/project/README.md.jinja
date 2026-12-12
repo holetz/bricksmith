@@ -7,8 +7,10 @@ and the `bricksmith` library (pinned in `pyproject.toml`) discovers, plans and r
 
 - `catalogs/{{ logical_catalog }}/{{ source_schema }}/source.py` — a synthetic source task.
 - `catalogs/{{ logical_catalog }}/{{ downstream_schema }}/downstream.py` — a task that reads it.
-- `bricksmith.toml` — project settings, logical-to-physical name mappings and the declared
-  top-level folders the hygiene check allows.
+- `bricksmith.toml` — project settings, logical-to-physical name mappings, the declared
+  top-level folders the hygiene check allows, and the `[bundle]` and `[jobs.example]` declaration
+  that the deploy workflow plans and applies.
+- `databricks.yml` — the bundle name and targets; the resources come from `bricksmith.toml`.
 - `registry/columns.toml` — the column registry the example tables use.
 - `tests/unit/` — offline checks; remote tests belong in a separate `tests/remote/`.
 - `.env.example` — local configuration to copy to `.env` (never tracked).

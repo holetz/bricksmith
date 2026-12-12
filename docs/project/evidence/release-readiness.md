@@ -31,7 +31,8 @@ the rows below cite the page and date each claim comes from.
 | Template: static render and offline tests | four answer combinations rendered twice, byte-identical | passed (historical) | [template-copier](template-copier.md), 2026-12-05 |
 | Template: `copier update` clean merge | task edit and `.env` survive, template change arrives | passed (historical) | [template-copier](template-copier.md), 2026-12-05 |
 | Template: `copier update` conflicts | not exercised | not run | [template-copier](template-copier.md) |
-| Template: install from a release wheel, deploy and run a rendered project | needs a 0.1.0 artifact and a workspace | not run | [template-copier](template-copier.md) |
+| Template: install the built wheel into a rendered project and plan offline | `uv run pytest tests/contract/test_template_install.py -q` | passed | [template-copier](template-copier.md), 2026-12-11 |
+| Template: deploy and run a rendered project | `BRICKSMITH_RUN_REMOTE_TESTS=true uv run --group remote pytest tests/remote/test_template_deploy.py -q` | not run (the Free workspace's organization was not active and refused job creation) | [template-copier](template-copier.md), 2026-12-11 |
 | Agent bundles (`plugins/bricksmith-omnigent`, three read-only bundles) | contract tests pin the grants against the CLI parser: `uv run pytest tests/contract/test_omnigent_agents.py tests/contract/test_dist.py -q` | passed (70 passed, 2026-12-06) | offline only |
 | Agent bundles run by an agent harness | no session was driven | not run | human-gated (epic 6) |
 | Claude Code plugin manifest, load and behavior | no Claude Code plugin manifest is shipped in this repository; nothing was loaded or exercised | not run | human-gated (epic 6) |

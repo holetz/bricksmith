@@ -35,9 +35,11 @@ are local configuration and are never answers.
 
 ## What is rendered
 
-- `pyproject.toml` — exactly one runtime dependency, `bricksmith==0.1.0`, and `pytest` as a dev group.
-- `bricksmith.toml` — logical-to-physical catalog and schema mappings (identity by default) and the
-  `[hygiene]` table: the declared top-level folders and the size cap per tracked file.
+- `pyproject.toml` — exactly one runtime dependency, `bricksmith[bundle]==<library version>`, and `pytest` as a dev group.
+- `bricksmith.toml` — logical-to-physical catalog and schema mappings (identity by default), the
+  `[hygiene]` table (the declared top-level folders and the size cap per tracked file), and the
+  `[bundle]` and `[jobs.example]` declaration of one serverless job over the two example tasks.
+- `databricks.yml` — the bundle name and a `dev` target; the resources come from `bricksmith.toml`.
 - `catalogs/<catalog>/<schema>/source.py` and `downstream.py` — synthetic tasks built on the public
   `Task` base; the downstream one reads the source output, so the graph has one edge.
 - `registry/columns.toml` — the registry the example tables use; table names match the tasks.
@@ -101,19 +103,20 @@ uv run pytest
 
 ## Private wheel route
 
-The pin `bricksmith==0.1.0` names the first release. Until that version is on an index you use,
-build the wheel from a checkout of this repository (`uv build`) and point the project at its
-directory (`uv sync --find-links <dir-with-the-wheel>`) or install the file with
-`uv pip install <wheel>`. No public index availability is claimed.
+The pin names the version this repository builds, and a test fails when the template and
+`pyproject.toml` disagree. Until that version is on an index you use, build the wheel from a
+checkout of this repository (`uv build`) and point the project at its directory
+(`uv sync --find-links <dir-with-the-wheel>`), and copy the wheel into the project's `dist/`
+for the job. No public index availability is claimed. The [quickstart](../tutorials/quickstart.md)
+walks the whole route, from the wheel to a deployed job.
 
 ## Acceptance still open
 
 Static checks and a real copier run prove the template renders, renders deterministically and
-updates an edited project; they do not close the template acceptance of the library epic. Still
-not proven: installing the pinned library from a release wheel into a rendered project, and
-deploying, running and cleaning up a rendered project on Databricks. Template tags and
-marketplace publication are separate release steps. See the
-[evidence](../project/evidence/template-copier.md).
+updates an edited project; a contract test installs the built wheel into a rendered project and
+plans it offline. Deploying, running and cleaning up a rendered project on Databricks is recorded
+in the [evidence](../project/evidence/template-copier.md). Template tags and marketplace
+publication are separate release steps.
 
 The unit tests in `tests/unit/template/` check the static rules and run the real copier render
 and update proof. `copier` is in the development dependency group, so `uv sync` installs it and

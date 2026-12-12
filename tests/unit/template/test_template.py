@@ -6,6 +6,7 @@ import re
 import shutil
 import subprocess
 import sys
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -213,8 +214,23 @@ def test_template_never_ships_a_local_env_file() -> None:
 
 def test_one_runtime_dependency_pinned_to_the_library() -> None:
     text = (PROJECT / "pyproject.toml.jinja").read_text(encoding="utf-8")
-    assert re.search(r'^dependencies = \["bricksmith==\d+\.\d+\.\d+"\]$', text, flags=re.MULTILINE)
-    assert text.count("bricksmith==") == 1
+    assert re.search(r'^dependencies = \["bricksmith\[bundle\]==\d+\.\d+\.\d+"\]$', text, flags=re.MULTILINE)
+    assert text.count("bricksmith[bundle]==") == 1
+
+
+def test_the_template_pin_equals_the_library_version() -> None:
+    library = tomllib.loads((TEMPLATE.parent / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+    pin = re.search(r'"bricksmith\[bundle\]==([^"]+)"', (PROJECT / "pyproject.toml.jinja").read_text(encoding="utf-8"))
+    assert pin is not None
+    assert pin.group(1) == library, "bump the template pin with the library version"
+
+
+def test_the_rendered_bundle_declares_one_job_over_the_example_tasks() -> None:
+    text = (PROJECT / "bricksmith.toml.jinja").read_text(encoding="utf-8")
+    assert "[bundle]" in text
+    assert text.count("[jobs.") == 1
+    assert "customer_spend_band" in text.split("[jobs.example]")[1]
+    assert "bricksmith.dab:load_resources" in (PROJECT / "databricks.yml.jinja").read_text(encoding="utf-8")
 
 
 def test_template_text_is_neutral() -> None:

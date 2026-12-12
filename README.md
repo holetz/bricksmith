@@ -90,6 +90,11 @@ See the [project template](docs/how-to/template.md).
 The three delivery contracts and installation/update proofs are specified in
 [delivery contracts](docs/project/delivery-contracts.md). Additional agent adapters are extensions.
 
+## Start a project
+
+Render the [project template](docs/how-to/template.md) and follow the
+[quickstart](docs/tutorials/quickstart.md): from a built wheel to a deployed job.
+
 ## Development
 
 ```bash
