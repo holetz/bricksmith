@@ -45,8 +45,8 @@ are local configuration and are never answers.
 - `registry/columns.toml` — the registry the example tables use; table names match the tasks.
 - `tests/unit/test_project.py` — offline checks that the tasks are discovered, the registry validates and,
   once the project is a git repository, the [repository hygiene check](hygiene.md) passes.
-- `.github/workflows/` — the [CI recipes](#ci-recipes): `pull-request.yml`, `nightly.yml`, `catalog.yml`, `deploy.yml`
-  and `genie-benchmarks.yml`.
+- `.github/workflows/` — the [CI recipes](#ci-recipes): `pull-request.yml`, `nightly.yml`, `catalog.yml`, `deploy.yml`,
+  `genie-benchmarks.yml` and `routines.yml`.
 - `.env.example` and `.gitignore` — `.env` is ignored and never rendered; it survives updates.
 - `.copier-answers.yml` — the saved answers, which `copier update` needs.
 - `CLAUDE.md` — only with `agent_integration=claude`: pointers to the CLI and public contracts.
@@ -80,6 +80,13 @@ the `[hygiene]` folders. Workspace hosts and credentials are never rendered: the
   secret and `GENIE_REHEARSAL_TARGET` variable select the workspace and target. A regression fails the check; the
   stored runs are uploaded as the `genie-benchmarks` artifact. Nothing runs when no agent is affected. See
   [Genie spaces as code](genie-spaces.md#benchmark-in-ci-and-on-a-schedule).
+
+- **`routines.yml`** — a daily schedule and manual dispatch that run the project's due [routines](routines.md): it
+  restores the run ledger from the workflow cache, runs `bricksmith platform sync` and `bricksmith routine run --due`,
+  then `bricksmith routine status --fail-on-overdue`, and saves the ledger even when a step failed. A failed routine
+  and an overdue one both fail the job. It runs in the `routines` environment, which carries the same
+  `DATABRICKS_HOST` variable and `DATABRICKS_TOKEN` secret as the deploy recipe. The rendered `bricksmith.toml` declares
+  `platform-impact` weekly and `finops` and `governance-drift` daily but disabled until their inputs exist.
 
 After the first push, `bricksmith ci doctor` asks GitHub whether the pull-request check is actually required on the
 protected branch; see [CI doctor](ci-doctor.md).
