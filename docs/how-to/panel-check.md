@@ -42,4 +42,6 @@ The report adds `ok`, `strict`, `exit_code` and `counts`.
 | 3 | nothing applied, or `--strict` and at least one entry is `not_verified` |
 
 `not_verified` is always listed and counted, and never read as passed. Use `--strict` in CI. A validator that cannot read
-its input becomes `not_verified` with the reason; the other validators still run.
+its input, for any reason (a missing file, an unreadable contract), becomes `not_verified` with the reason; the other
+validators still run. A relative `--numbers-contract` resolves against `--project`. A consumption read the check cannot
+resolve fails the `consumption` entry (exit 4), as `consumption check` does.

@@ -32,7 +32,7 @@ def _check(args: argparse.Namespace) -> int:
     checks = [
         *consumption_checks(project),
         *fidelity_checks(project, args.sheet),
-        *numbers_checks(args.numbers_contract, (lambda: _numbers_source(args)) if args.live else None),
+        *numbers_checks(args.numbers_contract, (lambda: _numbers_source(args)) if args.live else None, project),
         *report_file_checks(
             args.report_file,
             schema=args.schema,
