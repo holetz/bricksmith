@@ -8,10 +8,11 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from tests.fixtures.app_browser import FirstRenderRetried
+from tests.fixtures.app_browser import NETWORK_CHANGED, FirstRenderRetried, Session, TransportErrorIgnored
 
 if TYPE_CHECKING:
-    from tests.fixtures.app_browser import Session
+    from pathlib import Path
+
     from tests.unit.app.browser.harness import Harness
 
 MODULE = "/static/js/detail.js"
@@ -92,3 +93,68 @@ def test_a_lost_stylesheet_or_read_does_not_reopen_the_page(session: Session, ha
     assert len(sheet) == 1
     assert len(read) >= 1
     assert session.page.locator("#root > *").count() > 0
+
+
+class _Page:
+    """A page that only keeps the listeners the session registers, so a test can fire its events by hand."""
+
+    def __init__(self) -> None:
+        self.handlers: dict[str, Any] = {}
+
+    def on(self, event: str, handler: Any) -> None:  # noqa: ANN401
+        self.handlers[event] = handler
+
+
+class _Context:
+    def __init__(self) -> None:
+        self.page = _Page()
+
+    def new_page(self) -> _Page:
+        return self.page
+
+
+def _stub(tmp_path: Path) -> tuple[Session, _Page]:
+    context = _Context()
+    return Session(context, None, tmp_path), context.page  # type: ignore[arg-type]
+
+
+def _console(page: _Page, text: str, kind: str = "error") -> None:
+    page.handlers["console"](type("Message", (), {"type": kind, "text": text})())
+
+
+def _fail(page: _Page, url: str, error: str) -> None:
+    page.handlers["requestfailed"](type("Request", (), {"url": url, "failure": error})())
+
+
+LINE = f"Failed to load resource: {NETWORK_CHANGED}"
+
+
+def test_a_network_changed_console_error_explained_by_a_failed_request_is_left_out_with_a_warning(
+    tmp_path: Path,
+) -> None:
+    session, page = _stub(tmp_path)
+    _fail(page, "http://127.0.0.1/api/series", NETWORK_CHANGED)
+    _console(page, LINE)
+    with pytest.warns(TransportErrorIgnored, match="ERR_NETWORK_CHANGED"):
+        assert session.console == []
+
+
+def test_the_exemption_stays_as_narrow_as_one_error_per_failed_request(tmp_path: Path) -> None:
+    session, page = _stub(tmp_path)
+    _console(page, LINE)  # no failed request explains it
+    assert session.console == [f"error: {LINE}"]
+    _fail(page, "http://127.0.0.1/api/series", NETWORK_CHANGED)
+    _console(page, LINE)  # one failure explains one of the two
+    _console(page, "Failed to load resource: net::ERR_CONNECTION_RESET")
+    _console(page, LINE, kind="warning")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", TransportErrorIgnored)
+        assert session.console == [
+            f"error: {LINE}",
+            "error: Failed to load resource: net::ERR_CONNECTION_RESET",
+            f"warning: {LINE}",
+        ]
+    _fail(page, "http://127.0.0.1/api/series", "net::ERR_CONNECTION_RESET")  # another transport error explains nothing
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", TransportErrorIgnored)
+        assert len(session.console) == 3
