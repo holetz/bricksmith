@@ -7,7 +7,6 @@ A baseline that cannot be read is ``not_verified`` with the reason, never ``enfo
 
 from __future__ import annotations
 
-import http.client
 import json
 import re
 import subprocess
@@ -17,7 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol
 from urllib.parse import quote, urlsplit
 
-from bricksmith._http import OPENER
+from bricksmith._http import OPENER, HTTPException
 from bricksmith.errors import UsageError
 
 if TYPE_CHECKING:
@@ -105,7 +104,7 @@ class GitHubProvider:
                 return int(response.status), json.loads(response.read().decode("utf-8"))
         except urllib.error.HTTPError as error:
             return int(error.code), None
-        except (urllib.error.URLError, http.client.HTTPException, TimeoutError, ValueError) as error:
+        except (urllib.error.URLError, HTTPException, TimeoutError, ValueError) as error:
             msg = f"cannot read the provider answer: {type(error).__name__}"
             raise OSError(msg) from error
 
