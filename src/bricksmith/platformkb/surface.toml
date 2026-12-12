@@ -1,0 +1,129 @@
+# The Databricks platform surface the library itself uses. tests/unit/platformkb/test_surface_matches_code.py keeps it honest:
+# every `system.<schema>.<table>` and `/api/<version>/` literal in src/bricksmith is listed here, and nothing else is.
+# `stage` is the release stage the library assumes; the billing tables take theirs from bricksmith.billing.tables.STAGE.
+
+[[item]]
+id = "system.billing.usage"
+kind = "system-table"
+stage = "ga"
+terms = ["billable usage system table", "system.billing.usage"]
+used_by = ["bricksmith.billing.tables", "bricksmith.dab.genie_usage", "bricksmith.ops.budgets", "bricksmith.portal.costs"]
+
+[[item]]
+id = "system.billing.list_prices"
+kind = "system-table"
+stage = "ga"
+terms = ["list prices system table", "system.billing.list_prices"]
+used_by = ["bricksmith.billing.tables", "bricksmith.dab.genie_cost", "bricksmith.portal.costs"]
+
+[[item]]
+id = "system.billing.attributed_cost"
+kind = "system-table"
+stage = "beta"
+terms = ["attributed cost system table", "system.billing.attributed_cost"]
+used_by = ["bricksmith.billing.tables", "bricksmith.dab.genie_cost"]
+
+[[item]]
+id = "system.billing.cost"
+kind = "system-table"
+stage = "beta"
+terms = ["system.billing.cost"]
+used_by = ["bricksmith.billing.tables"]
+
+[[item]]
+id = "system.lakeflow.jobs"
+kind = "system-table"
+stage = "ga"
+terms = ["lakeflow system tables", "system.lakeflow.jobs"]
+used_by = ["bricksmith.billing.tables", "bricksmith.portal.costs"]
+
+[[item]]
+id = "system.lakeflow.job_run_timeline"
+kind = "system-table"
+stage = "ga"
+terms = ["system.lakeflow.job_run_timeline"]
+used_by = ["bricksmith.billing.tables", "bricksmith.portal.costs"]
+
+[[item]]
+id = "system.query.history"
+kind = "system-table"
+stage = "ga"
+terms = ["query history system table", "system.query.history"]
+used_by = ["bricksmith.billing.tables", "bricksmith.dab.genie_cost"]
+
+[[item]]
+id = "/api/2.0/genie/agents"
+kind = "rest-path"
+stage = "public-preview"
+terms = ["genie agents api", "/api/2.0/genie/agents"]
+used_by = ["bricksmith.genie.client"]
+
+[[item]]
+id = "/api/2.0/genie/spaces"
+kind = "rest-path"
+stage = "ga"
+terms = ["genie spaces api", "/api/2.0/genie/spaces"]
+used_by = ["bricksmith.dab.genie_import", "bricksmith.genie.client"]
+
+[[item]]
+id = "/api/2.0/mlflow/unity-catalog/model-versions/get"
+kind = "rest-path"
+stage = "ga"
+terms = ["/api/2.0/mlflow/unity-catalog/model-versions/get"]
+used_by = ["bricksmith.portal.models_sdk"]
+
+[[item]]
+id = "/api/2.0/mlflow/unity-catalog/registered-models/get"
+kind = "rest-path"
+stage = "ga"
+terms = ["/api/2.0/mlflow/unity-catalog/registered-models/get"]
+used_by = ["bricksmith.portal.models_sdk"]
+
+[[item]]
+id = "/api/2.0/permissions/budget-policies"
+kind = "rest-path"
+stage = "ga"
+terms = ["budget policies api", "/api/2.0/permissions/budget-policies"]
+used_by = ["bricksmith.dab.budget"]
+
+[[item]]
+id = "/api/2.0/sql/statements"
+kind = "rest-path"
+stage = "ga"
+terms = ["statement execution api", "/api/2.0/sql/statements"]
+used_by = ["bricksmith.portal.panels.costs"]
+
+[[item]]
+id = "/api/2.2/jobs/runs/submit"
+kind = "rest-path"
+stage = "ga"
+terms = ["/api/2.2/jobs/runs/submit", "jobs runs submit api"]
+used_by = ["bricksmith.runner.submit"]
+
+[[item]]
+id = "genie_create_eval_run"
+kind = "sdk-method"
+stage = "public-preview"
+terms = ["genie_create_eval_run", "genie evaluation"]
+used_by = ["bricksmith.dab.genie_quality"]
+
+[[item]]
+id = "genie_get_eval_run"
+kind = "sdk-method"
+stage = "public-preview"
+terms = ["genie_get_eval_run"]
+used_by = ["bricksmith.dab.genie_quality"]
+
+[[item]]
+id = "genie_list_eval_results"
+kind = "sdk-method"
+stage = "public-preview"
+terms = ["genie_list_eval_results"]
+used_by = ["bricksmith.dab.genie_quality"]
+
+[[item]]
+id = "genie_get_eval_result_details"
+kind = "sdk-method"
+stage = "public-preview"
+terms = ["genie_get_eval_result_details"]
+used_by = ["bricksmith.dab.genie_quality"]

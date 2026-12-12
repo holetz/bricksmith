@@ -1,7 +1,7 @@
 ---
 type: how-to
 title: "Platform knowledge"
-description: "How to keep a versioned, offline store of Databricks platform changes with bricksmith platform: declare the release feeds, sync new entries into JSON Lines records, render monthly digests, list, show and search the store, and what the sync refuses."
+description: "How to keep a versioned, offline store of Databricks platform changes with bricksmith platform: declare the release feeds, sync, render, list and search the store, derive the platform surface your project uses, report the impact of releases on it and triage findings."
 resource: "src/bricksmith/platformkb/**"
 timestamp: "2026-12-11T19:10:00-03:00"
 audience: both
@@ -82,7 +82,73 @@ These read the store files only; none needs the network. `render` writes one dig
 stage and then category, and an index; its output is deterministic for a given store. `--frontmatter` adds the front
 matter a knowledge bundle requires to each digest. Every command takes `--json`.
 
+## Surface
+
+The surface is the list of platform things your project depends on. It is the manifest the library ships (system
+tables, SDK methods and features bricksmith itself uses, each naming the modules that use it), plus the items you watch,
+plus one `runtime` item per distinct `spark_version` of your declared job clusters.
+
+```toml
+[[platform.watch]]
+id = "serverless-gpu"
+kind = "feature"          # system-table, rest-path, sdk-method, feature or runtime (default: feature)
+stage = "ga"              # the stage you assume (default: ga)
+terms = ["serverless gpu"]
+used_by = ["my_project.train"]
+```
+
+```bash
+uv run bricksmith platform surface          # the full surface, with who uses each item
+uv run bricksmith platform surface --json
+```
+
+## Impact
+
+```bash
+uv run bricksmith platform impact                   # stored records of the last 30 days against the surface
+uv run bricksmith platform impact --since 2026-11-01
+uv run bricksmith platform impact --window-days 90 --json
+```
+
+A record matches an item when a `terms` phrase appears, case-insensitively and as a whole phrase, in the record's
+title, categories or excerpt. The match is deliberately simple and over-reports; triage is how you close a false hit.
+Each finding has a class, a severity and a code, and lists the record, the surface item and the modules in `used_by`:
+
+| Code | Class | Rule | Severity |
+| --- | --- | --- | --- |
+| `PK001` | `deprecation` | deprecation, end of support, removal or retirement wording on a surface term | high |
+| `PK002` | `behavior-change` | "breaking", "no longer", "now requires" or similar wording on a surface term | high |
+| `PK003` | `stage-change` | the record's stage differs from the stage the item assumes | medium |
+| `PK004` | `coming` | an upcoming (`whatscoming`) record that names a surface term | medium |
+| `PK005` | `runtime` | a Databricks Runtime newer than every runtime your jobs declare | low |
+| `PK006` | `mention` | a surface term mentioned with none of the above | low |
+
+`impact` reads the store only and needs no network. It exits 4 (`validation_error`) while an untriaged high finding
+remains, so it can gate a pipeline; otherwise it exits 0.
+
+## Triage
+
+A finding is settled once, in `<dir>/triage.jsonl`, one line per record and item with a decision, a note and a date.
+Commit it with the code: the file is the review trail.
+
+```bash
+uv run bricksmith platform impact --ack <record id> --note "no cluster uses it"            # decision: ack
+uv run bricksmith platform impact --ack <record id> --decision action --note "spec 123"    # a change is planned
+uv run bricksmith platform impact --ack-all-before 2026-11-01                              # clear an old backlog
+```
+
+`--ack` needs `--note`. A settled pair leaves the exit decision and is listed under "triaged" in the report. A triage
+line is never rewritten; a later finding for another record is new.
+
+## Check it on a schedule
+
+The `platform-impact` routine runs the same report through the routines runner (see [routines](routines.md)). It
+returns `failed` on an untriaged high finding, `attention` on lower ones, and `unknown` when the store is empty or its
+newest record is older than `stale_days` (14), so a store nobody syncs does not read as healthy. Options under
+`[routines.platform-impact] options` are `window_days` (30) and `stale_days` (14).
+
 ## Scope
 
-The store records what the platform announced. It does not decide what a change means for your project, and it does
-not schedule the sync: run it when you want to know, and review the diff.
+The store records what the platform announced, and the impact report matches those records to what your project
+declares and derives. It does not read your code beyond that surface, so an item you never list is never reported. It
+does not schedule the sync: run `platform sync` when you want to know, or from your own scheduler, and review the diff.

@@ -14,6 +14,7 @@ if TYPE_CHECKING:
 #: Later routines add one line each; the function is imported on use, never at discovery.
 BUILTINS: dict[str, str] = {
     "doctor": "bricksmith.routines.registry:doctor",
+    "platform-impact": "bricksmith.platformkb.routine:platform_impact",
 }
 
 

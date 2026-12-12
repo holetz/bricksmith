@@ -1,22 +1,25 @@
-"""The ``platform`` command group: ``sync``, ``render``, ``list``, ``show`` and ``search``.
+"""The ``platform`` command group: ``sync``, ``render``, ``list``, ``show``, ``search``, ``surface`` and ``impact``.
 
 Only ``sync`` reads the network, and only without ``--from-file``. Every other command reads the store files offline.
 A feed that is refused (a ``DOCTYPE``, an entity, a size over the cap, a non-HTTPS URL, a failed read) fails the whole
-sync with exit 4 and writes nothing.
+sync with exit 4 and writes nothing. ``impact`` exits 4 while an untriaged high finding remains.
 """
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.cli.common import emit, global_parent
-from bricksmith.errors import EXIT_OK, UsageError, ValidationError
+from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
 from bricksmith.platformkb import feeds
 from bricksmith.platformkb.config import KINDS, PlatformConfig, Source, load_config
+from bricksmith.platformkb.impact import WINDOW_DAYS, build_report, classify, render_text
 from bricksmith.platformkb.model import STAGES, Record
 from bricksmith.platformkb.render import render
 from bricksmith.platformkb.store import Store, month_of, search
+from bricksmith.platformkb.surface import project_surface
+from bricksmith.platformkb.triage import DECISIONS, Triage, TriageEntry
 
 if TYPE_CHECKING:
     import argparse
@@ -128,11 +131,53 @@ def _search(args: argparse.Namespace) -> int:
     return _listing(args, search(Store(_config(args).dir).load(), " ".join(args.query)))
 
 
+def _surface(args: argparse.Namespace) -> int:
+    items = project_surface(args.project)
+    lines = [f"{item.kind:<12} {item.stage:<15} {item.id}  <- {', '.join(item.used_by) or '-'}" for item in items]
+    emit(args, {"count": len(items), "items": [item.to_dict() for item in items]}, "\n".join(lines))
+    return EXIT_OK
+
+
+def _triage_findings(args: argparse.Namespace, store: Store, triage: Triage, today: str) -> None:
+    """Write the triage lines ``--ack`` and ``--ack-all-before`` ask for, over every stored record."""
+    if args.ack and not args.note:
+        msg = "--ack needs --note, the reason the finding is settled"
+        raise UsageError(msg)
+    if not args.ack and not args.ack_all_before:
+        return
+    findings = classify(store.load(), project_surface(args.project))
+    settled = triage.load()
+    open_pairs = [f for f in findings if f.pair not in settled]
+    if args.ack:
+        record = store.find(args.ack)
+        chosen = [f for f in open_pairs if f.record.id == record.id]
+        if not chosen and not any(f.record.id == record.id for f in findings):
+            msg = f"record {record.id} has no finding on the project's platform surface"
+            raise ValidationError(msg)
+        note = args.note
+    else:
+        date.fromisoformat(args.ack_all_before)
+        chosen = [f for f in open_pairs if f.record.published < args.ack_all_before]
+        note = args.note or f"backlog acknowledged before {args.ack_all_before}"
+    triage.append(TriageEntry(f.record.id, f.item.id, args.decision, note, today) for f in chosen)
+
+
+def _impact(args: argparse.Namespace) -> int:
+    config = _config(args)
+    today = _today(args)
+    store, triage = Store(config.dir), Triage(config.dir)
+    _triage_findings(args, store, triage, today)
+    since = args.since or (date.fromisoformat(today) - timedelta(days=args.window_days)).isoformat()
+    report = build_report(store.load(), project_surface(args.project), triage.load(), since=since)
+    emit(args, report.to_dict(), render_text(report))
+    return EXIT_VALIDATION if report.blocking else EXIT_OK
+
+
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
-    """Register ``platform sync|render|list|show|search``."""
+    """Register ``platform sync|render|list|show|search|surface|impact``."""
     group = subparsers.add_parser(
         "platform",
-        help="the platform knowledge store: sync release feeds, render, list, show, search",
+        help="the platform knowledge store: sync release feeds, render, list, show, search, surface, impact",
         parents=[global_parent()],
     )
     commands = group.add_subparsers(dest="command", required=True)
@@ -173,3 +218,25 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         "--limit", type=int, default=DEFAULT_LIMIT, help=f"most records shown (default: {DEFAULT_LIMIT})"
     )
     found.set_defaults(handler=_search)
+
+    surface = command("surface", "print the platform surface the project uses: the library's plus the project's own")
+    surface.set_defaults(handler=_surface)
+
+    impact = command("impact", "match the stored records against the surface and report what touches the project")
+    impact.add_argument("--since", help="only records published on or after this date, yyyy-mm-dd")
+    impact.add_argument(
+        "--window-days",
+        type=int,
+        default=WINDOW_DAYS,
+        help=f"read records from this many days before today (default: {WINDOW_DAYS})",
+    )
+    impact.add_argument("--today", help="the date the window counts back from and triage lines carry (default: today)")
+    impact.add_argument("--ack", metavar="RECORD", help="triage every finding of this record id (or unique prefix)")
+    impact.add_argument("--note", help="why the finding is settled; required with --ack")
+    impact.add_argument(
+        "--decision", choices=DECISIONS, default="ack", help="the triage decision written (default: ack)"
+    )
+    impact.add_argument(
+        "--ack-all-before", metavar="DATE", help="triage every open finding of a record published before this date"
+    )
+    impact.set_defaults(handler=_impact)
