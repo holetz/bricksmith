@@ -362,6 +362,24 @@ def test_segment_runs_record_a_partial_period_until_a_full_run(tmp_path: Path) -
     assert ledger_of(root) == {}
 
 
+def test_a_staged_run_leaves_the_partial_ledger_untouched(tmp_path: Path) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    io = InMemoryTableIO({RAW: list(ROWS)})
+    key = f"{REGION}@2026-04-30"
+    assert run_entrypoint(["--project", str(root), *ONLY_REGION, "--segment", "region=north"], table_io=io) == EXIT_OK
+    before = ledger_of(root)
+    assert before == {key: {"region": ("north",)}}
+    assert run_entrypoint(["--project", str(root), *ONLY_REGION, "--stage"], table_io=io) == EXIT_OK
+    assert ledger_of(root) == before
+
+
+@pytest.mark.parametrize("command", [["run", "plan"], ["run", "apply"]])
+def test_segment_does_not_combine_with_stage(tmp_path: Path, command: list[str]) -> None:
+    root = write_project(tmp_path, READS_PROJECT)
+    args = [*command, "--project", str(root), "--period", "2026-04-15", "--segment", "region=north", "--stage"]
+    assert main(args) == EXIT_USAGE
+
+
 def test_a_dry_run_records_nothing(tmp_path: Path) -> None:
     root = write_project(tmp_path, READS_PROJECT)
     io = InMemoryTableIO({RAW: list(ROWS)})

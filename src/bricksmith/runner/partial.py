@@ -285,13 +285,17 @@ def record_partial_periods(plan: Plan, report: RunReport, ledger: PartialStore) 
     """Update ``ledger`` from a run of ``plan``; return the partial periods it holds for this run's tasks.
 
     A period task that succeeded in a segment rerun adds its values to its ``task_id@period`` entry; one
-    that succeeded in a full run removes the entry. Only the keys that change are saved, and nothing is
-    written when none does.
+    that succeeded in a full run removes the entry. A staged entry wrote only staging tables and is ignored.
+    Only the keys that change are saved, and nothing is written when none does.
     """
     succeeded = {result.task_id for result in report.results if result.state == SUCCEEDED}
     if not succeeded:
         return ()
-    done = [e for e in plan.entries if e.task_id in succeeded and e.period is not None and e.targets]
+    done = [
+        e
+        for e in plan.entries
+        if e.task_id in succeeded and e.period is not None and e.targets and not any(t.staged_from for t in e.targets)
+    ]
     if not done:
         return ()
     recorded = ledger.read()
