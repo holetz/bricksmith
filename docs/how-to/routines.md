@@ -102,7 +102,7 @@ project's own code.
 
 ```bash
 uv run bricksmith routine list                       # every routine, cadence and implementation
-uv run bricksmith routine plan doctor                # what it reads and writes; nothing runs
+uv run bricksmith routine plan doctor                # what it reads and writes, including what `apply = true` would change; nothing runs
 uv run bricksmith routine run doctor                 # one routine
 uv run bricksmith routine run --all                  # every enabled routine
 uv run bricksmith routine run --due --notify         # the overdue ones, with alerts

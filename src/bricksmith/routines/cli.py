@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, UsageError, ValidationError
@@ -65,18 +65,54 @@ def _list(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+class ApplyEffect(NamedTuple):
+    """What a routine does to the workspace when its ``apply`` option is true."""
+
+    writes: str
+    destructive: str = ""
+
+
+#: Routines that act under ``apply = true``, by implementation path (so a ``use`` alias is classified the same way).
+APPLY_EFFECTS: dict[str, ApplyEffect] = {
+    "bricksmith.evolution.routine:maintenance": ApplyEffect("runs the due table maintenance steps in the workspace"),
+    "bricksmith.sandbox.routine:sandbox_sweep": ApplyEffect(
+        "drops the expired and untagged sandbox objects from the workspace",
+        "drops the expired and untagged sandbox objects",
+    ),
+    "bricksmith.ops.backup_routine:code_backup": ApplyEffect("writes the code backup archives to the volume"),
+}
+
+
+def _applies(spec: RoutineSpec) -> bool:
+    apply = spec.options.get("apply", False)
+    if not isinstance(apply, bool):
+        msg = f"{spec.name} option apply must be true or false"
+        raise ValidationError(msg)
+    return apply
+
+
 def _plan(args: argparse.Namespace) -> int:
     spec = _named(load_routines(args.project), args.name)
     ledger = str(Path(args.project) / LEDGER_PATH)
+    effect = APPLY_EFFECTS.get(spec.implementation) if _applies(spec) else None
+    writes = [ledger, *([effect.writes] if effect else [])]
+    destructive = [effect.destructive] if effect and effect.destructive else []
     payload = {
+        "apply": effect is not None,
+        "destructive": destructive,
         "ledger": ledger,
-        "read_only": True,
+        "read_only": effect is None,
         "routine": spec.to_dict(),
-        "writes": [ledger],
+        "writes": writes,
     }
+    reads = (
+        "changes nothing in it"
+        if effect is None
+        else f"APPLY: {effect.writes}" + (" (destructive)" if destructive else "")
+    )
     text = (
         f"routine {spec.name} ({spec.implementation}), every {spec.every_text}\n"
-        f"  reads  the project at {args.project} through the routine's own checks; changes nothing in it\n"
+        f"  reads  the project at {args.project} through the routine's own checks; {reads}\n"
         f"  writes one line to {ledger}\n"
         f"  alerts findings at or above {spec.severity} when run with --notify"
     )
