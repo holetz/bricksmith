@@ -226,6 +226,17 @@ def _priced(row: Mapping[str, Any]) -> bool:
     return str(flag).lower() not in ("false", "0")
 
 
+def unpriced_of(row: Mapping[str, Any]) -> float:
+    """Return the quantity of ``row`` with no list price: its ``unpriced_quantity``, else the old rule.
+
+    A row without the column (stored before it existed) is wholly unpriced when it is not priced, else not at all.
+    """
+    carried = row.get("unpriced_quantity")
+    if carried is not None and carried != "":
+        return _num(carried)
+    return 0.0 if _priced(row) else _num(row.get("quantity"))
+
+
 def main_currency(rows: Sequence[Mapping[str, Any]]) -> str:
     """Return the currency carrying the most list cost (the first seen on a tie); ``""`` when none is priced."""
     money: dict[str, float] = defaultdict(float)
@@ -364,14 +375,14 @@ def _budgets(rows: Sequence[Mapping[str, Any]], currency: str, config: CostsConf
 
 def _unpriced(rows: Sequence[Mapping[str, Any]], config: CostsConfig) -> Rule:
     limit = f"<= {config.unpriced_max_quantity:g}"
-    unpriced = [r for r in rows if not _priced(r)]
-    quantity = sum(_num(r.get("quantity")) for r in unpriced)
+    unpriced = [r for r in rows if unpriced_of(r)]
+    quantity = sum(unpriced_of(r) for r in unpriced)
     value = f"{_round(quantity):g} unpriced"
     if quantity <= config.unpriced_max_quantity:
         return Rule("FO005", OK, value, limit)
     by_sku: dict[str, float] = defaultdict(float)
     for row in unpriced:
-        by_sku[str(row.get("sku_name") or row.get("usage_unit") or "unknown")] += _num(row.get("quantity"))
+        by_sku[str(row.get("sku_name") or row.get("usage_unit") or "unknown")] += unpriced_of(row)
     findings = tuple(
         Finding("FO005", FAIL, sku, f"{_round(amount):g} of usage has no list price; threshold {limit}")
         for sku, amount in sorted(by_sku.items())
@@ -450,4 +461,5 @@ __all__ = [
     "day_of",
     "main_currency",
     "run_checks",
+    "unpriced_of",
 ]
