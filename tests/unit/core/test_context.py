@@ -180,6 +180,8 @@ def test_blank_slot_with_comment_does_not_shadow_lower_layer() -> None:
         "https://dapiSECRET@h.example.com",
         "SECRET@h.cloud.databricks.com",
         "https:SECRET@h.cloud.databricks.com",
+        "https://u:dapiSECRET@[RAWVALUE]",
+        "https://u:dapiSECRET@[h",
     ],
 )
 def test_normalize_host_refuses_userinfo_without_echo(host: str) -> None:
@@ -187,10 +189,13 @@ def test_normalize_host_refuses_userinfo_without_echo(host: str) -> None:
         normalize_host(host)
     assert "SECRET" not in str(err.value)
     assert "dapi" not in str(err.value)
+    assert "RAWVALUE" not in str(err.value)
+    assert "[h" not in str(err.value)
 
 
 @pytest.mark.parametrize(
-    "host", ["http://RAWVALUE.example.com", "RAWVALUE.example.com", "https://h.example.com/RAWVALUE"]
+    "host",
+    ["http://RAWVALUE.example.com", "RAWVALUE.example.com", "https://h.example.com/RAWVALUE", "https://[RAWVALUE]"],
 )
 def test_normalize_host_shape_error_does_not_echo(host: str) -> None:
     with pytest.raises(ConfigError) as err:
