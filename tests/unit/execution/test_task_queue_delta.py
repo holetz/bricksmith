@@ -30,6 +30,7 @@ WORKER = textwrap.dedent(
     """
     import json
     import sys
+    import time
     from pathlib import Path
 
     from delta import configure_spark_with_delta_pip
@@ -51,7 +52,14 @@ WORKER = textwrap.dedent(
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     )
-    spark = configure_spark_with_delta_pip(builder).getOrCreate()
+    for attempt in range(3):  # the gateway can exit at start before any queue work; retry only that error
+        try:
+            spark = configure_spark_with_delta_pip(builder).getOrCreate()
+            break
+        except Exception as error:
+            if "JAVA_GATEWAY_EXITED" not in str(error) or attempt == 2:
+                raise
+            time.sleep(2 * (attempt + 1))
     spark.sparkContext.setLogLevel("ERROR")
     context = ExecutionContext(environment="test", parameters={})
     plan = build_plan(load_graph(root, context=context))
@@ -133,6 +141,7 @@ def start(root: Path, *args: str) -> subprocess.Popen[str]:
         stderr=subprocess.PIPE,
         text=True,
         start_new_session=True,
+        env={**os.environ, "SPARK_LOCAL_IP": "127.0.0.1"},
     )
 
 
