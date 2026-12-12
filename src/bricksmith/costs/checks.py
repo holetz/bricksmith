@@ -320,8 +320,7 @@ def _waste(
 ) -> Rule:
     limit = f"<= {config.waste_max_share:.0%}"
     if wasted is None:
-        detail = "no wasted-runs rows were given"
-        return Rule("FO003", UNKNOWN, "no wasted rows", limit, (Finding("FO003", UNKNOWN, "wasted", detail),))
+        return Rule("FO003", UNKNOWN, "no wasted-runs rows given", limit)
     jobs = sum(_num(r.get("list_cost")) for r in rows if _in(r, currency) and r.get("resource_kind") == "job")
     burned = sum(_num(r.get("list_cost")) for r in wasted if _in(r, currency))
     share = 1.0 if not jobs and burned else _share(burned, jobs)
