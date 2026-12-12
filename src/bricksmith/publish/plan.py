@@ -215,7 +215,8 @@ class DestinationRecord:
     """What publication did to one destination, with the version to return it to.
 
     ``previous_version`` is ``None`` when the consumed table did not exist before publication; ``undo``
-    is the statement that would finish an undo that failed.
+    is the statement that would finish an undo that failed. ``published_version`` is the version the swap
+    produced, so a rollback can tell whether the table moved on; ``None`` in a record that predates it.
     """
 
     consumed: str
@@ -225,6 +226,7 @@ class DestinationRecord:
     state: str = PENDING
     error: str = ""
     undo: str = ""
+    published_version: int | None = None
 
     def to_dict(self) -> dict[str, object]:
         """Return the serializable form; ``error`` and ``undo`` appear only when set."""
@@ -239,12 +241,15 @@ class DestinationRecord:
             data["error"] = self.error
         if self.undo:
             data["undo"] = self.undo
+        if self.published_version is not None:
+            data["published_version"] = self.published_version
         return data
 
     @classmethod
     def from_dict(cls, data: Mapping[str, Any]) -> DestinationRecord:
         """Rebuild a destination record from :meth:`to_dict` output."""
         version = data.get("previous_version")
+        published = data.get("published_version")
         return cls(
             str(data["consumed"]),
             str(data["staging"]),
@@ -253,6 +258,7 @@ class DestinationRecord:
             str(data["state"]),
             str(data.get("error", "")),
             str(data.get("undo", "")),
+            None if published is None else int(published),
         )
 
 

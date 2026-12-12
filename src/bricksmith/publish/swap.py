@@ -102,7 +102,7 @@ def publish(
             LOG.warning("publishing %s failed; undoing the group: %s", item.consumed, error)
             record = replace(record, error=f"{item.consumed}: {_message(error)}")
             return _undo(record, index, backend, emit)
-        record = record.with_destination(index, state=PUBLISHED)
+        record = record.with_destination(index, state=PUBLISHED, published_version=_produced(backend, item.consumed))
         emit(record)
     record = replace(record, outcome=PUBLISHED)
     if drop_staging:
@@ -150,6 +150,14 @@ def _prepare(plan: PublishPlan, backend: Publisher, min_retention_days: int | No
             raise PlanError(msg)
         items.append(DestinationRecord(d.consumed, d.staging, d.task_id, version))
     return PublishRecord(plan.plan_fingerprint, plan.group, PUBLISHING, tuple(items))
+
+
+def _produced(backend: Publisher, consumed: str) -> int | None:
+    """Return the version a swap just produced, or ``None`` when it cannot be read (a rollback then needs force)."""
+    try:
+        return backend.version(consumed)
+    except Exception:  # noqa: BLE001 - an unreadable version never fails a publication that already swapped
+        return None
 
 
 def _moved(backend: Publisher, item: DestinationRecord) -> bool:
@@ -208,8 +216,37 @@ def check_rollbackable(record: PublishRecord) -> None:
         raise PlanError(msg)
 
 
+def drifted(record: PublishRecord, backend: Publisher) -> dict[int, str]:
+    """Map the index of each ``published`` destination a later change moved to the reason a rollback would refuse it.
+
+    A destination is drifted when its current version is not the one the publication produced, or when the record
+    carries no such version (it predates the field) or the current version cannot be read.
+    """
+    found: dict[int, str] = {}
+    for index, item in enumerate(record.destinations):
+        if item.state != PUBLISHED:
+            continue
+        if item.published_version is None:
+            found[index] = f"{item.consumed}: the record has no published version to compare with"
+            continue
+        try:
+            current = backend.version(item.consumed)
+        except Exception as error:  # noqa: BLE001 - an unreadable version is refused rather than trusted
+            found[index] = f"{item.consumed}: its current version cannot be read ({_message(error)})"
+            continue
+        if current != item.published_version:
+            found[index] = (
+                f"{item.consumed}: now at version {current}, but the publication produced {item.published_version}"
+            )
+    return found
+
+
 def rollback(
-    record: PublishRecord, backend: Publisher, *, on_record: Callable[[PublishRecord], None] | None = None
+    record: PublishRecord,
+    backend: Publisher,
+    *,
+    on_record: Callable[[PublishRecord], None] | None = None,
+    force: bool = False,
 ) -> PublishRecord:
     """Return every published destination of ``record`` to its recorded version, newest first; return the new record.
 
@@ -217,8 +254,17 @@ def rollback(
     ``undo_failed`` (retried); the others are left as they are. A failing restore is recorded with the statement
     that finishes it by hand and the rest still run. A record whose outcome is ``rolled_back`` has nothing to undo,
     and one still ``publishing`` was left by a process that died, with states nobody can trust: both are refused.
+    A ``published`` destination whose current version is not the one the publication produced (a later publication
+    or write moved it, or the record predates ``published_version``) refuses the whole rollback before any restore,
+    unless ``force``.
     """
     check_rollbackable(record)
+    if not force and (moved := drifted(record, backend)):
+        msg = (
+            "the tables changed after this publication, so a rollback would discard newer data "
+            f"(nothing restored; pass force to restore anyway): {'; '.join(moved.values())}"
+        )
+        raise PlanError(msg)
     emit = on_record or (lambda _record: None)
     for index in reversed(range(len(record.destinations))):
         if record.destinations[index].state in ROLLBACKABLE:
