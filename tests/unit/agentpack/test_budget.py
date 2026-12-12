@@ -20,7 +20,7 @@ def test_the_shipped_pack_and_tool_catalog_are_within_budget() -> None:
 
 def test_the_measures_cover_the_real_files_and_tools() -> None:
     pack = measure_pack(shipped_pack())
-    assert len(pack) == 16
+    assert len(pack) == 21
     assert all(size > 0 for size in pack.values())
     assert len(shipped_catalog()) >= 10
 

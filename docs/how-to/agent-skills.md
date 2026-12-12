@@ -1,7 +1,7 @@
 ---
 type: how-to
 title: "Agent skills"
-description: "How to write router skills over the public CLI, check them with bricksmith agents lint and install them in Claude Code, OpenCode, Codex and VS Code with bricksmith agents install: shapes, rules AP001–AP012, budgets and the five shipped skills."
+description: "How to write router skills over the public CLI, check them with bricksmith agents lint and install them in Claude Code, OpenCode, Codex and VS Code with bricksmith agents install: shapes, rules AP001–AP012, budgets and the six shipped skills."
 resource: "src/bricksmith/agentpack/**"
 timestamp: "2026-12-08T13:00:00-03:00"
 audience: both
@@ -80,7 +80,7 @@ and the command parser only; it runs none of the commands.
 
 ## The shipped pack
 
-The library ships five skills as package data under `bricksmith/agentpack/skills/`:
+The library ships six skills as package data under `bricksmith/agentpack/skills/`:
 
 | Skill | Flows |
 | --- | --- |
@@ -89,6 +89,7 @@ The library ships five skills as package data under `bricksmith/agentpack/skills
 | `bricksmith-diagnose` | `run-report`, `job-run` ([operations](operations.md)) |
 | `bricksmith-registry` | `check`, `suggest`, `debt` ([registry](registry.md)) |
 | `bricksmith-panel-check` | `check` ([panel check](panel-check.md)) |
+| `bricksmith-sustain` | `weekly-pass`, `platform-impact`, `cost-investigation`, `genie-incident` ([routines](routines.md), [platform knowledge](platform-knowledge.md), [FinOps](finops.md), [Genie runbooks](genie-runbooks.md)) |
 
 A test lints the pack against the current parser, so renaming a command or a flag fails in the same change.
 Installing the pack into an agent harness is `bricksmith agents install`, below.
@@ -160,9 +161,9 @@ not runtime token accounting) and `check_budgets` measures the shipped pack and 
 | BG001 | one flow file | 900 |
 | BG002 | one router (`SKILL.md`) | 750 |
 | BG003 | one skill, router plus flows | 2,600 |
-| BG004 | the whole pack | 8,500 |
+| BG004 | the whole pack | 9,500 |
 | BG005 | one tool entry | 1,100 |
-| BG006 | the whole tool catalog | 6,500 |
+| BG006 | the whole tool catalog | 9,500 |
 
 Each finding names the item, its size and its budget. The test suite runs the check, so an addition that crosses a
 limit fails in the same change; raise the constant in `budget.py` only in a reviewed change that says why. The line

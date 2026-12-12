@@ -1,0 +1,1 @@
+The MCP server gains four read-only tools (`routine_status`, `platform_search`, `cost_overview`, `runs_recent`) and the agent pack a `bricksmith-sustain` router skill with the flows weekly pass, platform impact, cost investigation and Genie incident; the pack and tool-catalog context budgets grow to 9,500 characters each to carry them.

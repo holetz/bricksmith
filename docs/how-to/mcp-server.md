@@ -56,6 +56,10 @@ CLI. Use a profile whose principal has read-only grants; the server never broade
 | `table_profile` | profile, warehouse | rows of `table` inside the slice and, per column (all, or `columns`, at most 40): nulls, distinct, min and max (min and max and distinct are skipped for arrays, maps, structs and binaries) |
 | `table_compare` | profile, warehouse | two tables inside the slice joined on `keys` (null-safe): row counts, keys on one side only, matched rows, and per column (all common, or `columns`, at most 20) how many matched rows differ, with up to 10 differing keys; keys should be unique per side |
 | `table_export` | profile, warehouse, write access to the volume | previews, or with `apply` writes, the first `limit` rows (default 10 000, max 100 000) of `table` inside the slice as a new CSV file at `path` of `volume` |
+| `routine_status` | project | the routines `bricksmith.toml` declares, each with its last run, last state and overdue flag from the routine ledger; `name` narrows it to one. No declared routine or no ledger answers `{"state": "unknown", "reason": ...}` |
+| `platform_search` | project | the stored [platform records](platform-knowledge.md) newest first (at most 50), by `query` words and `since` date; with `impact` true, also the findings on the project's platform surface that nobody triaged. An empty store answers `unknown` |
+| `cost_overview` | profile, warehouse, `[costs] table` | the list-price spend of the last `window_days` (1..366, default 30) of the project cost table, grouped `by` `attribution` (default), `sku` or `day`, read inside the slice with a fixed statement. A missing table, warehouse or usage answers `unknown` |
+| `runs_recent` | profile, `bundle.name` in `databricks.yml` | the recent runs of the bundle's jobs, newest first, at most `limit` (1..50, default 50): run and job ids, job name, start, duration and result state; `job` and `state` filter. No parameters or logs: diagnose one run with `run_diagnosis` |
 | `genie_ask` | profile | one question to a Genie `agent_id`: in `mode` `chat` (default), the answer text with the SQL and statement of each query; in `agent`, the report with its citations and steps. `conversation_id` follows up |
 | `genie_agents` | profile | every Genie agent the principal can see: id, title and description |
 | `genie_last_benchmark` | profile | the newest benchmark evaluation run of an `agent_id`: status, time, who ran it, and the counts of questions, done, correct and needing review; `run` is null when there is none |
@@ -68,7 +72,7 @@ server keeps running.
 ### The execution slice
 
 A project that declares a [`[slice]`](running.md) reads and writes only the rows of the selected values. The server
-honors it in every tool that reads the rows of a table: `table_profile`, `table_compare` and `table_export` read each
+honors it in every tool that reads the rows of a table: `table_profile`, `table_compare`, `table_export` and `cost_overview` read each
 declared table through a filter on its slice column (found by the name given, or by the table's logical or physical
 name in the project graph), and the answer carries the slice (`region=north,south`).
 Names match in any case and any qualification: `orders`, `shop.orders` and `MAIN.shop.orders` all reach a table

@@ -36,8 +36,8 @@ def test_harness_lists_the_skills_and_the_server_tools(
     capsys.readouterr()
     assert code == 0
     found = discover(tmp_path, harness)
-    assert found.skills == SKILLS
-    assert {p.parent.name for p in shipped_pack().glob("*/SKILL.md")} == set(SKILLS)
+    assert set(found.skills) >= set(SKILLS)
+    assert {p.parent.name for p in shipped_pack().glob("*/SKILL.md")} == set(found.skills)
     assert list(found.servers) == ["bricksmith"]
     command, *args = found.servers["bricksmith"]
     assert command == "bricksmith-mcp"

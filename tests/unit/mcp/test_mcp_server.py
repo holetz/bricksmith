@@ -229,6 +229,12 @@ def test_parser_defaults_to_the_current_directory() -> None:
     assert {t.name for t in build_tools(args)} >= {"graph_lookup", "lineage_lookup", "catalog_lookup"}
 
 
+def test_the_server_registers_the_sustainment_tools_as_read_only() -> None:
+    tools = {t.name: t for t in build_tools(build_parser().parse_args([]))}
+    assert {"routine_status", "platform_search"} <= set(tools)
+    assert all(tools[name].describe()["annotations"]["readOnlyHint"] for name in ("routine_status", "platform_search"))
+
+
 def test_the_new_options_reach_the_tools_and_the_usage_log(tmp_path: Path) -> None:
     from bricksmith.mcp.usage import UsageLog  # noqa: PLC0415
 
