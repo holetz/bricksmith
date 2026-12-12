@@ -1,0 +1,1 @@
+A workspace host with a malformed bracketed part (such as `https://[x]`) is refused with a `ConfigError` instead of an unexpected `ValueError`, and neither the credential nor the bracketed text is printed.
