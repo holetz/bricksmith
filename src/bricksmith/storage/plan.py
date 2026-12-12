@@ -169,7 +169,7 @@ def _key_steps(keys: Sequence[str], label: str = "keys") -> list[Step]:
 
 
 def _primary_key_steps(spec: WriteSpec, cols: Sequence[str]) -> list[Step]:
-    """Return the null and uniqueness checks of the declared primary key, unless the strategy checks its keys already (overwrite and static_refresh never do)."""
+    """Return the null and uniqueness checks of the declared primary key, unless the strategy checks it already."""
     definition = spec.definition
     if definition is None or not definition.primary_key or not spec.enforce_primary_key:
         return []
