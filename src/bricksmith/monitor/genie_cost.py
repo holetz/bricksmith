@@ -13,8 +13,10 @@ names the last complete day.
 from __future__ import annotations
 
 import math
+import tomllib
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ValidationError
@@ -78,6 +80,52 @@ def budgets_from(items: Sequence[Mapping[str, Any]]) -> tuple[GenieBudget, ...]:
         msg = f"one budget per agent; declared twice: {', '.join(twice)}"
         raise ValidationError(msg)
     return tuple(budgets)
+
+
+_BUDGET_KEYS = frozenset({"monthly", "thresholds"})
+
+
+def load_budgets(project: Path | str = ".") -> tuple[GenieBudget, ...]:
+    """Return the budgets of ``[genie.budgets.<agent>]`` in ``bricksmith.toml`` (``monthly``, ``thresholds``).
+
+    The key is the declared agent key (or a space id); a missing file or table declares none, and an unknown key or a
+    bad value is a :class:`ValidationError` naming the table.
+    """
+    from bricksmith.tasks.project import PROJECT_FILE  # noqa: PLC0415 - loaded where used
+
+    path = Path(project) / PROJECT_FILE
+    if not path.is_file():
+        return ()
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except tomllib.TOMLDecodeError as error:
+        msg = f"{PROJECT_FILE} is not valid TOML: {error}"
+        raise ValidationError(msg) from None
+    genie = data.get("genie", {})
+    table = genie.get("budgets", {}) if isinstance(genie, dict) else None
+    if not isinstance(table, dict):
+        msg = f"{PROJECT_FILE}: [genie] and [genie.budgets] must be tables"
+        raise ValidationError(msg)
+    items = []
+    for agent, entry in table.items():
+        where = f"{PROJECT_FILE}: [genie.budgets.{agent}]"
+        if not isinstance(entry, dict) or "monthly" not in entry:
+            msg = f"{where} must be a table with a monthly budget"
+            raise ValidationError(msg)
+        unknown = sorted(set(entry) - _BUDGET_KEYS)
+        if unknown:
+            msg = f"{where}: unknown keys {', '.join(unknown)}; expected {', '.join(sorted(_BUDGET_KEYS))}"
+            raise ValidationError(msg)
+        thresholds = entry.get("thresholds", DEFAULT_THRESHOLDS)
+        if not isinstance(thresholds, list | tuple):
+            msg = f"{where}: thresholds must be a list of fractions"
+            raise ValidationError(msg)
+        items.append({"agent": agent, "monthly": entry["monthly"], "thresholds": tuple(thresholds)})
+    try:
+        return budgets_from(items)
+    except ValidationError as error:
+        msg = f"{PROJECT_FILE}: [genie.budgets]: {error.message}"
+        raise ValidationError(msg) from None
 
 
 def _day(value: object) -> date | None:
@@ -293,5 +341,6 @@ __all__ = [
     "budgets_from",
     "cost_measurements",
     "daily_rows",
+    "load_budgets",
     "monitor_genie_cost",
 ]
