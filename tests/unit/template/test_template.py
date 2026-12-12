@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 
+from bricksmith.doctor import RETIRED_KEYS
 from bricksmith.routines.config import load_routines
 
 TEMPLATE = Path(__file__).resolve().parents[3] / "template"
@@ -114,6 +115,7 @@ def test_each_recipe_parses_names_its_commands_and_pins_its_actions(name: str) -
     assert "DATABRICKS_HOST: ${{ vars." in text or name != "deploy.yml"
     assert "WORKSPACE_HOST: ${{ vars." in text or name != "genie-benchmarks.yml"
     assert "dapi" not in text
+    assert not set(RETIRED_KEYS) & set(re.findall(r"[A-Z][A-Z0-9_]+", text)), name
 
 
 def test_deploy_recipe_previews_unless_asked_and_runs_the_guard_before_the_plan() -> None:
@@ -362,3 +364,10 @@ def test_update_keeps_edited_tasks_and_the_local_env(tmp_path: Path) -> None:
     assert "# edited by the project" in task.read_text(encoding="utf-8")
     assert (project / ".env").read_text(encoding="utf-8") == "BRICKSMITH_TARGET=local\n"
     assert "Updated by template v2." in (project / "README.md").read_text(encoding="utf-8")
+
+
+def test_hygiene_folders_declare_the_platform_store_the_routines_commit() -> None:
+    text = (PROJECT / "bricksmith.toml.jinja").read_text(encoding="utf-8")
+    match = re.search(r"^folders = (\[.*\])$", text, re.MULTILINE)
+    assert match
+    assert "platform" in tomllib.loads(f"folders = {match.group(1)}")["folders"]

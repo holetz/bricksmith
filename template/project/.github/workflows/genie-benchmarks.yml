@@ -25,7 +25,7 @@ jobs:
     # never a tracked value. The rehearsal target names the bundle target the agents are declared for.
     environment: genie-rehearsal
     env:
-      BRICKSMITH_ENVIRONMENT: ci
+      BRICKSMITH_TEST_ENV: ci
       BRICKSMITH_CI_WORKSPACE_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
       REHEARSAL_TARGET: ${{ vars.GENIE_REHEARSAL_TARGET }}

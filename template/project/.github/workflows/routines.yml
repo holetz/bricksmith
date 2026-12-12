@@ -25,7 +25,7 @@ jobs:
     # never a tracked value (the same contract as deploy.yml). Routines that read no workspace need neither.
     environment: routines
     env:
-      BRICKSMITH_ENVIRONMENT: ci
+      BRICKSMITH_TEST_ENV: ci
       BRICKSMITH_CI_WORKSPACE_HOST: ${{ vars.DATABRICKS_HOST }}
       DATABRICKS_TOKEN: ${{ secrets.DATABRICKS_TOKEN }}
     steps:
@@ -45,7 +45,9 @@ jobs:
         # The platform facts the routines read are fetched, never remembered.
         run: uv run bricksmith platform sync
       - name: Run the due routines
-        run: uv run bricksmith routine run --due --env ci
+        # The routines read the workspace and Spark through the library's `sdk` and `spark` extras, which the
+        # project does not depend on; they are added to this step only, never to the project's dependencies.
+        run: uv run --with databricks-sdk --with 'databricks-connect>=17.3,<20' bricksmith routine run --due --env ci
       - name: Fail on an overdue routine
         run: uv run bricksmith routine status --fail-on-overdue
       - name: Save the ledger
