@@ -342,6 +342,13 @@ class _JobBuilder:
         message = f"{producer_id} runs in job {owner}; an external contract cannot cover another bricksmith job"
         self.findings.error("cross_job_edge", subject, message)
 
+    def require_targets(self, target: JobSpec, subject: str) -> None:
+        """Flag a run_job to a target-restricted job when this job (no targets means every target) deploys beyond it."""
+        if target.targets and (not self.spec.targets or not set(self.spec.targets) <= set(target.targets)):
+            self.findings.error(
+                "target_mismatch", subject, f"job {target.key} is not deployed to every target of {self.spec.key}"
+            )
+
     def run_job_contract(self, node: TaskNode, producer_id: str, owner: str | None, job: str, subject: str) -> None:
         target = self.specs.get(job)
         if target is None or job == self.spec.key:
@@ -354,10 +361,7 @@ class _JobBuilder:
             message = f"run_job:{job} does not cover {producer_id}, which {where}"
             self.findings.error("contract_invalid", subject, message)
             return
-        if target.targets and not set(self.spec.targets or target.targets) <= set(target.targets):
-            self.findings.error(
-                "target_mismatch", subject, f"job {job} is not deployed to every target of {self.spec.key}"
-            )
+        self.require_targets(target, subject)
         existing = next(
             (self.keys[n.id] for n in self.members if n.kind == KIND_RUN_JOB and n.metadata.get("job") == job), ""
         )
@@ -427,6 +431,7 @@ class _JobBuilder:
             elif job == self.spec.key:
                 self.findings.error("job_cycle", subject, "a job cannot run itself")
             else:
+                self.require_targets(self.specs[job], subject)
                 self.units.record(self.spec.key, job, "run_job")
         inner = self.inner.get(node.id)
         return JobTask(
