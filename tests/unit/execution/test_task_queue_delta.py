@@ -52,12 +52,13 @@ WORKER = textwrap.dedent(
         .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
         .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
     )
-    for attempt in range(3):  # the gateway can exit at start before any queue work; retry only that error
+    for attempt in range(3):  # the gateway can exit or Ivy fail to resolve at start; retry only those errors
         try:
             spark = configure_spark_with_delta_pip(builder).getOrCreate()
             break
         except Exception as error:
-            if "JAVA_GATEWAY_EXITED" not in str(error) or attempt == 2:
+            transient = "JAVA_GATEWAY_EXITED" in str(error) or "unresolved dependency" in str(error)
+            if not transient or attempt == 2:
                 raise
             time.sleep(2 * (attempt + 1))
     spark.sparkContext.setLogLevel("ERROR")
@@ -81,6 +82,18 @@ WORKER = textwrap.dedent(
     spark.stop()
     """
 )
+WARM = """
+from delta import configure_spark_with_delta_pip
+from pyspark.sql import SparkSession
+
+builder = (
+    SparkSession.builder.master("local[1]")
+    .config("spark.ui.enabled", "false")
+    .config("spark.sql.extensions", "io.delta.sql.DeltaSparkSessionExtension")
+    .config("spark.sql.catalog.spark_catalog", "org.apache.spark.sql.delta.catalog.DeltaCatalog")
+)
+configure_spark_with_delta_pip(builder).getOrCreate().stop()
+"""
 TASK = """import time
 from pathlib import Path
 
@@ -119,6 +132,26 @@ def delta_ready() -> None:
         pytest.fail(reason)
     if reason:
         pytest.skip(reason)
+    _warm_ivy_cache()
+
+
+def _warm_ivy_cache() -> None:
+    """Resolve the delta-spark jar once, alone, so concurrent workers never download it at Spark start."""
+    last = ""
+    for attempt in range(3):
+        done = subprocess.run(
+            [sys.executable, "-c", WARM],
+            capture_output=True,
+            text=True,
+            timeout=TIMEOUT,
+            env={**os.environ, "SPARK_LOCAL_IP": "127.0.0.1"},
+            check=False,
+        )
+        if done.returncode == 0:
+            return
+        last = done.stderr[-2000:]
+        time.sleep(2 * (attempt + 1))
+    pytest.fail(f"could not resolve delta-spark once before the workers: {last}")
 
 
 def project(root: Path, tasks: Mapping[str, tuple[tuple[str, ...], bool]]) -> Path:
