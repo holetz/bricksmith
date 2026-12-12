@@ -1,0 +1,1 @@
+Report file validators no longer fail valid files: `validate_references` compares ids by their typed JSON value, so `1` and `"1"` (or `true` and `"True"`) are different ids, and `validate_parity` treats `NaN` at the same path in both files as equal.

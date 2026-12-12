@@ -146,13 +146,20 @@ def validate_references(file: Path, key: str = "id") -> Verdict:
         return _not_verified(name, file, unreadable)
     if invalid:
         return Verdict(name, str(file), FAILED, findings=(Finding(DUPLICATE_REFERENCE, invalid),))
-    values = [str(item[key]) for item in _objects(document) if key in item and not isinstance(item[key], dict | list)]
-    if not values:
+    raw = [item[key] for item in _objects(document) if key in item and not isinstance(item[key], dict | list)]
+    if not raw:
         return _not_verified(name, file, f"no object carries the key {key!r}: there is nothing to check")
+    # The canonical JSON form keeps the type: 1, "1", true and "True" are four different ids.
+    shown: dict[str, Json] = {}
+    counts: dict[str, int] = {}
+    for value in raw:
+        canonical = json.dumps(value)
+        shown.setdefault(canonical, value)
+        counts[canonical] = counts.get(canonical, 0) + 1
     findings = [
-        Finding(DUPLICATE_REFERENCE, f"{key} {value!r} appears {values.count(value)} times")
-        for value in dict.fromkeys(values)
-        if values.count(value) > 1
+        Finding(DUPLICATE_REFERENCE, f"{key} {shown[canonical]!r} appears {count} times")
+        for canonical, count in counts.items()
+        if count > 1
     ]
     return _decide(name, file, findings)
 
@@ -211,6 +218,11 @@ def _drop(node: Json, ignore: frozenset[str]) -> Json:
     return node
 
 
+def _both_nan(left: Json, right: Json) -> bool:
+    """``NaN`` never equals itself, but two files holding ``NaN`` at one path hold the same document."""
+    return isinstance(left, float) and isinstance(right, float) and left != left and right != right  # noqa: PLR0124
+
+
 def _differences(left: Json, right: Json, path: tuple[str | int, ...]) -> Iterator[str]:
     where = _pointer(path) or "/"
     if isinstance(left, dict) and isinstance(right, dict):
@@ -225,7 +237,7 @@ def _differences(left: Json, right: Json, path: tuple[str | int, ...]) -> Iterat
             yield f"{where}: lists differ in length ({len(left)} against {len(right)})"
         for index, (one, other) in enumerate(zip(left, right, strict=False)):
             yield from _differences(one, other, (*path, index))
-    elif left != right or type(left) is not type(right):
+    elif type(left) is not type(right) or (left != right and not _both_nan(left, right)):
         yield f"{where}: {json.dumps(left)} against {json.dumps(right)}"
 
 

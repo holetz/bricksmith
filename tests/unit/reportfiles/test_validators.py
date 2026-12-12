@@ -85,6 +85,32 @@ def test_references_unique_duplicate_and_vacuous(tmp_path: Path) -> None:
     assert validate_references(_write(tmp_path / "x.json", "[")).verdict == FAILED
 
 
+def test_references_compare_ids_by_typed_json_value(tmp_path: Path) -> None:
+    mixed = _write(
+        tmp_path / "m.json", '[{"id": 1}, {"id": "1"}, {"id": true}, {"id": "True"}, {"id": 1.5}, {"id": "1.5"}]'
+    )
+    assert validate_references(mixed).verdict == PASSED
+    same_number = validate_references(_write(tmp_path / "n.json", '[{"id": 1}, {"id": 1}]'))
+    assert same_number.verdict == FAILED
+    assert same_number.findings[0].message == "id 1 appears 2 times"
+    same_bool = validate_references(_write(tmp_path / "b.json", '[{"id": true}, {"id": true}]'))
+    assert same_bool.findings[0].message == "id True appears 2 times"
+
+
+def test_parity_treats_nan_at_the_same_path_as_equal(tmp_path: Path) -> None:
+    nan_left = _write(tmp_path / "l.json", '{"v": NaN, "w": [NaN]}')
+    nan_right = _write(tmp_path / "r.json", '{"v": NaN, "w": [NaN]}')
+    assert validate_parity(nan_left, nan_right).verdict == PASSED
+    assert validate_parity(nan_left, nan_left).verdict == PASSED
+    against_number = validate_parity(nan_left, _write(tmp_path / "n.json", '{"v": 1, "w": [NaN]}'))
+    assert against_number.verdict == FAILED
+    assert against_number.findings[0].message.startswith("/v:")
+    against_text = validate_parity(nan_left, _write(tmp_path / "s.json", '{"v": "NaN", "w": [NaN]}'))
+    assert against_text.verdict == FAILED
+    moved = validate_parity(nan_left, _write(tmp_path / "p.json", '{"v": NaN, "w": [1]}'))
+    assert [finding.message for finding in moved.findings] == ["/w/0: NaN against 1"]
+
+
 def test_fields_exist_in_the_model(tmp_path: Path) -> None:
     model = _write(tmp_path / "model.json", {"sales": ["amount", "day"]})
     good = _write(tmp_path / "g.json", {"v": [{"entity": "sales", "field": "amount"}]})
