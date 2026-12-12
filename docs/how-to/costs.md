@@ -68,7 +68,9 @@ max_monthly_cost = 350.0   # list-price currency of the billing tables
 
 Both are optional positive numbers. The forecast is month to date divided by the elapsed days (today counts), times the
 days in the month; a limit is `over` when month to date exceeds it and `forecast` when only the forecast does. These
-keys are read by the Costs screen; `bricksmith ops explain` and the runner ignore them.
+keys are read by the Costs screen; `bricksmith ops explain` and the runner ignore them. `max_monthly_cost` is also the
+project budget of [`bricksmith costs check`](finops.md) when `[costs.budgets] monthly_cost` is absent, so a scheduled
+check can fail on it.
 
 ## Declare a run cost ceiling
 
