@@ -70,12 +70,12 @@ _SPARK_READINGS = [
     ("SELECT 1 /* /* /* */ */ */ ; ", None),
     ("SELECT 1 /* /* */ ; DROP TABLE t */", None),  # one comment to the last */
     ("SELECT 1 /* a /* b */ c ; DROP TABLE t", "an unterminated block comment"),
-    ("SELECT 1 /* a */ */ ; DROP TABLE t", "more than one statement"),  # the stray */ is code
+    ("SELECT 1 /* a */ */ ; DROP TABLE t", "a */ outside a comment"),  # the stray */ is code
     # a /*+ nested in a comment never opens a level: the comment ends at the first */
     ("SELECT 1 /* x /*+ y */", None),
     ("SELECT 1 /* /*+ */ ; DROP TABLE t -- */", "more than one statement"),
-    ("SELECT 1 /* /*+ */ */ ; DROP TABLE t", "more than one statement"),
-    ("SELECT 1 /* /* /*+ */ */ */ ; DROP TABLE t", "more than one statement"),  # the third */ is stray code
+    ("SELECT 1 /* /*+ */ */ ; DROP TABLE t", "a */ outside a comment"),
+    ("SELECT 1 /* /* /*+ */ */ */ ; DROP TABLE t", "a */ outside a comment"),  # the third */ is stray code
     # a /*+ at the top level is HENT_START, code to Spark: refused, never modelled
     ("SELECT /*+ BROADCAST(t) */ 1 FROM t", "a hint comment"),
     ("SELECT 1 /*+ x */ ; DROP TABLE t", "a hint comment"),
@@ -205,6 +205,39 @@ def test_a_line_comment_read_two_ways_is_refused(text: str) -> None:
 )
 def test_a_line_comment_both_readings_agree_on_is_accepted(text: str, expected: str) -> None:
     assert guard_select(text) == expected
+
+
+# One adversarial table: the bypass strings of #575, #584, #594 and #600 plus `*/` variants. A `*/` outside a comment is
+# HENT_END to Spark by longest match, so the guard refuses it rather than reading it the way the lexer might not.
+_ADVERSARIAL = (
+    "SELECT 1 /* /* */ ' */ FROM t; DROP TABLE t; -- '",
+    "SELECT 1 /* a /* b */ c ; DROP TABLE t",
+    "SELECT 1 /*/ ; DROP TABLE t",
+    "SELECT 1 */* ; DROP TABLE t */",
+    "SELECT 1 */*",
+    "SELECT 1 **/",
+    "SELECT 1 */ /*",
+    "SELECT 1 /*/ */*/ ; DROP TABLE t",
+    "SELECT 1 /*/ */ */ ; DROP TABLE t",
+    "SELECT 1 */ ; DROP TABLE t",
+)
+
+
+@pytest.mark.parametrize("text", _ADVERSARIAL)
+def test_adversarial_comment_strings_are_never_accepted(text: str) -> None:
+    with pytest.raises(ValidationError, match="query refused"):
+        guard_select(text)
+
+
+@pytest.mark.parametrize("text", ["SELECT 1 /* a /* b */ c ; DROP TABLE t */", "SELECT 1 /*/ ; DROP TABLE t */"])
+def test_the_same_strings_closed_as_one_comment_stay_comments(text: str) -> None:
+    assert guard_select(text) == text
+
+
+@pytest.mark.parametrize("text", ["SELECT 1 */* ; DROP TABLE t */", "SELECT 1 **/", "SELECT 1 */ /*"])
+def test_a_close_outside_a_comment_is_named(text: str) -> None:
+    with pytest.raises(ValidationError, match=r"a \*/ outside a comment"):
+        guard_select(text)
 
 
 # The guard before line comments ended at \r, frozen as the oracle: whatever it refuses must stay refused.
