@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import sqlite3
 import time
 from collections.abc import Sequence  # noqa: TC003 - annotation of a fake
@@ -168,3 +169,20 @@ def test_scan_merges_sources_newest_first_and_isolates_failures(tmp_path: Path) 
     result = scan([Boom(), Claude(home), OpenCode(db)], [root])
     assert [s.id for s in result.sessions] == ["o1", "c1"]
     assert result.skipped == 1
+
+
+def test_claude_resume_quotes_a_directory_with_spaces_and_shell_syntax(tmp_path: Path) -> None:
+    root = tmp_path / "My Proj;$(touch x)"
+    root.mkdir()
+    write_claude(tmp_path / "home", root, "abc12345-0000")
+    (session,) = Claude(tmp_path / "home").read([root]).sessions
+    assert shlex.split(session.resume) == ["cd", str(root), "&&", "claude", "--resume", "abc12345-0000"]
+
+
+def test_opencode_resume_quotes_a_directory_with_spaces_and_shell_syntax(tmp_path: Path) -> None:
+    root = tmp_path / "My Proj;$(touch x)"
+    root.mkdir()
+    db = tmp_path / "oc.db"
+    make_db(db, [("s 1", None, str(root), "T", 0, 0, 0, 0, 0, 0, int(time.time() * 1000), None)])
+    (session,) = OpenCode(db).read([root]).sessions
+    assert shlex.split(session.resume) == ["cd", str(root), "&&", "opencode", "--session", "s 1"]

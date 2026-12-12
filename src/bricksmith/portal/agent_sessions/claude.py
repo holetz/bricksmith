@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -117,7 +118,7 @@ class Claude:
         return Session(
             harness="claude", id=sid, title=facts["title"] or sid[:8], directory=directory, branch=facts["branch"],
             state=state, last_activity=last, subagents=count, tokens=tokens or None, cost=facts["cost"],
-            resume=f"cd {directory} && claude --resume {sid}", spec=spec_of(facts["branch"]),
+            resume=f"cd {shlex.quote(directory)} && claude --resume {shlex.quote(sid)}", spec=spec_of(facts["branch"]),
         )  # fmt: skip
 
     @staticmethod
