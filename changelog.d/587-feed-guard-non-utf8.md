@@ -1,0 +1,1 @@
+The platform feed guard refuses a body that is not UTF-8 text (a UTF-16/UTF-32 feed, or bytes that do not decode) and checks for a DOCTYPE or an entity on the decoded text, so an encoded entity declaration is no longer expanded by the parser.

@@ -6,7 +6,7 @@ import datetime as dt
 from typing import TYPE_CHECKING
 
 from bricksmith.cli.common import context_from_args, emit, global_parent
-from bricksmith.errors import EXIT_OK
+from bricksmith.errors import EXIT_OK, EXIT_RUN_FAILED
 
 if TYPE_CHECKING:
     import argparse
@@ -30,6 +30,7 @@ def _text(report: SweepReport) -> str:
     for decision in report.decisions:
         mark = verb if decision.action == "drop" else "keep"
         lines.append(f"  {mark:<10} {decision.full_name} ({decision.kind}): {decision.reason}")
+    lines += [f"  FAILED     {name}: {error}" for name, error in report.failed]
     if not report.applied and report.candidates:
         lines.append(f"preview only: rerun with --apply to drop {len(report.candidates)} object(s)")
     return "\n".join(lines)
@@ -42,7 +43,7 @@ def _sweep(args: argparse.Namespace) -> int:
     today = dt.date.fromisoformat(args.today) if args.today else None
     report = sweep(args.project, execution, _lister(execution), apply=args.apply, today=today)
     emit(args, report.to_dict(), _text(report))
-    return EXIT_OK
+    return EXIT_RUN_FAILED if report.failed else EXIT_OK
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:

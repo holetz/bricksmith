@@ -1,0 +1,1 @@
+The Genie Agent SSE reader decodes UTF-8 incrementally and holds a trailing carriage return across chunks, so a multi-byte character or a CRLF split between reads no longer crashes `agent()` or cuts an event in two.
