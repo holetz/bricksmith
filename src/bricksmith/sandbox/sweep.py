@@ -86,6 +86,7 @@ class SweepReport:
     decisions: tuple[Decision, ...]
     applied: bool = False
     dropped: tuple[str, ...] = ()
+    failed: tuple[tuple[str, str], ...] = ()
 
     @property
     def candidates(self) -> tuple[Decision, ...]:
@@ -103,6 +104,7 @@ class SweepReport:
             "candidates": [d.to_dict() for d in self.candidates],
             "kept": [d.to_dict() for d in self.decisions if d.action == KEEP],
             "dropped": list(self.dropped),
+            "failed": [{"name": name, "error": error} for name, error in self.failed],
         }
 
 
@@ -121,19 +123,19 @@ def sandbox_schemas(project: Project, execution: ExecutionContext, config: Sandb
     others = [resolve_naming(project, None, values=values)] + [
         resolve_naming(project, name, values=values) for name in project.targets if name != config.target
     ]
-    found: set[str] = set()
+    found: dict[str, str] = {}
     for catalog, schema in _logical_schemas(project):
         physical = f"{sandbox.catalog(catalog)}.{sandbox.schema(schema)}"
         for other in others:
-            if physical == f"{other.catalog(catalog)}.{other.schema(schema)}":
+            if physical.casefold() == f"{other.catalog(catalog)}.{other.schema(schema)}".casefold():
                 where = f"target {other.target!r}" if other.target else "no target"
                 msg = (
                     f"sandbox target {config.target!r} writes {physical}, which {where} also uses for "
                     f"{catalog}.{schema}; give the sandbox target its own prefix or mappings in {PROJECT_FILE}"
                 )
                 raise ConfigError(msg)
-        found.add(physical)
-    return tuple(sorted(found))
+        found.setdefault(physical.casefold(), physical)
+    return tuple(sorted(found.values()))
 
 
 def decide(obj: SandboxObject, config: SandboxConfig, today: date) -> Decision:
@@ -173,15 +175,23 @@ def sweep(
         if found is None:
             absent.append(name)
             continue
-        # Only objects whose own schema is this sandbox schema are ever decided, so only they can be dropped.
-        decisions.extend(decide(obj, config, day) for obj in found if obj.full_name.rpartition(".")[0] == name)
+        # Only objects whose own schema is this sandbox schema are ever decided, so only they can be dropped. Unity
+        # Catalog stores names lowercase, so the schema compares case-insensitively.
+        decisions.extend(
+            decide(obj, config, day) for obj in found if obj.full_name.rpartition(".")[0].casefold() == name.casefold()
+        )
     ordered = tuple(sorted(decisions, key=lambda d: d.full_name))
     dropped: list[str] = []
+    failed: list[tuple[str, str]] = []
     if apply:
         for decision in (d for d in ordered if d.action == DROP):
-            lister.drop(decision.full_name)
+            try:
+                lister.drop(decision.full_name)
+            except Exception as error:  # noqa: BLE001 - one failing drop must not lose the record of the others
+                failed.append((decision.full_name, f"{type(error).__name__}: {error}"))
+                continue
             dropped.append(decision.full_name)
-    return SweepReport(config.target, day, schemas, tuple(absent), ordered, apply, tuple(dropped))
+    return SweepReport(config.target, day, schemas, tuple(absent), ordered, apply, tuple(dropped), tuple(failed))
 
 
 def _millis(value: object) -> datetime | None:

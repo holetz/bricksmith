@@ -52,9 +52,17 @@ def sandbox_sweep(context: RoutineContext) -> RoutineResult:
     except (BricksmithError, OSError, ValueError) as error:
         return RoutineResult(UNKNOWN_STATE, (), (), f"the sandbox cannot be swept: {error}")
     severity = "info" if report.applied else "warning"
-    findings = tuple(
-        RoutineFinding(CODES[d.reason], severity, d.full_name, f"{d.kind} {d.reason}") for d in report.candidates
-    )
+    done = set(report.dropped)
+    shown = [d for d in report.candidates if d.full_name in done] if report.applied else list(report.candidates)
+    findings = tuple(RoutineFinding(CODES[d.reason], severity, d.full_name, f"{d.kind} {d.reason}") for d in shown)
+    failures = tuple(RoutineFinding("sandbox_drop_failed", "critical", name, error) for name, error in report.failed)
     verb = "dropped" if report.applied else "would drop"
     summary = f"sandbox {report.target}: {verb} {len(findings)} object(s)"
-    return RoutineResult(OK if report.applied or not findings else ATTENTION, findings, (), summary)
+    if failures:
+        summary += f"; {len(failures)} drop(s) failed"
+    return RoutineResult(
+        ATTENTION if failures or (findings and not report.applied) else OK,
+        findings + failures,
+        (),
+        summary,
+    )

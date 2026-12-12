@@ -84,6 +84,26 @@ def test_apply_drops_the_candidates_and_reports_info(tmp_path: Path, monkeypatch
     assert sorted(lister.dropped) == ["main.dev_ana_sales.expired", "main.dev_ana_sales.stale"]
 
 
+def test_a_failing_drop_is_reported_and_the_run_is_not_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Flaky(Lister):
+        def drop(self, full_name: str) -> None:
+            if full_name.endswith(".expired"):
+                msg = "denied"
+                raise RuntimeError(msg)
+            super().drop(full_name)
+
+    lister = Flaky([])
+    result = run(project(tmp_path), monkeypatch, lister, apply=True)
+    assert result.state == "attention"
+    assert lister.dropped == ["main.dev_ana_sales.stale"]
+    codes = {f.subject: f.code for f in result.findings}
+    assert codes == {
+        "main.dev_ana_sales.stale": "sandbox_untagged",
+        "main.dev_ana_sales.expired": "sandbox_drop_failed",
+    }
+    assert "1 drop(s) failed" in result.summary
+
+
 def test_a_project_without_a_sandbox_table_has_nothing_to_sweep(tmp_path: Path) -> None:
     (tmp_path / "bricksmith.toml").write_text('[project]\nname = "p"\n', encoding="utf-8")
     assert sandbox_sweep(RoutineContext(tmp_path, CTX)).state == "ok"
