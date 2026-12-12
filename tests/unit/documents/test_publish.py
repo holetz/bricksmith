@@ -103,3 +103,21 @@ def test_front_matter_findings_refuse_even_when_not_passed(tmp_path: Path, publi
     assert "version version" in plan.reason
     assert publish(plan, parse_document(path), publish_store) is plan
     assert not (tmp_path / "volumes").exists()
+
+
+def test_other_file_name_for_a_published_version_is_refused_and_writes_nothing(
+    tmp_path: Path, publish_store: ArtifactStore
+) -> None:
+    doc = parse_document(_file(tmp_path))
+    publish(plan_publish(doc, publish_store, revision="r"), doc, publish_store)
+
+    renamed = tmp_path / "src" / "other.md"
+    text = doc.raw.decode("utf-8").replace('version = "2.1"', 'id = "runbook"\nversion = "2.1"')
+    renamed.write_text(text, encoding="utf-8")
+    other = parse_document(renamed)
+    plan = plan_publish(other, publish_store, revision="r2")
+    assert (plan.id, plan.version) == (doc.id, doc.version)
+    assert plan.action == "refused"
+    assert "already published as a different file" in plan.reason
+    assert publish(plan, other, publish_store) is plan
+    assert not publish_store.exists("documents/runbook/2.1/other.md")
