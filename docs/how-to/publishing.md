@@ -100,7 +100,8 @@ retention is the shorter of `delta.logRetentionDuration` (default 30 days) and `
 }
 ```
 
-`previous_version` is `null` for a destination that did not exist. Keep the record: it is what [`publish rollback`](#rolling-back-a-published-group) reads to undo the group.
+`previous_version` is `null` for a destination that did not exist; `published_version` is the version the swap produced
+(a rollback compares it with the table's current version). Keep the record: it is what [`publish rollback`](#rolling-back-a-published-group) reads to undo the group.
 
 ## Rolling back a published group
 
@@ -119,6 +120,10 @@ bricksmith publish rollback publish.json --out rolled.json --apply   # keep the 
   with the statement to finish it by hand, the rest still run, and the exit code is 5.
 - The updated record is written after every change (to the given record unless `--out` names another file), so run
   `publish rollback` again on a `rollback_incomplete` record to retry only the `undo_failed` tables.
+- A destination whose current version is not the `published_version` was changed after the publication (a later
+  publish or write), and restoring it would discard that data. The preview marks it `DRIFTED` and `--apply` refuses the
+  whole rollback, restoring nothing, unless you add `--force`. A record written before `published_version` existed
+  has nothing to compare with and is refused the same way; `--force` rolls it back after you have checked the tables.
 - A record that is already `rolled_back`, one still `publishing` (a process died midway; its states are unknown, so
   inspect the tables first) or a file that is not a publish record is refused.
 - A protected deploy target needs a declared origin, as for publishing. The record carries no protected flag, so no
