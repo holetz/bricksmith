@@ -9,7 +9,7 @@ from bricksmith.ops.notify import AlertNotifier
 from bricksmith.routines.config import RoutineSpec
 from bricksmith.routines.ledger import JsonlLedgerStore
 from bricksmith.routines.model import RoutineContext, RoutineFinding, RoutineResult
-from bricksmith.routines.run import RoutineStatus, routine_status, run_routine
+from bricksmith.routines.run import RoutineStatus, due_grace, routine_status, run_routine
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -131,7 +131,7 @@ def test_a_daily_routine_is_due_when_the_scheduler_fires_seconds_early(tmp_path:
     run_routine(daily, ctx, store, routine=lambda _c: result("ok"))
     status = routine_status(daily, store, NOW + timedelta(days=1) - timedelta(seconds=30))
     assert status.overdue
-    assert not routine_status(daily, store, NOW + timedelta(hours=23)).overdue
+    assert not routine_status(daily, store, NOW + timedelta(hours=17)).overdue
 
 
 def test_a_routine_that_cannot_load_leaves_an_unknown_ledger_line(tmp_path: Path) -> None:
@@ -141,3 +141,20 @@ def test_a_routine_that_cannot_load_leaves_an_unknown_ledger_line(tmp_path: Path
     assert outcome.entry.state == "unknown"
     assert outcome.entry.error
     assert store.last("ghost") == outcome.entry
+
+
+def test_a_daily_routine_runs_when_the_scheduler_starts_later_than_the_day_before(tmp_path: Path) -> None:
+    store = JsonlLedgerStore.for_project(tmp_path)
+    daily = RoutineSpec("finops", timedelta(days=1), "1d", "warning")
+    started = NOW.replace(hour=6, minute=47)
+    ticks = iter([started, started + timedelta(seconds=40)])
+    run_routine(daily, RoutineContext(tmp_path, clock=lambda: next(ticks)), store, routine=lambda _c: result("ok"))
+    next_tick = started + timedelta(days=1) - timedelta(minutes=27)
+    assert routine_status(daily, store, next_tick).overdue
+
+
+def test_the_due_grace_is_a_quarter_of_every_between_five_minutes_and_six_hours() -> None:
+    assert due_grace(timedelta(minutes=5)) == timedelta(minutes=5)
+    assert due_grace(timedelta(hours=1)) == timedelta(minutes=15)
+    assert due_grace(timedelta(days=1)) == timedelta(hours=6)
+    assert due_grace(timedelta(days=30)) == timedelta(hours=6)

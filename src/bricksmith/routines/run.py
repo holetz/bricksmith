@@ -21,9 +21,16 @@ if TYPE_CHECKING:
 
 SUCCESS_STATES = (OK, ATTENTION)
 ERROR_CODE = "RT001"
-#: A scheduler may fire a few seconds earlier than the previous tick; a routine is due this much ahead of ``every``.
-DUE_GRACE = timedelta(minutes=5)
+#: A scheduler may fire earlier than the previous start, or start a run later than yesterday; a routine is due a
+#: grace ahead of ``every``: a quarter of ``every``, never under the floor nor over the cap.
+MIN_DUE_GRACE = timedelta(minutes=5)
+MAX_DUE_GRACE = timedelta(hours=6)
 _ERROR_LIMIT = 200
+
+
+def due_grace(every: timedelta) -> timedelta:
+    """Return how far ahead of ``every`` a routine is due: a quarter of it, between five minutes and six hours."""
+    return min(max(every / 4, MIN_DUE_GRACE), MAX_DUE_GRACE)
 
 
 def library_version() -> str:
@@ -168,13 +175,13 @@ class RoutineStatus:
 def routine_status(spec: RoutineSpec, store: LedgerStore, now: datetime) -> RoutineStatus:
     """Return the status of ``spec``, overdue when it never succeeded or its cadence has run out.
 
-    The cadence is ``every`` less :data:`DUE_GRACE`, counted from when the last success started.
+    The cadence is ``every`` less :func:`due_grace`, counted from when the last success started.
     """
     entries = store.entries(spec.name)
     successes = [e for e in entries if e.state in SUCCESS_STATES]
     last = entries[-1] if entries else None
     success = successes[-1].finished if successes else ""
-    due = stamp(datetime.fromisoformat(successes[-1].started) + spec.every - DUE_GRACE) if successes else ""
+    due = stamp(datetime.fromisoformat(successes[-1].started) + spec.every - due_grace(spec.every)) if successes else ""
     overdue = not success or stamp(now) >= due
     return RoutineStatus(
         spec.name, spec.every_text, spec.enabled, last.state if last else "never", last.finished if last else "",

@@ -129,8 +129,9 @@ already written is rewritten. The store is a protocol (`append`, `last`, `entrie
 can replace the file.
 
 A routine is overdue when it has never ended `ok` or `attention`, or `every` has elapsed since its last such run
-*started*, less a five-minute grace, so a daily scheduler that fires a few seconds earlier than yesterday still
-runs a `1d` routine. A failed run does not reset that clock. A routine that cannot be loaded (a bad `use` path or a
+*started*, less a grace of a quarter of `every` (never under five minutes nor over six hours: `1h` gets 15
+minutes, `1d` six hours), so a daily scheduler that starts a run hours later than yesterday still runs a `1d`
+routine every day. A manual run inside that window makes the next scheduled tick skip. A failed run does not reset that clock. A routine that cannot be loaded (a bad `use` path or a
 module that raises) is recorded as an `unknown` ledger line with its error class, like any other failure.
 
 A CI checkout starts without the file. To judge `status` across runs, keep `ledger.jsonl` as a build
