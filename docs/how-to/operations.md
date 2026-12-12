@@ -42,8 +42,10 @@ bricksmith --profile <profile> ops diagnose --run-id 1234567890          # a job
 The run is read from the workspace with the explicit profile (never a fallback one; needs `bricksmith[sdk]`). Each
 failed task is listed with its message and the last lines of its traceback, with terminal colour codes stripped,
 workspace paths such as `/Workspace/Users/<name>/.bundle/<bundle>/<target>/files/src/pkg/job.py` rewritten to
-`src/pkg/job.py`, and secrets redacted. Exit 0 when the run is readable (a run with no failed task prints
-`nothing to diagnose`); a run id the profile cannot read is a validation error. Nothing in the workspace changes. The
+`src/pkg/job.py`, and secrets redacted. Exit 0 when the run is readable (a run that did not fail prints
+`nothing to diagnose`). A job run in the failed state none of whose tasks failed, such as a failure outside the tasks,
+prints `no failed task found` and exits 4, so a CI script can tell it from a clean run; a run id the profile cannot
+read is also a validation error. Nothing in the workspace changes. The
 portal's Jobs screen shows the same summary from the **Diagnose** button of a failed run.
 
 ## Readiness

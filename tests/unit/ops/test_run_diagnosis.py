@@ -136,6 +136,16 @@ def test_cli_run_id_prints_text_and_json(monkeypatch: pytest.MonkeyPatch, capsys
     assert json.loads(capsys.readouterr().out)["failed_tasks"][0]["task_key"] == "train"
 
 
+def test_cli_failed_run_without_a_failed_task_exits_4(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    ok = NS(task_key="ingest", run_id=31, state=state("TERMINATED", "SUCCESS"))
+    run = NS(run_id=30, job_id=3, state=state("INTERNAL_ERROR", "FAILED", "setup failed"), tasks=[ok], run_page_url="")
+    main = _cli(monkeypatch, workspace({30: run}, {}))
+    assert main(["--env", "free", "--profile", "p", "ops", "diagnose", "--run-id", "30"]) == 4
+    assert "no failed task found" in capsys.readouterr().out
+
+
 def test_cli_run_id_refusals(monkeypatch: pytest.MonkeyPatch) -> None:
     main = _cli(monkeypatch, workspace({}, {}))
     base = ["--env", "free", "--profile", "p", "ops", "diagnose"]
