@@ -1,0 +1,1 @@
+The SQL freshness condition (`condition_sql`) reads a `DATE` and a `TIMESTAMP_NTZ` column as UTC, like both check engines, instead of in the session time zone, so a write condition and `run_check` agree whatever `spark.sql.session.timeZone` is.
