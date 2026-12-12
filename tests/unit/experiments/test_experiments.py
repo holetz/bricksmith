@@ -166,24 +166,22 @@ def test_writes_outside_destination_are_refused() -> None:
     assert REPORT not in store.writes
 
 
-def test_unseeded_backfill_rejected_and_seeded_accepted(experiments_project: Path) -> None:
+def test_backfill_revision_refused_at_plan_time(experiments_project: Path) -> None:
     store = baseline_store()
     store.put("main.sales.history", [{"id": 0, "value": 2}])
     base = 'name = "rev_a"\nroots = ["main.sales.history"]\n'
-    stateful = plan_isolation(
-        experiments_project, load_revision(base + '[backfill]\nstart = "2024-01-01"\n'), context=CTX, store=store
-    )
-    assert not stateful.ok
-    assert [i.code for i in stateful.errors] == ["unseeded_state"]
-    with pytest.raises(ExperimentError):
-        Evidence.freeze(stateful, created="x")
+    for extra in (
+        '[backfill]\nstart = "2024-01-01"\n',
+        '[backfill]\nstart = "2024-01-01"\nend = "2024-06-30"\n[[seeds]]\noutput = "main.sales.history"\n',
+    ):
+        refused = plan_isolation(experiments_project, load_revision(base + extra), context=CTX, store=store)
+        assert not refused.ok
+        assert [i.code for i in refused.errors] == ["backfill_unsupported"]
+        with pytest.raises(ExperimentError):
+            Evidence.freeze(refused, created="x")
     plain = plan_isolation(experiments_project, load_revision(base), context=CTX, store=store)
     assert plain.ok and any(i.code == "unseeded_state" and i.severity == "warning" for i in plain.issues)
-    seeded = freeze(
-        experiments_project,
-        store,
-        base + '[backfill]\nstart = "2024-01-01"\n[[seeds]]\noutput = "main.sales.history"\n',
-    )
+    seeded = freeze(experiments_project, store, base + '[[seeds]]\noutput = "main.sales.history"\n')
     assert go(experiments_project, seeded, store).ok  # type: ignore[attr-defined]
     assert store.rows(f"{ISO}.history") == [{"id": 0, "value": 2}, {"id": 1, "value": 2}]
     assert store.rows("main.sales.history") == [{"id": 0, "value": 2}]

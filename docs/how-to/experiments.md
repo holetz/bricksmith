@@ -40,7 +40,8 @@ bricksmith experiment retire --evidence rev_a.evidence.json --apply             
 - Unpinned inputs are read live and reported as such; pinned ones are reproducible.
 - Collisions (an existing destination table, a destination equal to a baseline schema) stop the plan before
   anything is created. Writes outside the destination are refused at run time.
-- A `[backfill]` revision whose tasks use `read_state` must seed the earlier periods, or planning fails.
+- A revision that declares `[backfill]` is refused at plan time (`backfill_unsupported`): an experiment rebuilds
+  only the current period and does not apply a historical window, so the window is never silently ignored.
 - Editing a task module or the configuration after freezing makes the evidence stale; freeze again under a
   new name (evidence files are never overwritten).
 - Promotion applies only with `--apply --authorize <baseline object>` for each object. Retirement keeps
