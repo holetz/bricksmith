@@ -264,3 +264,20 @@ def test_root_import_stays_light() -> None:
     code = "import sys, bricksmith; print(any(m.startswith('bricksmith.ai') for m in sys.modules))"
     out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True)
     assert out.stdout.strip() == "False"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        [],
+        "text",
+        None,
+        {"choices": ["x"]},
+        {"choices": "x"},
+        {"choices": [{"message": "x"}]},
+        {"choices": [{"message": {"content": "ok"}}], "usage": "x"},
+    ],
+)
+def test_complete_maps_a_non_object_body_to_a_provider_error(body: object) -> None:
+    with pytest.raises(AIProviderError):
+        _provider(FakeTransport(FakeResponse(200, json.dumps(body).encode()))).complete(HELLO)
