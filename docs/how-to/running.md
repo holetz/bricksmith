@@ -217,7 +217,8 @@ bricksmith run apply --period 2026-04-15 --task '*.daily_visits' --segment regio
 - After a run that is not `--dry-run`, each period a segment rerun rebuilt is recorded as partial, with the values
   rebuilt so far, in `.bricksmith/periods/partial.json` under the project. The run summary prints a `partial` line for
   it, `run gaps` lists it (`partial` in `--json`) and `--skip-present` plans it again. A successful run of that task
-  and period without `--segment` clears it. By default the ledger belongs to the project directory, like the run
+  and period without `--segment` clears it. A `--stage` run never changes the ledger, because it writes only
+  staging tables, and `--segment` does not combine with `--stage`. By default the ledger belongs to the project directory, like the run
   log: a full run made from another checkout or a deployed job does not clear a local entry.
 - To share the ledger between deployed jobs and local runs, name a table in `bricksmith.toml`:
 
