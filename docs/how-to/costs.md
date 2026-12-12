@@ -115,3 +115,6 @@ source = CostSource(SqlRunner(workspace, warehouse_id), warehouse=warehouse_id, 
 usage = SystemTablesUsageProvider(source, lambda: [(job_id, "load_orders")])
 print(usage.usage("load_orders"))  # {"value": 34.0, "unit": "DBU", "source": "system.billing.usage"}
 ```
+
+To keep the billed usage as a table of your project, attributed to the jobs, warehouses and tags you declare, see the
+[project cost table](finops.md).

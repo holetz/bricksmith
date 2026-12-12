@@ -839,6 +839,7 @@
       "AppendTable": "bricksmith.tasks.tables",
       "CleanRoomNotebook": "bricksmith.tasks.workflow",
       "Condition": "bricksmith.tasks.workflow",
+      "CostUsageTable": "bricksmith.tasks.cost_usage",
       "Dashboard": "bricksmith.tasks.workflow",
       "Dbt": "bricksmith.tasks.workflow",
       "Evaluate": "bricksmith.tasks.models",

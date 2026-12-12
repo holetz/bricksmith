@@ -21,6 +21,7 @@ User guides that answer "how do I do X" with bricksmith, one capability per page
 * [Self-contained HTML reports with a sensitive-column barrier](html-reports.md) — How to build tables and charts into one offline HTML file with bricksmith.reports, bind every column to the registry, and have a column classified sensitive refused unless a recorded, expiring decision releases it.
 * [Isolated experiments](experiments.md) — How to try a change in an isolated experiment revision without touching baseline outputs.
 * [External inputs, connectors and volume artifacts](external-io.md) — How to move small, bounded data between tasks and external inputs, SQL connectors and volume artifacts.
+* [Project cost table](finops.md) — How to declare a CostUsageTable that collects the workspace's billed usage at list price with each row attributed to the project's jobs, warehouses or tags, and how to read it and the wasted-runs table.
 * [Feature selection](feature-selection.md) — How to choose model inputs with a reproducible funnel and keep a per-variable selection ledger.
 * [Feature store](feature-store.md) — How to declare closing-based feature tables on tasks and build training and scoring sets by exact closing.
 * [Genie agents from apps and agent tools](genie-api.md) — How to ask a Genie agent from an app or an agent tool with bricksmith.genie: Chat and Agent mode, follow-ups, streamed steps, the report's citations and the declared caller identity sent on every call.

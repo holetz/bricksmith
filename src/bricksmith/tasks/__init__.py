@@ -6,6 +6,7 @@ from bricksmith._lazy import lazy_exports
 
 if TYPE_CHECKING:
     from bricksmith.tasks.base import Task
+    from bricksmith.tasks.cost_usage import CostUsageTable
     from bricksmith.tasks.declaration import READ_METHODS, TaskDeclaration, TaskReads, variant_key
     from bricksmith.tasks.genie_usage import GenieUsageTable
     from bricksmith.tasks.models import Evaluate, ModelDataset, Predict, Train
@@ -46,6 +47,7 @@ __all__ = [
     "AppendTable",
     "CleanRoomNotebook",
     "Condition",
+    "CostUsageTable",
     "Dashboard",
     "Dbt",
     "Evaluate",
@@ -88,6 +90,7 @@ __getattr__, __dir__ = lazy_exports(
         "AppendTable": ".tables",
         "CleanRoomNotebook": ".workflow",
         "Condition": ".workflow",
+        "CostUsageTable": ".cost_usage",
         "Dashboard": ".workflow",
         "Dbt": ".workflow",
         "Evaluate": ".models",
