@@ -121,3 +121,23 @@ def test_a_failed_run_does_not_reset_the_success_clock(tmp_path: Path) -> None:
     status = routine_status(SPEC, store, NOW)
     assert status.overdue
     assert status.last_state == "failed"
+
+
+def test_a_daily_routine_is_due_when_the_scheduler_fires_seconds_early(tmp_path: Path) -> None:
+    store = JsonlLedgerStore.for_project(tmp_path)
+    daily = RoutineSpec("finops", timedelta(days=1), "1d", "warning")
+    ticks = iter([NOW, NOW + timedelta(seconds=40)])
+    ctx = RoutineContext(tmp_path, clock=lambda: next(ticks))
+    run_routine(daily, ctx, store, routine=lambda _c: result("ok"))
+    status = routine_status(daily, store, NOW + timedelta(days=1) - timedelta(seconds=30))
+    assert status.overdue
+    assert not routine_status(daily, store, NOW + timedelta(hours=23)).overdue
+
+
+def test_a_routine_that_cannot_load_leaves_an_unknown_ledger_line(tmp_path: Path) -> None:
+    store = JsonlLedgerStore.for_project(tmp_path)
+    spec = RoutineSpec("ghost", timedelta(days=1), "1d", "warning", use="no_such_module_552:nothing")
+    outcome = run_routine(spec, context(tmp_path), store)
+    assert outcome.entry.state == "unknown"
+    assert outcome.entry.error
+    assert store.last("ghost") == outcome.entry

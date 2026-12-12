@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.routines.ledger import LedgerEntry
@@ -12,6 +12,8 @@ from bricksmith.routines.model import ATTENTION, OK, SEVERITIES, UNKNOWN, Routin
 from bricksmith.routines.registry import load_routine
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from bricksmith.ops.notify import AlertNotifier, DeliveryRecord
     from bricksmith.routines.config import RoutineSpec
     from bricksmith.routines.ledger import LedgerStore
@@ -19,6 +21,8 @@ if TYPE_CHECKING:
 
 SUCCESS_STATES = (OK, ATTENTION)
 ERROR_CODE = "RT001"
+#: A scheduler may fire a few seconds earlier than the previous tick; a routine is due this much ahead of ``every``.
+DUE_GRACE = timedelta(minutes=5)
 _ERROR_LIMIT = 200
 
 
@@ -57,9 +61,9 @@ class RunOutcome:
         }
 
 
-def _call(name: str, routine: Routine, context: RoutineContext) -> tuple[RoutineResult, str]:
+def _call(name: str, load: Callable[[], Routine], context: RoutineContext) -> tuple[RoutineResult, str]:
     try:
-        result = routine(context)
+        result = load()(context)
         if not isinstance(result, RoutineResult):
             msg = f"routine returned {type(result).__name__}, not RoutineResult"
             raise TypeError(msg)  # noqa: TRY301 - the same path as a raised error
@@ -103,10 +107,11 @@ def run_routine(  # noqa: PLR0913 - one keyword per collaborator the caller may 
 ) -> RunOutcome:
     """Run ``spec``, append one ledger entry and alert on the findings at or above the routine's severity.
 
-    Alerts need a ``notifier``. A raised exception never escapes: it is recorded as ``unknown`` with its class.
+    Alerts need a ``notifier``. A raised exception never escapes, loading the routine included: it is recorded as
+    ``unknown`` with its class.
     """
     started = context.clock()
-    result, error = _call(spec.name, routine or load_routine(spec.implementation), context)
+    result, error = _call(spec.name, lambda: routine or load_routine(spec.implementation), context)
     entry = LedgerEntry(
         spec.name,
         stamp(started),
@@ -161,13 +166,16 @@ class RoutineStatus:
 
 
 def routine_status(spec: RoutineSpec, store: LedgerStore, now: datetime) -> RoutineStatus:
-    """Return the status of ``spec``: overdue when it never succeeded or its last success is older than ``every``."""
+    """Return the status of ``spec``, overdue when it never succeeded or its cadence has run out.
+
+    The cadence is ``every`` less :data:`DUE_GRACE`, counted from when the last success started.
+    """
     entries = store.entries(spec.name)
     successes = [e for e in entries if e.state in SUCCESS_STATES]
     last = entries[-1] if entries else None
     success = successes[-1].finished if successes else ""
-    due = stamp(datetime.fromisoformat(success) + spec.every) if success else ""
-    overdue = not success or stamp(now) > due
+    due = stamp(datetime.fromisoformat(successes[-1].started) + spec.every - DUE_GRACE) if successes else ""
+    overdue = not success or stamp(now) >= due
     return RoutineStatus(
         spec.name, spec.every_text, spec.enabled, last.state if last else "never", last.finished if last else "",
         success, due, overdue,
