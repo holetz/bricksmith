@@ -96,6 +96,30 @@ def test_the_playwright_install_is_cached_and_needs_no_apt_fetch_on_a_warm_cache
     assert 'chown -R "$(id -u):$(id -g)" "$archives"' in script
 
 
+def test_the_local_spark_job_restores_warms_and_saves_the_ivy_cache_before_the_tests() -> None:
+    """Spec 603: Maven did not answer at Spark start, so delta-spark is cached and pre-resolved with retries."""
+    steps = _jobs()["local-spark"]["steps"]
+
+    def index(predicate: Callable[[dict[str, Any]], bool]) -> int:
+        return next(i for i, step in enumerate(steps) if predicate(step))
+
+    restore = index(lambda s: s.get("uses", "").startswith("actions/cache/restore@"))
+    warm = index(lambda s: s.get("run") == "python3 scripts/local_spark_check.py --warm")
+    save = index(lambda s: s.get("uses", "").startswith("actions/cache/save@"))
+    tests = index(lambda s: s.get("run") == "python3 scripts/local_spark_check.py")
+    assert restore < warm < save < tests
+    # The same pinned actions/cache release as the checks job, the same paths and key on both sides.
+    sha = _checks_steps()[_step_index(lambda s: s.get("uses", "").startswith("actions/cache@"))]["uses"].split("@")[1]
+    assert steps[restore]["uses"] == f"actions/cache/restore@{sha}"
+    assert steps[save]["uses"] == f"actions/cache/save@{sha}"
+    assert steps[restore]["with"] == steps[save]["with"]
+    # Spark 4 keeps its Ivy repository in ~/.ivy2.5.2; the key follows the pins scripts/local_spark_check.py owns.
+    assert set(steps[restore]["with"]["path"].split()) == {"~/.ivy2.5.2/cache", "~/.ivy2.5.2/jars"}
+    assert "hashFiles('scripts/local_spark_check.py')" in steps[restore]["with"]["key"]
+    # Saved only on a miss of this very restore.
+    assert steps[save]["if"] == f"steps.{steps[restore]['id']}.outputs.cache-hit != 'true'"
+
+
 def test_a_missing_browser_library_still_fails_the_suite_loudly() -> None:
     tests = _checks_steps()[_step_index(lambda s: "pytest" in s.get("run", ""))]
     assert tests["env"]["BRICKSMITH_REQUIRE_BROWSER"] == "1"
