@@ -127,6 +127,17 @@ def test_the_extras_job_syncs_the_remote_group_and_runs_the_unit_tests() -> None
     assert yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["permissions"] == {"contents": "read"}
 
 
+def test_a_failing_pytest_fails_the_extras_step_under_the_shell_github_uses(tmp_path: Path) -> None:
+    """Spec 549: `| tee` must not mask pytest's exit status; `shell: bash` is `bash -eo pipefail` on GitHub."""
+    step = next(s for s in _jobs()["extras"]["steps"] if s.get("run", "").startswith("uv run pytest"))
+    # GitHub: an unset shell is `bash -e {0}`, `shell: bash` is `bash --noprofile --norc -eo pipefail {0}`.
+    flags = ["--noprofile", "--norc", "-eo", "pipefail"] if step.get("shell") == "bash" else ["-e"]
+    run = re.sub(r"^uv run pytest[^|]*", "false ", step["run"])
+    assert "| tee" in run
+    result = subprocess.run(["bash", *flags, "-c", run], cwd=tmp_path, capture_output=True, text=True, check=False)
+    assert result.returncode != 0, "a failing pytest left the extras step green"
+
+
 @pytest.mark.parametrize(
     ("summary", "budget", "within"),
     [

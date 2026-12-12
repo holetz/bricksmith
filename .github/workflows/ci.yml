@@ -76,6 +76,8 @@ jobs:
       - name: Sync the library with the integrations
         run: uv sync --locked --group remote
       - name: Unit tests with the integrations installed
+        # `shell: bash` makes GitHub run `bash -eo pipefail`; the unset default is `bash -e`, where `| tee` hides pytest's status.
+        shell: bash
         run: uv run pytest tests/unit -q -rs --numprocesses auto 2>&1 | tee extras-pytest.log
       - name: Skip budget
         run: |
