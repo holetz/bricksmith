@@ -69,6 +69,37 @@ def test_a_doctype_or_an_entity_is_refused(document: bytes) -> None:
         feeds.parse_feed("notes", "rss", document, TODAY)
 
 
+_ENTITY_FEED = (
+    '<?xml version="1.0"?><!DOCTYPE rss [<!ENTITY a "xx">]>'
+    "<rss><channel><item><title>&a;</title></item></channel></rss>"
+)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        "﻿" + _ENTITY_FEED,
+        _ENTITY_FEED,
+    ],
+)
+@pytest.mark.parametrize("codec", ["utf-16-le", "utf-16-be", "utf-16", "utf-32"])
+def test_a_utf16_or_utf32_feed_is_refused_not_expanded(document: str, codec: str) -> None:
+    with pytest.raises(ValidationError, match="not UTF-8"):
+        feeds.parse_feed("notes", "rss", document.encode(codec), TODAY)
+
+
+def test_a_body_that_is_not_utf8_is_refused() -> None:
+    with pytest.raises(ValidationError, match="not UTF-8"):
+        feeds.parse_feed("notes", "rss", b"<rss><channel>\xff\xfa</channel></rss>", TODAY)
+
+
+def test_a_utf8_bom_feed_still_parses() -> None:
+    item = b"<item><title>t</title><guid>g</guid><link>https://x.test/a</link>"
+    item += b"<pubDate>Mon, 01 Jan 2027 00:00:00 GMT</pubDate></item>"
+    feed = b"\xef\xbb\xbf<rss><channel>" + item + b"</channel></rss>"
+    assert len(feeds.parse_feed("notes", "rss", feed, TODAY).records) == 1
+
+
 def test_malformed_xml_and_a_wrong_root_are_refused() -> None:
     with pytest.raises(ValidationError, match="not well-formed"):
         feeds.parse_feed("notes", "rss", b"<rss><channel>", TODAY)
