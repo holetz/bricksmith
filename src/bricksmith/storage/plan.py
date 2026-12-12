@@ -177,7 +177,7 @@ def _primary_key_steps(spec: WriteSpec, cols: Sequence[str]) -> list[Step]:
     if spec.strategy == "scd2" and not set(key) <= set(cols):
         return []  # a key that spans generated history columns is not a property of the input
     _require("primary_key", key, cols)
-    if spec.keys and set(spec.keys) == set(key) and spec.strategy != "overwrite":
+    if spec.keys and set(spec.keys) == set(key) and spec.strategy not in ("overwrite", "static_refresh"):
         return []
     return _key_steps(key, "primary key")
 

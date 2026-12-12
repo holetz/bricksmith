@@ -266,3 +266,17 @@ def test_registry_metadata_plan_changes_only_what_differs() -> None:
     assert "`other`" not in text and "delta.x" not in text
     assert "UNSET TBLPROPERTIES IF EXISTS ('bricksmith.stale')" in text
     assert plan_registry_metadata(registry, "missing", "m.s.t", ["id"], "", {}, {}) == []
+
+
+@pytest.mark.parametrize("strategy", ["overwrite", "static_refresh"])
+def test_static_strategies_check_the_primary_key_even_when_keys_equal_it(strategy: str) -> None:
+    options = {
+        "write": strategy,
+        "keys": ["id"],
+        "primary_key": ["id"],
+        "schema": [{"name": "id", "type": "bigint"}, {"name": "v", "type": "string"}],
+    }
+    plan = plan_write(T, parse_write_spec(options, strategy), operation=strategy, input_columns=["id", "v"])
+    descriptions = [s.description for s in plan.steps]
+    assert "no null primary key in the input" in descriptions
+    assert "primary key is unique in the input" in descriptions
