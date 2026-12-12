@@ -264,16 +264,7 @@ class SparkTableIO:
             else:
                 rows = data.select(*spec.partition_by).distinct().collect()
                 values = [{c: row[c] for c in spec.partition_by} for row in rows]
-        skip = ""
-        if empty:
-            if spec.on_empty == "fail":
-                msg = f"{physical}: the input is empty and on_empty=fail; nothing was written"
-                raise EmptyInputError(msg)
-            if spec.on_empty == "skip":
-                skip = "empty input; on_empty=skip"
-            elif values == []:
-                msg = "allow_empty with replace_partitions needs explicit partitions or a window"
-                raise WriteSpecError(msg)
+        skip = self._on_empty(physical, spec, values) if empty else ""
         plan = plan_write(
             physical,
             spec,
@@ -285,7 +276,27 @@ class SparkTableIO:
             granted=granted,
             column_constraints=self._constraints(physical, opts, list(data.columns)),
         )
+        if not empty and plan.input_filter and len(data.filter(plan.input_filter).limit(1).collect()) == 0:
+            # late_input=drop leaves nothing: an unguarded REPLACE WHERE would wipe the window.
+            empty = True
+            skip = self._on_empty(physical, spec, values, dropped=True)
         return Prepared(spec, plan, data, empty, skip, migration)
+
+    @staticmethod
+    def _on_empty(
+        physical: str, spec: WriteSpec, values: list[dict[str, object]] | None, *, dropped: bool = False
+    ) -> str:
+        """Apply ``on_empty`` to an empty input; return the skip reason, or ``""`` to write."""
+        why = "every input row is before the window start and late_input=drop" if dropped else "the input is empty"
+        if spec.on_empty == "fail":
+            msg = f"{physical}: {why} and on_empty=fail; nothing was written"
+            raise EmptyInputError(msg)
+        if spec.on_empty == "skip":
+            return f"{'late input dropped to empty' if dropped else 'empty input'}; on_empty=skip"
+        if values == []:
+            msg = "allow_empty with replace_partitions needs explicit partitions or a window"
+            raise WriteSpecError(msg)
+        return ""
 
     def _registry_table(self, physical: str, opts: Mapping[str, object]) -> str:
         """Return the registry table mapped to this write (by target name, then physical name), or ``""``."""
