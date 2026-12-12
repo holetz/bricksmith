@@ -20,7 +20,7 @@ if TYPE_CHECKING:
 
 
 @pytest.fixture(scope="module")
-def spark_sao_paulo() -> Iterator[Any]:
+def spark_sao_paulo_sql() -> Iterator[Any]:
     pyspark = pytest.importorskip("pyspark")
     if not (Path(pyspark.__file__).parent / "jars").is_dir():
         pytest.skip("classic pyspark is not installed (run with uv run --isolated --with pyspark==4.0.1)")
@@ -52,8 +52,10 @@ _HOUR_AGO = (_NOW - dt.timedelta(hours=1)).strftime("%Y-%m-%d %H:%M:%S")
         (f"timestamp'{_HOUR_AGO}+00:00'", "timestamp"),
     ],
 )
-def test_sql_condition_matches_run_check_under_a_non_utc_session(spark_sao_paulo: Any, expr: str, kind: str) -> None:
-    frame = spark_sao_paulo.sql(f"SELECT {expr} AS seen")
+def test_sql_condition_matches_run_check_under_a_non_utc_session(
+    spark_sao_paulo_sql: Any, expr: str, kind: str
+) -> None:
+    frame = spark_sao_paulo_sql.sql(f"SELECT {expr} AS seen")
     frame.createOrReplaceTempView("fresh_parity")
     now = dt.datetime.now(dt.UTC)
     # Probe thresholds just either side of the age the engines read, so a 3 h skew flips a verdict.
@@ -64,6 +66,6 @@ def test_sql_condition_matches_run_check_under_a_non_utc_session(spark_sao_paulo
         engine = run_check(check, frame, now=now).status == "passed"
         # The condition reads current_timestamp() itself; the 60 s margin absorbs the gap to ``now``.
         sql = bool(
-            spark_sao_paulo.sql(f"SELECT {condition_sql(check, relation='fresh_parity')} AS ok").collect()[0]["ok"]
+            spark_sao_paulo_sql.sql(f"SELECT {condition_sql(check, relation='fresh_parity')} AS ok").collect()[0]["ok"]
         )
         assert sql == engine, (kind, delta)
