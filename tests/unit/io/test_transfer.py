@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import sqlite3
 import sys
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -38,6 +40,7 @@ from bricksmith.io import (
     is_transient,
     transfer,
 )
+from bricksmith.io.bookmarks import decode_bookmark, encode_bookmark
 from bricksmith.io.errors import PermanentIoError, TransientIoError
 
 NO_WAIT = IoRetry(max_attempts=3, delay=0, sleep=lambda _: None)
@@ -263,3 +266,96 @@ def test_identifiers_are_validated() -> None:
     for bad in ("orders; DROP TABLE x", 'a"b', "a.b.c", ""):
         with pytest.raises(ValidationError):
             quote_identifier(bad)
+
+
+_TS_COLUMNS = ("ts", "v")
+_TS_DATA = [(datetime(2026, 1, d, tzinfo=UTC), d) for d in range(1, 6)]
+
+
+class _TsSource:
+    name = "src"
+    bookmark_column = "ts"
+
+    def __init__(self) -> None:
+        self.columns = _TS_COLUMNS
+
+    def batches(self, *, after: object, max_rows: int | None, batch_rows: int):  # noqa: ANN202, ARG002
+        rows = [r for r in _TS_DATA if after is None or r[0] > after]  # type: ignore[operator]
+        for i in range(0, len(rows), 2):
+            chunk = tuple(rows[i : i + 2])
+            yield Batch(_TS_COLUMNS, chunk, after, chunk[-1][0])
+
+    def describe(self) -> dict[str, object]:
+        return {}
+
+    def close(self) -> None:
+        pass
+
+
+class _TsSink:
+    name = "dst"
+
+    def __init__(self) -> None:
+        self.ledger: dict[str, object] = {}
+        self.rows: list[tuple[object, ...]] = []
+
+    def committed(self, token: str) -> object:
+        return self.ledger.get(token)
+
+    def write(self, batch: Batch, token: str) -> None:
+        self.rows.extend(batch.rows)
+        self.ledger[token] = batch.end
+
+    def describe(self) -> dict[str, object]:
+        return {}
+
+    def close(self) -> None:
+        pass
+
+
+def test_bookmark_codec_round_trips_and_keeps_plain_format() -> None:
+
+    assert encode_bookmark(5) == "5"
+    assert encode_bookmark("a") == '"a"'
+    assert encode_bookmark(None) == "null"
+    for value in (
+        datetime(2026, 1, 2, 3, 4, 5, 6, tzinfo=UTC),
+        datetime(2026, 1, 2, tzinfo=UTC),
+        date(2026, 1, 2),
+        Decimal("12.3400"),
+    ):
+        back = decode_bookmark(encode_bookmark(value))
+        assert back == value
+        assert type(back) is type(value)
+    assert str(decode_bookmark(encode_bookmark(Decimal("12.3400")))) == "12.3400"
+    with pytest.raises(ValidationError, match="bytes"):
+        encode_bookmark(b"x")
+
+
+def test_file_store_and_sql_ledger_accept_timestamp_bookmarks(tmp_path: Path) -> None:
+
+    store = FileBookmarkStore(tmp_path / "bm")
+    stamp = datetime(2026, 5, 6, 7, 8, 9, tzinfo=UTC)
+    store.save("k", BookmarkState(stamp, Decimal("1.50"), datetime(2026, 5, 7, tzinfo=UTC), pending=True))
+    loaded = store.load("k")
+    assert loaded.bookmark == stamp
+    assert loaded.pending_base == Decimal("1.50")
+    assert loaded.pending_position == datetime(2026, 5, 7, tzinfo=UTC)
+
+    sink = sqlite_sink(sink_db(tmp_path / "d.db"))
+    columns = sink.columns
+    row = tuple(None for _ in columns)
+    sink.write(Batch(columns, (row,), None, stamp), "t1")
+    assert sink.committed("t1") == stamp
+    sink.write(Batch(columns, (row,), None, Decimal("2.25")), "t2")
+    assert sink.committed("t2") == Decimal("2.25")
+
+
+def test_transfer_advances_over_a_timestamp_bookmark(tmp_path: Path) -> None:
+
+    store = FileBookmarkStore(tmp_path / "bm")
+    dst = _TsSink()
+    report = transfer(_TsSource(), dst, store=store, key="ts", retry=NO_WAIT)  # type: ignore[arg-type]
+    assert report.rows == 5
+    assert len(dst.rows) == 5
+    assert store.load("ts").bookmark == datetime(2026, 1, 5, tzinfo=UTC)

@@ -9,10 +9,10 @@ only inside :meth:`SqlConnector.connect`.
 from __future__ import annotations
 
 import contextlib
-import json
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ValidationError
+from bricksmith.io.bookmarks import decode_bookmark, encode_bookmark
 from bricksmith.io.contracts import Batch, Managed, classify
 from bricksmith.io.database import (
     ColumnInfo,
@@ -283,7 +283,7 @@ class SqlSink(_SqlAdapter):
             row = cursor.fetchone()
             cursor.close()
             conn.commit()
-            return None if row is None else json.loads(row[0])
+            return None if row is None else decode_bookmark(row[0])
 
         return self._call(run)
 
@@ -300,7 +300,7 @@ class SqlSink(_SqlAdapter):
             cursor.executemany(self._insert, [list(row) for row in batch.rows])
             cursor.execute(
                 f"INSERT INTO {LEDGER} (sink, token, last_bookmark) VALUES ({ph}, {ph}, {ph})",  # noqa: S608
-                [self.name, token, json.dumps(batch.end)],
+                [self.name, token, encode_bookmark(batch.end)],
             )
             cursor.close()
             conn.commit()
