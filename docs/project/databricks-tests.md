@@ -50,7 +50,7 @@ The check fails when pytest exits non-zero, when the output reports any skipped 
 empty selection therefore cannot make the check pass.
 
 `python3 scripts/local_spark_check.py --warm` only resolves the delta-spark jars, in the same isolated environment,
-and retries four times with a 15, 30 and 60 second backoff before it fails with Ivy's last error. CI runs it before
+and makes four attempts in all, waiting 15, 30 and 60 seconds between them (three retries) before it fails with Ivy's last error. CI runs it before
 the tests, between restoring and saving Spark's Ivy repository: Spark 4 keeps it in `~/.ivy2.5.2`, not `~/.ivy2`, and
 the cache key hashes the script that holds the pins.
 
