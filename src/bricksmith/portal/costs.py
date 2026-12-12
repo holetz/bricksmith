@@ -17,14 +17,14 @@ like the task.
 
 from __future__ import annotations
 
-import calendar
 import threading
 from collections import defaultdict
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.billing import tables
 from bricksmith.billing.pricing import priced_usage
+from bricksmith.costs.checks import budget_state
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
@@ -111,64 +111,6 @@ def _num(value: object) -> float:
 
 def _round(value: float) -> float:
     return round(value, 4)
-
-
-def budget_state(daily: Mapping[str, tuple[float, float]], budgets: Budgets, today: date) -> dict[str, Any]:
-    """Evaluate the declared monthly limits against ``daily`` (day text → DBU, money) for the month of ``today``.
-
-    Month-to-date is the sum of the days from the first of the month; the forecast is month-to-date over the elapsed
-    days (today counts) times the days in the month. A limit is ``over`` when month-to-date exceeds it, ``forecast``
-    when only the forecast does, else ``ok``; the burn-down is the limit minus the cumulative spend per day, with the
-    forecast line from today to the month's end. The overall state is the heaviest of the declared limits, ``none``
-    when no limit is declared.
-    """
-    first = today.replace(day=1)
-    length = calendar.monthrange(today.year, today.month)[1]
-    elapsed = today.day
-    month = {d: v for d, v in daily.items() if first.isoformat() <= d <= today.isoformat()}
-    limits = {"dbus": budgets.max_monthly_dbus, "cost": budgets.max_monthly_cost}
-    found: dict[str, Any] = {
-        "month": first.strftime("%Y-%m"),
-        "elapsed_days": elapsed,
-        "days_in_month": length,
-        "limits": {},
-        "burn": {},
-        "alerts": [],
-        "state": "none",
-    }
-    rank = {"none": 0, "ok": 1, "forecast": 2, "over": 3}
-    for index, (name, limit) in enumerate(limits.items()):
-        if limit is None:
-            continue
-        per_day = {d: v[index] for d, v in month.items()}
-        spent = sum(per_day.values())
-        forecast = spent / elapsed * length
-        state = "over" if spent > limit else "forecast" if forecast > limit else "ok"
-        label = "DBU" if name == "dbus" else "money (list price)"
-        found["limits"][name] = {
-            "limit": limit,
-            "month_to_date": _round(spent),
-            "forecast": _round(forecast),
-            "state": state,
-            "used_percent": _round(spent / limit * 100),
-        }
-        if state == "over":
-            found["alerts"].append(f"Month-to-date {label} {_round(spent):g} is over the budget of {limit:g}.")
-        elif state == "forecast":
-            found["alerts"].append(
-                f"The forecast {label} {_round(forecast):g} for {found['month']} exceeds the budget of {limit:g}."
-            )
-        cumulative, series = 0.0, []
-        for number in range(1, length + 1):
-            day = first.replace(day=number)
-            cumulative += per_day.get(day.isoformat(), 0.0)
-            actual = _round(limit - cumulative) if number <= elapsed else None
-            projected = _round(limit - spent - spent / elapsed * (number - elapsed)) if number >= elapsed else None
-            series.append({"day": day.isoformat(), "actual": actual, "projected": projected})
-        found["burn"][name] = series
-        if rank[state] > rank[found["state"]]:
-            found["state"] = state
-    return found
 
 
 class CostSource:

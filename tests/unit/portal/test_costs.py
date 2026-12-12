@@ -16,3 +16,10 @@ def test_the_statements_use_the_shared_priced_usage_join() -> None:
         assert part.money in statement
     assert tables.JOBS in names_sql(1)
     assert tables.JOB_RUN_TIMELINE in wasted_sql(1)
+
+
+def test_budget_state_is_the_one_forecast_rule_of_the_checks_module() -> None:
+    from bricksmith.costs import checks  # noqa: PLC0415
+    from bricksmith.portal import costs  # noqa: PLC0415
+
+    assert costs.budget_state is checks.budget_state
