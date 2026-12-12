@@ -124,3 +124,13 @@ def test_write_atomic_replaces_the_file(tmp_path: Path) -> None:
     write_atomic(target, "new\n")
     assert target.read_text(encoding="utf-8") == "new\n"
     assert list(tmp_path.iterdir()) == [target]
+
+
+def test_escaped_quote_and_bracket_keep_the_rest_of_the_table() -> None:
+    text = '[portal]\nprofile = "a\\"[b"\nwarehouse = "w"\n'
+    assert set_key(text, "portal", "profile", "x") == '[portal]\nprofile = "x"\nwarehouse = "w"\n'
+
+
+def test_literal_string_backslash_is_not_an_escape() -> None:
+    text = "[portal]\nprofile = 'a\\'\nwarehouse = \"w\"\n"
+    assert set_key(text, "portal", "profile", "x") == '[portal]\nprofile = "x"\nwarehouse = "w"\n'

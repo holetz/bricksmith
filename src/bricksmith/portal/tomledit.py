@@ -39,10 +39,14 @@ def render(value: object) -> str:
 
 def _balance(line: str) -> int:
     """Return the bracket depth a line opens (``[`` minus ``]`` outside strings and comments)."""
-    depth, quote = 0, ""
+    depth, quote, escaped = 0, "", False
     for char in line:
         if quote:
-            if char == quote:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':  # basic strings honour escapes; literal strings never do
+                escaped = True
+            elif char == quote:
                 quote = ""
         elif char in "\"'":
             quote = char
