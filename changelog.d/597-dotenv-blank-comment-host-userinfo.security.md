@@ -1,0 +1,1 @@
+A dotenv value that is blank before a ` #` comment now parses as empty instead of the comment text, and a workspace host carrying `user:password@` credentials is refused with a message that never echoes them.

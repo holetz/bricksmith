@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bricksmith.context import resolve_context
-from bricksmith.env import auth_settings, load_dotenv, parse_dotenv, require_profile_defined
+from bricksmith.env import auth_settings, load_dotenv, normalize_host, parse_dotenv, require_profile_defined
 from bricksmith.errors import AuthConflictError, ConfigError, ValidationError
 
 if TYPE_CHECKING:
@@ -156,3 +156,26 @@ def test_dotenv_parser_and_explicit_loader(tmp_path: Path, monkeypatch: pytest.M
     assert resolve_context(environ={}, dotenv=values).profile == "loaded"
     with pytest.raises(ConfigError):
         load_dotenv(tmp_path / "missing")
+
+
+@pytest.mark.parametrize("line", ["A= # fill me", "A=   # fill me", "A = # x", "A=\t# x"])
+def test_blank_value_before_comment_is_empty(line: str) -> None:
+    assert parse_dotenv(line) == {"A": ""}
+
+
+def test_hash_without_leading_space_stays_literal() -> None:
+    assert parse_dotenv("A=#x") == {"A": "#x"}
+
+
+def test_blank_slot_with_comment_does_not_shadow_lower_layer() -> None:
+    values = parse_dotenv("BRICKSMITH_FREE_PROFILE= # fill me")
+    ctx = resolve_context(dotenv=values, defaults={"BRICKSMITH_FREE_PROFILE": "base"})
+    assert ctx.profile == "base"
+
+
+@pytest.mark.parametrize("host", ["https://u:dapiSECRET@h.cloud.databricks.com", "https://dapiSECRET@h.example.com"])
+def test_normalize_host_refuses_userinfo_without_echo(host: str) -> None:
+    with pytest.raises(ConfigError) as err:
+        normalize_host(host)
+    assert "SECRET" not in str(err.value)
+    assert "dapi" not in str(err.value)
