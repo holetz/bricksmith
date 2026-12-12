@@ -1,0 +1,1 @@
+A registry column check `matches('regex')` now requires the whole value to match: it renders as `RLIKE '^(?:regex)$'` instead of an unanchored find, so values that only partly match are rejected, as the documentation always stated. See [Registry](docs/how-to/registry.md).
