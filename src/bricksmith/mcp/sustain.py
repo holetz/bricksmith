@@ -181,23 +181,22 @@ def sustain_tools(tools: SustainTools) -> tuple[Tool, ...]:
     return (
         Tool(
             "cost_overview",
-            "Read what the project spent (list price) in the last window_days days, grouped by attribution, SKU or "
-            "day, from the project cost table inside the execution slice. Takes no SQL; read-only. Answers state "
-            "unknown when no cost table, warehouse or usage is available.",
+            "List-price spend of the last window_days from the project cost table, inside the slice, grouped by "
+            "attribution, SKU or day. Takes no SQL. Unknown without a cost table, warehouse or usage.",
             {
-                "window_days": {"type": "integer", "description": f"days to cover, 1..{MAX_WINDOW_DAYS} (default 30)"},
-                "by": {"type": "string", "enum": ["attribution", "sku", "day"], "description": "grouping"},
+                "window_days": {"type": "integer", "description": f"1..{MAX_WINDOW_DAYS}, default 30"},
+                "by": {"type": "string", "enum": ["attribution", "sku", "day"]},
             },
             tools.cost_overview,
         ),
         Tool(
             "runs_recent",
-            f"List the recent runs of the bundle's jobs, newest first, at most {MAX_ROWS}: ids, job name, start, "
-            "duration and result state; never parameters or logs (diagnose one with run_diagnosis). Read-only.",
+            f"Recent runs of the bundle's jobs, newest first, at most {MAX_ROWS}: ids, job, start, duration, result "
+            "state; no parameters or logs (see run_diagnosis).",
             {
-                "job": {"type": "string", "description": "one job, by name or id"},
+                "job": {"type": "string", "description": "name or id"},
                 "state": {"type": "string", "enum": ["running", "succeeded", "failed", "canceled", "skipped"]},
-                "limit": {"type": "integer", "description": f"1..{MAX_ROWS} (default {MAX_ROWS})"},
+                "limit": {"type": "integer", "description": f"1..{MAX_ROWS}, default {MAX_ROWS}"},
             },
             tools.runs_recent,
         ),
@@ -212,20 +211,19 @@ def offline_sustain_tools(
     return (
         Tool(
             "routine_status",
-            "Read the declared routines of bricksmith.toml with the last run, last state and overdue flag from the "
-            "routine ledger. Answers state unknown when no routine is declared or none has run. Offline, read-only.",
-            {"name": {"type": "string", "description": "one routine; omit for every declared routine"}},
+            "Declared routines with last run, last state and overdue flag from the ledger. Unknown when none is "
+            "declared or none ran. Offline.",
+            {"name": {"type": "string", "description": "one routine; omit for all"}},
             lambda a: routine_status(root, a, clock),
         ),
         Tool(
             "platform_search",
-            "Search the stored platform release records (newest first, at most 50) by words, optionally since a date; "
-            "with impact true, also the findings on the project's platform surface that nobody triaged. Offline, "
-            "read-only; answers state unknown when the store is empty.",
+            "Search stored platform release records, newest first, at most 50; with impact, add the untriaged "
+            "findings on the project's platform surface. Offline. Unknown when the store is empty.",
             {
-                "query": {"type": "string", "description": "words every record must hold; omit for the newest"},
-                "since": {"type": "string", "description": "ISO date; records published on or after it"},
-                "impact": {"type": "boolean", "description": "add the untriaged findings on the project surface"},
+                "query": {"type": "string", "description": "words every record must hold"},
+                "since": {"type": "string", "description": "ISO date"},
+                "impact": {"type": "boolean", "description": "add untriaged findings"},
             },
             lambda a: platform_search(root, a, clock),
         ),
