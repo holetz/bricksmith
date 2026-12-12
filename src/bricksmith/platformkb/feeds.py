@@ -30,7 +30,7 @@ if TYPE_CHECKING:
 TIMEOUT_SECONDS = 20
 MAX_BYTES = 30 * 1024 * 1024
 _ATOM = "{http://www.w3.org/2005/Atom}"
-_DANGER = re.compile(rb"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
+_DANGER = re.compile(r"<!\s*(?:DOCTYPE|ENTITY)", re.IGNORECASE)
 
 
 class _Item(NamedTuple):
@@ -107,7 +107,15 @@ def _check_size(data: bytes) -> None:
 
 
 def _root(data: bytes) -> ET.Element:
-    if _DANGER.search(data):
+    if data.startswith((b"\xff\xfe", b"\xfe\xff")) or b"\x00" in data:
+        msg = "feed is not UTF-8 text and is refused"
+        raise ValidationError(msg)
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        msg = "feed is not UTF-8 text and is refused"
+        raise ValidationError(msg) from None
+    if _DANGER.search(text):
         msg = "feed declares a DOCTYPE or an entity and is refused"
         raise ValidationError(msg)
     try:
