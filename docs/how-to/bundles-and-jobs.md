@@ -213,6 +213,10 @@ the consuming job:
 "main.sales.fx"  = "external"         # produced outside bricksmith; acknowledged
 ```
 
+`trigger_tables` are logical table names, like task `outputs`: the build resolves each to the physical name the
+table has on the target in force ([Physical names per target](#physical-names-per-target)), so one value works on
+every target. A table no task produces is emitted as written.
+
 ## Deployment units
 
 A project is one bundle by default. A larger project can split into **deployment units**, each a bundle root with its

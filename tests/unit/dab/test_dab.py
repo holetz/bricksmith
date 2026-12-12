@@ -209,6 +209,26 @@ def test_trigger_contract_needs_a_matching_table_trigger(tmp_path: Path) -> None
     assert assembly.resources.job("publish").trigger is not None
 
 
+def test_trigger_tables_are_logical_names_resolved_per_target(tmp_path: Path) -> None:
+    jobs = (
+        '[targets.dev]\ncatalog_prefix = "dev_"\n[targets.prod]\n'
+        '[jobs.ingest]\nselect = ["main.sales.raw"]\n'
+        '[jobs.publish]\nselect = ["main.sales.clean"]\ntrigger_tables = ["main.sales.raw_orders"]\n'
+        '[jobs.publish.contracts]\n"main.sales.raw" = "trigger"\n'
+    )
+    root = project(tmp_path, jobs)
+    for target, expected in (
+        (None, "main.sales.raw_orders"),
+        ("prod", "main.sales.raw_orders"),
+        ("dev", "dev_main.sales.raw_orders"),
+    ):
+        assembly = build_resources(root, target=target)
+        assert assembly.ok, (target, assembly.diagnostics)
+        trigger = assembly.resources.job("publish").trigger
+        assert trigger is not None
+        assert trigger.tables == (expected,)
+
+
 def test_collisions_are_rejected(tmp_path: Path) -> None:
     twin = (
         '[jobs.a]\nname = "same"\nselect = ["main.sales.raw"]\n[jobs.b]\nname = "same"\nselect = ["main.sales.agg"]\n'

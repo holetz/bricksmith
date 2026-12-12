@@ -371,9 +371,18 @@ class _JobBuilder:
         self.add_dep(node.id, Dependency(step_key))
         self.units.record(self.spec.key, job, "run_job")
 
+    def trigger_tables(self) -> tuple[str, ...]:
+        """Return the job's trigger tables as the target in force names them.
+
+        A trigger table is a logical task output name; it resolves to that output's physical name. A name no task
+        produces (an external table) is kept as written.
+        """
+        physical = {output.name.casefold(): output.physical for output in self.graph.outputs}
+        return tuple(physical.get(table.casefold(), table) for table in self.spec.trigger_tables)
+
     def trigger_contract(self, producer_id: str, subject: str) -> None:
         produced = {output.physical.casefold() for output in self.graph.outputs if producer_id in output.producers}
-        watched = {table.casefold() for table in self.spec.trigger_tables}
+        watched = {table.casefold() for table in self.trigger_tables()}
         if not produced & watched:
             listed = ", ".join(sorted(produced)) or "none"
             message = f"trigger contract for {producer_id} needs a trigger table among its outputs ({listed})"
@@ -494,7 +503,7 @@ class _JobBuilder:
             schedule=Schedule(spec.schedule, spec.timezone, spec.paused) if spec.schedule else None,
             trigger=(
                 TableTrigger(
-                    tuple(sorted(spec.trigger_tables)),
+                    tuple(sorted(self.trigger_tables())),
                     spec.trigger_condition,
                     spec.trigger_min_seconds,
                     spec.trigger_wait_seconds,
