@@ -128,8 +128,10 @@ time, state, the finding codes, the library version and the error class when one
 already written is rewritten. The store is a protocol (`append`, `last`, `entries`), so a table store
 can replace the file.
 
-A routine is overdue when it has never ended `ok` or `attention`, or its last such run is older than
-`every`. A failed run does not reset that clock.
+A routine is overdue when it has never ended `ok` or `attention`, or `every` has elapsed since its last such run
+*started*, less a five-minute grace, so a daily scheduler that fires a few seconds earlier than yesterday still
+runs a `1d` routine. A failed run does not reset that clock. A routine that cannot be loaded (a bad `use` path or a
+module that raises) is recorded as an `unknown` ledger line with its error class, like any other failure.
 
 A CI checkout starts without the file. To judge `status` across runs, keep `ledger.jsonl` as a build
 artifact between runs or commit it.
