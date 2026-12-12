@@ -60,6 +60,31 @@ def test_refused_statements(text: str, reason: str) -> None:
     assert reason in raised.value.message
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "SELECT r'\\' AS a, 1 AS b; UPDATE t SET x = 1 --'",
+        'SELECT R"\\" AS a; DELETE FROM t --"',
+    ],
+)
+def test_a_raw_literal_ends_at_the_next_quote(text: str) -> None:
+    with pytest.raises(ValidationError, match="query refused"):
+        guard_select(text)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("SELECT r'\\' AS a FROM t", "SELECT r'\\' AS a FROM t"),
+        ("SELECT R'a\\d; drop' AS a", "SELECT R'a\\d; drop' AS a"),
+        ("SELECT chr'x\\'; insert' AS a", "SELECT chr'x\\'; insert' AS a"),
+    ],
+)
+def test_raw_and_word_prefixed_literals(text: str, expected: str) -> None:
+    # `chr'...'` is a word then a normal literal: its backslash still escapes the quote.
+    assert guard_select(text) == expected
+
+
 def test_skeleton_keeps_length_and_newlines() -> None:
     text = "SELECT 'a;b' -- c\n, `d` /* e\n */ FROM t"
     blank = skeleton(text)

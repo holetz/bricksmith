@@ -1,0 +1,1 @@
+`panel check` now fails the consumption entry on an unresolved read (as `consumption check` does), reports any unreadable validator input such as a missing `--numbers-contract` as `not_verified` while later checks still run, and resolves a relative contract path against `--project`.
