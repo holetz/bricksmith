@@ -16,9 +16,9 @@ from bricksmith.registry.constraints import ConstraintSyntaxError, render_check,
         ("between(0, 100)", "`c` BETWEEN 0 AND 100"),
         ("between(-1.5, 2)", "`c` BETWEEN -1.5 AND 2"),
         ("between('2024-01-01', '2024-12-31')", "`c` BETWEEN '2024-01-01' AND '2024-12-31'"),
-        ("matches('^[A-Z]{2}$')", "`c` RLIKE '^(?:^[A-Z]{2}$)$'"),
-        ("matches('[A-Z]{2}')", "`c` RLIKE '^(?:[A-Z]{2})$'"),
-        ("matches('a|b')", "`c` RLIKE '^(?:a|b)$'"),
+        ("matches('^[A-Z]{2}$')", "`c` RLIKE '^(?:^[A-Z]{2}$)\\\\z'"),
+        ("matches('[A-Z]{2}')", "`c` RLIKE '^(?:[A-Z]{2})\\\\z'"),
+        ("matches('a|b')", "`c` RLIKE '^(?:a|b)\\\\z'"),
     ],
 )
 def test_entries_render_to_sql(entry: str, sql: str) -> None:

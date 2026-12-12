@@ -34,6 +34,13 @@ def _entry(path: Path) -> dict[str, Any]:
     except (OSError, ValueError, KeyError, TypeError, BricksmithError) as error:
         message = error.message if isinstance(error, BricksmithError) else f"{type(error).__name__}: {error}"
         return {**base, "valid": False, "passed": False, "error": message}
+    folder = _UNSAFE.sub("_", evidence.contract)
+    if path.stem != evidence.fingerprint:
+        message = f"file name {path.stem!r} does not match the evidence fingerprint {evidence.fingerprint!r}"
+        return {**base, "valid": False, "passed": False, "error": message}
+    if path.parent.name != folder:
+        message = f"folder {path.parent.name!r} does not match the evidence contract folder {folder!r}"
+        return {**base, "valid": False, "passed": False, "error": message}
     return {
         **base,
         "valid": True,

@@ -1,0 +1,1 @@
+The MCP evidence lookup now reports a stored entry as invalid, never as a pass, when its file name differs from the evidence fingerprint or its folder differs from the sanitised evidence contract, so a copied passing entry no longer makes another contract look passed.

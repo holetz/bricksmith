@@ -1,0 +1,1 @@
+A registry column check `matches('regex')` now also rejects a value with a trailing newline: the rendered `RLIKE` ends with `\z` (end of input) instead of `$`, which Spark lets match before a final line terminator. See [Registry](docs/how-to/registry.md).
