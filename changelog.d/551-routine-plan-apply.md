@@ -1,0 +1,1 @@
+`bricksmith routine plan` now reads the routine's `apply` option: for `maintenance`, `sandbox-sweep` and `code-backup` with `apply = true` it reports `read_only: false`, `apply: true`, the workspace effect in `writes` and, for `sandbox-sweep`, the drops under `destructive`, instead of always answering read-only.

@@ -165,3 +165,44 @@ def test_notify_sends_alerts_through_the_factory(
     code, _, _ = run(capsys, "routine", "run", "doctor", "--project", str(project), "--notify")
     assert code == 4
     assert [p["error_class"] for p in sent] == ["N1"]
+
+
+@pytest.mark.parametrize(
+    ("name", "destructive"),
+    [("maintenance", False), ("sandbox-sweep", True), ("code-backup", False)],
+)
+def test_plan_reports_what_apply_writes(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], name: str, *, destructive: bool
+) -> None:
+    ledger = str(tmp_path / ".bricksmith" / "routines" / "ledger.jsonl")
+    (tmp_path / "bricksmith.toml").write_text(f'[routines.{name}]\nevery = "1d"\n', encoding="utf-8")
+    _, out, _ = run(capsys, "routine", "plan", name, "--project", str(tmp_path), "--json")
+    data = json.loads(out)
+    assert (data["read_only"], data["apply"], data["writes"], data["destructive"]) == (True, False, [ledger], [])
+    (tmp_path / "bricksmith.toml").write_text(
+        f'[routines.{name}]\nevery = "1d"\noptions = {{ apply = true }}\n', encoding="utf-8"
+    )
+    _, out, _ = run(capsys, "routine", "plan", name, "--project", str(tmp_path), "--json")
+    data = json.loads(out)
+    assert (data["read_only"], data["apply"]) == (False, True)
+    assert data["writes"][0] == ledger
+    assert len(data["writes"]) == 2
+    assert bool(data["destructive"]) is destructive
+    _, text, _ = run(capsys, "routine", "plan", name, "--project", str(tmp_path))
+    assert "changes nothing" not in text
+    assert "APPLY" in text
+
+
+def test_plan_ignores_apply_on_a_routine_without_it_and_refuses_a_non_boolean(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    (tmp_path / "bricksmith.toml").write_text(
+        '[routines.doctor]\nevery = "1d"\noptions = { apply = true }\n', encoding="utf-8"
+    )
+    _, out, _ = run(capsys, "routine", "plan", "doctor", "--project", str(tmp_path), "--json")
+    assert json.loads(out)["read_only"] is True
+    (tmp_path / "bricksmith.toml").write_text(
+        '[routines.sandbox-sweep]\nevery = "1d"\noptions = { apply = "yes" }\n', encoding="utf-8"
+    )
+    code, _, err = run(capsys, "routine", "plan", "sandbox-sweep", "--project", str(tmp_path))
+    assert (code, "validation_error" in err) == (4, True)
