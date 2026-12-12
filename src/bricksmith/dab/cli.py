@@ -13,7 +13,11 @@ from bricksmith.dab.paths import identity_notes
 from bricksmith.dab.plan import ON_DESTROY_CHOICES, check_destroy, check_fresh, parse_plan
 from bricksmith.dab.plan import render as render_plan
 from bricksmith.errors import EXIT_OK, EXIT_VALIDATION, ConfigError, UsageError, ValidationError
+from bricksmith.monitor.cli import from_tables_options
 from bricksmith.protection import protected_target, require_origin
+
+#: How far back ``genie-propose --from-tables`` reads the messages and feedback of the thumbs-down backlog.
+BACKLOG_DAYS = 180
 
 if TYPE_CHECKING:
     import argparse
@@ -26,6 +30,7 @@ if TYPE_CHECKING:
     from bricksmith.dab.model import GenieSpaceResource, JobResource, ResourceSet
     from bricksmith.dab.plan import BundlePlan
     from bricksmith.dab.spec import UnitSpec
+    from bricksmith.monitor.genie_cost import GenieBudget
     from bricksmith.tasks.project import TargetNames
 
 
@@ -879,10 +884,50 @@ def _genie_import(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
+def _doctor_rows(
+    args: argparse.Namespace, resource: GenieSpaceResource, window_days: float
+) -> tuple[list[dict[str, object]] | None, list[dict[str, object]] | None]:
+    """Return the messages and agent cost rows: from the usage tables with ``--from-tables``, else from the files."""
+    from datetime import UTC, datetime, timedelta  # noqa: PLC0415 - keeps parser construction light
+
+    from bricksmith.monitor.cli import genie_table_rows, load_rows, reject_files  # noqa: PLC0415
+
+    if not args.from_tables:
+        return load_rows(args.messages) if args.messages else None, load_rows(args.cost) if args.cost else None
+    reject_files(args, "messages", "cost")
+    now = datetime.now(UTC)
+    month = now.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    window = now - timedelta(days=window_days)
+    found = genie_table_rows(
+        args, {"messages": min(month, window), "agent_cost": month}, warehouse=resource.warehouse_id
+    )
+    return found["messages"], found["agent_cost"]
+
+
+def _declared_budgets(
+    project: Path, resource: GenieSpaceResource, workspace: object, space_id: str | None
+) -> tuple[GenieBudget, ...]:
+    """Return the ``[genie.budgets]`` budget of the agent, once per deployed id it may resolve to."""
+    from bricksmith.dab.genie_rows import budgets_for  # noqa: PLC0415 - keeps parser construction light
+    from bricksmith.monitor.genie_cost import load_budgets  # noqa: PLC0415
+
+    try:
+        declared = load_budgets(project)
+    except ValidationError as error:
+        raise UsageError(error.message) from None
+    if space_id:
+        ids = [space_id]
+    else:
+        try:
+            ids = [space.id for space in workspace.spaces() if space.title == resource.title]  # type: ignore[attr-defined]
+        except Exception:  # noqa: BLE001 - an unreadable listing is GD001's finding, not this lookup's
+            ids = []
+    return budgets_for(declared, resource.key, ids)
+
+
 def _genie_doctor(args: argparse.Namespace) -> int:
     from bricksmith.dab import genie_doctor as doctor  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.dab.build import build_resources  # noqa: PLC0415
-    from bricksmith.monitor.cli import load_rows  # noqa: PLC0415
     from bricksmith.monitor.genie_cost import budgets_from  # noqa: PLC0415
 
     context = context_from_args(args)
@@ -904,14 +949,11 @@ def _genie_doctor(args: argparse.Namespace) -> int:
         raise UsageError(msg) from error
     history = Path(args.history) if args.history else project / ".bricksmith" / "genie" / resource.key
     workspace, grants = doctor.connect(context)
-    inputs = doctor.Inputs(
-        grants=grants,
-        history=history,
-        messages=load_rows(args.messages) if args.messages else None,
-        cost=load_rows(args.cost) if args.cost else None,
-        budgets=budgets,
-    )
     limits = doctor.Thresholds(args.max_benchmark_days, args.min_pass_rate, args.max_error_rate, args.window_days)
+    messages, cost = _doctor_rows(args, resource, limits.window_days)
+    if not args.budgets:
+        budgets = _declared_budgets(project, resource, workspace, args.space_id)
+    inputs = doctor.Inputs(grants=grants, history=history, messages=messages, cost=cost, budgets=budgets)
     checks = doctor.diagnose(resource, workspace, inputs, space_id=args.space_id, limits=limits)
     broken = doctor.failed(checks)
     payload = {"agent": resource.key, "checks": [check.to_dict() for check in checks], "ok": not broken}
@@ -948,12 +990,31 @@ def _genie_retire(args: argparse.Namespace) -> int:
     return EXIT_OK
 
 
-def _genie_rows(args: argparse.Namespace, project: Path) -> list[dict[str, object]]:
-    """Return the triage rows: ``--feedback`` table rows, ``--triage``, else ``[portal.genie] triage_path``."""
+def _propose_table_rows(args: argparse.Namespace) -> dict[str, list[dict[str, object]]]:
+    """Read the messages and the feedback usage tables; the restricted text columns are never read."""
+    from datetime import UTC, datetime, timedelta  # noqa: PLC0415 - keeps parser construction light
+
+    from bricksmith.monitor.cli import genie_table_rows, reject_files  # noqa: PLC0415
+
+    reject_files(args, "messages", "feedback")
+    start = datetime.now(UTC) - timedelta(days=BACKLOG_DAYS)
+    return genie_table_rows(args, {"messages": start, "feedback": start})
+
+
+def _genie_rows(
+    args: argparse.Namespace, project: Path, tables: dict[str, list[dict[str, object]]] | None = None
+) -> list[dict[str, object]]:
+    """Return the triage rows: the ``feedback`` usage table, ``--feedback`` rows, ``--triage``, else the portal's log.
+
+    With ``--from-tables`` the feedback table is the source unless ``--triage`` names the log, which also carries the
+    text (question, corrected SQL, instruction) the table does not.
+    """
     from bricksmith.monitor.cli import load_rows  # noqa: PLC0415 - keeps parser construction light
     from bricksmith.portal.config import load as load_portal  # noqa: PLC0415
     from bricksmith.portal.genie.triage import TriageStore  # noqa: PLC0415
 
+    if tables is not None and not args.triage:
+        return tables["feedback"]
     if args.feedback and args.triage:
         msg = "name at most one of --triage and --feedback"
         raise UsageError(msg)
@@ -979,20 +1040,20 @@ def _genie_propose(args: argparse.Namespace) -> int:
     from bricksmith.dab.spec import load_settings  # noqa: PLC0415
     from bricksmith.monitor.cli import load_rows  # noqa: PLC0415
 
-    if args.max_age_days is not None and not args.messages:
+    if args.max_age_days is not None and not (args.messages or args.from_tables):
         msg = "--max-age-days needs --messages: the rows of the Genie usage messages table"
         raise UsageError(msg)
     project = Path(args.project).resolve()
     name, spec = feedback.find_declaration(project, load_settings(project).genie_spaces, args.agent)
-    rows = _genie_rows(args, project)
+    table_rows = _propose_table_rows(args) if args.from_tables else None
+    rows = _genie_rows(args, project, table_rows)
+    messages = table_rows["messages"] if table_rows else load_rows(args.messages) if args.messages else None
     found = feedback.propose(spec, rows, args.space_id)
     payload: dict[str, object] = {**found.to_dict(), "declaration": name, "applied": False}
     lines = [found.to_text()]
     breached = False
-    if args.messages:
-        backlog = feedback.thumbs_down_backlog(
-            load_rows(args.messages), rows, now=datetime.now(UTC), max_age_days=args.max_age_days
-        )
+    if messages is not None:
+        backlog = feedback.thumbs_down_backlog(messages, rows, now=datetime.now(UTC), max_age_days=args.max_age_days)
         mine = [item for item in backlog if item.space_id == args.space_id]
         payload["backlog"] = [item.to_dict() for item in mine]
         for item in mine or [feedback.Backlog(args.space_id, 0, None, 0)]:
@@ -1045,11 +1106,16 @@ def _register_genie_doctor(commands: argparse._SubParsersAction[argparse.Argumen
     command.add_argument("--history", help="where benchmark runs are stored (default: .bricksmith/genie/<agent>)")
     command.add_argument("--messages", help="rows of the Genie usage `messages` table (.csv or .jsonl): error rate")
     command.add_argument("--cost", help="rows of the Genie usage agent cost table (.csv or .jsonl): budget status")
-    command.add_argument("--budgets", help="JSON list of {agent, monthly, thresholds} budgets (agent is the space id)")
+    command.add_argument(
+        "--budgets",
+        help="JSON list of {agent, monthly, thresholds} budgets (agent is the space id); default: [genie.budgets] "
+        "of the project, keyed by agent",
+    )
     command.add_argument("--max-benchmark-days", type=float, default=14.0, help="oldest acceptable benchmark run")
     command.add_argument("--min-pass-rate", type=float, default=0.8, help="lowest acceptable benchmark pass rate")
     command.add_argument("--max-error-rate", type=float, default=0.1, help="highest acceptable failed-message share")
     command.add_argument("--window-days", type=float, default=7.0, help="days of messages the error rate covers")
+    from_tables_options(command)
     command.set_defaults(handler=_genie_doctor)
 
 
@@ -1161,6 +1227,7 @@ def _register_genie_propose(commands: argparse._SubParsersAction[argparse.Argume
         type=float,
         help="service level: exit 4 when a thumbs-down nobody triaged is older than this many days",
     )
+    from_tables_options(command)
     command.add_argument("--apply", action="store_true", help="write the proposals into the declaration")
     command.set_defaults(handler=_genie_propose)
 

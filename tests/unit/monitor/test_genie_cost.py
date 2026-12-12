@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bricksmith.errors import ValidationError
 from bricksmith.monitor import genie_cost as gc
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 
 def cost(day: str, agent: str, list_cost: float | None, *, complete: bool = True) -> dict[str, Any]:
@@ -153,3 +156,35 @@ def test_a_malformed_cost_on_a_used_row_still_raises() -> None:
     rows = [{**cost("2026-03-01", "spaceA", None), "list_cost": "n/a", "method": "attributed"}]
     with pytest.raises(ValueError, match="n/a"):
         gc.daily_rows(rows, [], month="2026-03")
+
+
+def test_the_project_file_declares_budgets_by_agent_key(tmp_path: Path) -> None:
+    (tmp_path / "bricksmith.toml").write_text(
+        "[genie.budgets.sales]\nmonthly = 500\nthresholds = [0.5, 1.0]\n[genie.budgets.ops]\nmonthly = 20.5\n",
+        encoding="utf-8",
+    )
+    found = {budget.agent: budget for budget in gc.load_budgets(tmp_path)}
+    assert found["sales"] == gc.GenieBudget("sales", 500, (0.5, 1.0))
+    assert found["ops"].thresholds == gc.DEFAULT_THRESHOLDS
+
+
+def test_no_budget_table_declares_none(tmp_path: Path) -> None:
+    assert gc.load_budgets(tmp_path) == ()
+    (tmp_path / "bricksmith.toml").write_text("[genie]\n", encoding="utf-8")
+    assert gc.load_budgets(tmp_path) == ()
+
+
+@pytest.mark.parametrize(
+    ("toml", "message"),
+    [
+        ("[genie.budgets.a]\nthresholds = [1]\n", "monthly budget"),
+        ("[genie.budgets.a]\nmonthly = 5\nweekly = 1\n", "unknown keys weekly"),
+        ("[genie.budgets.a]\nmonthly = -5\n", "monthly must be a positive number"),
+        ("[genie.budgets.a]\nmonthly = 5\nthresholds = 1\n", "thresholds must be a list"),
+        ("[genie]\nbudgets = 3\n", "must be tables"),
+    ],
+)
+def test_a_bad_budget_table_is_refused(tmp_path: Path, toml: str, message: str) -> None:
+    (tmp_path / "bricksmith.toml").write_text(toml, encoding="utf-8")
+    with pytest.raises(ValidationError, match=message):
+        gc.load_budgets(tmp_path)

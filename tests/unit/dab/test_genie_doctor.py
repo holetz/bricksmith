@@ -254,3 +254,42 @@ def test_cli_refuses_an_undeclared_agent(
     code = main(["--profile", "p", "bundle", "genie-doctor", "nope", "--project", str(genie_doctor_declared)])
     assert code != 0
     assert "no genie space 'nope'" in capsys.readouterr().err
+
+
+def test_cli_from_tables_answers_the_message_and_budget_checks_from_the_usage_tables(
+    genie_doctor_declared: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    now = datetime.now(UTC)
+    messages = [
+        {"space_id": "s1", "created_at": now.isoformat(), "failed": "true" if i < 5 else "false"} for i in range(10)
+    ]
+    cost = [{"usage_date": now.date().isoformat(), "space_id": "s1", "list_cost": "85", "complete": "true"}]
+    seen: list[str] = []
+
+    class Runner:
+        def run(self, statement: str, params: object = None) -> list[dict[str, Any]]:  # noqa: ARG002
+            seen.append(statement)
+            return messages if "`usage_messages`" in statement else cost
+
+    folder = genie_doctor_declared / "catalogs" / "main" / "sales"
+    for kind, name, extra in (
+        ("messages", "usage_messages", ""),
+        ("agent_cost", "usage_cost", '\n    usage_warehouses = ("w1",)'),
+    ):
+        (folder / f"{name}.py").write_text(
+            "from bricksmith.tasks import GenieUsageTable\n\n\n"
+            f"class {name.title().replace('_', '')}(GenieUsageTable):\n    usage = {kind!r}{extra}\n",
+            encoding="utf-8",
+        )
+    toml = genie_doctor_declared / "bricksmith.toml"
+    toml.write_text(toml.read_text(encoding="utf-8") + "[genie.budgets.sales]\nmonthly = 100\n", encoding="utf-8")
+    monkeypatch.setattr("bricksmith.monitor.cli.genie_runner", lambda _context, _warehouse: Runner())
+    code, payload = run_cli(genie_doctor_declared, monkeypatch, capsys, healthy_workspace(), "--from-tables")
+    states = {item["code"]: item["status"] for item in payload["checks"]}
+    assert code == 4
+    assert states["GD005"] == "failed"
+    assert states["GD006"] == "failed"
+    assert len(seen) == 2
+    reject = main(["--profile", "p", "bundle", "genie-doctor", "sales", "--project", str(genie_doctor_declared),
+                   "--from-tables", "--messages", "x.csv"])  # fmt: skip
+    assert reject != 0
