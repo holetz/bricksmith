@@ -456,3 +456,54 @@ def test_refresh_after_a_decision_reads_only_the_alerts_actions_and_status(sessi
     _read_again(session, harness, before, {"alerts", "actions", "status"})
     expect(session.page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(1)
     assert not {"series", "marks"} & set(harness.probe.reads[before:])
+
+
+def _reads_exceed(session: Session, reads: list[str], count: int) -> bool:
+    """Pump the page's events until more than ``count`` policy answers arrived, then let the page render them."""
+    for _ in range(100):
+        if len(reads) > count:
+            session.page.evaluate("new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)))")
+            session.page.wait_for_timeout(100)
+            return True
+        session.page.wait_for_timeout(50)
+    return False
+
+
+def _until(session: Session) -> Any:  # noqa: ANN401
+    return session.page.locator("[data-test=action-bar] [name=valid_until]")
+
+
+def test_a_typed_end_date_survives_a_refresh_tick_and_a_visibility_change(session: Session, harness: Harness) -> None:
+    reads: list[str] = []
+    session.page.on(
+        "response", lambda response: reads.append(response.url) if response.url.endswith("/api/policy") else None
+    )
+    _open(session, harness)
+    _until(session).fill("2026-03-15")
+    before = len(reads)
+    session.page.get_by_role("button", name="Refresh").click()
+    assert _reads_exceed(session, reads, before)  # the policy was read again, and handed over as a new object
+    session.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert _reads_exceed(session, reads, before + 1)
+    expect(_until(session)).to_have_value("2026-03-15")
+    session.page.locator("[data-test=action-bar] [name=action]").select_option("snooze")  # an action change resets it
+    expect(_until(session)).to_have_value("2026-02-02")
+
+
+def test_a_typed_end_date_outside_the_new_bounds_is_reset(session: Session, harness: Harness) -> None:
+    state = {"shift": False}
+
+    def moving(route: Any) -> None:  # noqa: ANN401
+        response = route.fetch()
+        payload = response.json()
+        if state["shift"]:
+            payload["policy"]["today"] = "2026-03-20"  # the typed date now lies before the minimum
+        route.fulfill(response=response, json=payload)
+
+    session.page.route("**/api/policy", moving)
+    _open(session, harness)
+    _until(session).fill("2026-03-15")
+    state["shift"] = True
+    session.page.get_by_role("button", name="Refresh").click()
+    expect(_until(session)).to_have_attribute("min", "2026-03-20")
+    expect(_until(session)).not_to_have_value("2026-03-15")

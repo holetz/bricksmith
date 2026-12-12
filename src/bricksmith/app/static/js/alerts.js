@@ -55,7 +55,15 @@ export function AlertsTab({
   const reasonRef = useRef(null);
   const searchRef = useRef(null);
   const bounds = acceptanceWindow(policy, action);
-  useEffect(() => { setUntil(bounds ? bounds.value : ""); }, [action, policy]);
+  // The end date starts at the policy default and is reset only by an action change or by bounds that no longer
+  // contain it. It depends on the bound values, never on the policy object a refresh tick hands over.
+  const boundsKey = bounds ? `${bounds.min}|${bounds.max}|${bounds.value}` : "";
+  const lastAction = useRef(action);
+  useEffect(() => {
+    const changed = lastAction.current !== action;
+    lastAction.current = action;
+    setUntil((cur) => (changed || !bounds || !cur || cur < bounds.min || cur > bounds.max ? (bounds ? bounds.value : "") : cur));
+  }, [action, boundsKey]);
   const resolutions = (policy && policy.resolutions && policy.resolutions[kind]) || [];
 
   // The queue as the page shows it: the rows with the decisions still in flight, filtered, sorted and grouped.
