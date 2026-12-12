@@ -11,6 +11,7 @@ import difflib
 import importlib.metadata
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -51,6 +52,7 @@ CODES = {
     "DR006": "editable install target",
     "DR007": "lock drift",
     "DR008": "environment-file keys",
+    "DR009": "dependency ranges",
 }
 
 #: Retired spellings of environment keys and the key that replaces each.
@@ -140,6 +142,21 @@ def _editable_target() -> str | bool | None:
     return unquote(url.path) if url.scheme == "file" else None
 
 
+def _requirements() -> list[str]:
+    """Return the requirement strings the installed ``bricksmith`` distribution declares, ``[]`` when unknown."""
+    try:
+        return importlib.metadata.requires("bricksmith") or []
+    except importlib.metadata.PackageNotFoundError:
+        return []
+
+
+def _installed_version(name: str) -> str | None:
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        return None
+
+
 @dataclass
 class Probes:
     """External facts the checks read; replace any field in tests."""
@@ -150,6 +167,8 @@ class Probes:
     environ: Mapping[str, str] = field(default_factory=lambda: os.environ)
     run: Callable[[list[str], Path], int | None] = field(default=_run)
     editable_target: Callable[[], str | bool | None] = field(default=_editable_target)
+    requirements: Callable[[], list[str]] = field(default=_requirements)
+    installed_version: Callable[[str], str | None] = field(default=_installed_version)
 
 
 def _python(p: Probes) -> Finding:
@@ -263,6 +282,67 @@ def _env_keys(path: Path | None, root: Path) -> Finding:
     return Finding("DR008", name, OK, f"every BRICKSMITH_ key in {target.name} is known")
 
 
+_REQUIREMENT = re.compile(
+    r"^\s*(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)\s*(?:\[[^\]]*\])?\s*(?P<spec>[^;]*?)\s*(?:;(?P<marker>.*))?$"
+)
+_SPECIFIER = re.compile(r"^(?P<op>>=|<|==)\s*(?P<version>[0-9][0-9A-Za-z.]*)$")
+
+
+def _release(version: str) -> tuple[int, ...]:
+    parts: list[int] = []
+    for piece in version.split("."):
+        digits = re.match(r"\d+", piece)
+        if digits is None:
+            break
+        parts.append(int(digits.group()))
+        if digits.group() != piece:
+            break
+    return tuple(parts)
+
+
+def _satisfies(installed: str, specifier: str) -> bool:
+    """Return whether ``installed`` meets every ``>=``, ``<`` and ``==`` clause; other clauses are not judged."""
+    have = _release(installed)
+    for clause in filter(None, (c.strip() for c in specifier.split(","))):
+        match = _SPECIFIER.match(clause)
+        if match is None:
+            continue
+        want = _release(match["version"])
+        width = max(len(have), len(want))
+        a = have + (0,) * (width - len(have))
+        b = want + (0,) * (width - len(want))
+        if (match["op"] == ">=" and a < b) or (match["op"] == "<" and a >= b) or (match["op"] == "==" and a != b):
+            return False
+    return True
+
+
+def _ranges(p: Probes) -> Finding:
+    name = CODES["DR009"]
+    checked: list[str] = []
+    outside: list[str] = []
+    for requirement in p.requirements():
+        match = _REQUIREMENT.match(requirement)
+        if match is None or not (match["marker"] and "extra" in match["marker"]) or not match["spec"]:
+            continue
+        installed = p.installed_version(match["name"])
+        if installed is None:
+            continue
+        checked.append(match["name"])
+        if not _satisfies(installed, match["spec"]):
+            outside.append(f"{match['name']} {installed} is outside {match['spec']}")
+    if outside:
+        return Finding(
+            "DR009",
+            name,
+            FAILED,
+            "; ".join(outside),
+            "install a version inside the declared range, for example `uv sync --upgrade-package <name>`",
+        )
+    if not checked:
+        return Finding("DR009", name, SKIPPED, "no extra's dependency is installed")
+    return Finding("DR009", name, OK, f"{len(checked)} installed integration(s) are inside the declared ranges")
+
+
 def run_doctor(
     root: str | Path = ".",
     *,
@@ -283,5 +363,6 @@ def run_doctor(
             _editable(p, base),
             _lock(p, base),
             _env_keys(Path(env_file) if env_file else None, base),
+            _ranges(p),
         )
     )

@@ -8,6 +8,7 @@ coverage and in random order. These tests pin that shape so a later edit cannot 
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +23,7 @@ pytestmark = pytest.mark.contract
 WORKFLOW = Path(__file__).parents[2] / ".github" / "workflows" / "ci.yml"
 WORKFLOWS = WORKFLOW.parent
 #: The time limits in force when spec 519 started; slimming never raises them.
-CEILINGS = {"kernel": 20, "local-spark": 15, "checks": 15}
+CEILINGS = {"kernel": 20, "local-spark": 15, "checks": 15, "extras": 20}
 
 
 def _jobs() -> dict[str, Any]:
@@ -108,3 +109,44 @@ def test_every_action_is_pinned_by_commit_sha_with_the_version_as_a_comment(name
     assert uses, name
     for line in uses:
         assert re.search(r"uses: [\w.-]+/[\w./-]+@[0-9a-f]{40} # v\d[\w.]*$", line), line
+
+
+def test_the_extras_job_syncs_the_remote_group_and_runs_the_unit_tests() -> None:
+    """Spec 531: the declared ranges are tested where the heavy integrations are installed."""
+    job = _jobs()["extras"]
+    assert "needs" not in job
+    runs = _runs("extras")
+    assert "uv sync --locked --group remote" in runs
+    first_pytest = next(i for i, run in enumerate(runs) if run.startswith("uv run pytest"))
+    assert runs.index("uv sync --locked --group remote") < first_pytest
+    tests = [run for run in runs if run.startswith("uv run pytest")]
+    assert len(tests) == 1
+    assert tests[0].startswith("uv run pytest tests/unit")
+    assert int(job["env"]["EXTRAS_SKIP_BUDGET"]) > 0
+    # Same pinned actions as the other jobs; the workflow-level permissions stay read-only.
+    assert yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["permissions"] == {"contents": "read"}
+
+
+@pytest.mark.parametrize(
+    ("summary", "budget", "within"),
+    [
+        ("10049 passed, 32 skipped, 30 warnings in 268.98s", 40, 0),
+        ("10049 passed, 40 skipped in 268.98s", 40, 0),
+        ("10049 passed, 41 skipped in 268.98s", 40, 1),
+        ("10049 passed in 268.98s", 0, 0),
+    ],
+)
+def test_the_extras_skip_budget_fails_when_skips_exceed_it(
+    tmp_path: Path, summary: str, budget: int, within: int
+) -> None:
+    step = next(s for s in _jobs()["extras"]["steps"] if "EXTRAS_SKIP_BUDGET" in s.get("run", ""))
+    (tmp_path / "extras-pytest.log").write_text(f"SKIPPED [1] x.py:1: y\n{summary}\n", encoding="utf-8")
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", "-c", step["run"]],
+        cwd=tmp_path,
+        env={"EXTRAS_SKIP_BUDGET": str(budget), "PATH": "/usr/bin:/bin"},
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == within, result.stdout + result.stderr

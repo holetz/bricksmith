@@ -24,6 +24,10 @@ test *args:
 local-spark *args:
     python3 scripts/local_spark_check.py {{args}}
 
+# The unit tests against the lowest versions the declared ranges allow.
+lowest-check *args:
+    python3 scripts/lowest_check.py {{args}}
+
 # Scan for identifiers that must never reach the repository.
 leak-check *args:
     python3 scripts/leak_check.py {{args}}

@@ -411,27 +411,27 @@ remote = [
 [package.metadata]
 requires-dist = [
     { name = "databricks-bundles", marker = "extra == 'bundle'", specifier = ">=1.28" },
-    { name = "databricks-connect", marker = "extra == 'spark'" },
-    { name = "databricks-feature-engineering", marker = "extra == 'features'" },
-    { name = "databricks-sdk", marker = "extra == 'ai'" },
-    { name = "databricks-sdk", marker = "extra == 'app'" },
-    { name = "databricks-sdk", marker = "extra == 'genie'" },
-    { name = "databricks-sdk", marker = "extra == 'mcp'" },
-    { name = "databricks-sdk", marker = "extra == 'portal'" },
-    { name = "databricks-sdk", marker = "extra == 'sdk'" },
-    { name = "fastapi", marker = "extra == 'app'" },
-    { name = "fastapi", marker = "extra == 'portal'" },
+    { name = "databricks-connect", marker = "extra == 'spark'", specifier = ">=17.3,<20" },
+    { name = "databricks-feature-engineering", marker = "extra == 'features'", specifier = ">=0.18" },
+    { name = "databricks-sdk", marker = "extra == 'ai'", specifier = ">=0.171" },
+    { name = "databricks-sdk", marker = "extra == 'app'", specifier = ">=0.171" },
+    { name = "databricks-sdk", marker = "extra == 'genie'", specifier = ">=0.171" },
+    { name = "databricks-sdk", marker = "extra == 'mcp'", specifier = ">=0.171" },
+    { name = "databricks-sdk", marker = "extra == 'portal'", specifier = ">=0.171" },
+    { name = "databricks-sdk", marker = "extra == 'sdk'", specifier = ">=0.171" },
+    { name = "fastapi", marker = "extra == 'app'", specifier = ">=0.143" },
+    { name = "fastapi", marker = "extra == 'portal'", specifier = ">=0.143" },
     { name = "jsonschema", marker = "extra == 'report-files'", specifier = ">=4" },
-    { name = "keyring", marker = "extra == 'keyring'" },
-    { name = "mlflow", marker = "extra == 'mlops'" },
-    { name = "numpy", marker = "extra == 'feature-engines'" },
-    { name = "numpy", marker = "extra == 'glm'" },
+    { name = "keyring", marker = "extra == 'keyring'", specifier = ">=25.7" },
+    { name = "mlflow", marker = "extra == 'mlops'", specifier = ">=3.18" },
+    { name = "numpy", marker = "extra == 'feature-engines'", specifier = ">=2.5" },
+    { name = "numpy", marker = "extra == 'glm'", specifier = ">=2.5" },
     { name = "psycopg", extras = ["binary"], marker = "extra == 'postgres'", specifier = ">=3.3.6" },
     { name = "psycopg-pool", marker = "extra == 'postgres'", specifier = ">=3.2" },
-    { name = "pyarrow", marker = "extra == 'feature-engines'" },
-    { name = "scikit-learn", marker = "extra == 'mlops'" },
-    { name = "uvicorn", marker = "extra == 'app'" },
-    { name = "uvicorn", marker = "extra == 'portal'" },
+    { name = "pyarrow", marker = "extra == 'feature-engines'", specifier = ">=24" },
+    { name = "scikit-learn", marker = "extra == 'mlops'", specifier = ">=1.9" },
+    { name = "uvicorn", marker = "extra == 'app'", specifier = ">=0.54" },
+    { name = "uvicorn", marker = "extra == 'portal'", specifier = ">=0.54" },
 ]
 provides-extras = ["spark", "sdk", "bundle", "mlops", "features", "feature-engines", "glm", "postgres", "app", "ai", "genie", "portal", "mcp", "keyring", "report-files"]
 
@@ -459,9 +459,9 @@ dev = [
 remote = [
     { name = "databricks-bundles", specifier = ">=1.28" },
     { name = "databricks-connect", specifier = ">=17.3,<20" },
-    { name = "databricks-sdk" },
-    { name = "mlflow" },
-    { name = "scikit-learn" },
+    { name = "databricks-sdk", specifier = ">=0.171" },
+    { name = "mlflow", specifier = ">=3.18" },
+    { name = "scikit-learn", specifier = ">=1.9" },
 ]
 
 [[package]]

@@ -8,6 +8,7 @@ from typing import Any
 
 import bootstrap
 import build_kernel
+import lowest_check
 import pytest
 
 REPO = Path(__file__).resolve().parents[2]
@@ -62,3 +63,43 @@ def test_build_kernel_refuses_when_sbt_leaves_no_jar(tmp_path: Path, monkeypatch
     with pytest.raises(SystemExit, match="is missing"):
         build_kernel.main([])
     assert calls == [["sbt-launcher", "-batch", "test", "package"]]
+
+
+def test_lowest_check_resolves_the_lowest_direct_versions_with_every_extra() -> None:
+    command = lowest_check.command([])
+    assert command[:7] == [
+        "uv",
+        "run",
+        "--isolated",
+        "--no-project",
+        "--resolution",
+        "lowest-direct",
+        "--with-editable",
+    ]
+    assert command[-1] == "tests/unit"
+    withs = {command[i + 1] for i, arg in enumerate(command) if arg == "--with"}
+    assert set(lowest_check.TEST_TOOLS) <= withs
+    assert all(">=" in tool for tool in lowest_check.TEST_TOOLS)
+    # Every extra's and the remote group's requirement is a direct one, so its floor is what gets resolved.
+    assert {"databricks-sdk>=0.171", "databricks-connect>=17.3,<20", "mlflow>=3.18"} <= withs
+    assert all(">=" in requirement for requirement in lowest_check.declared_requirements())
+
+
+def test_lowest_check_runs_in_the_repository_and_returns_the_exit_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    def run(command: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:  # noqa: ANN401
+        seen.update(command=command, cwd=kwargs["cwd"])
+        return subprocess.CompletedProcess(command, 3)
+
+    monkeypatch.setattr(lowest_check.subprocess, "run", run)
+    assert lowest_check.main(["tests/unit/core"]) == 3
+    assert seen["command"][-1] == "tests/unit/core"
+    assert seen["cwd"] == REPO
+
+
+def test_lowest_check_is_registered_and_routed() -> None:
+    registry = (REPO / "scripts" / "registry.md").read_text(encoding="utf-8")
+    justfile = (REPO / "justfile").read_text(encoding="utf-8")
+    assert "| `lowest_check.py` | `lowest-check` | active |" in registry
+    assert "python3 scripts/lowest_check.py" in justfile
