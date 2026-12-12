@@ -103,3 +103,75 @@ def test_a_job_task_in_the_runtime_uses_the_ambient_session_and_authentication(m
     assert clients_module._in_runtime(context)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
     selected = resolve_context(environ={"BRICKSMITH_FREE_PROFILE": "free"})
     assert not clients_module._in_runtime(selected)  # pyright: ignore[reportPrivateUsage]  # noqa: SLF001
+
+
+class _FakeMlflow:
+    """Stand-in for the mlflow module that records how its client was built."""
+
+    built: list[tuple[str, str]]
+
+    def __init__(self) -> None:
+        self.built = []
+
+    def MlflowClient(self, *, tracking_uri: str, registry_uri: str) -> str:  # noqa: N802
+        self.built.append((tracking_uri, registry_uri))
+        return "client"
+
+
+@pytest.fixture
+def fake_mlflow(monkeypatch: pytest.MonkeyPatch) -> _FakeMlflow:
+    fake = _FakeMlflow()
+    monkeypatch.setattr(clients_module, "import_extra", lambda *_: fake)
+    monkeypatch.delenv("DATABRICKS_HOST", raising=False)
+    monkeypatch.delenv("DATABRICKS_RUNTIME_VERSION", raising=False)
+    return fake
+
+
+HOST_CONTEXT = ExecutionContext("free", host="https://a.cloud.databricks.com")
+
+
+def test_tracking_refuses_a_host_only_context_when_the_environment_names_no_workspace(fake_mlflow: _FakeMlflow) -> None:
+    with pytest.raises(ConfigError, match=r"https://a\.cloud\.databricks\.com"):
+        Clients(HOST_CONTEXT).tracking()
+    assert fake_mlflow.built == []
+
+
+@pytest.mark.parametrize(
+    "exported", ["https://b.cloud.databricks.com", "not a host", "https://user:secret@a.cloud.databricks.com"]
+)
+def test_tracking_refuses_a_host_only_context_when_the_exported_host_differs(
+    monkeypatch: pytest.MonkeyPatch, fake_mlflow: _FakeMlflow, exported: str
+) -> None:
+    monkeypatch.setenv("DATABRICKS_HOST", exported)
+    with pytest.raises(ConfigError) as caught:
+        Clients(HOST_CONTEXT).tracking()
+    assert "secret" not in str(caught.value)
+    assert fake_mlflow.built == []
+
+
+@pytest.mark.parametrize(
+    "exported",
+    ["https://a.cloud.databricks.com", "HTTPS://A.cloud.databricks.com/", " https://a.cloud.databricks.com "],
+)
+def test_tracking_accepts_a_host_only_context_when_the_exported_host_is_the_same(
+    monkeypatch: pytest.MonkeyPatch, fake_mlflow: _FakeMlflow, exported: str
+) -> None:
+    monkeypatch.setenv("DATABRICKS_HOST", exported)
+    assert Clients(HOST_CONTEXT).tracking() == "client"
+    assert fake_mlflow.built == [("databricks", "databricks-uc")]
+
+
+def test_tracking_refuses_a_context_with_neither_profile_nor_host(fake_mlflow: _FakeMlflow) -> None:
+    with pytest.raises(ConfigError, match="no profile or workspace host"):
+        Clients(resolve_context(environ={})).tracking()
+    assert fake_mlflow.built == []
+
+
+def test_tracking_builds_for_a_profile_and_for_the_runtime(
+    monkeypatch: pytest.MonkeyPatch, fake_mlflow: _FakeMlflow
+) -> None:
+    monkeypatch.setattr(clients_module, "require_profile_defined", lambda *_: None)
+    Clients(ExecutionContext("free", profile="free")).tracking()
+    monkeypatch.setenv("DATABRICKS_RUNTIME_VERSION", "client.4.0")
+    Clients(resolve_context(environ={})).tracking()
+    assert fake_mlflow.built == [("databricks://free", "databricks-uc://free"), ("databricks", "databricks-uc")]

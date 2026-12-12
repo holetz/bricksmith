@@ -7,7 +7,7 @@ import os
 from collections.abc import Callable, Mapping
 from typing import TYPE_CHECKING, Any
 
-from bricksmith.env import require_profile_defined
+from bricksmith.env import normalize_host, require_profile_defined
 from bricksmith.errors import ConfigError, MissingExtraError
 
 if TYPE_CHECKING:
@@ -77,13 +77,44 @@ def _workspace(context: ExecutionContext) -> Client:
 
 
 def tracking_uris(context: ExecutionContext) -> tuple[str, str]:
-    """Return the (tracking, Unity Catalog registry) URIs of ``context``; nothing is read from process globals."""
+    """Return the (tracking, Unity Catalog registry) URIs of ``context``; they name the profile, never a host."""
     suffix = f"://{context.profile}" if context.profile else ""
     return f"databricks{suffix}", f"databricks-uc{suffix}"
 
 
+def _exported_host_matches(host: str) -> bool:
+    """Tell whether the exported ``DATABRICKS_HOST`` names the workspace ``host``; an unparsable value never matches."""
+    exported = os.environ.get("DATABRICKS_HOST", "").strip()
+    if not exported:
+        return False
+    try:
+        return normalize_host(exported) == host
+    except ConfigError:
+        return False
+
+
+def _check_tracking_workspace(context: ExecutionContext) -> None:
+    """Refuse a context whose workspace MLflow would resolve from the environment or the DEFAULT profile.
+
+    A tracking URI names a profile, never a host, so a host-only context reaches its workspace only when the
+    environment already exports that same host.
+    """
+    if context.profile is not None or _in_runtime(context):
+        return
+    if context.host is None:
+        msg = "no profile or workspace host is configured for this context"
+        raise ConfigError(msg)
+    if not _exported_host_matches(context.host):
+        msg = (
+            f"tracking needs a profile, or DATABRICKS_HOST exported as {context.host}; "
+            "the workspace host alone does not select the MLflow workspace"
+        )
+        raise ConfigError(msg)
+
+
 def _tracking(context: ExecutionContext) -> Client:
     _check_profile(context)
+    _check_tracking_workspace(context)
     mlflow = import_extra("mlflow", "mlops")
     tracking, registry = tracking_uris(context)
     return mlflow.MlflowClient(tracking_uri=tracking, registry_uri=registry)
