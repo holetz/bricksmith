@@ -593,7 +593,10 @@ bricksmith --json monitor genie-cost --agent-cost agent_cost.jsonl --messages me
 ```
 
 `--budgets` is a JSON list of `{"agent": "<space-id>", "monthly": 500, "thresholds": [0.8, 1.0]}`; `--month` defaults
-to the current UTC month.
+to the current UTC month. Without `--budgets`, the budgets come from `[genie.budgets.<agent>]` in `bricksmith.toml`
+(`monthly`, `thresholds`); `bundle genie-doctor` and the `genie` routine read the same table by declared agent key. With
+`--from-tables --warehouse <id>` in place of `--agent-cost` and `--messages`, the rows come from the declared usage
+tables ([Genie agent runbooks](genie-runbooks.md#read-the-rows-from-the-usage-tables)).
 
 ### Check the Genie warehouses
 
@@ -666,7 +669,10 @@ printed Python by hand. Review the diff, run your formatter, and run `bundle gen
 
 **Thumbs-down backlog.** With `--messages` (rows of the `messages` usage table) the command also reports the negative
 ratings nobody triaged for that agent: how many, and the oldest age in days. `--max-age-days` is the service level:
-the command exits 4 when an untriaged thumbs-down is older, so a scheduled job can alert on it.
+the command exits 4 when an untriaged thumbs-down is older, so a scheduled job can alert on it. `--from-tables` reads
+the `messages` and `feedback` usage tables instead of `--messages` and `--feedback`; the tables hold no message text, so
+pass `--triage FILE` when the proposals need the question and the corrected SQL. The `genie` routine runs this age check
+for every agent ([one pass](genie-runbooks.md#one-pass-over-every-agent)).
 
 ## Monitor answer quality and drift
 
@@ -711,6 +717,8 @@ bricksmith --json monitor genie --messages messages.jsonl --benchmarks benchmark
   --rules genie-rules.json --window-start 2026-12-01 --window-end 2026-12-08 --fail-on-alert   # exit 4 on alert
 bricksmith monitor genie --benchmarks benchmarks.jsonl --project . --changed-table main.sales.orders
 ```
+
+`--from-tables --warehouse <id>` replaces `--messages` and `--benchmarks` with the declared usage tables.
 
 `--rules` is a JSON list of `AlertRule` fields (`name`, `metric`, `op`, `threshold`, `severity`, `min_count`, ...);
 without it the defaults apply.

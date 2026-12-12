@@ -2,7 +2,7 @@
 type: how-to
 title: "Genie agent runbooks"
 description: "How to run a Genie agent in production: check its health with bundle genie-doctor, one numbered runbook per incident (wrong or slow answers, warehouse down or saturated, a broken or renamed source, a revoked grant, a bad deploy) and how to retire an agent with an export."
-resource: "src/bricksmith/dab/genie_doctor.py"
+resource: "src/bricksmith/dab/genie_routine.py"
 timestamp: "2026-12-08T13:00:00-03:00"
 audience: both
 authority: current
@@ -26,8 +26,8 @@ not read or was not given the input, and it is never counted as a pass. The comm
 | GD002 | its warehouse is `RUNNING` | the workspace |
 | GD003 | the declared consumers hold the grants on its sources | the workspace |
 | GD004 | the last finished benchmark run is recent (`--max-benchmark-days`, 14) and passes enough (`--min-pass-rate`, 0.8) | `--history` (default `.bricksmith/genie/<agent>`) |
-| GD005 | the failed share of messages in the last `--window-days` (7) stays at or below `--max-error-rate` (0.1) | `--messages`, the usage `messages` rows |
-| GD006 | the month-to-date list cost is under every threshold of the agent's budget | `--budgets` and `--cost` |
+| GD005 | the failed share of messages in the last `--window-days` (7) stays at or below `--max-error-rate` (0.1) | `--messages`, the usage `messages` rows, or `--from-tables` |
+| GD006 | the month-to-date list cost is under every threshold of the agent's budget | `[genie.budgets]` (or `--budgets`) and `--cost`, or `--from-tables` |
 
 ```bash
 bricksmith --profile <profile> bundle genie-doctor sales --messages messages.csv --cost agent_cost.csv --budgets budgets.json
@@ -35,8 +35,53 @@ bricksmith --profile <profile> bundle genie-doctor sales --messages messages.csv
 
 `--budgets` is the JSON list `[{"agent": "<space id>", "monthly": 500, "thresholds": [0.8, 1.0]}]` that
 [`monitor genie-cost`](genie-spaces.md#attribute-cost-per-agent) reads, and the cost rows are the usage `agent_cost` rows of
-that page. The checks that need an input you did not pass say so. Every runbook below is numbered, and every numbered
+that page. When `--budgets` is absent the doctor reads the budget of the agent from `[genie.budgets]` (below). The checks
+that need an input you did not pass say so. Every runbook below is numbered, and every numbered
 step names the command that does it.
+
+## Read the rows from the usage tables
+
+The rows already live in the usage tables the project collects with `GenieUsageTable`, so there is nothing to export.
+`--from-tables` reads them through `--warehouse` and the explicit `--profile`, resolving each table from the project's
+declared usage tasks (a `usage = "messages"`, `"benchmarks"`, `"feedback"` or `"agent_cost"` table, one per kind) and the
+selected target. It is accepted by `monitor genie`, `monitor genie-cost`, `bundle genie-doctor` and `bundle genie-propose`:
+
+```bash
+bricksmith --profile <profile> --target prod bundle genie-doctor sales --project . --from-tables --warehouse <warehouse id>
+```
+
+The statements select only the columns the checks read, for a bounded window, and never the message text columns. A kind
+the project declares no table for is a usage error that names it; two tables of one kind is a validation error that names
+both. `--from-tables` together with a file flag for the same kind (`--messages`, `--benchmarks`, `--cost`,
+`--agent-cost`, `--feedback`) is a usage error. With `bundle genie-propose` the proposals need message text that the table
+never holds, so pass `--triage FILE` for the log that carries it; the table then supplies the messages and the backlog.
+
+The budgets live in `bricksmith.toml`, keyed by the declared agent key (the doctor and the routine resolve the deployed
+id; `monitor genie-cost` reads the key as the space id its cost rows carry). `--budgets FILE` still works and wins:
+
+```toml
+[genie.budgets.sales]
+monthly = 500
+thresholds = [0.8, 1.0]
+```
+
+## One pass over every agent
+
+The `genie` routine reads the four tables once and, for every agent declared under `[bundle] genie_spaces`, runs the
+quality and drift measures, the budget measures, the doctor and the age of the thumbs-down nobody triaged. Each failed
+check or fired alert is one finding with the agent key as its subject and the doctor's code (GD001 to GD006) or the
+alert kind (`genie_quality`-style alerts, `genie_budget`, `genie_feedback` for an overdue thumbs-down); a check that
+answers `unknown`, or a missing table, is a `warning` finding so it stays visible. The run is `failed` on any critical
+finding, `attention` on any other and `ok` with none; with no agent declared it is `ok` ("no Genie agent declared").
+
+```toml
+[routines.genie]
+every = "1d"
+options = { warehouse = "<warehouse id>", window_days = 7, max_feedback_days = 14 }
+```
+
+`agents` limits the run to some declared keys. Run it with `bricksmith --profile <profile> routine run genie` (see
+[routines](routines.md)).
 
 ## Wrong or slow answers
 

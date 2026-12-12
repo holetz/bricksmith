@@ -72,3 +72,21 @@ def test_the_page_names_every_doctor_code() -> None:
 
 def test_the_how_to_index_lists_the_page() -> None:
     assert "](genie-runbooks.md)" in (DOCS / "index.md").read_text(encoding="utf-8")
+
+
+def test_the_from_tables_and_routine_sections_name_commands_the_parser_accepts() -> None:
+    text = runbooks()
+    assert "[genie.budgets.sales]" in text["Read the rows from the usage tables"]
+    assert "[routines.genie]" in text["One pass over every agent"]
+    sections = text["Read the rows from the usage tables"] + text["One pass over every agent"]
+    commands = [*COMMAND.findall(sections), *re.findall(r"^(bricksmith .+)$", sections, re.MULTILINE)]
+    assert commands
+    assert any("--from-tables" in command for command in commands)
+    assert all(parses(command) for command in commands), commands
+
+
+def test_the_spaces_page_points_at_the_budgets_table_and_the_routine() -> None:
+    spaces = (DOCS / "genie-spaces.md").read_text(encoding="utf-8")
+    assert "[genie.budgets.<agent>]" in spaces
+    assert "genie-runbooks.md#read-the-rows-from-the-usage-tables" in spaces
+    assert "genie-runbooks.md#one-pass-over-every-agent" in spaces
