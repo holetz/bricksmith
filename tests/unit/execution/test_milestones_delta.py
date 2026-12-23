@@ -12,13 +12,16 @@ import importlib.util
 import os
 import shutil
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bricksmith.errors import ConfigError
+from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.stability.sql import SqlRunner
 from bricksmith.runner.milestones import MilestoneGate, declare, standing, undo
-from bricksmith.runner.milestones_delta import APPEND_ONLY, DeltaMilestoneLedger
+from bricksmith.runner.milestones_delta import APPEND_ONLY, COLUMNS, DeltaMilestoneLedger
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping, Sequence
@@ -47,6 +50,48 @@ class FakeSql:
             period = (params or {})["period"]
             return sorted((r for r in self.rows if r["period"] == period), key=lambda r: (r["at"], r["entry_id"]))
         return []
+
+
+class TwoChunks:
+    """A warehouse whose finished statement keeps its second row in a second chunk (``broken``: unreadable)."""
+
+    def __init__(self, columns: Sequence[str], rows: Sequence[Sequence[str | None]], *, broken: bool = False) -> None:
+        self.columns, self.rows, self.broken = columns, rows, broken
+
+    def execute_statement(self, **_: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            statement_id="s1",
+            status=SimpleNamespace(state="SUCCEEDED"),
+            manifest=SimpleNamespace(schema=SimpleNamespace(columns=[SimpleNamespace(name=c) for c in self.columns])),
+            result=SimpleNamespace(data_array=[self.rows[0]], next_chunk_index=1),
+        )
+
+    def get_statement_result_chunk_n(self, statement_id: str, chunk_index: int) -> SimpleNamespace:
+        if self.broken:
+            msg = f"statement {statement_id} was not found"
+            raise LookupError(msg)
+        return SimpleNamespace(data_array=[self.rows[chunk_index]], next_chunk_index=None)
+
+    def runner(self) -> SqlRunner:
+        return SqlRunner(SimpleNamespace(statement_execution=self), "wh1", parameter=lambda n, v: (n, v))
+
+
+MILESTONES = [
+    ["2026-01", name, "declare", "ana", str(at), "ok", f"e{at}", ""] for at, name in enumerate(("closed", "sent"))
+]
+
+
+def test_a_milestone_in_the_second_chunk_of_the_result_is_in_the_ledger() -> None:
+    sql = TwoChunks([name for name, _ in COLUMNS], MILESTONES).runner()
+
+    assert [e.milestone for e in DeltaMilestoneLedger(sql, TABLE).entries("2026-01")] == ["closed", "sent"]
+
+
+def test_a_chunk_that_cannot_be_read_is_an_error_and_never_an_empty_ledger() -> None:
+    sql = TwoChunks([name for name, _ in COLUMNS], MILESTONES, broken=True).runner()
+
+    with pytest.raises(MonitorError, match="chunk 1 of its result could not be read"):
+        DeltaMilestoneLedger(sql, TABLE).entries("2026-01")
 
 
 def test_ensure_creates_an_append_only_table() -> None:
