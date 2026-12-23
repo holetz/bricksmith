@@ -183,10 +183,10 @@ def test_the_action_bar_bounds_the_end_date_by_the_policy(session: Session, harn
     expect(until).to_have_attribute("min", "2026-02-01")
     expect(until).to_have_attribute("max", "2026-05-02")  # the ignore maximum, 90 days
     expect(until).to_have_value("2026-02-08")
-    bar.locator("[name=action]").select_option("snooze")
+    bar.locator("[name=action][value=snooze]").check()
     expect(until).to_have_attribute("max", "2026-02-04")  # the snooze maximum, 3 days
     expect(until).to_have_value("2026-02-02")
-    bar.locator("[name=action]").select_option("closed")
+    bar.locator("[name=action][value=closed]").check()
     expect(until).to_be_disabled()
     expect(bar.locator("[name=resolution]")).to_be_visible()
     assert bar.locator("[name=reason]").get_attribute("required") is not None
@@ -264,7 +264,7 @@ def test_keyboard_moves_selects_and_decides_on_the_selection(session: Session, h
     expect(page.locator("[data-test=selection]")).to_have_text("2 selected")
     page.keyboard.press("s")
     bar = page.locator("[data-test=action-bar]")
-    expect(bar.locator("[name=action]")).to_have_value("snooze")
+    expect(bar.locator("[name=action]:checked")).to_have_value("snooze")
     expect(bar.locator("[name=reason]")).to_be_focused()
     page.keyboard.type("keyboard")
     expect(bar.locator("[name=reason]")).to_have_value("keyboard")
@@ -288,7 +288,7 @@ def test_keyboard_decides_on_the_focused_alert_with_the_single_body(session: Ses
     page.keyboard.press("j")
     page.keyboard.press("j")
     page.keyboard.press("a")
-    expect(page.locator("[data-test=action-bar] [name=action]")).to_have_value("analysis")
+    expect(page.locator("[data-test=action-bar] [name=action]:checked")).to_have_value("analysis")
     page.keyboard.type("look closer")
     page.keyboard.press("Enter")
     expect(page.locator("[data-test=alerts-table] .badge[data-status=pending]")).to_have_count(1)
@@ -321,7 +321,7 @@ def test_shortcuts_are_off_while_typing_and_the_help_lists_them(session: Session
     page.keyboard.press("?")
     expect(help_).to_have_count(0)
     page.keyboard.press("c")
-    expect(page.locator("[data-test=action-bar] [name=action]")).to_have_value("closed")
+    expect(page.locator("[data-test=action-bar] [name=action]:checked")).to_have_value("closed")
 
 
 # --- 4.4: the side panel --------------------------------------------------------------------------------------------
@@ -486,7 +486,7 @@ def test_a_typed_end_date_survives_a_refresh_tick_and_a_visibility_change(sessio
     session.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
     assert _reads_exceed(session, reads, before + 1)
     expect(_until(session)).to_have_value("2026-03-15")
-    session.page.locator("[data-test=action-bar] [name=action]").select_option("snooze")  # an action change resets it
+    session.page.locator("[data-test=action-bar] [name=action][value=snooze]").check()  # an action change resets it
     expect(_until(session)).to_have_value("2026-02-02")
 
 

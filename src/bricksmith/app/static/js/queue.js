@@ -17,7 +17,7 @@ export function facets(row, kind) {
     column: has(row.column) ? String(row.column) : stability && parts.length >= 4 ? parts[1] : "",
     metric: has(row.metric) ? String(row.metric) : parts.length >= 4 ? parts[2] : "",
     segment: has(row.segment) ? String(row.segment) : "",
-    period: String(row.period ?? row.monitoring_period ?? (parts.length >= 4 ? parts[parts.length - 1] : "")),
+    period: String(row.last_period ?? row.period ?? row.monitoring_period ?? (parts.length >= 4 ? parts[parts.length - 1] : "")),
   };
 }
 
