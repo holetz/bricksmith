@@ -1,5 +1,6 @@
 // The "tasks" screen: the specs board (stage columns, filters, rank by drag or keyboard, capture), one spec, the epics,
-// one epic and what waits for a decision. Views: "board" (default), "new" (the board with the capture dialog open), "spec:<id>", "epics", "epic:<id>", "decide".
+// one epic and what waits for a decision. Views: "board" (default), "new" (the board with the capture dialog open),
+// "spec:<id>", "epics", "epic:<id>", "decide".
 // Helpers live under /static/screens/tasks/ (the screen itself is served at /screens/tasks.js, so imports are absolute).
 // A move changes rank only, after a confirm; a board that moved since it was loaded answers 409, shown and reloaded.
 import { html, useState, useEffect, useResource, ResourceView, Dialog, Notice, stylesheet } from "/static/js/kit.js";
