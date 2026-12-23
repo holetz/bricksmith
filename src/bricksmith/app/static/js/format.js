@@ -103,4 +103,5 @@ export function figure(value, beside = []) {
 }
 export const exact = (value, beside) =>
   (measured(value) && figure(value, beside).replace(/,/g, "") !== String(Number(value)) ? String(value) : null);
-export const atLeast = (n, floor) => (floor ? `at least ${n}` : n);
+// A count of a part of what there is: a floor, and a floor of zero proves nothing.
+export const atLeast = (n, floor) => (!floor ? n : n ? `at least ${n}` : "—");

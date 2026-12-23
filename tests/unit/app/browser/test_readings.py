@@ -140,6 +140,8 @@ def test_the_counts_of_a_partial_period_are_a_floor(session: Session, harness: H
     _open(session, harness, "model")
     figures = session.page.locator("[data-test=figures] .kpi")
     expect(figures.filter(has_text="Metrics judged").locator(".kpi-value")).to_have_text("at least 2")
+    # a floor of zero proves nothing
+    expect(figures.filter(has_text="Metrics without a rule").locator(".kpi-value")).to_have_text("—")
     expect(session.page.locator("[data-test=series-cut]")).to_contain_text("only its worst ones are here")
 
 
@@ -332,11 +334,68 @@ def test_a_failed_series_read_is_said_in_the_panel_the_preview_and_the_model_fig
     expect(figures.filter(has_text="Metrics without a rule").locator(".kpi-value")).to_have_text("not read")
 
 
+def _head(session: Session) -> dict[str, str]:
+    """The facts of a detail's head, by name."""
+    read = "(all) => Object.fromEntries(all.map((f) => [f.children[0].textContent, f.children[1].textContent]))"
+    return session.page.locator(".detail-head .facts > div").evaluate_all(read)
+
+
+@pytest.mark.parametrize("path", ["stability/orders/series", "model/churn/series"])
+def test_the_head_of_a_detail_never_keeps_the_light_and_the_gate_of_a_failed_refresh(
+    session: Session, harness: Harness, path: str
+) -> None:
+    harness.stability.judge(0, status="green")
+    harness.model.judge(0, light="green")
+    harness.model.judge(1, light="green")
+    _open(session, harness, path)
+    head = session.page.locator(".detail-head")
+    expect(head.locator(".green")).to_have_count(1)
+    expect(head).to_contain_text("Gate: passed")
+    _refuse(session, "(overview|(stability|model)/runs)")
+    _refresh(session)
+    expect(head).to_contain_text("State: not read")
+    expect(head).to_contain_text("Gate: not read")
+    expect(head.locator(".green")).to_have_count(0)
+    expect(head.locator("[data-test=stale]")).to_have_count(1)
+    assert _head(session)["Period"] == "2026-01"  # under the note that says it is from an earlier read
+
+
+def test_a_failed_refresh_of_the_runs_leaves_no_last_run_of_an_earlier_read(session: Session, harness: Harness) -> None:
+    _open(session, harness, "model/churn/series")
+    expect(session.page.locator(".detail-head .facts")).to_contain_text(re.compile("Period.*Last run.*ago"))
+    assert "ago" in _head(session)["Last run"]
+    _refuse(session, "model/runs")
+    _refresh(session)
+    expect(session.page.locator(".detail-head .facts")).to_contain_text("not read")
+    assert _head(session)["Last run"] == "not read"
+
+
+@pytest.mark.parametrize(
+    ("path", "facts"),
+    [
+        ("stability/orders/series", ["Period", "Binning", "Owner", "Task", "Last run"]),
+        ("model/churn/series", ["Period", "Versions", "Task", "Last run"]),
+    ],
+)
+def test_the_head_says_which_facts_a_failed_first_read_did_not_bring(
+    session: Session, harness: Harness, path: str, facts: list[str]
+) -> None:
+    _refuse(session, "(overview|(stability|model)/runs)")
+    _open(session, harness, path)
+    head = session.page.locator(".detail-head")
+    expect(head.locator(".block-error")).to_have_text("Could not be read: the warehouse is stopped")
+    expect(head).to_contain_text("State: not read")
+    expect(head).to_contain_text("Gate: not read")
+    assert _head(session) == dict.fromkeys(facts, "not read")
+
+
 KPI = "[data-test=figures] .kpi:has-text('Open alerts')"
 STALE = [  # path, the read that fails, where its figure is and what stands there
     ("", "stability/alerts", "[data-test=inspect]", "Open alerts · not read"),
     ("", "overview", "[data-test=figures]", "Datasets monitored"),
     ("stability/orders/series", "stability/alerts", "[data-test=incident] header .tag", "not read"),
+    ("stability/orders/series", "overview", ".detail-head .tags", "State: not read"),
+    ("model/churn/series", "overview", ".detail-head .tags", "State: not read"),
     ("stability/orders/marks", "stability/marks", "#tab-marks", "Marks (not read)"),
     ("stability/orders/runs", "stability/runs", "[data-test=runs-table]", "Success"),
     ("stability/orders/settings", "settings", "[data-test=settings-pending]", "The proposals could not be read."),
@@ -360,6 +419,24 @@ def test_a_failed_refresh_says_that_what_is_shown_is_older(
     expect(session.page.locator(place)).to_contain_text(text)
     for good in ("None.", "No open alert", "No mark in force", "No decision yet", "No proposal waits", "No change yet"):
         expect(session.page.get_by_text(good)).to_have_count(0)
+
+
+def test_the_preview_of_operations_with_no_series_read_says_so_and_counts_nothing(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    page = session.page
+    monkeypatch.setattr(harness.stability, "read_series", None)
+    _open(session, harness, "stability/orders/settings")
+    form = page.locator("[data-test=settings-form]")
+    form.locator("[name=key]").fill("amount-psi")
+    for name, value in {"metric": "psi", "column": "amount", "green": "0.1", "red": "0.15"}.items():
+        form.locator(f"[data-field={name}]").fill(value)
+    form.locator("[name=reason]").fill("review")
+    form.locator("[value=preview]").click()
+    preview = page.locator("[data-test=settings-preview]")
+    expect(preview.locator("[data-test=preview-note]")).to_contain_text("The stored series could not be read")
+    expect(preview).not_to_contain_text("Colours changed")
+    expect(preview).not_to_contain_text("Alerts opened")
 
 
 def test_the_preview_counts_every_change_and_says_where_its_series_starts(

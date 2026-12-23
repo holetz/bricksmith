@@ -126,6 +126,36 @@ def test_the_preview_says_which_periods_it_judged_when_the_series_was_cut() -> N
     assert {c["period"] for c in assessed["preview"]["changes"]} == {"2026-01"}
 
 
+class _Older:
+    """A project's own operations, written before ``read_series``: it has only the list."""
+
+    def series(self, _name: str, **_filters: str) -> list[dict[str, Any]]:
+        return [
+            {"period": "2026-01", "metric": "psi", "column": "amount", "segment": "", "value": 0.2, "status": "green"}
+        ]
+
+
+def test_operations_with_no_series_read_are_refused_and_never_previewed_as_no_change() -> None:
+    table = SettingsOperations(_Warehouse(), TABLE)
+    older: Any = _Older()
+    app = create_app(
+        lambda _t: {"stability": older}, allowed_hosts=(HOST,), clock=lambda: NOW, on_behalf_of=True,
+        access=Access(ROLES, groups_for=lambda token: GROUPS.get(token or "", [])), settings_for=lambda _t: table,
+    )  # fmt: skip
+    client = TestClient(app, base_url=f"http://{HOST}")
+    limits = {"monitor": "model", "kind": "limits", "key": "psi", "body": '{"green": 0.1, "red": 0.2}'}
+    changes = [_change(_rule(0.05, 0.1)), {**_change(""), **limits}]
+    for asked in changes:  # the model monitor is not served here at all
+        found = client.post("/api/settings/preview", json=asked, headers=_as("ana")).json()
+        assert found["preview"]["supported"] is False and "could not be read" in found["preview"]["note"], found
+        assert "changed" not in found["preview"] and found["direction"]
+    owner = {**_change(""), "kind": "notify", "key": "", "body": "true"}
+    told = client.post("/api/settings/preview", json=owner, headers=_as("ana")).json()
+    assert "colors no result" in told["preview"]["note"]
+    read = client.get(f"/api/stability/series?name={DATASET}", headers=_as("ana"))
+    assert read.status_code == 501 and "read_series" in read.json()["error"]
+
+
 def test_a_tightening_change_applies_at_once_and_a_stale_seen_is_a_conflict() -> None:
     client, _sql = _client()
     first = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()["change"]

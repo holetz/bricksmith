@@ -199,7 +199,7 @@ function StabilityOverview({ rows, nav, tick }) {
     <div class="kpi-row" data-test="figures">
       <${Kpi} label="Datasets monitored" value=${rows.length} /><${Kpi} label="Critical" value=${count("red")} tone=${count("red") ? "red" : ""} />
       <${Kpi} label="Attention" value=${count("yellow")} tone=${count("yellow") ? "yellow" : ""} /><${Kpi} label="Up to date" value=${count("green")} />
-      <${Kpi} label="Open alerts" value=${uncounted && !open ? "—" : atLeast(open, uncounted)} /><${Kpi} label="Last run" value=${ago(newest) || "—"} /></div>
+      <${Kpi} label="Open alerts" value=${atLeast(open, uncounted)} /><${Kpi} label="Last run" value=${ago(newest) || "—"} /></div>
     <div class="filter-card filters">
       <${Segmented} label="View" value=${view} onChange=${setView} options=${[{ value: "catalog", text: "Catalog", testid: "overview-catalog" }, { value: "list", text: "List", testid: "overview-list" }]} />
       <span class="rule" aria-hidden="true"></span>

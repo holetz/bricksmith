@@ -46,6 +46,10 @@ if TYPE_CHECKING:
 
 type SettingsFor = Callable[[str | None], SettingsOperations]
 _HISTORY = 200
+_UNREAD = (
+    "The stored series could not be read: the operations of this monitor have no read_series. "
+    "What this change would do to the colors and the alerts is not known."
+)
 
 
 def _shown(row: "Mapping[str, Any]") -> dict[str, Any]:
@@ -101,10 +105,11 @@ class SettingsDesk:
             body=_body(data), reason=data.get("reason", ""), effective_from=data.get("effective_from", ""),
         )  # fmt: skip
 
-    def _series(self, request: "Request", change: Change) -> SeriesRead:
+    def _series(self, request: "Request", change: Change) -> SeriesRead | None:
+        """Return the stored series, or ``None`` when this app has no way to read it."""
         monitors, _who = self.work.monitors(request, "viewer")
         read: Any = getattr(monitors.get(change.monitor), "read_series", None)
-        return SeriesRead([]) if read is None else read(change.entity)
+        return None if read is None else read(change.entity)
 
     def assess(self, request: "Request", data: dict[str, str], role: str = "operator") -> dict[str, Any]:
         """Return what a change would do: the value in effect, the direction, the diff and the replay preview."""
@@ -121,14 +126,16 @@ class SettingsDesk:
         series = self._series(request, change)
         report = preview(
             change.monitor, change.entity, change.kind, change.key, old=before, new=stored,
-            series=series.points, persistence=policy,
+            series=series.points if series else (), persistence=policy,
         )  # fmt: skip
+        if series is None and report["supported"]:  # an empty replay would read as "nothing changes"
+            report = {"supported": False, "note": _UNREAD}
         return {
             "current": _shown(old) if old is not None else None,
             "direction": classify(change.monitor, change.kind, change.key, old, stored),
             "diff": diff(before, stored),
             "preview": report,
-            "cut": series.cut,  # the preview judged only the periods the read brought
+            "cut": series.cut if series else None,  # the preview judged only the periods the read brought
             "seen": (latest(rows, change.monitor, change.entity, change.kind, change.key) or {}).get("change_id", ""),
         }
 

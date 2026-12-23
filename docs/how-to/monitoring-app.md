@@ -58,12 +58,16 @@ A light is always a word on a colour: **Critical**, **Attention** and **Up to da
 - **Time.** A timestamp shows in your time zone; a calendar date, such as the day a setting takes effect, never moves.
 - **Refresh.** A refresh reads the picked entity too and keeps the row on screen, even when the order changes.
 - **A read that failed.** The error stands where the content would be, and a count or state that depends on it says "not
-  read". When only a refresh failed, the earlier rows stay under "Could not be read again". A message such as "No open
-  alert" shows only after a read that worked.
+  read". When only a refresh failed, the earlier rows stay under "Could not be read again", but the state and the gate at
+  the head of a detail say "not read". A message such as "No open alert" shows only after a read that worked. The rules
+  are those of [Read outcomes](../standards/design/read-outcomes.md).
 - **A long series.** A read returns at most 5,000 points, the newest whole periods. When older ones were left out the page
   names the first period it has, and a count that reaches it says "at least". A single period with more points than that
   keeps its worst ones, and the page says so. The API answers `{"series": [...], "cut": {"since", "partial"}}`, with `cut`
   null for a whole series.
+- **Your own operations.** An operations object you pass to the app needs `read_series(name, **filters)`, which returns a
+  `bricksmith.monitor.operations.SeriesRead`. Without it the series route answers `501`, and the preview of a change says
+  that the series could not be read instead of counting no change.
 
 ### The charts
 

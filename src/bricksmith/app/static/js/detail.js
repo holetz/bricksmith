@@ -1,7 +1,7 @@
 // The detail of one dataset or model: a header, tabs whose state lives in the URL hash, and every block loading in
 // parallel, each behind its own skeleton and error.
 import { html, useState } from "./lib.js";
-import { Badge, Crumbs, Facts, NOT_READ, useResource, useSeries } from "./ui.js";
+import { Badge, Crumbs, Facts, NOT_READ, Stale, ok, pending, useResource, useSeries } from "./ui.js";
 import { ago } from "./format.js";
 import { SeriesTab } from "./series.js";
 import { AlertsTab } from "./alerts.js";
@@ -14,20 +14,26 @@ import { matchesAlert } from "./charts/core.js";
 const TITLES = { series: "Series", alerts: "Alerts", runs: "Runs", marks: "Marks", settings: "Settings", replay: "Replay" };
 
 // The head of one dataset or model: its state and routing facts as tags, what the overview knows of it, and the actions.
+// The state and the gate are verdicts, so only a read that worked gives them. The other facts of the overview stay after a
+// failed refresh, under the note that says they are older; what only the runs bring has no such note, so it is "not read".
 function Head({ kind, name, rows, overview, runs, tabs, aimAt }) {
   const row = rows[0] || {};
   const run = (runs.data || [])[0] || {};
-  const ran = (at) => ago(at) || (runs.error ? NOT_READ : "");
-  const gate = row.gate || run.gate;
+  const known = (value) => value || (overview.error && !overview.data ? NOT_READ : "");
+  const ran = (value) => (ok(runs) ? value : runs.error ? NOT_READ : "");
+  const gate = (ok(overview) && row.gate) || (ok(runs) && run.gate) || ((overview.error || runs.error) && NOT_READ);
+  const task = known(row.task || ran(run.task_id));
+  const last = known(ago(row.last_run) || ran(ago(run.finished_at)));
   const tag = (text) => (text ? html`<span class="tag">${text}</span>` : null);
   const facts = kind === "stability"
-    ? [["Period", row.period], ["Binning", row.version && "v" + row.version], ["Owner", row.owner], ["Task", row.task || run.task_id], ["Last run", ran(row.last_run || run.finished_at)]]
-    : [["Period", row.period], ["Versions", rows.map((r) => "v" + r.version).join(", ")], ["Task", run.task_id], ["Last run", ran(run.finished_at)]];
+    ? [["Period", known(row.period)], ["Binning", known(row.version && "v" + row.version)], ["Owner", known(row.owner)], ["Task", task], ["Last run", last]]
+    : [["Period", known(row.period)], ["Versions", known(rows.map((r) => "v" + r.version).join(", "))], ["Task", task], ["Last run", last]];
   return html`<header class="detail-head"><div>
-      <div class="tags">${row.status ? html`<${Badge} value=${row.status} />` : tag(overview.error && "State: " + NOT_READ)}${tag(row.criticality && "Criticality: " + row.criticality)}${tag(row.domain)}
+      <div class="tags">${overview.error ? tag("State: " + NOT_READ) : row.status ? html`<${Badge} value=${row.status} />` : null}${tag(row.criticality && "Criticality: " + row.criticality)}${tag(row.domain)}
         ${tag(gate && "Gate: " + String(gate).replace(/_/g, " "))}</div>
       <h1 data-test="detail-title">${name}</h1>
-      <${Facts} inline=${true} items=${facts} /></div>
+      <${Facts} inline=${true} items=${facts} />
+      ${overview.error && !overview.data ? pending(overview) : html`<${Stale} resource=${overview} />`}</div>
     <div class="page-actions">
       ${tabs.includes("marks") ? html`<button type="button" class="btn" onClick=${() => aimAt("marks", "mark")}>Mark a period</button>` : null}
       ${tabs.includes("settings") ? html`<button type="button" class="btn" onClick=${() => aimAt("settings", "")}>Try limits</button>` : null}
