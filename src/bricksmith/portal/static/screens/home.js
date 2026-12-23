@@ -1,39 +1,69 @@
-// The "home" screen: a card per panel (state word, waiting count, source), the latest failures and "My queue", the
-// merge of every panel's inbox with filters by panel and role and each item's primary action. Data is text, never markup.
-import { html, useResource, usePendingReload, ResourceView, useState, StateBadge, Empty, api, stylesheet } from "/static/js/kit.js";
+// The "home" screen: a greeting with what waits, the key figures of the panels with something to say, "My queue" (the
+// merge of every panel's inbox, one primary action per row) and the latest failures. Data is text, never markup.
+import {
+  html, useResource, usePendingReload, useState, ResourceView, Breadcrumb, Card, Split, KpiRow, Kpi, StateBadge, Tag,
+  Segmented, Select, Empty, Loading, api, ago, plural, stylesheet,
+} from "/static/js/kit.js";
 
 await stylesheet("/static/screens/home.css");
 
+export const ownsHead = true;
+
 const ROLES = ["viewer", "operator", "approver"];
 const FAILURE_KINDS = ["failed-run", "stuck-task"];
+const FIGURES = 5;
+const FAILURES = 6;
+// The order of "something to say": the heaviest state first, then what waits, then the navigation order.
+const RANK = { critical: 0, attention: 1, running: 2, ok: 3, unknown: 4 };
+const TONES = { critical: "critical", attention: "attention" };
 
 const when = (iso) => (iso ? iso.replace("T", " ").replace("+00:00", " UTC") : "");
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
-function Cards({ panels }) {
-  return html`<ul class="home-cards" data-test="cards">${panels.map((p) => html`<li class="home-card" data-card=${p.id}>
-    <a class="title" href=${"#/" + encodeURIComponent(p.id)}>${p.title}</a>
-    <span><${StateBadge} state=${p.summary.state} />
-      ${p.summary.waiting ? html` <span class="count" data-test="waiting" title="waiting for a person">${p.summary.waiting}</span>` : null}</span>
-    <span class="line">${p.summary.reason ? "Unavailable: " + p.summary.reason : p.summary.text}</span>
-    <span class="source">Source: ${p.summary.source || p.source || "not declared"}</span>
-  </li>`)}</ul>`;
+// The time for an item of today, else its day; an item without a moment shows nothing.
+function moment(iso) {
+  if (!iso) return "";
+  const at = new Date(iso);
+  if (Number.isNaN(at.getTime())) return "";
+  const today = at.toDateString() === new Date().toDateString();
+  return today && iso.includes("T") ? at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })
+    : at.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: iso.includes("T") ? undefined : "UTC" });
 }
 
-function Failures({ items, titles }) {
-  const latest = items.filter((i) => FAILURE_KINDS.includes(i.kind))
-    .sort((a, b) => (b.since || "").localeCompare(a.since || "")).slice(0, 5);
-  if (!latest.length) return html`<${Empty} text="No failures reported." />`;
-  return html`<ul class="failures" data-test="failures">${latest.map((i) => html`<li data-item=${i.id}>
-    <${StateBadge} state=${i.state} />
-    <a class="title" href=${i.href || "#/" + i.panel}>${i.title}</a>
-    <span class="panel-tag">${titles[i.panel] || i.panel}</span>
-    <span class="note">${when(i.since)}</span></li>`)}</ul>`;
+function Head({ waiting, role, onRole }) {
+  const now = new Date();
+  const hour = now.getHours();
+  const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const day = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  const count = waiting === null ? "" : ` · ${waiting ? plural(waiting, "item waits", "items wait") : "nothing waits"} for you`;
+  return html`<${Breadcrumb} items=${[{ text: "Home" }]} />
+    <header class="page-head">
+      <div class="page-title"><h1>${greeting}</h1><p data-test="greeting-line">${day}${count}</p></div>
+      <${Segmented} label="Filter the queue by role" data-test="filter-role" value=${role} onPick=${onRole}
+        options=${[["", "Any role"], ...ROLES.map((r) => [r, capital(r)])]} />
+    </header>`;
+}
+
+function Figures({ panels }) {
+  const shown = panels.map((p, at) => [p, at])
+    .sort(([a, i], [b, j]) => RANK[a.summary.state] - RANK[b.summary.state] || b.summary.waiting - a.summary.waiting || i - j)
+    .slice(0, FIGURES).map(([p]) => p);
+  if (!shown.length) return null;
+  return html`<section aria-labelledby="figures-title"><h2 id="figures-title" class="sr-only">Key figures</h2>
+    <${KpiRow} data-test="cards">${shown.map((p) => {
+      const { state, waiting, reason, text, source } = p.summary;
+      return html`<${Kpi} key=${p.id} data-card=${p.id} href=${"#/" + encodeURIComponent(p.id)} label=${p.title}
+        value=${waiting ? html`<span data-test="waiting">${waiting}</span>` : html`<${StateBadge} state=${state} />`}
+        unit=${waiting ? html`waiting <${StateBadge} state=${state} />` : null} tone=${TONES[state]}
+        text=${reason ? "Unavailable: " + reason : text} source=${source || p.source || "not declared"} />`;
+    })}<//></section>`;
 }
 
 function Item({ item, titles, readOnly, done }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const action = item.action && item.action.write ? item.action : null;
+  const href = item.href || "#/" + item.panel;
   const run = async () => {
     setBusy(true);
     setError("");
@@ -46,55 +76,60 @@ function Item({ item, titles, readOnly, done }) {
       setBusy(false);
     }
   };
+  const context = [titles[item.panel] || item.panel, item.state, item.role && item.role !== "viewer" ? "needs " + item.role : ""];
   return html`<li data-item=${item.id} data-panel-of=${item.panel}>
-    <${StateBadge} state=${item.state} />
-    <a class="title" href=${item.href || "#/" + item.panel}>${item.title}</a>
-    <span class="panel-tag">${titles[item.panel] || item.panel}</span>
-    ${item.role && item.role !== "viewer" ? html`<span class="note" data-test="role">needs ${item.role}</span>` : null}
-    <span class="note">${when(item.since)}</span>
-    ${action ? html`<button type="button" class="btn btn-small" data-test="item-action" disabled=${busy || readOnly}
-      title=${readOnly ? "The portal is read-only." : ""} onClick=${run}>${action.label || action.write}</button>` : null}
+    <${Tag} kind tone=${TONES[item.state] || "neutral"}>${capital((item.kind || item.state).replaceAll("-", " "))}<//>
+    <div class="row-text"><a class="title" href=${href}>${item.title}</a>
+      <span class="context">${context.filter(Boolean).join(" · ")}</span></div>
+    <span class="age" title=${when(item.since)}>${ago(item.since)}</span>
+    ${action ? html`<button type="button" class="btn btn-small act" data-test="item-action" disabled=${busy || readOnly}
+        title=${readOnly ? "The portal is read-only." : ""} onClick=${run}>${action.label || action.write}</button>`
+      : html`<a class="btn btn-small act" data-test="item-open" href=${href} aria-label=${"Open " + item.title}>Open</a>`}
     ${error ? html`<span class="action-error" role="alert" data-test="action-error">${error}</span>` : null}
   </li>`;
 }
 
-function Queue({ panels, inbox, readOnly }) {
+function Queue({ titles, inbox, readOnly, role }) {
   const [panel, setPanel] = useState("");
-  const [role, setRole] = useState("");
-  const titles = Object.fromEntries(panels.map((p) => [p.id, p.title]));
   const items = inbox.data ? inbox.data.items : [];
   const shown = items.filter((i) => (!panel || i.panel === panel) && (!role || (i.role || "viewer") === role));
   const named = [...new Set(items.map((i) => i.panel))];
-  return html`<section class="card" data-test="queue" aria-labelledby="queue-title">
-    <h2 id="queue-title">My queue</h2>
-    <div class="filters">
-      <label>Panel <select data-test="filter-panel" value=${panel} onChange=${(e) => setPanel(e.target.value)}>
-        <option value="">All panels</option>
-        ${named.map((id) => html`<option value=${id}>${titles[id] || id}</option>`)}</select></label>
-      <label>Role <select data-test="filter-role" value=${role} onChange=${(e) => setRole(e.target.value)}>
-        <option value="">Any role</option>
-        ${ROLES.map((r) => html`<option value=${r}>${r}</option>`)}</select></label>
-      <span class="note" data-test="queue-count">${shown.length} of ${items.length} waiting</span>
-    </div>
+  return html`<${Card} flush title="My queue" data-test="queue"
+    note=${html`<span data-test="queue-count">${shown.length} of ${items.length} waiting</span> · most severe first`}
+    actions=${html`<${Select} label="Panel" data-test="filter-panel" value=${panel} onPick=${setPanel} all="All panels"
+      options=${named.map((id) => [id, titles[id] || id])} />`}>
     <${ResourceView} resource=${inbox} isEmpty=${(d) => !d.items.length} empty="Nothing waits for you.">${() => shown.length
       ? html`<ul class="queue">${shown.map((i) => html`<${Item} key=${i.panel + "/" + i.id} item=${i} titles=${titles} readOnly=${readOnly} done=${inbox.reload} />`)}</ul>`
       : html`<${Empty} text="No item matches the filters." />`}<//>
-  </section>`;
+  <//>`;
+}
+
+function Failures({ inbox, titles }) {
+  if (!inbox.data) return inbox.error ? html`<${Empty} text="The failures could not be read." />` : html`<${Loading} cards=${0} />`;
+  const latest = inbox.data.items.filter((i) => FAILURE_KINDS.includes(i.kind))
+    .sort((a, b) => (b.since || "").localeCompare(a.since || "")).slice(0, FAILURES);
+  if (!latest.length) return html`<${Empty} text="No failures reported." />`;
+  return html`<ul class="failures" data-test="failures">${latest.map((i) => html`<li data-item=${i.id}>
+    <span class="at" title=${when(i.since)}>${moment(i.since)}</span>
+    <span class=${"dot dot-" + i.state} aria-hidden="true"></span>
+    <span class="row-text"><a class="title" href=${i.href || "#/" + i.panel}>${i.title}</a>
+      <span class="context">${titles[i.panel] || i.panel} · ${i.state}</span></span></li>`)}</ul>`;
 }
 
 export default function Home({ panel, tick }) {
   const declared = useResource("/api/panels", tick);
   usePendingReload(declared);
   const inbox = useResource("/api/inbox", tick);
+  const [role, setRole] = useState("");
   return html`<div class="home" data-test="home">
+    <${Head} waiting=${inbox.data ? inbox.data.items.length : null} role=${role} onRole=${setRole} />
     <${ResourceView} resource=${declared}>${(data) => {
       const others = data.panels.filter((p) => p.id !== panel.id);
       const titles = Object.fromEntries(others.map((p) => [p.id, p.title]));
-      return html`<section class="card" aria-labelledby="cards-title"><h2 id="cards-title">Panels</h2>
-          <${Cards} panels=${others} /></section>
-        <section class="card" aria-labelledby="failures-title"><h2 id="failures-title">Latest failures</h2>
-          ${inbox.data ? html`<${Failures} items=${inbox.data.items} titles=${titles} />` : html`<${Empty} text="Loading…" />`}</section>
-        <${Queue} panels=${others} inbox=${inbox} readOnly=${data.read_only} />`;
+      return html`<${Figures} panels=${others} />
+        <${Split} label="Latest failures" detail=${html`<${Card} title="Latest failures"><${Failures} inbox=${inbox} titles=${titles} /><//>`}>
+          <${Queue} titles=${titles} inbox=${inbox} readOnly=${data.read_only} role=${role} />
+        <//>`;
     }}<//>
   </div>`;
 }
