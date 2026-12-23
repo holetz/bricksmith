@@ -262,7 +262,10 @@ class Workspace:
             return {name: ops.status()}
         if name == "series":
             filters = {k: query[k] for k in _SERIES_FILTERS if query.get(k)}
-            return {name: ops.series(entity or "", **filters)}
+            if getattr(ops, "read_series", None) is None:
+                raise Refused(501, f"the {kind} operations of this app have no read_series, so the series is not read")
+            found = ops.read_series(entity or "", **filters)
+            return {name: found.points, "cut": found.cut}
         if name == "runs":
             limit = query.get("limit", "20")
             if not limit.isdigit():

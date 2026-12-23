@@ -845,7 +845,8 @@ bricksmith --profile free stability reprocess --job <job id> --periods 2026-01..
 
 - `status` lists the datasets, worst first, with the latest period, last run and open alerts (the `stability_datasets`
   view; create the views with `views: true`). `series` lists the points of a dataset's series with limits, trend band,
-  light, mark and action (`stability_series`). `actions` lists the actions on alerts, or with `--queue` the open
+  light, mark and action (`stability_series`): at most 5,000, the newest whole periods, and it says where they start when
+  older ones were left out. `actions` lists the actions on alerts, or with `--queue` the open
   alerts with their latest action.
 - `mark`, `unmark` and `action` with `--warehouse` append the same validated rows as their offline forms and write
   them; without it they keep printing the `INSERT` or updating a `--state` file. `marks` lists the marks in force.

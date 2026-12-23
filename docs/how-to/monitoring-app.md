@@ -34,7 +34,7 @@ between the monitors, each with its own overview (`#/stability`, `#/model`):
   below it; picking one shows its readings, the last periods and its open alerts at the side. **List** is the same
   datasets as a sortable table, and both export as CSV.
 - **Model monitoring** has one button per model version, then its figures, the metric families, a table with the value,
-  light, periods in a row outside green and rule of each metric, and the open alerts of that version.
+  light, judged periods in a row outside green and rule of each metric, and the open alerts of that version.
 
 **Open dataset** (or **Open the model**) leads to the detail. Its head carries the state, criticality, domain and gate as
 tags and the actions; its tabs (Series, Alerts, Runs, and Marks, Settings or Replay where they apply) live in the URL
@@ -47,6 +47,27 @@ Colours, sizes and corners come from the project's design tokens: `static/tokens
 `.design/build/tokens.css`, and `app.css` names only those values. The chart series are a palette of their own there
 (`chart` and `chart-dark`), chosen to stay apart for colour-blind readers. The project portal reads the same two files, so a screen looks the same in both.
 A light is always a word on a colour: **Critical**, **Attention** and **Up to date**.
+
+### How a reading is shown
+
+- **Numbers.** An integer is exact. Any other value has 4 significant digits, or as many more as it takes to tell it apart
+  from the limits beside it; the full value is in the tooltip when the text is shorter. A missing value is a dash, never 0,
+  and has no bar.
+- **Light in words.** Only a green light reads "inside green"; a point with no rule or no data says so. Periods with
+  neither are skipped when the page counts judged periods in a row outside green.
+- **Time.** A timestamp shows in your time zone; a calendar date, such as the day a setting takes effect, never moves.
+- **Refresh.** A refresh reads the picked entity too and keeps the row on screen, even when the order changes.
+- **A read that failed.** The error stands where the content would be, and a count or state that depends on it says "not
+  read". When only a refresh failed, the earlier rows stay under "Could not be read again", but the state and the gate at
+  the head of a detail say "not read". A message such as "No open alert" shows only after a read that worked. The rules
+  are those of [Read outcomes](../standards/design/read-outcomes.md).
+- **A long series.** A read returns at most 5,000 points, the newest whole periods. When older ones were left out the page
+  names the first period it has, and a count that reaches it says "at least". A single period with more points than that
+  keeps its worst ones, and the page says so. The API answers `{"series": [...], "cut": {"since", "partial"}}`, with `cut`
+  null for a whole series.
+- **Your own operations.** An operations object you pass to the app needs `read_series(name, **filters)`, which returns a
+  `bricksmith.monitor.operations.SeriesRead`. Without it the series route answers `501`, and the preview of a change says
+  that the series could not be read instead of counting no change.
 
 ### The charts
 
@@ -192,7 +213,7 @@ The Settings tab is a guided editor. Pick a kind and a key: the form fields (lim
 and column, persistence counts, owner and criticality, notify on or off) start from the value in effect, and the
 **Advanced (JSON)** toggle shows and edits the same value as raw JSON. A refusal from the server's parser shows next to
 the field it names. **Preview** reads as the value in effect against the proposed one, a diff, the direction (a relax
-says it needs an approver), the colors changed and the alerts opened and closed as lists, and draws the series chart
+says it needs an approver), the colors changed (all are counted, the first 50 listed) and the alerts opened and closed as lists, and draws the series chart
 with the proposed green and red limits as dotted lines and a ring around the points whose light would change. Proposals
 waiting for approval come first, each with the value in effect beside the proposed one (what changes is in bold),
 **Approve** and **Reject**; the server's refusal of the author (`403`) shows on the

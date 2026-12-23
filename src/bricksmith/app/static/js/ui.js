@@ -1,9 +1,10 @@
 // Shared components: status badge, skeleton, resource blocks, sortable tables and the loading hook.
-import { html, useState, useEffect, useRef, useCallback, useMemo } from "./lib.js";
+import { html, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "./lib.js";
 import { api } from "./api.js";
 import {
-  label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, tone, words, figure,
+  label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, isMeasure, tone, words, figure, exact,
 } from "./format.js";
+import { besides, lightOf } from "./readings.js";
 
 // A status as a word on its own colour: colour is never the only signal. `square` is the tag of a queue row.
 export function Badge({ value, square, text }) {
@@ -15,10 +16,14 @@ export function Dot({ value }) {
   return html`<span class=${"dot " + tone(value)} title=${words(value)}><span class="sr-only">${words(value)}</span></span>`;
 }
 
-// A measured value on the colour of its light.
-export function Value({ value, light }) {
-  return html`<span class=${"value " + tone(light)} title=${light ? words(light) : null}>${figure(value)}</span>`;
+// A measured value on the colour of its light; the full number is in the title when the text is shorter.
+export function Value({ value, light, beside }) {
+  return html`<span class=${"value " + tone(light)} title=${[light && words(light), exact(value, beside)].filter(Boolean).join(" · ") || null}>${figure(value, beside)}</span>`;
 }
+// The value of a point, told apart from the limits that judge it.
+export const Reading = ({ point }) => html`<${Value} value=${point.value} light=${lightOf(point)} beside=${besides(point)} />`;
+// The same without the colour, in a sentence or a cell.
+export const Figure = ({ point }) => html`<span title=${exact(point.value, besides(point))}>${figure(point.value, besides(point))}</span>`;
 
 const ICONS = {
   catalog: "M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3v12c0 1.7-3.1 3-7 3s-7-1.3-7-3zM5 6c0 1.7 3.1 3 7 3s7-1.3 7-3",
@@ -92,11 +97,45 @@ export function useResource(path, tick, pick) {
   return { ...state, reload: () => load(true) };
 }
 
+// The series of one entity: its points and, in `cut`, where they start when older ones were left out.
+export function useSeries(path, tick) {
+  const read = useResource(path, tick);
+  return { ...read, data: read.data && read.data.series, cut: (read.data && read.data.cut) || null };
+}
+
+// A refresh reorders rows, and a browser drops the focus of an element that moves: give it back to the same element.
+export function useKeepFocus() {
+  const held = document.activeElement;
+  useLayoutEffect(() => {
+    if (held && held !== document.body && held.isConnected && document.activeElement === document.body) held.focus({ preventScroll: true });
+  });
+}
+
+// What a read did not bring is said where its figure would be: "not read" after a failure, also when an earlier answer is
+// still on screen, and "…" while it loads. `ok` is the test for good news: only the last read, when it worked, gives it.
+export const NOT_READ = "not read";
+export const ok = (resource) => Boolean(resource.data && !resource.error);
+export const said = (resource, value) => (ok(resource) ? value : resource.error ? NOT_READ : "…");
+
+// The rows on screen are older than the last refresh, which failed.
+export function Stale({ resource }) {
+  return resource && resource.data && resource.error
+    ? html`<div class="block-error" role="status" data-test="stale">Could not be read again: ${resource.error}. This is from an earlier read.</div>` : null;
+}
+
+// Where a limited series starts, in words.
+export function CutNote({ cut }) {
+  if (!cut) return null;
+  return html`<p class="hint" data-test="series-cut">${cut.partial
+    ? `Period ${cut.since} has more readings than one read brings: only its worst ones are here, and no older period.`
+    : `The series starts in ${cut.since}: older periods were left out.`}</p>`;
+}
+
 // What a resource shows in place of its content: a skeleton while it loads, the server's message when it failed, or null.
 export function pending(resource) {
   if (!resource || resource.data) return null;
   if (resource.loading) return html`<${Skeleton} />`;
-  return resource.error ? html`<div class="block-error" role="alert">${resource.error}</div>` : null;
+  return resource.error ? html`<div class="block-error" role="alert">Could not be read: ${resource.error}</div>` : null;
 }
 
 // A titled card whose body waits behind a skeleton and shows its own error. `flush` lets a table touch the edges;
@@ -105,12 +144,12 @@ export function Block({ title, note, resource, children, testid, actions, flush,
   return html`<section class=${"card" + (flush ? " card-flush" : "") + (kind ? " " + kind : "")} data-test=${testid}>
     ${title ? html`<header><h2>${title}</h2>${note ? html`<span class="note">${note}</span>` : null}
       ${actions ? html`<span class="end tags">${actions}</span>` : null}</header>` : null}
-    ${pending(resource) || children}
+    ${pending(resource) || html`<${Stale} resource=${resource} />${children}`}
   </section>`;
 }
 
 export function Cell({ column, value }) {
-  if (value === null || value === undefined || value === "") return html`<td></td>`;
+  if (value === null || value === undefined || value === "") return html`<td>${isNumber(column) || isMeasure(column) ? "—" : null}</td>`;
   if (isStatus(column)) return html`<td><${Badge} value=${value} square=${true} /></td>`;
   if (isDateTime(column) || isDateOnly(column)) {
     return html`<td><time datetime=${String(value)} title=${String(value)}>${show(column, value)}</time></td>`;

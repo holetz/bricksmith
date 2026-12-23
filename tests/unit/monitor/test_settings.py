@@ -244,3 +244,11 @@ def test_the_preview_of_a_model_limit_uses_the_compared_value_and_a_disabled_jud
     report = preview("model", "m", "limits", "psi", old={"green": 0.1, "red": 0.25}, new={"green": 0.5, "red": 0.6},
                      series=rows)  # fmt: skip
     assert [c["after"] for c in report["changes"]] == ["green", "green"]
+
+
+def test_the_preview_counts_every_colour_it_changes_and_lists_the_first_ones() -> None:
+    series = _series(*((f"p{n:03d}", 0.3, "yellow") for n in range(73)))
+    narrower = {**RULE, "limits": {"green": 0.1, "red": 0.25}}
+    report = preview("stability", "orders", "rule", "amount-psi", old=RULE, new=narrower, series=series)
+    assert report["changed"] == 73
+    assert [c["period"] for c in report["changes"]] == [f"p{n:03d}" for n in range(50)]

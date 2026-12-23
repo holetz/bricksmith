@@ -2,9 +2,9 @@
 // decide through a sticky action bar bounded by the project's acceptance window; keyboard shortcuts; a side panel
 // per alert; and decisions shown at once as pending, rolled back when the server refuses them.
 import { html, useState, useEffect, useRef, useMemo } from "./lib.js";
-import { Badge, Icon, pending } from "./ui.js";
+import { Badge, Icon, Stale, ok, pending } from "./ui.js";
 import { api, addDays } from "./api.js";
-import { label, plural, show, words } from "./format.js";
+import { exact, label, plural, show, words } from "./format.js";
 import {
   NO_FILTER, MAX_BULK, facets, stateOf, options, applyFilters, sortRows, groupRows, visibleRows, range, batches,
 } from "./queue.js";
@@ -221,7 +221,7 @@ export function AlertsTab({
     </select></label>` : null);
   const cells = {
     severity: (r) => html`<td><${Badge} value=${r.severity || "open"} square=${true} /></td>`,
-    alert_id: (r) => html`<td><span class="title">${titleOf(r, kind)}</span><span class="message">${r.message}</span></td>`,
+    alert_id: (r) => html`<td><span class="title" title=${exact(r.last_value ?? r.value)}>${titleOf(r, kind)}</span><span class="message">${r.message}</span></td>`,
     effective_state: (r) => html`<td class="quiet">${words(r.effective_state || "open")}${r.pending ? html` <${Badge} value="pending" />` : null}</td>`,
     action: (r) => html`<td class="quiet">${r.action ? words(r.action) : ""}${r.action && r.valid_until ? html`<br />until ${show("valid_until", r.valid_until)}` : null}</td>`,
     at: (r) => html`<td class="quiet">${r.at}</td>`,
@@ -235,7 +235,7 @@ export function AlertsTab({
     ${columns.map((column) => cells[column](r))}
   </tr>`;
 
-  const body = !view.length ? html`<div class="empty" data-test="alerts-table">No open alert.</div>`
+  const body = !view.length ? html`<div class="empty" data-test="alerts-table">${ok(resource) ? "No open alert." : "The alerts could not be read."}</div>`
     : !filtered.length ? html`<div class="empty" data-test="alerts-table">No alert matches the filters.</div>`
     : html`<div class="table-wrap"><table data-test="alerts-table">
       <thead><tr><th><span class="sr-only">Selected</span></th>
@@ -252,7 +252,7 @@ export function AlertsTab({
 
   const waiting = pending(resource);
   if (waiting) return html`<section class="card" data-test="alerts">${waiting}</section>`;
-  return html`<div class="stack" data-test="alerts">
+  return html`<div class="stack" data-test="alerts"><${Stale} resource=${resource} />
     <p class="shortcuts">Shortcuts <kbd>j</kbd><kbd>k</kbd> move <kbd>x</kbd> select <kbd>i</kbd> ignore <kbd>s</kbd> snooze <kbd>c</kbd> close <kbd>a</kbd> analysis
       <button type="button" class="btn link" onClick=${() => setHelp(true)} data-test="help-open">All shortcuts (?)</button></p>
     <div class="filter-card filters" data-test="filters">

@@ -6,7 +6,7 @@ import { OVERALL } from "./heatmap.js";
 export const periodsOf = (points) => [...new Set(points.map(periodOf))].sort();
 
 const num = (v) => (finite(v) ? Number(v) : null);
-const round = (v) => Math.round(v * 1e6) / 1e6;
+const round = (v) => Number(v.toPrecision(12)); // drops the noise of the subtraction, never a small difference
 
 // `points` are limited to one column and metric; each segment (and model version) is one pair of bars.
 export function periodsModel(points, first, second) {

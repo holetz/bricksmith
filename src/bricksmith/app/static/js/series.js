@@ -1,14 +1,14 @@
 // The Series tab: filters and the rich series chart (Apache ECharts, vendored). One selection draws the full view with
 // limits, trend band and marks; several segments, metrics or versions draw one line each.
 import { html, useState, useMemo } from "./lib.js";
-import { Badge, Block, Value } from "./ui.js";
+import { Badge, Block, CutNote, Figure, NOT_READ, Reading, ok } from "./ui.js";
 import { ChartFrame, matchesAlert } from "./charts/core.js";
 import { MultiSelect } from "./charts/filters.js";
 import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { periodsModel, periodsOption, periodsOf, periodsRows, PERIODS_COLUMNS } from "./charts/periods.js";
 import { heatmapModel, heatmapOption, heatmapRows, HEATMAP_COLUMNS, OVERALL } from "./charts/heatmap.js";
-import { figure, label, periodOf, plural, show, tone, words } from "./format.js";
-import { at, latestPeriod, lightOf, rank, sameSeries, streak, worst, worstBy } from "./readings.js";
+import { atLeast, exact, figure, finite, label, periodOf, plural, show, tone, words } from "./format.js";
+import { at, besides, latestPeriod, lightOf, rank, sameSeries, saysOf, streak, worst, worstBy } from "./readings.js";
 import { facets, stateOf } from "./queue.js";
 
 const distinct = (points, field) => [...new Set(points.map((p) => p[field] ?? "").filter((v) => v !== ""))].sort(
@@ -35,13 +35,14 @@ function Incident({ points, period, alerts, metric, column, onOpenAlerts, compar
   const top = Math.max(...segments.map((s) => Math.abs(Number(s.point.value) || 0)), 1e-9);
   const red = mine.some((a) => tone(a.severity) === "red");
   return html`<${Block} title=${"Period " + period} testid="incident" resource=${alerts}
-      actions=${html`<span class=${"tag " + (mine.length ? (red ? "red" : "yellow") : "green")}>${plural(mine.length, "alert")}</span>`}>
+      actions=${ok(alerts) ? html`<span class=${"tag " + (mine.length ? (red ? "red" : "yellow") : "green")}>${plural(mine.length, "alert")}</span>`
+        : alerts.error ? html`<span class="tag">${NOT_READ}</span>` : null}>
     <div class="stack">${mine.length ? html`<div class="tight">${mine.slice(0, 3).map((a) => html`<div class="alert-line"><${Badge} value=${a.severity || "open"} square=${true} />
-        <span>${a.message}</span></div>`)}</div>` : html`<p class="subtle">No open alert in the latest period.</p>`}
+        <span>${a.message}</span></div>`)}</div>` : ok(alerts) ? html`<p class="subtle">No open alert in the latest period.</p>` : null}
       ${segments.length > 1 ? html`<div class="tight"><h4>${label(metric)} by segment</h4>${segments.map(({ key, point }) => html`<div class="share"><span>${key || "Whole table"}</span>
         <svg class="figure" height="6" width="90" viewBox="0 0 90 6" aria-hidden="true"><rect class="none" width="90" height="6" rx="3" />
-          <rect class=${tone(lightOf(point)) || "none"} width=${(90 * Math.abs(Number(point.value) || 0)) / top} height="6" rx="3" /></svg>
-        <strong>${figure(point.value)}</strong></div>`)}</div>` : null}
+          ${finite(point.value) ? html`<rect class=${tone(lightOf(point)) || "none"} width=${(90 * Math.abs(Number(point.value))) / top} height="6" rx="3" />` : null}</svg>
+        <strong><${Figure} point=${point} /></strong></div>`)}</div>` : null}
       <div class="tags">${mine.length ? html`<button type="button" class="btn strong" onClick=${() => onOpenAlerts({ alert_id: "", column: "", metric: "", segment: "", period, text: period })}>Triage the period</button>` : null}
         <button type="button" class="btn" onClick=${compare}>Compare periods</button></div></div></${Block}>`;
 }
@@ -52,7 +53,7 @@ function MarksCard({ marks, openMarks }) {
       <strong>${[m.period, m.mark && words(m.mark), m.column, m.metric].filter(Boolean).join(" · ")}</strong>
       <span class="reason">${[m.reason, m.author, m.valid_until && "until " + show("valid_until", m.valid_until)].filter(Boolean).join(" · ")}</span></li>`)}</ul>
       ${held.length > 4 ? html`<button type="button" class="btn link" onClick=${openMarks}>See all ${held.length}</button>` : null}`
-    : html`<p class="subtle">No mark in force.</p>`}</${Block}>`;
+    : ok(marks) ? html`<p class="subtle">No mark in force.</p>` : null}</${Block}>`;
 }
 
 // Every column (every version, for a model) in the latest period: one coloured value per metric, the trend and the alert.
@@ -63,12 +64,13 @@ function Columns({ kind, points, period, alerts, pick }) {
   const cell = (key, metric) => worst(latest.filter((p) => (p[field] || "") === key && p.metric === metric && !p.segment))
     || worst(latest.filter((p) => (p[field] || "") === key && p.metric === metric));
   const trend = (mine) => {
-    const judged = mine.filter((p) => p && p.trend_lower !== null && p.trend_lower !== undefined && p.trend_upper !== null && p.trend_upper !== undefined);
+    const judged = mine.filter((p) => p && finite(p.value) && finite(p.trend_lower) && finite(p.trend_upper));
     if (!judged.length) return "—";
     const out = judged.filter((p) => Number(p.value) < Number(p.trend_lower) || Number(p.value) > Number(p.trend_upper));
     return out.length ? "out of the band: " + out.map((p) => p.metric).join(", ") : "in the band";
   };
   const alertOf = (key) => {
+    if (!ok(alerts)) return alerts.error ? NOT_READ : "…";
     const mine = (alerts.data || []).filter((a) => matchesAlert(a, { period }) && (kind === "model"
       ? String(a.model_version ?? String(a.alert_id).split("|")[1]) === key : facets(a, kind).column === key));
     if (!mine.length) return "—";
@@ -81,7 +83,7 @@ function Columns({ kind, points, period, alerts, pick }) {
       <th>Trend</th><th>Alert</th></tr></thead><tbody>${worstBy(latest, field).map(({ key }) => {
         const mine = metrics.map((m) => cell(key, m));
         return html`<tr key=${key}><td><button type="button" class="name" onClick=${() => pick(key, worst(mine.filter(Boolean)))}>${kind === "model" ? "v" + key : key || "(table)"}</button></td>
-          ${mine.map((p) => html`<td><${Value} value=${p && p.value} light=${p && lightOf(p)} /></td>`)}
+          ${mine.map((p) => html`<td>${p ? html`<${Reading} point=${p} />` : "—"}</td>`)}
           <td class="muted">${trend(mine)}</td><td>${alertOf(key)}</td></tr>`;
       })}</tbody></table></div></section>`;
 }
@@ -170,8 +172,9 @@ export function SeriesTab({ kind, resource, alerts, marks, theme, onOpenAlerts, 
   };
 
   const period = latestPeriod(points);
-  const last = entries.length === 1 ? entries[0].points[entries[0].points.length - 1] : null;
-  const run = last ? streak(sameSeries(points, last)) : 0;
+  const own = entries.length === 1 ? sameSeries(points, entries[0].points[0]) : [];
+  const last = own[own.length - 1] || null;
+  const run = streak(own, resource.cut);
   const columns = html`<label class="field"><span>${label("column")}</span>
     <select value=${chosen.column} onChange=${(e) => set("column")(e.target.value)} data-test="filter-column">
       ${options.column.map((o) => html`<option value=${o.value}>${o.text}</option>`)}
@@ -186,6 +189,7 @@ export function SeriesTab({ kind, resource, alerts, marks, theme, onOpenAlerts, 
       <div class="segmented end" role="group" aria-label="Chart view">${VIEWS.map(([id, text]) => html`<button type="button"
         aria-pressed=${view === id && !asTable} data-test=${"view-" + id} onClick=${() => { setView(id); setAsTable(false); }}>${text}</button>`)}
         <button type="button" aria-pressed=${asTable} data-test="chart-table-toggle" onClick=${() => setAsTable(!asTable)}>Table</button></div></div>
+    <${CutNote} cut=${resource.cut} />
     ${view === "heatmap" ? html`<div class="filters"><label class="field"><span>Rows by</span>
       <select value=${rowsBy} onChange=${(e) => setRowsBy(e.target.value)} data-test="heatmap-rows">
         <option value="column">Column</option><option value="segment">Segment</option></select></label>
@@ -203,7 +207,7 @@ export function SeriesTab({ kind, resource, alerts, marks, theme, onOpenAlerts, 
     : entries.length ? html`<${ChartFrame} key="series" ...${frame} build=${build} onPick=${openAlerts}
       columns=${SERIES_COLUMNS} rows=${tableRows} filename="series"
       summary=${`Series chart of ${chosen.column} ${entries.map((e) => e.name).join(", ")}: ${entries[0].points.length} periods`} />
-      ${last ? html`<p class="subtle">Latest reading: <strong>${figure(last.value)}</strong>${run ? html`, <strong class=${"ink-" + tone(lightOf(last))}>${plural(run, "period")} in a row outside green</strong>` : ", inside green"}.
+      ${last ? html`<p class="subtle" data-test="latest-reading">Latest reading, period ${periodOf(last)}: <strong title=${exact(last.value, besides(last))}>${figure(last.value, besides(last))}</strong>${", "}<strong class=${tone(lightOf(last)) ? "ink-" + tone(lightOf(last)) : null}>${saysOf(last)}</strong>${run.n ? `, ${atLeast(run.n, run.open)} judged ${run.n === 1 ? "period" : "periods"} in a row outside green` : ""}.
         Press a point to open its alerts.</p>` : null}` : none}
   </${Block}></div>
   ${period ? html`<aside class="split-side" aria-label="Latest period">
