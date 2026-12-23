@@ -1,0 +1,36 @@
+/* The sessions screen's own rules (the content security policy allows no inline style). */
+.sessions { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.sessions .kpi { padding: 12px 14px; }
+.sessions .kpi-label { font-weight: 700; }
+.sessions .kpi-value { font-size: 24px; }
+.sessions .trees { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
+.sessions .trees li { display: flex; min-width: 0; }
+.sessions .tree {
+  display: flex; flex-direction: column; gap: 4px; width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line);
+  border-radius: 10px; background: var(--surface-2); text-align: left;
+}
+.sessions button.tree { cursor: pointer; }
+.sessions button.tree[aria-pressed="true"] { padding: 9px 11px; border: 2px solid var(--primary); background: var(--accent-soft); }
+.sessions .tree-name { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-weight: 600; }
+.sessions .tree strong { overflow: hidden; font-size: 13px; line-height: 1.3; text-overflow: ellipsis; white-space: nowrap; }
+.sessions .tree-sub { font-size: 11px; color: var(--muted); }
+.sessions-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+.sessions .table { min-width: 660px; }
+.sessions .table th, .sessions .table td { padding-left: 8px; padding-right: 8px; }
+.sessions .table th:first-child, .sessions .table td:first-child { padding-left: 16px; }
+.sessions .table th:last-child, .sessions .table td:last-child { padding-right: 16px; }
+.sessions .table th { font-size: 11px; color: var(--muted); padding-top: 8px; padding-bottom: 8px; }
+.sessions .table td { font-size: 12px; }
+.sessions .table td code { font-size: 11px; }
+.sessions .col-session { width: 100%; min-width: 200px; max-width: 0; }
+.sessions .row-pick { min-width: 0; }
+.sessions .col-session .title, .sessions .col-session .sub { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sessions .col-session .title { font-size: 13px; }
+.sessions .table td.nowrap { white-space: nowrap; }
+.sessions .table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.sessions .detail-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.sessions .detail-head h2 { font-size: 18px; line-height: 1.3; }
+.sessions .detail-tags { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); }
+.sessions .facts { grid-template-columns: 110px minmax(0, 1fr); gap: 8px 12px; font-size: 12px; }
+.sessions .detail-resume h3 { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.sessions .detail-actions { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
