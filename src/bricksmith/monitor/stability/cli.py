@@ -62,9 +62,13 @@ def _status(args: argparse.Namespace) -> int:
 
 def _series(args: argparse.Namespace) -> int:
     filters = {k: getattr(args, k) for k in ("column", "metric", "segment") if getattr(args, k) is not None}
-    rows = _ops(args).series(args.dataset, **filters)
+    read = _ops(args).read_series(args.dataset, **filters)
+    note = ""
+    if read.cut:
+        note = f"; only the worst of period {read.since}" if read.partial else f"; older than {read.since} left out"
     cols = ("period", "column", "metric", "value", "light", "trend_status", "mark", "action")
-    emit(args, {"series": rows}, f"{len(rows)} point(s) of {args.dataset}\n" + _table(rows, cols))
+    text = f"{len(read.points)} point(s) of {args.dataset}{note}\n" + _table(read.points, cols)
+    emit(args, {"series": read.points, "cut": read.cut}, text)
     return EXIT_OK
 
 

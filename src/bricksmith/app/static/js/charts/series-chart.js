@@ -83,11 +83,11 @@ export function seriesOption(entries, metric, t, overlay) {
         const rows = [`<b>${esc(params[0].axisValue)}</b>`];
         params.filter((p) => p.data && p.data.point).forEach((p) => {
           const pt = p.data.point;
-          rows.push(`${esc(p.seriesName)}: <b>${esc(p.value)}</b>`);
+          rows.push(`${esc(p.seriesName)}: <b>${esc(finite(pt.value) ? pt.value : "no data")}</b>`);
           if (rich) {
             if (finite(pt.green_limit)) rows.push(`Green limit: ${esc(pt.green_limit)}`);
             if (finite(pt.red_limit)) rows.push(`Red limit: ${esc(pt.red_limit)}`);
-            if (pt.light || pt.status) rows.push(`Light: ${esc(pt.light || pt.status)}`);
+            if (pt.light || pt.status) rows.push(`Light: ${esc(String(pt.light || pt.status).replace(/_/g, " "))}`);
             if (pt.mark) rows.push(`Mark: ${esc(pt.mark)}`);
             if (pt.action) rows.push(`Action: ${esc(pt.action)}`);
           }

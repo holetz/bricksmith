@@ -96,8 +96,8 @@ function App() {
       <p class=${notice.kind === "error" ? "banner" : "hint"} role=${notice.kind === "error" ? "alert" : "status"} id="notice"
         data-test="notice">${notice.text}</p>
       ${route.name ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
-          theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} nav=${nav} rows=${known} key=${kind + "/" + route.name} />`
-        : html`<${Overview} kind=${kind} resource=${overview} nav=${nav} key=${kind} />`}
+          theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} nav=${nav} overview=${overview} rows=${known} key=${kind + "/" + route.name} />`
+        : html`<${Overview} kind=${kind} resource=${overview} nav=${nav} tick=${tick} key=${kind} />`}
     </main>`;
 }
 

@@ -38,7 +38,7 @@ export function heatmapOption(model, t) {
       formatter: (p) => {
         const esc = (v) => window.echarts.format.encodeHTML(String(v));
         const { cell } = p.data;
-        return `<b>${esc(model.rows[cell.y])}</b> · ${esc(cell.period)}<br/>Light: ${esc(cell.light || "no rule")}<br/>Value: ${esc(cell.point.value ?? "")}`;
+        return `<b>${esc(model.rows[cell.y])}</b> · ${esc(cell.period)}<br/>Light: ${esc((cell.light || "no rule").replace(/_/g, " "))}<br/>Value: ${esc(cell.point.value ?? "no data")}`;
       },
     },
     xAxis: { type: "category", data: model.periods, name: "Period", nameLocation: "middle", nameGap: 30, splitArea: { show: true },
@@ -47,7 +47,7 @@ export function heatmapOption(model, t) {
     visualMap: {
       type: "piecewise", orient: "horizontal", left: "center", bottom: 0, dimension: 2, textStyle: { color: t.text },
       pieces: [{ value: 3, label: "▲ Critical", color: colour[3] }, { value: 2, label: "◆ Attention", color: colour[2] },
-        { value: 1, label: "● Up to date", color: colour[1] }, { value: 0, label: "No rule", color: colour[0] }],
+        { value: 1, label: "● Up to date", color: colour[1] }, { value: 0, label: "Not judged", color: colour[0] }],
     },
     series: [{
       name: "Light", type: "heatmap",

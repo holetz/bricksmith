@@ -582,12 +582,14 @@ def preview(  # noqa: PLR0913, C901 - one keyword per input of the replay
     Limits (a ``rule`` or a model ``limits`` change) recolor the stored judged values whose selectors match; a
     ``persistence`` change replays the stored colors with both policies. Each series (segment, column, metric) is
     replayed through :func:`alert_spans`; an alert open at its last period on one side only is ``opened`` or
-    ``closed``. ``owner`` and ``notify`` change no color and no alert. Nothing is written.
+    ``closed``. ``changed`` counts every result that changes color; ``changes`` lists the first of them. ``owner`` and
+    ``notify`` change no color and no alert. Nothing is written.
     """
     columns, policy = _COLUMNS[monitor], persistence or PersistencePolicy()
     report: dict[str, Any] = {
         "supported": kind in (RULE, LIMITS, PERSISTENCE),
         "changes": [],
+        "changed": 0,
         "opened": [],
         "closed": [],
     }
@@ -618,7 +620,8 @@ def preview(  # noqa: PLR0913, C901 - one keyword per input of the replay
                 continue
             status = old_limits.band(value) if old_limits else status  # nothing in effect: the stored color
             after = new_limits.band(value) if new_limits else ""  # disabled: no color, no alert
-            if status != after and len(report["changes"]) < _PREVIEW_ROWS:
+            report["changed"] += status != after
+            if status != after and report["changed"] <= _PREVIEW_ROWS:
                 report["changes"].append({
                     "period": period, "segment": row.get("segment") or "", "column": row.get("column") or "",
                     "metric": row.get("metric") or "", "value": value, "before": status, "after": after or "none",
