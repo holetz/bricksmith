@@ -207,9 +207,14 @@ def test_the_board_groups_open_specs_by_stage_in_rank_order(tmp_path: Path, port
     assert board_card == {
         "id": "11", "title": "Board screen", "stage": "executing", "rank": 2, "complexity": "high", "epic": "10",
         "assignee": "ana", "tags": ["portal", "ui"], "claimed": "host-a", "blocked": False, "waiting_on": [],
-        "approved": True,
+        "approved": True, "waits": None,
     }  # fmt: skip
     assert board["columns"][6]["cards"][0]["blocked"] is True
+    waits = {card["id"]: card["waits"] for c in board["columns"] for card in c["cards"] if card["waits"]}
+    assert waits == {
+        "12": {"kind": "approval", "reason": "ready and not approved"},
+        "14": {"kind": "decision", "reason": "blocked and needs a decision"},
+    }
     assert (board["total"], board["shown"]) == (6, 6)
     assert board["epics"] == [{"id": "10", "title": "Portal epic"}]
     assert board["tags"] == ["portal", "ui"]
@@ -267,6 +272,12 @@ def test_the_spec_read_carries_sections_tasks_discoveries_decisions_records_and_
     assert spec["records"]["approved"] == {"by": "human"}
     assert spec["cli"] == "cq specs show 12 --json"
     assert (spec["ready"], spec["complexity"]) == (True, "medium")
+    assert spec["epic"] == {"id": "10", "title": "Portal epic"}
+    assert spec["place"] == {"at": 2, "of": 5}  # the epic and the unranked spec hold no place
+    assert spec["waits"] == {"kind": "approval", "reason": "ready and not approved"}
+    loose = portal_tasks_panel.spec(_ctx(tmp_path), {"id": "15"})
+    assert (loose["epic"], loose["place"], loose["waits"], loose["is_epic"]) == (None, None, None, False)
+    assert portal_tasks_panel.spec(_ctx(tmp_path), {"id": "10"})["is_epic"] is True
     with pytest.raises(Refused, match="id is required"):
         portal_tasks_panel.spec(_ctx(tmp_path), {})
     with pytest.raises(Refused) as refused:
@@ -285,6 +296,7 @@ def test_the_epic_reads_carry_waves_members_edges_and_blocked_members(
     assert [m["label"] for m in epic["members"]] == ["S1", "S2", "S3"]
     assert epic["edges"] == [{"from": "S1", "to": "S3"}, {"from": "S2", "to": "S3"}]
     assert [m["blocked"] for m in epic["members"]] == [False, False, True]
+    assert [bool(m["waits"]) for m in epic["members"]] == [False, True, False]
     assert epic["progress"] == {"done": 0, "total": 3, "blocked": 1, "ready": 1}
     assert epic["critical_path"] == ["S1", "S3"]
     assert epic["cli"] == "cq specs status 10 --json"
