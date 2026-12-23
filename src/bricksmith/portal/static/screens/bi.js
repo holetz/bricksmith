@@ -130,6 +130,13 @@ function Models({ found, refresh, busy }) {
   const rows = found.models;
   const model = rows.find((m) => m.id === picked) || rows.find((m) => m.state === "failed") || rows[0];
   const count = (state) => rows.filter((m) => m.state === state).length;
+  // A model whose history read failed may have failed or be refreshing: the two counts are floors, or left out.
+  const unread = rows.filter((m) => m.error).length;
+  const figure = (label, state, tone) => {
+    const n = count(state);
+    if (unread && !n) return null;
+    return html`<${Kpi} label=${label} value=${unread ? `at least ${n}` : n} tone=${n ? tone : undefined} />`;
+  };
   const columns = [
     { key: "name", label: "Semantic model", className: "col-name", render: (m) => html`${m.name}<span class="sub"><code>${m.id}</code></span>` },
     { key: "state", label: "Latest status", render: (m) => html`<${Word} state=${m.latest} data-test="state" />` },
@@ -142,8 +149,10 @@ function Models({ found, refresh, busy }) {
   if (!rows.length) return null;
   return html`<${KpiRow} data-test="figures">
       <${Kpi} label="Semantic models" value=${rows.length} />
-      <${Kpi} label="Latest refresh failed" value=${count("failed")} tone=${count("failed") ? "critical" : undefined} />
-      <${Kpi} label="Refreshing now" value=${count("running")} /><//>
+      ${figure("Latest refresh failed", "failed", "critical")}
+      ${figure("Refreshing now", "running")}<//>
+    ${unread ? html`<p class="notice" role="status" data-test="unread">${unread} of ${plural(rows.length, "semantic model")} could not be read: ${unread === rows.length
+      ? "no failed or running refresh is counted." : "failed and running refreshes are counted over the others, so a count of none is left out."}</p>` : null}
     <${Split} label="Selected semantic model" detail=${model ? html`<${ModelDetail} model=${model} />` : null}>
       <${Card} flush>
         <${Table} data-test="models" caption="Semantic models" columns=${columns} rows=${rows} rowKey=${(m) => m.id}
@@ -181,8 +190,10 @@ export default function BI({ panel, view, tick }) {
   const writes = Boolean(portal.data && !portal.data.read_only && (panel.writes || []).includes("refresh"));
   const count = (resource, key) => (resource.data && !resource.data.reason ? resource.data[key].length : undefined);
   const declared = semantic.data && !semantic.data.reason;
+  // The panel's own summary counts an unread model as not failed, so it is not repeated while one is unread.
+  const partial = declared && semantic.data.models.some((m) => m.error);
   return html`<div class="bi stack" data-test="bi">
-    <${PageHead} panel=${panel} view=${view} />
+    <${PageHead} panel=${panel} view=${view} lead=${partial ? "Some refresh histories could not be read." : undefined} />
     ${tab === "dashboards" ? html`<${FilterBar}>
       <${SearchField} label="Filter by dashboard, owner or table" placeholder="Filter dashboards" value=${query} onInput=${setQuery} data-test="search" />
       ${declared ? html`<a class="btn primary" href="#/bi/models">View model refresh</a>` : null}<//>` : null}

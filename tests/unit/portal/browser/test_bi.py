@@ -11,7 +11,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import expect
 
-from bricksmith.portal.bi.semantic import AlreadyRunning, Model
+from bricksmith.portal.bi.semantic import AlreadyRunning, Model, SemanticError
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panels.bi import BI
 from bricksmith.portal.registry import Registry
@@ -25,6 +25,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from bricksmith.portal.bi.semantic import Refresh
     from tests.fixtures.portal_browser import Page
 
 TABLES = {"dashboards": ["Sales"], "stale_hours": 24, "semantic": SEMANTIC}
@@ -113,3 +114,23 @@ def test_the_summary_in_the_header_counts_what_waits(page: Page) -> None:
     page.sign_in("#/bi")
     page.page.wait_for_selector("[data-test=dashboard]")
     expect(page.page.locator("[data-test=summary-text]")).to_contain_text("1 with stale data", use_inner_text=True)
+
+
+def test_a_history_that_cannot_be_read_leaves_no_figure_looking_exact(page: Page, bi_portal: BIHarness) -> None:
+    read = bi_portal.provider.history
+
+    def history(model: str, top: int = 10) -> list[Refresh]:
+        if model == "m2":
+            msg = "the refresh history could not be read"
+            raise SemanticError(msg)
+        return read(model, top)
+
+    bi_portal.provider.history = history  # type: ignore[method-assign]
+    page.sign_in("#/bi/models")
+    page.page.wait_for_selector("[data-test=model]")
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("Semantic models", use_inner_text=True)
+    expect(figures).not_to_contain_text("Latest refresh failed", use_inner_text=True)
+    expect(figures).not_to_contain_text("Refreshing now", use_inner_text=True)
+    expect(page.page.locator("[data-test=unread]")).to_contain_text("1 of 2 semantic models", use_inner_text=True)
+    expect(page.page.locator("[data-test=summary-text]")).to_have_count(0)

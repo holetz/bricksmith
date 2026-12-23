@@ -53,6 +53,9 @@ small bars and, in the side detail, the history. **Refresh** asks the provider t
 shows a warning, not an error. The service principal's secret is read only when a token is needed and never appears in a
 read, a summary or an error.
 
+When a model's history cannot be read, the screen says how many, and the failed and running figures say *at least* or are
+left out.
+
 ## In the summary and the inbox
 
 The panel is `attention` when a source table is stale or a model's latest refresh failed, `running` while a refresh runs,
