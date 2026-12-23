@@ -120,9 +120,11 @@ function Nav({ data, current, view, open, status }) {
   };
   const { profile, warehouse } = data.connection;
   return html`<nav class="side" id="portal-nav" data-open=${open} aria-label="Panels">
-    ${data.sections.filter((id) => id !== FOOT).map(group)}
-    <div class="spacer"></div>
-    ${group(FOOT)}
+    <div class="nav-scroll">
+      ${data.sections.filter((id) => id !== FOOT).map(group)}
+      <div class="spacer"></div>
+      ${group(FOOT)}
+    </div>
     <div class="nav-foot" data-test="connection">
       <div><span>CLI profile</span><strong title=${profile || undefined}>${profile || "not set"}</strong></div>
       <div><span>Warehouse</span><strong title=${warehouse || undefined}>${warehouse || "not set"}</strong></div>

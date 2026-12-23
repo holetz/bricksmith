@@ -204,8 +204,13 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 /* ---- the frame: side navigation and content panel ---- */
 .layout { flex: 1; display: flex; min-height: 0; }
 .side {
-  flex: none; display: flex; flex-direction: column; gap: 1px; width: var(--side); padding: 4px 8px 12px; overflow-y: auto;
-  scrollbar-width: thin; scrollbar-color: var(--chrome-line) transparent; background: var(--chrome); color: var(--chrome-ink);
+  flex: none; display: flex; flex-direction: column; width: var(--side); padding-bottom: 12px; overflow: hidden;
+  background: var(--chrome); color: var(--chrome-ink);
+}
+/* only the groups scroll: the connection foot stays at the bottom of the window */
+.nav-scroll {
+  flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; min-height: 0; padding: 4px 8px 2px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--chrome-line) transparent;
 }
 .side ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .nav-label {
@@ -237,7 +242,7 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 }
 .count-hot { background: var(--accent-chrome); color: var(--on-accent-chrome); }
 .nav-foot {
-  display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 12px 10px 0; border-top: 1px solid var(--chrome-active);
+  flex: none; display: flex; flex-direction: column; gap: 6px; margin: 10px 8px 0; padding: 12px 10px 0; border-top: 1px solid var(--chrome-active);
   color: var(--chrome-muted); font-size: 11px;
 }
 .nav-foot > div { display: flex; justify-content: space-between; gap: 10px; }

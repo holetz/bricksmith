@@ -114,3 +114,15 @@ def test_the_logo_opened_on_its_own_runs_no_script_and_keeps_its_style(page: Pag
     assert page.page.evaluate("document.documentElement.getAttribute('data-ran')") is None
     fill = page.page.evaluate("getComputedStyle(document.querySelector('.mark')).fill")
     assert fill == "rgb(255, 255, 255)"
+
+
+@pytest.mark.parametrize("width", [980, 1440])
+def test_with_every_built_in_panel_the_foot_is_inside_a_1000_px_window(page: Page, width: int) -> None:
+    page.page.set_viewport_size({"width": width, "height": 1000})
+    page.sign_in("#/settings")
+    groups = page.page.locator(".nav-scroll")
+    assert groups.evaluate("(e) => e.scrollHeight > e.clientHeight")
+    expect(page.page.locator("[data-test=connection]")).to_be_in_viewport(ratio=1)
+    for theme in ("light", "dark"):
+        page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+        page.page.screenshot(path=str(page.shots / f"window-{theme}-{width}.png"))
