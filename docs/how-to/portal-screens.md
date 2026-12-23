@@ -153,7 +153,7 @@ Use the names of `portal.css`, never a literal colour, so both themes work:
   `--on-accent-soft` (a selection). It marks the main action and what waits for a person, nothing else.
 - States: `--ok-bg` with `--ok-fg` (and `attention`, `critical`), and `--fill-ok`, `--fill-attention`,
   `--fill-critical` for bars and dots
-- Spacing and shape: `--space-xs` to `--space-xl`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-full`
+- Spacing and shape: `--space-xs`, `--space-sm`, `--space-md`, `--space-lg`, `--space-xl`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-full`
 
 The values come from `.design/tokens.json` ([brand](../standards/design/brand.md)). To change one, edit that file, run
 `cq design build` and copy `.design/build/tokens.css` to `src/bricksmith/portal/static/tokens.css`;

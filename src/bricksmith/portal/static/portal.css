@@ -55,10 +55,6 @@
   --attention-fg: var(--design-content-on-attention-soft);
   --critical-bg: var(--design-content-critical-soft);
   --critical-fg: var(--design-content-on-critical-soft);
-  --running-bg: var(--accent-soft);
-  --running-fg: var(--on-accent-soft);
-  --unknown-bg: var(--sunken);
-  --unknown-fg: var(--text);
   --fill-ok: var(--design-content-ok);
   --fill-attention: var(--design-content-attention);
   --fill-critical: var(--design-content-critical);
@@ -76,10 +72,6 @@
   --radius-full: var(--design-rounded-full);
   --text-sm: var(--design-text-size-support);
   --text-md: var(--design-text-size-body);
-  --text-lg: var(--design-text-size-section);
-  --secondary: var(--accent-soft);
-  --on-secondary: var(--on-accent-soft);
-  --shadow: none;
 }
 
 :root[data-theme="dark"] {
@@ -406,11 +398,11 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .tag-kind { border-radius: var(--radius-sm); }
 .tone-neutral { background: var(--sunken); color: var(--text); }
 .chip, .state-unknown { background: var(--track); color: var(--text); }
-.tone-accent, .state-running, .chip.marker-claimed { background: var(--accent-soft); color: var(--on-accent-soft); }
+.tone-accent, .state-running { background: var(--accent-soft); color: var(--on-accent-soft); }
 .tone-strong { background: var(--primary); color: var(--on-primary); }
 .tone-ok, .state-ok { background: var(--ok-bg); color: var(--ok-fg); }
 .tone-attention, .state-attention { background: var(--attention-bg); color: var(--attention-fg); }
-.tone-critical, .state-critical, .chip.marker-blocked { background: var(--critical-bg); color: var(--critical-fg); }
+.tone-critical, .state-critical { background: var(--critical-bg); color: var(--critical-fg); }
 .tone-outline { border: 1px solid var(--border); color: var(--muted); }
 
 /* ---- states ---- */

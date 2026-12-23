@@ -61,3 +61,41 @@ def test_the_colour_check_finds_every_way_to_write_one() -> None:
     assert colours("x.js", 'const ink = "#ffffff";')
     for text in ("a { color: var(--red) }", ":root { --green: var(--ok) }", "/* #fff */ a { color: inherit }"):
         assert colours("x.css", text) == [], text
+
+
+def unused(sheets: list[str], scripts: str, promised: str) -> list[str]:
+    """Return the classes no script writes and the custom properties nothing reads.
+
+    A class built from a prefix (``"tone-" + tone``) counts as written by its prefix. A property the guide promises to
+    a project's own screens (``promised``) stays, read here or not.
+    """
+    css = re.sub(r"/\*.*?\*/", "", "\n".join(sheets), flags=re.DOTALL)
+    dead = []
+    for name in sorted(set(re.findall(r"\.([a-zA-Z][\w-]*)", " ".join(re.findall(r"([^{}]+)\{", css))))):
+        prefixes = [name[: i + 1] for i, letter in enumerate(name) if letter == "-"]
+        built = any(re.search(rf"(?<![\w-]){re.escape(p)}(?:[\"'`]|\$\{{)", scripts) for p in prefixes)
+        if not built and not re.search(rf"(?<![\w-]){re.escape(name)}(?![\w-])", scripts):
+            dead.append(f".{name}")
+    for name in sorted(set(re.findall(r"(?<![\w-])(--[a-z][\w-]*)\s*:", css))):
+        prefix = re.sub(r"\d+$", "", name)
+        read = re.search(rf"(?<![\w-]){name}(?![\w-])(?!\s*:)", css + scripts) or f'"{prefix}" +' in scripts
+        if not read and f"`{name}`" not in promised:
+            dead.append(name)
+    return dead
+
+
+def _text(paths: list[Path]) -> list[str]:
+    return [p.read_text(encoding="utf-8") for p in sorted(paths) if p.name != "tokens.css" and "vendor" not in p.parts]
+
+
+def test_no_rule_and_no_property_is_left_that_nothing_uses() -> None:
+    guide = (ROOT / "docs" / "how-to" / "portal-screens.md").read_text(encoding="utf-8")
+    shell = "\n".join([*_text(list(STATIC.rglob("*.js"))), *_text(list((STATIC.parent).glob("*.py")))])
+    assert unused(_text(list(STATIC.rglob("*.css"))), shell, guide) == []
+    pages = "\n".join(_text([*APP.rglob("*.js"), *APP.rglob("*.html"), STATIC / "screens" / "monitoring.js"]))
+    assert unused(_text(list(APP.rglob("*.css"))), pages, "") == []
+
+
+def test_the_sweep_sees_a_dead_rule_and_a_dead_property() -> None:
+    sheet = ":root { --old: 1px; --kept: 2px; --promised: 3px } .gone { top: var(--kept) } .tone-ok { top: 0 }"
+    assert unused([sheet], 'const c = "tone-" + tone;', "`--promised`") == [".gone", "--old"]

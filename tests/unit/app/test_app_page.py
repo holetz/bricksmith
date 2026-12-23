@@ -92,7 +92,7 @@ def test_the_page_covers_the_overview_the_detail_and_every_write() -> None:
 
 def test_the_stylesheet_is_a_design_system_with_two_themes() -> None:
     css = STATIC.joinpath("app.css").read_text(encoding="utf-8")
-    for token in ("--bg", "--surface", "--text", "--space-3", "--radius", "--green", "--yellow", "--red"):
+    for token in ("--bg", "--surface", "--text", "--radius", "--green", "--yellow", "--red"):
         assert token + ":" in css
     assert ':root[data-theme="dark"]' in css and "prefers-color-scheme: dark" in css and "prefers-reduced-motion" in css
     for part in (".app-header", ".badge", ".card", ".tabs", ".skeleton", "position: sticky"):
