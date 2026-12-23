@@ -11,14 +11,18 @@ from __future__ import annotations
 import hashlib
 import re
 import subprocess
+from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Summary
+from bricksmith.portal.reasons import one_line
+from bricksmith.portal.work.health import blocked, epic_health
+from bricksmith.portal.work.models import Schedule
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from bricksmith.portal.panel import PortalContext, Read
     from bricksmith.portal.work.models import SpecSummary
@@ -120,9 +124,10 @@ class Tasks(Panel):
     source = "quenching spec store"
     cli = f"{CQ} rank --json"
 
-    def __init__(self, source: WorkSource | None = None) -> None:
-        """Use ``source`` (tests), or open the project's own work source on first use."""
+    def __init__(self, source: WorkSource | None = None, today: Callable[[], date] | None = None) -> None:
+        """Use ``source`` and ``today`` (tests), or the project's work source, opened on first use, and the clock."""
         self._source = source
+        self._today = today or (lambda: datetime.now(UTC).date())
         self._opened: dict[Path, WorkSource] = {}
 
     # -- plumbing -----------------------------------------------------------------------
@@ -277,7 +282,7 @@ class Tasks(Panel):
         row = next((s for s in everything if s.id == summary.id), summary)
         ranked = sorted((s.rank, s.id) for s in everything if s.rank is not None and not s.is_epic)
         place = next((i for i, (_, found_id) in enumerate(ranked, 1) if found_id == row.id), None)
-        return {
+        return (Partial if detail.unread else dict)({
             "id": summary.id, "title": summary.title, "stage": summary.stage, "phase": summary.phase,
             "complexity": summary.complexity, "assignee": summary.assignee, "claimed": summary.claim,
             "tags": list(summary.tags), "ready": detail.ready, "missing": list(detail.missing),
@@ -286,9 +291,11 @@ class Tasks(Panel):
             if row.epic else None,
             "place": {"at": place, "of": len(ranked)} if place else None,
             "sections": [
-                {"heading": h, "state": detail.sections.get(h, "filled"), "body": detail.bodies.get(h, "")}
+                {"heading": h, "state": "unread" if h in detail.unread else detail.sections.get(h, "filled"),
+                 "body": detail.bodies.get(h, ""), **({"reason": detail.unread[h]} if h in detail.unread else {})}
                 for h in dict.fromkeys(order) if h != "Discoveries"
             ],
+            "discoveries_unread": detail.unread.get("Discoveries", ""),
             "tasks": [{"checked": t.checked, "text": t.text} for t in detail.tasks],
             "discoveries": [d for d in _bullets(found) if not d.startswith("decision:")],
             "decisions": [d.removeprefix("decision:").strip() for d in _bullets(found) if d.startswith("decision:")],
@@ -299,7 +306,7 @@ class Tasks(Panel):
             },
             "cli": f"{CQ} show {summary.id} --json",
             **self._rights(ctx),
-        }  # fmt: skip
+        })  # fmt: skip
 
     def epics(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the specs that compose others."""
@@ -310,7 +317,12 @@ class Tasks(Panel):
         }
 
     def epic(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
-        """Return one epic: waves, members with stage and progress, ``after`` edges and blocked members."""
+        """Return one epic: its verdict, waves, members with stage and progress, ``after`` edges and blocked members.
+
+        A schedule that fails takes only the verdict on the dates with it: the members were read, and stay.
+        """
+        from bricksmith.portal.work.source import WorkError  # noqa: PLC0415 - loaded where used
+
         epic_id = _spec_ref(query.get("id"))
         try:
             found = self.work(ctx).epic(epic_id)
@@ -327,22 +339,29 @@ class Tasks(Panel):
                 "stage": m.stage,
                 "after": list(m.after),
                 "waiting_on": list(m.waiting_on),
-                "blocked": m.stage == "blocked" or bool(m.waiting_on),
+                "blocked": blocked(m),
                 "done": m.status == "done",
                 "waits": waits.get(m.spec) if m.spec else None,
             }
             for m in found.members
         ]
+        failed = ""
+        try:
+            schedule = self.work(ctx).schedule()
+        except WorkError as error:
+            failed = one_line(f"dates could not be read: {error}")
+            schedule = Schedule(unread=failed)
         progress = found.progress
-        return {
+        return (Partial if failed else dict)({
             "id": found.summary.id, "title": found.summary.title, "stage": found.summary.stage,
+            "health": epic_health(found.summary.id, found.members, schedule, self._today()),
             "waves": list(found.groups), "members": members,
             "edges": [{"from": a, "to": m["label"]} for m in members for a in m["after"]],
             "progress": {"done": progress.done, "total": progress.total, "blocked": progress.blocked,
                          "ready": progress.ready},
             "critical_path": list(found.critical_path),
             "cli": f"{CQ} status {found.summary.id} --json",
-        }  # fmt: skip
+        })  # fmt: skip
 
     def decide(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return what waits for a person, each with the actions it allows."""
