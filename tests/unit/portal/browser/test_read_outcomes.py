@@ -159,6 +159,11 @@ def test_an_older_answer_is_not_shown_as_the_current_one_when_the_last_read_fail
     expect(queue.locator("[data-test=behind]")).to_be_visible()
     expect(queue).not_to_contain_text("Nothing waits")
     expect(page.page.locator("[data-test=greeting-line]")).not_to_contain_text("nothing waits")
+    expect(page.page.locator("[data-test=home] [data-test=behind]")).to_have_count(1)  # the figures were read
+    page.page.route("**/api/panels", lambda route: route.fulfill(status=503, body='{"error": "the read failed"}'))
+    page.page.click("[data-test=refresh]")
+    expect(page.page.locator("[data-test=home] [data-test=behind]")).to_have_count(2)  # now the figures are old too
+    expect(page.page.locator("[data-test=notices]")).to_have_attribute("aria-label", "Notices: the last read failed")
 
 
 NINE = [*(f"bench{n}" for n in range(6)), "labels"]

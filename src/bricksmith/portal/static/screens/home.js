@@ -148,7 +148,7 @@ export default function Home({ panel, tick }) {
     <${ResourceView} resource=${declared}>${(data) => {
       const others = data.panels.filter((p) => p.id !== panel.id);
       const titles = Object.fromEntries(others.map((p) => [p.id, p.title]));
-      return html`<${Figures} panels=${others} />
+      return html`<${Behind} resources=${[declared]} /><${Figures} panels=${others} />
         <${Split} label="Latest failures" detail=${html`<${Card} title="Latest failures"><${Failures} inbox=${inbox} partial=${partial} titles=${titles} /><//>`}>
           <${Queue} titles=${titles} inbox=${inbox} partial=${partial} readOnly=${data.read_only} role=${role} />
         <//>`;
