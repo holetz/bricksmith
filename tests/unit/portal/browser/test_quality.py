@@ -200,6 +200,13 @@ def test_a_ledger_that_cannot_be_parsed_is_not_an_empty_one(page: Page, quality_
     expect(page.page.locator("[data-test=no-revisions]")).to_have_text(
         "The revision ledger is not valid JSON, so no published value was read."
     )
+    first = page.page.locator("[data-test=grid-row]").first
+    expect(first).to_have_attribute("data-state", "unread")
+    expect(first).not_to_contain_text("0/")
+    counts = page.page.locator("[data-test=counts]")
+    expect(counts).not_to_contain_text("Proven dimensions")
+    expect(counts).to_contain_text("at least 1")
+    expect(page.page.locator("[data-test=evidence]").first).to_contain_text("not read")
     page.shot("quality-ledgers-unread")
 
 

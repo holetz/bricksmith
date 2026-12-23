@@ -302,6 +302,27 @@ def test_a_ledger_that_cannot_be_parsed_is_named(tmp_path: Path, name: str) -> N
     assert "is not valid JSON" in (grid["ledger_unread"] or grid["revisions"]["unread"])
 
 
+def test_evidence_behind_a_ledger_that_cannot_be_parsed_is_unread_and_no_gap(tmp_path: Path) -> None:
+    root = measured_project(tmp_path)
+    (root / "ledger.json").write_text("[")
+    table = {
+        "dimensions": ["completeness", "traceability"], "ledger": "ledger.json",
+        "deadlines": {"sales": "2020-01-01"},
+        "evidence": [
+            {"id": "c1", "dimension": "completeness", "kind": "check", "ref": "no_nulls", "dataset": "sales"},
+            {"id": "d1", "dimension": "traceability", "kind": "document", "ref": "docs/sla.md"},
+        ],
+    }  # fmt: skip
+    ctx = context(root, table)
+    summary, grid = panel().summary(ctx), panel().grid(ctx, {})
+    assert summary.state == "unknown"
+    assert summary.text.startswith("at least 1 of 2 dimensions proven: 1 evidence not read, 0 uncovered; ")
+    assert [d["state"] for d in grid["dimensions"]] == ["unread", "proven"]
+    assert (grid["gaps"], grid["dimensions"][0]["evidence"][0]["overdue"]) == ([], False)
+    with pytest.raises(Refused):  # nothing proves that there is a gap to close
+        panel().gap_spec(ctx, {"evidence": "c1"})
+
+
 def test_an_invalid_delivery_makes_the_panel_unavailable(tmp_path: Path) -> None:
     bad = measured(deliveries=[{"period": "p", "milestone": "m", "deadline": "soon"}])
     assert "deadline must be a YYYY-MM-DD" in (PANEL.available(context(project(tmp_path), bad)) or "")

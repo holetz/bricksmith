@@ -13,6 +13,7 @@ export const ownsHead = true;
 
 const WORDS = {
   proven: ["ok", "✓"], failing: ["critical", "✕"], stale: ["attention", "!"], missing: ["attention", "!"],
+  unread: ["neutral", "?"],
   uncovered: ["attention", "!"], on_time: ["ok", "✓"], pending: ["neutral", "?"], late: ["attention", "!"],
   overdue: ["critical", "✕"],
 };
@@ -23,6 +24,12 @@ function Word({ state }) {
 }
 
 const proven = (dim) => dim.evidence.filter((e) => e.state === "proven").length;
+const unread = (dim) => dim.evidence.some((e) => e.state === "unread"); // such an evidence may be a pass or a gap
+const gapped = (dim) => dim.state !== "proven" && dim.state !== "unread";
+const share = (dim) => {
+  const n = dim.evidence.length ? atLeast(proven(dim), unread(dim)) : null;
+  return n === null ? "—" : `${n}/${dim.evidence.length}`;
+};
 
 // The button that captures a spec for one gap; what it answered is kept by the screen, so it survives another row.
 function GapSpec({ gap, id, note, setNote }) {
@@ -47,11 +54,11 @@ function Evidence({ item, note, setNote }) {
     <p class="evidence-head"><${Word} state=${item.state} />
       ${item.overdue ? html` <${Tag} tone="critical" data-test="overdue">overdue<//>` : null}</p>
     <${Facts} items=${[
-      ["Observed", item.observed || "never"],
+      ["Observed", item.observed || (item.state === "unread" ? "not read" : "never")],
       ["Source", item.source || "none", { "data-test": "source" }],
       item.reason ? ["Why", item.reason] : null,
     ]} />
-    ${item.state === "proven" ? null : html`<div class="gap" data-test="gap" data-kind="evidence" data-id=${item.id}>
+    ${item.state === "proven" || item.state === "unread" ? null : html`<div class="gap" data-test="gap" data-kind="evidence" data-id=${item.id}>
       <p><strong>Gap.</strong> The ${item.kind} evidence is ${item.state}${item.overdue ? " and overdue" : ""}.</p>
       <${GapSpec} gap=${{ evidence: item.id }} id=${"evidence:" + item.id} note=${note} setNote=${setNote} />
     </div>`}
@@ -73,7 +80,9 @@ function Detail({ dim, notes, setNote }) {
 function Figures({ data }) {
   const total = data.dimensions.length;
   const done = data.dimensions.filter((d) => d.state === "proven").length;
-  const open = total - done;
+  const partial = data.dimensions.some(unread);
+  const open = data.dimensions.filter(gapped).length;
+  const [sure, gaps] = [atLeast(done, partial), atLeast(open, partial)];
   const items = data.deliveries.unmeasured ? [] : data.deliveries.items;
   const late = items.filter((d) => d.state === "late" || d.state === "overdue").length;
   const uncaused = items.filter((d) => d.uncaused).length;
@@ -81,10 +90,10 @@ function Figures({ data }) {
   const revised = periods.filter((p) => p.changed).length;
   const seen = atLeast(revised, data.revisions.unreadable > 0); // a row that could not be read may be a revision
   return html`<${KpiRow} data-test="counts">
-    <${Kpi} label="Proven dimensions" value=${done} unit=${`of ${total}`} tone=${done === total ? "ok" : undefined}
-      text="every evidence passes" />
-    <${Kpi} label="Dimensions with a gap" value=${open} unit=${`of ${total}`} tone=${open ? "attention" : undefined}
-      text=${`${plural(data.gaps.length, "evidence gap")} · ${plural(data.uncovered.length, "dimension")} without evidence`} />
+    ${sure === null ? null : html`<${Kpi} label="Proven dimensions" value=${sure} unit=${`of ${total}`} tone=${done === total ? "ok" : undefined}
+      text="every evidence passes" />`}
+    ${gaps === null ? null : html`<${Kpi} label="Dimensions with a gap" value=${gaps} unit=${`of ${total}`} tone=${open ? "attention" : undefined}
+      text=${`${partial ? "at least " : ""}${plural(data.gaps.length, "evidence gap")} · ${plural(data.uncovered.length, "dimension")} without evidence`} />`}
     ${items.length ? html`<${Kpi} label="Deliveries late or overdue" value=${late} unit=${`of ${items.length}`}
       tone=${late ? "critical" : undefined} text=${`${uncaused} without a declared cause`} />` : null}
     ${periods.length && seen !== null ? html`<${Kpi} label="Table periods revised" value=${seen} unit=${`of ${periods.length}`}
@@ -93,7 +102,7 @@ function Figures({ data }) {
 }
 
 function Grid({ data, filter, selected, pick }) {
-  const rows = filter === "gaps" ? data.dimensions.filter((d) => d.state !== "proven") : data.dimensions;
+  const rows = filter === "gaps" ? data.dimensions.filter(gapped) : data.dimensions;
   return html`<${Card} flush data-test="grid" aria-label="Dimension grid">
     ${rows.length ? html`<${Table} rows=${rows} rowKey=${(d) => d.name} selected=${selected} onPick=${pick}
       rowProps=${(d) => ({ "data-test": "grid-row", "data-name": d.name, "data-state": d.state })} columns=${[
@@ -101,11 +110,12 @@ function Grid({ data, filter, selected, pick }) {
         { key: "evidence", label: "Evidence", render: (d) => (d.evidence.length
           ? d.evidence.map((e) => html`<span class="ref">${e.kind} <code>${e.ref}</code></span>`)
           : html`<span class="muted">none declared</span>`) },
-        { key: "proven", label: "Proven", num: true, render: (d) => (d.evidence.length ? `${proven(d)}/${d.evidence.length}` : "—") },
+        { key: "proven", label: "Proven", num: true, render: share },
         { key: "state", label: "State", render: (d) => html`<${Word} state=${d.state} />` },
-      ]} />` : html`<p class="pad" data-test="no-gaps">Every declared dimension is proven.</p>`}
+      ]} />` : html`<p class="pad" data-test="no-gaps">${data.dimensions.some(unread)
+      ? "No gap in the evidence that was read." : "Every declared dimension is proven."}</p>`}
     <p class="table-foot">Outcomes ledger: ${data.ledger ? html`<code>${data.ledger}</code>` : "none declared"}${data.ledger_unread
-      ? html` · <span data-test="ledger-unread">${data.ledger_unread}, so no outcome in it was read</span>` : null}</p>
+      ? html` · <span data-test="ledger-unread">${data.ledger_unread}, so the evidence it holds is unread</span>` : null}</p>
   <//>`;
 }
 
@@ -166,11 +176,12 @@ export default function Quality({ panel, view, tick }) {
   const [notes, setNotes] = useState({});
   const setNote = (id, note) => setNotes((found) => ({ ...found, [id]: note }));
   const data = resource.data;
-  const open = data ? data.dimensions.filter((d) => d.state !== "proven") : [];
+  const open = data ? data.dimensions.filter(gapped) : [];
+  const partial = Boolean(data && data.dimensions.some(unread));
   return html`<div class="stack quality" data-test="quality">
     <${PageHead} panel=${panel} view=${view} lead="Each declared quality dimension, the evidence that serves it and what is still missing."
       actions=${data && data.dimensions.length ? html`<${Segmented} label="Dimensions shown" value=${filter} onPick=${setFilter} data-test="filter"
-        options=${[["all", "All", data.dimensions.length], ["gaps", "With a gap", open.length]]} />` : null} />
+        options=${[["all", "All", data.dimensions.length], ["gaps", "With a gap", atLeast(open.length, partial) ?? undefined]]} />` : null} />
     <${Behind} resources=${[resource]} />
     <${ResourceView} resource=${resource} isEmpty=${(d) => d.dimensions.length === 0} empty="No dimensions declared.">${(d) => {
       const shown = filter === "gaps" ? open : d.dimensions;

@@ -94,7 +94,15 @@ class Quality(Panel):
         if isinstance(found, str):
             raise Refused(422, found)
         today = self._today() if self._today else None
-        return found, dimensions.evaluate(found, dimensions.ledger_probe(found, ctx.project), today)
+        probe = dimensions.ledger_probe(found, ctx.project)
+        unread = bool(self._unreadable(ctx, found.ledger))
+
+        def observe(item: dimensions.Evidence) -> dimensions.Observation | None:
+            if unread and item.kind != dimensions.DOCUMENT:
+                return dimensions.Observation(dimensions.UNREAD, source=found.ledger)
+            return probe(item)
+
+        return found, dimensions.evaluate(found, observe, today)
 
     def _measures(
         self, ctx: PortalContext
@@ -149,7 +157,14 @@ class Quality(Panel):
         state = "critical" if failing else "attention" if gaps or uncovered or uncaused else "ok"
         if state == "ok" and (unread or (unmeasured and measured.milestones)):
             state = "unknown"
-        text = f"{proven} of {len(rows)} dimensions proven: {gaps} evidence gaps, {uncovered} uncovered"
+        unknown = sum(e.state == dimensions.UNREAD for r in rows for e in r.evidence)
+        counts = [f"{gaps} evidence gaps"] if gaps or not unknown else []
+        counts += [f"{unknown} evidence not read"] if unknown else []
+        known = f"{proven} of {len(rows)} dimensions proven"
+        if unknown:  # the evidence that was not read may be a pass or a gap: a count is a floor and none is left out
+            known = f"at least {known}" if proven else f"{len(rows)} dimensions"
+            counts = [f"at least {counts[0]}", *counts[1:]] if gaps else counts
+        text = f"{known}: {', '.join([*counts, f'{uncovered} uncovered'])}"
         if unmeasured:
             text += f"; {len(delivered)} deliveries not measured: {unmeasured}"
         elif delivered:
