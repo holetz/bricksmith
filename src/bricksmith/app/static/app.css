@@ -256,6 +256,8 @@ button, input, select, textarea { font: inherit; color: inherit; }
 .btn:hover { background: var(--surface-2); color: var(--text); }
 .btn.primary { padding: 0 16px; border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 700; }
 html .btn.primary:hover { filter: brightness(0.94); } /* the portal has its own, which a light accent replaces */
+.page-actions .btn { max-width: 100%; }
+.page-actions .btn > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .btn.strong { border-color: var(--pressed); background: var(--pressed); color: var(--on-pressed); font-weight: 700; }
 .btn.small { min-height: 30px; padding: 0 10px; font-size: 12px; }
 .btn.quiet { border-color: var(--border); border-radius: var(--radius-sm); }

@@ -182,7 +182,7 @@ function StabilityOverview({ rows, nav }) {
       actions=${html`<button type="button" class="btn" data-test="overview-csv" onClick=${() => save("stability.csv", "text/csv", toCsv(list, shown))}>Export CSV</button>
         ${nav.cli ? html`<button type="button" class="btn" onClick=${copy}>${copied ? "Copied" : "Copy command"}</button>` : null}
         ${open ? html`<a class="btn primary" href=${nav.href(waiting.name, "alerts")} title=${waiting.name}
-          data-test="triage-worst">Triage ${plural(waiting.open_alerts, "alert")}</a>` : null}`} />
+          aria-label=${`Triage ${plural(waiting.open_alerts, "alert")} in ${waiting.name}`} data-test="triage-worst"><span>Triage ${plural(waiting.open_alerts, "alert")} in ${String(waiting.name).split(".").pop()}</span></a>` : null}`} />
     <div class="kpi-row" data-test="figures">
       <${Kpi} label="Datasets monitored" value=${rows.length} /><${Kpi} label="Critical" value=${count("red")} tone=${count("red") ? "red" : ""} />
       <${Kpi} label="Attention" value=${count("yellow")} tone=${count("yellow") ? "yellow" : ""} /><${Kpi} label="Up to date" value=${count("green")} />

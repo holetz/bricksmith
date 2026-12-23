@@ -76,6 +76,10 @@ def test_the_catalog_nests_a_name_by_its_parts_and_a_group_takes_the_worst_light
     expect(page.locator("[data-test=status-card]")).to_have_count(1)  # only where there is a problem
     tree.get_by_title("main.people", exact=True).click()
     expect(page.locator("[data-test=status-card]")).to_have_count(2)
+    triage = page.locator("[data-test=triage-worst]")
+    expect(triage).to_have_text("Triage 2 alerts in orders")  # of one dataset, not of the whole overview
+    expect(triage).to_have_accessible_name("Triage 2 alerts in main.sales.orders")
+    assert triage.get_attribute("href") == "#/stability/main.sales.orders/alerts"
     page.get_by_role("button", name="Collapse all").click()
     expect(page.locator("[data-test=status-card]")).to_have_count(0)
 
