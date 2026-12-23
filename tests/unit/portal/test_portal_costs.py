@@ -254,3 +254,11 @@ def test_the_provider_satisfies_the_usage_protocol() -> None:
     cost, _ = source()
     provider: UsageProvider = SystemTablesUsageProvider(cost, list)
     assert provider.usage("x") is None
+
+
+def test_each_job_names_the_currencies_its_usage_is_priced_in() -> None:
+    cost, _ = source(
+        daily=[*DAILY, row("2026-12-09", "33", "8", "0", None, "8"), row("2026-12-09", "22", "1", "1", "EUR")]
+    )
+    found = {j["job_id"]: j["currencies"] for j in cost.overview([11, 22, 33], days=30)["by_job"]}
+    assert found == {"11": ["USD"], "22": ["USD", "EUR"], "33": []}

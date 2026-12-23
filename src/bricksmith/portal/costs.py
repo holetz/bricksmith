@@ -299,8 +299,11 @@ def _by_job(
                 "cost": 0.0,
                 "wasted_dbus": 0.0,
                 "wasted_cost": 0.0,
+                "currencies": [],
             },
         )
+        if row.get("currency") and str(row["currency"]) not in entry["currencies"]:
+            entry["currencies"].append(str(row["currency"]))  # none: the whole usage has no list price
         entry["dbus"] += _num(row["dbus"])
         entry["cost"] += _num(row["cost"]) if _in(row, currency) else 0.0
     for row in failed:
