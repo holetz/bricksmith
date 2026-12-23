@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 import pytest
 from playwright.sync_api import expect
 
+from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.assistant_harness import AssistantHarness, Fake
 
 if TYPE_CHECKING:
@@ -62,8 +63,11 @@ def test_an_answer_streams_with_usage_and_the_screen_context_goes_with_the_messa
     expect(usage).to_contain_text("last answer 40 in, 12 out")
     sent = fake(page).calls[0]["messages"][-1].content
     assert "Screen context" in sent
+    expect(page.page.locator("[data-test=assistant] .assistant-screen")).to_contain_text("On this screen · Jobs")
     assert '"panel": "jobs"' in sent
     assert "one job failed" in sent
+    assert page.page.locator("[style]").count() == 0
+    assert violations(page.page) == []
     page.shot("assistant-answer")
     assert page.console == []
 

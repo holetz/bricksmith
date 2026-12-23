@@ -1,21 +1,37 @@
 /* The settings screen's own rules (the content security policy allows no inline style). */
-.settings section + section { margin-top: var(--space-md); }
-.settings .card { max-width: 36rem; margin-top: var(--space-md); }
-.settings .card h2 { margin: 0; font-size: var(--text-lg); }
-.settings .card .note { margin-bottom: var(--space-sm); }
+.settings { display: flex; flex-wrap: wrap; gap: 20px; align-items: flex-start; }
+.settings .groups { display: flex; flex: 0 1 220px; flex-direction: column; gap: 2px; min-width: 180px; }
+.settings .groups button {
+  padding: 10px 12px; border: 1px solid transparent; border-radius: var(--radius-md); background: transparent; text-align: left; cursor: pointer;
+}
+.settings .groups button:hover { background: var(--surface-2); }
+.settings .groups button[aria-current="true"] { border-color: var(--border); background: var(--surface); font-weight: 700; }
+.settings-main { display: flex; flex: 1 1 440px; flex-direction: column; gap: 16px; min-width: 0; }
+.settings form { display: flex; flex-direction: column; gap: 16px; }
+.settings .group[hidden] { display: none; }
+.settings .group-head { padding: 16px 20px; border-bottom: 1px solid var(--line); }
+.settings .group-head p { margin-top: 4px; color: var(--muted); }
+.settings .group-body { padding: 16px 20px; }
+.settings .fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; align-items: start; }
+.settings .field { display: flex; flex-direction: column; align-items: stretch; gap: 4px; min-width: 0; }
+.settings .field select { max-width: none; }
+.settings .hint { display: block; font-size: 11px; font-weight: 400; color: var(--muted); }
+.settings fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.settings .switches { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); column-gap: 32px; }
+.settings .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 38px; }
+.settings .switches .switch-row { border-bottom: 1px solid var(--line); }
+.settings input[type="checkbox"][role="switch"] {
+  appearance: none; flex: none; position: relative; width: 40px; height: 22px; margin: 0; border-radius: 11px; background: var(--control); cursor: pointer;
+}
+.settings input[type="checkbox"][role="switch"]::after {
+  content: ""; position: absolute; top: 2px; left: 2px; width: 18px; height: 18px; border-radius: 50%; background: #ffffff; transition: left 0.15s;
+}
+.settings input[type="checkbox"][role="switch"]:checked { background: var(--primary); }
+.settings input[type="checkbox"][role="switch"]:checked::after { left: 20px; }
+.settings .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.settings .note { margin-bottom: 0; }
+.settings .group-body > .note { margin-bottom: 12px; }
 .settings .facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
 .settings .brand-preview { display: flex; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-md); background: var(--chrome); }
 .settings .brand-preview img { width: auto; max-width: 160px; height: 17px; }
-.settings h2 { font-size: var(--text-md); margin: 0 0 var(--space-sm); }
-.settings input[type="text"], .settings input[type="search"], .settings input[type="number"], .settings select {
-  font: var(--text-md) var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); padding: var(--space-xs) var(--space-sm);
-}
-.settings form { display: grid; gap: var(--space-md); max-width: 36rem; }
-.settings .field { display: flex; flex-direction: column; gap: 2px; font-size: var(--text-sm); }
-.settings .field .hint { color: var(--muted); }
-.settings .check { display: flex; align-items: center; gap: var(--space-sm); }
-.settings fieldset { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
-.settings fieldset legend { font-weight: 600; padding: 0 var(--space-xs); }
-.settings .actions { display: flex; gap: var(--space-sm); }
-.settings pre { background: var(--surface-2); border-radius: var(--radius-sm); padding: var(--space-sm); overflow-x: auto; margin: 0; font-family: var(--mono); font-size: var(--text-sm); }
+.settings pre { margin: 0; padding: 12px; overflow-x: auto; border-radius: var(--radius-md); background: var(--sunken); font-size: 12px; line-height: 1.5; }

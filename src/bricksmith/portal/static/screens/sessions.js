@@ -1,50 +1,137 @@
-// The "sessions" screen: Claude Code and OpenCode sessions of the project's checkout and worktrees (read-only).
-// Copying a resume command is the only action; state is a word and a glyph, never color alone.
-import { html, useState, useResource, ResourceView } from "/static/js/kit.js";
+// The "sessions" screen: Claude Code and OpenCode sessions of the project's checkout and worktrees (read-only): key
+// figures, the worktrees, a filtered table and the chosen session's detail. Copying a resume command is the only action.
+import {
+  html, useState, useResource, ResourceView, Card, Split, KpiRow, Kpi, Table, Tag, Segmented, Select, Facts, CodeBlock,
+  ago, plural, stylesheet,
+} from "/static/js/kit.js";
 
-const GLYPH = { active: "▶ active", idle: "◼ idle", ended: "○ ended" };
+await stylesheet("/static/screens/sessions.css");
 
-function ago(epoch) {
-  if (!epoch) return "—";
-  const s = Math.max(0, Math.round(Date.now() / 1000 - epoch));
-  if (s < 90) return `${s}s ago`;
-  if (s < 5400) return `${Math.round(s / 60)}m ago`;
-  if (s < 129600) return `${Math.round(s / 3600)}h ago`;
-  return `${Math.round(s / 86400)}d ago`;
-}
+const WORDS = { active: "Active", idle: "Idle", ended: "Ended" };
+const TONES = { active: "accent", idle: "neutral", ended: "ok" };
+const HARNESS = { "claude-code": "Claude Code", opencode: "OpenCode" };
+
+const harness = (s) => HARNESS[s.harness] || s.harness;
+const when = (epoch) => (epoch ? ago(epoch * 1000) : "—");
+const compact = (n) => new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 }).format(n);
+const money = (n) => `$${n.toFixed(2)}`;
+const base = (path) => path.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || path;
+// A worktree named after the checkout is shown by its suffix ("shop-slot-1" beside "shop" is "slot-1").
+const short = (root, main) => (root === main ? "main" : base(root).replace(`${base(main || "")}-`, ""));
+const total = (rows, key) => {
+  const known = rows.filter((s) => s[key] != null);
+  return known.length ? known.reduce((sum, s) => sum + s[key], 0) : null;
+};
+
+// The worktree a session ran in: the longest root that is its directory or holds it (worktrees can nest).
+const rootOf = (directory, roots) => roots
+  .filter((r) => directory === r || directory.startsWith(r + "/") || directory.startsWith(r + "\\"))
+  .sort((a, b) => b.length - a.length)[0] || directory;
+
+const State = ({ state }) => html`<${Tag} tone=${TONES[state] || "neutral"}>${WORDS[state] || state}<//>`;
 
 function Copy({ text }) {
   const [done, setDone] = useState(false);
   const copy = async () => {
     try { await navigator.clipboard.writeText(text); setDone(true); } catch { window.prompt("Copy the command", text); }
   };
-  return html`<button type="button" class="btn btn-small" data-test="copy" title=${text} onClick=${copy}>${done ? "Copied" : "Copy resume"}</button>`;
+  return html`<button type="button" class="btn" data-test="copy" title=${text} onClick=${copy}>${done ? "Copied" : "Copy resume"}</button>`;
+}
+
+function Figures({ data, roots, used }) {
+  const tokens = total(data.sessions, "tokens");
+  const cost = total(data.sessions, "cost");
+  return html`<${KpiRow} data-test="figures">
+    <${Kpi} label="Active" value=${data.counts.active} text="writing or updated moments ago" />
+    <${Kpi} label="Idle" value=${data.counts.idle} text=${`${data.counts.ended} ended`} />
+    <${Kpi} label="Worktrees" value=${`${used} of ${roots.length}`} unit="in use" text="with at least one session" />
+    <${Kpi} label="Tokens" value=${tokens == null ? "—" : compact(tokens)} text="all listed sessions that report them" />
+    <${Kpi} label="Cost" value=${cost == null ? "—" : money(cost)} text="all listed sessions that report it" />
+  <//>`;
+}
+
+// One tile per worktree with its latest session; the sessions arrive newest first.
+function Worktrees({ sessions, roots, chosen, pick }) {
+  return html`<${Card} title="Worktrees" note="the checkout and its git worktrees, each with its latest session" data-test="worktrees">
+    <ul class="trees">${roots.map((root) => {
+      const last = sessions.find((s) => rootOf(s.directory, roots) === root);
+      const body = html`<span class="tree-name"><code>${short(root, roots[0])}</code><span class=${"dot" + (last && last.state === "active" ? " dot-accent" : "")} aria-hidden="true"></span></span>
+        <strong>${last ? last.title : "No session"}</strong>
+        <span class="tree-sub">${last ? `${harness(last)} · ${WORDS[last.state].toLowerCase()}` : "free"}</span>`;
+      return html`<li key=${root}>${last ? html`<button type="button" class="tree" title=${root} aria-pressed=${chosen === last.id}
+        onClick=${() => pick(last.id)}>${body}</button>` : html`<div class="tree" title=${root}>${body}</div>`}</li>`;
+    })}</ul><//>`;
+}
+
+function Detail({ session: s }) {
+  return html`<${Card} data-test="detail">
+    <div class="detail-head">
+      <span class="detail-tags"><${State} state=${s.state} /><code>${s.id}</code></span>
+      <h2>${s.title}</h2>
+      ${s.spec ? html`<span class="note">spec #${s.spec}</span>` : null}
+    </div>
+    <${Facts} items=${[
+      ["Harness", harness(s)],
+      ["Branch", html`<code>${s.branch || "—"}</code>`],
+      ["Directory", html`<code>${s.directory}</code>`],
+      ["Last activity", when(s.last_activity)],
+      ["Subagents", s.subagents],
+      ["Tokens", s.tokens == null ? "—" : s.tokens.toLocaleString("en")],
+      ["Cost", s.cost == null ? "—" : money(s.cost)],
+    ]} />
+    <div class="detail-resume"><h3>Resume</h3><${CodeBlock} text=${s.resume} data-test="resume" /></div>
+    <div class="detail-actions">
+      ${s.url ? html`<a class="btn primary" href=${s.url} target="_blank" rel="noopener">Open in OpenCode</a>` : null}
+      <${Copy} key=${s.id} text=${s.resume} />
+    </div><//>`;
+}
+
+function Screen({ data }) {
+  const [filter, setFilter] = useState("all");
+  const [from, setFrom] = useState("");
+  const [picked, setPicked] = useState("");
+  const roots = data.roots || [];
+  const used = roots.filter((r) => data.sessions.some((s) => rootOf(s.directory, roots) === r)).length;
+  const sources = [...new Set(data.sessions.map((s) => s.harness))];
+  const rows = data.sessions.filter((s) => (filter === "all" || s.state === filter) && (!from || s.harness === from));
+  const chosen = rows.find((s) => s.id === picked) || rows[0];
+  const pick = (id) => { setFilter("all"); setFrom(""); setPicked(id); };
+
+  const columns = [
+    { key: "title", label: "Session", className: "col-session", render: (s) => html`<span class="title">${s.title}</span>
+      <span class="sub"><code>${s.id}</code>${s.spec ? ` · spec #${s.spec}` : ""}</span>` },
+    { key: "harness", label: "Harness", className: "nowrap", render: (s) => html`<code>${harness(s)}</code>` },
+    { key: "worktree", label: "Worktree", className: "nowrap", render: (s) => html`<code>${short(rootOf(s.directory, roots), roots[0])}</code>` },
+    { key: "state", label: "Status", render: (s) => html`<span data-test="state"><${State} state=${s.state} /></span>` },
+    { key: "last", label: "Activity", className: "nowrap", render: (s) => when(s.last_activity) },
+    { key: "use", label: "Tokens · cost", className: "nowrap", render: (s) =>
+      `${s.tokens == null ? "—" : compact(s.tokens)} · ${s.cost == null ? "—" : money(s.cost)}` },
+  ];
+
+  return html`
+    <${Figures} data=${data} roots=${roots} used=${used} />
+    <${Worktrees} sessions=${data.sessions} roots=${roots} chosen=${chosen && chosen.id} pick=${pick} />
+    <${Split} label="Selected session" detail=${chosen ? html`<${Detail} session=${chosen} />` : null}>
+      <${Card} flush>
+        <div class="sessions-bar">
+          <${Segmented} label="Status" data-test="filter" value=${filter} onPick=${setFilter} options=${[
+            ["all", "All", data.sessions.length], ["active", "Active", data.counts.active],
+            ["idle", "Idle", data.counts.idle], ["ended", "Ended", data.counts.ended]]} />
+          <${Select} label="Harness" data-test="harness" value=${from} onPick=${setFrom} all="All"
+            options=${sources.map((h) => [h, HARNESS[h] || h])} />
+          <span class="end note" data-test="counts">${rows.length} of ${plural(data.sessions.length, "session")}${data.skipped ? ` · ${data.skipped} unreadable skipped` : ""}</span>
+        </div>
+        <${Table} data-test="table" caption="Agent sessions" columns=${columns} rows=${rows} rowKey=${(s) => s.id}
+          selected=${chosen && chosen.id} onPick=${setPicked} empty="No session matches these filters."
+          rowProps=${(s) => ({ "data-test": "session", "data-id": s.id, "data-state": s.state })} />
+      <//>
+    <//>`;
 }
 
 export default function Sessions({ panel, tick }) {
-  const [filter, setFilter] = useState("all");
   const data = useResource(`/api/panels/${encodeURIComponent(panel.id)}/list`, tick);
-  return html`<section class="card" data-test="sessions">
-    <${ResourceView} resource=${data} isEmpty=${(d) => d.sessions.length === 0} empty="No agent sessions found for this project.">${(d) => {
-      const rows = d.sessions.filter((s) => filter === "all" || s.state === filter);
-      return html`
-        <p class="muted" data-test="counts">${d.counts.active} active · ${d.counts.idle} idle · ${d.counts.ended} ended${d.skipped ? ` · ${d.skipped} unreadable skipped` : ""}</p>
-        <label>State <select value=${filter} data-test="filter" onChange=${(e) => setFilter(e.target.value)}>
-          ${["all", "active", "idle", "ended"].map((v) => html`<option value=${v}>${v}</option>`)}</select></label>
-        <table class="table" data-test="table">
-          <thead><tr><th>Harness</th><th>Title</th><th>Branch</th><th>State</th><th>Last activity</th><th>Subagents</th><th>Tokens</th><th>Cost</th><th>Actions</th></tr></thead>
-          <tbody>${rows.map((s) => html`<tr data-test="session" data-id=${s.id} data-state=${s.state}>
-            <td>${s.harness}</td>
-            <td>${s.title}<div class="muted"><code>${s.directory}</code></div></td>
-            <td>${s.branch || "—"}${s.spec ? html` <span class="chip">spec #${s.spec}</span>` : null}</td>
-            <td data-test="state">${GLYPH[s.state] || s.state}</td>
-            <td>${ago(s.last_activity)}</td>
-            <td>${s.subagents}</td>
-            <td>${s.tokens == null ? "—" : s.tokens.toLocaleString()}</td>
-            <td>${s.cost == null ? "—" : `$${s.cost.toFixed(2)}`}</td>
-            <td>${s.url ? html`<a class="btn btn-small" href=${s.url} target="_blank" rel="noopener">Open in OpenCode</a> ` : null}<${Copy} text=${s.resume} /></td>
-          </tr>`)}</tbody>
-        </table>`;
-    }}<//>
-  </section>`;
+  return html`<div class="sessions" data-test="sessions">
+    <${ResourceView} resource=${data} isEmpty=${(d) => d.sessions.length === 0} empty="No agent sessions found for this project.">${(d) =>
+      html`<${Screen} data=${d} />`}<//>
+  </div>`;
 }
