@@ -29,6 +29,9 @@ if TYPE_CHECKING:
     from tests.fixtures.portal_browser import Page
 
 PORTAL_FIXTURE = "seed_bank"
+pytestmark = pytest.mark.usefixtures("seed_bank")
+NONE = {"sessions": [], "counts": {"active": 0, "idle": 0, "ended": 0}, "skipped": 0}
+UNREAD = [{"source": "opencode", "title": "OpenCode", "reason": "OperationalError: unable to open database file"}]
 MAIN, FIRST, SECOND, FREE = (
     "/work/seed-bank",
     "/work/seed-bank-slot-1",
@@ -63,7 +66,10 @@ def _found() -> list[AgentSession]:
 
 
 class SeedSessions(Sessions):
-    """The sessions panel over the invented sessions instead of this machine's."""
+    """The sessions panel over the invented sessions instead of this machine's; ``patch`` changes what the read says."""
+
+    def __init__(self, patch: dict[str, Any] | None = None) -> None:
+        self.patch = patch or {}
 
     def available(self, ctx: object) -> str | None:
         """Always has storage."""
@@ -83,7 +89,9 @@ class SeedSessions(Sessions):
                 "sessions": [s.payload() for s in _found()],
                 "counts": {"active": 2, "idle": 1, "ended": 2},
                 "skipped": 1,
+                "unread": [],
                 "roots": [MAIN, FIRST, SECOND, FREE],
+                **self.patch,
             }
 
         return {"list": found}
@@ -92,11 +100,11 @@ class SeedSessions(Sessions):
 class SeedBank(Harness):
     """The portal over the invented sessions."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, patch: dict[str, Any] | None = None) -> None:
         """Build the registry and the app, bound to a free port."""
         project = root / "seed-bank"
         project.mkdir()
-        registry = Registry.load(builtins=(), plugins=[Point(SeedSessions())])
+        registry = Registry.load(builtins=(), plugins=[Point(SeedSessions(patch))])
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -112,8 +120,8 @@ class SeedBank(Harness):
 
 
 @pytest.fixture
-def seed_bank(tmp_path: Path) -> Iterator[SeedBank]:
-    started = SeedBank(tmp_path).start()
+def seed_bank(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[SeedBank]:
+    started = SeedBank(tmp_path, getattr(request, "param", None)).start()
     yield started  # type: ignore[misc]
     started.stop()
 
@@ -145,4 +153,50 @@ def test_sessions_show_figures_worktrees_filters_and_the_chosen_detail(page: Pag
         assert violations(page.page) == []
         page.page.click("[data-test=theme]")
     page.shot("sessions")
+    assert page.console == []
+
+
+@pytest.mark.parametrize("seed_bank", [NONE], indirect=True)
+def test_no_session_is_said_only_when_every_source_answered(page: Page) -> None:
+    page.sign_in("#/sessions")
+    expect(page.page.locator("[data-test=sessions]")).to_have_text("No agent sessions found for this project.")
+
+
+@pytest.mark.parametrize("seed_bank", [{**NONE, "unread": UNREAD}], indirect=True)
+def test_a_source_that_could_not_be_read_is_not_no_session(page: Page) -> None:
+    page.sign_in("#/sessions")
+    screen = page.page.locator("[data-test=sessions]")
+    expect(screen.locator("[data-test=unread]")).to_contain_text("1 source could not be read")
+    expect(screen.locator("[data-test=unread]")).to_contain_text("OpenCode: OperationalError: unable to open database")
+    expect(screen).to_contain_text("No session was read.")
+    expect(screen).not_to_contain_text("No agent sessions found")
+    assert violations(page.page) == []
+
+
+@pytest.mark.parametrize("seed_bank", [{**NONE, "skipped": 3}], indirect=True)
+def test_files_that_could_not_be_read_are_not_no_session(page: Page) -> None:
+    page.sign_in("#/sessions")
+    screen = page.page.locator("[data-test=sessions]")
+    expect(screen).to_contain_text("No session was read: 3 entries could not be read.")
+    expect(screen).not_to_contain_text("No agent sessions found")
+
+
+@pytest.mark.parametrize(
+    "seed_bank", [{"unread": UNREAD, "skipped": 0, "counts": {"active": 2, "idle": 0, "ended": 2}}], indirect=True
+)
+def test_the_figures_beside_a_source_not_read_are_floors(page: Page) -> None:
+    page.sign_in("#/sessions")
+    expect(page.page.locator("[data-test=session]")).to_have_count(5)
+    figures = page.page.locator("[data-test=figures] .kpi")
+    expect(figures.nth(0)).to_contain_text("at least 2")
+    expect(figures.nth(1)).to_contain_text("not known: not everything was read")
+    expect(figures.nth(2)).to_contain_text("at least 3 of 4")
+    expect(page.page.locator("[data-test=worktrees] li").nth(3)).to_contain_text("may be in use")
+    expect(page.page.locator("[data-test=counts]")).to_have_text("5 of 5 sessions read")
+    page.page.click("[data-test=filter] [data-value=idle]")
+    page.page.select_option("[data-test=harness]", "claude-code")
+    expect(page.page.locator("[data-test=table]")).to_contain_text("No session that was read matches these filters.")
+    page.page.click("[data-test=filter] [data-value=all]")
+    assert violations(page.page) == []
+    page.shot("sessions-unread")
     assert page.console == []

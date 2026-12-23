@@ -47,6 +47,7 @@ def test_list_and_summary_over_both_harnesses(tmp_path: Path) -> None:
     assert {s["harness"] for s in data["sessions"]} == {"claude", "opencode"}
     assert data["counts"] == {"active": 1, "idle": 0, "ended": 1}
     assert data["skipped"] == 0
+    assert data["unread"] == []
     json.dumps(data)  # JSON-able
     summary = PANEL.summary(ctx)
     assert summary.state == "running"
@@ -66,3 +67,32 @@ def test_the_summary_says_what_could_not_be_read(tmp_path: Path) -> None:
     write_claude(home, project.resolve(), "c1", extra="{broken\n")
     summary = PANEL.summary(context(project, home, tmp_path / "none.db"))
     assert summary.text == "0 active of 1 sessions · 1 unreadable skipped"
+    assert summary.state == "unknown"  # part of it was not read
+
+
+def test_a_source_that_could_not_be_read_is_named_and_is_never_no_session(tmp_path: Path) -> None:
+    project, home, db = tmp_path / "proj", tmp_path / "home", tmp_path / "oc.db"
+    project.mkdir()
+    db.write_text("not a database")
+    ctx = context(project, home, db)
+    data = PANEL.list(ctx, {})
+    assert data["sessions"] == []
+    [unread] = data["unread"]
+    assert (unread["source"], unread["title"]) == ("opencode", "OpenCode")
+    assert unread["reason"] == "DatabaseError: file is not a database"
+    summary = PANEL.summary(ctx)
+    assert (summary.state, summary.text) == ("unknown", "no session read · OpenCode could not be read")
+    write_claude(home, project.resolve(), "c1")
+    summary = PANEL.summary(ctx)
+    assert (summary.state, summary.text) == (
+        "unknown", "0 active of the 1 sessions read · OpenCode could not be read",
+    )  # fmt: skip
+
+
+def test_no_session_in_sources_that_answered_is_ok(tmp_path: Path) -> None:
+    project, db = tmp_path / "proj", tmp_path / "oc.db"
+    project.mkdir()
+    make_db(db, [])
+    ctx = context(project, tmp_path / "home", db)
+    assert PANEL.list(ctx, {})["unread"] == []
+    assert PANEL.summary(ctx).state == "ok"
