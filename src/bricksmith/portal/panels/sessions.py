@@ -67,9 +67,11 @@ class Sessions(Panel):
 
     def summary(self, ctx: PortalContext) -> Summary:
         """Report ``running`` while a session is active, else ``ok``."""
-        found = read_all(ctx).sessions
+        scanned = read_all(ctx)
+        found = scanned.sessions
         active = sum(1 for s in found if s.state == "active")
         text = f"{active} active of {len(found)} sessions"
+        text += f" · {scanned.skipped} unreadable skipped" if scanned.skipped else ""
         return Summary("running" if active else "ok", text=text, source=self.source)
 
     def reads(self) -> Mapping[str, Read]:

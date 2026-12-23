@@ -90,13 +90,14 @@ class Jobs(Panel):
         """``attention`` with the failures of the last 24 hours, ``running`` while a job runs, else ``ok``."""
         found = self.jobs_source(ctx).jobs()
         failures, running, count = len(found["failures"]), found["running"], len(found["jobs"])
+        jobs = f"the first {count} jobs" if found["capped"] else f"{count} jobs"
         scope = f"bundle {found['bundle']}" if found["bundle"] else "all visible jobs"
         if failures:
-            text = f"{failures} failed run{'s' if failures != 1 else ''} in the last 24 h · {count} jobs ({scope})"
+            text = f"{failures} failed run{'s' if failures != 1 else ''} in the last 24 h · {jobs} ({scope})"
             return Summary("attention", failures, text, self.source)
         if running:
-            return Summary("running", 0, f"{running} running · {count} jobs ({scope})", self.source)
-        return Summary("ok", 0, f"{count} jobs, no failure in the last 24 h ({scope})", self.source)
+            return Summary("running", 0, f"{running} running · {jobs} ({scope})", self.source)
+        return Summary("ok", 0, f"{jobs}, no failure in the last 24 h ({scope})", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """One item per run that failed in the last 24 hours."""
