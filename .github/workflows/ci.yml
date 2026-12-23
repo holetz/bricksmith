@@ -83,13 +83,14 @@ jobs:
 
   # The extras' own tests: the dependency groups the default sync leaves out (the `remote` group carries the heavy
   # integrations), so the unit tests that import them run instead of skipping. The browser tests (Playwright is
-  # installed by `checks`) and the local-Spark tests (`local-spark`) skip here: 203 skips measured on the first run,
-  # so the budget is a ceiling above that and a new silent skip of an integration still trips it once it grows past it.
+  # installed by `checks`, which fails them without Chromium) and the local-Spark tests (`local-spark`) skip here. The
+  # budget leaves the missing-Chromium skips out and is a ceiling above the rest (32 measured), so a new silent skip of
+  # an integration trips it.
   extras:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EXTRAS_SKIP_BUDGET: "220"
+      EXTRAS_SKIP_BUDGET: "40"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -101,11 +102,18 @@ jobs:
         # `shell: bash` makes GitHub run `bash -eo pipefail`; the unset default is `bash -e`, where `| tee` hides pytest's status.
         shell: bash
         run: uv run pytest tests/unit -q -rs --numprocesses auto 2>&1 | tee extras-pytest.log
+      # Counted: the summary's total minus the `-rs` lines whose reason is the missing Chromium (the message of
+      # tests/unit/browser_gate.py). A changed reason or a line the step cannot read therefore still counts.
       - name: Skip budget
         run: |
-          skipped=$(grep -Eo '[0-9]+ skipped' extras-pytest.log | tail -1 | grep -Eo '[0-9]+' || true)
-          skipped=${skipped:-0}
-          echo "skipped: $skipped, budget: $EXTRAS_SKIP_BUDGET"
+          total=$(grep -Eo '[0-9]+ skipped' extras-pytest.log | tail -1 | grep -Eo '[0-9]+' || true)
+          total=${total:-0}
+          lines=$(grep -c '^SKIPPED \[[0-9]*\] ' extras-pytest.log || true)
+          browser=$(sed -nE "s/^SKIPPED \[([0-9]+)\] [^ ]+:[0-9]+: Playwright's Chromium is not available \(.*/\1/p" extras-pytest.log | awk '{n += $1} END {print n + 0}')
+          skipped=$((total - browser))
+          echo "skipped: $skipped, budget: $EXTRAS_SKIP_BUDGET (browser skips left out: $browser)"
+          if [ "$total" -gt 0 ] && [ "${lines:-0}" -eq 0 ]; then echo "the summary reports skips but no SKIPPED line was read"; exit 1; fi
+          if [ "$skipped" -lt 0 ]; then echo "more browser skips read than the summary reports"; exit 1; fi
           test "$skipped" -le "$EXTRAS_SKIP_BUDGET"
 
   checks:
