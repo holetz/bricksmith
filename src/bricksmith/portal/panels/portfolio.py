@@ -113,10 +113,19 @@ def _waves(epic: Epic, members: list[EpicMember]) -> list[dict[str, Any]]:
 
 
 def _health(
-    counts: Mapping[str, int], slipping: list[int], dates: Mapping[str, str] | None, target: str | None
+    counts: Mapping[str, int],
+    slipping: list[int],
+    dates: Mapping[str, str] | None,
+    target: str | None,
+    own_end: str | None = None,
 ) -> dict[str, str]:
-    """Return the state of an epic in one word, its tone and the reason, from what the two reads say."""
+    """Return the state of an epic in one word, its tone and the reason, from what the two reads say.
+
+    ``own_end`` is the epic's declared end: the schedule never derives it from the members, so it can be the later one.
+    """
     total, blocked = counts["total"], counts["blocked"]
+    specs_end = dates["end"] if dates else ""
+    last = max(specs_end, own_end or "")
     if not total:
         key, tone, label, reason = "empty", "neutral", "No specs", "it lists no specs"
     elif counts["done"] == total:
@@ -128,11 +137,11 @@ def _health(
     elif blocked:
         key, tone, label = "blocked", "attention", "Blocked"
         reason = f"{blocked} of {_specs_word(total)} blocked"
+    elif target and last > target:
+        key, tone, label = "late", "attention", "Past target"
+        reason = f"{'specs end' if last == specs_end else 'the epic ends'} {last}, after the target {target}"
     elif dates is None:
         key, tone, label, reason = "undated", "neutral", "No dates", "no spec has a date"
-    elif target and dates["end"] > target:
-        key, tone, label = "late", "attention", "Past target"
-        reason = f"specs end {dates['end']}, after the target {target}"
     else:
         key, tone, label, reason = "clear", "ok", "On track", "nothing blocked or slipping"
     return {"key": key, "tone": tone, "label": label, "reason": reason}
@@ -272,6 +281,7 @@ class Portfolio(Panel):
         members = [m for m in epic.members if tagged is None or (m.spec in tagged)]
         if tagged is not None and not members:
             return None
+        own_end = _day(nodes[summary.id].end) if summary.id in nodes else None
         slips = {s: n.slip_days for s, n in nodes.items() if n.slip_days > 0}
         own = [node for m in members if (node := nodes.get(m.spec or "")) is not None]
         dated = [span for node in own if (span := _span(node)) is not None]
@@ -286,7 +296,7 @@ class Portfolio(Panel):
         return {
             **head, "error": None, "waves": _waves(epic, members), "mix": _mix(members),
             "at_risk": _risk(members, slips), "dates": dates, "counts": counts,
-            "health": _health(counts, slipping, dates, head["target"]),
+            "health": _health(counts, slipping, dates, head["target"], own_end),
         }  # fmt: skip
 
     def _groups(
@@ -320,10 +330,13 @@ class Portfolio(Panel):
     # -- summary ------------------------------------------------------------------------
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Count the epics and the specs at risk."""
-        figures = self.portfolio(ctx, {})["figures"]
+        """Count the epics, the specs at risk, the epics past their target and those that could not be read."""
+        found = self.portfolio(ctx, {})
+        figures, late = found["figures"], sum(r["health"]["key"] == "late" for r in found["rows"])
         risk = figures["at_risk"]
         text = f"{figures['epics']} epics · {_specs_word(risk)} at risk"
+        text += f" · {late} past target" if late else ""
+        text += f" · {figures['unreadable']} could not be read" if figures["unreadable"] else ""
         return Summary("attention" if risk else "ok", risk, text, self.source)
 
     # -- reads --------------------------------------------------------------------------
