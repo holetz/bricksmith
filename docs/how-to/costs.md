@@ -24,8 +24,11 @@ source and the equivalent command, and every state is a word with a symbol.
 
 ## What it shows
 
-- **Spend per day** (chart and table) and **top consumers** (DBU, money, share, and what failed runs wasted).
-- **Wasted runs**: runs whose result was `FAILED`, `ERROR` or `TIMED_OUT`, with the DBU and money they burned.
+- **Key figures** of the chosen window (7, 30 or 92 days): DBU, money, failed runs and what they spent. A figure with
+  no billed usage behind it is left out.
+- **Spend per day** (chart and table) and **top consumers** (up to 20 jobs: DBU, money, share and failed runs' cost).
+- **Failed runs**: runs whose result was `FAILED`, `ERROR` or `TIMED_OUT`, with the DBU and money they burned. The latest 50 are
+  read; past that the count is shown as `50+`.
 - **Budget**: month to date against the limits you declare, a linear forecast for the month and the burn-down.
 - **Cost of these reads**: the statements this portal issued and the warehouse's own DBU in the window.
 
