@@ -22,7 +22,7 @@ DRAWN = "() => new Promise((done) => requestAnimationFrame(() => requestAnimatio
 
 
 @pytest.fixture(scope="module")
-def everything(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything]:
+def busy_portal(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything]:
     """One portal for the module: the checks only read."""
     with pytest.MonkeyPatch.context() as patch:
         started = Everything(tmp_path_factory.mktemp("details"), patch)
@@ -32,34 +32,34 @@ def everything(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything]
 
 
 @pytest.fixture(scope="module")
-def walker(browser: Any, everything: Everything) -> Iterator[Page]:  # noqa: ANN401
+def visitor(browser: Any, busy_portal: Everything) -> Iterator[Page]:  # noqa: ANN401
     """One signed-in page, moved from route to route as a person does."""
     context = new_context(browser, viewport={"width": 1440, "height": 900})
-    page = Page(context, everything, everything.shots)
+    page = Page(context, busy_portal, busy_portal.shots)
     page.sign_in()
     yield page
     context.close()
 
 
-def go(walker: Page, panel: str, view: str) -> None:
+def go(visitor: Page, panel: str, view: str) -> None:
     """Follow the address until the screen shows its data."""
-    walker.page.evaluate("(hash) => { location.hash = hash; }", address(panel, view))
-    expect(walker.page.locator("[data-test=screen]")).to_have_attribute("data-panel", panel)
-    settled(walker)
+    visitor.page.evaluate("(hash) => { location.hash = hash; }", address(panel, view))
+    expect(visitor.page.locator("[data-test=screen]")).to_have_attribute("data-panel", panel)
+    settled(visitor)
 
 
-def settled(walker: Page) -> None:
+def settled(visitor: Page) -> None:
     """Wait until nothing loads and the last answer is drawn."""
-    walker.page.wait_for_load_state("networkidle")
-    walker.ready()
-    expect(walker.page.locator(".mon .skeleton")).to_have_count(0)
-    walker.page.evaluate(DRAWN)
+    visitor.page.wait_for_load_state("networkidle")
+    visitor.ready()
+    expect(visitor.page.locator(".mon .skeleton")).to_have_count(0)
+    visitor.page.evaluate(DRAWN)
 
 
 @pytest.mark.parametrize(("panel", "view"), CASES, ids=NAMES)
-def test_arriving_data_takes_no_control_away(walker: Page, panel: str, view: str) -> None:
-    page = walker.page
-    go(walker, "about" if panel != "about" else "help", "")
+def test_arriving_data_takes_no_control_away(visitor: Page, panel: str, view: str) -> None:
+    page = visitor.page
+    go(visitor, "about" if panel != "about" else "help", "")
     held: list[Route] = []
     page.route("**/api/**", held.append)
     try:
@@ -81,13 +81,13 @@ def test_arriving_data_takes_no_control_away(walker: Page, panel: str, view: str
         expect(page.locator("[role=dialog] input" if view == "new" else "main").first).to_be_focused()
     finally:
         page.unroute("**/api/**")
-        settled(walker)
+        settled(visitor)
 
 
 @pytest.mark.parametrize(("panel", "view"), CASES, ids=NAMES)
-def test_a_refresh_keeps_every_control_and_the_focus(walker: Page, panel: str, view: str) -> None:
-    page = walker.page
-    go(walker, panel, view)
+def test_a_refresh_keeps_every_control_and_the_focus(visitor: Page, panel: str, view: str) -> None:
+    page = visitor.page
+    go(visitor, panel, view)
     page.evaluate("() => { window.kept = new Map(); }")
     assert page.evaluate(REMEMBER) > 10
     page.evaluate(
@@ -98,10 +98,10 @@ def test_a_refresh_keeps_every_control_and_the_focus(walker: Page, panel: str, v
     assert page.evaluate(focused)
     with page.expect_response("**/api/panels"):
         page.evaluate("() => document.querySelector('[data-test=refresh]').click()")
-    settled(walker)
+    settled(visitor)
     assert page.evaluate(LOST) == []
     assert page.evaluate(focused)
-    assert walker.console == []
+    assert visitor.console == []
 
 
 THEMES = pytest.mark.parametrize("theme", ["light", "dark"])
@@ -140,17 +140,17 @@ LINES = """
 """
 
 
-def dress(walker: Page, theme: str) -> None:
+def dress(visitor: Page, theme: str) -> None:
     """Change the theme the way the shell does, and let the charts draw again."""
-    walker.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
-    walker.page.evaluate(DRAWN)
+    visitor.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+    visitor.page.evaluate(DRAWN)
 
 
 @THEMES
-def test_portfolio_bars_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
-    page = walker.page
-    go(walker, "portfolio", "")
-    dress(walker, theme)
+def test_portfolio_bars_take_the_colours_of_their_legend(visitor: Page, theme: str) -> None:
+    page = visitor.page
+    go(visitor, "portfolio", "")
+    dress(visitor, theme)
     if page.locator(".pf-caret[aria-expanded=false]:enabled").count():
         page.locator(".pf-caret[aria-expanded=false]:enabled").click()
     legend = page.locator(".pf-legend").evaluate(LEGEND)
@@ -166,10 +166,10 @@ def test_portfolio_bars_take_the_colours_of_their_legend(walker: Page, theme: st
 
 
 @THEMES
-def test_gantt_bars_and_row_marks_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
-    page = walker.page
-    go(walker, "portfolio", "gantt")
-    dress(walker, theme)
+def test_gantt_bars_and_row_marks_take_the_colours_of_their_legend(visitor: Page, theme: str) -> None:
+    page = visitor.page
+    go(visitor, "portfolio", "gantt")
+    dress(visitor, theme)
     legend = page.locator(".pf-legend").evaluate(LEGEND)
     rows = page.locator(".gantt-name:has(.swatch)").evaluate_all(
         "(all) => all.map((r) => [r.querySelector('.note').textContent.split(' · ')[0].toLowerCase(),"
@@ -183,10 +183,10 @@ def test_gantt_bars_and_row_marks_take_the_colours_of_their_legend(walker: Page,
 
 
 @THEMES
-def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
-    page = walker.page
-    go(walker, "bi", "models")
-    dress(walker, theme)
+def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(visitor: Page, theme: str) -> None:
+    page = visitor.page
+    go(visitor, "bi", "models")
+    dress(visitor, theme)
     legend = page.locator("[data-test=legend]").evaluate(LEGEND)
     bars = page.locator("svg.bars rect").evaluate_all(
         "(all) => all.map((r) => [r.querySelector('title').textContent.split(',')[0], getComputedStyle(r).fill])"
@@ -194,8 +194,8 @@ def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(walker: Page
     assert {word for word, _ in bars} == {"completed", "failed"}
     assert all(colour == legend[word] for word, colour in bars), (bars, legend)
     for run, states in (("r2", {"succeeded", "failed"}), ("r3", {"succeeded", "running"})):
-        go(walker, "runs", run)
-        dress(walker, theme)
+        go(visitor, "runs", run)
+        dress(visitor, theme)
         legend = page.locator("[data-test=timeline-legend]").evaluate(LEGEND)
         assert set(legend) == {"planned", *states}
         drawn = page.locator("[data-test=timeline]").evaluate(DRAWN_BARS)
@@ -203,10 +203,10 @@ def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(walker: Page
 
 
 @THEMES
-def test_monitoring_lights_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
-    page = walker.page
-    go(walker, "stability", "")
-    dress(walker, theme)
+def test_monitoring_lights_take_the_colours_of_their_legend(visitor: Page, theme: str) -> None:
+    page = visitor.page
+    go(visitor, "stability", "")
+    dress(visitor, theme)
     legend = page.locator(".mon .card-foot:has(.key)").evaluate(LEGEND)
     assert set(legend) == {"critical", "attention", "up to date"}
     assert len(set(legend.values())) == 3
@@ -224,8 +224,8 @@ def test_monitoring_lights_take_the_colours_of_their_legend(walker: Page, theme:
 @pytest.mark.parametrize(
     ("panel", "view"), [("stability", "orders~series"), ("model-monitoring", "churn~series"), ("costs", "")]
 )
-def test_a_chart_line_takes_the_colour_of_its_legend(walker: Page, panel: str, view: str, theme: str) -> None:
-    go(walker, panel, view)
-    dress(walker, theme)
-    walker.page.wait_for_selector(".screen [_echarts_instance_] canvas")
-    assert walker.page.evaluate(LINES) == []
+def test_a_chart_line_takes_the_colour_of_its_legend(visitor: Page, panel: str, view: str, theme: str) -> None:
+    go(visitor, panel, view)
+    dress(visitor, theme)
+    visitor.page.wait_for_selector(".screen [_echarts_instance_] canvas")
+    assert visitor.page.evaluate(LINES) == []
