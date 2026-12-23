@@ -97,30 +97,41 @@ class Quality(Panel):
 
     def _measures(
         self, ctx: PortalContext
-    ) -> tuple[measures.MeasuresDeclaration, measures.RevisionReport, list[measures.DeliveryState]]:
-        """Return the measure declaration, the revision report and every declared delivery's state."""
+    ) -> tuple[measures.MeasuresDeclaration, measures.RevisionReport, list[measures.DeliveryState], str]:
+        """Return the measure declaration, the revision report, every delivery's state and why none is measured.
+
+        Without a milestones file no outcome is known, so the last value is the reason and no state may be counted.
+        """
         decl = measures.parse(ctx.config.tables.get(TABLE) or {})
         revisions_path = _inside(ctx.project, decl.revisions)
         report = measures.read_revisions(revisions_path) if revisions_path else measures.RevisionReport()
         if not decl.deliveries:
-            return decl, report, []
+            return decl, report, [], ""
         milestones_path = _inside(ctx.project, decl.milestones)
-        entries = measures.read_milestones(milestones_path) if milestones_path else []
+        unmeasured = "" if decl.milestones else "no milestones file declared"
+        if decl.milestones and (milestones_path is None or not milestones_path.is_file()):
+            unmeasured = f"milestones file {decl.milestones} not found"
+        entries = measures.read_milestones(milestones_path) if milestones_path and not unmeasured else []
         today = self._today() if self._today else None
-        return decl, report, measures.deliveries(decl.deliveries, entries, today)
+        return decl, report, measures.deliveries(decl.deliveries, entries, today), unmeasured
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay."""
+        """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay.
+
+        Deliveries nobody could measure are named and change no state.
+        """
         _decl, rows = self._evaluate(ctx)
-        _measured, _report, delivered = self._measures(ctx)
+        _measured, _report, delivered, unmeasured = self._measures(ctx)
         failing = sum(e.state == dimensions.FAILING for r in rows for e in r.evidence)
         gaps = sum(len(r.gaps) for r in rows)
         uncovered = sum(r.state == dimensions.UNCOVERED for r in rows)
         proven = sum(r.state == dimensions.PROVEN for r in rows)
-        uncaused = sum(d.uncaused for d in delivered)
+        uncaused = 0 if unmeasured else sum(d.uncaused for d in delivered)
         state = "critical" if failing else "attention" if gaps or uncovered or uncaused else "ok"
         text = f"{proven} of {len(rows)} dimensions proven: {gaps} evidence gaps, {uncovered} uncovered"
-        if delivered:
+        if unmeasured:
+            text += f"; {len(delivered)} deliveries not measured: {unmeasured}"
+        elif delivered:
             late = sum(d.state in {measures.LATE, measures.OVERDUE} for d in delivered)
             text += f"; {late} of {len(delivered)} deliveries late or overdue, {uncaused} without a cause"
         return Summary(state, 0, text, self.source)
@@ -132,7 +143,8 @@ class Quality(Panel):
     def grid(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the dimensions with their evidence, the gaps, where the ledger is expected and both measures."""
         decl, rows = self._evaluate(ctx)
-        measured, report, delivered = self._measures(ctx)
+        measured, report, delivered, unmeasured = self._measures(ctx)
+        blank = {"state": "unmeasured", "delay_days": 0, "uncaused": False} if unmeasured else {}
         gaps = [e.payload() for r in rows for e in r.gaps]
         return {
             "dimensions": [r.payload() for r in rows],
@@ -141,7 +153,11 @@ class Quality(Panel):
             "ledger": decl.ledger,
             "deadlines": {k: v.isoformat() for k, v in sorted(decl.deadlines.items())},
             "revisions": {**report.payload(), "ledger": measured.revisions},
-            "deliveries": {"items": [d.payload() for d in delivered], "milestones": measured.milestones},
+            "deliveries": {
+                "items": [{**d.payload(), **blank} for d in delivered],
+                "milestones": measured.milestones,
+                "unmeasured": unmeasured,
+            },
         }
 
     def writes(self) -> Mapping[str, Action]:

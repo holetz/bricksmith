@@ -220,7 +220,7 @@ def test_without_measure_keys_the_grid_has_empty_measures(tmp_path: Path) -> Non
     root = project(tmp_path)
     grid = panel().grid(context(root), {})
     assert grid["revisions"] == {"tables": [], "unreadable": 0, "ledger": ""}
-    assert grid["deliveries"] == {"items": [], "milestones": ""}
+    assert grid["deliveries"] == {"items": [], "milestones": "", "unmeasured": ""}
     assert "deliveries" not in panel().summary(context(root)).text
 
 
@@ -249,7 +249,32 @@ def test_measure_files_outside_the_project_are_not_read(tmp_path: Path) -> None:
     (tmp_path / "outside.json").write_text(json.dumps([{"table": "t", "period": "p", "value": 1, "at": "2026-12-01"}]))
     grid = panel().grid(context(root, measured(revisions="../outside.json", milestones="../outside.json")), {})
     assert grid["revisions"]["tables"] == []
-    assert [d["state"] for d in grid["deliveries"]["items"]] == ["overdue", "overdue", "overdue"]
+    assert [d["state"] for d in grid["deliveries"]["items"]] == ["unmeasured"] * 3
+
+
+@pytest.mark.parametrize(
+    ("milestones", "why"),
+    [("", "no milestones file declared"), ("quality/gone.json", "milestones file quality/gone.json not found")],
+)
+def test_deliveries_without_a_milestones_file_are_not_measured(tmp_path: Path, milestones: str, why: str) -> None:
+    root = measured_project(tmp_path)
+    (root / "ledger.json").write_text(json.dumps([{"ref": "ok", "status": "pass", "at": "2026-12-05"}]))
+    table = {
+        "dimensions": ["completeness"],
+        "ledger": "ledger.json",
+        "evidence": [{"id": "c1", "dimension": "completeness", "kind": "check", "ref": "ok"}],
+        "deliveries": [{"period": "2026-09", "milestone": "published", "deadline": "2026-10-05"}],
+        **({"milestones": milestones} if milestones else {}),
+    }
+    ctx = context(root, table)
+    summary = panel().summary(ctx)
+    assert summary.state == "ok"  # what the evidence says, untouched by deliveries nobody measured
+    assert summary.text.endswith(f"; 1 deliveries not measured: {why}")
+    assert "late" not in summary.text
+    deliveries = panel().grid(ctx, {})["deliveries"]
+    assert (deliveries["milestones"], deliveries["unmeasured"]) == (milestones, why)
+    [item] = deliveries["items"]
+    assert (item["state"], item["delay_days"], item["uncaused"]) == ("unmeasured", 0, False)
 
 
 def test_an_invalid_delivery_makes_the_panel_unavailable(tmp_path: Path) -> None:
