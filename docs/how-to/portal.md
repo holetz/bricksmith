@@ -235,6 +235,19 @@ announces it to screen readers. Every state carries its word and symbol, never c
 accessibility check (names, labels, landmarks, headings, duplicate ids and WCAG AA contrast) over every built-in screen
 in both themes.
 
+## Jobs and Runs
+
+**Jobs** (section Engineering) puts filter chips (all, failed in the last 24 h, running, scheduled, paused; each counts
+jobs) over one table: the job, its last run, a bar per recent run (oldest first; height is the duration, colour and
+tooltip the state), the last duration and the next run. The chosen job's side detail has its schedule, the equivalent
+`databricks jobs run-now` command, **Run now** and its recent runs; a run that failed in the last 24 hours also shows the
+repair command, **Diagnose** and **Repair**. Run now and Repair ask for confirmation first, and a read-only portal offers
+neither.
+
+**Runs** shows the latest run, or the one picked at the top: one figure per task state, the plan-versus-actual timeline
+with the critical path, and the tasks, filtered by state or text. The chosen task's side detail has its planned and
+actual start and duration, its dependencies, what it blocks and its error.
+
 ## Stability and model monitoring panels
 
 Two built-in panels bring the [monitoring app](monitoring-app.md) into the portal without forking it: **Stability**
