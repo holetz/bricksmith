@@ -219,7 +219,7 @@ def test_grid_carries_the_revision_and_delivery_measures(tmp_path: Path) -> None
 def test_without_measure_keys_the_grid_has_empty_measures(tmp_path: Path) -> None:
     root = project(tmp_path)
     grid = panel().grid(context(root), {})
-    assert grid["revisions"] == {"tables": [], "unreadable": 0, "ledger": ""}
+    assert grid["revisions"] == {"tables": [], "unreadable": 0, "ledger": "", "unread": ""}
     assert grid["deliveries"] == {"items": [], "milestones": "", "unmeasured": ""}
     assert "deliveries" not in panel().summary(context(root)).text
 
@@ -253,11 +253,22 @@ def test_measure_files_outside_the_project_are_not_read(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize(
-    ("milestones", "why"),
-    [("", "no milestones file declared"), ("quality/gone.json", "milestones file quality/gone.json not found")],
+    ("milestones", "why", "state"),
+    [
+        ("", "no milestones file declared", "ok"),  # nobody asked for a measure
+        ("quality/gone.json", "milestones file quality/gone.json not found", "unknown"),
+        ("quality/cut.json", "milestones file quality/cut.json is not valid JSON", "unknown"),
+        ("quality/odd.json", "milestones file quality/odd.json holds no list of entries", "unknown"),
+        ("quality/row.json", "1 entry of milestones file quality/row.json could not be read", "unknown"),
+    ],
 )
-def test_deliveries_without_a_milestones_file_are_not_measured(tmp_path: Path, milestones: str, why: str) -> None:
+def test_deliveries_without_a_milestones_file_read_whole_are_not_measured(
+    tmp_path: Path, milestones: str, why: str, state: str
+) -> None:
     root = measured_project(tmp_path)
+    (root / "quality" / "cut.json").write_text('[{"period": "2026-09"')
+    (root / "quality" / "odd.json").write_text('{"period": "2026-09"}')
+    (root / "quality" / "row.json").write_text('[{"period": "2026-09"}]')
     (root / "ledger.json").write_text(json.dumps([{"ref": "ok", "status": "pass", "at": "2026-12-05"}]))
     table = {
         "dimensions": ["completeness"],
@@ -268,13 +279,48 @@ def test_deliveries_without_a_milestones_file_are_not_measured(tmp_path: Path, m
     }
     ctx = context(root, table)
     summary = panel().summary(ctx)
-    assert summary.state == "ok"  # what the evidence says, untouched by deliveries nobody measured
+    assert summary.state == state
     assert summary.text.endswith(f"; 1 deliveries not measured: {why}")
     assert "late" not in summary.text
     deliveries = panel().grid(ctx, {})["deliveries"]
     assert (deliveries["milestones"], deliveries["unmeasured"]) == (milestones, why)
     [item] = deliveries["items"]
     assert (item["state"], item["delay_days"], item["uncaused"]) == ("unmeasured", 0, False)
+
+
+@pytest.mark.parametrize("name", ["ledger.json", "quality/revisions.json"])
+def test_a_ledger_that_cannot_be_parsed_is_named(tmp_path: Path, name: str) -> None:
+    root = measured_project(tmp_path)
+    (root / name).write_text("[")
+    table = {
+        "dimensions": ["traceability"], "ledger": "ledger.json", "revisions": "quality/revisions.json",
+        "evidence": [{"id": "d1", "dimension": "traceability", "kind": "document", "ref": "docs/sla.md"}],
+    }  # fmt: skip
+    summary, grid = panel().summary(context(root, table)), panel().grid(context(root, table), {})
+    assert summary.state == "unknown"
+    assert f"{name} is not valid JSON" in summary.text
+    assert "is not valid JSON" in (grid["ledger_unread"] or grid["revisions"]["unread"])
+
+
+def test_evidence_behind_a_ledger_that_cannot_be_parsed_is_unread_and_no_gap(tmp_path: Path) -> None:
+    root = measured_project(tmp_path)
+    (root / "ledger.json").write_text("[")
+    table = {
+        "dimensions": ["completeness", "traceability"], "ledger": "ledger.json",
+        "deadlines": {"sales": "2020-01-01"},
+        "evidence": [
+            {"id": "c1", "dimension": "completeness", "kind": "check", "ref": "no_nulls", "dataset": "sales"},
+            {"id": "d1", "dimension": "traceability", "kind": "document", "ref": "docs/sla.md"},
+        ],
+    }  # fmt: skip
+    ctx = context(root, table)
+    summary, grid = panel().summary(ctx), panel().grid(ctx, {})
+    assert summary.state == "unknown"
+    assert summary.text.startswith("at least 1 of 2 dimensions proven: 1 evidence not read, 0 uncovered; ")
+    assert [d["state"] for d in grid["dimensions"]] == ["unread", "proven"]
+    assert (grid["gaps"], grid["dimensions"][0]["evidence"][0]["overdue"]) == ([], False)
+    with pytest.raises(Refused):  # nothing proves that there is a gap to close
+        panel().gap_spec(ctx, {"evidence": "c1"})
 
 
 def test_an_invalid_delivery_makes_the_panel_unavailable(tmp_path: Path) -> None:

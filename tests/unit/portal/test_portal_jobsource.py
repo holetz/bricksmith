@@ -9,9 +9,10 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.errors import ValidationError
-from bricksmith.portal.jobsource import JobsSource, bundle_name, next_fire, run_state
+from bricksmith.portal.jobsource import RUNS_READ, JobsSource, bundle_name, next_fire, run_state
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
 NS = SimpleNamespace
@@ -74,9 +75,10 @@ class Jobs:
         assert expand_tasks is False
         return self.jobs
 
-    def list_runs(self, *, job_id: int, limit: int, expand_tasks: bool) -> list[NS]:
+    def list_runs(self, *, job_id: int, limit: int, expand_tasks: bool) -> Iterator[NS]:
         assert not expand_tasks
-        return self.runs[job_id][:limit]
+        assert 0 < limit <= 25  # the size of a page; the SDK goes on to the next page by itself
+        return iter(self.runs[job_id])
 
     def run_now(self, *, job_id: int) -> NS:
         self.started.append(("run-now", job_id))
@@ -115,11 +117,67 @@ def test_jobs_lists_the_bundle_jobs_with_runs_schedule_and_24_hour_failures(sour
     assert (found["running"], found["capped"], found["bundle"]) == (1, False, "demo")
 
 
+def _one(runs: list[NS], **settings: Any) -> dict[str, Any]:  # noqa: ANN401
+    """Read a workspace whose only job, a night watering, has ``runs``, newest first."""
+    jobs = Jobs()
+    jobs.jobs = [job(7, "Night watering", None)]
+    vars(jobs.jobs[0].settings).update(settings)
+    jobs.runs = {7: runs}
+    return JobsSource(NS(jobs=jobs), profile="free", now=lambda: NOW).jobs()
+
+
+def test_a_failure_followed_by_more_runs_than_are_shown_still_counts() -> None:
+    later = [run(100 - n, 7, "TERMINATED", "SUCCESS", n + 1) for n in range(6)]
+    found = _one([*later, run(50, 7, "TERMINATED", "FAILED", 20), run(49, 7, "TERMINATED", "SUCCESS", 40)])
+    assert [f["run_id"] for f in found["failures"]] == [50]
+    assert len(found["jobs"][0]["runs"]) == 5
+    assert (found["partial"], found["uncovered"]) == (False, [])
+
+
+def test_a_failure_counts_by_when_the_run_ended() -> None:
+    long = run(50, 7, "TERMINATED", "FAILED", 30)
+    long.end_time = _ms(NOW - timedelta(hours=1))
+    assert [f["run_id"] for f in _one([long])["failures"]] == [50]
+    endless = run(51, 7, "INTERNAL_ERROR", None, 2)
+    endless.end_time = 0  # no end recorded: the start is all there is
+    assert [f["run_id"] for f in _one([endless])["failures"]] == [51]
+    assert _one([run(52, 7, "TERMINATED", "FAILED", 26)])["failures"] == []
+
+
+def test_a_job_is_read_on_only_until_its_runs_cover_the_window() -> None:
+    daily = [run(500 - n, 7, "TERMINATED", "SUCCESS", 24 * n + 1) for n in range(200)]
+    read: list[int] = []
+
+    def count(runs: list[NS]) -> Any:  # noqa: ANN401 - a lazy listing, as the SDK's
+        for item in runs:
+            read.append(item.run_id)
+            yield item
+
+    assert _one(count(daily))["partial"] is False
+    assert len(read) == 25  # one page, the call that read five
+    read.clear()
+    busy = [run(900 - n, 7, "TERMINATED", "SUCCESS", n * 0.5) for n in range(200)]
+    assert _one(count(busy))["partial"] is False
+    assert len(read) == 50  # 48 runs a day: read on until a run ended before the window
+    read.clear()
+    found = _one(count([run(900 - n, 7, "TERMINATED", "SUCCESS", n * 0.1) for n in range(400)]))
+    assert (found["partial"], found["uncovered"], len(read)) == (True, ["Night watering"], RUNS_READ)
+
+
+def test_skipped_runs_and_jobs_that_overlap_prove_nothing_about_older_runs() -> None:
+    long = run(50, 7, "TERMINATED", "FAILED", 60)
+    long.end_time = _ms(NOW - timedelta(hours=1))
+    skipped = [run(900 - n, 7, "SKIPPED", None, n + 1) for n in range(50)]  # each found the long run going
+    assert [f["run_id"] for f in _one([*skipped, long])["failures"]] == [50]
+    beside = [run(900 - n, 7, "TERMINATED", "SUCCESS", n + 1) for n in range(50)]
+    assert [f["run_id"] for f in _one([*beside, long], max_concurrent_runs=2)["failures"]] == [50]
+
+
 def test_without_a_bundle_every_job_is_listed_up_to_the_cap() -> None:
     source = JobsSource(NS(jobs=Jobs()), profile="free", now=lambda: NOW, cap=3)
     found = source.jobs()
     assert len(found["jobs"]) == 3
-    assert found["capped"] is True
+    assert (found["capped"], found["partial"], found["uncovered"]) == (True, True, [])
 
 
 def test_run_now_and_repair_start_without_waiting_and_carry_the_command(source: JobsSource) -> None:
@@ -182,7 +240,7 @@ def test_an_unsupported_schedule_is_a_note_never_a_wrong_time() -> None:
     found = JobsSource(NS(jobs=jobs), profile="free", now=lambda: NOW).jobs()["jobs"][0]
     assert found["schedule"]["next"] == ""
     assert "not evaluated" in found["schedule"]["note"]
-    assert found["last_state"] == "never-run"
+    assert found["last_state"] == "no-run"
 
 
 def test_bundle_name_reads_databricks_yml_without_yaml(tmp_path: Path) -> None:

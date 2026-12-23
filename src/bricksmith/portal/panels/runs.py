@@ -4,10 +4,11 @@ Runs come from two local sources, neither of which needs a workspace: the run lo
 (:mod:`bricksmith.ops.runlog`, ``<project>/.bricksmith/runlog/events.jsonl``) and the neutral execution traces any other
 executor writes (:mod:`bricksmith.ops.trace`, ``<project>/.bricksmith/traces/*.json``). A run-log run becomes a trace
 with each task's expected duration taken from the last earlier run where it succeeded. A trace file that does not
-validate is listed as a problem, never fatal.
+validate is listed as a problem and a line of the log that is not an event is counted, never fatal.
 
 The summary is ``attention`` while a task is stuck (running past twice its expected duration, at least an hour) or a
-run failed in the last 24 hours — each one an inbox item — ``running`` while the latest run runs, else ``ok``.
+run ended in failure in the last 24 hours — each one an inbox item — ``running`` while the latest run runs, ``unknown``
+when a file or a line could not be read (one inbox item says so), else ``ok``.
 """
 
 from __future__ import annotations
@@ -19,7 +20,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
-from bricksmith.ops.runlog import DEFAULT_PATH, RunRecord, read_runs
+from bricksmith.ops.runlog import DEFAULT_PATH, FAILED, RunRecord, read_runs
 from bricksmith.ops.trace import Trace, critical_path, load_trace, progress
 from bricksmith.portal.panel import InboxItem, Panel, Summary
 
@@ -29,7 +30,7 @@ if TYPE_CHECKING:
     from bricksmith.portal.panel import PortalContext, Read
 
 TRACES = Path(".bricksmith") / "traces"
-#: How many runs the history keeps from the run log.
+#: How many runs the history keeps from the run log, besides the older ones that failed in the last 24 hours.
 HISTORY = 30
 #: A running task is stuck past this many times its expected duration, and never before :data:`STUCK_FLOOR`.
 STUCK_FACTOR = 2.0
@@ -49,6 +50,15 @@ class Entry:
     def started(self) -> str:
         """When the run started (ISO 8601, may be empty)."""
         return self.trace.started
+
+    @property
+    def ended(self) -> str:
+        """When the run ended, as far as it is recorded; else when it started."""
+        if self.record is not None:
+            return self.record.finished or self.started
+        origin = _instant(self.started)
+        last = max((t.actual_end for t in self.trace.tasks if t.actual_end is not None), default=None)
+        return self.started if origin is None or last is None else (origin + timedelta(seconds=last)).isoformat()
 
     def state(self) -> str:
         """Return the run's state: the trace's own, else derived from its tasks."""
@@ -86,6 +96,13 @@ def _ran(trace: Trace) -> str:
     return f"{ran} of {count['total']} tasks ran{rest}"
 
 
+def _unread(problems: list[dict[str, str]], skipped: int) -> str:
+    """Say how many trace files and log lines could not be read, or return an empty string."""
+    parts = [(len(problems), "trace file"), (skipped, "run log line")]
+    said = " and ".join(f"{n} {what}{'s' if n != 1 else ''}" for n, what in parts if n)
+    return f"{said} could not be read" if said else ""
+
+
 class Runs(Panel):
     """The run history from the run log and the trace files."""
 
@@ -102,11 +119,17 @@ class Runs(Panel):
         """Keep the clock (tests pin it)."""
         self._now = now or (lambda: datetime.now(UTC))
 
-    def history(self, project: Path) -> tuple[list[Entry], list[dict[str, str]]]:
-        """Return every run, most recent first, and the trace files that did not validate."""
-        records = read_runs(project / DEFAULT_PATH, limit=HISTORY).runs
+    def history(self, project: Path) -> tuple[list[Entry], list[dict[str, str]], int]:
+        """Return the runs, most recent first, the trace files that did not validate and how many log lines did not.
+
+        The log gives its newest :data:`HISTORY` runs and every older one that failed in the last 24 hours.
+        """
+        log = read_runs(project / DEFAULT_PATH)
+        records = log.runs
         entries = [
-            Entry(Trace.from_run(r, _expected(r, records[n + 1 :])), "run log", r) for n, r in enumerate(records)
+            Entry(Trace.from_run(r, _expected(r, records[n + 1 :])), "run log", r)
+            for n, r in enumerate(records)
+            if n < HISTORY or (r.state == FAILED and self._recent(r.finished or r.started))
         ]
         problems: list[dict[str, str]] = []
         folder = project / TRACES
@@ -116,7 +139,7 @@ class Runs(Panel):
             except ValidationError as error:
                 problems.append({"file": file.name, "error": str(error)})
         entries.sort(key=lambda e: _instant(e.started) or datetime.min.replace(tzinfo=UTC), reverse=True)
-        return entries, problems
+        return entries, problems, log.skipped
 
     def stuck(self, entry: Entry) -> list[dict[str, Any]]:
         """Return the running tasks of a running run that overran (twice the expected duration, at least an hour)."""
@@ -146,27 +169,37 @@ class Runs(Panel):
             return max(0.0, (finished - origin).total_seconds())
         return max((t.actual_end for t in entry.trace.tasks if t.actual_end is not None), default=None)
 
-    def _recent_failures(self, entries: list[Entry]) -> list[Entry]:
+    def _recent(self, when: str) -> bool:
+        """Tell whether ``when`` is in the last 24 hours; a time nobody can read may be."""
         since = self._now() - RECENT
-        return [e for e in entries if e.state() == "failed" and (_instant(e.started) or since) >= since]
+        return (_instant(when) or since) >= since
+
+    def _recent_failures(self, entries: list[Entry]) -> list[Entry]:
+        return [e for e in entries if e.state() == FAILED and self._recent(e.ended)]
 
     def summary(self, ctx: PortalContext) -> Summary:
         """``attention`` for stuck tasks or recent failures, ``running`` while the latest run runs, else ``ok``."""
-        entries, _ = self.history(ctx.project)
+        entries, problems, skipped = self.history(ctx.project)
+        unread = _unread(problems, skipped)
+        waiting = len(self._items(entries, unread))
         if not entries:
-            return Summary("ok", 0, "no run recorded yet", self.source)
-        waiting = len(self.inbox(ctx))
+            state, line = ("unknown", f"no run could be read: {unread}") if unread else ("ok", "no run recorded yet")
+            return Summary(state, waiting, line, self.source)
         latest = entries[0]
         line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest.trace)}"
-        if waiting:
+        line += f" · {unread}" if unread else ""
+        if waiting > bool(unread):
             return Summary("attention", waiting, line, self.source)
         if latest.state() == "running":
-            return Summary("running", 0, line, self.source)
-        return Summary("ok", 0, line, self.source)
+            return Summary("running", waiting, line, self.source)
+        return Summary("unknown" if unread else "ok", waiting, line, self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
-        """Return the runs that failed in the last 24 hours and the stuck tasks of running runs."""
-        entries, _ = self.history(ctx.project)
+        """Return the runs that failed in the last 24 hours, the stuck tasks and one item for what was not read."""
+        entries, problems, skipped = self.history(ctx.project)
+        return self._items(entries, _unread(problems, skipped))
+
+    def _items(self, entries: list[Entry], unread: str) -> list[InboxItem]:
         items = [
             InboxItem(
                 "runs",
@@ -174,7 +207,7 @@ class Runs(Panel):
                 f"Run {e.trace.run_id} failed",
                 "attention",
                 f"#/runs/{e.trace.run_id}",
-                e.started,
+                e.ended,
                 "failed-run",
             )
             for e in self._recent_failures(entries)
@@ -192,6 +225,8 @@ class Runs(Panel):
                 )
                 for s in self.stuck(entry)
             )
+        if unread:
+            items.append(InboxItem("runs", "unread-runs", f"Runs: {unread}", "unknown", "#/runs", "", "unread"))
         return items
 
     def reads(self) -> Mapping[str, Read]:
@@ -199,8 +234,8 @@ class Runs(Panel):
         return {"runs": self.read_runs, "run": self.read_run}
 
     def read_runs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
-        """Return the history, newest first, and the trace files that did not validate."""
-        entries, problems = self.history(ctx.project)
+        """Return the history, newest first, the trace files that did not validate and the log lines ``skipped``."""
+        entries, problems, skipped = self.history(ctx.project)
         return {
             "runs": [
                 {
@@ -213,11 +248,12 @@ class Runs(Panel):
                 for e in entries
             ],
             "problems": problems,
+            "skipped": skipped,
         }
 
     def read_run(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return ``?run_id=`` (default: the latest) with its trace, progress, critical path and stuck tasks."""
-        entries, _ = self.history(ctx.project)
+        entries, _, _ = self.history(ctx.project)
         wanted = (query.get("run_id") or "").strip()
         entry = next((e for e in entries if e.trace.run_id == wanted), None) if wanted else next(iter(entries), None)
         if entry is None:

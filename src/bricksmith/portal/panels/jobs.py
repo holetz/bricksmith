@@ -2,8 +2,9 @@
 
 Reads go through :class:`bricksmith.portal.jobsource.JobsSource` with the portal's one explicit profile (``[portal]
 profile`` or ``--profile``); without a profile, or without ``databricks-sdk`` (the ``portal`` extra), the panel is
-``unknown`` with the reason. The summary is ``attention`` while a run failed in the last 24 hours (each one an inbox
-item), ``running`` while a job's latest run is running, else ``ok``.
+``unknown`` with the reason. The summary is ``attention`` while a run ended in failure in the last 24 hours (each one
+an inbox item), ``running`` while a job's latest run is running, ``unknown`` when not every run of those hours was read
+(one inbox item says so), else ``ok``.
 
 Reads: ``jobs``, ``runs`` and ``diagnose`` (``?run_id=``: the failed tasks of a run of the bundle and the cleaned end
 of each traceback, the summary ``bricksmith ops diagnose --run-id`` prints).
@@ -33,6 +34,9 @@ if TYPE_CHECKING:
     from bricksmith.portal.panel import PortalContext, Read
 
 type Factory = Callable[[str], Any]
+
+#: What the panel says when the read does not cover the window.
+PARTIAL = "not every run of the last 24 h was read"
 
 
 def workspace_for(profile: str) -> Any:  # noqa: ANN401 - a WorkspaceClient
@@ -87,34 +91,47 @@ class Jobs(Panel):
         return found
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """``attention`` with the failures of the last 24 hours, ``running`` while a job runs, else ``ok``."""
+        """``attention`` with the failures of the last 24 hours, ``running`` while a job runs, else ``ok``.
+
+        When the runs of those hours were not all read, a count is a floor and no failure read is ``unknown``.
+        """
         found = self.jobs_source(ctx).jobs()
         failures, running, count = len(found["failures"]), found["running"], len(found["jobs"])
         jobs = f"the first {count} jobs" if found["capped"] else f"{count} jobs"
         scope = f"bundle {found['bundle']}" if found["bundle"] else "all visible jobs"
+        partial = found["partial"]
+        waiting = failures + partial
         if failures:
-            text = f"{failures} failed run{'s' if failures != 1 else ''} in the last 24 h · {jobs} ({scope})"
-            return Summary("attention", failures, text, self.source)
+            count = f"{'at least ' if partial else ''}{failures} failed run{'s' if failures != 1 else ''}"
+            return Summary("attention", waiting, f"{count} in the last 24 h · {jobs} ({scope})", self.source)
         if running:
-            return Summary("running", 0, f"{running} running · {jobs} ({scope})", self.source)
+            count = f"{'at least ' if found['capped'] else ''}{running} running"
+            text = f"{count} · {jobs} ({scope}){f' · {PARTIAL}' if partial else ''}"
+            return Summary("running", waiting, text, self.source)
+        if partial:
+            return Summary("unknown", waiting, f"{jobs}, {PARTIAL} ({scope})", self.source)
         return Summary("ok", 0, f"{jobs}, no failure in the last 24 h ({scope})", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
-        """One item per run that failed in the last 24 hours."""
-        return [
+        """One item per run that failed in the last 24 hours, and one when not every run of those hours was read."""
+        found = self.jobs_source(ctx).jobs()
+        items = [
             InboxItem(
                 "jobs",
                 f"run-{f['run_id']}",
                 f"{f['job_name']} failed",
                 "attention",
                 "#/jobs",
-                f["started"],
+                f["ended"] or f["started"],
                 "failed-run",
                 "operator",
                 {"label": "Repair", "write": "repair", "body": {"run_id": f["run_id"]}},
             )
-            for f in self.jobs_source(ctx).jobs()["failures"]
+            for f in found["failures"]
         ]
+        if found["partial"]:
+            items.append(InboxItem("jobs", "unread-runs", f"Jobs: {PARTIAL}", "unknown", "#/jobs", "", "unread"))
+        return items
 
     def reads(self) -> Mapping[str, Read]:
         """``jobs`` (every job with runs, schedules and failures) and ``runs`` (one job's recent runs)."""
@@ -136,7 +153,8 @@ class Jobs(Panel):
         """Re-run the failed tasks of ``run_id`` when it is a failed run of one of the bundle's jobs."""
         run_id = _number(body.get("run_id"), "run_id")
         source = self.jobs_source(ctx)
-        runs = {r["run_id"]: r for j in source.jobs()["jobs"] for r in j["runs"]}
+        found = source.jobs()
+        runs = {r["run_id"]: r for r in [*found["failures"], *(r for j in found["jobs"] for r in j["runs"])]}
         if run_id not in runs:
             raise Refused(404, f"run {run_id} is not a recent run of this bundle's jobs")
         if runs[run_id]["state"] != "failed":

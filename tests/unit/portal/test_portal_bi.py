@@ -190,3 +190,29 @@ def test_a_dashboard_with_an_unread_source_is_not_counted_as_healthy(tmp_path: P
     summary = bi.summary(ctx)
     assert (summary.state, summary.waiting) == ("unknown", 0)
     assert "1 dashboards (0 with stale data, 1 with a source that could not be read)" in summary.text
+
+
+def test_a_declared_dashboard_that_was_not_found_is_named_and_waits(tmp_path: Path) -> None:
+    workspace = FakeWorkspace()
+    workspace.updated = dict.fromkeys(workspace.updated, int(datetime.now(UTC).timestamp() * 1000))
+    workspace.dashboards["d1"].serialized_dashboard = serialized("SELECT * FROM main.sales.orders")
+    bi, ctx = panel(workspace, FakeProvider()), context(tmp_path, {"dashboards": ["Sales", "Harvest"]})
+    summary = bi.summary(ctx)
+    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert "1 dashboards (0 with stale data, 1 declared but not found: Harvest)" in summary.text
+    [item] = bi.inbox(ctx)
+    assert (item.id, item.state, item.title) == ("missing:Harvest", "unknown", "Harvest: declared but not found")
+
+
+def test_dashboards_nobody_could_ask_for_and_a_model_never_refreshed_are_not_ok(tmp_path: Path) -> None:
+    provider = FakeProvider()
+    provider.histories["m2"] = [Refresh("completed", "t3", "t4")]
+    bi = panel(FakeWorkspace(), provider)
+    no_profile = context(tmp_path, {"dashboards": ["Sales"], "semantic": SEMANTIC}, profile=None)
+    summary = bi.summary(no_profile)
+    assert summary.state == "unknown"
+    assert "the declared ones not read: no profile: set [portal] profile" in summary.text
+    provider.histories["m2"] = []
+    summary = bi.summary(context(tmp_path, {"semantic": SEMANTIC}))
+    assert summary.state == "unknown"
+    assert "1 with no known latest refresh" in summary.text

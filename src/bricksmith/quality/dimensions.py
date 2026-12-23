@@ -3,7 +3,7 @@
 A project declares a closed list of ``dimensions`` (completeness, timeliness, traceability, ...), the ``evidence`` that
 serves each one and optional per-dataset ``deadlines``. :func:`parse` validates the declaration; :func:`evaluate` reads
 one :class:`Observation` per evidence through an injected ``observe`` function and answers the state of each evidence
-(``proven``, ``failing``, ``stale`` or ``missing``) and of each dimension (its heaviest evidence state, or
+(``proven``, ``failing``, ``stale``, ``missing`` or ``unread``) and of each dimension (its heaviest evidence state, or
 ``uncovered`` when nothing serves it). :func:`ledger_probe` is the default probe: a JSON ledger of outcomes, plus the
 existence of a file for a ``document``.
 """
@@ -27,9 +27,11 @@ PROVEN = "proven"
 FAILING = "failing"
 STALE = "stale"
 MISSING = "missing"
+#: The place where the outcome is recorded could not be read, so nothing is known of the evidence.
+UNREAD = "unread"
 UNCOVERED = "uncovered"
 #: Evidence states, heaviest first; a dimension is as heavy as its heaviest evidence.
-STATES = (FAILING, STALE, MISSING, PROVEN)
+STATES = (FAILING, STALE, MISSING, UNREAD, PROVEN)
 KINDS = ("check", "freshness", "readiness", "lineage", "retention", "document")
 DOCUMENT = "document"
 PASS = "pass"  # noqa: S105 - an outcome word, not a credential
@@ -64,7 +66,7 @@ class Declaration:
 
 @dataclass(frozen=True)
 class Observation:
-    """What a probe saw of one evidence: the outcome (``pass`` or ``fail``), when and where it came from."""
+    """What a probe saw of one evidence: the outcome (``pass``, ``fail`` or ``unread``), when and where it came from."""
 
     status: str
     at: dt.date | None = None
@@ -84,8 +86,8 @@ class EvidenceState:
 
     @property
     def gap(self) -> bool:
-        """Return whether this evidence is not proven."""
-        return self.state != PROVEN
+        """Return whether this evidence is known not to be proven."""
+        return self.state not in (PROVEN, UNREAD)
 
     def payload(self) -> dict[str, Any]:
         """Return the evidence state as JSON-able fields."""
@@ -108,7 +110,7 @@ class DimensionState:
 
     @property
     def gaps(self) -> tuple[EvidenceState, ...]:
-        """Return the evidence that is not proven."""
+        """Return the evidence that is known not to be proven."""
         return tuple(e for e in self.evidence if e.gap)
 
     def payload(self) -> dict[str, Any]:
@@ -198,6 +200,8 @@ def parse(table: Mapping[str, Any]) -> Declaration:
 def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: Mapping[str, dt.date]) -> EvidenceState:
     if seen is None:
         state, reason = MISSING, "no outcome recorded"
+    elif seen.status == UNREAD:
+        state, reason = UNREAD, "the outcomes ledger could not be read"
     elif seen.status == FAIL:
         state, reason = FAILING, "the last outcome is a failure"
     elif seen.status != PASS:
@@ -207,7 +211,7 @@ def _judge(item: Evidence, seen: Observation | None, today: dt.date, deadlines: 
     else:
         state, reason = PROVEN, ""
     deadline = deadlines.get(item.dataset) if item.dataset else None
-    overdue = state != PROVEN and deadline is not None and today > deadline
+    overdue = state not in (PROVEN, UNREAD) and deadline is not None and today > deadline
     return EvidenceState(
         item, state, seen.at if seen else None, seen.source if seen else "", overdue,
         (f"{reason}; deadline {deadline} passed" if overdue else reason),
@@ -297,6 +301,7 @@ def gap_text(dimension: str, gap: EvidenceState | None) -> tuple[str, str]:
 
 
 __all__ = [
-    "DOCUMENT", "FAILING", "KINDS", "MISSING", "PROVEN", "STALE", "STATES", "UNCOVERED", "Declaration",
-    "DimensionState", "Evidence", "EvidenceState", "Observation", "evaluate", "gap_text", "ledger_probe", "parse",
+    "DOCUMENT", "FAILING", "KINDS", "MISSING", "PROVEN", "STALE", "STATES", "UNCOVERED", "UNREAD",
+    "Declaration", "DimensionState", "Evidence", "EvidenceState", "Observation", "evaluate",
+    "gap_text", "ledger_probe", "parse",
 ]  # fmt: skip

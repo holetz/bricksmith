@@ -93,13 +93,15 @@ function Dashboards({ found, query }) {
     { key: "owner", label: "Owner", render: (d) => d.owner || "—" },
   ];
   const partial = found.dashboards.some(incomplete);
+  const missing = found.missing.length > 0; // one that was not found may be stale too
   return html`
-    ${found.missing.length ? html`<p class="note" data-test="missing">Declared but not found in the workspace: ${found.missing.join(", ")}</p>` : null}
+    ${found.missing.length ? html`<p class="notice" role="status" data-test="missing"><${Word} state="unknown" />
+      ${plural(found.missing.length, "declared dashboard")} not found in the workspace: ${found.missing.join(", ")}.</p>` : null}
     ${found.dashboards.length ? html`<${KpiRow} data-test="figures">
       <${Kpi} label="Dashboards listed" value=${found.dashboards.length} />
-      ${figureOf("Dashboards with stale data", atLeast(found.dashboards.filter((d) => d.state === "stale").length, maybeStale(found.dashboards) > 0), "attention")}
+      ${figureOf("Dashboards with stale data", atLeast(found.dashboards.filter((d) => d.state === "stale").length, missing || maybeStale(found.dashboards) > 0), "attention")}
       <${Kpi} label="Source tables read" value=${tableNames(found.dashboards, (t) => t.state !== "unknown")} />
-      ${figureOf("Stale source tables", atLeast(tableNames(found.dashboards, (t) => t.state === "stale"), partial))}<//>
+      ${figureOf("Stale source tables", atLeast(tableNames(found.dashboards, (t) => t.state === "stale"), missing || partial))}<//>
     ${partial ? html`<p class="notice" role="status" data-test="unread-tables">Not every source table could be read or named:
       stale figures are floors, and a count of none is left out.</p>` : null}
     <${Split} label="Selected dashboard" detail=${item ? html`<${DashboardDetail} item=${item} staleHours=${found.stale_hours} />` : null}>
