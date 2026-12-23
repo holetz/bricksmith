@@ -10,7 +10,7 @@ import pytest
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import PortalContext, check
-from bricksmith.portal.panels.portfolio import PANEL, Portfolio
+from bricksmith.portal.panels.portfolio import PANEL, Portfolio, _health
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import (
     Epic,
@@ -104,9 +104,26 @@ def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(portal_portfolio_
     row, broken = data["rows"]
     assert row["id"] == "10"
     assert row["waves"] == [
-        {"wave": 1, "title": "Screens", "done": 0, "blocked": 1, "total": 2},
-        {"wave": 2, "title": "Wave 2", "done": 1, "blocked": 0, "total": 2},
+        {"wave": 1, "title": "Screens", "done": 0, "building": 1, "open": 0, "blocked": 1, "total": 2},
+        {"wave": 2, "title": "Wave 2", "done": 1, "building": 0, "open": 1, "blocked": 0, "total": 2},
     ]
+    assert row["counts"] == {"done": 1, "building": 1, "open": 1, "blocked": 1, "total": 4}
+    assert row["health"] == {
+        "key": "slipping",
+        "tone": "critical",
+        "label": "Slipping",
+        "reason": "1 spec slipping, up to 4 days; 1 blocked",
+    }
+    assert data["figures"] == {
+        "epics": 2,
+        "unreadable": 1,
+        "total": 4,
+        "done": 1,
+        "blocked": 1,
+        "slipping": 1,
+        "at_risk": 1,
+    }
+    assert broken["health"]["key"] == "unreadable"
     assert row["mix"] == {"executing": 1, "blocked": 1, "ready": 1, "archive": 1}
     reasons = {r["spec"]: r["reason"] for r in row["at_risk"]}
     assert reasons == {"12": "blocked on S1; slipping 4 days"}
@@ -120,7 +137,9 @@ def test_the_tag_filter_keeps_epics_and_members_with_the_tag(portal_portfolio_ct
     rows = panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {"tag": "ui"})["rows"]
     assert [r["id"] for r in rows] == ["10"]
     assert [m["label"] for m in rows[0]["at_risk"]] == ["S2"]
-    assert rows[0]["waves"] == [{"wave": 1, "title": "Screens", "done": 0, "blocked": 1, "total": 1}]
+    assert rows[0]["waves"] == [
+        {"wave": 1, "title": "Screens", "done": 0, "building": 0, "open": 0, "blocked": 1, "total": 1}
+    ]
     assert panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {"tag": "nope"})["rows"] == []
 
 
@@ -140,6 +159,52 @@ def test_gantt_bars_edges_critical_path_milestones_and_undated(portal_portfolio_
     assert data["zoom"] == "week"
     assert data["today"] == datetime.now(UTC).date().isoformat()
     assert data["reason"] is None
+    assert [bars[i]["state"] for i in ("11", "12", "13")] == ["building", "blocked", "open"]
+    (group,) = data["groups"]
+    assert (group["id"], group["bars"], group["own"], group["target"]) == ("10", ["11", "12", "13"], False, None)
+    assert group["counts"] == {"done": 1, "building": 1, "open": 1, "blocked": 1, "total": 4}
+    assert data["unreadable"] == ["20"]
+
+
+def test_an_epic_with_nothing_blocked_or_slipping_is_on_track_only_when_it_has_dates(
+    portal_portfolio_ctx: PortalContext,
+) -> None:
+    open_work = {"done": 0, "building": 1, "open": 1, "blocked": 0, "total": 2}
+    dates = {"start": "2026-01-05", "end": "2026-03-01"}
+    assert _health(open_work, [], dates, None)["key"] == "clear"
+    assert _health(open_work, [], dates, "2026-03-01")["key"] == "clear"
+    assert _health(open_work, [], None, "2026-03-01")["key"] == "undated"
+    assert _health({**open_work, "blocked": 1}, [], dates, "2026-02-01")["key"] == "blocked"
+    assert _health({**open_work, "done": 2}, [], dates, "2026-02-01")["key"] == "done"
+    assert _health({**open_work, "total": 0}, [], None, None)["key"] == "empty"
+    assert portal_portfolio_ctx.project
+
+
+def test_an_epic_drawn_through_its_specs_is_not_listed_as_undated(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = (*NODES, ScheduleNode("10", title="Portal epic"))
+    data = panel_over(FakeWork(nodes=nodes)).gantt(portal_portfolio_ctx, {})
+    assert [u["id"] for u in data["undated"]] == ["15", "16"]
+
+
+def test_an_epic_that_ends_after_its_target_is_not_on_track(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = (
+        ScheduleNode("10", target="2026-02-15", title="Portal epic"),
+        ScheduleNode("11", start="2026-01-05", end="2026-03-01", title="Board"),
+    )
+
+    class OpenWork(FakeWork):
+        def epic(self, spec_id: str) -> Epic:  # noqa: ARG002
+            member = EpicMember("S1", "Board", spec="11", group=1, status="open", stage="executing")
+            return Epic(summary=_specs()[0], members=(member,), progress=Progress(total=1))
+
+    row = panel_over(OpenWork(nodes=nodes)).portfolio(portal_portfolio_ctx, {})["rows"][0]
+    assert (row["target"], row["dates"]["end"]) == ("2026-02-15", "2026-03-01")
+    assert row["health"] == {
+        "key": "late",
+        "tone": "attention",
+        "label": "Past target",
+        "reason": "specs end 2026-03-01, after the target 2026-02-15",
+    }
 
 
 def test_gantt_narrows_by_epic_and_tag_and_validates_zoom(portal_portfolio_ctx: PortalContext) -> None:
@@ -174,7 +239,7 @@ def test_the_git_store_fallback_has_no_dates(tmp_path: Path) -> None:
 def test_summary_counts_members_at_risk(portal_portfolio_ctx: PortalContext) -> None:
     summary = panel_over(FakeWork()).summary(portal_portfolio_ctx)
     assert (summary.state, summary.waiting) == ("attention", 1)
-    assert "2 epics" in summary.text
+    assert summary.text == "2 epics · 1 spec at risk"
 
 
 def test_availability_reports_a_project_without_a_store(
