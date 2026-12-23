@@ -33,7 +33,7 @@ def test_the_link_signs_in_once_and_the_shell_loads_without_a_console_error(page
 
 def test_navigation_groups_panels_by_section_and_every_state_carries_its_word(page: Page) -> None:
     page.sign_in()
-    expect(page.page.locator(".nav-group h2")).to_have_text(["work", "data", "support"], ignore_case=True)
+    expect(page.page.locator(".nav-group h2")).to_have_text(["tasks", "data", "support"], ignore_case=True)
     page.expect_nav_states({"about": "ok", "queue": "attention", "warehouse": "unknown"})
     expect(page.page.locator("[data-panel=queue] .count")).to_have_text("2")
     expect(page.page.locator("[data-test=screen]")).to_have_attribute("data-panel", "queue")
@@ -95,7 +95,7 @@ def test_ctrl_k_opens_the_palette_that_filters_and_navigates_by_keyboard(page: P
 def test_the_top_bar_shows_freshness_refreshes_and_toggles_the_theme(page: Page) -> None:
     page.sign_in()
     freshness = page.page.locator("[data-test=freshness]")
-    expect(freshness).to_have_text(re.compile(r"Updated .+ · refreshes every 30 s"))
+    expect(freshness).to_have_text(re.compile(r"^Connected · read "))
     with page.page.expect_response(lambda r: r.url.endswith("/api/panels")):
         page.page.click("[data-test=refresh]")
     before = page.page.evaluate("document.documentElement.getAttribute('data-theme')")

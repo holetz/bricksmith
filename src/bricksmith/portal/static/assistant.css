@@ -1,8 +1,13 @@
-/* The assistant drawer: a right-hand panel on every screen; the provider is always in its header. */
+/* The assistant: the round button on every screen and the panel it opens; the provider is always in its header. */
+.assistant-fab {
+  position: fixed; right: 20px; bottom: 20px; z-index: 60; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px;
+  padding: 0; border: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); box-shadow: 0 6px 18px rgb(39 37 37 / 30%); cursor: pointer;
+}
+.assistant-fab:hover { filter: brightness(0.94); }
 .assistant {
-  position: fixed; top: 0; right: 0; bottom: 0; z-index: 20; width: min(26rem, 100vw); display: flex;
-  flex-direction: column; gap: var(--space-sm); padding: var(--space-md); overflow-y: auto; background: var(--surface);
-  border-left: 1px solid var(--border); box-shadow: var(--shadow);
+  position: fixed; right: 20px; bottom: 88px; z-index: 60; display: flex; flex-direction: column; gap: 8px; width: min(400px, calc(100vw - 40px));
+  height: 620px; max-height: calc(100vh - 110px); padding: 14px; overflow-y: auto; border: 1px solid var(--border); border-radius: 14px;
+  background: var(--surface); box-shadow: 0 12px 32px rgb(39 37 37 / 22%);
 }
 .assistant-head { display: flex; align-items: center; gap: var(--space-sm); }
 .assistant-head h2 { font-size: var(--text-lg); }

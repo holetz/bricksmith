@@ -123,13 +123,13 @@ def test_the_stability_overview_opens_a_dataset_with_source_and_cli(page: Page) 
 def test_the_app_styles_stay_inside_the_screen_and_the_shell_keeps_its_own(page: Page) -> None:
     page.sign_in("#/stability")
     page.page.wait_for_selector("[data-test=status-card]")
-    shell = page.page.evaluate("getComputedStyle(document.querySelector('.top')).backgroundColor")
+    shell = page.page.evaluate("getComputedStyle(document.querySelector('.content')).backgroundColor")
     root = page.page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--series-1')")
     assert root.strip() == ""  # the app's tokens never reach the page's root
     assert page.page.evaluate("getComputedStyle(document.querySelector('.mon')).getPropertyValue('--series-1')").strip()
     page.page.locator("[data-test=theme]").click()
     expect(page.page.locator("[data-monitoring-root]")).to_have_attribute("data-theme", "dark")
-    assert page.page.evaluate("getComputedStyle(document.querySelector('.top')).backgroundColor") != shell
+    assert page.page.evaluate("getComputedStyle(document.querySelector('.content')).backgroundColor") != shell
     page.shot("portal-stability-dark")
     assert page.console == []
 

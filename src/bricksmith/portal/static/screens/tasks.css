@@ -1,4 +1,6 @@
 /* The tasks screen's own rules (the content security policy allows no inline style). */
+.tasks .tabs { margin-bottom: var(--space-md); }
+.tasks .notice { margin-bottom: var(--space-md); }
 .tasks .board-bar { display: flex; align-items: flex-end; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
 .tasks .columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: var(--space-md); overflow-x: auto; }
 .tasks .column { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm); }

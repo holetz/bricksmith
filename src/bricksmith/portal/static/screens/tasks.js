@@ -1,10 +1,10 @@
 // The "tasks" screen: the specs board (stage columns, filters, rank by drag or keyboard, capture), one spec, the epics,
-// one epic and what waits for a decision. Views: "board" (default), "spec:<id>", "epics", "epic:<id>", "decide".
+// one epic and what waits for a decision. Views: "board" (default), "new" (the board with the capture dialog open), "spec:<id>", "epics", "epic:<id>", "decide".
 // Helpers live under /static/screens/tasks/ (the screen itself is served at /screens/tasks.js, so imports are absolute).
 // A move changes rank only, after a confirm; a board that moved since it was loaded answers 409, shown and reloaded.
-import { html, useState, useResource, ResourceView, stylesheet } from "/static/js/kit.js";
+import { html, useState, useEffect, useResource, ResourceView, Dialog, Notice, stylesheet } from "/static/js/kit.js";
 import {
-  read, write, viewHref, StageChip, Notice, toNotice, Dialog, Confirm, Command, SpecView, EpicsView, EpicView, DecideView,
+  read, write, viewHref, StageChip, toNotice, Confirm, Command, SpecView, EpicsView, EpicView, DecideView,
 } from "/static/screens/tasks/detail.js";
 
 await stylesheet("/static/screens/tasks.css");
@@ -88,15 +88,18 @@ function CaptureDialog({ onClose, onDone }) {
     </form><//>`;
 }
 
-function Board({ tick }) {
+function Board({ tick, create }) {
   const [filters, setFilters] = useState({ epic: "", tag: "", q: "" });
   const [notice, setNotice] = useState(null);
   const [asking, setAsking] = useState(null);
-  const [capturing, setCapturing] = useState(false);
+  const [capturing, setCapturing] = useState(create);
   const [dragging, setDragging] = useState(null);
   const board = useResource(read("board", filters), tick);
   const data = board.data;
 
+  useEffect(() => { if (create) setCapturing(true); }, [create]);
+  // The "new" view is the board with the dialog open: closing it returns the address to the board.
+  const close = () => { setCapturing(false); if (create) location.hash = viewHref(""); };
   const ask = (card, target, place) => setAsking({ card, target, place });
   const move = (column, card, delta) => {
     const index = column.cards.findIndex((c) => c.id === card.id);
@@ -147,7 +150,7 @@ function Board({ tick }) {
       <${Command} cli=${d.cli} />`}<//>
     ${asking ? html`<${Confirm} action="Move" onClose=${() => setAsking(null)} onConfirm=${confirmMove}
       text=${`Move #${asking.card.id} ${asking.place} #${asking.target.id}? This changes rank only; the stage stays ${asking.card.stage}.`} />` : null}
-    ${capturing ? html`<${CaptureDialog} onClose=${() => setCapturing(false)} onDone=${(n) => { setNotice(n); board.reload(); }} />` : null}
+    ${capturing && data && data.writable ? html`<${CaptureDialog} onClose=${close} onDone=${(n) => { setNotice(n); board.reload(); }} />` : null}
   </section>`;
 }
 
@@ -158,7 +161,7 @@ export default function TasksScreen({ view, tick }) {
   else if (name === "epic" && arg) body = html`<${EpicView} id=${arg} tick=${tick} key=${arg} />`;
   else if (name === "epics") body = html`<${EpicsView} tick=${tick} />`;
   else if (name === "decide") body = html`<${DecideView} tick=${tick} />`;
-  else body = html`<${Board} tick=${tick} />`;
+  else body = html`<${Board} tick=${tick} create=${name === "new"} />`;
   const tab = name === "spec" ? "board" : name === "epic" ? "epics" : TABS.some(([v]) => v === name) ? name : "board";
   return html`<div class="tasks" data-test="tasks" data-view=${name}><${Tabs} current=${tab} />${body}</div>`;
 }

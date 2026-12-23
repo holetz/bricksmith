@@ -1,4 +1,6 @@
 /* The portfolio and Gantt views' own rules (the content security policy allows no inline style). */
+.portfolio .tabs { margin-bottom: var(--space-md); }
+.portfolio .notice { margin-bottom: var(--space-md); }
 .portfolio .board-bar { display: flex; align-items: flex-end; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
 .portfolio .view-cli { margin-top: var(--space-md); }
 .portfolio .graph-scroll { overflow-x: auto; margin: var(--space-sm) 0; }
