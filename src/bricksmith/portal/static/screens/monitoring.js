@@ -1,10 +1,12 @@
 // The monitoring screens of the portal: the monitoring app's own pages (overview, detail with series, alerts, runs,
 // marks, parameters and replay) over the API the portal mounts at /api/monitoring. Nothing here forks a page: the app's
-// modules are imported from /static/app and its stylesheet is scoped to one element, so the shell keeps its own look.
+// modules are imported from /static/app and its stylesheet, over the same design tokens, is scoped to one element. The
+// pages draw their own breadcrumb and head, so both screens export `ownsHead`.
 import { html, useState, useEffect, useMemo } from "/static/app/js/lib.js";
 import { setApiBase } from "/static/app/js/api.js";
 import { useResource } from "/static/app/js/ui.js";
-import { Overview } from "/static/app/js/overview.js";
+import { SECTION_TITLES } from "/static/js/kit.js";
+import { Overview, entities } from "/static/app/js/overview.js";
 import { Detail } from "/static/app/js/detail.js";
 
 setApiBase("/api/monitoring");
@@ -58,6 +60,12 @@ export function MonitoringScreen({ kind, panel, view, tick }) {
   const route = parseView(view);
   useEffect(() => { setNotice({ kind: "", text: "" }); }, [view]);
 
+  const title = panel.title;
+  const nav = {
+    title, cli: panel.cli, crumbs: [{ text: SECTION_TITLES[panel.section] || panel.section }, { text: title }],
+    href: (name, tab) => link(panel.id, name, name ? tab || "series" : ""),
+  };
+  const known = overview.data && route ? entities(overview.data.monitors).filter((r) => r.monitor === kind && r.name === route.name) : [];
   const mine = useMemo(() => ({ ...overview, data: overview.data && { monitors: { [kind]: overview.data.monitors[kind] || [] } } }),
     [overview.data, overview.loading, overview.error]);
   const onError = (text) => setNotice({ kind: "error", text: text || "" });
@@ -67,11 +75,9 @@ export function MonitoringScreen({ kind, panel, view, tick }) {
   return html`<div class="mon" data-monitoring-root data-theme=${theme} data-test="monitoring" data-kind=${kind}>
     <p class=${notice.kind === "error" ? "banner" : "hint"} role=${notice.kind === "error" ? "alert" : "status"}
       data-test="notice">${notice.text}</p>
-    ${overview.error && !overview.data ? html`<p class="banner" role="alert">${overview.error}</p>` : null}
-    ${route ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data}
+    ${route ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
         theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload}
-        go=${(tab) => { location.hash = link(panel.id, route.name, tab); }}
-        back=${() => { location.hash = link(panel.id); }} key=${kind + "/" + route.name} />`
-      : html`<${Overview} resource=${mine} open=${(row) => { location.hash = link(panel.id, row.name, "series"); }} />`}
+        nav=${nav} rows=${known} key=${kind + "/" + route.name} />`
+      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} />`}
   </div>`;
 }

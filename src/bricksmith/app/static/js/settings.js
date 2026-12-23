@@ -1,26 +1,25 @@
 // The Settings tab: parameters kept as data — in effect, a guided form to change one with a readable preview drawn on the
 // series chart, proposals waiting for approval as cards and the history as a timeline.
 import { html, useState } from "./lib.js";
-import { Block, Table, Badge } from "./ui.js";
+import { Block, Table, pending } from "./ui.js";
 import { api } from "./api.js";
-import { label, show } from "./format.js";
-import { EditorFields, valuesOf, bodyOf, fieldOf, KEYED } from "./settings-form.js";
+import { ago, label, show, words } from "./format.js";
+import { Body, Compare, Direction, EditorFields, valuesOf, bodyOf, fieldOf, KEYED } from "./settings-form.js";
 import { Preview } from "./settings-preview.js";
 
-const shown = (row) => ({ ...row, body: JSON.stringify(row.body) });
 const FRESH = { kind: "", key: "", edits: {}, advanced: false, raw: "", reason: "", effective_from: "" };
 
-function Card({ row, mine, decide, error }) {
+function Card({ row, current, mine, decide, error }) {
   const [reason, setReason] = useState("");
   const go = (decision) => (event) => { event.preventDefault(); decide(row, decision, reason); };
   return html`<article class="proposal" data-test="proposal-card" data-change=${row.change_id}>
-    <header><${Badge} value=${row.direction || "pending"} /><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong>
-      <span class="subtle">${row.change_id}</span></header>
-    <code>${JSON.stringify(row.body)}</code>
-    <p class="subtle">By ${row.author}${row.effective_from ? ", from " + show("effective_from", row.effective_from) : ""}: ${row.reason}</p>
+    <header><${Direction} value=${row.direction} /><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong></header>
+    <p class="subtle">by ${row.author}${row.created_at ? " · " + ago(row.created_at) : ""}${row.effective_from ? " · takes effect on " + show("effective_from", row.effective_from) : ""}</p>
+    <${Compare} current=${current ? current.body : null} proposed=${row.body} />
+    <p><strong>Reason:</strong> ${row.reason}</p>
     ${mine ? html`<p class="hint" data-test="own-proposal">You proposed this: another approver must decide it.</p>` : null}
     <form class="form" onSubmit=${(e) => e.preventDefault()}>
-      <label class="field wide"><span>${label("reason")}</span><input placeholder="reason" value=${reason}
+      <label class="field wide"><span>Reason of the decision</span><input placeholder="reason" value=${reason}
         onInput=${(e) => setReason(e.target.value)} data-test="card-reason" /></label>
       <button type="button" class="btn primary" onClick=${go("approve")} data-test="card-approve">Approve</button>
       <button type="button" class="btn" onClick=${go("reject")} data-test="card-reject">Reject</button>
@@ -104,36 +103,38 @@ export function SettingsTab({ kind, name, resource, reload, onError, series, the
     await reload();
   };
 
-  return html`<${Block} title="Settings" resource=${resource} testid="settings">
-    ${settings ? html`
-    <p class="hint">Parameters kept as data. A change that tightens the value in effect applies at once; one that relaxes
-      it waits for an approver who is not its author.</p>
-    <h4>In effect</h4>
-    <${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective.map(shown)}
-      testid="settings-effective" empty="Nothing set: the defaults apply." />
-    <h4>Proposals waiting for approval</h4>
-    ${settings.pending.length ? html`<div class="proposals" data-test="settings-pending">${settings.pending.map((row) => html`<${Card}
-      key=${row.change_id} row=${row} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
-      : html`<div class="empty" data-test="settings-pending">No proposal waits.</div>`}
-    <h4>Change a parameter</h4>
-    <form class="form editor" onSubmit=${submit} data-test="settings-form">
-      <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} errors=${errors} values=${values}
-        keys=${settings.effective.filter((r) => r.kind === form.kind && r.key).map((r) => r.key)} />
-      <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" value=${form.effective_from}
-        onInput=${(e) => change({ effective_from: e.target.value })} /></label>
-      <label class="field wide"><span>${label("reason")}</span><input name="reason" placeholder="reason" value=${form.reason}
-        onInput=${(e) => change({ reason: e.target.value })} required /></label>
-      <button class="btn" name="go" value="preview">Preview</button>
-      <button class="btn primary" name="go" value="propose">Propose</button>
-    </form>
-    ${saved ? html`<p class="hint" role="status" data-test="settings-saved">${saved}</p>` : null}
-    ${assessed ? html`<${Preview} assessed=${assessed.reply} kind=${assessed.kind} setting=${assessed.key} body=${assessed.body}
-      series=${series || []} theme=${theme} />` : null}
-    <h4>History</h4>
-    ${settings.history.length ? html`<ol class="timeline history" data-test="settings-history">${settings.history.map((row) => html`<li>
-      <time datetime=${row.created_at} title=${row.created_at}>${show("created_at", row.created_at)}</time>
-      <${Badge} value=${row.state} /> <strong>${row.kind}${row.key ? " · " + row.key : ""}</strong> <code>${JSON.stringify(row.body)}</code>
-      <span class="reason">${row.author}: ${row.reason}</span></li>`)}</ol>`
-      : html`<div class="empty" data-test="settings-history">No change yet.</div>`}` : null}
-  </${Block}>`;
+  if (!settings) return html`<section class="card" data-test="settings">${pending(resource)}</section>`;
+  const inEffect = (row) => settings.effective.find((r) => r.kind === row.kind && (r.key || "") === (row.key || "")) || null;
+  return html`<div class="stack" data-test="settings">
+    <p class="subtle">Limits, persistence, owners and notifications kept as data. Relaxing a value asks for an approver who is not its author;
+      tightening one applies at once.</p>
+    <div class="split"><div class="split-main">
+      <${Block} title="Waiting for approval" flush=${true} actions=${settings.pending.length ? html`<span class="tag count">${settings.pending.length}</span>` : null}>
+        ${settings.pending.length ? html`<div data-test="settings-pending">${settings.pending.map((row) => html`<${Card}
+          key=${row.change_id} row=${row} current=${inEffect(row)} mine=${mine.has(row.change_id)} decide=${decide} error=${cardErrors[row.change_id]} />`)}</div>`
+          : html`<div class="empty" data-test="settings-pending">No proposal waits.</div>`}</${Block}>
+      <${Block} title="Change a parameter">
+        <form class="form editor" onSubmit=${submit} data-test="settings-form">
+          <${EditorFields} kinds=${settings.kinds} state=${form} change=${change} current=${current} errors=${errors} values=${values}
+            keys=${settings.effective.filter((r) => r.kind === form.kind && r.key).map((r) => r.key)} />
+          <label class="field"><span>${label("effective_from")}</span><input name="effective_from" type="date" value=${form.effective_from}
+            onInput=${(e) => change({ effective_from: e.target.value })} /></label>
+          <label class="field wide"><span>${label("reason")}</span><input name="reason" placeholder="reason" value=${form.reason}
+            onInput=${(e) => change({ reason: e.target.value })} required /></label>
+          <button class="btn" name="go" value="preview">Preview</button>
+          <button class="btn primary" name="go" value="propose">Propose</button>
+        </form>
+        ${saved ? html`<p class="hint" role="status" data-test="settings-saved">${saved}</p>` : null}
+        ${assessed ? html`<${Preview} assessed=${assessed.reply} kind=${assessed.kind} setting=${assessed.key} body=${assessed.body}
+          series=${series || []} theme=${theme} />` : null}</${Block}>
+    </div><aside class="split-side" aria-label="History"><${Block} title="History of changes">
+      ${settings.history.length ? html`<ol class="entries" data-test="settings-history">${settings.history.map((row) => html`<li>
+        <div class="tags"><strong>${row.kind}${row.key ? " · " + row.key : ""}</strong><time class="subtle end" datetime=${row.created_at} title=${row.created_at}>${show("effective_from", row.created_at)}</time></div>
+        <code><${Body} value=${row.body} against=${row.body} /></code>
+        <span class="reason">${words(row.state)} by ${row.author}: ${row.reason}</span></li>`)}</ol>`
+        : html`<div class="empty" data-test="settings-history">No change yet.</div>`}</${Block}></aside></div>
+    <${Block} title="In effect" flush=${true}><${Table} columns=${["kind", "key", "body", "effective_from", "state", "author"]} rows=${settings.effective}
+      cells=${{ kind: (r) => html`<strong>${r.kind}</strong>`, body: (r) => html`<code>${JSON.stringify(r.body)}</code>` }}
+      testid="settings-effective" empty="Nothing set: the defaults apply." /></${Block}>
+  </div>`;
 }

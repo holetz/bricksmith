@@ -13,7 +13,7 @@ export function tokens() {
   return {
     text: css("--text"), muted: css("--muted"), border: css("--border"), surface: css("--surface"),
     surface2: css("--surface-2"), accent: css("--accent"), accentText: css("--accent-text"), band: css("--band"),
-    red: css("--red"), yellow: css("--yellow"), green: css("--green"),
+    red: css("--red"), yellow: css("--yellow"), green: css("--green"), onLight: css("--on-light"), onRed: css("--on-red"),
     series: [1, 2, 3, 4, 5, 6].map((n) => css("--series-" + n)),
   };
 }
@@ -47,7 +47,7 @@ export function Chart({ build, onPick, summary, theme, testid, tall, instance })
     aria-label=${summary}></div>`;
 }
 
-const download = (name, blob) => {
+export const download = (name, blob) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -67,27 +67,31 @@ const cell = (value) => {
 export const toCsv = (columns, rows) =>
   [columns.map((c) => cell(label(c))), ...rows.map((row) => columns.map((c) => cell(row[c])))].map((r) => r.join(",")).join("\r\n") + "\r\n";
 
+export const save = (name, type, text) => download(name, new Blob([text], { type }));
+
 const toBlob = (dataUrl) => {
   const bytes = atob(dataUrl.split(",")[1]);
   return new Blob([Uint8Array.from(bytes, (c) => c.charCodeAt(0))], { type: "image/png" });
 };
 
-// A chart with its tools: export the picture as PNG, export its data as CSV and view the same data as a table.
-export function ChartFrame({ columns, rows, filename, ...chart }) {
+// A chart with its tools below it: export the picture as PNG, its data as CSV and view the same data as a table. A page
+// with its own switch for the table passes `asTable`; otherwise the tools carry one.
+export function ChartFrame({ columns, rows, filename, asTable: held, ...chart }) {
   const instance = useRef(null);
-  const [asTable, setAsTable] = useState(false);
+  const [own, setOwn] = useState(false);
+  const asTable = held === undefined ? own : held;
   const png = () => {
     if (instance.current) download(filename + ".png", toBlob(instance.current.getDataURL({ type: "png", pixelRatio: 2, backgroundColor: css("--surface") })));
   };
-  const csv = () => download(filename + ".csv", new Blob([toCsv(columns, rows)], { type: "text/csv" }));
-  return html`<div class="chart-tools">
-      <button type="button" class="btn" aria-pressed=${asTable} onClick=${() => setAsTable(!asTable)} data-test="chart-table-toggle">
-        ${asTable ? "View as chart" : "View as table"}</button>
-      <button type="button" class="btn" onClick=${png} data-test="export-png">Export PNG</button>
-      <button type="button" class="btn" onClick=${csv} data-test="export-csv">Export CSV</button>
-    </div>
-    <div hidden=${asTable}><${Chart} ...${chart} instance=${instance} /></div>
-    ${asTable ? html`<${Table} columns=${columns} rows=${rows} testid="chart-table" empty="No data." />` : null}`;
+  const csv = () => save(filename + ".csv", "text/csv", toCsv(columns, rows));
+  return html`<div hidden=${asTable}><${Chart} ...${chart} instance=${instance} /></div>
+    ${asTable ? html`<${Table} columns=${columns} rows=${rows} testid="chart-table" empty="No data." />` : null}
+    <div class="chart-tools">
+      ${held === undefined ? html`<button type="button" class="btn small quiet" aria-pressed=${asTable} onClick=${() => setOwn(!own)} data-test="chart-table-toggle">
+        ${asTable ? "View as chart" : "View as table"}</button>` : null}
+      <button type="button" class="btn small quiet" onClick=${png} data-test="export-png">Export PNG</button>
+      <button type="button" class="btn small quiet" onClick=${csv} data-test="export-csv">Export CSV</button>
+    </div>`;
 }
 
 // Whether an alert is one of the alerts of a clicked point or cell: the same id, else the same column, metric,

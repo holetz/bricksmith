@@ -1,7 +1,29 @@
 // The guided settings form: one field set per settings kind, built into the JSON body the routes already take. The raw
 // JSON stays one toggle away ("advanced"); both views edit the same value.
 import { html } from "./lib.js";
-import { label } from "./format.js";
+import { label, words } from "./format.js";
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+// A value as `{green: 0.1, red: 0.3}`, with what differs from `against` in bold.
+export function Body({ value, against }) {
+  if (value === null || value === undefined) return html`<span>the default</span>`;
+  if (typeof value !== "object") return same(value, against) ? html`${String(value)}` : html`<strong>${String(value)}</strong>`;
+  const base = against && typeof against === "object" ? against : {};
+  return html`{${Object.entries(value).map(([k, v], i) => html`${i ? ", " : ""}${k}: <${Body} value=${v} against=${base[k]} />`)}}`;
+}
+
+// The value in effect beside the proposed one.
+export function Compare({ current, proposed, testid }) {
+  return html`<div class="compare" data-test=${testid}>
+    <div><h5>In effect</h5><code><${Body} value=${current} against=${current} /></code></div>
+    <div class="proposed"><h5>Proposed</h5><code><${Body} value=${proposed} against=${current} /></code></div></div>`;
+}
+
+const DIRECTION = { relax: ["yellow", "Relaxes"], tighten: ["green", "Tightens"] };
+export function Direction({ value }) {
+  const [color, text] = DIRECTION[value] || ["", words(value || "pending")];
+  return html`<span class=${"tag kind " + color}>${text}</span>`;
+}
 
 const CRITICALITIES = ["low", "medium", "high", "critical"];
 const DIRECTIONS = ["higher", "lower", "both"];

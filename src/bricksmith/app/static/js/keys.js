@@ -45,7 +45,7 @@ export function Help({ onClose }) {
   return html`<div class="overlay" data-test="help" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts"
       onClick=${onClose}>
     <div class="dialog" onClick=${(e) => e.stopPropagation()}>
-      <header><h3>Keyboard shortcuts</h3>
+      <header><h2>Keyboard shortcuts</h2>
         <button type="button" class="btn" ref=${close} onClick=${onClose}>Close</button></header>
       <table><tbody>${SHORTCUTS.map(([keys, what]) => html`<tr><th scope="row"><kbd>${keys}</kbd></th><td>${what}</td></tr>`)}</tbody></table>
       <p class="hint">Shortcuts are off while you type in a field.</p>

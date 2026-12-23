@@ -3,7 +3,7 @@ type: how-to
 title: "Monitoring workspace app"
 description: "How to run the monitoring workspace app locally or as a Databricks App, decide on alerts, change parameters, cache reads and add the optional Lakebase accelerator."
 resource: "src/bricksmith/app/**"
-timestamp: "2026-11-30T12:00:00-03:00"
+timestamp: "2026-12-22T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -26,17 +26,32 @@ row built by the same functions as the matching CLI verb, so the run stays the o
 
 The page is a set of Preact components (with `htm`) and an Apache ECharts chart, vendored as pinned files under
 `src/bricksmith/app/static/vendor/` so the wheel needs no JavaScript build step and the page loads nothing from another
-origin ([decision 0028](../decisions/0028-vendored-no-build-interface-libraries.md)). The overview is a card per dataset
-and per model version above a sortable table; a card opens the detail, whose tabs (Series, Alerts, Runs, and Marks,
-Settings or Replay where they apply) live in the URL hash, so a link opens the same view and the back button works. The
+origin ([decision 0028](../decisions/0028-vendored-no-build-interface-libraries.md)). The top bar switches
+between the monitors, each with its own overview (`#/stability`, `#/model`):
+
+- **Stability** opens with key figures and a filter card: the state, and the domain, criticality and owner when the runs
+  record them. **Catalog** walks from the catalog to the schema, the table and its columns, each with the worst light
+  below it; picking one shows its readings, the last periods and its open alerts at the side. **List** is the same
+  datasets as a sortable table, and both export as CSV.
+- **Model monitoring** has one button per model version, then its figures, the metric families, a table with the value,
+  light, periods in a row outside green and rule of each metric, and the open alerts of that version.
+
+**Open dataset** (or **Open the model**) leads to the detail. Its head carries the state, criticality, domain and gate as
+tags and the actions; its tabs (Series, Alerts, Runs, and Marks, Settings or Replay where they apply) live in the URL
+hash, so a link opens the same view and the back button works. The
 blocks of a detail load in parallel behind skeletons, the page refreshes every 60 seconds (`/?refresh=<seconds>` changes
-it) and pauses while the tab is hidden, timestamps show in your browser's time zone with the ISO value as the tooltip,
+it) and pauses while the tab is hidden, a read cut by the network is asked once more, timestamps show in your browser's time zone with the ISO value as the tooltip,
 and the theme follows your system with a toggle.
+
+Colours, sizes and corners come from the project's design tokens: `static/tokens.css` is a copy of
+`.design/build/tokens.css`, and `app.css` names only those values, except the chart series, which keep a palette chosen
+to stay apart for colour-blind readers. The project portal reads the same two files, so a screen looks the same in both.
+A light is always a word on a colour: **Critical**, **Attention** and **Up to date**.
 
 ### The charts
 
 The Series tab draws everything from the series the page already reads; it adds no query. Three views share one set of
-filters (a column, and searchable multi-selects for metrics, segments and, for a model, versions). A filter you have
+filters (a column, and boxes that open a searchable list of metrics, segments and, for a model, versions). A filter you have
 not picked defaults to a value that has points under the filters before it (the first column, then the first metric and
 segment, then the latest version), so the tab opens on a drawn series:
 
@@ -44,12 +59,14 @@ segment, then the latest version), so the tab opens on a drawn series:
   green and red limits as dashed lines and the trend band as a shaded area. A tooltip shows the period, value, limits,
   light, mark and the decision taken; the slider and the mouse wheel zoom; the legend toggles each element. Ticking
   several segments, metrics or versions draws one line each, so you can compare them.
-- **Heatmap:** the light of each column (or, for one column, each segment) in each period for the chosen metric; a cell
+- **Heat map:** the light of each column (or, for one column, each segment) in each period for the chosen metric; a cell
   holds the worst light of the points it covers, and a click on it opens that series.
-- **Period comparison:** two periods side by side for the chosen column and metric across segments, with the difference.
+- **Compare periods:** two periods side by side for the chosen column and metric across segments, with the difference.
 
 A click on a point of the series chart opens the Alerts tab narrowed to the alerts of that series and period (a chip
-says so, and "Show all alerts" clears it). Every chart can be viewed as a table with the same data, and exported as a
+says so, and "Show all alerts" clears it). Beside the chart, a card sums up the latest period (its alerts and the metric by segment) and
+another lists the marks in force; below, a table gives every column (or version) in that period with its values, trend
+and alert. Every chart can be viewed as a table with the same data, and exported as a
 PNG picture or as a CSV file of the table. Colours come from the page's theme, so both themes apply; a chart is a
 summary for the eye and the table view is its accessible twin.
 
@@ -127,8 +144,8 @@ The Alerts tab is built to clear dozens of alerts in a sitting:
 - **Keyboard**: `j`/`k` move, `x` selects, `i` ignore, `s` snooze, `c` close, `a` analysis (each sets the action and
   moves to the reason, which is always required), `/` searches, `?` lists them. Shortcuts are off while you type in a
   field.
-- **Side panel**: a click opens the alert's message, the timeline of its decisions and its series focused on the
-  alert's period; `Esc` closes it.
+- **Side panel**: a click opens the alert in focus: its message, its series up to the alert's period with the limits, and
+  the timeline of its decisions; `Esc` closes it.
 - **Immediate feedback**: a decision shows as pending at once. If the server answers `409` the newer decision replaces
   it and a notice names it; on any other error the row returns to what it was and the message is shown. Only the
   alerts, the actions and the status are read again, not the whole detail. A selection of more than 200 alerts is sent
@@ -177,7 +194,8 @@ and column, persistence counts, owner and criticality, notify on or off) start f
 the field it names. **Preview** reads as the value in effect against the proposed one, a diff, the direction (a relax
 says it needs an approver), the colors changed and the alerts opened and closed as lists, and draws the series chart
 with the proposed green and red limits as dotted lines and a ring around the points whose light would change. Proposals
-waiting for approval are cards with **Approve** and **Reject**; the server's refusal of the author (`403`) shows on the
+waiting for approval come first, each with the value in effect beside the proposed one (what changes is in bold),
+**Approve** and **Reject**; the server's refusal of the author (`403`) shows on the
 card. The history is a timeline.
 Reads need only `SELECT` on the table; `GET /api/settings?monitor=<monitor>&name=<entity>` returns the same lists.
 Without `--settings-table` the panel is hidden and the routes answer `404`. See

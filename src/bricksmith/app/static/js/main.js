@@ -2,16 +2,16 @@
 // (escaped by Preact), never as markup.
 import { html, render, useState, useEffect, useRef } from "./lib.js";
 import { useResource } from "./ui.js";
-import { Overview } from "./overview.js";
+import { Overview, entities } from "./overview.js";
 import { Detail } from "./detail.js";
 import { localDateTime } from "./format.js";
 
-const KINDS = ["stability", "model"];
+const KINDS = { stability: "Stability", model: "Model monitoring" };
 
-// The route lives in the hash: "#/" is the overview, "#/<monitor>/<name>/<tab>" a detail.
+// The route lives in the hash: "#/" is the first monitor's overview, "#/<monitor>" another's, "#/<monitor>/<name>/<tab>" a detail.
 function parse() {
-  const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  return parts.length >= 2 && KINDS.includes(parts[0]) ? { kind: parts[0], name: parts[1], tab: parts[2] || "series" } : null;
+  const [kind, name, tab] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
+  return Object.hasOwn(KINDS, kind || "") ? { kind, name: name || "", tab: tab || "series" } : { kind: "", name: "", tab: "series" };
 }
 const link = (kind, name, tab) => "#/" + [kind, name, tab].filter(Boolean).map(encodeURIComponent).join("/");
 
@@ -67,30 +67,37 @@ function App() {
     else if (policy.error && !retried.current) { retried.current = true; policy.reload(); }
   }, [policy.data, policy.error]);
   useEffect(() => { if (overview.data) setLoaded(new Date().toISOString()); }, [overview.data]);
-  useEffect(() => { setNotice({ kind: "", text: "" }); }, [route && route.kind, route && route.name]);
+  useEffect(() => { setNotice({ kind: "", text: "" }); }, [route.kind, route.name]);
 
   const onError = (text) => setNotice({ kind: "error", text: text || "" });
   const onInfo = (text) => setNotice({ kind: "info", text });
-  const open = (row) => { location.hash = link(row.monitor, row.name); };
+  const served = overview.data ? Object.keys(KINDS).filter((k) => k in overview.data.monitors) : Object.keys(KINDS);
+  const kind = route.kind || served[0] || "stability";
+  const nav = {
+    title: KINDS[kind], crumbs: [{ text: "Monitoring" }, { text: KINDS[kind] }],
+    href: (name, tab) => (name ? link(kind, name, tab) : kind === served[0] ? "#/" : link(kind)),
+  };
+  const known = overview.data && route.name ? entities(overview.data.monitors).filter((r) => r.monitor === kind && r.name === route.name) : [];
+  const main = useRef(null);
+  useEffect(() => { if (main.current) main.current.scrollTop = 0; }, [kind, route.name]);
 
   return html`
     <header class="app-header">
-      <h1>Monitoring workspace</h1><span class="scope">${route ? route.kind + " · " + route.name : "all monitors"}</span>
+      <strong>Monitoring workspace</strong>
+      <nav class="app-nav" aria-label="Monitors">${served.map((k) => html`<a href=${k === served[0] ? "#/" : link(k)}
+        aria-current=${k === kind ? "page" : null}>${KINDS[k]}</a>`)}</nav>
       <span class="spacer"></span>
-      <span class="fresh" data-test="freshness">${loaded ? html`Updated <time datetime=${loaded} title=${loaded}>${localDateTime(loaded)}</time>` : "Loading…"}
-        · refreshes every ${seconds} s</span>
-      <button type="button" class="btn" onClick=${refresh}>Refresh</button>
-      <button type="button" class="btn" onClick=${toggle} aria-pressed=${theme === "dark"} data-test="theme">
+      <span class="fresh" data-test="freshness">${loaded ? html`Updated <time datetime=${loaded} title=${loaded}>${localDateTime(loaded)}</time>` : "Loading…"} · refreshes every ${seconds} s</span>
+      <button type="button" class="bar-btn" onClick=${refresh}>Refresh</button>
+      <button type="button" class="bar-btn" onClick=${toggle} aria-pressed=${theme === "dark"} data-test="theme">
         ${theme === "dark" ? "Light theme" : "Dark theme"}</button>
     </header>
-    <main class="page">
+    <main class="page" ref=${main}>
       <p class=${notice.kind === "error" ? "banner" : "hint"} role=${notice.kind === "error" ? "alert" : "status"} id="notice"
         data-test="notice">${notice.text}</p>
-      ${overview.error && !overview.data ? html`<p class="banner" role="alert">${overview.error}</p>` : null}
-      ${route ? html`<${Detail} kind=${route.kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
-          theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} go=${(tab) => { location.hash = link(route.kind, route.name, tab); }}
-          back=${() => { location.hash = "#/"; }} key=${route.kind + "/" + route.name} />`
-        : html`<${Overview} resource=${overview} open=${open} />`}
+      ${route.name ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
+          theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} nav=${nav} rows=${known} key=${kind + "/" + route.name} />`
+        : html`<${Overview} kind=${kind} resource=${overview} nav=${nav} key=${kind} />`}
     </main>`;
 }
 

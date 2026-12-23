@@ -33,7 +33,7 @@ export function heatmapOption(model, t) {
   const colour = { 0: t.surface2, 1: t.green, 2: t.yellow, 3: t.red };
   return {
     animation: false,
-    grid: { left: 110, right: 24, top: 16, bottom: 72 },
+    grid: { left: 110, right: 24, top: 16, bottom: 88 },
     tooltip: {
       formatter: (p) => {
         const esc = (v) => window.echarts.format.encodeHTML(String(v));
@@ -46,13 +46,13 @@ export function heatmapOption(model, t) {
     yAxis: { type: "category", data: model.rows, inverse: true, splitArea: { show: true }, axisLabel: { color: t.muted } },
     visualMap: {
       type: "piecewise", orient: "horizontal", left: "center", bottom: 0, dimension: 2, textStyle: { color: t.text },
-      pieces: [{ value: 3, label: "▲ Red", color: colour[3] }, { value: 2, label: "◆ Yellow", color: colour[2] },
-        { value: 1, label: "● Green", color: colour[1] }, { value: 0, label: "No rule", color: colour[0] }],
+      pieces: [{ value: 3, label: "▲ Critical", color: colour[3] }, { value: 2, label: "◆ Attention", color: colour[2] },
+        { value: 1, label: "● Up to date", color: colour[1] }, { value: 0, label: "No rule", color: colour[0] }],
     },
     series: [{
       name: "Light", type: "heatmap",
-      data: model.cells.map((c) => ({ value: [c.x, c.y, c.rank], cell: c })),
-      label: { show: true, color: "#fff", fontSize: 12, formatter: (p) => SYMBOL[p.value[2]] },
+      data: model.cells.map((c) => ({ value: [c.x, c.y, c.rank], cell: c, label: { color: c.rank === 3 ? t.onRed : t.onLight } })),
+      label: { show: true, fontSize: 12, formatter: (p) => SYMBOL[p.value[2]] },
       itemStyle: { borderColor: t.surface, borderWidth: 2 },
       emphasis: { itemStyle: { borderColor: t.text, borderWidth: 2 } },
     }],

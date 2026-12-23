@@ -238,7 +238,7 @@ in both themes.
 ## Stability and model monitoring panels
 
 Two built-in panels bring the [monitoring app](monitoring-app.md) into the portal without forking it: **Stability**
-(section Engineering, one card per dataset) and **Model monitoring** (section MLOps, one card per model version). Each
+(section Engineering, from the catalog to the column) and **Model monitoring** (section MLOps, by model version). Each
 opens the app's own pages: the overview, then a detail with the Series, Alerts, Runs, Marks (stability), Parameters and
 Replay (model) tabs, at `#/stability/<name>~<tab>` and `#/model-monitoring/<name>~<tab>`. The portal mounts the same
 routes the app serves, at `/api/monitoring`, so every behavior of the app (the acceptance window, bulk decisions, the

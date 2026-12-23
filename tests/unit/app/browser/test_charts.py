@@ -35,12 +35,20 @@ def _wait(session: Session, condition: str, selector: str = CHART) -> None:
     )
 
 
+def _unfold(session: Session, name: str) -> Any:  # noqa: ANN401 - a locator
+    """Open the list of a multi-select filter and return the filter."""
+    box = session.page.locator(f"[data-test=filter-{name}]")
+    box.locator("summary").click()
+    return box
+
+
 def _pick(session: Session, name: str, value: str, off: str = "") -> None:
     """Tick ``value`` in a multi-select filter, then untick ``off``."""
-    box = session.page.locator(f"[data-test=filter-{name}]")
+    box = _unfold(session, name)
     box.get_by_label(value, exact=True).check()
     if off:
         box.get_by_label(off, exact=True).uncheck()
+    session.page.keyboard.press("Escape")
 
 
 def _open(session: Session, harness: Harness, tab: str = "series", entity: str = "stability/orders") -> None:
@@ -146,7 +154,7 @@ def test_several_metrics_of_one_column_are_compared_with_a_search_to_narrow_the_
     _pick(session, "metric", "median")
     _wait(session, "series.length === 2")
     assert sorted(s["name"] for s in _option(session)["series"]) == ["Median", "Psi"]
-    box = session.page.locator("[data-test=filter-segment]")
+    box = _unfold(session, "segment")
     box.get_by_role("searchbox").fill("we")
     expect(box.get_by_label("web", exact=True)).to_be_visible()
     expect(box.get_by_label("store", exact=True)).to_have_count(0)
@@ -156,7 +164,7 @@ def test_several_metrics_of_one_column_are_compared_with_a_search_to_narrow_the_
 
 def test_a_model_draws_one_line_per_version(session: Session, harness: Harness) -> None:
     _open(session, harness, entity="model/churn")
-    box = session.page.locator("[data-test=filter-version]")
+    box = _unfold(session, "version")
     expect(box.get_by_label("v3", exact=True)).to_be_checked()  # the latest version is the default
     assert _option(session)["yAxis"][0]["name"] == "Auc"
     box.get_by_label("v2", exact=True).check()
@@ -244,6 +252,26 @@ def test_the_heatmap_rows_can_be_the_segments_of_one_column(session: Session, ha
     assert _option(session, HEAT)["yAxis"][0]["data"] == ["(overall)", "store", "web"]
 
 
+def test_the_latest_period_is_summed_up_beside_the_chart_and_column_by_column_below(
+    session: Session, harness: Harness
+) -> None:
+    page = session.page
+    _open(session, harness)
+    incident = page.locator("[data-test=incident]")
+    expect(incident).to_contain_text("Period 2026-01")
+    expect(incident).to_contain_text("1 alert")
+    expect(incident).to_contain_text("Psi by segment")
+    rows = page.locator("[data-test=columns-table] tbody tr")
+    expect(rows).to_have_count(2)
+    expect(rows.first).to_contain_text("amount")  # the worst column first
+    expect(rows.first.locator(".value.red")).to_have_text("0.31")
+    expect(rows.first).to_contain_text("open · critical")
+    rows.filter(has_text="country").get_by_role("button").click()
+    expect(page.locator("[data-test=filter-column]")).to_have_value("country")
+    incident.get_by_role("button", name="Triage the period").click()
+    expect(page.locator("[data-test=alerts-table] tbody tr")).to_have_count(1)
+
+
 PERIODS = "[data-test=periods]"
 
 
@@ -278,7 +306,7 @@ def test_a_click_on_a_red_point_opens_the_alerts_of_that_series_and_period(sessi
     expect(page.locator("[data-test=alerts-scope]")).to_contain_text("amount · psi · 2026-01")
     rows = page.locator("[data-test=alerts-table] tbody tr")
     expect(rows).to_have_count(1)
-    expect(rows.first).to_contain_text("orders|amount|psi|2026-01")
+    expect(rows.first).to_have_attribute("data-id", "orders|amount|psi|2026-01")
     page.get_by_role("button", name="Show all alerts").click()
     expect(rows).to_have_count(2)
     session.shot("alerts-after-click")

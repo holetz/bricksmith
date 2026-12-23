@@ -149,6 +149,10 @@ def test_a_relax_proposal_waits_its_author_cannot_approve_it_and_another_user_ca
     card = page.locator("[data-test=proposal-card]")
     expect(card).to_have_count(1)
     expect(card).to_contain_text("amount-psi")
+    panes = card.locator(".compare > div")
+    expect(panes.nth(0)).to_contain_text("red: 0.25")
+    expect(panes.nth(1)).to_contain_text("red: 0.4")
+    expect(panes.nth(1).locator("strong")).to_have_text(["0.4"])  # only what changes is in bold
     expect(card.locator("[data-test=own-proposal]")).to_be_visible()
     card.locator("[data-test=card-reason]").fill("mine")
     card.get_by_role("button", name="Approve").click()

@@ -73,8 +73,8 @@ export function seriesOption(entries, metric, t, overlay) {
   return {
     animation: false,
     color: t.series,
-    legend: { data: legend, top: 0, textStyle: { color: t.text }, inactiveColor: t.muted },
-    grid: { left: 64, right: 24, top: 40, bottom: 84 },
+    legend: { type: "scroll", data: legend, left: 0, right: 0, bottom: 0, itemWidth: 18, itemGap: 18, textStyle: { color: t.muted, fontSize: 12 }, inactiveColor: t.border },
+    grid: { left: 52, right: 16, top: 34, bottom: 108 },
     tooltip: {
       trigger: "axis",
       formatter: (params) => {
@@ -99,7 +99,7 @@ export function seriesOption(entries, metric, t, overlay) {
       axisLabel: { color: t.muted }, axisLine: { lineStyle: { color: t.border } }, nameTextStyle: { color: t.muted } },
     yAxis: { type: "value", scale: true, name: label(metric || "value"), nameTextStyle: { color: t.muted },
       axisLabel: { color: t.muted }, splitLine: { lineStyle: { color: t.border } } },
-    dataZoom: [{ type: "inside" }, { type: "slider", height: 22, bottom: 10, borderColor: t.border, textStyle: { color: t.muted }, showDataShadow: true,
+    dataZoom: [{ type: "inside" }, { type: "slider", height: 16, bottom: 34, borderColor: t.border, textStyle: { color: t.muted }, showDataShadow: true,
       backgroundColor: t.surface2, fillerColor: t.band, dataBackground: { lineStyle: { color: t.muted }, areaStyle: { color: t.border } },
       selectedDataBackground: { lineStyle: { color: t.accent }, areaStyle: { color: t.band } } }],
     series,

@@ -16,12 +16,13 @@ from bricksmith.app.server import create_app
 
 HOST = "localhost:8765"
 STATIC = files("bricksmith.app") / "static"
+ROOT = Path(__file__).resolve().parents[3]
 JS = Path(str(STATIC.joinpath("js")))
 MODULES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
 VIEWS = (
     *("alerts", "api", "charts/core", "charts/filters", "charts/heatmap", "charts/periods", "charts/series-chart"),
-    *("detail", "format", "keys", "lib", "main", "marks", "overview", "panel", "queue", "replay", "runs", "series"),
-    *("settings-form", "settings-preview", "settings", "ui"),
+    *("detail", "format", "keys", "lib", "main", "marks", "overview", "panel", "queue", "readings", "replay", "runs"),
+    *("series", "settings-form", "settings-preview", "settings", "ui"),
 )
 
 
@@ -41,6 +42,7 @@ def test_the_page_and_its_assets_are_served_from_the_package() -> None:
     vendored = ("vendor/echarts.min.js", "vendor/htm-preact-standalone.module.js")
     assets = [
         ("app.css", "text/css"),
+        ("tokens.css", "text/css"),
         *[(v, "javascript") for v in vendored],
         *[(f"js/{n}", "javascript") for n in MODULES],
     ]
@@ -93,8 +95,22 @@ def test_the_stylesheet_is_a_design_system_with_two_themes() -> None:
     for token in ("--bg", "--surface", "--text", "--space-3", "--radius", "--green", "--yellow", "--red"):
         assert token + ":" in css
     assert ':root[data-theme="dark"]' in css and "prefers-color-scheme: dark" in css and "prefers-reduced-motion" in css
-    for part in (".badge", ".card", ".tabs", ".skeleton", "position: sticky"):
+    for part in (".app-header", ".badge", ".card", ".tabs", ".skeleton", "position: sticky"):
         assert part in css
+
+
+def test_the_tokens_are_the_design_build_and_the_stylesheet_names_no_colour_of_its_own() -> None:
+    built = (ROOT / ".design" / "build" / "tokens.css").read_text(encoding="utf-8")
+    assert STATIC.joinpath("tokens.css").read_text(encoding="utf-8") == built, (
+        "copy .design/build/tokens.css to src/bricksmith/app/static/tokens.css after `cq design build`"
+    )
+    css = STATIC.joinpath("app.css").read_text(encoding="utf-8")
+    colours = [line.strip() for line in css.splitlines() if re.search(r"#[0-9a-fA-F]{3,8}\b", line)]
+    assert colours and all(line.startswith("--series-") for line in colours), colours
+    named = set(re.findall(r"var\((--design-[\w-]+)\)", css))
+    assert named <= set(re.findall(r"(--design-[\w-]+):", built))
+    page = STATIC.joinpath("index.html").read_text(encoding="utf-8")
+    assert page.index("/static/tokens.css") < page.index("/static/app.css")
 
 
 @pytest.mark.skipif(shutil.which("node") is None, reason="node is not installed")
