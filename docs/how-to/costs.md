@@ -38,7 +38,9 @@ the budget month read `at least`, in the screen and in the panel's summary. No b
 a money budget over usage that is unpriced or in another currency: it reads `not known`, and the panel is `unknown`
 unless a limit is already over or forecast to be. A cut list of failed runs (more than 50) reads `at least` too. The failed
 runs' share of the cost and the top consumers' share column appear only when both sides are whole: the list of failed
-runs is not cut, and no usage is unpriced or in another currency. Runs with no billed usage read `not billed`. When the warehouse says a result
+runs is not cut, and no usage is unpriced or in another currency. Runs with no billed usage read `not billed`. A job with
+no usage priced in the shown currency reads `no list price`, or the currency it is priced in, and never a cost of zero; the spend
+of failed runs is shown in DBU when none of them has a price. When the warehouse says a result
 is cut (truncated, or in more than one chunk), the panel shows no figure and says why: only one chunk is read.
 
 Money is the **list price** (`system.billing.list_prices`) of each DBU, never an invoice. A usage row without a list
@@ -47,7 +49,9 @@ by hours, so recent figures can still grow.
 
 An overview is cached for five minutes per window so the tray's polling does not keep a warehouse running; **Read
 again** reads past the cache. The summary is `attention` while month to date is over a declared budget or the forecast
-exceeds it, and that alert is also one item of the inbox.
+exceeds it, and that alert is also one item of the inbox. A money limit with nothing priced to compare reads `not
+measured` and the panel is `unknown`, while a DBU limit keeps its own answer. When no job of the project is found, the
+summary says that nothing was read.
 
 Every statement the screen issues is bounded to 120 seconds: past that the portal cancels it on the warehouse and the
 panel is `unknown` with `billing query timed out after 120 s (cancelled); narrow the window or try again`. Pick a

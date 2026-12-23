@@ -213,6 +213,7 @@ def test_a_model_no_rule_judged_reads_unknown_never_ok(
     expect(figures).not_to_contain_text("monitoring", use_inner_text=True)
     expect(figures).not_to_contain_text("attention", use_inner_text=True)
     expect(page.page.locator("[data-test=unjudged]")).to_contain_text("2 of 2 models", use_inner_text=True)
+    page.expect_nav_states({"models": "unknown"})
 
 
 def test_an_empty_filter_says_unjudged_models_may_belong_there(page: Page, models_portal: ModelsHarness) -> None:

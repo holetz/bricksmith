@@ -134,7 +134,8 @@ def test_a_history_that_cannot_be_read_leaves_no_figure_looking_exact(page: Page
     expect(figures).not_to_contain_text("Latest refresh failed", use_inner_text=True)
     expect(figures).not_to_contain_text("Refreshing now", use_inner_text=True)
     expect(page.page.locator("[data-test=unread]")).to_contain_text("1 of 2 semantic models", use_inner_text=True)
-    expect(page.page.locator("[data-test=summary-text]")).to_have_count(0)
+    expect(page.page.locator("[data-test=summary-text]")).to_contain_text("(0 failed, 1 could not be read: Costs)")
+    page.shot("bi-unread")
 
 
 def test_an_unreadable_table_leaves_no_stale_figure_looking_exact(page: Page, bi_portal: BIHarness) -> None:
@@ -147,7 +148,7 @@ def test_an_unreadable_table_leaves_no_stale_figure_looking_exact(page: Page, bi
     expect(figures).to_contain_text("Source tables read\n1", use_inner_text=True)
     expect(figures).not_to_contain_text("stale", ignore_case=True, use_inner_text=True)
     expect(page.page.locator("[data-test=unread-tables]")).to_be_visible()
-    expect(page.page.locator("[data-test=summary-text]")).to_have_count(0)
+    expect(page.page.locator("[data-test=summary-text]")).to_contain_text("1 with a source that could not be read")
 
 
 def test_a_stale_count_beside_an_unread_source_is_a_floor(page: Page, bi_portal: BIHarness) -> None:

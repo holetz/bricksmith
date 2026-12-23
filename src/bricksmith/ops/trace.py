@@ -278,11 +278,12 @@ def critical_path(trace: Trace) -> list[str]:
 
 
 def progress(trace: Trace) -> dict[str, int]:
-    """Return ``done``/``total`` and the ``failed``, ``blocked``, ``running`` and ``pending`` counts."""
+    """Return ``total``, ``done`` (finished in any way) and the count of every state but ``succeeded``."""
     states = [t.state for t in trace.tasks]
     return {
         "total": len(states), "done": sum(s in DONE for s in states), "failed": states.count("failed"),
         "blocked": states.count("blocked"), "running": states.count("running"), "pending": states.count("pending"),
+        "skipped": states.count("skipped"), "not-run": states.count("not-run"),
     }  # fmt: skip
 
 

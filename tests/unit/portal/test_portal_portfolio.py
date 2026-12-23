@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, cast
 
@@ -239,7 +240,31 @@ def test_the_git_store_fallback_has_no_dates(tmp_path: Path) -> None:
 def test_summary_counts_members_at_risk(portal_portfolio_ctx: PortalContext) -> None:
     summary = panel_over(FakeWork()).summary(portal_portfolio_ctx)
     assert (summary.state, summary.waiting) == ("attention", 1)
-    assert summary.text == "2 epics · 1 spec at risk"
+    assert summary.text == "2 epics · 1 spec at risk · 1 could not be read"
+
+
+def test_an_epic_whose_own_end_is_after_its_target_is_past_target(portal_portfolio_ctx: PortalContext) -> None:
+    class Calm(FakeWork):
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            return replace(
+                found, members=(EpicMember("S1", "Board", spec="11", group=1, status="open", stage="ready"),)
+            )
+
+    def health(*nodes: ScheduleNode) -> dict[str, str]:
+        return panel_over(Calm(nodes=nodes)).portfolio(portal_portfolio_ctx, {})["rows"][0]["health"]
+
+    epic = ScheduleNode("10", target="2026-02-15", end="2026-03-10", title="Portal epic")
+    member = ScheduleNode("11", start="2026-01-05", end="2026-02-10", title="Board")
+    own = health(epic, member)
+    assert (own["key"], own["label"]) == ("late", "Past target")
+    assert own["reason"] == "the epic ends 2026-03-10, after the target 2026-02-15"
+    assert health(epic)["key"] == "late"  # no member has a date
+    late_member = health(epic, replace(member, end="2026-03-20"))
+    assert late_member["reason"] == "specs end 2026-03-20, after the target 2026-02-15"
+    assert health(replace(epic, end="2026-02-15"), member)["key"] == "clear"
+    summary = panel_over(Calm(nodes=(epic, member))).summary(portal_portfolio_ctx)
+    assert summary.text == "2 epics · 0 specs at risk · 1 past target · 1 could not be read"
 
 
 def test_availability_reports_a_project_without_a_store(

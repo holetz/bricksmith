@@ -74,7 +74,7 @@ function Figures({ data }) {
   const total = data.dimensions.length;
   const done = data.dimensions.filter((d) => d.state === "proven").length;
   const open = total - done;
-  const items = data.deliveries.milestones ? data.deliveries.items : [];
+  const items = data.deliveries.unmeasured ? [] : data.deliveries.items;
   const late = items.filter((d) => d.state === "late" || d.state === "overdue").length;
   const uncaused = items.filter((d) => d.uncaused).length;
   const periods = data.revisions.tables.flatMap((t) => t.periods);
@@ -134,14 +134,14 @@ function Revisions({ data }) {
   <//>`;
 }
 
-// Without a milestones file no delivery can be judged: the deadlines are listed and the outcome is named as unmeasured.
+// Without a milestones file, or with one that is not there, no delivery can be judged: the deadlines are listed and the outcome is named as unmeasured.
 function Deliveries({ data }) {
-  const read = Boolean(data.milestones);
+  const read = !data.unmeasured;
   const unmeasured = html`<span class="muted">not measured</span>`;
   return html`<${Card} flush title="Deliveries" note="deadline, delay and cause" data-test="deliveries">
-    <p class="pad note">Milestone entries: ${data.milestones ? html`<code>${data.milestones}</code>` : "none declared"}</p>
+    <p class="pad note">Milestone entries: ${data.milestones ? html`<code>${data.milestones}</code>${read ? "" : " (file not found)"}` : "none declared"}</p>
     <${Table} rows=${data.items} rowKey=${(d) => `${d.period}/${d.milestone}`}
-      rowProps=${(d) => ({ "data-test": "delivery", "data-period": d.period, "data-milestone": d.milestone, "data-state": read ? d.state : "unmeasured" })}
+      rowProps=${(d) => ({ "data-test": "delivery", "data-period": d.period, "data-milestone": d.milestone, "data-state": d.state })}
       columns=${[
         { key: "milestone", label: "Milestone", render: (d) => html`<strong>${d.milestone}</strong><span class="sub">period ${d.period}</span>` },
         { key: "deadline", label: "Deadline", className: "num" },

@@ -102,7 +102,8 @@ none. The screen says which rule applies below the task table.
 
 The summary is `attention` while a run failed in the last 24 hours or a task is **stuck**
 — running for more than twice its expected duration and at least an hour — and each of those is an inbox item;
-`running` while the latest run runs; `ok` otherwise. The equivalent command is
+`running` while the latest run runs; `ok` otherwise. Its text counts the latest run as the screen does: the tasks that
+ran (succeeded or failed) of the total, then the failed and the blocked ones when there are any. The equivalent command is
 `bricksmith portal panels --panel runs --project <dir>`.
 
 ## The Jobs screen

@@ -205,13 +205,7 @@ export default function BI({ panel, view, tick }) {
   const writes = Boolean(portal.data && !portal.data.read_only && (panel.writes || []).includes("refresh"));
   const count = (resource, key) => (resource.data && !resource.data.reason ? resource.data[key].length : undefined);
   const declared = semantic.data && !semantic.data.reason;
-  // The panel's own summary counts what was not read as not stale and not failed: it is shown only over whole reads.
-  const unsure = [
-    catalog.data && maybeStale(catalog.data.dashboards) ? "source tables" : "",
-    declared && semantic.data.models.some((m) => m.error) ? "refresh histories" : "",
-  ].filter(Boolean);
-  let lead = "";
-  if (catalog.data && semantic.data) lead = unsure.length ? `Some ${unsure.join(" and ")} could not be read.` : undefined;
+  const lead = catalog.data && semantic.data ? undefined : ""; // the panel's summary, once both reads are here
   // Without the portal's mode no button is offered, and the screen says why.
   const refused = !portal.data && portal.error && (panel.writes || []).includes("refresh");
   return html`<div class="bi stack" data-test="bi">

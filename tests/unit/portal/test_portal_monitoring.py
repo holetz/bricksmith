@@ -147,7 +147,7 @@ def test_stability_summary_is_critical_with_the_counts_and_the_inbox_lists_what_
 def test_model_summary_takes_the_latest_period_of_each_version(tmp_path: Path, portal_monitoring_sql: Sql) -> None:
     summary = MODELS.summary(_ctx(tmp_path))
     assert summary.state == "critical"  # the lights are yellow, but one critical alert is open
-    assert summary.text == "2 models: 0 red, 2 yellow, 1 critical alert"
+    assert summary.text == "2 model versions: 0 red, 2 yellow, 1 critical alert"
     rows = {r["name"]: r["state"] for r in MODELS.reads()["status"](_ctx(tmp_path), {})["entities"]}
     assert rows == {"churn": "attention", "fraud": "attention"}  # churn v3's latest period is yellow, fraud has errors
 
@@ -164,6 +164,44 @@ def test_a_healthy_estate_is_ok_and_waits_for_no_one(tmp_path: Path, monkeypatch
     monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
     summary = STABILITY.summary(_ctx(tmp_path))
     assert (summary.state, summary.waiting, summary.text) == ("ok", 0, "1 datasets: 0 red, 0 yellow")
+
+
+@pytest.mark.parametrize("panel", [STABILITY, MODELS], ids=["stability", "model"])
+@pytest.mark.parametrize("word", ["no_rule", None, "", "chartreuse"])
+def test_an_entity_no_rule_judged_is_unknown_in_both_monitors(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    panel: Any,  # noqa: ANN401
+    word: str | None,
+) -> None:
+    kind = "stability" if panel is STABILITY else "model"
+    lights: list[str | None] = [word]
+
+    class Quiet:
+        def status(self) -> list[dict[str, Any]]:
+            if kind == "stability":
+                return [{"dataset": f"d{n}", "status": light} for n, light in enumerate(lights)]
+            return [
+                {"model": f"m{n}", "model_version": "1", "monitoring_period": "2026-01", "light": light, "errors": 0}
+                for n, light in enumerate(lights)
+            ]
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            return []
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {kind: Quiet()})
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
+    noun = "datasets" if kind == "stability" else "model versions"
+    assert [e["state"] for e in monitoring.entities(kind, Quiet().status())] == ["unknown"]
+    alone = panel.summary(_ctx(tmp_path))
+    assert (alone.state, alone.text) == ("unknown", f"1 {noun}: 0 red, 0 yellow, 1 not judged by a rule")
+    lights.append("green")
+    beside = panel.summary(_ctx(tmp_path))
+    assert (beside.state, beside.text) == ("ok", f"2 {noun}: 0 red, 0 yellow, 1 not judged by a rule")
+    lights.append("red")
+    assert panel.summary(_ctx(tmp_path)).state == "critical"
+    lights.clear()
+    assert panel.summary(_ctx(tmp_path)).state == "unknown"
 
 
 def _portal(tmp_path: Path, **options: Any) -> TestClient:  # noqa: ANN401

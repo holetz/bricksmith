@@ -18,6 +18,7 @@ from bricksmith.portal.panel import PortalContext, check
 from bricksmith.portal.panels.bi import BI, PANEL, semantic_provider, settings_of
 from bricksmith.portal.registry import BUILTINS, Registry
 from tests.unit.portal.test_portal_bi_dashboards import Fake as FakeWorkspace
+from tests.unit.portal.test_portal_bi_dashboards import serialized
 
 SEMANTIC = {
     "provider": "powerbi", "workspace_id": "ws", "models": ["m1", "m2"], "tenant_id": "tn", "client_id": "cid",
@@ -110,6 +111,8 @@ def test_a_healthy_project_is_ok_and_an_undeclared_source_has_a_reason(tmp_path:
     ctx = context(tmp_path, {"dashboards": ["Sales"], "semantic": SEMANTIC})
     assert bi.summary(ctx).state == "running"
     provider.histories["m2"] = [Refresh("completed", "t5", "t6")]
+    assert bi.summary(ctx).state == "unknown"  # the dashboard also reads a name that could not be resolved
+    workspace.dashboards["d1"].serialized_dashboard = serialized("SELECT * FROM main.sales.orders")
     assert bi.summary(ctx).state == "ok"
     only_dashboards = context(tmp_path, {"dashboards": ["Sales"]})
     assert bi.reads()["semantic"](only_dashboards, {})["reason"] == "no [portal.bi.semantic] declared"
@@ -149,3 +152,41 @@ def test_the_secret_comes_from_the_environment_and_never_enters_a_read(
     with pytest.raises(SemanticError, match="BI_TEST_SECRET is not set") as raised:
         provider._secret()  # noqa: SLF001
     assert "env-secret-value" not in str(raised.value)
+
+
+def _unread(provider: FakeProvider, *models: str) -> None:
+    """Make the refresh history of ``models`` unreadable."""
+    known = provider.histories
+
+    def history(model: str, top: int = 10) -> list[Refresh]:  # noqa: ARG001
+        if model in models:
+            msg = "the refresh history could not be read"
+            raise SemanticError(msg)
+        return known[model]
+
+    provider.history = history  # type: ignore[method-assign]
+
+
+def test_a_model_whose_history_cannot_be_read_is_named_and_waits(tmp_path: Path) -> None:
+    provider = FakeProvider()
+    bi, ctx = panel(FakeWorkspace(), provider), context(tmp_path, {"semantic": SEMANTIC})
+    _unread(provider, "m2")
+    summary = bi.summary(ctx)
+    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert "2 semantic models (0 failed, 1 could not be read: Costs)" in summary.text
+    [item] = bi.inbox(ctx)
+    assert (item.id, item.state, item.href) == ("unread:m2", "unknown", "#/bi/models")
+    assert item.title == "Costs: refresh history could not be read"
+    _unread(provider, "m1")  # a failure that is known keeps its state
+    known = bi.summary(ctx)
+    assert (known.state, known.waiting) == ("attention", 2)
+    assert "(1 failed, 1 could not be read: Sales)" in known.text
+
+
+def test_a_dashboard_with_an_unread_source_is_not_counted_as_healthy(tmp_path: Path) -> None:
+    workspace = FakeWorkspace()
+    workspace.updated = {}
+    bi, ctx = panel(workspace, FakeProvider()), context(tmp_path, {"dashboards": ["Sales"]})
+    summary = bi.summary(ctx)
+    assert (summary.state, summary.waiting) == ("unknown", 0)
+    assert "1 dashboards (0 with stale data, 1 with a source that could not be read)" in summary.text

@@ -58,3 +58,11 @@ def test_an_unknown_key_or_bad_active_seconds_is_refused(tmp_path: Path) -> None
         PANEL.list(context(tmp_path, tmp_path, tmp_path / "x.db", nope=1), {})
     with pytest.raises(ConfigError, match="active_seconds"):
         PANEL.list(context(tmp_path, tmp_path, tmp_path / "x.db", active_seconds=0), {})
+
+
+def test_the_summary_says_what_could_not_be_read(tmp_path: Path) -> None:
+    project, home = tmp_path / "proj", tmp_path / "home"
+    project.mkdir()
+    write_claude(home, project.resolve(), "c1", extra="{broken\n")
+    summary = PANEL.summary(context(project, home, tmp_path / "none.db"))
+    assert summary.text == "0 active of 1 sessions · 1 unreadable skipped"

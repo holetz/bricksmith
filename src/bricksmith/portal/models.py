@@ -129,7 +129,7 @@ def monitoring_states(rows: list[dict[str, Any]]) -> dict[str, str]:
     heavier = ("ok", "unknown", "attention", "critical")  # one unjudged version keeps the model from reading ok
     states: dict[str, str] = {}
     for row in rows:
-        name, state = str(row.get("name") or ""), str(row.get("state") or "ok")
+        name, state = str(row.get("name") or ""), str(row.get("state") or "unknown")
         if name and (name not in states or heavier.index(state) > heavier.index(states[name])):
             states[name] = state
     return states

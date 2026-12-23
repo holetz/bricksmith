@@ -168,6 +168,46 @@ def test_the_summary_is_attention_when_over_budget_and_the_inbox_carries_it(
     )
 
 
+UNPRICED = [{**r, "currency": None, "cost": "0", "unpriced_dbus": r["dbus"]} for r in DAILY]
+
+
+@pytest.mark.parametrize(
+    ("body", "daily", "state", "text"),
+    [
+        ("max_monthly_cost = 30", UNPRICED, "unknown", "money limit not measured: no list price"),
+        ("max_monthly_cost = 30", [], "unknown", "money limit not measured: no usage billed"),
+        (
+            "max_monthly_cost = 30\nmax_monthly_dbus = 5000", UNPRICED, "unknown",
+            "DBU within budget, money limit not measured: no list price",
+        ),
+        ("max_monthly_cost = 30\nmax_monthly_dbus = 40", UNPRICED, "attention", "over the budget of 40"),
+        ("max_monthly_dbus = 5000", UNPRICED, "ok", "within budget"),
+    ],
+)  # fmt: skip
+def test_a_money_limit_with_nothing_priced_is_not_measured(  # noqa: PLR0913, PLR0917 - the case and the fixtures
+    portal_costs_panel_panel: Costs, portal_costs_panel_sql: FakeSql, portal_costs_panel_project: Path,
+    body: str, daily: list[dict[str, Any]], state: str, text: str,
+) -> None:  # fmt: skip
+    portal_costs_panel_sql.daily, portal_costs_panel_sql.failed = daily, []
+    _budget(portal_costs_panel_project, body)
+    summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
+    assert (summary.state, text in summary.text) == (state, True), summary.text
+    if "cost" in body:
+        assert "within budget" not in summary.text.replace("DBU within budget", "")
+
+
+def test_without_a_job_the_summary_says_nothing_was_read(
+    portal_costs_panel_panel: Costs, portal_costs_panel_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(Jobs, "list", lambda *_a, **_k: [])
+    _budget(portal_costs_panel_project, "max_monthly_cost = 30")
+    summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
+    assert (summary.state, summary.text) == (
+        "ok",
+        "no job of this project was found, so no spend or budget was read",
+    )
+
+
 def test_a_forecast_over_the_limit_is_attention_before_the_month_is_over(
     portal_costs_panel_panel: Costs, portal_costs_panel_project: Path
 ) -> None:

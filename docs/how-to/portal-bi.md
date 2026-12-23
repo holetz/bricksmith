@@ -60,7 +60,9 @@ left out. The same holds for stale figures when a source table cannot be read or
 ## In the summary and the inbox
 
 The panel is `attention` when a source table is stale or a model's latest refresh failed, `running` while a refresh runs,
-and `ok` otherwise. Each stale dashboard and each failed model is an inbox item that opens this screen.
+`unknown` when a dashboard has a source that could not be read or a model's refresh history could not be read, and `ok`
+otherwise. The summary names the models whose history could not be read. Each stale dashboard, each failed model and
+each model with an unread history is an inbox item that opens this screen; the navigation counts the same items.
 
 ## Add another provider
 

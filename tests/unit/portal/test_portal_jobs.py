@@ -119,6 +119,16 @@ def test_summary_is_running_then_ok_when_nothing_failed(
     assert (summary.state, summary.text) == ("ok", "2 jobs, no failure in the last 24 h (bundle demo)")
 
 
+def test_a_capped_list_is_said_in_the_summary(
+    portal_jobs_panel: Jobs, portal_jobs_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = portal_jobs_panel.jobs_source(_ctx(portal_jobs_project))
+    found = {**source.jobs(), "capped": True}
+    monkeypatch.setattr(portal_jobs_panel, "jobs_source", lambda _ctx: SimpleNamespace(jobs=lambda: found))
+    summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
+    assert summary.text == "1 failed run in the last 24 h · the first 2 jobs (bundle demo)"
+
+
 def test_the_cli_names_the_profile(portal_jobs_panel: Jobs, portal_jobs_project: Path) -> None:
     assert (
         portal_jobs_panel.describe(_ctx(portal_jobs_project))["cli"]

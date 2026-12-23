@@ -218,6 +218,23 @@ def test_the_shares_appear_only_when_both_sides_are_complete(page: Page, costs_s
     assert page.console == []
 
 
+def test_money_that_has_no_price_is_never_a_zero(page: Page, costs_served: Portal) -> None:
+    other = {**DAILY[2], "job_id": "22"}
+    costs_served.sql.daily = [DAILY[0], {**other, "currency": None, "cost": "0", "unpriced_dbus": "20"}]
+    costs_served.sql.failed = [{**FAILED[0], "currency": None, "cost": "0"}]
+    page.sign_in("#/costs")
+    cost = page.page.locator("[data-test=top-jobs] tbody td:nth-child(3)")
+    expect(cost).to_have_text(["7.00 USD", "no list price"])
+    expect(page.page.locator("[data-test=kpi-wasted]")).to_have_text("6.0 DBU", use_inner_text=True)
+    expect(page.page.locator("[data-test=kpis]")).to_contain_text("with no list price in USD")
+    expect(page.page.locator("[data-test=kpis]")).not_to_contain_text("0.00")
+    page.shot("costs-unpriced")
+    costs_served.sql.daily = [DAILY[0], {**other, "currency": "EUR", "cost": "2"}]
+    page.page.click("[data-test=read-again]")
+    expect(cost).to_have_text(["7.00 USD", "priced in EUR"])
+    assert page.console == []
+
+
 def test_a_money_budget_without_any_usage_does_not_speak_of_a_price(page: Page, costs_served: Portal) -> None:
     costs_served.sql.daily, costs_served.sql.failed = [], []
     page.sign_in("#/costs")

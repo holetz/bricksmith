@@ -16,6 +16,7 @@ from playwright.sync_api import expect
 from bricksmith.app.access import Access
 from bricksmith.portal import jobsource
 from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.panels.home import PANEL as HOME
 from bricksmith.portal.panels.jobs import Jobs
 from bricksmith.portal.panels.runs import TRACES, Runs
 from bricksmith.portal.registry import Registry
@@ -54,7 +55,7 @@ class Portal:
 
     def __init__(self, root: Path, *, read_only: bool = False) -> None:
         """Write the project (bundle, run log, traces), build both panels and the app."""
-        project = root / "demo-project"
+        project = self.project = root / "demo-project"
         project.mkdir()
         (project / "databricks.yml").write_text("bundle:\n  name: demo\n", encoding="utf-8")
         write_log(project)
@@ -63,7 +64,7 @@ class Portal:
         self.fake = FakeJobs()
         jobs = Jobs(lambda _profile: SimpleNamespace(jobs=self.fake), sdk=True)
         runs = Runs(now=lambda: START + timedelta(hours=3))
-        registry = Registry.load(builtins=(), plugins=[Point(jobs), Point(runs)])
+        registry = Registry.load(builtins=(), plugins=[Point(HOME), Point(jobs), Point(runs)])
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -123,8 +124,8 @@ def jobs_runs_portal(jobs_runs_served: Portal) -> Portal:
 
 def test_both_panels_are_in_engineering_with_their_state_words(page: Page) -> None:
     page.sign_in()
-    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering"], ignore_case=True)
-    page.expect_nav_states({"jobs": "attention", "runs": "attention"})
+    expect(page.page.locator(".nav-group h2")).to_have_text(["overview", "engineering"], ignore_case=True)
+    page.expect_nav_states({"home": "ok", "jobs": "attention", "runs": "attention"})
     expect(page.page.locator("[data-panel=jobs] .count")).to_have_text("1", use_inner_text=True)
     expect(page.page.locator("[data-panel=runs] .count")).to_have_text("2", use_inner_text=True)
     assert page.console == []
@@ -218,6 +219,23 @@ def test_blocked_tasks_are_not_counted_as_run(page: Page) -> None:
     expect(option).to_have_text("r2 · failed · 3 tasks · 1 failed · 1 blocked · run log")
     mark = page.page.locator("[data-test=tasks] [data-task-state=blocked] [aria-hidden]")
     expect(mark).to_have_text("■")  # a plain glyph in the text colour, as the other screens mark blocked
+
+
+def test_home_and_the_runs_screen_give_the_same_figures_for_the_same_run(page: Page, jobs_runs_served: Portal) -> None:
+    states = ("succeeded", "failed", "blocked", "skipped", "not-run")
+    tasks = [{"id": f"t{n}", "planned_seconds": 60, "state": state} for n, state in enumerate(states)]
+    trace = {"run_id": "m9", "started": (START + timedelta(hours=2)).isoformat(), "tasks": tasks}
+    (jobs_runs_served.project / TRACES / "m9.json").write_text(json.dumps(trace), encoding="utf-8")
+    same = "2 of 5 tasks ran · 1 failed · 1 blocked"
+    page.sign_in("#/home")
+    expect(page.page.locator("[data-card=runs]")).to_contain_text(f"latest m9: failed · {same}")
+    page.page.goto(f"{page.portal.url}/#/runs")
+    expect(page.page.locator("[data-test=run-id]")).to_have_text("m9")
+    expect(page.page.locator("[data-test=progress]")).to_contain_text(f"{same} · 1 skipped · 1 not run")
+    option = page.page.locator("[data-test=run-picker] option[value=m9]")
+    expect(option).to_contain_text("5 tasks · 1 failed · 1 blocked · 1 skipped · 1 not run")
+    page.shot("runs-mixed")
+    assert page.console == []
 
 
 #: The colour at the middle of one actual bar against a token, both as the browser paints them.

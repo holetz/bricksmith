@@ -151,14 +151,18 @@ class Costs(Panel):
         """``attention`` while the month is over a declared budget or forecast to exceed it.
 
         Else ``unknown`` while a declared budget cannot be read as within its limit, because jobs or money are left
-        out, and ``ok`` otherwise. A total that leaves something out says ``at least``.
+        out or nothing has a price, and ``ok`` otherwise. A total that leaves something out says ``at least``.
         """
         found = self.overview(ctx)
+        if not found["jobs"]:
+            return Summary("ok", 0, "no job of this project was found, so no spend or budget was read", self.source)
         budget = found["budget"]
         spent = _spent(found)
         if budget["state"] in ("over", "forecast"):
             return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
-        if budget["state"] == "partial":
+        if "cost" in budget["limits"] and not found["currency"]:
+            state, declared = "unknown", _unmeasured_money(found)
+        elif budget["state"] == "partial":
             why = f"only {found['cap']} jobs are read" if found["capped"] else "some usage is not in the money"
             state, declared = "unknown", f"budget not known: {why}"
         else:
@@ -195,6 +199,16 @@ def _money_cut(found: Mapping[str, Any]) -> bool:
 def _amount(cost: float, found: Mapping[str, Any], *, floor: bool) -> str:
     """Return ``cost`` with its currency code (list price), or ``no list price`` when nothing is priced."""
     return f"{_floor(floor)}{cost:,.2f} {found['currency']}" if found["currency"] else "no list price"
+
+
+def _unmeasured_money(found: Mapping[str, Any]) -> str:
+    """Return what the summary says of the budget when no usage has a price; the DBU limit keeps its own answer."""
+    money = f"money limit not measured: {'no list price' if found['month_billed'] else 'no usage billed'}"
+    dbus = found["budget"]["limits"].get("dbus")
+    if dbus is None:
+        return money
+    known = "DBU within budget" if dbus["state"] == "ok" else f"DBU budget not known: only {found['cap']} jobs are read"
+    return f"{known}, {money}"
 
 
 def _failed_runs(found: Mapping[str, Any]) -> str:

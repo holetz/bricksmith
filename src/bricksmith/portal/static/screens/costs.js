@@ -101,6 +101,8 @@ function Figures({ data }) {
   const failedCut = data.capped || data.wasted_capped;
   const unbilled = data.wasted.filter((w) => !w.dbus).length;
   const spentMoney = floor(failedCut || moneyCut(data), amount(t.wasted_cost, data.currency));
+  // the list holds no failed run priced in this currency: a sum of zero would be no figure, so its DBU are shown
+  const pricedRuns = Boolean(data.currency) && data.wasted.some((w) => w.dbus && w.currency === data.currency);
   const spentDbu = `${failedCut ? "at least " : ""}${number(t.wasted_dbus)} DBU`;
   return html`<${KpiRow} data-test="kpis">
     ${billed ? html`<${Kpi} label="Usage" value=${html`<span data-test="kpi-dbus">${floor(data.capped, number(t.dbus))}</span>`} unit="DBU" text=${read} />
@@ -109,8 +111,8 @@ function Figures({ data }) {
       value=${html`<span data-test="kpi-failed">${floor(failedCut, t.failed_runs)}</span>`}
       text=${data.wasted_capped ? `${read}; only the latest ${t.failed_runs} are read` : read} />
     ${t.wasted_dbus ? html`<${Kpi} label="Spent by failed runs"
-      value=${html`<span data-test="kpi-wasted">${data.currency ? spentMoney : floor(failedCut, html`${number(t.wasted_dbus)} <small>DBU</small>`)}</span>`}
-      text=${(data.currency ? spentDbu + (wholeSides(data) ? ` · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "") : "with no list price")
+      value=${html`<span data-test="kpi-wasted">${pricedRuns ? spentMoney : floor(failedCut, html`${number(t.wasted_dbus)} <small>DBU</small>`)}</span>`}
+      text=${(pricedRuns ? spentDbu + (wholeSides(data) ? ` · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "") : `with no list price${data.currency ? ` in ${data.currency}` : ""}`)
         + (unbilled ? ` · ${plural(unbilled, "failed run")} not billed` : "")} />` : null}
   <//>`;
 }
@@ -150,12 +152,18 @@ function failedCost(job, data) {
   return floor(data.wasted_capped || billed.some((w) => w.currency !== data.currency), money(job.wasted_cost, data.currency));
 }
 
+// A job with no usage priced in the shown currency has no cost to show, not a cost of zero.
+function jobCost(job, data) {
+  if (!data.currency || job.currencies.includes(data.currency)) return money(job.cost, data.currency);
+  return job.currencies.length ? `priced in ${job.currencies.join(", ")}` : "no list price";
+}
+
 function TopConsumers({ data }) {
   if (!data.by_job.length) return html`<p class="note pad" data-test="no-jobs">No usage found for ${data.capped ? `the ${data.cap} jobs read` : "the project's jobs"} in this window.</p>`;
   return html`<${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
     { key: "name", label: "Job", render: (j) => html`<strong>${j.name}</strong><span class="sub">${j.job_id}</span>` },
     { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
-    { key: "cost", label: "Cost", num: true, render: (j) => money(j.cost, data.currency) },
+    { key: "cost", label: "Cost", num: true, render: (j) => jobCost(j, data) },
     ...(wholeSides(data) ? [{ key: "share", label: data.capped ? "Share of jobs read" : "Share", num: true, render: (j) => number(j.share_percent) + "%" }] : []),
     { key: "wasted", label: "Failed runs' cost", num: true, render: (j) => failedCost(j, data) },
   ]} />`;

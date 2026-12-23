@@ -68,7 +68,7 @@ class QualityHarness(Harness):
 
     def __init__(self, root: Path) -> None:
         self.work = FakeWork()
-        project = root / "demo-project"
+        project = self.project = root / "demo-project"
         (project / "docs").mkdir(parents=True)
         (project / "docs" / "sla.md").write_text("sla")
         (project / "ledger.json").write_text(json.dumps([{"ref": "sales_fresh", "status": "fail", "at": "2026-12-04"}]))
@@ -159,4 +159,18 @@ def test_revision_and_delivery_measures(page: Page) -> None:
     assert "overdue" in overdue.inner_text()  # a word, not color
     expect(overdue.locator("[data-test=uncaused]")).to_have_count(1)
     page.shot("quality-measures")
+    assert page.console == []
+
+
+def test_a_declared_milestones_file_that_is_not_there_measures_no_delivery(
+    page: Page, quality_portal: QualityHarness
+) -> None:
+    (quality_portal.project / "milestones.json").unlink()
+    page.sign_in("#/quality")
+    rows = page.page.locator("[data-test=delivery]")
+    expect(rows).to_have_count(2)
+    expect(rows).to_contain_text(["not measured", "not measured"], use_inner_text=True)
+    expect(page.page.locator("[data-test=deliveries]")).to_contain_text("milestones.json (file not found)")
+    expect(page.page.locator("[data-test=counts]")).not_to_contain_text("Deliveries late")
+    page.shot("quality-unmeasured")
     assert page.console == []
