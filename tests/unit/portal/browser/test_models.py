@@ -213,3 +213,26 @@ def test_a_model_no_rule_judged_reads_unknown_never_ok(
     expect(figures).not_to_contain_text("monitoring", use_inner_text=True)
     expect(figures).not_to_contain_text("attention", use_inner_text=True)
     expect(page.page.locator("[data-test=unjudged]")).to_contain_text("2 of 2 models", use_inner_text=True)
+
+
+def test_an_empty_filter_says_unjudged_models_may_belong_there(page: Page, models_portal: ModelsHarness) -> None:
+    models_portal.panel._states = lambda _ctx: {"churn": "unknown", "ltv": "unknown"}  # noqa: SLF001 - the fake's seam
+    page.sign_in("#/models")
+    table = page.page.locator("[data-test=table]")
+    for word in ("critical", "attention", "ok"):
+        page.page.click(f"[data-test=filter] button[data-value={word}]")
+        expect(page.page.locator("[data-test=model]")).to_have_count(0)
+        expect(table).to_contain_text(
+            "No model matches this filter. 2 models with no judged monitoring state may belong here.",
+            use_inner_text=True,
+        )
+
+
+def test_a_filter_never_stays_on_without_its_control(page: Page, models_portal: ModelsHarness) -> None:
+    page.sign_in("#/models")
+    page.page.click("[data-test=filter] button[data-value=ok]")
+    expect(page.page.locator("[data-test=model]")).to_have_count(0)
+    models_portal.panel._states = lambda _ctx: None  # noqa: SLF001 - monitoring stops answering
+    page.page.click("[data-test=refresh]")
+    expect(page.page.locator("[data-test=filter]")).to_have_count(0)
+    expect(page.page.locator("[data-test=model]")).to_have_count(2)

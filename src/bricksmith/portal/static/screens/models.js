@@ -106,8 +106,11 @@ function Models({ found, tick, review, refused }) {
     const value = atLeast(n, partial);
     return value === null ? null : html`<${Kpi} label=${label} value=${value} tone=${n ? tone : undefined} />`;
   };
-  const rows = filter === "all" ? all : all.filter((m) => m.monitoring === filter);
+  const active = monitored ? filter : "all"; // no chips, no filter: nothing would clear it
+  const rows = active === "all" ? all : all.filter((m) => m.monitoring === active);
   const model = rows.find((m) => m.name === picked) || rows.find((m) => m.monitoring === "critical") || rows[0];
+  const mayBelong = unjudged && active !== "unknown"
+    ? ` ${plural(unjudged, "model")} with no judged monitoring state may belong here.` : "";
   const columns = [
     { key: "name", label: "Model", className: "col-name", render: (m) => html`<span data-test="model-open">${short(m.name)}<span class="sub">${scopeOf(m.name)}</span></span>` },
     { key: "aliases", label: "Version tags", render: (m) => html`<${Aliases} aliases=${m.aliases} />` },
@@ -122,12 +125,12 @@ function Models({ found, tick, review, refused }) {
         ${figure("Models needing attention", count("attention"), "attention", floor("attention"))}` : null}<//>
     ${unjudged ? html`<p class="notice" role="status" data-test="unjudged">${unjudged} of ${plural(all.length, "model")} ${unjudged === 1 ? "has" : "have"} no judged monitoring state:
       the critical, attention and OK counts are floors, and a count of none is left out.</p>` : null}
-    ${monitored ? html`<${Chips} label="Filter by monitoring" data-test="filter" value=${filter} onPick=${setFilter}
+    ${monitored ? html`<${Chips} label="Filter by monitoring" data-test="filter" value=${active} onPick=${setFilter}
       options=${FILTERS.map(([id, text]) => [id, text, atLeast(id === "all" ? all.length : count(id), floor(id)) ?? undefined])} />` : null}
     <${Split} label="Selected model" detail=${model ? html`<${Detail} key=${model.name} model=${model} tick=${tick} review=${review} refused=${refused} />` : null}>
       <${Card} flush>
         <${Table} data-test="table" caption="Registered models" columns=${columns} rows=${rows} rowKey=${(m) => m.name}
-          selected=${model && model.name} onPick=${setPicked} empty=${cut ? "No listed model matches this filter." : "No model matches this filter."}
+          selected=${model && model.name} onPick=${setPicked} empty=${`No ${cut ? "listed " : ""}model matches this filter.${mayBelong}`}
           rowProps=${(m) => ({ "data-test": "model", "data-name": m.name })}
           foot=${`${plural(all.length, "model")} ${cut ? "listed from" : "in"} ${found.scopes.join(", ")}${cut ? "; listing truncated: narrow the scopes" : ""}.`} />
       <//>
