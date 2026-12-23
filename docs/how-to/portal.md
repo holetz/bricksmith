@@ -112,10 +112,14 @@ chart. Filtering by area is not offered: the work source does not expose one.
 
 ## Start from Home
 
-Home is the portal's first screen. It shows a card for every enabled panel (the state as a word with its symbol, how
-many items wait, one line of text and the source), the latest failures (failed and stuck runs, newest first) and
-**My queue**: the merge of every panel's inbox, heaviest state first and then oldest first. Filter the queue by panel
-or by role (`viewer`, `operator`, `approver`, the least role able to act); each item opens its own screen.
+Home is the portal's first screen. It opens with a greeting, the date and how many items wait, then up to five key
+figures: the panels with something to say first (heaviest state, then most items waiting), each with its state word, one
+line of text and the source. The other panels stay in the navigation.
+
+Below them, **My queue** is the merge of every panel's inbox, heaviest state first and then oldest first. A row shows the
+kind of item, its title, the panel and state, its age and one button. Filter by role (`viewer`, `operator`, `approver`,
+the least role able to act) with the switch beside the greeting, and by panel in the queue's head. **Latest failures**
+(failed and stuck runs, newest first) sits beside the queue, or below it on a narrow window.
 
 An item may carry a primary action. Today the Tasks panel offers **Approve** on a spec waiting for approval (role
 approver) and the Jobs panel offers **Repair** on a failed run (role operator); the button runs the panel's own write,
