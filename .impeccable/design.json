@@ -208,6 +208,11 @@
         "name": "The One Accent Rule",
         "body": "One block gets one accent role; a second accent must encode meaning rather",
         "section": "colors"
+      },
+      {
+        "name": "The Frame Rule",
+        "body": "In an application the frame (top bar and navigation, the `frame` group) is graphite in both themes,",
+        "section": "colors"
       }
     ],
     "dos": [
