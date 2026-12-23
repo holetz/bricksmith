@@ -105,7 +105,7 @@ views share one rule, **dates are read, never invented**. A date is the schedule
 
 | View | Route | What it shows |
 | --- | --- | --- |
-| Portfolio | `#/portfolio` | key figures (open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, and its health with the reason (slipping, blocked, past target when its specs end after it, done, no dates or on track). A row opens its waves, the stages of its specs and those at risk. Filters: name, health and tag |
+| Portfolio | `#/portfolio` | key figures (open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, and its health with the reason (slipping, blocked, past target when its specs or the epic itself end after it, done, no dates or on track). A row opens its waves, the stages of its specs and those at risk. Filters: name, health and tag |
 | Gantt | `#/portfolio/gantt` | dated specs on a calendar beside a column of names, grouped by epic and collapsible; each bar has the colour and the word of its state, and the epic bar says the share of its specs that are done. Dependency arrows, the critical path (outlined and marked "◆ critical"), the today line, a week or month zoom, an epic filter, key figures, the same bars as a table and the specs without dates |
 
 A spec with only a target date is drawn as a diamond. A spec is at risk when it is blocked or waits on another, or when the schedule
@@ -272,8 +272,9 @@ job = "<job-id>"                  # the job the reprocess and rerun actions star
 ```
 
 Each panel's summary is `critical` when a dataset or model is red or a critical alert is open, `attention` when one is
-yellow (or a model reports errors) or a limit proposal waits for an approver, and `ok` otherwise; its text carries the
-counts. The inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that
+yellow (or a model reports errors) or a limit proposal waits for an approver, `ok` when at least one is green, and
+`unknown` when none was judged. Only a green light reads `ok`: a dataset or model version with no rule, no light or a
+word the portal does not know is `unknown`, and the text counts those beside the red and yellow ones. The inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that
 settles it. Lakebase acceleration stays with `bricksmith app`.
 
 ## Models panel
@@ -297,7 +298,8 @@ The panel is `unknown` with the reason while `scopes` or the profile is missing.
 `not configured` until `[portal.monitoring]` is set (see above); a model with a version no rule judged reads
 `unknown`, the critical, attention and OK counts then say *at least* or are left out, and an empty one of those filters says that the unjudged models may belong there. Unity Catalog's registry search takes no filter, so the
 listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
-model's monitoring is red and `attention` when it is yellow. Run as a Databricks App on behalf of the user, the panel needs
+model's monitoring is red, `attention` when it is yellow and `unknown` when no listed model was judged. Its text says when
+the listing was cut, how many models have no judged state, and when monitoring is not configured or could not be read. Run as a Databricks App on behalf of the user, the panel needs
 no profile: it reads the registry with the caller's own token through the Databricks SDK (never shared between callers).
 
 ## Quality panel
@@ -347,12 +349,13 @@ deadline = "2026-12-05"
 cause = "upstream file arrived late"     # optional; a late or overdue delivery without one is flagged
 ```
 
-When no `milestones` file is declared, the screen lists the deadlines and marks each outcome as not measured.
+When no `milestones` file is declared, or the declared one does not exist, the screen lists the deadlines and marks each
+outcome as not measured. The summary then says why, counts no delivery as late, and keeps the state the evidence gives.
 **Revisions** lists, per table and period, the first-published and the revised value with their versions, the
 deviation and the relative deviation. **Deliveries** lists each declared delivery as `on time`, `late`, `pending` or
 `overdue`, with the declaration date and author, the delay in days and the cause. A late or overdue delivery with no
 declared cause turns the summary to `attention`, and the summary counts late deliveries once any are declared. Both
-files resolve under the project and never outside it; an absent file reads as no rows. An invalid `deliveries` entry
+files resolve under the project and never outside it; an absent `revisions` file reads as no rows. An invalid `deliveries` entry
 (an unknown key, a bad date, a repeated period and milestone) makes the panel `unknown` with the reason.
 
 ## The assistant drawer
