@@ -19,7 +19,8 @@ from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
-from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Probe
+from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Harness, Probe
+from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import serve
 
 if TYPE_CHECKING:
@@ -111,11 +112,12 @@ def test_the_stability_overview_opens_a_dataset_with_source_and_cli(page: Page) 
     )
     page.shot("portal-stability-overview")
     cards.filter(has_text="orders").click()
+    page.page.locator("[data-test=open-detail]").click()
     expect(page.page.locator("[data-test=detail-title]")).to_have_text("orders")
     assert page.page.url.endswith("#/stability/orders~series")
     expect(page.page.locator("[data-test=chart] canvas")).to_be_visible()
     page.shot("portal-stability-detail")
-    page.page.get_by_role("button", name="← Overview").click()
+    page.page.locator("[data-test=back]").click()
     page.page.wait_for_selector("[data-test=status-card]")
     assert page.console == []
 
@@ -142,7 +144,7 @@ def test_an_alert_is_decided_in_the_portal_and_the_row_is_signed_by_the_portal_u
     row = page.page.locator(f'[data-test=alerts-table] tr[data-id="{PSI}"]')
     row.locator("input[type=checkbox]").check()
     bar = page.page.locator("[data-test=action-bar]")
-    bar.locator("[name=action]").select_option("analysis")
+    bar.locator("[name=action][value=analysis]").check()
     bar.locator("[name=reason]").fill("looking into it")
     with page.page.expect_response(lambda r: r.url.endswith("/stability/actions")) as answered:
         bar.get_by_role("button", name="Save decision").click()
@@ -159,11 +161,64 @@ def test_the_model_monitoring_screen_lists_versions_and_opens_the_replay_tab(pag
     page.page.wait_for_selector("[data-test=status-card]")
     expect(page.page.locator("[data-panel=model-monitoring][data-test=screen]")).to_have_count(1)
     page.page.locator("[data-test=status-card]").filter(has_text="v3").click()
+    page.page.locator("[data-test=open-detail]").click()
     expect(page.page.locator("[data-test=detail-title]")).to_have_text("churn")
     page.page.get_by_role("tab", name="Replay").click()
     assert page.page.url.endswith("#/model-monitoring/churn~replay")
     page.shot("portal-model-replay")
     assert page.console == []
+
+
+TABS = ("series", "alerts", "runs", "marks", "settings")
+SCREENS = [
+    ("stability", "[data-test=inspect] .reading"),
+    *((f"stability/orders~{tab}", f"[data-test=panel-{tab}]") for tab in TABS),
+    ("model-monitoring", "[data-test=metrics]"),
+    ("model-monitoring/churn~replay", "[data-test=panel-replay]"),
+]
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_every_monitoring_screen_is_accessible_and_never_widens_the_page(page: Page, theme: str) -> None:
+    page.sign_in()
+    page.page.evaluate("(t) => localStorage.setItem('portal-theme', t)", theme)
+    page.page.reload()
+    for path, ready in SCREENS:
+        page.page.set_viewport_size({"width": 1440, "height": 900})
+        page.page.goto(f"{page.portal.url}/#/{path}")
+        page.page.wait_for_selector(ready)
+        expect(page.page.locator("[data-monitoring-root]")).to_have_attribute("data-theme", theme)
+        expect(page.page.locator(".mon .skeleton")).to_have_count(0)
+        if path.endswith("alerts"):
+            page.page.locator("[data-test=alerts-table] tr.pick").first.click()
+        assert violations(page.page) == [], path
+        for width in (1440, 980):
+            page.page.set_viewport_size({"width": width, "height": 900})
+            wide = page.page.evaluate(
+                "() => { const e = document.querySelector('.content'); return e.scrollWidth - e.clientWidth; }"
+            )
+            assert wide <= 0, (path, width)
+    assert page.console == []
+
+
+LOOK = """(root) => ['.btn:not(.primary)', '.btn.primary', '.kpi', '.kpi-value', '.badge', '.page-head h1',
+    '.segmented button'].map((s) => {
+  const c = getComputedStyle(document.querySelector(root + ' ' + s));
+  return [s, ...['color', 'backgroundColor', 'fontSize', 'fontWeight', 'padding', 'borderRadius', 'minHeight']
+    .map((k) => c[k])].join(' | '); })"""
+
+
+def test_a_control_looks_the_same_in_the_shell_and_in_the_standalone_page(page: Page) -> None:
+    page.sign_in("#/stability")
+    page.page.wait_for_selector("[data-test=inspect] .badge")
+    shell = page.page.evaluate(LOOK, ".mon")
+    alone = Harness(delay=0.0).start()
+    try:
+        page.page.goto(alone.url)
+        page.page.wait_for_selector("[data-test=inspect] .badge")
+        assert page.page.evaluate(LOOK, ".page") == shell
+    finally:
+        alone.stop()
 
 
 def test_read_only_refuses_the_decision_and_the_fake_sees_no_write(
