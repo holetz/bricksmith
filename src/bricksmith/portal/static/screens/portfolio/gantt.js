@@ -24,9 +24,9 @@ function groupsOf(data) {
   const groups = data.groups.map((g) => {
     const specs = g.bars.filter((id) => id !== g.id).map((id) => byId.get(id)).sort(byStart);
     const own = g.own ? byId.get(g.id) : null;
-    const span = own || (specs.length ? {
-      start: specs[0].start, end: specs.map((b) => b.end).sort().at(-1), derived: true,
-    } : null);
+    const under = specs.length ? { start: specs[0].start, end: specs.map((b) => b.end).sort().at(-1) } : null;
+    // An epic with only a target has no extent of its own: its bar spans its specs and the target stays a diamond.
+    const span = own && !own.milestone ? own : under || own;
     return { ...g, specs, own, span };
   });
   const listed = new Set(groups.flatMap((g) => [...g.specs.map((b) => b.id), ...(g.own ? [g.id] : [])]));

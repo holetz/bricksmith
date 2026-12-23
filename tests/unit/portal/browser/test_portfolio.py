@@ -17,14 +17,14 @@ from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from bricksmith.portal.work import ScheduleNode
+from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.harness import TOKEN, Harness
-from tests.unit.portal.test_portal_portfolio import FakeWork
+from tests.unit.portal.test_portal_portfolio import NODES, FakeWork
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
-
-    from tests.fixtures.portal_browser import Page
 
 
 class Point:
@@ -40,10 +40,10 @@ class Point:
 class PortfolioHarness(Harness):
     """The portal with only the portfolio panel, over an in-memory work source."""
 
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, work: FakeWork | None = None) -> None:
         project = root / "demo-project"
         project.mkdir()
-        registry = Registry.load(builtins=(), plugins=[Point(Portfolio(cast("Any", FakeWork())))])  # type: ignore[arg-type]
+        registry = Registry.load(builtins=(), plugins=[Point(Portfolio(cast("Any", work or FakeWork())))])  # type: ignore[arg-type]
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -158,3 +158,20 @@ def test_the_zoom_changes_the_scale_and_the_epic_narrows_the_bars(page: Page) ->
     expect(page.page.locator("[data-undated]")).to_have_count(0)  # the epic's members have no loose specs
     expect(page.page.locator("[data-test=gantt] [data-bar]")).to_have_count(3)
     assert page.console == []
+
+
+def test_an_epic_with_only_a_target_keeps_its_bar_over_its_specs(browser: Any, tmp_path: Path) -> None:  # noqa: ANN401
+    work = FakeWork(nodes=(*NODES, ScheduleNode("10", target="2026-02-15", title="Portal epic")))
+    portal = PortfolioHarness(tmp_path, work).start()
+    context = new_context(browser)
+    try:
+        page = Page(context, portal, tmp_path)
+        page.sign_in("#/portfolio/gantt")
+        page.page.wait_for_selector("[data-group-bar='10'] .epic-track")
+        track = page.page.locator("[data-group-bar='10'] .epic-track").get_attribute("width")
+        assert float(track or 0) > 300  # January to March in weeks, not the one day of the target
+        expect(page.page.locator("[data-target='10']")).to_have_count(1)
+        assert page.console == []
+    finally:
+        context.close()
+        portal.stop()
