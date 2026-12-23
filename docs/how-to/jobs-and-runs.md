@@ -87,12 +87,14 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 
 `#/runs` shows the latest run, `#/runs/<run_id>` a chosen one:
 
-- **Progress**: done/total, the failed, blocked, running and pending counts, and the stuck tasks.
+- **Head**: the run id, its state, the tasks finished of the total, the elapsed time, origin and start, and the run
+  picker.
+- **Figures**: the number of tasks in each state. Stuck tasks are called out below them.
 - **Plan versus actual**: one row per task; the planned interval is drawn as a dashed outline and the actual one as a
   filled bar. Tasks on the critical path are marked `◆` on the axis and in the table, and the path is written out
   above the chart.
-- **Tasks**: a table filtered by state and by task id or lane, with late start, attempts, the tasks each failure
-  blocked and the error.
+- **Tasks**: a table filtered by state and by task id or lane, with attempts, actual and planned duration and the start
+  against the plan. The chosen task's side detail has its dependencies, the tasks it blocked and its error.
 
 For a run-log run, each task's expected duration is the one it took in the last earlier run where it succeeded (one
 minute when it never did). The summary is `attention` while a run failed in the last 24 hours or a task is **stuck**
@@ -107,11 +109,13 @@ The Jobs panel needs the `portal` extra and one explicit profile (`[portal] prof
 path holds `/.bundle/<name>/`, the name read from `bundle.name` in `databricks.yml`; without a bundle name the screen
 lists every job the profile sees, at most 50, and says so.
 
-For each job the screen shows the last run's state, the five most recent runs, the schedule with its time zone and the
-**next run**, computed from the Quartz cron expression (seconds, minutes, hours, day of month, month and day of week
+One table lists each job's last run, its five most recent runs as bars (height is the duration), the last duration and
+the **next run**, computed from the Quartz cron expression (seconds, minutes, hours, day of month, month and day of week
 with `*`, `?`, lists, ranges and steps; an expression using `L`, `W` or `#` is reported as not evaluated rather than
-shown with a wrong time; a paused schedule has no next run). The failures of the last 24 hours are listed with their
-message and the repair command, and each is an inbox item.
+shown with a wrong time; a paused schedule has no next run). Chips filter it: all, failed in the last 24 hours,
+running, scheduled, paused. The chosen job's side detail has the schedule with its time zone, the equivalent command and
+its recent runs; a run that failed in the last 24 hours shows its message, the repair command and **Diagnose**, and each
+such failure is an inbox item.
 
 Each job carries its equivalent command, for example:
 
