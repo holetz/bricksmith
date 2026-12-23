@@ -175,3 +175,54 @@ def test_an_epic_with_only_a_target_keeps_its_bar_over_its_specs(browser: Any, t
     finally:
         context.close()
         portal.stop()
+
+
+CONTRAST = """([ink, fill]) => {
+  const light = (rgb) => rgb.match(/[0-9.]+/g).slice(0, 3).map((v) => v / 255)
+    .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    .reduce((sum, c, i) => sum + c * [0.2126, 0.7152, 0.0722][i], 0);
+  const [a, b] = [light(ink), light(fill)].sort((x, y) => y - x);
+  return (a + 0.05) / (b + 0.05);
+}"""
+#: Every state, one of them with all three parts of the longest status.
+SHOWN = (
+    ScheduleNode("11", start="2026-01-05", end="2026-03-20", critical=True, slip_days=5, title="Board"),
+    ScheduleNode("12", start="2026-01-10", end="2026-03-01", title="Spec view"),
+    ScheduleNode("13", start="2026-02-01", end="2026-04-01", title="Epic view"),
+    ScheduleNode("14", start="2026-01-02", end="2026-03-02", title="Done thing", phase="archive"),
+)
+
+
+def test_bars_share_the_legend_colours_read_at_4_5_and_no_status_is_cut(browser: Any, tmp_path: Path) -> None:  # noqa: ANN401
+    portal = PortfolioHarness(tmp_path, FakeWork(nodes=SHOWN)).start()
+    context = new_context(browser, viewport={"width": 980, "height": 900})
+    try:
+        page = Page(context, portal, tmp_path)
+        page.sign_in("#/portfolio/gantt")
+        page.page.wait_for_selector("[data-test=gantt] [data-bar]")
+        css = "(e, p) => getComputedStyle(e)[p]"
+        one = lambda selector, prop: page.page.locator(selector).first.evaluate(css, prop)  # noqa: E731
+        for theme in ("light", "dark"):
+            page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+            for state in ("done", "building", "open", "blocked"):
+                fill = one(f".gantt .state-{state} .bar-shape", "fill")
+                assert fill == one(f".pf-legend .swatch-{state}", "backgroundColor"), (theme, state)
+                inside = page.page.locator(f".gantt .state-{state} .bar-inside")
+                assert inside.count() == (0 if state == "blocked" else 1), (theme, state)
+                if inside.count():
+                    ink = inside.evaluate(css, "fill")
+                    assert page.page.evaluate(CONTRAST, [ink, fill]) >= 4.5, (theme, state)
+            for part, legend in (("done", "done"), ("track", "rest")):
+                shared = one(f".pf-legend .swatch-epic-{legend}", "backgroundColor")
+                assert one(f".gantt .epic-{part}", "fill") == shared, (theme, part)
+        status = page.page.locator(".gantt-name .note", has_text="5 days late")
+        expect(status).to_have_text("In progress · critical path · 5 days late", use_inner_text=True)
+        cut = page.page.eval_on_selector_all(
+            ".gantt-name", "(rows) => rows.filter((r) => r.scrollHeight > r.clientHeight"
+            " || [...r.querySelectorAll('.note')].some((n) => n.scrollWidth > n.clientWidth)).map((r) => r.textContent)"
+        )  # fmt: skip
+        assert cut == []
+        assert page.console == []
+    finally:
+        context.close()
+        portal.stop()

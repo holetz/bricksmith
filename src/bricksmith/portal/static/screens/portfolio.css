@@ -1,6 +1,6 @@
 /* The portfolio and Gantt views' own rules (the content security policy allows no inline style). */
-/* the right gutter keeps the floating assistant button off every control and figure while the panel scrolls */
-.portfolio { padding-right: 44px; }
+/* room under the last block, so the floating assistant button rests on nothing at the end of the scroll */
+.portfolio { padding-bottom: 32px; }
 .portfolio .card-flush > .filter-bar { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .portfolio .filter-bar .note { font-weight: 400; }
 .portfolio .pf-source .code-block { max-width: 560px; }
@@ -37,7 +37,8 @@
 .swatch-building { background: var(--primary); }
 .swatch-open { background: var(--accent-pale); }
 .swatch-blocked { background: var(--fill-critical); }
-.swatch-epic { width: 22px; height: 8px; background: var(--pressed); }
+.swatch-epic-done, .swatch-epic-rest { width: 22px; height: 8px; }
+.swatch-epic-done { background: var(--primary); }
 .swatch-target { width: 8px; height: 8px; background: var(--text); transform: rotate(45deg); }
 
 /* ---- the Gantt: the row heights here are the ones gantt.js draws (SIZE) ---- */
@@ -47,7 +48,8 @@
 .gantt-name { box-sizing: border-box; display: flex; gap: 8px; align-items: center; height: 38px; padding: 0 10px 0 38px; overflow: hidden; border-bottom: 1px solid var(--line); line-height: 1.3; }
 .gantt-name .pf-name { flex: 1; gap: 0; }
 .gantt-name a, .gantt-name strong { overflow: hidden; font-size: 12px; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
-.gantt-name .note { overflow: hidden; font-size: 11px; text-overflow: ellipsis; white-space: nowrap; }
+.gantt-name .note { font-size: 11px; }
+.gantt-name-tall { height: 52px; }
 .gantt-name-epic { height: 44px; padding-left: 8px; gap: 6px; background: var(--surface-2); }
 .gantt-name-epic a, .gantt-name-epic strong { font-weight: 700; }
 .portfolio .graph-scroll { flex: 1; min-width: 0; overflow-x: auto; }
@@ -57,17 +59,17 @@
 .gantt .rule, .gantt .tick line { stroke: var(--line); }
 .gantt .tick text { fill: var(--muted); font-weight: 600; }
 .gantt .tick-month text { fill: var(--text); font-weight: 700; }
-/* each state takes a verified pair of the tokens: the fill is one side of it and the word inside is the other */
-.gantt .state-done .bar-shape { fill: var(--ok-fg); }
-.gantt .state-done .bar-inside { fill: var(--ok-bg); }
+/* a bar takes the same fill as the swatch of its state; the word inside takes the ink that reads on that fill */
+.gantt .state-done .bar-shape { fill: var(--fill-ok); }
+.gantt .state-done .bar-inside { fill: var(--chrome); }
 .gantt .state-building .bar-shape { fill: var(--primary); }
 .gantt .state-building .bar-inside { fill: var(--on-primary); }
-.gantt .state-blocked .bar-shape { fill: var(--critical-fg); }
-.gantt .state-blocked .bar-inside { fill: var(--critical-bg); }
-.gantt .state-open .bar-shape { fill: var(--track); stroke: var(--accent-pale); stroke-width: 1.5; }
+.gantt .state-blocked .bar-shape { fill: var(--fill-critical); }
+.gantt .state-open .bar-shape { fill: var(--accent-pale); }
 .gantt .critical .bar-shape, .gantt .epic-bar.critical .epic-track { stroke: var(--text); stroke-width: 2.5; }
-.gantt .epic-track { fill: var(--track); }
-.gantt .epic-done { fill: var(--pressed); }
+.gantt .epic-track, .swatch-epic-rest { fill: var(--design-content-pressed); background: var(--design-content-pressed); }
+:root[data-theme="dark"] .gantt .epic-track, :root[data-theme="dark"] .swatch-epic-rest { fill: var(--design-content-dark-track); background: var(--design-content-dark-track); }
+.gantt .epic-done { fill: var(--primary); }
 .gantt .target { fill: var(--text); stroke: var(--surface); stroke-width: 1.5; }
 .gantt .edge { fill: none; stroke: var(--control); stroke-width: 1.5; }
 .gantt .edge-head { fill: var(--control); }

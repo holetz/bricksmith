@@ -170,11 +170,13 @@ def test_an_epic_with_nothing_blocked_or_slipping_is_on_track_only_when_it_has_d
     portal_portfolio_ctx: PortalContext,
 ) -> None:
     open_work = {"done": 0, "building": 1, "open": 1, "blocked": 0, "total": 2}
-    assert _health(open_work, [], dated=True)["key"] == "clear"
-    assert _health(open_work, [], dated=False)["key"] == "undated"
-    assert _health({**open_work, "blocked": 1}, [], dated=True)["key"] == "blocked"
-    assert _health({**open_work, "done": 2}, [], dated=False)["key"] == "done"
-    assert _health({**open_work, "total": 0}, [], dated=False)["key"] == "empty"
+    dates = {"start": "2026-01-05", "end": "2026-03-01"}
+    assert _health(open_work, [], dates, None)["key"] == "clear"
+    assert _health(open_work, [], dates, "2026-03-01")["key"] == "clear"
+    assert _health(open_work, [], None, "2026-03-01")["key"] == "undated"
+    assert _health({**open_work, "blocked": 1}, [], dates, "2026-02-01")["key"] == "blocked"
+    assert _health({**open_work, "done": 2}, [], dates, "2026-02-01")["key"] == "done"
+    assert _health({**open_work, "total": 0}, [], None, None)["key"] == "empty"
     assert portal_portfolio_ctx.project
 
 
@@ -182,6 +184,27 @@ def test_an_epic_drawn_through_its_specs_is_not_listed_as_undated(portal_portfol
     nodes = (*NODES, ScheduleNode("10", title="Portal epic"))
     data = panel_over(FakeWork(nodes=nodes)).gantt(portal_portfolio_ctx, {})
     assert [u["id"] for u in data["undated"]] == ["15", "16"]
+
+
+def test_an_epic_that_ends_after_its_target_is_not_on_track(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = (
+        ScheduleNode("10", target="2026-02-15", title="Portal epic"),
+        ScheduleNode("11", start="2026-01-05", end="2026-03-01", title="Board"),
+    )
+
+    class OpenWork(FakeWork):
+        def epic(self, spec_id: str) -> Epic:  # noqa: ARG002
+            member = EpicMember("S1", "Board", spec="11", group=1, status="open", stage="executing")
+            return Epic(summary=_specs()[0], members=(member,), progress=Progress(total=1))
+
+    row = panel_over(OpenWork(nodes=nodes)).portfolio(portal_portfolio_ctx, {})["rows"][0]
+    assert (row["target"], row["dates"]["end"]) == ("2026-02-15", "2026-03-01")
+    assert row["health"] == {
+        "key": "late",
+        "tone": "attention",
+        "label": "Past target",
+        "reason": "specs end 2026-03-01, after the target 2026-02-15",
+    }
 
 
 def test_gantt_narrows_by_epic_and_tag_and_validates_zoom(portal_portfolio_ctx: PortalContext) -> None:

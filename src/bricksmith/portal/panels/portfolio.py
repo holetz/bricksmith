@@ -112,7 +112,9 @@ def _waves(epic: Epic, members: list[EpicMember]) -> list[dict[str, Any]]:
     return waves
 
 
-def _health(counts: Mapping[str, int], slipping: list[int], *, dated: bool) -> dict[str, str]:
+def _health(
+    counts: Mapping[str, int], slipping: list[int], dates: Mapping[str, str] | None, target: str | None
+) -> dict[str, str]:
     """Return the state of an epic in one word, its tone and the reason, from what the two reads say."""
     total, blocked = counts["total"], counts["blocked"]
     if not total:
@@ -126,8 +128,11 @@ def _health(counts: Mapping[str, int], slipping: list[int], *, dated: bool) -> d
     elif blocked:
         key, tone, label = "blocked", "attention", "Blocked"
         reason = f"{blocked} of {_specs_word(total)} blocked"
-    elif not dated:
+    elif dates is None:
         key, tone, label, reason = "undated", "neutral", "No dates", "no spec has a date"
+    elif target and dates["end"] > target:
+        key, tone, label = "late", "attention", "Past target"
+        reason = f"specs end {dates['end']}, after the target {target}"
     else:
         key, tone, label, reason = "clear", "ok", "On track", "nothing blocked or slipping"
     return {"key": key, "tone": tone, "label": label, "reason": reason}
@@ -281,7 +286,7 @@ class Portfolio(Panel):
         return {
             **head, "error": None, "waves": _waves(epic, members), "mix": _mix(members),
             "at_risk": _risk(members, slips), "dates": dates, "counts": counts,
-            "health": _health(counts, slipping, dated=dates is not None),
+            "health": _health(counts, slipping, dates, head["target"]),
         }  # fmt: skip
 
     def _groups(

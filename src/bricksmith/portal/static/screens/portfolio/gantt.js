@@ -9,7 +9,8 @@ import {
 
 const DAY = 86_400_000;
 const PER_DAY = { week: 7, month: 3 };
-const SIZE = { head: 54, epic: 44, spec: 38, pad: 8 }; // portfolio.css draws the name column with the same heights
+const SIZE = { head: 54, epic: 44, spec: 38, tall: 52, pad: 8 }; // portfolio.css draws the name column with the same heights
+const ONE_LINE = 24; // the longest status that fits one line of the narrowest name column
 const STATES = { done: "Done", building: "In progress", open: "Not started", blocked: "Blocked" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const parse = (iso) => Date.parse(iso + "T00:00:00Z");
@@ -41,16 +42,21 @@ function rowsOf(groups, closed) {
   const add = (row, h) => { rows.push({ ...row, y, h }); y += h; };
   groups.forEach((group) => {
     add({ kind: "epic", key: "epic:" + group.id, group }, SIZE.epic);
-    if (!closed.includes(group.id)) group.specs.forEach((bar) => add({ kind: "spec", key: `${group.id}:${bar.id}`, group, bar }, SIZE.spec));
+    if (closed.includes(group.id)) return;
+    group.specs.forEach((bar) => add({ kind: "spec", key: `${group.id}:${bar.id}`, group, bar },
+      statusOf(bar).length > ONE_LINE ? SIZE.tall : SIZE.spec));
   });
   return { rows, height: y + SIZE.pad };
 }
 
+// A status is never cut: a long one takes a second line and its row grows.
+const statusOf = (b) => [STATES[b.state], b.critical ? "critical path" : "", b.slip_days ? `${b.slip_days} days late` : ""]
+  .filter(Boolean).join(" · ");
 const barWords = (b) => `${STATES[b.state]}${b.critical ? " ◆ critical" : ""}${b.slip_days ? ` +${b.slip_days}d` : ""}`;
 
 function Names({ rows, height, closed, toggle }) {
   return html`<div class="gantt-names"><div class="gantt-names-head">Epic and specs</div>
-    ${rows.map(({ kind, key, group, bar }) => (kind === "epic"
+    ${rows.map(({ kind, key, group, bar, h }) => (kind === "epic"
       ? html`<div class="gantt-name gantt-name-epic" key=${key} data-group=${group.id}>
           <button type="button" class="pf-caret" aria-expanded=${!closed.includes(group.id)}
             aria-label=${`${closed.includes(group.id) ? "Expand" : "Collapse"} ${group.id ? "epic " + group.id : "specs without an epic"}`}
@@ -59,9 +65,9 @@ function Names({ rows, height, closed, toggle }) {
             : html`<strong>${group.title}</strong>`}
             <span class="note">${group.counts ? `${plural(group.counts.total, "spec")} · ${group.counts.done} done`
               : plural(group.specs.length, "spec")}</span></span></div>`
-      : html`<div class="gantt-name" key=${key}><i class=${"swatch swatch-" + bar.state} aria-hidden="true"></i>
+      : html`<div class=${"gantt-name" + (h === SIZE.tall ? " gantt-name-tall" : "")} key=${key}><i class=${"swatch swatch-" + bar.state} aria-hidden="true"></i>
           <span class="pf-name"><a href=${route("tasks", "spec:" + bar.id)} title=${bar.title}>#${bar.id} ${bar.title}</a>
-            <span class="note">${STATES[bar.state]}${bar.critical ? " · critical path" : ""}${bar.slip_days ? ` · ${bar.slip_days} days late` : ""}</span></span></div>`))}
+            <span class="note">${statusOf(bar)}</span></span></div>`))}
   </div>`;
 }
 
@@ -69,7 +75,8 @@ function Shape({ bar, x, top, h, chart }) {
   const x1 = x(parse(bar.start)), x2 = x(parse(bar.end) + DAY), mid = top + h / 2;
   const w = bar.milestone ? 18 : Math.max(6, x2 - x1);
   const words = barWords(bar);
-  const inside = !bar.milestone && w >= width(words);
+  // no ink of the tokens reads at 4.5:1 on the dark theme's critical fill, so a blocked bar has its word beside it
+  const inside = !bar.milestone && bar.state !== "blocked" && w >= width(words);
   const after = !inside && x1 + w + width(words) <= chart;
   return html`<g class=${`bar state-${bar.state}${bar.critical ? " critical" : ""}`} data-bar=${bar.id}
       data-critical=${bar.critical ? "yes" : "no"} data-milestone=${bar.milestone ? "yes" : "no"} data-state=${bar.state}>
@@ -119,7 +126,7 @@ function Chart({ data, rows, height }) {
   const at = new Map(); // the first row of each spec bar
   rows.forEach((r) => {
     const bar = r.bar || (r.group && r.group.own);
-    if (bar && !at.has(bar.id)) at.set(bar.id, { bar, y: r.y + r.h / 2 });
+    if (bar && !at.has(bar.id)) at.set(bar.id, { bar, y: r.y + r.h / 2, h: r.h });
   });
   const box = useRef(null);
   const now = x(parse(today));
@@ -148,7 +155,7 @@ function Chart({ data, rows, height }) {
         const x1 = x(parse(a.bar.end) + DAY), x2 = x(parse(b.bar.start));
         const mid = (x1 + x2) / 2;
         // The arrow always arrives from the left, or its head would cover the word inside the bar it points at.
-        const between = a.y + (b.y > a.y ? 1 : -1) * (SIZE.spec / 2);
+        const between = a.y + (b.y > a.y ? 1 : -1) * (a.h / 2);
         const d = x2 - x1 >= 16 ? `M${x1},${a.y} C${mid},${a.y} ${mid},${b.y} ${x2 - 1},${b.y}`
           : `M${x1},${a.y} h5 V${between} H${x2 - 11} V${b.y} H${x2 - 1}`;
         return html`<path class="edge" data-edge=${`${e.from}->${e.to}`} marker-end="url(#gantt-arrow)" d=${d} />`;
@@ -158,7 +165,8 @@ function Chart({ data, rows, height }) {
 
 function Legend({ targets }) {
   return html`<p class="pf-legend">
-    <span><i class="swatch swatch-epic" aria-hidden="true"></i>Epic (filled: share of its specs done)</span>
+    <span><i class="swatch swatch-epic-done" aria-hidden="true"></i>Epic bar: share of its specs done</span>
+    <span><i class="swatch swatch-epic-rest" aria-hidden="true"></i>Epic bar: the rest</span>
     ${Object.entries(STATES).map(([kind, word]) => html`<span><i class=${"swatch swatch-" + kind} aria-hidden="true"></i>${word}</span>`)}
     <span>◆ critical: on the critical path</span>${targets ? html`<span><i class="swatch swatch-target" aria-hidden="true"></i>Epic target</span>` : null}</p>`;
 }
@@ -191,7 +199,7 @@ function Calendar({ data }) {
   const groups = groupsOf(data);
   const { rows, height } = rowsOf(groups, closed);
   const toggle = (id) => setClosed(closed.includes(id) ? closed.filter((c) => c !== id) : [...closed, id]);
-  return html`<${Card} flush data-test="calendar" title="Calendar" actions=${html`<span class="chips-row">
+  return html`<${Card} flush data-test="calendar" title="Calendar" actions=${html`<span class="page-actions">
       <button type="button" class="btn btn-small" onClick=${() => setClosed([])}>Expand all</button>
       <button type="button" class="btn btn-small" onClick=${() => setClosed(groups.map((g) => g.id))}>Collapse all</button></span>`}>
     <div class="gantt-frame"><${Names} rows=${rows} height=${height} closed=${closed} toggle=${toggle} />

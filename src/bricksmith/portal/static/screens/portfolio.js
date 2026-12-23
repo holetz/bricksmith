@@ -12,7 +12,7 @@ export const ownsHead = true;
 
 const BASE = "/api/panels/portfolio";
 const STATES = [["done", "ok", "done"], ["building", "accent", "in progress"], ["open", "pale", "not started"], ["blocked", "critical", "blocked"]];
-const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Slipping"], ["done", "Done"], ["undated", "No dates"],
+const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Slipping"], ["late", "Past target"], ["done", "Done"], ["undated", "No dates"],
   ["empty", "No specs"], ["unreadable", "Unreadable"]];
 const partsOf = (counts) => STATES.map(([kind, tone, word]) => [tone, counts[kind], word]);
 const epicHref = (id) => route("tasks", "epic:" + id);
