@@ -80,6 +80,7 @@ def test_the_top_bar_shows_the_logo_and_the_name_and_the_accent_applies(page: Pa
     expect(page.page).to_have_title("Acme data · Project portal")
     assert page.page.evaluate("window.logoRan") is None
     assert _token(page, "--primary") == ACCENT
+    page.page.click("[data-pick=brand]")
     card = page.page.locator("[data-test=brand-settings]")
     expect(card).to_contain_text("Acme data")
     expect(card).to_contain_text("logo.svg")

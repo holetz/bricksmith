@@ -1,15 +1,51 @@
 /* The help screen's own rules (the content security policy allows no inline style). */
-.help section + section { margin-top: var(--space-md); }
-.help h2 { font-size: var(--text-md); margin: 0 0 var(--space-sm); }
-.help .search { display: flex; flex-direction: column; gap: 2px; max-width: 28rem; margin-bottom: var(--space-md); font-size: var(--text-sm); }
-.help input[type="text"], .help input[type="search"], .help input[type="number"], .help select {
-  font: var(--text-md) var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border);
-  border-radius: var(--radius-sm); padding: var(--space-xs) var(--space-sm);
+.help { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.help-band {
+  display: flex; flex-direction: column; gap: 14px; margin: 0 -32px; padding: 36px 32px; background: var(--chrome-active); color: var(--chrome-ink);
 }
-.help .entries { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); }
-.help .entry { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); display: grid; gap: var(--space-xs); }
-.help .entry h3 { font-size: var(--text-md); }
-.help .entry .meta { color: var(--muted); font-size: var(--text-sm); }
-.help table { border-collapse: collapse; width: 100%; max-width: 40rem; }
-.help th, .help td { text-align: left; border-bottom: 1px solid var(--border); padding: var(--space-xs) var(--space-sm); }
-.help caption { text-align: left; font-weight: 600; padding-bottom: var(--space-xs); }
+.help-band h1 { font-size: 30px; }
+.help-search {
+  display: flex; align-items: center; gap: 10px; max-width: 720px; height: 48px; padding: 0 16px; border-radius: 10px;
+  background: #ffffff; color: #525252;
+}
+.help-search:focus-within { outline: 2px solid var(--accent-chrome); outline-offset: 2px; }
+.help-search input[type="search"] {
+  flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: #272525; font-size: 14px;
+}
+.help-search input[type="search"]::placeholder { color: #6b6b6b; }
+.help .topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.help .topic {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--border);
+  border-radius: var(--radius-lg); background: var(--surface); text-align: left; cursor: pointer;
+}
+.help .topic:hover { border-color: var(--control); }
+.help .topic[aria-pressed="true"] { padding: 15px; border: 2px solid var(--primary); }
+.help .topic .kicker { font-size: 11px; }
+.help .topic strong { font-size: 15px; }
+.help .topic-text { font-size: 12px; line-height: 1.5; color: var(--muted); }
+.help .topic-count { margin-top: auto; font-size: 12px; font-weight: 600; }
+.help-columns { display: flex; flex-wrap: wrap; gap: 18px; align-items: flex-start; }
+.help-columns > .card { flex: 1 1 360px; }
+.help-columns > .commands { flex-basis: 520px; }
+.help .keys, .help .keys tbody { display: block; width: 100%; }
+.help .keys tr { display: flex; align-items: baseline; gap: 10px; padding: 5px 0; }
+.help .keys th { flex: 0 0 148px; font-weight: 400; text-align: left; line-height: 22px; padding: 0; }
+.help .keys td { flex: 1; min-width: 0; padding: 0; }
+.help kbd {
+  display: inline-block; min-width: 20px; padding: 0 6px; border: 1px solid var(--control); border-radius: var(--radius-sm);
+  font: 700 11px/18px var(--font); text-align: center; white-space: nowrap;
+}
+.help .entries { list-style: none; margin: 0; padding: 0; }
+.help .entry {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 4px 16px; padding: 8px 0; border-top: 1px solid var(--line);
+  font-size: 12px;
+}
+.help .entry:first-child { border-top: 0; }
+.help .entry-screen { display: flex; flex-direction: column; flex: 1 1 200px; min-width: 0; }
+.help .entry-screen a { font-weight: 700; }
+.help .entry .meta { font-size: 11px; color: var(--muted); }
+.help .entry code { flex: 0 1 auto; max-width: 60%; min-width: 0; text-align: right; overflow-wrap: anywhere; }
+@media (max-width: 720px) {
+  .help-band { margin: 0 -16px; padding-left: 16px; padding-right: 16px; }
+  .help .entry code { max-width: 100%; text-align: left; }
+}

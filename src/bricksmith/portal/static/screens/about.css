@@ -1,0 +1,3 @@
+/* The about screen's own rules (the content security policy allows no inline style). */
+.about { max-width: 720px; }
+.about .facts { grid-template-columns: 140px minmax(0, 1fr); }

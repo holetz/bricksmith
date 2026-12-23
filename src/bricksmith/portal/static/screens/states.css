@@ -1,6 +1,6 @@
 /* The states screen's own rules (the content security policy allows no inline style). */
-.states section + section { margin-top: var(--space-md); }
-.states { display: grid; gap: var(--space-md); }
-.states .sample { border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
-.states .sample h3 { font-size: var(--text-sm); color: var(--muted); margin-bottom: var(--space-xs); }
-.states .badges { display: flex; flex-wrap: wrap; gap: var(--space-sm); }
+.states { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 16px; }
+.states .sample { display: flex; flex-direction: column; gap: 12px; min-height: 250px; padding: 20px; }
+.states .sample-note { font-size: 12px; color: var(--muted); }
+.states .badges { display: flex; flex-wrap: wrap; gap: var(--space-sm); margin: 0; }
+.states .bone { background: var(--sunken); }
