@@ -266,4 +266,6 @@ Only a standing declaration delivers (an undone one does not). A delivery is `on
 deadline), `late` (after it, with `delay_days`), `pending` (not declared, deadline ahead) or `overdue` (not declared,
 deadline passed, with the days since). A `late` or `overdue` delivery with no cause is flagged `uncaused`. Dates are
 the UTC date of the milestone declaration. `read_milestones(path)` reads entries from a JSON list of entries or from the
-output of `bricksmith milestone status --json`.
+output of `bricksmith milestone status --json`; a file that holds neither is an error naming its path, and
+`milestone_entries(path)` also returns how many entries could not be read. On the Quality screen every delivery then reads
+*not measured*, with the reason, because a missing entry would look like a missed deadline.

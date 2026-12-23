@@ -328,8 +328,9 @@ The panel is `unknown` with the reason while `scopes` or the profile is missing.
 `not configured` until `[portal.monitoring]` is set (see above); a model with a version no rule judged reads
 `unknown`, the critical, attention and OK counts then say *at least* or are left out, and an empty one of those filters says that the unjudged models may belong there. Unity Catalog's registry search takes no filter, so the
 listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
-model's monitoring is red, `attention` when it is yellow and `unknown` when no listed model was judged. Its text says when
-the listing was cut, how many models have no judged state, and when monitoring is not configured or could not be read. Run as a Databricks App on behalf of the user, the panel needs
+model's monitoring is red, `attention` when it is yellow and `unknown` when no listed model was judged or
+when the listing was cut and no listed model has an alert. Its text says when the listing was cut, how many models have no
+judged state and when monitoring is not configured; when monitoring could not be read, every model reads `unknown`. Run as a Databricks App on behalf of the user, the panel needs
 no profile: it reads the registry with the caller's own token through the Databricks SDK (never shared between callers).
 
 ## Quality panel
