@@ -10,11 +10,14 @@ from playwright.sync_api import expect
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.fidelity import (
+    COVERED,
+    GAPS,
     INK,
     LAYOUT,
     PROJECT,
     ROUTES,
     TITLE,
+    WIDTH,
     Everything,
     address,
 )
@@ -90,6 +93,16 @@ def test_a_route_opens_at_its_top(walker: Page, panel: str, view: str) -> None:
         assert (walker.page.evaluate(top), walker.page.evaluate("() => scrollY")) == (0, 0)
     finally:
         walker.page.evaluate("() => { document.adoptedStyleSheets = []; }")
+
+
+@pytest.mark.parametrize(("panel", "view"), CASES, ids=[address(*c)[2:42] for c in CASES])
+def test_a_screen_fills_the_shell_and_the_assistant_covers_no_control(walker: Page, panel: str, view: str) -> None:
+    found = {}
+    for width in WIDTHS:
+        walker.page.set_viewport_size({"width": width, "height": 860})
+        open_route(walker, panel, view)
+        found[width] = [item for check in (WIDTH, GAPS, COVERED) for item in walker.page.evaluate(check)]
+    assert found == {width: [] for width in WIDTHS}
 
 
 def test_every_builtin_panel_has_data_and_every_entry_a_route(walker: Page, everything: Everything) -> None:

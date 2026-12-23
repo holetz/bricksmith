@@ -365,3 +365,85 @@ INK = """
   return [...new Set(out)];
 }
 """
+
+#: The blocks of a screen (cards, figures, tables, boards) reach both edges of the page. Blocks laid out together (a
+#: grid, a list with its detail) count as one, so a last row that is not full is no finding.
+WIDTH = """
+() => {
+  const out = [];
+  const screen = document.querySelector(".screen");
+  const style = getComputedStyle(screen), box = screen.getBoundingClientRect();
+  const left = box.left + parseFloat(style.paddingLeft), right = box.right - parseFloat(style.paddingRight);
+  const blocks = "section, .card, .kpi, .decision, .state-view, .columns, .detail-head, .page-head, .tabs, .notice, .groups, table";
+  const groups = new Map();
+  for (const el of screen.querySelectorAll(blocks)) {
+    if (!el.getClientRects().length || el.closest("[role=dialog]")) continue;
+    if (el.parentElement.closest(blocks) && screen.contains(el.parentElement.closest(blocks))) continue;
+    let key = el;
+    for (let up = el.parentElement; up && up !== screen; up = up.parentElement) {
+      const display = getComputedStyle(up);
+      if (display.display === "grid" || (display.display === "flex" && display.flexDirection === "row")) key = up;
+    }
+    const at = el.getBoundingClientRect(), had = groups.get(key);
+    groups.set(key, had ? { left: Math.min(had.left, at.left), right: Math.max(had.right, at.right) } : { left: at.left, right: at.right });
+  }
+  if (!groups.size) out.push("the screen has no block");
+  for (const [el, at] of groups) {
+    if (at.left > left + 1 || at.right < right - 1) {
+      out.push(`${el.tagName.toLowerCase()}.${el.className} spans ${Math.round(at.left)} to ${Math.round(at.right)} of ${Math.round(left)} to ${Math.round(right)}`);
+    }
+  }
+  return out;
+}
+"""
+
+#: Two buttons side by side, or one over the other after a wrap, keep the kit's 8 px. The compact controls that draw
+#: their buttons joined or closer (segments, chips, tabs, the menu of setting groups, a card's rank arrows) are one control each, not neighbours.
+GAPS = """
+() => {
+  const out = [];
+  const name = (el) => (el.getAttribute("aria-label") || el.textContent).trim().slice(0, 30);
+  const buttons = [...document.querySelectorAll(".screen .btn, .screen button")].filter((b) => b.getClientRects().length
+    && getComputedStyle(b).visibility !== "hidden" && !b.closest(".segmented, .chips, .tabs, .groups, .card-moves")
+    && (b.classList.contains("btn") || getComputedStyle(b).borderTopStyle !== "none"));
+  buttons.forEach((one, i) => {
+    const a = one.getBoundingClientRect();
+    for (const other of buttons.slice(i + 1)) {
+      if (one.contains(other) || other.contains(one)) continue;
+      const b = other.getBoundingClientRect();
+      const x = Math.max(a.left, b.left) - Math.min(a.right, b.right), y = Math.max(a.top, b.top) - Math.min(a.bottom, b.bottom);
+      if ((y < 0 && x < 7.5) || (x < 0 && y < 7.5)) out.push(`"${name(one)}" and "${name(other)}" are ${Math.round(Math.max(x, y))} px apart`);
+    }
+  });
+  return out;
+}
+"""
+
+#: With the content at its end, no control lies under the floating assistant button. A control inside a box that scrolls
+#: counts only where that box shows it.
+COVERED = """
+() => {
+  const content = document.querySelector(".content");
+  content.scrollTop = content.scrollHeight;
+  const fab = document.querySelector("[data-test=assistant-open]").getBoundingClientRect();
+  const out = [];
+  for (const el of content.querySelectorAll("a[href], button, input, select, textarea, summary, [role=button], [tabindex='0']")) {
+    if (getComputedStyle(el).visibility === "hidden") continue;
+    for (const rect of el.getClientRects()) {
+      let { left, right, top, bottom } = rect;
+      for (let up = el.parentElement; up; up = up.parentElement) {
+        if (getComputedStyle(up).overflow === "visible") continue;
+        const clip = up.getBoundingClientRect();
+        left = Math.max(left, clip.left); right = Math.min(right, clip.right); top = Math.max(top, clip.top); bottom = Math.min(bottom, clip.bottom);
+      }
+      if (right - left < 1 || bottom - top < 1) continue;
+      if (left < fab.right && right > fab.left && top < fab.bottom && bottom > fab.top) {
+        out.push(`the assistant button covers "${(el.getAttribute("aria-label") || el.textContent || el.dataset.test || el.tagName).trim().slice(0, 40)}"`);
+        break;
+      }
+    }
+  }
+  content.scrollTop = 0;
+  return out;
+}
+"""

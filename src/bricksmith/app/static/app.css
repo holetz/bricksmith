@@ -433,7 +433,7 @@ tr.pick:hover td { background: var(--surface-2); }
 .inspect h3 { font-size: 17px; overflow-wrap: anywhere; }
 .inspect .path { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .inspect .foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .reading { display: grid; grid-template-columns: minmax(0, 1fr) 70px 110px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
 .reading > .subtle { font-size: 11px; }
 .reading > span:nth-child(2) { justify-self: start; }

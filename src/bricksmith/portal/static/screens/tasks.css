@@ -61,7 +61,7 @@
 .screen[data-panel="tasks"] > .screen-footer { order: 1; }
 /* the bar ends 80 px before the panel's edge: that corner belongs to the floating assistant button */
 .board-foot {
-  position: sticky; bottom: 0; z-index: 5; order: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 48px -20px -32px;
+  position: sticky; bottom: 0; z-index: 5; order: 2; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 0 48px -20px -32px;
   padding: 8px 16px 8px 24px; border-radius: 0 9px 0 9px; background: var(--band); color: var(--chrome-ink); font-size: 12px;
 }
 .board-foot button {
