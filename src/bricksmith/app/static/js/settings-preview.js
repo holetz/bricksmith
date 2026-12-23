@@ -5,6 +5,7 @@ import { Table } from "./ui.js";
 import { ChartFrame } from "./charts/core.js";
 import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { label } from "./format.js";
+import { Compare, Direction } from "./settings-form.js";
 
 const show = (v) => (v === null || v === undefined ? "—" : typeof v === "object" ? JSON.stringify(v) : String(v));
 const where = (a) => [a.column, a.metric, a.segment].filter(Boolean).join(" · ") || "all";
@@ -39,14 +40,11 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
   const rows = useMemo(() => seriesRows(entries), [overlay]);
   const changes = preview.changes || [];
   return html`<div class="preview" data-test="settings-preview">
-    <p class=${"direction " + assessed.direction} data-test="preview-direction"><strong>Direction: ${assessed.direction}</strong>
+    <p class=${"direction " + assessed.direction} data-test="preview-direction"><${Direction} value=${assessed.direction} /> <strong>Direction: ${assessed.direction}</strong>
       ${relax ? " — needs an approver who is not the author" : assessed.direction === "tighten" ? " — applies at once" : ""}</p>
-    <div class="compare" data-test="preview-compare">
-      <div><h5>In effect</h5><code>${show(assessed.current ? assessed.current.body : null)}</code></div>
-      <div><h5>Proposed</h5><code>${show(body)}</code></div>
-    </div>
-    ${assessed.diff.length ? html`<table class="diff" data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
-      <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table>` : html`<p class="hint">No difference from the value in effect.</p>`}
+    <${Compare} current=${assessed.current ? assessed.current.body : null} proposed=${body} testid="preview-compare" />
+    ${assessed.diff.length ? html`<div class="table-wrap"><table data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
+      <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">No difference from the value in effect.</p>`}
     ${!preview.supported ? html`<p class="hint" data-test="preview-note">${preview.note}</p>` : html`
       <div class="effects">
         <div data-test="preview-opened"><h5>Alerts opened (${preview.opened.length})</h5>
