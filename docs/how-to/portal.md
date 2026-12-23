@@ -304,8 +304,10 @@ job = "<job-id>"                  # the job the reprocess and rerun actions star
 Each panel's summary is `critical` when a dataset or model is red or a critical alert is open, `attention` when one is
 yellow (or a model reports errors) or a limit proposal waits for an approver, `ok` when at least one is green, and
 `unknown` when none was judged. Only a green light reads `ok`: a dataset or model version with no rule, no light or a
-word the portal does not know is `unknown`, and the text counts those beside the red and yellow ones. The inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that
-settles it. Lakebase acceleration stays with `bricksmith app`.
+word the portal does not know is `unknown`, and the text counts those beside the red and yellow ones. A model whose errors count is no number is `unknown` too. The
+inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that settles it.
+When the proposals cannot be read, the alerts stay, one `unknown` item gives the reason, and a panel with nothing worse
+is `unknown`. Lakebase acceleration stays with `bricksmith app`.
 
 ## Models panel
 
