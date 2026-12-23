@@ -160,7 +160,7 @@ class Costs(Panel):
         spent = _spent(found)
         if budget["state"] in ("over", "forecast"):
             return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
-        if "cost" in budget["limits"] and not found["currency"]:
+        if "cost" in budget["limits"] and not found["money_measured"]:
             state, declared = "unknown", _unmeasured_money(found)
         elif budget["state"] == "partial":
             why = f"only {found['cap']} jobs are read" if found["capped"] else "some usage is not in the money"
@@ -197,14 +197,17 @@ def _money_cut(found: Mapping[str, Any]) -> bool:
     return not found["priced"] or bool(found["other_currencies"])
 
 
-def _amount(cost: float, found: Mapping[str, Any], *, floor: bool) -> str:
-    """Return ``cost`` with its currency code (list price), or ``no list price`` when nothing is priced."""
-    return f"{_floor(floor)}{cost:,.2f} {found['currency']}" if found["currency"] else "no list price"
+def _amount(cost: float, price: str, currencies: list[str], currency: str, *, floor: bool = False) -> str:
+    """Word a money figure of :func:`bricksmith.portal.costs.price_of`, as the screen words it."""
+    if price == "none":
+        return f"priced in {', '.join(currencies)}" if currencies else "no list price"
+    return f"{_floor(floor or price == 'part')}{cost:,.2f} {currency}"
 
 
 def _unmeasured_money(found: Mapping[str, Any]) -> str:
     """Return what the summary says of the budget when no usage has a price; the DBU limit keeps its own answer."""
-    money = f"money limit not measured: {'no list price' if found['month_billed'] else 'no usage billed'}"
+    priced = f"no list price in {found['currency']}" if found["currency"] else "no list price"
+    money = f"money limit not measured: {priced if found['month_billed'] else 'no usage billed'}"
     dbus = found["budget"]["limits"].get("dbus")
     if dbus is None:
         return money
@@ -223,8 +226,10 @@ def _failed_runs(found: Mapping[str, Any]) -> str:
     billed = [run for run in found["wasted"] if run["dbus"]]
     if not billed:
         return f"{count}, none billed among those read" if found["wasted_capped"] else f"{count} not billed"
-    priced = any(found["currency"] and run["currency"] == found["currency"] for run in billed)
-    money = _amount(totals["wasted_cost"], found, floor=cut or _money_cut(found)) if priced else "no list price"
+    money = _amount(
+        totals["wasted_cost"], totals["wasted_price"], totals["wasted_currencies"], found["currency"],
+        floor=cut or _money_cut(found),
+    )  # fmt: skip
     unbilled = failed - len(billed)
     rest = f", {unbilled} failed run{'' if unbilled == 1 else 's'} not billed" if unbilled else ""
     return f"{count} wasted {money}{rest}"
@@ -232,8 +237,11 @@ def _failed_runs(found: Mapping[str, Any]) -> str:
 
 def _spent(found: Mapping[str, Any]) -> str:
     totals, capped = found["totals"], found["capped"]
-    cost = _amount(totals["cost"], found, floor=capped or _money_cut(found))
-    money = f", {cost} at list price" if found["currency"] else ""
+    cost = _amount(
+        totals["cost"], totals["price"], totals["currencies"], found["currency"], floor=capped or _money_cut(found)
+    )
+    priced = f"{cost} at list price" if totals["price"] != "none" else cost
+    money = f", {priced}" if totals["dbus"] else ""
     return f"{_floor(capped)}{totals['dbus']:,.1f} DBU{money}"
 
 

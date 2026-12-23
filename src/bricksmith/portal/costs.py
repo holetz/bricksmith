@@ -9,10 +9,10 @@ spend per day and per job, the failed runs with what they burned, the monthly bu
 (:func:`budget_state`: month-to-date, linear forecast and burn-down) and the warehouse cost of the portal's own reads.
 
 Money is the list price (``pricing.default`` times the DBU) in the currency of the price table: a different currency is
-reported apart and never added, a usage row with no list price counts its DBU and is reported as unpriced. Billing lags
-the run by hours, so the latest figures can grow. :class:`SystemTablesUsageProvider` is the
-:class:`bricksmith.ops.report.UsageProvider` over the same reads: a task's DBU is the spend of the project's job named
-like the task.
+reported apart and never added, a usage row with no list price counts its DBU and is reported as unpriced. Every money
+figure carries how much of its usage it covers (:func:`price_of`). Billing lags the run by hours, so the latest figures
+can grow. :class:`SystemTablesUsageProvider` is the :class:`bricksmith.ops.report.UsageProvider` over the same reads: a
+task's DBU is the spend of the project's job named like the task.
 """
 
 from __future__ import annotations
@@ -75,26 +75,32 @@ def names_sql(count: int) -> str:
 
 
 def wasted_sql(count: int) -> str:
-    """Return the statement of the failed runs since a date and the usage each one burned, for ``count`` jobs."""
+    """Return the statement of the failed runs since a date and the usage each one burned, for ``count`` jobs.
+
+    The limit is on the runs, before the spend is joined: a run billed in two currencies comes as two rows.
+    """
     marks, _ = _marks(count)
     failed = ", ".join(f"'{r}'" for r in FAILED_RESULTS)
     return (
         "WITH runs AS (SELECT job_id, run_id, MIN(period_start_time) AS started, "  # noqa: S608
         f"MAX_BY(result_state, period_end_time) AS result FROM {tables.JOB_RUN_TIMELINE} "
         f"WHERE period_start_time >= CAST(:since AS TIMESTAMP) AND job_id IN ({marks}) GROUP BY job_id, run_id), "
+        f"failed AS (SELECT job_id, run_id, started, result FROM runs WHERE result IN ({failed}) "
+        f"ORDER BY started DESC, run_id LIMIT {_WASTED + 1}), "  # one more tells a full list from a cut one
         f"spend AS (SELECT u.usage_metadata.job_run_id AS run_id, p.currency_code AS currency, "
-        f"SUM(u.usage_quantity) AS dbus, {_MONEY} AS cost {_PRICED} "
+        f"SUM(u.usage_quantity) AS dbus, {_MONEY} AS cost, {_UNPRICED} AS unpriced_dbus {_PRICED} "
         f"WHERE u.usage_unit = 'DBU' AND u.usage_date >= CAST(:since AS DATE) AND u.usage_metadata.job_id IN ({marks}) "
         "GROUP BY u.usage_metadata.job_run_id, p.currency_code) "
         "SELECT r.job_id AS job_id, r.run_id AS run_id, CAST(r.started AS STRING) AS started, r.result AS result, "
-        "s.currency AS currency, COALESCE(s.dbus, 0) AS dbus, COALESCE(s.cost, 0) AS cost "
-        f"FROM runs r LEFT JOIN spend s ON r.run_id = s.run_id WHERE r.result IN ({failed}) "
-        f"ORDER BY r.started DESC LIMIT {_WASTED + 1}"  # one more tells a full list from a cut one
+        "s.currency AS currency, COALESCE(s.dbus, 0) AS dbus, COALESCE(s.cost, 0) AS cost, "
+        "COALESCE(s.unpriced_dbus, 0) AS unpriced_dbus "
+        "FROM failed r LEFT JOIN spend s ON r.run_id = s.run_id ORDER BY r.started DESC, r.run_id"
     )
 
 
 WAREHOUSE_SQL = (
-    f"SELECT p.currency_code AS currency, SUM(u.usage_quantity) AS dbus, {_MONEY} AS cost {_PRICED} "
+    f"SELECT p.currency_code AS currency, SUM(u.usage_quantity) AS dbus, {_MONEY} AS cost, "
+    f"{_UNPRICED} AS unpriced_dbus {_PRICED} "
     "WHERE u.usage_unit = 'DBU' AND u.usage_date >= CAST(:since AS DATE) "
     "AND u.usage_metadata.warehouse_id = :warehouse "
     "GROUP BY p.currency_code"
@@ -111,6 +117,27 @@ def _num(value: object) -> float:
 
 def _round(value: float) -> float:
     return round(value, 4)
+
+
+def _unpriced(row: Mapping[str, Any]) -> float:
+    """Return the DBU of a usage row with no list price: the whole of a row that has no currency."""
+    return _num(row.get("unpriced_dbus")) or (0.0 if row.get("currency") else _num(row.get("dbus")))
+
+
+def price_of(rows: Sequence[Mapping[str, Any]], currency: str) -> dict[str, Any]:
+    """Return the money of usage ``rows`` in ``currency`` and how much of them it covers: the one rule for all money.
+
+    ``price`` is ``full``, ``part`` (usage with no list price or in another currency is left out, so ``cost`` is a
+    floor) or ``none`` (nothing is priced in ``currency``, so ``cost`` is no figure). ``currencies`` are those priced.
+    """
+    priced = [r for r in rows if r.get("currency") and (not _unpriced(r) or _unpriced(r) < _num(r.get("dbus")))]
+    currencies = list(dict.fromkeys(str(r["currency"]) for r in priced))  # in the order first seen
+    if currency not in currencies:
+        price = "none"
+    else:
+        price = "part" if len(currencies) > 1 or any(_unpriced(r) for r in rows) else "full"
+    cost = sum(_num(r.get("cost")) for r in rows if currency and str(r.get("currency") or "") == currency)
+    return {"cost": _round(cost), "price": price, "currencies": currencies}
 
 
 class CostSource:
@@ -162,17 +189,24 @@ class CostSource:
         rows = self._run(daily_sql(len(ids)), {**params, "since": fetch_from.isoformat()})
         titles = {str(r["job_id"]): str(r["name"]) for r in self._run(names_sql(len(ids)), params)}
         failed = self._run(wasted_sql(len(ids)), {**params, "since": window.isoformat()})
-        wasted_capped, failed = len(failed) > _WASTED, failed[:_WASTED]
+        runs = _runs(failed)
+        wasted_capped, runs = len(runs) > _WASTED, runs[:_WASTED]
+        failed = [row for run in runs for row in run]
         currency = _main_currency(rows)
         daily = _daily(rows, currency)
         in_window = [r for r in rows if str(r["day"]) >= window.isoformat()]
         reads = self._reads(self._run(WAREHOUSE_SQL, {"since": window.isoformat(), "warehouse": self.warehouse}))
         by_job = _by_job(in_window, failed, titles, currency)
-        wasted = _wasted(failed, titles, currency)
-        spent_dbus, spent_cost = sum(j["dbus"] for j in by_job), sum(j["cost"] for j in by_job)
-        wasted_dbus, wasted_cost = sum(w["dbus"] for w in wasted), sum(w["cost"] for w in wasted)
+        wasted = _wasted(runs, titles, currency)
+        spent_dbus = sum(j["dbus"] for j in by_job)
+        spent, burned = price_of(in_window, currency), price_of([r for r in failed if _num(r["dbus"])], currency)
+        spent_cost, wasted_cost = spent["cost"], burned["cost"]
+        wasted_dbus = sum(w["dbus"] for w in wasted)
         other = _other_currencies(in_window, currency)
         month = [r for r in rows if str(r["day"]) >= today.replace(day=1).isoformat()]
+        # a month with usage and none of it priced in the currency has no money spent to compare with a budget
+        month_price = price_of(month, currency)["price"]
+        measured = bool(currency) and (not month or month_price != "none")
         return {
             **base,
             "currency": currency,
@@ -181,17 +215,23 @@ class CostSource:
             "unpriced_dbus": _round(sum(_num(r["unpriced_dbus"]) for r in in_window)),
             "totals": {
                 "dbus": _round(spent_dbus),
-                "cost": _round(spent_cost),
+                "cost": spent_cost,
+                "price": spent["price"],
+                "currencies": spent["currencies"],
                 "failed_runs": len(wasted),
                 "wasted_dbus": _round(wasted_dbus),
-                "wasted_cost": _round(wasted_cost),
+                "wasted_cost": wasted_cost,
+                "wasted_price": burned["price"],
+                "wasted_currencies": burned["currencies"],
                 "wasted_percent": _round(wasted_cost / spent_cost * 100) if spent_cost else 0.0,
             },
             "wasted_capped": wasted_capped,
             "month_billed": bool(month),
+            "money_measured": measured,
+            "month_price": month_price,
             "jobs_with_usage": len(by_job),
             "daily": [
-                {"day": d, "dbus": _round(v[0]), "cost": _round(v[1])}
+                {"day": d, "dbus": _round(v[0]), **price_of([r for r in in_window if str(r["day"]) == d], currency)}
                 for d, v in sorted(daily.items())
                 if d >= window.isoformat()
             ],
@@ -210,12 +250,17 @@ class CostSource:
     def _reads(self, rows: list[dict[str, Any]] | None) -> dict[str, Any]:
         """Return the cost of the portal's own reads: statements issued here, and the warehouse's own spend."""
         found = rows or []
+        currency = _main_currency(found)
+        money = price_of(found, currency)
         return {
             "statements": self.statements,
             "warehouse": self.warehouse,
             "warehouse_dbus": _round(sum(_num(r["dbus"]) for r in found)),
-            "warehouse_cost": _round(sum(_num(r["cost"]) for r in found)),
-            "warehouse_currency": next((str(r["currency"]) for r in found if r.get("currency")), ""),
+            "warehouse_cost": money["cost"],
+            "warehouse_currency": currency,
+            "warehouse_price": money["price"],
+            "warehouse_other": _other_currencies(found, currency),
+            "warehouse_unpriced_dbus": _round(sum(_unpriced(r) for r in found)),
             "note": "The warehouse figure covers every user of that warehouse in the window; "
             "the statement count is this portal process only.",
         }
@@ -230,13 +275,19 @@ def _empty() -> dict[str, Any]:
         "totals": {
             "dbus": 0.0,
             "cost": 0.0,
+            "price": "none",
+            "currencies": [],
             "failed_runs": 0,
             "wasted_dbus": 0.0,
             "wasted_cost": 0.0,
+            "wasted_price": "none",
+            "wasted_currencies": [],
             "wasted_percent": 0.0,
         },
         "wasted_capped": False,
         "month_billed": False,
+        "money_measured": False,
+        "month_price": "none",
         "jobs_with_usage": 0,
         "daily": [],
         "by_job": [],
@@ -299,11 +350,8 @@ def _by_job(
                 "cost": 0.0,
                 "wasted_dbus": 0.0,
                 "wasted_cost": 0.0,
-                "currencies": [],
             },
         )
-        if row.get("currency") and str(row["currency"]) not in entry["currencies"]:
-            entry["currencies"].append(str(row["currency"]))  # none: the whole usage has no list price
         entry["dbus"] += _num(row["dbus"])
         entry["cost"] += _num(row["cost"]) if _in(row, currency) else 0.0
     for row in failed:
@@ -311,6 +359,11 @@ def _by_job(
         if entry is not None:
             entry["wasted_dbus"] += _num(row["dbus"])
             entry["wasted_cost"] += _num(row["cost"]) if _in(row, currency) else 0.0
+    for job, entry in found.items():
+        money = price_of([r for r in rows if str(r["job_id"]) == job], currency)
+        entry["price"], entry["currencies"] = money["price"], money["currencies"]
+        burned = price_of([r for r in failed if str(r["job_id"]) == job and _num(r["dbus"])], currency)
+        entry["wasted_price"], entry["wasted_currencies"] = burned["price"], burned["currencies"]
     ordered = sorted(found.values(), key=lambda e: (-e["cost"], -e["dbus"], e["name"].lower()))
     by_money = any(e["cost"] for e in ordered)  # the share is of money when any is priced, else of DBU
     total = sum(e["cost" if by_money else "dbus"] for e in ordered)
@@ -321,19 +374,28 @@ def _by_job(
     return ordered
 
 
-def _wasted(failed: Sequence[Mapping[str, Any]], titles: Mapping[str, str], currency: str) -> list[dict[str, Any]]:
+def _runs(rows: Sequence[Mapping[str, Any]]) -> list[list[Mapping[str, Any]]]:
+    """Group the failed-run rows (one per currency of a run) by run, in the order they came."""
+    runs: dict[tuple[str, str], list[Mapping[str, Any]]] = {}
+    for row in rows:
+        runs.setdefault((str(row["job_id"]), str(row["run_id"])), []).append(row)
+    return list(runs.values())
+
+
+def _wasted(
+    runs: Sequence[Sequence[Mapping[str, Any]]], titles: Mapping[str, str], currency: str
+) -> list[dict[str, Any]]:
     return [
         {
-            "job_id": str(r["job_id"]),
-            "job_name": titles.get(str(r["job_id"]), str(r["job_id"])),
-            "run_id": str(r["run_id"]),
-            "started": str(r["started"]),
-            "result": str(r["result"]),
-            "dbus": _round(_num(r["dbus"])),
-            "cost": _round(_num(r["cost"])) if _in(r, currency) else 0.0,
-            "currency": str(r.get("currency") or ""),
+            "job_id": str(rows[0]["job_id"]),
+            "job_name": titles.get(str(rows[0]["job_id"]), str(rows[0]["job_id"])),
+            "run_id": str(rows[0]["run_id"]),
+            "started": str(rows[0]["started"]),
+            "result": str(rows[0]["result"]),
+            "dbus": _round(sum(_num(r["dbus"]) for r in rows)),
+            **price_of(rows, currency),
         }
-        for r in failed
+        for rows in runs
     ]
 
 
@@ -390,5 +452,6 @@ __all__ = [
     "budget_state",
     "daily_sql",
     "names_sql",
+    "price_of",
     "wasted_sql",
 ]
