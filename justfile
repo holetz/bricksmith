@@ -24,6 +24,10 @@ test *args:
 local-spark *args:
     python3 scripts/local_spark_check.py {{args}}
 
+# Import every integration the extras declare and name the missing ones (after `uv sync --group remote`).
+extras-check *args:
+    uv run python scripts/extras_check.py {{args}}
+
 # The unit tests against the lowest versions the declared ranges allow.
 lowest-check *args:
     python3 scripts/lowest_check.py {{args}}
