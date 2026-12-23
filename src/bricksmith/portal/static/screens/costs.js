@@ -96,7 +96,7 @@ function Figures({ data }) {
       value=${html`<span data-test="kpi-failed">${t.failed_runs}${data.wasted_capped ? "+" : ""}</span>`}
       text=${data.wasted_capped ? `${window_}; only the latest ${t.failed_runs} are read` : window_} />
     ${t.wasted_dbus ? html`<${Kpi} label="Spent by failed runs"
-      value=${html`<span data-test="kpi-wasted">${data.currency ? amount(t.wasted_cost, data.currency) : html`${number(t.wasted_dbus)} <small>DBU</small>`}</span>`}
+      value=${html`<span data-test="kpi-wasted">${data.wasted_capped ? html`<small>at least</small> ` : null}${data.currency ? amount(t.wasted_cost, data.currency) : html`${number(t.wasted_dbus)} <small>DBU</small>`}</span>`}
       text=${data.currency ? `${atLeast}${number(t.wasted_dbus)} DBU · ${number(t.wasted_percent)}% of the cost` : `${atLeast}this much, with no list price`} />` : null}
   <//>`;
 }

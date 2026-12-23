@@ -195,6 +195,8 @@ def test_a_capped_list_of_failed_runs_never_reads_as_a_jobs_whole_cost(
     page.page.wait_for_selector("[data-test=top-jobs]")
     cells = page.page.locator("[data-test=top-jobs] tbody td:last-child")
     expect(cells).to_have_text(["at least 210.00 USD", "not known"] if capped else ["4.20 USD", "—"])
+    total = page.page.locator("[data-test=kpi-wasted]")
+    expect(total).to_have_text("at least 210.00 USD" if capped else "4.20 USD", use_inner_text=True)
     assert page.console == []
 
 
