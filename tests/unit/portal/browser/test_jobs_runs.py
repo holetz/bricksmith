@@ -139,15 +139,24 @@ def test_the_jobs_screen_shows_jobs_runs_schedules_failures_source_and_cli(page:
     expect(rows).to_have_count(2)
     daily = page.page.locator("[data-job='1']")
     assert daily.locator("td").nth(1).inner_text().split()[-1] == "failed"
-    expect(daily.locator("[data-test=next-run]")).to_have_text("next 2026-03-05 09:30:00 UTC", use_inner_text=True)
-    expect(daily).to_contain_text("databricks jobs run-now 1 --profile free", use_inner_text=True)
+    expect(daily.locator("[data-test=next-run]")).to_have_text("2026-03-05 09:30 UTC", use_inner_text=True)
+    expect(daily.locator("svg.bars")).to_have_attribute("aria-label", re.compile(r"recent runs?, oldest first: .*failed"))
     expect(page.page.locator("[data-job='2'] [data-test=next-run]")).to_have_text("paused", use_inner_text=True)
-    failure = page.page.locator("[data-test=failures] tbody tr")
-    expect(failure).to_have_count(1)
+    detail = page.page.locator("[data-test=detail]")  # the job with a failure of the last day is chosen first
+    expect(detail).to_have_attribute("data-detail", "1")
+    expect(detail.locator("[data-test=command]")).to_have_text("databricks jobs run-now 1 --profile free")
+    failure = detail.locator("[data-run='11']")
     expect(failure).to_contain_text("task clean failed", use_inner_text=True)
     expect(failure).to_contain_text(
         "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free", use_inner_text=True
     )
+    chips = page.page.locator("[data-test=filter]")
+    chips.locator("[data-value=paused]").click()
+    expect(rows).to_have_count(1)
+    expect(detail).to_have_attribute("data-detail", "2")
+    chips.locator("[data-value=all]").click()
+    page.page.locator("[data-job='2'] .row-pick").click()
+    expect(detail.locator("h2")).to_have_text("Hourly refresh")
     expect(page.page.locator("[data-test=source]")).to_have_text("Databricks Jobs API", use_inner_text=True)
     expect(page.page.locator("[data-test=cli]")).to_have_text(
         "databricks jobs list-runs --output json --profile free", use_inner_text=True
