@@ -1,7 +1,7 @@
 // The epics of the tasks screen: the list, and one epic with its key figures, its waves as groups of one table, the
 // member in focus at the side and the graph of what waits on what.
 import {
-  html, useState, useResource, ResourceView, Breadcrumb, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, plural, route,
+  html, useState, useRef, useLayoutEffect, useResource, ResourceView, Breadcrumb, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, plural, route,
 } from "/static/js/kit.js";
 import { Markdown } from "./markdown.js";
 import { read, viewHref, StageTag, capital } from "./detail.js";
@@ -94,39 +94,104 @@ function Focus({ member: m, wave, epic, gantt }) {
 
 // ---- the graph -------------------------------------------------------------------------------------------------
 
-const NODE = { w: 210, h: 58, gx: 70, gy: 18, top: 34 };
+const NODE = { min: 150, max: 210, h: 74, gy: 24, top: 34 };
+const GAP = { min: 44, max: 70 };
+const BEND = 28; // room past the last column for an edge inside that wave
+const LANES = [0, -6, 6]; // offsets that keep two edges in one channel apart
 const clip = (text, n) => (text.length > n ? text.slice(0, n - 1) + "…" : text);
+const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
-// Members on a grid (column = wave, row = order in the wave) with each "after" edge drawn as a path.
+// A title on at most two lines of ``size`` characters; the second line says when it was cut.
+function twoLines(text, size) {
+  if (text.length <= size) return [text];
+  const space = text.lastIndexOf(" ", size);
+  const cut = space > size / 2 ? space : size;
+  return [text.slice(0, cut), clip(text.slice(cut).trim(), size)];
+}
+
+// A path through right-angle turns with rounded corners.
+function rounded(points, radius = 6) {
+  const toward = ([x, y], [tx, ty]) => {
+    const length = Math.hypot(tx - x, ty - y);
+    const step = Math.min(radius, length / 2) / (length || 1);
+    return [x + (tx - x) * step, y + (ty - y) * step];
+  };
+  const turns = points.slice(1, -1).map((p, i) => `L${toward(p, points[i])} Q${p} ${toward(p, points[i + 2])}`);
+  return `M${points[0]} ${turns.join(" ")} L${points[points.length - 1]}`;
+}
+
+// Columns are waves and rows are the order inside a wave. Widths follow ``room``, down to a readable minimum.
+function layout(edges, waves, room) {
+  const cell = {};
+  waves.forEach((wave, col) => wave.members.forEach((m, row) => { cell[m.label] = { col, row }; }));
+  const drawn = edges.filter((e) => cell[e.from] && cell[e.to]);
+  const n = waves.length;
+  const left = drawn.some((e) => cell[e.to].col < cell[e.from].col) ? 32 : 8;
+  const right = drawn.some((e) => cell[e.from].col === n - 1 && cell[e.to].col === n - 1) ? BEND : 8;
+  const free = (room || Infinity) - left - right;
+  const gap = n > 1 ? clamp(Math.floor((free - n * NODE.max) / (n - 1)), GAP.min, GAP.max) : GAP.max;
+  const w = clamp(Math.floor((free - (n - 1) * gap) / n), NODE.min, NODE.max);
+  const x = (col) => left + col * (w + gap);
+  const y = (row) => NODE.top + row * (NODE.h + NODE.gy);
+
+  // An edge never crosses a third node: it stays in a column gap, or runs in the free room between two rows.
+  const channels = {};
+  function path({ from, to }) {
+    const a = cell[from], b = cell[to];
+    const x1 = x(a.col) + w, y1 = y(a.row) + NODE.h / 2, x2 = x(b.col), y2 = y(b.row) + NODE.h / 2;
+    if (a.col === b.col) { // bends past the right side and ends beside, not on, the point where edges leave
+      const end = y2 + (a.row < b.row ? -NODE.h / 4 : NODE.h / 4);
+      return `M${x1},${y1} C${x1 + 30},${y1} ${x1 + 30},${end} ${x1 + 2},${end}`;
+    }
+    if (b.col === a.col + 1) return `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2 - 2},${y2}`;
+    const below = b.row > a.row ? b.row : b.row === a.row ? a.row + 1 : b.row + 1; // the row the channel runs above
+    const sources = (channels[below] ||= []);
+    if (!sources.includes(from)) sources.push(from);
+    const run = y(below) - NODE.gy / 2 + LANES[sources.indexOf(from) % LANES.length];
+    const out = x1 + 10 + (a.row % 3) * 5, into = x2 - 16 - (b.row % 3) * 5;
+    return rounded([[x1, y1], [out, y1], [out, run], [into, run], [into, y2], [x2 - 2, y2]]);
+  }
+
+  return {
+    w, x,
+    width: x(n - 1) + w + right,
+    height: y(Math.max(1, ...waves.map((wave) => wave.members.length))),
+    at: (label) => ({ x: x(cell[label].col), y: y(cell[label].row) }),
+    edges: drawn.map((e) => ({ key: `${e.from}->${e.to}`, d: path(e) })),
+  };
+}
+
+// The waves as columns, with each "after" edge drawn from a spec to what waits on it.
 function EpicGraph({ epic, waves }) {
-  const place = {};
-  waves.forEach((wave, col) => wave.members.forEach((m, row) => {
-    place[m.label] = { x: col * (NODE.w + NODE.gx) + 8, y: NODE.top + row * (NODE.h + NODE.gy) };
-  }));
-  const width = waves.length * (NODE.w + NODE.gx) - NODE.gx + 44; // room for an edge that bends past the last wave
-  const height = NODE.top + Math.max(1, ...waves.map((w) => w.members.length)) * (NODE.h + NODE.gy);
-  return html`<div class="scroll-x"><svg class="epic-graph" data-test="epic-graph" viewBox=${`0 0 ${width} ${height}`} width=${width} height=${height}
-      role="img" aria-label=${`Dependency graph of epic ${epic.id}`}>
+  const box = useRef(null);
+  const [room, setRoom] = useState(0);
+  useLayoutEffect(() => {
+    const measure = () => setRoom(box.current.clientWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(box.current);
+    return () => observer.disconnect();
+  }, []);
+  const g = layout(epic.edges, waves, room);
+  const scrolls = room > 0 && g.width > room;
+  const chars = Math.floor((g.w - 20) / 6.8);
+  return html`${scrolls ? html`<p class="note graph-cue" data-test="graph-cue">${`Scroll sideways to see all ${plural(waves.length, "wave")} →`}</p>` : null}
+    <div class="scroll-x" data-test="graph-scroll" ref=${box} ...${scrolls ? { tabindex: 0, role: "region", "aria-label": "Dependency graph, scrolls sideways" } : {}}>
+    <svg class="epic-graph" data-test="epic-graph" viewBox=${`0 0 ${g.width} ${g.height}`} width=${g.width} height=${g.height}
+      role="group" aria-label=${`Dependency graph of epic ${epic.id}`}>
     <defs><marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M0,0 L10,5 L0,10 z" class="edge-head" /></marker></defs>
-    ${waves.map((w, i) => html`<text class="wave-title" x=${i * (NODE.w + NODE.gx) + 8} y="18">${clip(w.n ? `${w.n}. ${w.title}` : w.title, 30)}</text>`)}
-    ${epic.edges.filter((e) => place[e.from] && place[e.to]).map((e) => {
-      const a = place[e.from], b = place[e.to];
-      const x1 = a.x + NODE.w, y1 = a.y + NODE.h / 2, x2 = b.x, y2 = b.y + NODE.h / 2;
-      const mid = (x1 + x2) / 2;
-      // Within one wave the edge bends round the right side, or the nodes would cover it.
-      const d = a.x === b.x ? `M${x1},${y1} C${x1 + 40},${y1} ${x1 + 40},${y2} ${x1 + 2},${y2}` : `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 2},${y2}`;
-      return html`<path class="edge" data-edge=${`${e.from}->${e.to}`} marker-end="url(#arrow)" d=${d} />`;
-    })}
+    ${waves.map((w, i) => html`<text class="wave-title" x=${g.x(i)} y="18">${clip(w.n ? `${w.n}. ${w.title}` : w.title, Math.floor(g.w / 7.5))}</text>`)}
+    ${g.edges.map((e) => html`<path class="edge" key=${e.key} data-edge=${e.key} marker-end="url(#arrow)" d=${e.d} />`)}
     ${epic.members.map((m) => {
-      const p = place[m.label];
-      const box = html`<g class=${"node" + (m.blocked ? " blocked" : "") + (m.done ? " done" : "")} data-member=${m.label}><title>${m.title}</title>
-        <rect x=${p.x} y=${p.y} width=${NODE.w} height=${NODE.h} rx="8" />
-        <text x=${p.x + 10} y=${p.y + 20} class="node-label">${m.label}${m.spec ? ` · #${m.spec}` : ""}</text>
-        <text x=${p.x + 10} y=${p.y + 37}>${clip(m.title, 30)}</text>
-        <text x=${p.x + 10} y=${p.y + 51} class="node-stage">${m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
+      const p = g.at(m.label);
+      const node = html`<g class=${"node" + (m.blocked ? " blocked" : "") + (m.done ? " done" : "")} data-member=${m.label}><title>${m.title}</title>
+        <rect x=${p.x} y=${p.y} width=${g.w} height=${NODE.h} rx="8" />
+        <text x=${p.x + 10} y=${p.y + 18} class="node-label">${m.label}${m.spec ? ` · #${m.spec}` : ""}</text>
+        ${twoLines(m.title, chars).map((line, i) => html`<text x=${p.x + 10} y=${p.y + 35 + i * 15}>${line}</text>`)}
+        <text x=${p.x + 10} y=${p.y + 66} class="node-stage">${m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
       </g>`;
-      return m.spec ? html`<a href=${viewHref("spec:" + m.spec)}>${box}</a>` : box;
+      return m.spec ? html`<a href=${viewHref("spec:" + m.spec)}>${node}</a>` : node;
     })}
   </svg></div>`;
 }

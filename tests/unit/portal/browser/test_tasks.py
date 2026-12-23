@@ -17,6 +17,7 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from bricksmith.portal.work.models import Epic, EpicMember, Progress
 from tests.unit.portal.browser.a11y import CHECK
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_tasks import FakeWork
@@ -299,6 +300,111 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     expect(page.page.locator("tr[data-member=S3]")).to_have_count(0)
     page.page.click("[data-test=epic-graph] [data-member=S1]")
     page.page.wait_for_selector("[data-test=spec-title]:has-text('Board screen')")
+    assert page.console == []
+
+
+def _planting_epic(work: FakeWork, waves: tuple[tuple[str, ...], ...], after: dict[str, tuple[str, ...]]) -> None:
+    """Make epic 10 one with these member titles per wave and these ``after`` edges (labels S1, S2… by order)."""
+    titles = [(group, title) for group, wave in enumerate(waves, 1) for title in wave]
+    members = tuple(
+        EpicMember(f"S{i}", title, spec=str(20 + i), group=group, status="open", stage="ready",
+                   after=after.get(f"S{i}", ()))
+        for i, (group, title) in enumerate(titles, 1)
+    )  # fmt: skip
+    epic = Epic(
+        summary=work.rows[0], groups=tuple(f"Season {n}" for n in range(1, len(waves) + 1)), members=members,
+        progress=Progress(done=0, total=len(members), blocked=0, ready=len(members)),
+    )  # fmt: skip
+    work.epic = lambda _spec_id: epic  # type: ignore[method-assign]
+
+
+THREE_WAVES = (
+    ("Order the seed catalogue for the walled garden", "Test the soil of every raised bed", "Mend the cold frames"),
+    ("Sow the early brassicas under glass", "Prune the espaliered pear trees along the south wall"),
+    ("Plant out the seedlings after the last frost", "Label the rows"),
+)
+# S1->S2 and S1->S3 stay inside a wave; S2->S6, S3->S7 and S1->S7 skip one.
+THREE_AFTER = {
+    "S2": ("S1",), "S3": ("S1",), "S4": ("S1",), "S5": ("S3",), "S6": ("S2", "S4"), "S7": ("S3", "S1", "S5"),
+}  # fmt: skip
+
+# Every point sampled along an edge is outside the inside of every node; text stays in its node.
+GEOMETRY = """() => {
+  const svg = document.querySelector('[data-test=epic-graph]');
+  const nodes = [...svg.querySelectorAll('.node')].map((g) => ({ label: g.dataset.member, g,
+    box: g.querySelector('rect').getBBox() }));
+  const hits = [], ends = {}, starts = {};
+  for (const path of svg.querySelectorAll('[data-edge]')) {
+    const [from, to] = path.dataset.edge.split('->');
+    const length = path.getTotalLength();
+    for (let at = 0; at <= length; at += 1) {
+      const p = path.getPointAtLength(at);
+      for (const n of nodes) {
+        const b = n.box;
+        if (p.x > b.x + 1 && p.x < b.x + b.width - 1 && p.y > b.y + 1 && p.y < b.y + b.height - 1)
+          hits.push(`${path.dataset.edge} crosses ${n.label}`);
+      }
+    }
+    const last = path.getPointAtLength(length), first = path.getPointAtLength(0);
+    (ends[to] ||= []).push([Math.round(last.x), Math.round(last.y)]);
+    (starts[from] ||= []).push([Math.round(first.x), Math.round(first.y)]);
+  }
+  const shared = Object.keys(ends).filter((label) => ends[label].some((e) =>
+    (starts[label] || []).some((s) => Math.hypot(s[0] - e[0], s[1] - e[1]) < 8)));
+  const spills = nodes.filter((n) => [...n.g.querySelectorAll('text')].some((t) =>
+    t.getBBox().x + t.getBBox().width > n.box.x + n.box.width - 4)).map((n) => n.label);
+  const scroll = svg.parentElement;
+  return { hits: [...new Set(hits)], shared, spills, graph: svg.getBoundingClientRect().width,
+    room: scroll.clientWidth, over: scroll.scrollWidth - scroll.clientWidth,
+    page: document.querySelector('.content').scrollWidth - document.querySelector('.content').clientWidth };
+}"""
+
+
+def _graph(page: Page, width: int, *, over: bool) -> dict[str, Any]:
+    """The graph's geometry at ``width``, once it has followed the card to scrolling or to fitting."""
+    page.page.set_viewport_size({"width": width, "height": 900})
+    expect(page.page.locator("[data-test=graph-cue]")).to_have_count(int(over))
+    page.page.wait_for_function(
+        """(over) => { const s = document.querySelector('[data-test=epic-graph]').parentElement;
+        return (s.scrollWidth > s.clientWidth) === over; }""",
+        arg=over,
+    )
+    return page.page.evaluate(GEOMETRY)
+
+
+def test_three_waves_fit_the_card_and_no_edge_crosses_a_node(page: Page) -> None:
+    _planting_epic(_work(page), THREE_WAVES, THREE_AFTER)
+    page.sign_in("#/tasks/epic%3A10")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    for width in (1440, 980):
+        found = _graph(page, width, over=False)
+        assert (found["hits"], found["shared"], found["spills"], found["page"]) == ([], [], [], 0), width
+        assert found["graph"] <= found["room"], width
+    expect(page.page.locator("[data-test=graph-scroll]")).not_to_have_attribute("tabindex", "0")
+    page.shot("tasks-epic-graph")
+    assert page.console == []
+
+
+def test_more_waves_than_fit_scroll_inside_the_card_and_say_so(page: Page) -> None:
+    waves = tuple(
+        (f"Lift and store the dahlias of border {n}", f"Divide the irises of border {n}") for n in range(1, 8)
+    )
+    _planting_epic(_work(page), waves, {"S3": ("S1",), "S13": ("S2",), "S14": ("S13",), "S1": ("S11",)})
+    page.sign_in("#/tasks/epic%3A10")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    found = _graph(page, 980, over=True)
+    assert (found["hits"], found["shared"], found["spills"], found["page"]) == ([], [], [], 0)
+    expect(page.page.locator("[data-test=graph-cue]")).to_have_text(
+        "Scroll sideways to see all 7 waves →", use_inner_text=True
+    )
+    area = page.page.get_by_role("region", name="Dependency graph, scrolls sideways")
+    area.focus()
+    expect(area).to_be_focused()
+    page.page.keyboard.press("ArrowRight")
+    page.page.wait_for_function("() => document.querySelector('[data-test=graph-scroll]').scrollLeft > 0")
+    assert page.page.evaluate(CHECK) == []
+    area.evaluate("(el) => { el.scrollLeft = 0; el.blur(); }")
+    page.shot("tasks-epic-graph-wide")
     assert page.console == []
 
 
