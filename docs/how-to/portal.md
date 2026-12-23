@@ -198,10 +198,10 @@ shade where it is text. **Settings** shows the brand in effect.
 
 The **Support** section holds these screens, which need no workspace, and **About**.
 
-- **Help** lists every registered panel, project panels from the entry point group included, with what it shows, its
-  data source and the equivalent CLI command; the search box filters by any of those words. The keyboard shortcuts are
-  at the bottom of the page.
-- **Settings** reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
+- **Help** opens with a search band, then one card per navigation section, the keyboard shortcuts and a table of every
+  registered panel (project panels from the entry point group included) with its data source and the equivalent CLI
+  command. The search box filters that table by any of those words; a section card narrows it to the section.
+- **Settings** shows one group at a time, picked from a side list. It reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
   desktop notifications, the default AI provider and the default provider's model. **Preview change** shows the edit as
   a diff and writes nothing; **Save** (role approver, refused when the portal is read-only) validates the whole file the
   way the portal and `bricksmith ai` will load it and writes it atomically. Only the keys you changed are touched:
@@ -209,8 +209,13 @@ The **Support** section holds these screens, which need no workspace, and **Abou
   below 5, an unknown panel or provider) is refused with the reason and nothing is written. Only names are stored, never
   a credential, and provider definitions stay in the file. Saved settings apply the next time the portal starts; the
   screen says so while they differ from the running ones.
-- **States** is a gallery of the shared states (the five state words, loading, empty, error, offline and unavailable)
-  rendered by the same components every screen uses; the browser tests pin it.
+- **States** is a gallery of the shared states (the five state words, loading, empty, error, offline, refused and
+  unavailable), each naming the problem and the remedy, rendered by the same components every screen uses; the browser
+  tests pin it.
+- **About** lists the project the portal serves and the bricksmith and Python that run it.
+
+**Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
+session, a table filtered by state and harness, and the chosen session with its resume command. It only reads.
 
 ### Keyboard shortcuts
 
