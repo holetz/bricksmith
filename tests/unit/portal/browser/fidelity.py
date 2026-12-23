@@ -312,7 +312,8 @@ LAYOUT = """
 """
 
 #: The text the shared accessibility check does not read: SVG labels over the shape drawn under them, what a field holds
-#: and its placeholder. A label is measured at its two ends and its middle, over the last filled shape there.
+#: and its placeholder. A label is measured at its two ends and its middle, over the last filled shape there. A disabled
+#: field is left out, as every disabled control is (``a11y.py`` lists what the two checks leave out, and why).
 INK = """
 () => {
   const out = [];
@@ -468,7 +469,7 @@ CUT = """
   const many = document.querySelectorAll(".screen table th");
   for (const th of many) {
     const card = th.closest(".card") || th.closest(".scroll-x"), box = th.getBoundingClientRect();
-    if (!card || !box.width || th.closest(".table-wide, .members, .scroll-y")) continue;
+    if (!card || !box.width) continue;
     if (box.left >= card.getBoundingClientRect().right - 8) out.push(`the column "${th.textContent.trim()}" is outside its card`);
   }
   for (const el of document.querySelectorAll(".screen .state, .screen .badge, .screen .why, .screen .num.state")) {

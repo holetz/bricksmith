@@ -1,9 +1,26 @@
 """An axe-like accessibility check for the portal's pages, run inside the page, and a harness over every built-in panel.
 
-The check is one JavaScript function (:data:`CHECK`) returning violations as text: a missing document language, not one
-``main`` landmark, not one ``h1`` per screen, duplicate ids, controls and links without an accessible name, images
-without text alternatives, ``aria-labelledby``/``aria-describedby``/``aria-activedescendant`` pointing at nothing, and
-text below 4.5:1, large text included (a disabled control is the one exception, as in WCAG). It covers the rules the portal's design promises; it is not the axe-core library.
+:func:`violations` returns what it found as text: a missing document language, not one ``main`` landmark, not one ``h1``
+per screen, duplicate ids, controls and links without an accessible name, images without text alternatives,
+``aria-labelledby``/``aria-describedby``/``aria-activedescendant`` pointing at nothing, and text below 4.5:1, large text
+included. The *Skip to content* link stays above the window until the keyboard reaches it, so it is never measured
+there: the check moves the focus to it with the Tab key, measures it where a person sees it and puts the focus back. It
+covers the rules the portal's design promises; it is not the axe-core library.
+
+The contrast check leaves out these texts, and no other:
+
+- a disabled control (``disabled`` or ``aria-disabled=true``, the palette's *No panel matches* line among them): WCAG asks
+  no contrast of what nobody can use;
+- ``.sr-only`` text: it is there for screen readers and never drawn. The class alone is no excuse: a text that carries it
+  and takes more than its one clipped pixel is measured;
+- text the page does not draw at that moment (``display: none``, ``visibility: hidden``, the options of a closed list, the
+  tooltip of a drawing, a script, a style sheet): there is nothing to see until a test opens the state that draws it;
+- the labels of an SVG drawing, what a field holds and its placeholder: their colour is not the ``color`` of a text on
+  the page, so ``INK`` in ``fidelity.py`` measures them, on every built-in route;
+- what a canvas or an image draws (the axes of a monitoring chart, a project's logo): pixels, which neither check reads.
+
+Only the opacity of the text's own element counts. An opacity of 0 counts as 1, so a control that shows only under the
+pointer is measured as it looks when shown.
 """
 
 # ruff: noqa: E501 - the embedded JavaScript keeps its own line lengths
@@ -25,12 +42,48 @@ from tests.unit.portal.browser.harness import TOKEN, Harness
 if TYPE_CHECKING:
     from pathlib import Path
 
-CHECK = """
-() => {
+#: What both checks below share: the name of an element and the contrast of its text over what is behind it.
+_CONTRAST = """
+  const label = (el) => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\\s+/)[0] : ""}`;
+  const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const rgba = (css) => {
+    const m = css.match(/rgba?\\(([^)]+)\\)/);
+    let parts;
+    if (m) parts = m[1].split(/[\\s,/]+/).filter(Boolean);
+    else { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = css; canvas.fillRect(0, 0, 1, 1); const d = canvas.getImageData(0, 0, 1, 1).data; parts = [d[0], d[1], d[2], d[3] / 255]; }
+    const n = parts.map((p, i) => (String(p).endsWith("%") ? parseFloat(p) / (i === 3 ? 100 : 1) : parseFloat(p)));
+    return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1];
+  };
+  const over = (top, bottom) => {
+    const a = top[3] + bottom[3] * (1 - top[3]);
+    return a === 0 ? [255, 255, 255, 1] : [0, 1, 2].map((i) => (top[i] * top[3] + bottom[i] * bottom[3] * (1 - top[3])) / a).concat(a);
+  };
+  const background = (el) => {
+    const stack = [];
+    for (let n = el; n; n = n.parentElement) stack.push(rgba(getComputedStyle(n).backgroundColor));
+    let color = [255, 255, 255, 1];
+    for (const layer of stack.reverse()) color = over(layer, color);
+    return color;
+  };
+  const lum = (c) => {
+    const [r, g, b] = c.slice(0, 3).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const contrast = (el) => {
+    const style = getComputedStyle(el), bg = background(el);
+    const fg = over(rgba(style.color).map((v, i) => (i === 3 ? v * (parseFloat(style.opacity) || 1) : v)), bg);
+    const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+"""
+
+_CHECK = (
+    "() => {"
+    + _CONTRAST
+    + """
   const out = [];
   const visible = (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length) &&
     getComputedStyle(el).visibility !== "hidden";
-  const label = (el) => `${el.tagName.toLowerCase()}${el.id ? "#" + el.id : ""}${el.className && typeof el.className === "string" ? "." + el.className.trim().split(/\\s+/)[0] : ""}`;
   if (!document.documentElement.lang) out.push("html has no lang");
   const mains = document.querySelectorAll("main, [role=main]").length;
   if (mains !== 1) out.push(`expected one main landmark, found ${mains}`);
@@ -70,53 +123,60 @@ CHECK = """
   for (const el of document.querySelectorAll("[aria-expanded=true][aria-controls]")) {
     if (!document.getElementById(el.getAttribute("aria-controls"))) out.push(`aria-controls points at nothing on ${label(el)}`);
   }
-  const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
-  const rgba = (css) => {
-    const m = css.match(/rgba?\\(([^)]+)\\)/);
-    let parts;
-    if (m) parts = m[1].split(/[\\s,/]+/).filter(Boolean);
-    else { canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = css; canvas.fillRect(0, 0, 1, 1); const d = canvas.getImageData(0, 0, 1, 1).data; parts = [d[0], d[1], d[2], d[3] / 255]; }
-    const n = parts.map((p, i) => (String(p).endsWith("%") ? parseFloat(p) / (i === 3 ? 100 : 1) : parseFloat(p)));
-    return [n[0], n[1], n[2], n.length > 3 ? n[3] : 1];
-  };
-  const over = (top, bottom) => {
-    const a = top[3] + bottom[3] * (1 - top[3]);
-    return a === 0 ? [255, 255, 255, 1] : [0, 1, 2].map((i) => (top[i] * top[3] + bottom[i] * bottom[3] * (1 - top[3])) / a).concat(a);
-  };
-  const background = (el) => {
-    const stack = [];
-    for (let n = el; n; n = n.parentElement) stack.push(rgba(getComputedStyle(n).backgroundColor));
-    let color = [255, 255, 255, 1];
-    for (const layer of stack.reverse()) color = over(layer, color);
-    return color;
-  };
-  const lum = (c) => {
-    const [r, g, b] = c.slice(0, 3).map((v) => { const s = v / 255; return s <= 0.03928 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
-    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-  };
   const checked = new Set();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
     const el = node.parentElement;
     if (!el || checked.has(el) || !node.nodeValue.trim() || !visible(el)) continue;
-    if (el.closest("[disabled], [aria-disabled=true], script, style, .sr-only, .skip-link")) continue;
+    if (el.closest("[disabled], [aria-disabled=true], .skip-link")) continue; // the link: measured with the focus, below
+    const unseen = el.closest(".sr-only");
+    if (unseen && unseen.offsetWidth <= 1 && unseen.offsetHeight <= 1) continue;
     checked.add(el);
-    const style = getComputedStyle(el);
-    const bg = background(el);
-    const fg = over(rgba(style.color).map((v, i) => (i === 3 ? v * (parseFloat(style.opacity) || 1) : v)), bg);
-    const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
-    const ratio = (hi + 0.05) / (lo + 0.05);
+    const ratio = contrast(el);
     // one limit for every size: the portal's design asks more of large text than the 3:1 of WCAG AA
     if (ratio < 4.5) out.push(`low contrast ${ratio.toFixed(2)} on ${label(el)}: "${node.nodeValue.trim().slice(0, 30)}"`);
   }
   return out;
 }
 """
+)
+
+
+#: The skip link while it has the keyboard's focus: it is inside the window, and its text reads at 4.5:1.
+_SKIP_LINK = (
+    "(el) => {"
+    + _CONTRAST
+    + """
+  if (!el.matches(":focus-visible")) return [`the keyboard does not reach ${label(el)}`];
+  const out = [], at = el.getBoundingClientRect(), ratio = contrast(el);
+  if (at.left < 0 || at.top < 0 || at.right > innerWidth || at.bottom > innerHeight) out.push(`${label(el)} is out of sight with the focus on it`);
+  if (ratio < 4.5) out.push(`low contrast ${ratio.toFixed(2)} on the focused ${label(el)}: "${el.textContent.trim().slice(0, 30)}"`);
+  return out;
+}
+"""
+)
+
+
+def _skip_links(page: Any) -> list[str]:  # noqa: ANN401 - a Playwright page
+    """Reach each skip link of ``page`` with the Tab key, measure it there and give the focus back."""
+    found: list[str] = []
+    for link in page.query_selector_all(".skip-link"):
+        before = page.evaluate_handle("() => document.activeElement")
+        # one step past the link and one back, so the browser itself gives it the focus a keyboard gives
+        link.focus()
+        page.keyboard.press("Tab")
+        page.keyboard.press("Shift+Tab")
+        found += link.evaluate(_SKIP_LINK)
+        link.evaluate(
+            "(el, before) => { el.blur(); if (before && before !== document.body) before.focus({ preventScroll: true }); }",
+            before,
+        )
+    return found
 
 
 def violations(page: Any) -> list[str]:  # noqa: ANN401 - a Playwright page
     """Run the check in ``page`` and return what it found (an empty list is a pass)."""
-    return list(page.evaluate(CHECK))
+    return [*page.evaluate(_CHECK), *_skip_links(page)]
 
 
 class AllPanels(Harness):

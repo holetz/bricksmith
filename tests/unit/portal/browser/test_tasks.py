@@ -18,7 +18,7 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.portal.work.models import Epic, EpicMember, Progress
-from tests.unit.portal.browser.a11y import CHECK
+from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_tasks import FakeWork
 
@@ -423,7 +423,7 @@ def test_more_waves_than_fit_scroll_inside_the_card_and_say_so(page: Page) -> No
     expect(area).to_be_focused()
     page.page.keyboard.press("ArrowRight")
     page.page.wait_for_function("() => document.querySelector('[data-test=graph-scroll]').scrollLeft > 0")
-    assert page.page.evaluate(CHECK) == []
+    assert violations(page.page) == []
     area.evaluate("(el) => { el.scrollLeft = 0; el.blur(); }")
     page.shot("tasks-epic-graph-wide")
     assert page.console == []
@@ -515,7 +515,7 @@ def test_every_view_passes_the_check_and_keeps_the_page_width(page: Page, view: 
     page.sign_in(f"#/tasks/{view}")
     for theme in ("light", "dark"):
         page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
-        assert page.page.evaluate(CHECK) == [], theme
+        assert violations(page.page) == [], theme
     for width in (980, 1440):
         page.page.set_viewport_size({"width": width, "height": 860})
         over = page.page.evaluate(
