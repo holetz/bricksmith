@@ -4,25 +4,25 @@
 from __future__ import annotations
 
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import PortalContext, check
-from bricksmith.portal.panels.portfolio import PANEL, Portfolio, _health
+from bricksmith.portal.panels.portfolio import PANEL, Portfolio
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import (
     Epic,
     EpicMember,
-    GitStoreSource,
     Progress,
     Schedule,
     ScheduleNode,
     SpecSummary,
     WorkError,
 )
+from bricksmith.portal.work.health import Dates, health
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -84,8 +84,12 @@ class FakeWork:
         raise AssertionError(name)
 
 
-def panel_over(work: FakeWork) -> Portfolio:
-    return Portfolio(cast("Any", work))
+#: Before every date of ``NODES`` ends, so nothing in it is late unless a test moves the day.
+TODAY = date(2026, 1, 15)
+
+
+def panel_over(work: Any, today: date = TODAY) -> Portfolio:  # noqa: ANN401 - any source, or a fake of one
+    return Portfolio(cast("Any", work), today=lambda: today)
 
 
 @pytest.fixture
@@ -118,6 +122,7 @@ def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(portal_portfolio_
     assert data["figures"] == {
         "epics": 2,
         "unreadable": 1,
+        "past_target": 0,
         "total": 4,
         "done": 1,
         "blocked": 1,
@@ -158,7 +163,9 @@ def test_gantt_bars_edges_critical_path_milestones_and_undated(portal_portfolio_
     assert [u["id"] for u in data["undated"]] == ["15", "16"]
     assert data["critical_path"] == ["11", "13"]
     assert data["zoom"] == "week"
-    assert data["today"] == datetime.now(UTC).date().isoformat()
+    assert data["today"] == "2026-01-15"
+    own_clock = Portfolio(cast("Any", FakeWork())).gantt(portal_portfolio_ctx, {})
+    assert own_clock["today"] == datetime.now(UTC).date().isoformat()
     assert data["reason"] is None
     assert [bars[i]["state"] for i in ("11", "12", "13")] == ["building", "blocked", "open"]
     (group,) = data["groups"]
@@ -171,13 +178,14 @@ def test_an_epic_with_nothing_blocked_or_slipping_is_on_track_only_when_it_has_d
     portal_portfolio_ctx: PortalContext,
 ) -> None:
     open_work = {"done": 0, "building": 1, "open": 1, "blocked": 0, "total": 2}
-    dates = {"start": "2026-01-05", "end": "2026-03-01"}
-    assert _health(open_work, [], dates, None)["key"] == "clear"
-    assert _health(open_work, [], dates, "2026-03-01")["key"] == "clear"
-    assert _health(open_work, [], None, "2026-03-01")["key"] == "undated"
-    assert _health({**open_work, "blocked": 1}, [], dates, "2026-02-01")["key"] == "blocked"
-    assert _health({**open_work, "done": 2}, [], dates, "2026-02-01")["key"] == "done"
-    assert _health({**open_work, "total": 0}, [], None, None)["key"] == "empty"
+    dates = Dates("2026-01-05", "2026-03-01")
+    assert health(open_work, [], dates, TODAY)["key"] == "clear"
+    assert health(open_work, [], replace(dates, target="2026-03-01"), TODAY)["key"] == "clear"
+    assert health(open_work, [], Dates(target="2026-03-01"), TODAY)["key"] == "undated"
+    late = replace(dates, target="2026-02-01")
+    assert health({**open_work, "blocked": 1}, [], late, TODAY)["key"] == "blocked"
+    assert health({**open_work, "done": 2}, [], late, TODAY)["key"] == "done"
+    assert health({**open_work, "total": 0}, [], Dates(), TODAY)["key"] == "empty"
     assert portal_portfolio_ctx.project
 
 
@@ -229,42 +237,140 @@ def test_a_schedule_without_dates_says_why_and_lists_everything_apart(portal_por
     assert [u["id"] for u in data["undated"]] == ["11", "12"]
     assert "start, target or end date" in data["reason"]
     empty = panel_over(FakeWork(nodes=())).gantt(portal_portfolio_ctx, {})
-    assert "derives no schedule" in empty["reason"]
+    assert empty["reason"] == "no open spec in this store"
 
 
-def test_the_git_store_fallback_has_no_dates(tmp_path: Path) -> None:
-    assert GitStoreSource.schedule(None).nodes == ()  # type: ignore[arg-type]
-    assert tmp_path
+class Calm(FakeWork):
+    """One readable epic with four specs, one of them done and none blocked."""
+
+    def __init__(self, nodes: tuple[ScheduleNode, ...], *, broken: bool = False, done: int = 1) -> None:
+        super().__init__(nodes=nodes)
+        self.broken, self.done = broken, done
+
+    def epics(self) -> list[SpecSummary]:
+        return [s for s in super().epics() if self.broken or s.id == "10"]
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic(spec_id)
+        members = tuple(
+            EpicMember(f"S{n}", f"Bed {n}", spec=f"1{n}", group=1, status="done" if n <= self.done else "open")
+            for n in range(1, 5)
+        )
+        return replace(found, members=members)
+
+
+def _garden(target: str | None, *ends: str | None, own_end: str | None = None) -> tuple[ScheduleNode, ...]:
+    specs = (ScheduleNode(f"1{n}", start="2025-01-02" if end else None, end=end) for n, end in enumerate(ends, 1))
+    return (ScheduleNode("10", target=target, end=own_end), *specs)
+
+
+def test_an_open_epic_past_its_date_is_late_and_says_which_date(portal_portfolio_ctx: PortalContext) -> None:
+    def verdict(nodes: tuple[ScheduleNode, ...], today: date) -> tuple[str, str, str]:
+        row = panel_over(Calm(nodes), today).portfolio(portal_portfolio_ctx, {})["rows"][0]
+        return row["health"]["key"], row["health"]["label"], row["health"]["reason"]
+
+    ends = ("2025-01-20", "2025-02-10", "2025-02-10", "2025-02-10")
+    after = date(2025, 3, 3)
+    target = _garden("2025-02-28", *ends)
+    assert verdict(target, after) == ("late", "Past target", "the target 2025-02-28 has passed")
+    assert verdict(target, date(2025, 2, 10))[:2] == ("clear", "On track")  # its last day is not behind it
+    alone = _garden(None, *ends)
+    assert verdict(alone, after) == ("late", "Late", "the last date of its specs 2025-02-10 has passed")
+    own = _garden(None, None, None, None, "2025-06-01", own_end="2025-02-20")
+    assert verdict(own, after) == ("late", "Late", "the end of the epic 2025-02-20 has passed")
+    done = panel_over(Calm(target, done=4), after).portfolio(portal_portfolio_ctx, {})["rows"][0]
+    assert (done["health"]["key"], done["past_target"]) == ("done", False)
+
+
+def test_the_gantt_gives_an_epic_the_word_of_its_portfolio_row(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = _garden("2025-02-28", "2025-02-10", "2025-02-10")
+    panel = panel_over(Calm(nodes), date(2025, 3, 3))
+    (row,), (group,) = (
+        panel.portfolio(portal_portfolio_ctx, {})["rows"],
+        panel.gantt(portal_portfolio_ctx, {})["groups"],
+    )
+    assert group["health"] == row["health"]
+    assert group["health"]["label"] == "Past target"
+
+
+def test_a_spec_left_without_a_date_is_counted_beside_on_track(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = _garden("2025-02-28", "2025-02-10", "2025-02-10", None, None)
+    panel = panel_over(Calm(nodes), date(2025, 1, 15))
+    verdict = panel.portfolio(portal_portfolio_ctx, {})["rows"][0]["health"]
+    assert (verdict["key"], verdict["reason"]) == ("clear", "nothing blocked, late or slipping; 2 specs without a date")
+    assert [u["id"] for u in panel.gantt(portal_portfolio_ctx, {})["undated"]] == ["13", "14"]
+
+
+def test_past_target_counts_an_epic_that_reads_blocked_slipping_or_done(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = _garden("2025-02-28", "2025-02-10", "2025-03-20")
+    slipping = tuple(replace(n, slip_days=20) if n.id == "12" else n for n in nodes)
+
+    class Stuck(Calm):
+        def epic(self, spec_id: str) -> Epic:
+            found = super().epic(spec_id)
+            return replace(found, members=(*found.members[:3], replace(found.members[3], stage="blocked")))
+
+    def read(work: Calm) -> tuple[str, str, str, str]:
+        panel = panel_over(work, date(2025, 3, 3))
+        verdict, summary = (
+            panel.portfolio(portal_portfolio_ctx, {})["rows"][0]["health"],
+            panel.summary(portal_portfolio_ctx),
+        )
+        return verdict["key"], verdict["reason"], summary.state, summary.text
+
+    passed = "the target 2025-02-28 has passed"
+    assert read(Stuck(nodes)) == (
+        "blocked", f"1 of 4 specs blocked; {passed}", "attention", "1 epics · 1 spec at risk · 1 past target",
+    )  # fmt: skip
+    assert read(Calm(slipping)) == (
+        "slipping", f"1 spec slipping, up to 20 days; {passed}", "attention",
+        "1 epics · 1 spec at risk · 1 past target",
+    )  # fmt: skip
+    assert read(Calm(nodes, done=4)) == (
+        "done", "every spec is done; specs end 2025-03-20, after the target 2025-02-28", "ok",
+        "1 epics · 0 specs at risk · 1 past target",
+    )  # fmt: skip
+
+
+def test_an_epic_that_could_not_be_read_leaves_the_portfolio_unknown(portal_portfolio_ctx: PortalContext) -> None:
+    calm = _garden("2026-03-31", "2026-02-10", "2026-02-10", "2026-02-10", "2026-02-10")
+    summary = panel_over(Calm(calm, broken=True)).summary(portal_portfolio_ctx)
+    assert (summary.state, summary.text) == ("unknown", "2 epics · 1 could not be read")
+    assert panel_over(Calm(calm)).summary(portal_portfolio_ctx).state == "ok"
+    late = panel_over(Calm(calm, broken=True), date(2026, 4, 1)).summary(portal_portfolio_ctx)
+    assert (late.state, late.text) == ("attention", "2 epics · at least 1 past target · 1 could not be read")
+    tagged = panel_over(Calm(calm, broken=True)).portfolio(portal_portfolio_ctx, {"tag": "ui"})
+    assert ([r["id"] for r in tagged["rows"]], tagged["figures"]["unreadable"]) == (["10"], 1)
 
 
 def test_summary_counts_members_at_risk(portal_portfolio_ctx: PortalContext) -> None:
     summary = panel_over(FakeWork()).summary(portal_portfolio_ctx)
     assert (summary.state, summary.waiting) == ("attention", 1)
-    assert summary.text == "2 epics · 1 spec at risk · 1 could not be read"
+    assert summary.text == "2 epics · at least 1 spec at risk · 1 could not be read"
 
 
 def test_an_epic_whose_own_end_is_after_its_target_is_past_target(portal_portfolio_ctx: PortalContext) -> None:
-    class Calm(FakeWork):
+    class OneOpen(FakeWork):
         def epic(self, spec_id: str) -> Epic:
             found = super().epic(spec_id)
             return replace(
                 found, members=(EpicMember("S1", "Board", spec="11", group=1, status="open", stage="ready"),)
             )
 
-    def health(*nodes: ScheduleNode) -> dict[str, str]:
-        return panel_over(Calm(nodes=nodes)).portfolio(portal_portfolio_ctx, {})["rows"][0]["health"]
+    def verdict(*nodes: ScheduleNode) -> dict[str, str]:
+        return panel_over(OneOpen(nodes=nodes)).portfolio(portal_portfolio_ctx, {})["rows"][0]["health"]
 
     epic = ScheduleNode("10", target="2026-02-15", end="2026-03-10", title="Portal epic")
     member = ScheduleNode("11", start="2026-01-05", end="2026-02-10", title="Board")
-    own = health(epic, member)
+    own = verdict(epic, member)
     assert (own["key"], own["label"]) == ("late", "Past target")
     assert own["reason"] == "the epic ends 2026-03-10, after the target 2026-02-15"
-    assert health(epic)["key"] == "late"  # no member has a date
-    late_member = health(epic, replace(member, end="2026-03-20"))
+    assert verdict(epic)["key"] == "late"  # no member has a date
+    late_member = verdict(epic, replace(member, end="2026-03-20"))
     assert late_member["reason"] == "specs end 2026-03-20, after the target 2026-02-15"
-    assert health(replace(epic, end="2026-02-15"), member)["key"] == "clear"
-    summary = panel_over(Calm(nodes=(epic, member))).summary(portal_portfolio_ctx)
-    assert summary.text == "2 epics · 0 specs at risk · 1 past target · 1 could not be read"
+    assert verdict(replace(epic, end="2026-02-15"), member)["key"] == "clear"
+    summary = panel_over(OneOpen(nodes=(epic, member))).summary(portal_portfolio_ctx)
+    assert summary.text == "2 epics · at least 1 past target · 1 could not be read"
 
 
 def test_availability_reports_a_project_without_a_store(
