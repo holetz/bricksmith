@@ -28,6 +28,8 @@ const dbuName = (name, currency) => (name === "dbus" ? "DBU" : `Money (${currenc
 const floor = (cut, figure) => (cut ? html`<span class="floor">at least</span> ${figure}` : figure);
 // usage with no list price, or in another currency, is in no money figure
 const moneyCut = (data) => !data.priced || Object.keys(data.other_currencies || {}).length > 0;
+// A share is shown only when both of its sides are whole: no cut list of failed runs, no usage left out of the money.
+const wholeSides = (data) => !data.wasted_capped && !moneyCut(data) && data.wasted.every((w) => !w.dbus || w.currency === data.currency);
 const jobsRead = (data) => `only ${data.cap} jobs are read and the project has more`;
 
 export function BudgetState({ state }) {
@@ -108,7 +110,7 @@ function Figures({ data }) {
       text=${data.wasted_capped ? `${read}; only the latest ${t.failed_runs} are read` : read} />
     ${t.wasted_dbus ? html`<${Kpi} label="Spent by failed runs"
       value=${html`<span data-test="kpi-wasted">${data.currency ? spentMoney : floor(failedCut, html`${number(t.wasted_dbus)} <small>DBU</small>`)}</span>`}
-      text=${(data.currency ? `${spentDbu} · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "with no list price")
+      text=${(data.currency ? spentDbu + (wholeSides(data) ? ` · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "") : "with no list price")
         + (unbilled ? ` · ${plural(unbilled, "failed run")} not billed` : "")} />` : null}
   <//>`;
 }
@@ -154,7 +156,7 @@ function TopConsumers({ data }) {
     { key: "name", label: "Job", render: (j) => html`<strong>${j.name}</strong><span class="sub">${j.job_id}</span>` },
     { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
     { key: "cost", label: "Cost", num: true, render: (j) => money(j.cost, data.currency) },
-    { key: "share", label: data.capped ? "Share of jobs read" : "Share", num: true, render: (j) => number(j.share_percent) + "%" },
+    ...(wholeSides(data) ? [{ key: "share", label: data.capped ? "Share of jobs read" : "Share", num: true, render: (j) => number(j.share_percent) + "%" }] : []),
     { key: "wasted", label: "Failed runs' cost", num: true, render: (j) => failedCost(j, data) },
   ]} />`;
 }

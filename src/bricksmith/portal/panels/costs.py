@@ -154,7 +154,7 @@ class Costs(Panel):
         out, and ``ok`` otherwise. A total that leaves something out says ``at least``.
         """
         found = self.overview(ctx)
-        budget, totals = found["budget"], found["totals"]
+        budget = found["budget"]
         spent = _spent(found)
         if budget["state"] in ("over", "forecast"):
             return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
@@ -163,11 +163,7 @@ class Costs(Panel):
             state, declared = "unknown", f"budget not known: {why}"
         else:
             state, declared = "ok", "within budget" if budget["state"] == "ok" else "no budget declared"
-        failed, wasted = totals["failed_runs"], ""
-        if failed:
-            cut = found["capped"] or found["wasted_capped"]
-            money = _amount(totals["wasted_cost"], found, floor=cut or _money_cut(found))
-            wasted = f" · {_floor(cut)}{failed} failed runs wasted {money}"
+        wasted = _failed_runs(found)
         return Summary(state, 0, f"{spent} in the last {found['days']} days, {declared}{wasted}", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
@@ -199,6 +195,24 @@ def _money_cut(found: Mapping[str, Any]) -> bool:
 def _amount(cost: float, found: Mapping[str, Any], *, floor: bool) -> str:
     """Return ``cost`` with its currency code (list price), or ``no list price`` when nothing is priced."""
     return f"{_floor(floor)}{cost:,.2f} {found['currency']}" if found["currency"] else "no list price"
+
+
+def _failed_runs(found: Mapping[str, Any]) -> str:
+    """Return what the summary says of the failed runs, with the screen's words for money that was not billed."""
+    totals = found["totals"]
+    failed = totals["failed_runs"]
+    if not failed:
+        return ""
+    cut = found["capped"] or found["wasted_capped"]
+    count = f" · {_floor(cut)}{failed} failed run{'' if failed == 1 else 's'}"
+    billed = [run for run in found["wasted"] if run["dbus"]]
+    if not billed:
+        return f"{count}, none billed among those read" if found["wasted_capped"] else f"{count} not billed"
+    priced = any(found["currency"] and run["currency"] == found["currency"] for run in billed)
+    money = _amount(totals["wasted_cost"], found, floor=cut or _money_cut(found)) if priced else "no list price"
+    unbilled = failed - len(billed)
+    rest = f", {unbilled} failed run{'' if unbilled == 1 else 's'} not billed" if unbilled else ""
+    return f"{count} wasted {money}{rest}"
 
 
 def _spent(found: Mapping[str, Any]) -> str:

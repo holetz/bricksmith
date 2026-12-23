@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import wait
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +23,6 @@ from tests.unit.portal.test_portal_costs import DAILY, FAILED, FakeSql
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 HOST = "127.0.0.1:9000"
 TOKEN = "k" * 40
@@ -137,7 +137,8 @@ def test_the_summary_is_ok_without_a_budget_and_says_what_was_spent(
     summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
     assert (summary.state, summary.waiting) == ("ok", 0)
     assert summary.text == (
-        "54.0 DBU, 37.80 USD at list price in the last 30 days, no budget declared · 2 failed runs wasted 4.20 USD"
+        "54.0 DBU, 37.80 USD at list price in the last 30 days, no budget declared · 2 failed runs wasted 4.20 USD, "
+        "1 failed run not billed"
     )
     assert summary.source == "Databricks billing system tables"
     assert portal_costs_panel_panel.inbox(_ctx(portal_costs_panel_project)) == []
@@ -370,7 +371,8 @@ def test_the_job_list_is_capped_only_past_fifty_jobs(
         assert summary.state == "unknown"
         assert summary.text == (
             "at least 54.0 DBU, at least 37.80 USD at list price in the last 30 days, "
-            "budget not known: only 50 jobs are read · at least 2 failed runs wasted at least 4.20 USD"
+            "budget not known: only 50 jobs are read · at least 2 failed runs wasted at least 4.20 USD, "
+            "1 failed run not billed"
         )
     else:
         assert summary.state == "ok"
@@ -404,3 +406,29 @@ def test_the_summary_says_a_cut_list_of_failed_runs_and_unpriced_money_are_floor
     assert summary.state == "unknown"
     assert "at least 37.80 USD" in summary.text
     assert "within budget" not in summary.text
+
+
+@pytest.mark.parametrize(
+    ("failed", "said"),
+    [
+        ([FAILED[1]], " · 1 failed run not billed"),
+        (
+            [{**FAILED[1], "run_id": str(n)} for n in range(51)],
+            " · at least 50 failed runs, none billed among those read",
+        ),
+        ([{**FAILED[0], "currency": None, "cost": "0"}], " · 1 failed run wasted no list price"),
+        (FAILED, " · 2 failed runs wasted 4.20 USD, 1 failed run not billed"),
+    ],
+)
+def test_the_summary_says_not_billed_where_the_screen_does(
+    portal_costs_panel_project: Path, failed: list[dict[str, Any]], said: str
+) -> None:
+    text = _many(2, FakeSql(DAILY, failed)).summary(_ctx(portal_costs_panel_project)).text
+    assert text.endswith(said)
+    assert " 0.00 " not in text
+
+
+def test_the_how_to_uses_the_screens_words_for_a_capped_count() -> None:
+    how_to = (Path(__file__).parents[3] / "docs" / "how-to" / "costs.md").read_text(encoding="utf-8")
+    assert "`at least 50`" in how_to
+    assert "50+" not in how_to

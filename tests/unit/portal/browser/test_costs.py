@@ -200,6 +200,24 @@ def test_a_capped_list_of_failed_runs_never_reads_as_a_jobs_whole_cost(
     assert page.console == []
 
 
+@pytest.mark.parametrize("partial", ["", "cut list", "unpriced", "second currency"])
+def test_the_shares_appear_only_when_both_sides_are_complete(page: Page, costs_served: Portal, partial: str) -> None:
+    if partial == "cut list":
+        costs_served.sql.failed = [{**FAILED[0], "run_id": str(900 + n)} for n in range(51)]
+    elif partial == "unpriced":
+        costs_served.sql.daily = [*DAILY, {**DAILY[2], "currency": None, "cost": "0", "unpriced_dbus": "3"}]
+    elif partial == "second currency":
+        costs_served.sql.daily = [*DAILY, {**DAILY[2], "currency": "EUR", "cost": "1"}]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    share = page.page.locator("[data-test=top-jobs] thead th", has_text="Share")
+    expect(share).to_have_count(0 if partial else 1)
+    expect(page.page.locator("[data-test=kpis]")).to_contain_text("Spent by failed runs", ignore_case=True)
+    of_the_cost = page.page.locator("[data-test=kpis]", has_text="% of the cost")
+    expect(of_the_cost).to_have_count(0 if partial else 1)
+    assert page.console == []
+
+
 def test_a_money_budget_without_any_usage_does_not_speak_of_a_price(page: Page, costs_served: Portal) -> None:
     costs_served.sql.daily, costs_served.sql.failed = [], []
     page.sign_in("#/costs")
