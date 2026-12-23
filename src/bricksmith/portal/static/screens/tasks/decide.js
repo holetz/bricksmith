@@ -1,5 +1,5 @@
 // What waits for a person: the approvals and the decisions of the specs, each with the actions its reader may take.
-import { html, useState, useResource, ResourceView, PageHead, Notice, Tag } from "/static/js/kit.js";
+import { html, useState, useResource, ResourceView, PageHead, Notice, Behind, Tag } from "/static/js/kit.js";
 import { read, viewHref, ConfirmApproval, NoteForm } from "./detail.js";
 
 export function DecideView({ panel, tick }) {
@@ -10,7 +10,9 @@ export function DecideView({ panel, tick }) {
   const done = (n) => { setNotice(n); setNoting(""); decide.reload(); };
   return html`<${PageHead} panel=${panel} title="Decision queue" crumbs=${[{ text: "Board", href: viewHref("") }]} lead="Specs that wait for an approval or a decision." />
     <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
-    <${ResourceView} resource=${decide} isEmpty=${(d) => !d.items.length} empty="Nothing waits for a decision.">${(d) => html`<div class="stack" data-test="decide-view">
+    <${Behind} resources=${[decide]} />
+    <${ResourceView} resource=${decide} isEmpty=${(d) => !d.items.length}
+      empty=${decide.error ? "Nothing waited for a decision at the last read that answered." : "Nothing waits for a decision."}>${(d) => html`<div class="stack" data-test="decide-view">
       <ul class="card card-flush decide-list">${d.items.map((item) => html`<li class="decide-item" data-spec=${item.spec} data-kind=${item.kind} key=${item.spec}>
         <div class="decide-row"><${Tag} tone=${item.kind === "approval" ? "accent" : "critical"}>${item.kind === "approval" ? "Approval" : "Decision"}<//>
           <code>${item.spec}</code>

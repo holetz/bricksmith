@@ -4,7 +4,7 @@
 // Helpers live under /static/screens/tasks/ (the screen itself is served at /screens/tasks.js, so imports are absolute).
 // A move changes rank only, after a confirm; a board that moved since it was loaded answers 409, shown and reloaded.
 import {
-  html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Notice,
+  html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Notice, Behind,
   plural, stylesheet,
 } from "/static/js/kit.js";
 import { read, write, viewHref, capital, toNotice, Confirm, SpecView } from "/static/screens/tasks/detail.js";
@@ -166,6 +166,7 @@ function Board({ panel, tick, create }) {
 
   return html`<div class="tasks-board" data-test="board">
     <${PageHead} panel=${panel} title="Board" lead="Open specs by stage, in rank order. A spec may belong to an epic." />
+    <${Behind} resources=${[board]} />
     <${ResourceView} resource=${{ ...board, data }}>${(d) => html`
       <${FilterBar} data-test="filters">
         <${Segmented} label="Group by" value=${group} onPick=${setGroup} options=${Object.entries(GROUPS).map(([id, g]) => [id, g.text])} />
@@ -195,7 +196,8 @@ function Board({ panel, tick, create }) {
   ${data ? html`<div class="board-foot" role="group" aria-label="Board summary" data-test="board-foot">
     ${COUNTS.map(([id, say, test]) => html`<button type="button" data-count=${id} aria-pressed=${only === id}
       onClick=${() => setOnly(only === id ? "" : id)}>${say(all.filter(test).length)}</button>`)}
-    <span class="board-foot-end"><span data-test="shown">${shown.size} of ${data.total} specs</span>
+    <span class="board-foot-end">${board.data && board.error ? html`<span data-test="foot-behind">Counts of the last read that answered</span>` : null}
+      <span data-test="shown">${shown.size} of ${data.total} specs</span>
       ${data.writable ? null : html`<span data-test="read-only">Read-only: ${data.store}</span>`}
       <a href=${viewHref("epics")}>Epics</a><a href=${viewHref("decide")}>Decision queue</a></span></div>` : null}`;
 }

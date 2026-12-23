@@ -296,7 +296,8 @@ class Tasks(Panel):
                 for h in dict.fromkeys(order) if h != "Discoveries"
             ],
             "discoveries_unread": detail.unread.get("Discoveries", ""),
-            "tasks": [{"checked": t.checked, "text": t.text} for t in detail.tasks],
+            "tasks": [{"checked": t.checked, "text": t.text, **({"blocked": True} if t.blocked else {})}
+                      for t in detail.tasks],
             "discoveries": [d for d in _bullets(found) if not d.startswith("decision:")],
             "decisions": [d.removeprefix("decision:").strip() for d in _bullets(found) if d.startswith("decision:")],
             "records": records,
