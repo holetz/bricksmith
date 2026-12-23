@@ -42,7 +42,9 @@ def test_a_trace_round_trips_and_answers_its_critical_path_and_progress(tmp_path
     assert trace.to_dict()["tasks"][1]["depends_on"] == ["a"]
     assert Trace.from_dict(trace.to_dict()) == trace
     assert critical_path(trace) == ["a", "b", "d"]
-    assert progress(trace) == {"total": 5, "done": 3, "failed": 1, "blocked": 1, "running": 1, "pending": 1}
+    assert progress(trace) == {
+        "total": 5, "done": 3, "failed": 1, "blocked": 1, "running": 1, "pending": 1, "skipped": 0, "not-run": 0,
+    }  # fmt: skip
     b = trace.get("b")
     assert b is not None
     assert (b.planned_end, b.late) == (60, 5)

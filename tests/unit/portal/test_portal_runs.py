@@ -115,7 +115,7 @@ def test_history_merges_the_run_log_and_the_traces_and_lists_bad_files(portal_ru
         ("r1", "run log", "succeeded"),
     ]  # fmt: skip
     assert found["runs"][2]["progress"] == {"total": 3, "done": 3, "failed": 1, "blocked": 1, "running": 0,
-                                            "pending": 0}  # fmt: skip
+                                            "pending": 0, "skipped": 0, "not-run": 0}  # fmt: skip
     assert found["problems"][0]["file"] == "broken.json"
     assert "state must be one of" in found["problems"][0]["error"]
 
@@ -147,7 +147,7 @@ def test_summary_and_inbox_name_failed_runs_and_stuck_tasks(portal_runs_project:
     assert early.read_run(_ctx(portal_runs_project), {})["stuck"] == []
     summary = early.summary(_ctx(portal_runs_project))
     assert (summary.state, summary.waiting) == ("attention", 1)
-    assert summary.text == "latest r3: running · 1/2 done"
+    assert summary.text == "latest r3: running · 1 of 2 tasks ran"
     late = _at(3)
     stuck = late.read_run(_ctx(portal_runs_project), {})["stuck"]
     assert stuck == [{"run_id": "r3", "task_id": "clean", "running_seconds": 10720, "expected_seconds": 300.0}]
@@ -200,3 +200,15 @@ def test_the_routes_serve_the_history_one_run_and_the_screen(portal_runs_client:
     listed = portal_runs_client.get("/api/panels", headers=BEARER).json()["panels"][0]
     assert listed["cli"].startswith("bricksmith portal panels --panel runs --project ")
     assert listed["source"] == ".bricksmith/runlog/events.jsonl and .bricksmith/traces/*.json"
+
+
+def test_the_summary_counts_no_blocked_skipped_or_not_run_task_as_done(tmp_path: Path) -> None:
+    states = ("succeeded", "failed", "blocked", "skipped", "not-run")
+    tasks = [{"id": f"t{n}", "planned_seconds": 60, "state": state} for n, state in enumerate(states)]
+    (tmp_path / TRACES).mkdir(parents=True)
+    trace = {"run_id": "m1", "started": START.isoformat(), "tasks": tasks}
+    (tmp_path / TRACES / "m1.json").write_text(json.dumps(trace), encoding="utf-8")
+    summary = _at(0.5).summary(_ctx(tmp_path))
+    assert summary.text == "latest m1: failed · 2 of 5 tasks ran · 1 failed · 1 blocked"
+    [entry] = _at(0.5).read_runs(_ctx(tmp_path), {})["runs"]
+    assert (entry["progress"]["skipped"], entry["progress"]["not-run"]) == (1, 1)

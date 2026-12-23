@@ -78,6 +78,14 @@ def _expected(record: RunRecord, earlier: list[RunRecord]) -> dict[str, float]:
     return found
 
 
+def _ran(trace: Trace) -> str:
+    """Say in the screen's words how many tasks ran (succeeded or failed), then the failed and the blocked ones."""
+    count = progress(trace)
+    ran = sum(t.state in ("succeeded", "failed") for t in trace.tasks)
+    rest = "".join(f" · {count[state]} {state}" for state in ("failed", "blocked") if count[state])
+    return f"{ran} of {count['total']} tasks ran{rest}"
+
+
 class Runs(Panel):
     """The run history from the run log and the trace files."""
 
@@ -149,8 +157,7 @@ class Runs(Panel):
             return Summary("ok", 0, "no run recorded yet", self.source)
         waiting = len(self.inbox(ctx))
         latest = entries[0]
-        count = progress(latest.trace)
-        line = f"latest {latest.trace.run_id}: {latest.state()} · {count['done']}/{count['total']} done"
+        line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest.trace)}"
         if waiting:
             return Summary("attention", waiting, line, self.source)
         if latest.state() == "running":

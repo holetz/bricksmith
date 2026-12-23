@@ -217,7 +217,7 @@ export default function RunsScreen({ panel, view, tick }) {
       lead=${data ? html`<${Summary} run=${data} />` : ""}
       actions=${recorded ? html`<${Select} label="Run" data-test="run-picker" value=${chosen} onPick=${open} all="latest"
         options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${plural(r.progress.total, "task")}${named(
-          ["running", "failed", "blocked", "pending"].map((s) => [s, r.progress[s]]))} · ${r.origin}`])} />` : null} />
+          NOT_RUN_YET.map((s) => [s, r.progress[s]]))} · ${r.origin}`])} />` : null} />
     <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length}
       empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(found) => html`
       ${found.problems.length ? html`<${Card} title="Trace files that did not load">
