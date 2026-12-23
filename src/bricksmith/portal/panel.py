@@ -101,6 +101,7 @@ class PortalContext:
     config: PortalConfig
     identity: str = ""
     role: str | None = None
+    #: ``read_only``: the portal refuses writes. ``fresh``: a person asked to read again, so skip the panel's own cache.
     extras: Mapping[str, Any] = field(default_factory=dict)
     #: The caller's own workspace token under a Databricks App (never shown, never logged); ``None`` locally.
     token: str | None = field(default=None, repr=False)
