@@ -20,6 +20,7 @@ import os
 
 from quenching.common.git import _git_run
 from quenching.common.output import FINDINGS, OK, emit, refuse
+from quenching.common.remote import without_credentials
 from quenching.git.audit import SAFE, _branch_ok
 from quenching.git.base import resolve_base
 from quenching.git.worktree import _registered_worktrees
@@ -50,7 +51,7 @@ def cmd_refresh(args) -> int:
     for label, value in (("base", base), ("remote", args.remote)):
         if not value or value.startswith("-") or not _branch_ok(cwd, value):
             return refuse({"code": "git-refresh-ref-invalid",
-                           "message": f"{label} is not a valid name: {value}"}, args.json)
+                           "message": f"{label} is not a valid name: {without_credentials(value)}"}, args.json)
     remote_ref = f"refs/remotes/{args.remote}/{base}"
     payload: dict = {"ok": False, "base": base, "remote": args.remote}
     code, _out, err = _git_run(cwd, *SAFE, "fetch", "--quiet", args.remote,

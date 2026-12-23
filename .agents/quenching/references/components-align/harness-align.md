@@ -37,7 +37,8 @@ molds live at `.agents/quenching/assets/templates/harness/`.
   edit whose blast radius reaches **product code** is its own confirmation item. **Exception —
   cycle-authorized runs:** invoked as a stage of `/quenching-align knowledge`'s cycle (or of `/quenching-align`) under the cycle-authorization contract
   ([align/convergence.md](.agents/quenching/references/align/convergence.md)), the plan is
-  presented as narration, not a gate; a product-code edit still confirms on its own, always. The
+  presented as narration, not a gate; a product-code edit, and removing or rewriting a `CLAUDE.md` with
+  its own instructions, still confirm on their own, always. The
   cycle may hand this skill a **pre-collected steps 1–4 table** (gathered read-only while
   `/quenching-knowledge import-memory` ran — cycle.md §Parallel prep); before writing, re-verify any unit
   whose home/subject intersects the docs that run just created — a fresh doc can flip a MOVE
@@ -56,8 +57,10 @@ Resolve `cq` per
 
 ### 1. Inventory the harness surface (read-only)
 `Glob` `**/AGENTS.md`, `**/CLAUDE.md` (legacy), and `CLAUDE.local.md`; add a `grep --no-ignore` sweep to
-catch gitignored ones. Confirm `/docs/index.md` carries `okf_version` — if there is no OKF bundle,
-**stop** and offer `/quenching-align knowledge` first. List every harness file found, and
+catch gitignored ones. Confirm `/docs/index.md` carries `okf_version`. With no OKF bundle, a root
+`CLAUDE.md` with its own instructions is still consolidated, and it alone: every unit is KEEP or FLAG,
+and past step 3's secret check is added word for word to `AGENTS.md` as it stands, or a new one (no mold, no `/docs/`
+pointer), through steps 2, 3, 5 and 7 and step 8's link check. Nothing to consolidate → **stop** and offer `/quenching-align knowledge` first. List every harness file found, and
 the **root harness state** — conformant (`AGENTS.md` only), legacy (`CLAUDE.md` content or pointer), or doubled
 (routing §7).
 
@@ -93,6 +96,15 @@ Apply the [components-harness-align/harness-routing.md](.agents/quenching/refere
 cites the existing doc (`Grep /docs/` to confirm coverage); a **FLAG** quotes both sides of the
 contradiction.
 
+**Secret check, before any unit of a `CLAUDE.md` goes to `AGENTS.md` or `/docs/`.** When `git check-ignore`
+names the file, every unit needs its own yes; otherwise, each unit the leak guard below names by line, or that
+reads as a credential or personal note (the guard knows only fixed formats). Ask by line and label, never
+repeating the value. No yes → the unit stays, and so does its `CLAUDE.md`, reported.
+```bash
+python3 -c "import sys; sys.path.append('.agents/quenching/assets/bin/quenching/common'); import leak_patterns as g; [print(n, g.scan_generic(l)) for n, l in enumerate(open('CLAUDE.md', encoding='utf-8'), 1) if g.scan_generic(l)]"
+```
+When it does not run (a `--runtime uvx` install has no guard on disk), every unit is suspect and needs its own yes.
+
 **The language declaration line is always KEEP.** Preserve
 `Language: <tag> — the contract is /docs/standards/agents/communication.md` verbatim; never
 classify it MOVE or DEDUPE.
@@ -120,7 +132,8 @@ Show the table (`file → unit → verdict → destination`) plus, per rewritten
 shape** (which mold, which KEEP residue), and the root pair's consolidation (routing §7).
 Include evidence-gated subfolder-`AGENTS.md` creations —
 both units scoped to a folder and greenfield-discovered folders (step 1 / routing §6), each its own
-item — FLAG items, and code-coupled items awaiting their **own** OK. **Wait for a single
+item — FLAG items, and the items awaiting their **own** OK: code-coupled, step 3's
+secret check, and removing or rewriting a `CLAUDE.md` with its own instructions. **Wait for a single
 confirmation** before writing anything.
 **Done when:** one plan is shown and its confirmation is settled.
 
@@ -140,7 +153,8 @@ cover it.
 ### 7. Rewrite each harness file
 Root `AGENTS.md` from `.agents/quenching/assets/templates/harness/agents-root.md`, a subfolder from
 `.../harness/agents-subfolder.md`. A legacy `CLAUDE.md` that holds only `@AGENTS.md` is removed;
-content-bearing legacy files are consolidated first. Structure and links are canonical English; prose may follow the
+a content-bearing one is removed only
+once every unit of it, minus an `@AGENTS.md` import, reads back in `AGENTS.md` or in its doc. Structure and links are canonical English; prose may follow the
 repo's language. The root file's language declaration line is carried through **verbatim**. UNROUTABLE and
 FLAG-pending units stay under a clearly marked residue section. **No frontmatter, ever.**
 **Done when:** every planned harness rewrite is on disk with residue preserved.
@@ -164,7 +178,7 @@ is still restated inline; run `knowledge_read(verb="validate")` over `/docs/` �
 - Never drop or paraphrase the root file's `Ephemeral writes:` declaration line — it is KEEP by rule
   (step 3), exactly as the language line is.
 - Never skip the single up-front plan + confirmation; a product-code edit confirms on its own. A
-  cycle-authorized run (convergence.md §The cycle-authorization contract) replaces the batch gate with narration — never the
-  product-code item's own OK — and a pre-collected table is delta-rechecked before any write.
+  cycle-authorized run (convergence.md §The cycle-authorization contract) replaces the batch gate with narration — never an
+  item's own OK (step 5) — and a pre-collected table is delta-rechecked before any write.
 - Never blanket-create subfolder `AGENTS.md`s — creation is evidence-gated per harness-routing.md §6.
 - Never recreate the pointer-only `CLAUDE.md`; the host 2.1.277+ reads `AGENTS.md`.

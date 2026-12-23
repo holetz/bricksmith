@@ -10,6 +10,7 @@ import sys
 
 from quenching.common import identity
 from quenching.common.output import emit, refuse
+from quenching.common.remote import without_credentials
 
 
 def cmd_identity(args) -> int:
@@ -25,7 +26,7 @@ def cmd_identity(args) -> int:
     except subprocess.CalledProcessError as failed:
         return refuse({"code": "identity-git-failed",
                        "message": f"git failed while reading identities: "
-                                  f"{(failed.stderr or '').strip()}"}, args.json)
+                                  f"{without_credentials(failed.stderr or '').strip()}"}, args.json)
     payload = {"ok": not found, "mode": mode, "declared": allow is not None,
                "allowedEmails": allow or [], "findings": [f.as_dict() for f in found]}
     text = (f"identity gate ({mode}): no {identity.KEY} declared; nothing judged"

@@ -13,12 +13,14 @@ import json
 import os
 import pathlib
 
-from quenching.common.io import read_text
+from quenching.common.io import keep_eol, read_text
 from quenching.common.output import finding, report_findings
 from quenching.components.surface import _quoted_phrases, load_surface, plural, rel
 
 # the registry's derived zone — markers, cells, and location, per the automation mold
-REGISTRY_RELPATH = ("docs", "documentation", "reference", "automation.md")
+REGISTRY_RELPATH = ("docs", "project", "automation.md")
+# where earlier releases looked: read when it is the only one, never moved
+LEGACY_REGISTRY_RELPATH = ("docs", "documentation", "reference", "automation.md")
 ZONE_BEGIN = "<!-- GENERATED:BEGIN -->"
 ZONE_END = "<!-- GENERATED:END -->"
 EMPTY_CELL = "—"
@@ -63,9 +65,10 @@ def find_registry(registry_arg: str | None, root: str) -> str | None:
         return os.path.abspath(registry_arg)
     d = root
     while True:
-        cand = os.path.join(d, *REGISTRY_RELPATH)
-        if os.path.isfile(cand):
-            return cand
+        for relpath in (REGISTRY_RELPATH, LEGACY_REGISTRY_RELPATH):
+            cand = os.path.join(d, *relpath)
+            if os.path.isfile(cand):
+                return cand
         if os.path.exists(os.path.join(d, ".git")):
             return None
         parent = os.path.dirname(d)
@@ -82,7 +85,8 @@ def cmd_registry(args, root: str) -> int:
             args.json, f"components registry — {root}", {"root": root},
             [finding("sk-no-registry", "error",
                      f"no registry at {'/'.join(REGISTRY_RELPATH)} within the repository containing {root}", command="-",
-                     remedy="install it from assets/templates/automation/registry.md, then rerun")],
+                     remedy=f"create {'/'.join(REGISTRY_RELPATH)} from "
+                            "assets/templates/automation/registry.md, then rerun")],
             "command")
     text = read_text(path)
     if text is None:
@@ -104,7 +108,7 @@ def cmd_registry(args, root: str) -> int:
     new = f"{text[:begin + len(ZONE_BEGIN)]}\n{render_registry_zone(rows)}\n{text[end:]}"
     changed = new != text
     if changed:
-        pathlib.Path(path).write_text(new, encoding="utf-8")
+        pathlib.Path(path).write_text(keep_eol(path, new), encoding="utf-8", newline="")
     payload = {"ok": True, "path": rel(path, root), "changed": changed, "rows": len(rows)}
     if args.json:
         print(json.dumps(payload, indent=2, ensure_ascii=False))

@@ -33,7 +33,11 @@ def _human_inventory(payload: dict) -> str:
 
 def _human_doctor(payload: dict) -> str:
     state = payload["applicability"]["state"]
-    return f"delivery doctor — {payload['root']} ({state})"
+    lines = [f"delivery doctor — {payload['root']} ({state}; {len(payload['findings'])} finding(s))"]
+    for finding in payload["findings"]:
+        lines.append(f"  [{finding['severity']:<7}] {finding.get('path', '-')} — "
+                     f"{finding['message']} ({finding['code']})")
+    return "\n".join(lines)
 
 
 def _status_payload(payload: dict) -> dict:

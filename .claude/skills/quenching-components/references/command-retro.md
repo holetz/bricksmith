@@ -12,8 +12,7 @@ misfired and what the human had to fix. This command reads it back.
 
 **Counting is the extractor's job, never yours.** `.agents/quenching/bin/cq components session`
 reads the transcript JSONL and returns a bounded digest; you read the digest and judge it. It
-resolves the transcript itself (explicit path, bare session id, or the newest session for this
-cwd). Resolve `cq` per
+resolves an explicit path or a bare session id, and step 1 always passes one. Resolve `cq` per
 [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
 §Resolving the tool §Write the resolved path literally on every invocation, and branch on the
 **exit code** — 0 read clean · 1 read with an anomaly against it · 2 refusal — never on prose.
@@ -25,10 +24,12 @@ cwd). Resolve `cq` per
 ### 1. List what ran
 Split `$ARGUMENTS` first: at most one token names a transcript (a session id or a path), and
 any remainder names the command to analyse. Pass **only** the transcript token below, and
-carry the rest to step 2; nothing given → pass nothing and let the tool resolve this session.
+carry the rest to step 2; nothing given → pass this session's id, `$OPENCODE_SESSION_ID`, else
+`$CLAUDE_CODE_SESSION_ID`, read from the shell. Neither set → say so and stop: without an id the
+tool may answer with another conversation.
 
 ```text
-components_read(verb="session_list", transcript=<transcript-or-nothing>)
+components_read(verb="session_list", transcript=<transcript-or-session-id>)
 ```
 Exit 2 is a refusal carrying its reason — an absent transcript, an empty one, or a non-empty
 one that yielded no command. Show the reason and stop; a session that proved nothing is never
@@ -44,7 +45,7 @@ to the session opener.
 
 ### 3. Get its evidence
 ```text
-components_read(verb="session_digest", transcript=<transcript-or-nothing>, command=<chosen>)
+components_read(verb="session_digest", transcript=<transcript-or-session-id>, command=<chosen>)
 ```
 An unknown `--command` refuses with exit 2 and lists what the session did hold — reach step 2's
 question rather than repeating the call.
@@ -62,10 +63,7 @@ block says what was dropped. Report what it says was dropped rather than implyin
   `mayIncludeTurnsFrom` names the conductor. Say so beside every number, and quote the
   `se-attribution-unclosed` anomaly rather than burying it.
 
-Attribution returns to the conductor in roughly one stage in forty, so `closed: false` is the
-common case for any conducted command. "The isolation stage asked the human five questions"
-when the conductor asked them is the precise false-but-plausible finding this step exists to
-prevent.
+`closed: false` is the common case for a conducted command.
 **Done when:** each count is marked exact or upper-bound, and any anomaly is quoted.
 
 ### 5. Report the findings, in four classes
@@ -101,7 +99,9 @@ command that owns it, phrased so it can be run as-is:
 | The command body itself (wording, order, a missing gate) | `/quenching-components command-new` |
 
 A finding that fits two layers is filed under the one that closes it; a human correction is never
-sent to the command body when an upstream layer caused it.
+sent to the command body when an upstream layer caused it. A finding handed to a command body names
+the fix in this order, and stops at the first that closes it: correct the code, edit the existing
+rule, raise the flow's or agent's effort when the work came out shallow, and only then add a line.
 **Done when:** each finding names its layer and the one command that closes it.
 
 ### 7. Self-check
@@ -114,11 +114,9 @@ unchanged.
 
 ## Invariants
 
-- Analyse ONE command per run, chosen by the human when the session held several.
 - Take every count from `.agents/quenching/bin/cq components session`. Never count tool calls by recalling the session, and
   never state a number the digest did not produce.
 - Speak an unclosed command's counts as an upper bound, always naming the conductor whose
   turns they may include.
 - Report a refusal with its reason. An empty run is never presented as a clean one.
-- Report findings; apply none. Editing a command body is `/quenching-components command-new`'s, and a measured
-  with/without delta is `/quenching-components command-eval`'s.
+- Editing a command body is `/quenching-components command-new`'s, and a measured with/without delta is `/quenching-components command-eval`'s.

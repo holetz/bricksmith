@@ -2,7 +2,7 @@
 type: standard
 title: Agent ephemeral writes
 description: Where an agent puts a file it creates — the three destinations, the one question that sorts them, and the session-start declaration that makes the durable-ignored path present before the first write
-resource: AGENTS.md, /docs/standards/agents/ephemeral-writes.md
+resource: AGENTS.md
 tags: [agents, files, ephemeral, scratchpad, harness]
 generated: { by: quenching/6.13.0, at: 2026-08-31T00:00:00Z }
 audience: both
@@ -36,7 +36,7 @@ versioned tree when it must travel with the repository or be reviewed there.
 
 ## Declaring the durable-ignored area
 
-The root harness (`AGENTS.md`; `AGENTS.md` is legacy) may carry one line:
+The root harness (`AGENTS.md`; `CLAUDE.md` is legacy) may carry one line:
 
 ```
 Ephemeral writes: <path> — the contract is /docs/standards/agents/ephemeral-writes.md
@@ -47,11 +47,48 @@ does not restate this standard or invent a retention policy. Only the root harne
 only it is in context at session start. A target that declares no durable-ignored area writes no
 line and keeps the ambient default.
 
-The declaration names a destination; it does not create one. In particular, the durable-ignored
-area does not yet survive a worktree: declaring it does not declare `sharedPaths`, materialise a
-link, or provide history and backup. A worktree carries only tracked files, so the ignored
-destination remains local unless a separate target-owned mechanism makes it shared. That plumbing
-and the policy for the path belong to the target, or to a separate contract that owns them.
+The declaration names a destination; it does not create one. On its own the durable-ignored area
+does not survive a worktree: the line does not declare `sharedPaths`, materialise a link, or provide
+history and backup. A worktree carries only tracked files, so the ignored destination remains local
+unless the target also declares it as the work area (§The work area) or another target-owned
+mechanism makes it shared. The policy for the path (retention, backup, sensitivity) stays the
+target's.
+
+## The work area
+
+A target can give the durable-ignored area a mechanism, not only a name: the key `shared.workArea`
+in `.agents/quenching.json` (`".tmp"`, say). Declared, that path is the **work area**:
+
+- **one place for every checkout.** It is resolved in the primary checkout and linked into every
+  worktree: `cq git worktree link` counts it as a shared path without it being repeated in
+  `shared.sharedPaths`. A file a worker writes in a slot is the file the conductor, a later session
+  or the human reads.
+- **organised by subject**, one folder per subject at its root:
+
+  | Folder | What goes there |
+  | --- | --- |
+  | `specs/<id>/` | what one spec keeps for a while: a preview, an extraction, an input exchanged between the worker, the conductor and the verifier |
+  | `handoffs/` | handoff drafts (`/quenching-specs handoff`) and the handoffs a repository without a spec store keeps locally |
+  | `improve/<YYYY-MM-DD>/` | the map of `/quenching-specs improve` |
+  | `etc/<YYYYMMDD_HHMMSS>_<short-description>/` | any other agent work, a spec running or not: a study, a file handed to the human, an exchange between two sessions |
+  | `<subject>/` | another kebab-case subject the target names, such as its own scripts' outputs or a recurring routine |
+
+- **resolved by one verb.** `cq git workarea <subject> [--spec <id>] [--slug <text>]` (the MCP
+  `git_write(verb="workarea")`) creates the folder and prints its absolute path, linking the area
+  first when the primary checkout has no link for it yet. An agent never assembles the path by hand
+  from a worktree: the area belongs to the primary checkout.
+
+The root harness's `Ephemeral writes:` line names the same path (`Ephemeral writes: .tmp/ — …`), so
+a session that never runs `cq` (a chat, an analysis, an agent outside any spec) knows the
+destination before its first write. `cq components doctor` warns (`sk-harness-workarea-line`) when
+the line is missing or names another path. The routing test does not change: a file that can be
+remade still belongs in the session scratchpad, unless another agent or a later session must read
+it, which makes it the work area's. What the target forbids in an ignored area (personal data, a
+secret) stays forbidden there.
+
+Undeclared, the plugin keeps its legacy destinations in the current checkout's `.quenching/`
+(`.quenching/handoff/` for the handoffs), and `cq git workarea` answers with that root and
+`declared: false`.
 
 ## Loops that outlive their command
 
@@ -69,7 +106,7 @@ owns its lifecycle, not to a shell that happened to start it.
 
 This standard owns the routing test and the declaration's shape. It does not own:
 
-- the mechanism that makes an ignored area shared across worktrees;
+- the mechanism that makes an ignored area shared across worktrees, beyond the work area's link;
 - the path, retention, backup, or sensitivity policy of a target's ignored area;
 - the scratchpad behaviour of the agent runtime; or
 - the command that aligns a harness and preserves this line.

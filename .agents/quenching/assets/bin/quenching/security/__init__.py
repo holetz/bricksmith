@@ -15,6 +15,7 @@ import sys
 from quenching.common import identity, leak
 from quenching.common.front import resolve_root
 from quenching.common.output import NoAbbrevParser, emit, refuse
+from quenching.common.remote import without_credentials
 from quenching.common.version import VERSION
 from quenching.controls.evaluate import owner_controls, summary_line
 from quenching.security.probe import build_report
@@ -74,10 +75,18 @@ def main(argv: list[str]) -> int:
     return 0 if payload["ok"] else 2
 
 
+# Said to a tool caller too, which has no stdin to hand the refs over.
+PRE_PUSH_BY_CLI = (
+    "the pre-push scan runs only on the command line: "
+    "`cq security leak --pre-push --generic-only --remote origin`, with one line per pushed ref on "
+    "stdin, `<local ref> <local sha> <remote ref> <remote sha>` (full shas; the remote sha of a new "
+    "branch is 40 zeros)")
+
+
 def _leak(args: argparse.Namespace, root: str, as_json: bool) -> int:
     if not (args.staged or args.pre_push or args.all):
         return refuse({"code": "leak-mode-missing",
-                       "message": "`leak` needs one of --staged, --pre-push or --all"}, as_json)
+                       "message": f"`leak` needs --staged or --all; {PRE_PUSH_BY_CLI}"}, as_json)
     try:
         pats = leak.patterns(generic_only=args.generic_only)
     except leak.DenylistMissing as missing:
@@ -100,7 +109,8 @@ def _leak(args: argparse.Namespace, root: str, as_json: bool) -> int:
         found += identity.findings(mode, root, allow, hook_input, args.remote)
     except subprocess.CalledProcessError as failed:
         return refuse({"code": "leak-git-failed",
-                       "message": f"git failed while scanning: {(failed.stderr or '').strip()}"}, as_json)
+                       "message": "git failed while scanning: "
+                                  f"{without_credentials(failed.stderr or '').strip()}"}, as_json)
     payload = {"ok": not found, "mode": mode, "genericOnly": bool(args.generic_only),
                "findings": [f.as_dict() for f in found]}
     emit(as_json, payload, identity.render("leak gate", mode, found))

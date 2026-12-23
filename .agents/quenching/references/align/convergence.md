@@ -1,23 +1,10 @@
 # The convergence contract — shared by every align
 
 <!-- rules -->
-This file is **self-contained**: an align reads it and needs nothing else. Each front's own
-pipeline — which stages, in what order, and why — is the invoking align's to know and is already
-loaded by the time this contract is read; it is deliberately **not** repeated here and **not**
-linked from here.
-
-The sweep-side peer of this contract — how one align behaves standalone — is its sibling
-[`sweep-doctrine.md`](.agents/quenching/references/align/sweep-doctrine.md), which
-states the cycle-authorized case in full rather than deferring back here.
-
-<!-- rationale -->
-A reference that sends a reader to another reference makes the second one
-mandatory, which is the opposite of what the loading hierarchy is for. The two files agree by
-saying the same thing, not by pointing at each other.
-
-## Contents
-
-`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
+This file is self-contained: an align reads it and needs nothing else. Each front's own pipeline is
+the invoking align's to know and is already loaded. Its sibling
+[`sweep-doctrine.md`](.agents/quenching/references/align/sweep-doctrine.md) states how one align
+behaves standalone.
 
 ## The cycle-authorization contract
 
@@ -25,8 +12,8 @@ saying the same thing, not by pointing at each other.
 An align asks for ONE human confirmation, at run start, that authorizes the entire run — up to
 the pass cap or convergence. Every command
 an align invokes as a stage carries **one** exception sentence pointing here and never restates
-it: the `knowledge/` stages (`/quenching-knowledge import-memory`, `/quenching-align components`, `/quenching-knowledge glossary-backfill`), the
-`specs/` stages (`/quenching-specs conclude`, `/quenching-specs triage`), the five front aligns when `/quenching-align`
+it: the `/docs/` stages (`/quenching-knowledge import-memory`, `/quenching-align components`, `/quenching-knowledge glossary-backfill`), the
+`specs/` stages (`/quenching-specs conclude`, `/quenching-specs triage`), the front aligns when `/quenching-align`
 invokes them, and — under the low mode only —
 `/quenching-git pr-create`, the one stage this contract's grantor is a conductor rather than an
 align.
@@ -38,15 +25,19 @@ write-then-verify self-check), harness unit cuts (after theirs), triage's `prior
 `specs/` workspace's structural repairs — as long as it touches no product code.
 
 **What it NEVER covers** — two classes of item, each of which gates individually, always,
-exactly as when the stage runs standalone. After the initial OK these are the only possible
-stops:
+exactly as when the stage runs standalone. After the initial OK these, and the
+`CLAUDE.md` items, the one below them and the move to `AGENTS.md`
+([align.md](.agents/quenching/references/components-align/align.md)), are the only possible stops:
 
 1. **Code-coupled items** — any rename or edit whose blast radius reaches **product code** (a
    path constant, an import, a docstring, a branch name, a CI job).
 2. **Irreversible cycle actions** — an action that discards or relocates a record of work rather
    than reshaping it: concluding a spec (it moves the spec into `archive/` and distils into
-   `knowledge/`), and removing a spec from `plans/`. One OK **per item**, with
+   `/docs/`), and removing a spec from `plans/`. One OK **per item**, with
    what it will do shown.
+
+Removing or rewriting a `CLAUDE.md` with its own instructions, or copying a suspect unit out of it, is
+neither: `harness-align` does it, always on its own confirmation.
 
 **What it does not change** — the stages' safe-write invariants (write-then-verify-then-delete
 for memory, write-then-verify-then-cut for harness, write-then-verify for a captured spec) do not
@@ -80,12 +71,12 @@ the three conditions that make the substitution legitimate).
 
 **Nesting is one level of authorization, not two gates.** When `/quenching-align` invokes a front align, the
 front align does **not** ask for its own OK — it inherits the authorization and passes it down
-verbatim to its own stages. The human confirms once for the whole repo; only code-coupled and
-irreversible items still interrupt.
+verbatim to its own stages. The human confirms once for the whole repo; only the stops
+above still interrupt.
 
 <!-- rationale -->
-**Irreversible cycle actions** — Judgment the align does not have decides these: a
-spec whose tasks are all checked may still be waiting on a deploy.
+**Irreversible cycle actions** — a spec whose tasks are all checked may still be waiting on a
+deploy, and the align has no judgment to tell.
 
 ## The PR route — where review lives when the run does not stop
 
@@ -116,23 +107,17 @@ No level above low changes the contract: a run that stops stage by stage keeps t
 classes gating individually, item by item, in the session, exactly as when the stage runs
 standalone. The PR route is the low mode's answer — review relocated, never removed.
 
-<!-- rationale -->
-**The PR route** — a run whose low mode stops for nothing would end with nobody having seen
-the work; the PR is where that review happens instead — before the merge, with the checks, on the
-branch the run built. Relocating review is the alternative to adding a stop, which is exactly
-what the low mode exists to avoid.
-
 ## The convergence contract
 
 <!-- rules -->
 Let a pass be **empty** when every applicable stage reports "nothing to do." Let a front be
 **clean** when its own verifier passes: `knowledge_read(verb="validate", bundle=<knowledge>)` exiting 0 **and**
-reporting zero `dir-no-index` / `index-broken-link` / `index-orphan` for `knowledge/` (these are
+reporting zero `dir-no-index` / `index-broken-link` / `index-orphan` for `/docs/` (these are
 WARN — exit 0 alone does not prove them clear, read the findings); `specs_read(verb="doctor")` +
 `specs_read(verb="validate")` clean, and nothing else, for `specs/`; `components_read(verb="lint")` + `components_read(verb="doctor")` exiting 0
 **and** `components_write(verb="registry_reindex")` reporting `changed: false` for `.claude/`; `ops_read(verb="doctor")`
-plus `ops_write(verb="registry", check=true)` for `ops/`; and `proof_read(verb="doctor")` plus its generated README check
-for `proof/`.
+plus `ops_write(verb="registry", check=true)` for `ops/`; `proof_read(verb="doctor")` plus its generated README check
+for `proof/`; and `<front>_read(verb="doctor")` for `design`, `toolchain`, `delivery` and `opensource`.
 
 - **Converged (stop, success):** a pass is **empty** *and* the front is **clean**. This is the
   fixpoint. Report it; the sweep writes no log entry about its own run.
@@ -152,14 +137,9 @@ for `proof/`.
   stage's confirmation, or auto-close a per-item opportunity to make the numbers reach zero.
 
 <!-- rationale -->
-**Progress** — a change can
-create follow-on work (a MOVE that needs glossary indexing, an archive whose distillation adds
-docs the glossary must index, a relocation that shifts an index).
-
-**Pass cap.** A well-aligned repo converges in 1–2 passes; needing more signals a stage
-that keeps producing follow-on work, worth reporting.
-
-**Never widen scope.** A residue reported honestly beats a fixpoint reached by cutting a corner.
+A change can create follow-on work (a MOVE that needs glossary indexing, an archive whose
+distillation adds docs the glossary must index). A well-aligned repo converges in 1–2 passes, and a
+residue reported honestly beats a fixpoint reached by cutting a corner.
 
 ## Per-item commands are stage tools, not stages
 
@@ -185,10 +165,8 @@ it is un-stageable **in principle**. Abandonment is a judgment no repo state imp
 untouched for a year may be waiting on a vendor. An align that inferred it from staleness
 would be fabricating a decision, which is exactly what this boundary exists to prevent.
 
-**`/quenching-specs status`.** Its place is **before** a conducted run, as the preview of what the OK
-would authorize — the assessment an align performs internally, made visible on its own.
-
-The same split runs through the whole plugin: the whole-bundle glossary sweep
-(`/quenching-knowledge glossary-backfill`) IS a stage, the single-term capture (`/quenching-knowledge define`) is not;
-the whole-front ranking sweep (`/quenching-specs triage`) IS a stage, the single-spec capture
-(`/quenching-specs create`) is not.
+`/quenching-specs status` runs **before** a conducted run, as the preview of what the OK would
+authorize. The same split runs through the plugin: the whole-bundle glossary sweep
+(`/quenching-knowledge glossary-backfill`) and the whole-front ranking sweep
+(`/quenching-specs triage`) are stages; the single-term capture (`/quenching-knowledge define`) and the
+single-spec capture (`/quenching-specs create`) are not.

@@ -2,13 +2,6 @@
 
 <!-- rules -->
 
-This file is self-contained: an ops align reads it to classify entry points and findings without
-loading another front reference.
-
-## Contents
-
-`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
-
 ## The seven rules
 
 Every active entry point answers to these rules. `checked` is a property the verifier can decide
@@ -26,13 +19,12 @@ running arbitrary target code.
 | 7 | Every entry point declares one lifecycle: `active` or `archived`. | checked |
 
 For rule 6, the verifier checks only the static proxy: a non-empty `description` or `epilog` on
-the parser. The align reports that proxy and names the rule; it never claims to have proven the
-runtime help output.
+the parser. The align reports that proxy and names the rule, and the runtime help output stays unproven.
 
 ## The minting mold
 
 `assets/templates/ops/entrypoint.py.tmpl` supplies the deterministic part of the contract. The
-mint replaces its placeholders but keeps this mapping intact:
+mint replaces its placeholders but keeps this mapping:
 
 | Mold element | Contract rule |
 | --- | --- |
@@ -49,14 +41,12 @@ and a runtime proof for the mint's closing check.
 
 The mint offers `archived` from birth. When selected, it places the file below
 `<opsRoot>/_archive/<domain>/`, keeps its registry row as `archived`, and does not add it to the
-active router. This makes the lifecycle decision explicit at creation time without pretending that
-one-shot work is an active operation.
+active router. This makes the lifecycle decision explicit at creation time.
 
 ## The disabled-gate rule
 
 A verification call commented out inside an entry point's control flow is a finding, not a
-configuration. A repository that wants a check off declares that state explicitly; it never hides
-the call behind `#`. The verifier detects the disabled call with Python's `tokenize` module beside
+configuration. A repository that wants a check off declares that state explicitly. The verifier detects the disabled call with Python's `tokenize` module beside
 its AST pass: a `COMMENT` token whose text, after the leading `#` is removed, parses as a call
 expression and sits by indentation inside AST-identified entry-point control flow.
 
@@ -78,11 +68,6 @@ The verifier and align use these stable codes:
 
 <!-- rationale -->
 
-The `Kind` column prevents a static verifier from making a claim it cannot prove. Rules 1–5 and 7
-describe structure or source-level behaviour; rule 6 would require executing target code merely to
-read its help, so the static parser proxy is the honest boundary.
-
-The disabled-gate rule is separate because a comment is invisible to the AST and therefore to the
-ordinary call inventory. Pairing `tokenize` with the AST keeps the finding narrow enough to review:
-it looks for a call-shaped comment in entry-point control flow, not every code-looking example in a
-repository.
+Rule 6 would require executing target code to read its help, so the static parser proxy is the
+boundary. A comment is invisible to the AST, so the disabled-gate rule pairs `tokenize` with it and
+looks for a call-shaped comment in entry-point control flow.

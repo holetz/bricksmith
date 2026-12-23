@@ -20,6 +20,17 @@ LEGACY_PHASES = ("backlog", "ready")
 PHASE_ALIASES = {"backlog": "plans", "ready": "plans"}
 # scan order — a spec's canonical folder before the legacy ones it may still sit in
 PHASE_DIRS = ("plans", "backlog", "ready", "archive")
+ALL_PHASES = "all"
+
+
+def scan_phase(phase: str | None, spec=None) -> str | None:
+    """The phase a sweep reads. Absent means the open specs (`plans`): the archive is thousands of
+    documents no flow needs by default and is opt-in with `--phase all` (None, every phase) or
+    `--phase archive`. A sweep narrowed to one `--spec` keeps every phase, so an archived id
+    still resolves."""
+    if phase == ALL_PHASES or spec:
+        return None if phase in (None, ALL_PHASES) else phase
+    return phase or "plans"
 
 
 def canonical_phase(folder: str) -> str:

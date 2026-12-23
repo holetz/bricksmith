@@ -14,12 +14,12 @@ maintainer: <owner>
 <Standard body. Anchor every rule to `file:line` evidence — that is what makes `resource`
 derivable and non-fabricated. Favor structural markdown (headings, lists, tables).>
 
-<!-- MOLD (quenching · standards frontmatter — do NOT copy this note into the doc):
+<!-- MOLD (quenching · standards frontmatter — leave this note out of the doc):
      Every field above is required for a `/docs/standards/**` doc (stricter than the generic
      concept-front). `resource` is the OKF "underlying asset" = the repo scope the standard
-     governs, DERIVED from the doc's file:line anchors, NEVER invented. An empty or
+     governs, derived from the doc's file:line anchors and never invented. An empty or
      self-pointing `resource` is conformance theater (a standard that governs nothing is not a
-     standard). STAMP = MERGE, NEVER CLOBBER; enum values stay canonical English
+     standard). Stamp by merge: fill a missing key and keep a filled one; enum values stay canonical English
      (`authority: current`, never `vigente`).
 
      Bundle-level OKF constructs live at the standards ROOT, not per doc:

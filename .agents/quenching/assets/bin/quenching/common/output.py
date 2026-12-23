@@ -25,9 +25,40 @@ but a code does not, because callers filter on it.
 
 import argparse
 import json
+import os
+import re
+import shlex
 import sys
 
 OK, FINDINGS, REFUSAL, USAGE = 0, 1, 2, 3
+
+
+def _windows_word(word: str) -> str:
+    """cmd and PowerShell share only the double quote, inside which PowerShell still expands `$` and
+    the backtick: a word with either takes PowerShell's single quotes, which cmd never expands."""
+    if re.fullmatch(r"[\w+=:./\\-]+", word):
+        return word
+    if "$" in word or "`" in word:
+        return "'" + word.replace("'", "''") + "'"
+    tail = len(word) - len(word.rstrip("\\"))
+    return f'"{word}{chr(92) * tail}"'
+
+
+def shell_line(argv) -> str:
+    """`argv` as a line a person pastes into this platform's shell. Every printed command that carries
+    a path, a branch or a name is built here: a hand-written quote runs what the name holds."""
+    return " ".join(_windows_word(word) if os.name == "nt" else shlex.quote(word)
+                    for word in map(str, argv))
+
+
+def printable(name: str) -> str:
+    """`name` on one line: a file name with a line break would print as a line of its own."""
+    return "".join(c if c.isprintable() else c.encode("unicode_escape").decode() for c in name)
+
+
+class CliHelp(str):
+    """An option's help read on the CLI only: the MCP schema omits it, so the descriptions it
+    publishes stay under their measured ceiling."""
 
 
 class NoAbbrevParser(argparse.ArgumentParser):
@@ -53,6 +84,61 @@ class CQArgumentParser(NoAbbrevParser):
     def error(self, message: str) -> None:
         self.print_usage(sys.stderr)
         self.exit(USAGE, f"{self.prog}: error: {message}\n")
+
+
+def _positionals(tokens: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """The positional tokens of `tokens`, skipping each option of `parser` and its value."""
+    found, index = [], 0
+    while index < len(tokens):
+        token = tokens[index]
+        if token == "--":
+            return found + tokens[index + 1:]
+        if token.startswith("-") and len(token) > 1:
+            action = parser._option_string_actions.get(token.split("=", 1)[0])
+            if action is not None and action.nargs != 0 and "=" not in token:
+                index += 1
+        else:
+            found.append(token)
+        index += 1
+    return found
+
+
+def fold_option(argv: list[str], parser: argparse.ArgumentParser, verbs, flag: str,
+                id_shaped: str | None = None) -> list[str]:
+    """`argv` with `flag V` (or `flag=V`) after one of `verbs` moved into that verb's first
+    positional, so a caller may pass the id either way to a verb that takes it positionally.
+    The same value given both ways counts once; two different values refuse as a usage error.
+    A lone positional that differs counts as the next slot's value (`discover --spec 6 text`),
+    unless it matches `id_shaped`: that one is a second id and refuses too."""
+    index = 0
+    while index < len(argv) and argv[index].startswith("-"):
+        action = parser._option_string_actions.get(argv[index].split("=", 1)[0])
+        index += 2 if action is not None and action.nargs != 0 and "=" not in argv[index] else 1
+    if index >= len(argv) or argv[index] not in verbs:
+        return argv
+    verb, tail = verbs[argv[index]], argv[index + 1:]
+    values, rest, at = [], [], 0
+    while at < len(tail):
+        if tail[at] == flag and at + 1 < len(tail):
+            values.append(tail[at + 1])
+            at += 2
+            continue
+        if tail[at].startswith(flag + "="):
+            values.append(tail[at][len(flag) + 1:])
+        else:
+            rest.append(tail[at])
+        at += 1
+    if not values:
+        return argv
+    given = _positionals(rest, verb)
+    slots = sum(1 for a in verb._actions if not a.option_strings)
+    stray = given and given[0] != values[0] and (
+        len(given) >= slots or (id_shaped is not None and re.fullmatch(id_shaped, given[0])))
+    if len(set(values)) > 1 or stray:
+        verb.error(f"the {flag.lstrip('-')} was given twice and differs "
+                   f"({', '.join([*given[:1], *values])})")
+    head = argv[:index + 1]
+    return head + rest if given and given[0] == values[0] else head + [values[0], *rest]
 
 
 def emit(as_json: bool, obj: dict, human: str, prefix: str = "") -> None:
@@ -82,15 +168,27 @@ def emit_err(as_json: bool, err: dict, prefix: str = "") -> int:
     return err.get("exit", FINDINGS)
 
 
-def refuse(payload: dict, as_json: bool) -> int:
+DETAILS_SHOWN = 20
+
+
+def refuse(payload: dict, as_json: bool, details: list[str] | None = None) -> int:
     """Every refusal leaves by this door: exit 2, a code, and a stated reason.
 
     The human rendering goes to stderr, because a refusal is not an answer and a caller piping
-    stdout is collecting answers."""
+    stdout is collecting answers. A caller whose remedy a person can follow as printed passes
+    `details`, the items that remedy names (an empty list for none), and the text carries both."""
     if as_json:
         print(json.dumps({"ok": False, **payload}, indent=2, ensure_ascii=False))
-    else:
-        print(f"refused: {payload['message']}", file=sys.stderr)
+        return REFUSAL
+    print(f"refused: {payload['message']}", file=sys.stderr)
+    if details is not None:
+        for line in details[:DETAILS_SHOWN]:
+            print(f"  {printable(line)}", file=sys.stderr)
+        if len(details) > DETAILS_SHOWN:
+            print(f"  … and {len(details) - DETAILS_SHOWN} more (`--json` lists them)",
+                  file=sys.stderr)
+        if payload.get("remedy"):
+            print(f"remedy: {payload['remedy']}", file=sys.stderr)
     return REFUSAL
 
 

@@ -6,7 +6,7 @@ organized in subject subfolders. This is the detail the root pointer cites on de
 - **Where each standard lives:** [index.md](index.md) — the layer listing (its
   "Current docs" tables are DERIVED from disk; do not hand-edit the `GENERATED` zone).
 - **To create / edit / move / rename a standard here** (keeping the listing in sync):
-  use the `quenching` skills — `quenching-knowledge-add` to add one, `quenching-knowledge-align`
+  use the `quenching` skills — `/quenching-knowledge add` to add one, `/quenching-align knowledge`
   to migrate/normalize the layer.
 - **Unfamiliar term?** Resolve it in the glossary first:
   [/docs/glossary.md](/docs/glossary.md) (`grep -i '<term>'`) — the repo's

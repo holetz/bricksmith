@@ -4,13 +4,13 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Bash(python3:*), Bash(py:*), Bash(git
 
 # /quenching-align components — force the automation surface onto the taxonomy
 
-**Input**: `$ARGUMENTS` (an optional scope; omit to sweep the whole automation surface).
+**Input**: `$ARGUMENTS` (an optional scope; omit to sweep the whole automation surface; `tighten` runs §7 alone, since no probe code sees a directive that needs rewriting; it rewrites directives in place and moves nothing into `/docs/`, which is [harness-align.md](.agents/quenching/references/components-align/harness-align.md)'s job).
 
 The sweep counterpart of `/quenching-components command-new`: where the mint keeps each **new** command
 conformant, this one converges everything that **already exists** — including a surface still
 built as `skills/<name>/SKILL.md` + a mirrored wrapper, which it **collapses to one file per
-entry point** (§6 below) — then **reads every surviving body against the writing doctrine** (§7)
-and **reviews every description against it in one surface-wide pass** (§8).
+entry point** (§6 below) — then **tightens every surviving body, agent, rule and `AGENTS.md` against the writing doctrine**
+(§7, with its own OK) and **reviews every description against it in one surface-wide pass** (§8).
 
 The axis, naming, placement, and registry format live in
 [components-command-new/taxonomy.md](.agents/quenching/references/components-command-new/taxonomy.md);
@@ -82,6 +82,9 @@ plus one `Glob` for the legacy pairs the tool cannot see (below). Branch as
 
 | Probe result | What happens |
 | --- | --- |
+| a `migrate` conflict names `CLAUDE.md`, skills or none | **Before any other row**, follow [harness-align.md](.agents/quenching/references/components-align/harness-align.md) on the root pair; removing or rewriting the `CLAUDE.md` has its own confirmation, even under `/quenching-align`. Then probe again. Declined → the conflict stays, listed in §4. |
+| a `migrate` operation moves `CLAUDE.md` to `AGENTS.md` | **Before `--write`**, run step 3's secret check of [harness-align.md](.agents/quenching/references/components-align/harness-align.md) on the file as it is on disk, uncommitted edits included. The move has its own confirmation, even under `/quenching-align`. A suspect unit without its yes, or the move declined → `--write` does not run, and §4 lists the move. |
+| the input says `tighten` | **Skip to §7.** The probe decides layout and descriptions; §7 reads the directives. |
 | all four exit 0 with no findings (`migrate` `conformant: true` and `routers` empty, the bridge in step) and no legacy pair | **STOP.** Report "`.agents/` conformant, N skills, bridge in step, nothing to align" and end. No inventory, no plan, no confirmation. |
 | all four exit 0, `routers` empty, and the only findings are the report-only wider surface (`sk-agent-*`, `sk-hook-*`) | STOP the same way, then list them with the mint that closes each. Nothing here is this sweep's to write. |
 | the only findings are description codes (`sk-metadata-cap`, `sk-description-portable`, `sk-trigger-position`, `sk-no-boundary`) | **Skip to §8.** There is nothing to migrate, and an inventory, a plan and a confirmation for zero renames is ceremony — §8 carries its own gate. |
@@ -111,7 +114,8 @@ working set, including from the tool's findings.
 For each remaining item, make the **axis classification** per the
 test ([taxonomy](.agents/quenching/references/components-command-new/taxonomy.md) §The single axis — several unrelated folders
 → unroutable). Read `/docs/standards/automation/skills.md` if present — it governs; note whether
-the rule and the registry (`/docs/project/automation.md`) exist.
+the rule and the registry (`/docs/project/automation.md`, or the older
+`/docs/documentation/reference/automation.md`, which stays where it is) exist.
 
 **Where an item classifies with an evident category, also read the nest-vs-replace convention**
 already established for that category in this repo (taxonomy.md §Reading the nest-vs-replace
@@ -166,6 +170,8 @@ the cap, triggers second sentence — bodies untouched), write rule and registry
 when planned, update each code-coupled reference site alongside its individually confirmed
 rename.
 
+Name to the person every file in the payload's `unstaged`, `untouched`, `stagedWithEdits` and `unwritten`.
+
 **Done when:** every confirmed row is applied.
 
 ### 6. Collapse each confirmed pair — the merge, key by key
@@ -198,33 +204,61 @@ Then regenerate the bridge from the edited bodies: `components_write(verb="bridg
 **Done when:** every confirmed pair is one file, `skills/` holds nothing that was migrated, the
 bridge was written after the last body edit, and every unclean pair is listed with what it needs.
 
-### 7. Audit every body against the doctrine — read-only, always
-Read every body at the path it will keep. This stage **writes nothing** and needs no authorization.
+### 7. Tighten every body, agent, rule and `AGENTS.md` — ONE table, its own OK
+Read every surviving body at the path it will keep, plus `.claude/agents/*.md`, the rules under
+`.agents/rules/` and `AGENTS.md`, and judge each directive by
+[doctrine.md](.agents/quenching/references/components-command-new/doctrine.md) §The destination of a
+directive (remove, mechanize, keep, convert, in that order of questions). The read writes nothing
+and needs no authorization; applying what it found needs the OK below.
 
 Keep these evidence types separate:
 
 - **What the tool decided.** `lint`'s per-body codes carry the mechanically decidable half —
   `sk-body-length`, `sk-step-criterion`, `sk-trigger-position`, `sk-no-boundary`,
   `sk-description-portable`, `sk-metadata-cap`.
-- **What only a read can judge.** For each remaining body: the no-op test, sediment, sprawl,
-  positive prescription, and whether shared procedure is **cited rather than restated**
-  ([doctrine](.agents/quenching/references/components-command-new/doctrine.md)).
+- **What only a read can judge.** A prohibition with no target, a rule stated twice, two rules that
+  contradict, a rule a hook or a deny rule already enforces, sediment, and shared procedure
+  restated rather than cited.
+
+**A local family is no row of §7**: `families` from `components_read(verb="status")` and `routers`
+from `migrate --json` are decided in §4 and applied in §5, per `/docs/standards/automation/skills.md`
+§A target extends a vertical with its own router. A family the human answered B stays as loose
+skills and is not a defect.
 
 **Collection may be delegated; judgment may not.** On a surface too large to read whole, dispatch
 read-only `Task` collectors — one per slice — that report *what each body contains* (levers in
-its frontmatter, what it cites, where its numbered steps end) and nothing else; every doctrine
-verdict stays with the orchestrator.
+its frontmatter, what it cites, where its numbered steps end) and nothing else; every verdict stays
+with the orchestrator.
 
-**A local family** is no finding of §7: `families` from `components_read(verb="status")`
-and `routers` from `migrate --json` are decided in §4 and applied in §5, per
-`/docs/standards/automation/skills.md` §A target extends a vertical with its own router.
-A family the human answered B stays as loose skills and is not reported as a defect.
+**Read the mechanisms before judging a prohibition.** Open the hooks wired in `.claude/settings.json` and `.agents/`, and the deny rules, so a rule they already enforce is a `remove` row with the hook's path in the excerpt column.
 
-Report each finding as `command · violated rule · one-line evidence · the /quenching-components command-new invocation
-that opens the edit`, labelled **"reported, not applied"**. Skip every legacy `openspec-*` body —
-that surface is out of scope here as everywhere. Never rewrite a body to close a finding.
-**Done when:** every surviving body carries a verdict — a finding with its fix invocation, or
-clean — and nothing was written.
+**The plugin's block in `AGENTS.md` is not the person's text.** Lines between
+`<!-- quenching:begin v<version> -->` and `<!-- quenching:end -->` belong to the plugin, which
+replaces them on a newer version; the table never lists them. Everything outside the markers, and
+every rule under `.agents/rules/`, is the person's.
+
+Present ONE table — file · excerpt · destination (`remove`, `mechanize`, `convert`, `keep`) · new
+text, so the person reads the exact edit. Rows by destination:
+
+| Destination | What the row carries | Applied here |
+| --- | --- | --- |
+| `remove` | an exact repetition, or a line a hook or deny rule already enforces in every client | the excerpt is deleted |
+| `convert` | a prohibition with no target, as the behavior wanted plus its reason in one clause | the excerpt is replaced by the new text |
+| `mechanize` | a rule that code can decide without judgment | **reported**, with the `/quenching-components hook-new` that closes it; the prose stays until the hook exists |
+| `keep` | an irreversible, costly or external action no code stops, and a line that asks for a human answer or a `decision:` | nothing; listed once |
+
+**A contradiction is shown with both sides** — the two excerpts, their files, and a `choose A` or
+`choose B` for the person; neither side is rewritten until one is chosen. **A doubt about whether an
+excerpt is a business rule keeps it**, and the report names it as kept in doubt. Skip every legacy
+`openspec-*` body.
+
+**Gate on its own OK**, separate from §4's migration plan and from §8's table: those were confirmed
+before any body had been read, and this is text a person wrote. Declined, or no OK in the input →
+nothing is written, and §9 reports the table as proposed. With the OK, edit only the excerpts of
+the confirmed rows, then run `lint` again and `git diff --stat` to name every file touched.
+**Done when:** every body carries a verdict, each applied edit is a confirmed row, each
+contradiction waits on a choice or is applied as chosen, and a second read of the same surface
+finds no row left to propose.
 
 ### 8. Review every description — ONE table, its own OK
 Review every description across the whole surface in **one pass**.
@@ -287,7 +321,7 @@ Then re-run §1's probe and decide by the four outcomes in
 [convergence.md](.agents/quenching/references/align/convergence.md)
 §The convergence contract: **progress** → another pass from §2 under the same OK, narrating its
 plan; **converged** → report; **residue** → stop and report; **pass cap reached** → stop and report
-what remains. §7's findings are **not** progress: they are read-only and carry forward unchanged.
+what remains. §7's proposed rows are **not** progress, and an applied §7 edit is not one either: a second pass runs §7 only to confirm it has nothing left to propose.
 **Neither is §8's edit**: a second pass runs §8 only to confirm it has nothing left to say, never
 to re-open a table the human already answered.
 
@@ -295,13 +329,12 @@ In an OKF repo, confirm the registry is indexed, per
 [knowledge-add/homes.md](.agents/quenching/references/knowledge-add/homes.md). The migration
 counts go in the report below, not into the bundle.
 Report: passes run; collapsed / renamed / created / flattened / rule+registry created / unroutable /
-flagged; every surviving `sk-*` finding, every migrate conflict and every bridge change still standing, by code; §7's doctrine findings, listed
-apart, each with its `/quenching-components command-new`; and §8's line — descriptions reviewed, edited,
+flagged; every surviving `sk-*` finding, every migrate conflict and every bridge change still standing, by code; §7's table — rows applied, declined, contradictions awaiting a choice, doubts kept, and `mechanize` rows each with its `/quenching-components hook-new`; and §8's line — descriptions reviewed, edited,
 declined; the description-code count before → after from `lint`; every waived boundary with the
 competitor set checked (and its accepted `sk-no-boundary`); and every trigger handed to
 `/quenching-components command-eval`. **Done when:** `migrate` reports an empty plan, `bridge --check` exits 0, `doctor` and `lint`
 exit 0 or each surviving finding is named with its code, the second
-`registry reindex` reports `changed: false`, and the counts, the doctrine findings and §8's line
+`registry reindex` reports `changed: false`, and the counts, §7's table and §8's line
 are reported.
 
 ## Invariants
@@ -311,17 +344,16 @@ are reported.
   item's own OK.
 - Never rename, reclassify, or remove a legacy `openspec-*` skill or an `opsx/` wrapper — no
   command of this plugin owns that surface; note it and move on.
-- Never alter a body's prose — only its title line, its input contract, its citation paths,
-  its placement, and its frontmatter conformance. A collapse MOVES a body; it never edits it, and
-  §7 only reads it.
-- Never inventory before the probe, and never treat §7's read-only findings as progress that
+- A collapse MOVES a body and never edits its prose; the prose is edited only in §7, row by row,
+  after §7's own OK.
+- Never inventory before the probe, and never treat §7's proposed rows as progress that
   justifies another pass.
 - Never delete a quoted trigger phrase — not for length, not for looking redundant. A trigger
   retires on a measured miss, which is `/quenching-components command-eval`'s; here it is reported
   with that invocation.
 - Never write a `Not for:` clause naming a command that fails the competitor test, and never cut
   one without stating the set that was checked.
-- Never apply §8's edits under §4's OK.
+- Never apply §7's or §8's edits under §4's OK, nor §7's under §8's.
 - Never delete a command without the human stating it is obsolete; never force an
   unroutable item onto the axis. Deleting a `skills/<name>/` folder whose body has just been
   moved into its command file is not a deletion in this sense, and happens only after the move.
@@ -329,6 +361,3 @@ are reported.
   folder moved there would register every file in it as a phantom command.
 - Never leave the GENERATED zone stale, and never write inside its markers by hand — the run
   ends on a `registry reindex` that reports `changed: false`.
-- Never edit a `.claude/skills/<name>/` the bridge generated; edit `.agents/skills/<name>/` and
-  rerun `bridge --write`.
-- Never hand this command file `context: fork` — both gates are mid-flow.

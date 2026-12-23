@@ -24,11 +24,12 @@ from pathlib import Path
 from typing import Callable
 
 from quenching.common import access as client_access
+from quenching.common import brand as portal_brand
 from quenching.common import workspace as workspace_settings
 from quenching.common.cache import cache_root
-from quenching.common.git import COMMAND_TIMEOUT_S, _git
-from quenching.common.config import (active_provider, detect_profile, load_config,
-                                     prepare_minimal_config,
+from quenching.common.git import COMMAND_TIMEOUT_S, _git, real_git_path
+from quenching.common.config import (active_provider, config_name, config_path,
+                                     find_repo_root, load_config, prepare_minimal_config,
                                      write_minimal_config)
 from quenching.common.gitcache import untracked_cache_line, untracked_cache_report
 from quenching.common.io import read_text
@@ -40,7 +41,7 @@ LOCAL_PROFILES = (
     "knowledge", "design", "components", "ops", "proof", "toolchain", "delivery", "opensource",
 )
 BACKEND_TO_TOOL = {"github": "gh", "azure-boards": "az"}
-TOOL_ORDER = ("gh", "az", "uv", "zensical")
+TOOL_ORDER = ("gh", "az")
 
 
 def _version_info() -> tuple[int, int, str]:
@@ -81,14 +82,6 @@ def _backend(config: dict) -> tuple[str | None, str]:
     return None, "not configured"
 
 
-def _uses_uv(root: str) -> bool:
-    path = Path(root)
-    if (path / "uv.lock").is_file():
-        return True
-    text = read_text(str(path / "pyproject.toml")) or ""
-    return "[tool.uv]" in text
-
-
 def required_tools(root: str, config: dict | None = None) -> tuple[str | None, dict, list[dict]]:
     """Resolve the external tools that the selected backend/profile can actually use."""
     config = config or load_config(root)
@@ -97,12 +90,6 @@ def required_tools(root: str, config: dict | None = None) -> tuple[str | None, d
     reasons: dict[str, str] = {}
     if backend in BACKEND_TO_TOOL:
         reasons[BACKEND_TO_TOOL[backend]] = f"backend `{backend}`"
-    effective = (set(profile["effective"]) if profile["declared"]
-                 else set(detect_profile(root, backend)))
-    if "knowledge" in effective:
-        reasons["zensical"] = "profile `knowledge`"
-        if _uses_uv(root):
-            reasons["uv"] = "profile `knowledge` and the target declares uv"
 
     tools = []
     for name in TOOL_ORDER:
@@ -151,7 +138,7 @@ def _missing_payload(report: dict) -> dict:
         "requirements": report["requirements"],
         "missing": missing,
         "message": f"required dependency {names} is not on PATH",
-        "remedy": f"install {names}, then run `cq doctor` again before starting work",
+        "remedy": f"install {names}, then run this command again before starting work",
     }
 
 
@@ -179,7 +166,7 @@ def config_report(root: str) -> dict | None:
     return {"present": True, "missing": missing_keys(document, root)}
 
 
-def _config_line(config: dict | None) -> str | None:
+def _config_line(config: dict | None, path: str | None = None) -> str | None:
     if config is None:
         return None
     if config.get("refusal"):
@@ -187,7 +174,10 @@ def _config_line(config: dict | None) -> str | None:
     if not config["present"] and config.get("provider") not in (None, "file"):
         return f"config: served by the `{config['provider']}` provider — no document returned"
     if not config["present"]:
-        return "config: no .agents/quenching.json — `cq config init --write` seeds it"
+        name = config_name(path)
+        if path and os.path.isfile(path):
+            return f"config: {name} is not a JSON object — fix the file by hand"
+        return f"config: no {name} — `cq config init --write` seeds it"
     if config["missing"]:
         return (f"config: {len(config['missing'])} seeded key(s) missing "
                 f"({', '.join(config['missing'][:3])}{', …' if len(config['missing']) > 3 else ''})"
@@ -198,7 +188,7 @@ def _config_line(config: dict | None) -> str | None:
 def _run_setup(as_json: bool, root: str, write: bool) -> int:
     result, error = (write_minimal_config(root) if write else prepare_minimal_config(root))
     if error:
-        return refuse(error, as_json)
+        return refuse(error, as_json, [])
     assert result is not None
     action = "written" if write else "preview"
     human = (f"cq doctor setup — {result['path']}\n"
@@ -293,7 +283,8 @@ def _primary_root(root: str) -> tuple[str | None, bool]:
     if not top:
         return None, False
     top = os.path.normpath(top)
-    common = _git(root, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = _git(root, "rev-parse", "--git-common-dir").strip()
+    common = real_git_path(root, common) if common else ""
     git_dir = _git(root, "rev-parse", "--absolute-git-dir").strip()
     if not common or _canonical(git_dir) == _canonical(common):
         return top, True
@@ -384,7 +375,8 @@ def antivirus_report(root: str, *, which: Callable[[str], str | None] | None = N
         "what": "system temp — not printed as an exclusion: a common malware drop location"}]
     informational += [{"path": p["path"], "what": f"{p['what']} — too broad to exclude"}
                       for p in paths if _too_broad(p["path"])]
-    common = _git(primary, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = _git(primary, "rev-parse", "--git-common-dir").strip()
+    common = real_git_path(primary, common) if common else ""
     if common and not _canonical(common).startswith(_canonical(primary).rstrip(os.sep) + os.sep):
         informational.append({"path": common, "what": "git dir outside the worktree — not listed: "
                                                       "its folder is not the repository"})
@@ -528,7 +520,7 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
             "root": resolved_root,
             "message": f"target root does not exist: {resolved_root}",
             "remedy": "pass `--root` a directory that contains the target repository",
-        }, as_json)
+        }, as_json, [])
     if setup:
         return _run_setup(as_json, resolved_root, write)
     if antivirus:
@@ -536,31 +528,31 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
             return refuse({
                 "code": "cq-setup-write-without-setup",
                 "message": "`--write` is valid only with `--setup`; `--antivirus` writes nothing",
-                "remedy": "run `cq doctor --antivirus` and apply what it prints yourself",
-            }, as_json)
+                "remedy": "run the same command without `--write` and apply what it prints yourself",
+            }, as_json, [])
         return run_antivirus(as_json, resolved_root)
     if access:
         if write:
             return refuse({
                 "code": "cq-setup-write-without-setup",
                 "message": "`--write` is valid only with `--setup`; `--access` writes nothing",
-                "remedy": "run `cq doctor --access` and paste the block it prints yourself",
-            }, as_json)
+                "remedy": "run the same command without `--write` and paste the block it prints yourself",
+            }, as_json, [])
         return run_access(as_json, resolved_root)
     if workspace:
         if write:
             return refuse({
                 "code": "cq-setup-write-without-setup",
                 "message": "`--write` is valid only with `--setup`; `--workspace` writes nothing",
-                "remedy": "run `cq doctor --workspace` and apply what it prints yourself",
-            }, as_json)
+                "remedy": "run the same command without `--write` and apply what it prints yourself",
+            }, as_json, [])
         return run_workspace(as_json, resolved_root)
     if write:
         return refuse({
             "code": "cq-setup-write-without-setup",
             "message": "`--write` is valid only with `--setup`",
-            "remedy": "run `cq doctor --setup --write` when you intend to create the config",
-        }, as_json)
+            "remedy": "add `--setup` to this command when you intend to create the config",
+        }, as_json, [])
     report = inspect_environment(resolved_root)
     if not report["python"]["available"]:
         return refuse({
@@ -570,9 +562,9 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
             "message": (f"Python {PYTHON_FLOOR[0]}.{PYTHON_FLOOR[1]} or newer is required; "
                          f"found {report['python']['version']}"),
             "remedy": "install or select a supported Python runtime before starting work",
-        }, as_json)
+        }, as_json, [])
     if report["missing"]:
-        return refuse(_missing_payload(report), as_json)
+        return refuse(_missing_payload(report), as_json, [])
 
     tools = ", ".join(f"{item['name']} ({item['found']})" for item in report["requirements"])
     profile = report["profile"]
@@ -585,7 +577,7 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
     config = config_report(resolved_root)
     if config is not None:
         report = {**report, "config": config}
-        human += f"\n  {_config_line(config)}"
+        human += f"\n  {_config_line(config, config_path(find_repo_root(resolved_root)))}"
     workspace_report = workspace_settings.report(resolved_root)
     tasks_report = workspace_settings.tasks_report(resolved_root)
     if (workspace_report["state"] != "absent" or workspace_report["declared"]
@@ -594,6 +586,10 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
         report = {**report, "workspace": workspace_report, "tasks": tasks_report}
         human += f"\n  {_workspace_line(workspace_report)}"
         human += f"\n  {_tasks_line(tasks_report)}"
+    brand = portal_brand.read(find_repo_root(resolved_root))
+    if brand.declared:
+        report = {**report, "portalBrand": {"ok": not brand.problems, "problems": brand.problems}}
+        human += f"\n  {portal_brand.line(brand)}"
     git_cache = untracked_cache_report(resolved_root)
     if git_cache is not None:
         report = {**report, "gitCache": git_cache}
@@ -608,5 +604,25 @@ def run(as_json: bool, root: str, *, setup: bool = False, write: bool = False,
     if guard is not None:
         report = {**report, "opencodeGuard": guard}
         human += f"\n  {guard_line(guard)}"
-    emit(as_json, {"ok": True, **report}, human)
-    return OK
+    from quenching.common import governance
+    inert = governance.report(resolved_root)
+    report = {**report, "governance": inert}
+    for line in governance.lines(inert):
+        human += f"\n  {line}"
+    git_slots = importlib.import_module("quenching.git.slots")  # at run time: no static edge
+    try:
+        inert_slots = git_slots.inert_locks(resolved_root)
+    except Exception:  # a doctor never fails on a repository `git` cannot list
+        inert_slots = []
+    if inert_slots:
+        report = {**report, "slotLocks": {"inert": inert_slots, "message": git_slots.INERT}}
+        for item in inert_slots:
+            human += (f"\n  WARNING slot {item['path']} (spec {item['spec']}) is locked with no "
+                      "session: the primary-checkout protection is inert for it")
+    from quenching.common import surface_version
+    surface = surface_version.report(resolved_root)
+    if surface is not None:
+        report = {**report, "surfaceVersion": surface}
+        human += f"\n  {surface_version.line(surface)}"
+    emit(as_json, {"ok": not inert["findings"], **report}, human)
+    return 1 if inert["findings"] else OK

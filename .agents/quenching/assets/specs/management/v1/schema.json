@@ -3,13 +3,13 @@
   "$id": "management/v1",
   "title": "quenching management contract",
   "description": "The versioned shape of the management payloads `cq --json`, the MCP tools and the portal API serve alike. Additive within v1: every entity is open (`additionalProperties: true`), so a consumer tolerates unknown keys; removing or renaming a field, or making an optional one required, is `management/v2`.",
-  "x-version": "1.8.0",
+  "x-version": "1.14.0",
   "type": "object",
   "required": ["schema", "version", "kind"],
   "properties": {
     "schema": {"const": "management/v1"},
     "version": {"type": "string", "description": "the contract's semver, from `x-version`"},
-    "kind": {"type": "string", "description": "which payload follows: `specList` (cq specs list), `specStatus` (cq specs status), `personList` (cq specs people), `teamList` (cq specs teams), `actor` (cq specs whoami), `activity` (cq specs activity), `areaList` (cq specs areas), `rankList` (cq specs rank), `flow` (cq specs flow), `forecast` (cq specs forecast), `capacity` (cq specs capacity), `chatContext` (cq specs context); later members add kinds within v1"}
+    "kind": {"type": "string", "description": "which payload follows: `specList` (cq specs list), `specStatus` (cq specs status), `personList` (cq specs people), `teamList` (cq specs teams), `actor` (cq specs whoami), `activity` (cq specs activity), `areaList` (cq specs areas), `rankList` (cq specs rank), `flow` (cq specs flow), `forecast` (cq specs forecast), `capacity` (deprecated in spec 2613, no longer emitted), `chatContext` (cq specs context); later members add kinds within v1"}
   },
   "additionalProperties": true,
   "$defs": {
@@ -53,6 +53,7 @@
         "records": {"type": ["object", "array"]},
         "tasks": {"$ref": "#/$defs/taskCount"},
         "claim": {"type": ["object", "null"]},
+        "tags": {"type": "array", "items": {"type": "string"}},
         "epic": {"type": ["string", "integer", "null"]},
         "workItemType": {"type": ["string", "null"]},
         "unreadable": {"type": ["string", "null"]},
@@ -62,8 +63,13 @@
         "areaVia": {"type": ["string", "null"], "description": "where `area` comes from: declared or inferred (spec 752)"},
         "owner": {"type": ["string", "null"], "description": "person id (spec 752)"},
         "assignees": {"type": "array", "items": {"type": "string"}, "description": "person ids (spec 752)"},
-        "iteration": {"type": ["string", "null"], "description": "iteration id (spec 753)"},
+        "iteration": {"type": ["string", "null"], "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was the iteration id (spec 753)"},
         "milestone": {"type": ["string", "null"], "description": "milestone id (spec 753)"},
+        "milestones": {"type": "array", "items": {"type": "string"}, "description": "the milestone ids the spec declares (spec 2758)"},
+        "via": {"type": "string", "description": "why the row is in a milestone's scope: direct, feature, epic or dependency (spec 2758)"},
+        "because": {"type": "string", "description": "the id of the feature, epic or spec that asks for it; empty when direct (spec 2758)"},
+        "otherMilestones": {"type": "array", "items": {"type": "string"}, "description": "the other milestones not delivered it serves (spec 2758)"},
+        "done": {"type": "boolean", "description": "concluded, as composition reads it (spec 2758)"},
         "classOfService": {"enum": ["expedite", "fixed-date", "standard", "intangible", null], "description": "spec 758"},
         "due": {"$ref": "#/$defs/date"},
         "dueVia": {"type": ["string", "null"], "description": "where the effective `due` comes from: declared or milestone (spec 758)"},
@@ -115,6 +121,7 @@
         "promote": {"type": ["object", "null"]},
         "path": {"type": "string"},
         "claim": {"type": ["object", "null"]},
+        "tags": {"type": "array", "items": {"type": "string"}},
         "level": {"type": "string"},
         "composition": {"type": "object"},
         "team": {"type": ["string", "null"], "description": "team id (spec 752)"},
@@ -122,13 +129,14 @@
         "area": {"type": ["string", "null"], "description": "area id (spec 752)"},
         "areaVia": {"type": ["string", "null"], "description": "where `area` comes from: declared or inferred (spec 752)"},
         "areaCandidates": {"type": "array", "items": {"type": "string"}, "description": "the areas tied when none was inferred (spec 752)"},
-        "iteration": {"type": ["string", "null"], "description": "iteration id (spec 753)"},
-        "iterationStart": {"$ref": "#/$defs/date"},
-        "iterationEnd": {"$ref": "#/$defs/date"},
-        "iterationState": {"type": ["string", "null"], "description": "future, current, past or undated on the day read (spec 753)"},
-        "iterationTeam": {"type": ["string", "null"], "description": "the iteration's team (spec 753)"},
+        "iteration": {"type": ["string", "null"], "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was the iteration id (spec 753)"},
+        "iterationStart": {"$ref": "#/$defs/date", "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive."},
+        "iterationEnd": {"$ref": "#/$defs/date", "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive."},
+        "iterationState": {"type": ["string", "null"], "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was future, current, past or undated on the day read (spec 753)"},
+        "iterationTeam": {"type": ["string", "null"], "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was the iteration's team (spec 753)"},
         "milestone": {"type": ["string", "null"], "description": "milestone id (spec 753)"},
         "milestoneDue": {"$ref": "#/$defs/date"},
+        "milestones": {"type": "array", "items": {"type": "string"}, "description": "the milestone ids the spec declares (spec 2758)"},
         "owner": {"type": ["string", "null"], "description": "person id (spec 752)"},
         "assignees": {"type": "array", "items": {"type": "string"}, "description": "person ids (spec 752)"},
         "service": {"$ref": "#/$defs/service"}
@@ -179,7 +187,7 @@
     },
     "iterationList": {
       "type": "object",
-      "description": "The store's iterations with their derived state (`cq specs iterations`, spec 753).",
+      "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was the store's iterations with their derived state (`cq specs iterations`, spec 753).",
       "required": ["schema", "version", "kind", "ok", "count", "iterations"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -193,7 +201,7 @@
     },
     "iterationDetail": {
       "type": "object",
-      "description": "One iteration and the specs committed to it (`cq specs iterations <id>`, spec 753).",
+      "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was one iteration and the specs committed to it (`cq specs iterations <id>`, spec 753).",
       "required": ["schema", "version", "kind", "ok", "iteration", "count", "specs"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -231,7 +239,10 @@
         "ok": {"type": "boolean"},
         "milestone": {"$ref": "#/$defs/milestone"},
         "count": {"type": "integer"},
-        "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}}
+        "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}},
+        "totals": {"type": "object", "description": "stories in scope: total, done, remaining, blocked (spec 2758)"},
+        "missing": {"type": "array", "items": {"type": "object"}, "description": "the stories not concluded, with stage, via, because and otherMilestones (spec 2758)"},
+        "unresolved": {"type": "array", "items": {"type": "string"}, "description": "ids the scope names that the store does not hold (spec 2758)"}
       },
       "additionalProperties": true
     },
@@ -244,6 +255,7 @@
         "due": {"$ref": "#/$defs/date"},
         "dueVia": {"type": ["string", "null"], "description": "declared or milestone"},
         "dueMilestone": {"type": ["string", "null"], "description": "the milestone id the due comes from"},
+        "dueReason": {"type": ["string", "null"], "description": "with a milestone due, why the spec serves it: direct, feature, epic or dependency (spec 2758)"},
         "dueState": {"type": ["string", "null"], "description": "open, near (within the fixed-date lead) or late on the day read"},
         "daysToDue": {"type": ["integer", "null"], "description": "days from the day read to the due; negative when late"},
         "business": {"type": ["integer", "null"], "description": "relative business value"},
@@ -331,6 +343,56 @@
           },
           "additionalProperties": true
         },
+        "production": {
+          "type": "object",
+          "description": "Where the specs done in the integration branch stand against production, the release branch (spec 2594): `leadTime` from capture to the `released` record with its three stretches, and the `awaiting` specs with the days they waited for the promote. A target that declares `specs.release.maxAgeDays` also gets `overAge` (the awaiting specs past it, less the ones decided `revert` or under a running `defer`), and one that declares `specs.release.cadence` gets `nextRelease` and `releaseDue` (spec 2700); absent otherwise.",
+          "properties": {
+            "leadTime": {
+              "type": "object",
+              "properties": {
+                "status": {"type": "string"},
+                "percentiles": {"$ref": "#/$defs/percentiles"}
+              },
+              "additionalProperties": true
+            },
+            "unreleased": {"type": "integer"},
+            "nextRelease": {"$ref": "#/$defs/date"},
+            "releaseDue": {"type": "boolean"},
+            "overAge": {
+              "type": "object",
+              "properties": {
+                "maxAgeDays": {"type": "integer"},
+                "count": {"type": "integer"},
+                "specs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {"id": {"$ref": "#/$defs/id"}, "waitDays": {"type": "integer"}, "decision": {"type": ["string", "null"]}, "decided": {"type": ["string", "null"]}},
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true
+            },
+            "awaiting": {
+              "type": "object",
+              "properties": {
+                "count": {"type": "integer"},
+                "maxWaitDays": {"type": "integer"},
+                "specs": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "properties": {"id": {"$ref": "#/$defs/id"}, "waitDays": {"type": "integer"}},
+                    "additionalProperties": true
+                  }
+                }
+              },
+              "additionalProperties": true
+            }
+          },
+          "additionalProperties": true
+        },
         "aging": {
           "type": "object",
           "properties": {
@@ -344,7 +406,7 @@
     },
     "forecast": {
       "type": "object",
-      "description": "The Monte Carlo over the history's daily throughput (`cq specs forecast`, spec 754). `target.kind` is items, epic, milestone (when: `forecast.percentiles` of `{days, date}`, `suggestedDue` the p85 date, and with a due `probabilityByDue` and `risk` on-track, at-risk, off-track or late), date or iteration (how many: `forecast.percentiles` of counts, at least that many at that confidence), or dues (`forecast.specs`, each open spec with a due at its place in the rank queue). `forecast.status` is ok, done or insufficient-history; states are open text.",
+      "description": "The Monte Carlo over the history's daily throughput (`cq specs forecast`, spec 754). `target.kind` is items, epic, milestone (when: `forecast.percentiles` of `{days, date}`, `suggestedDue` the p85 date, and with a due `probabilityByDue` and `risk` on-track, at-risk, off-track or late), date (how many; `iteration`, the end of an iteration, is deprecated in spec 2613 and no longer emitted: `forecast.percentiles` of counts, at least that many at that confidence), or dues (`forecast.specs`, each open spec with a due at its place in the rank queue). `forecast.status` is ok, done or insufficient-history; states are open text.",
       "required": ["schema", "version", "kind", "ok", "target", "forecast"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -382,7 +444,7 @@
     },
     "capacity": {
       "type": "object",
-      "description": "The load check of iterations (`cq specs capacity`, spec 754), in items and relative size, never hours: each entry carries `load` {count, open, done, jobSize, openJobSize}, the `planned` specs, the team's `history` per past iteration and `perIteration` percentiles, and for a current or future iteration `probabilityFits` with `verdict` fits, tight, over or insufficient-history (`past` for one already over) and, with three past iterations, `sizeVerdict`. States are open text.",
+      "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was the load check of iterations (`cq specs capacity`, spec 754), in items and relative size, never hours: each entry carries `load` {count, open, done, jobSize, openJobSize}, the `planned` specs, the team's `history` per past iteration and `perIteration` percentiles, and for a current or future iteration `probabilityFits` with `verdict` fits, tight, over or insufficient-history (`past` for one already over) and, with three past iterations, `sizeVerdict`. States are open text.",
       "required": ["schema", "version", "kind", "ok", "count", "iterations"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -428,7 +490,7 @@
     },
     "activity": {
       "type": "object",
-      "description": "The management activity feed (`cq specs activity`, spec 755): the events between `since` and `until`, oldest first; `skipped` counts the stored lines that were not events.",
+      "description": "The management activity feed (`cq specs activity`, spec 755): the events between `since` and `until`, oldest first; `skipped` counts the stored lines that were not events; `omitted` counts the older events `limit` left out, and `hint`, present when there are any, says how to read them.",
       "required": ["schema", "version", "kind", "ok", "count", "events"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -438,6 +500,8 @@
         "since": {"type": ["string", "null"]},
         "until": {"type": ["string", "null"]},
         "count": {"type": "integer"},
+        "omitted": {"type": "integer"},
+        "hint": {"type": "string"},
         "skipped": {"type": "integer"},
         "events": {"type": "array", "items": {"$ref": "#/$defs/event"}}
       },
@@ -460,7 +524,7 @@
     },
     "chatContext": {
       "type": "object",
-      "description": "The chat context (`cq specs context`, spec 757): one bounded snapshot an AI chat talks about the project from — the actor with its roles and the actions it may take, the teams, the current iterations, the top of the `rank` demand, the risks (dues at risk from the forecast, expedite WIP against its limit, aging WIP against the SLE), a summary of the recent activity, the capacity verdict of each current iteration and the tools a chat may call. Every list sits in a section beside `count`, its total before any cut; `budget` says the token ceiling, what the payload used and which sections the cut shortened (`truncated`: `{section, kept, dropped}`; `over` when even the empty lists did not fit). Ids, titles, names and derived fields only: no email, no section body. States are open text.",
+      "description": "The chat context (`cq specs context`, spec 757): one bounded snapshot an AI chat talks about the project from — the actor with its roles and the actions it may take, the teams, the top of the `rank` demand, the risks (dues at risk from the forecast, expedite WIP against its limit, aging WIP against the SLE), a summary of the recent activity and the tools a chat may call. Every list sits in a section beside `count`, its total before any cut; `budget` says the token ceiling, what the payload used and which sections the cut shortened (`truncated`: `{section, kept, dropped}`; `over` when even the empty lists did not fit). Ids, titles, names and derived fields only: no email, no section body. States are open text.",
       "required": ["schema", "version", "kind", "ok", "actor", "demand", "risks", "budget"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -483,7 +547,7 @@
           "additionalProperties": true
         },
         "teams": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
-        "iterations": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+        "iterations": {"type": "object", "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive.", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
         "demand": {
           "type": "object",
           "properties": {
@@ -497,12 +561,16 @@
           "properties": {
             "dues": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
             "expedite": {"type": "object", "properties": {"count": {"type": "integer"}, "limit": {"type": "integer"}, "over": {"type": "boolean"}, "items": {"type": "array", "items": {"$ref": "#/$defs/id"}}}, "additionalProperties": true},
-            "aging": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true}
+            "aging": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+            "window": {"type": "object", "description": "the open release window (`cq git window`, spec 2698); absent when none is open; `status` is `open`, or `unreadable` with a `message`", "properties": {"status": {"type": "string"}, "release": {"type": "string"}, "members": {"type": "array", "items": {"type": "string"}}, "openedBy": {"type": ["string", "null"]}, "openedAt": {"type": ["string", "null"]}, "ageDays": {"type": ["integer", "null"]}, "message": {"type": "string"}}, "additionalProperties": true},
+            "overAge": {"type": "object", "description": "the specs past `specs.release.maxAgeDays` on the integration branch (spec 2700); absent when the key is", "properties": {"maxAgeDays": {"type": "integer"}, "count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+            "nextRelease": {"$ref": "#/$defs/date"},
+            "releaseDue": {"type": "boolean", "description": "the last date of `specs.release.cadence` has no `released` since; absent when the key is"}
           },
           "additionalProperties": true
         },
         "activity": {"type": "object", "properties": {"status": {"type": ["string", "null"]}, "count": {"type": "integer"}, "byKind": {"type": "object"}, "byActor": {"type": "object"}, "recent": {"type": "array"}}, "additionalProperties": true},
-        "capacity": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+        "capacity": {"type": "object", "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive.", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
         "tools": {"type": "object", "properties": {"read": {"type": "array", "items": {"type": "string"}}, "write": {"type": "array", "items": {"type": "string"}}, "confirm": {"type": "string"}}, "additionalProperties": true},
         "budget": {"type": "object", "required": ["tokens", "used", "truncated"], "properties": {"tokens": {"type": "integer"}, "used": {"type": "integer"}, "truncated": {"type": "array", "items": {"type": "object", "properties": {"section": {"type": "string"}, "kept": {"type": "integer"}, "dropped": {"type": "integer"}}, "additionalProperties": true}}, "over": {"type": "boolean"}}, "additionalProperties": true}
       },
@@ -572,7 +640,7 @@
     },
     "iteration": {
       "type": "object",
-      "description": "A team's iteration (spec 753).",
+      "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive. Was a team's iteration (spec 753).",
       "required": ["id"],
       "properties": {
         "id": {"type": "string"},
@@ -594,7 +662,10 @@
         "name": {"type": "string"},
         "due": {"$ref": "#/$defs/date"},
         "team": {"type": ["string", "null"]},
-        "state": {"type": "string", "description": "derived on the day read: open, past or undated (spec 753)"},
+        "state": {"type": "string", "description": "derived on the day read: open, past, undated or delivered (spec 753, 2758)"},
+        "owner": {"type": ["string", "null"], "description": "who answers for it (spec 2758)"},
+        "doneWhen": {"type": "array", "items": {"type": "object"}, "description": "ready-when rows `{text, done}` (spec 2758)"},
+        "delivered": {"$ref": "#/$defs/date"},
         "handles": {"type": "object", "description": "per backend; `github` is a milestone number (spec 753)"}
       },
       "additionalProperties": true

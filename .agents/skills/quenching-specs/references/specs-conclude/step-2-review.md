@@ -1,7 +1,9 @@
 # /quenching-specs conclude — step 2: Review the whole branch diff
 
 **Resuming.** Signal: `reviewed: {date}` in frontmatter → skip; offer a re-read only if the diff
-grew since. `reviewed` is `writeOnce: false`: a diff read again is a new fact. The emergent `/docs/`
+grew since. `reviewed` is `writeOnce: false`: a diff read again is a new fact. A rebuilt branch
+(`branch.supersedes` set) never inherits it: `record branch --supersede` drops the record, so a
+`reviewed` beside a `supersedes` was stamped on the new head. The emergent `/docs/`
 of step 3 rides with this review — same stage, same commit.
 
 ```bash
@@ -22,7 +24,7 @@ survived its own rename in a concept written by another spec (11/11/2026). A gre
 folders the diff touched is not proof of the corpus.
 
 Present the findings. Fixes go in as commits on the branch, before the merge, with the subject
-`<branch>: conclude review: <what>`: the spec-verifier's check 4 reads a path only these commits
+`<branch>: conclude review: <what>`, or `<type>(<scope>): conclude review: <what>` where `commitSubject` declares the semantic form: the spec-verifier's check 4 reads a path only these commits
 touched as the conclude's, never as a task's out-of-scope diff. Then stamp
 the record — `specs_write(verb="record", spec=<id>, name="reviewed", fields={"date": "<today>"})`, never by editing the
 frontmatter.

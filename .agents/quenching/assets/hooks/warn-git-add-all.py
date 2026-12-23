@@ -22,8 +22,16 @@ import re
 import shlex
 import sys
 
-BLANKET = re.compile(r"git[^|;&\n]* add +(-A|--all|\.)([^A-Za-z0-9_./-]|$)")
-BYPASS = re.compile(r"git[^\n]*(--no-verify|\s-[A-Za-z]*n|core\.hookspath=)", re.I)
+# The fast paths, read as `git` + anything but a separator (`BLANKET`) or a newline (`BYPASS`) + the
+# rest. Searched as one regex they scan to the end of the text once per `git` on the raw event, where
+# the whole command is one line: quadratic, 45 s on 10,000 lines. `_fast` answers the same in one
+# pass, since a match from any `git` of a stretch is also a match from its first one.
+BLANKET_REST = re.compile(r" add +(-A|--all|\.)([^A-Za-z0-9_./-]|$)")
+BYPASS_REST = re.compile(r"(--no-verify|\s-[A-Za-z]*n|core\.hookspath=)", re.I)
+BLANKET_STRETCH = re.compile(r"[^|;&\n]+")
+BYPASS_STRETCH = re.compile(r"[^\n]+")
+GIT = re.compile("git")
+GIT_ANY_CASE = re.compile("git", re.I)
 ASSIGNMENT = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 # git's global options that take their value as the next word; every other `-x`/`--x` is a flag.
 GLOBAL_VALUE_OPTIONS = ("-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix",
@@ -126,9 +134,23 @@ def _bypass(words: list[str]) -> bool:
     return bool(rest) and rest[0] == "commit" and _commit_skips_hooks(rest[1:])
 
 
+def _fast(raw: str, stretch: re.Pattern, rest: re.Pattern, git: re.Pattern) -> bool:
+    """Whether some stretch of `raw` holds `git` followed by `rest`, which may run one character
+    past the stretch (the separator that ends it) and reads `$` only at the end of `raw`."""
+    for found in stretch.finditer(raw):
+        first = git.search(raw, found.start(), found.end())
+        if first is None:
+            continue
+        match = rest.search(raw, first.end())
+        if match and match.start() <= found.end():
+            return True
+    return False
+
+
 def _hits(raw: str) -> set[str]:
-    fast = {name for name, pattern in (("blanket", BLANKET), ("bypass", BYPASS))
-            if pattern.search(raw)}
+    fast = {name for name, stretch, rest, git in (
+        ("blanket", BLANKET_STRETCH, BLANKET_REST, GIT),
+        ("bypass", BYPASS_STRETCH, BYPASS_REST, GIT_ANY_CASE)) if _fast(raw, stretch, rest, git)}
     if not fast:
         return set()
     try:

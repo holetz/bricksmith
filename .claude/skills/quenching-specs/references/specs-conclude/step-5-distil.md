@@ -44,13 +44,15 @@ OKF bundle present, derive which standards the branch diff's own paths answer to
 the shell, never a walk of `/docs/standards/<subject>/` — and read exactly those, per
 [align/evidence-doctrine.md](.agents/quenching/references/align/evidence-doctrine.md)
 §1 §2. Apply what they require *of the merge* rather than of any one task — a version bumped across
-artifacts a standard says must move together, a changelog entry, a manifest re-stamped. This is the
+artifacts a standard says must move together, a changelog entry, a manifest re-stamped. A changelog
+entry written at a merge goes under `## Unreleased`, never under a version heading: the
+`/quenching-git release` flow promotes that section to `## X.Y.Z` and tags with it. This is the
 only correct moment for it: the whole branch is written, so what the release *is* is knowable.
 
 Nothing is invented. A repo whose standards attach nothing to a merge gets nothing, silently, and
 so does a repo with no bundle. What a standard *does* require is presented as ONE plan with the
 standard quoted, taken on one confirmation (or the `autonomous` answer of this step), and committed on the branch as
-`<branch>: conclude release: <what>` (the distillation above as `<branch>: conclude distil: <what>`). A requirement the diff
+`<branch>: conclude release: <what>` (the distillation above as `<branch>: conclude distil: <what>`; both in the semantic form of step 2 where declared). A requirement the diff
 already satisfies is reported as already done, never redone.
 
 For `abandoned`, **no release obligation is settled** — a version nobody adopted is a claim the

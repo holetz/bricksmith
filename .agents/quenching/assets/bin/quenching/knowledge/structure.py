@@ -28,6 +28,7 @@ import os
 import re
 
 from quenching.common.frontmatter import parse_frontmatter
+from quenching.common.io import keep_eol
 from quenching.knowledge.corpus import _is_ignored_path, _is_skipped_dir, is_private_name
 from quenching.knowledge.resource import _is_uri
 from quenching.knowledge.schema import EXEMPT, GLOSSARY_REL, LINK_RE, RESERVED
@@ -384,7 +385,8 @@ def regenerate_listing(bundle_root: str, write: bool = False,
     new_text = text[:zone.start("zone")] + "\n".join(out) + text[zone.end("zone"):]
     changed = new_text != text
     if write and changed:
-        with open(listing, "w", encoding="utf-8") as fh:
-            fh.write(new_text)
+        kept = keep_eol(listing, new_text)   # read before the open below truncates the file
+        with open(listing, "w", encoding="utf-8", newline="") as fh:
+            fh.write(kept)
     return {"path": GENERATED_LISTING_REL, "changed": changed, "written": bool(write and changed),
             "added": added, "updated": updated, "removed": removed}

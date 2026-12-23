@@ -14,15 +14,18 @@ proves or breaks it — task 1.2 there is why it stays a hypothesis rather than 
 measurement."""
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import re
 import subprocess
 import time
 
 from quenching.common.git import git_timeout_s, _git, origin_head_branch, short_branch
 from quenching.common.output import emit, emit_err
+from quenching.common.remote import azure_target
 from quenching.common.config import (GitFlowRefusal, declared_flow, find_repo_root, load_config,
-                                     resolve_flow)
+                                     resolve_flow, resolve_promotion)
 from quenching.specs.backends.azure import _az_run
 from quenching.specs.backends.base import BackendRefusal
 
@@ -62,8 +65,8 @@ def branch_flow(cwd: str, cfg: dict | None = None, remote: str = "origin") -> di
     return resolve_flow(cfg, _remote_head_branch(cwd, remote), _init_default_branch(cwd), carries)
 
 
-def _is_host_default(cwd: str, backend: str, base: str) -> bool | None:
-    """Whether `base` is the host's own default branch.
+def _is_host_default(cwd: str, backend: str, base: str, origin: str = "") -> bool | None:
+    """Whether `base` is the host's own default branch; on Azure, of the repository `origin` names.
 
     A host CLI that is missing, unauthenticated, or answers with no remote to name reads the
     same way `_git` reads git's own absence — as "unknown", not as an error.
@@ -72,9 +75,12 @@ def _is_host_default(cwd: str, backend: str, base: str) -> bool | None:
         argv = ["gh", "repo", "view", "--json", "defaultBranchRef",
                 "-q", ".defaultBranchRef.name"]
     elif backend == "azure-boards":
+        found = azure_target(origin)
+        target = ([f"--organization={found[0]}", f"--project={found[1]}",
+                   f"--repository={found[2]}"] if found else [])
         try:
             code, stdout, _stderr = _az_run(
-                cwd, "repos", "show", "--query", "defaultBranch", "-o", "tsv")
+                cwd, "repos", "show", *target, "--query", "defaultBranch", "-o", "tsv")
         except BackendRefusal:
             return None
         if code != 0:
@@ -95,18 +101,33 @@ def _is_host_default(cwd: str, backend: str, base: str) -> bool | None:
 
 CACHE_FILE = os.path.join(".quenching", "git-base-cache.json")
 CACHE_TTL_S = 24 * 3600
+_DIGEST_KEY_RE = re.compile(r"[0-9a-f]{64}\|")
 
 
 def _cache_path(cwd: str) -> str:
     return os.path.join(find_repo_root(cwd) or cwd, CACHE_FILE)
 
 
-def _cached_default(cwd: str, key: str) -> bool | None:
+def _cache_key(url: str, base: str) -> str:
+    """The real URL compared by digest: the file never holds the credential a URL may carry."""
+    return f"{hashlib.sha256(url.encode('utf-8', 'surrogateescape')).hexdigest()}|{base}"
+
+
+def _read_cache(cwd: str) -> dict:
     try:
         with open(_cache_path(cwd), encoding="utf-8") as fh:
-            entry = json.load(fh).get(key)
-    except (OSError, ValueError, AttributeError):
-        return None
+            data = json.load(fh)
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _cached_default(cwd: str, key: str) -> bool | None:
+    data = _read_cache(cwd)
+    if not all(_DIGEST_KEY_RE.match(k) for k in data):
+        # An older version keyed the file by the whole URL, credential included.
+        _write_cache(cwd, data)
+    entry = data.get(key)
     if not isinstance(entry, dict) or not isinstance(entry.get("isDefault"), bool):
         return None
     if time.time() - float(entry.get("at", 0)) > CACHE_TTL_S:
@@ -115,15 +136,13 @@ def _cached_default(cwd: str, key: str) -> bool | None:
 
 
 def _store_default(cwd: str, key: str, value: bool) -> None:
+    _write_cache(cwd, {**_read_cache(cwd), key: {"isDefault": value, "at": time.time()}})
+
+
+def _write_cache(cwd: str, data: dict) -> None:
+    """Replace the cache file, keeping only the entries keyed by digest."""
     path = _cache_path(cwd)
-    try:
-        with open(path, encoding="utf-8") as fh:
-            data = json.load(fh)
-        if not isinstance(data, dict):
-            data = {}
-    except (OSError, ValueError):
-        data = {}
-    data[key] = {"isDefault": value, "at": time.time()}
+    data = {k: v for k, v in data.items() if _DIGEST_KEY_RE.match(k)}
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         tmp = f"{path}.{os.getpid()}.tmp"
@@ -139,11 +158,11 @@ def _host_default_cached(cwd: str, backend: str, base: str) -> bool | None:
     url = _git(cwd, "config", "--get", "remote.origin.url").strip()
     if not url:
         return _is_host_default(cwd, backend, base)
-    key = f"{url}|{base}"
+    key = _cache_key(url, base)
     hit = _cached_default(cwd, key)
     if hit is not None:
         return hit
-    value = _is_host_default(cwd, backend, base)
+    value = _is_host_default(cwd, backend, base, url)
     if value is not None:
         _store_default(cwd, key, value)
     return value
@@ -167,13 +186,14 @@ def cmd_base(args) -> int:
     cfg = load_config(cwd)
     try:
         flow = branch_flow(cwd, cfg)
+        promotion = resolve_promotion(cfg, flow)
     except GitFlowRefusal as exc:
         return emit_err(args.json, exc.err)
     base = flow["base"]
     is_default = _host_default_cached(cwd, cfg.get("provider") or cfg.get("backend"), base)
     default_label = {True: "yes", False: "no", None: "unknown"}[is_default]
     human = (f"base: {base}\ndefault branch: {default_label}\nflow: {flow['flow']}\n"
-             f"release branch: {flow['releaseBranch']}")
+             f"release branch: {flow['releaseBranch']}\npromotion: {promotion}")
     emit(args.json, {"ok": True, "base": base, "isDefault": is_default, "flow": flow["flow"],
-                     "releaseBranch": flow["releaseBranch"]}, human)
+                     "releaseBranch": flow["releaseBranch"], "promotion": promotion}, human)
     return 0

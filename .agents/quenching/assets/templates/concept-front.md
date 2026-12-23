@@ -13,7 +13,7 @@ maintainer: <owner who keeps it alive (may = source)>
 
 <Doc body. Favor STRUCTURAL markdown — headings, lists, tables (OKF SHOULD).>
 
-<!-- MOLD (quenching · generic concept frontmatter — do NOT copy this note into the doc):
+<!-- MOLD (quenching · generic concept frontmatter — leave this note out of the doc):
      The OKF core requires `type` non-empty on every concept doc; `title`/`description`/
      `resource`/`generated` are OKF-recommended; `audience`/`authority`/`source`/`maintainer`
      are the method's extra keys (canonical English enums — a single `grep 'authority: current'`
@@ -25,7 +25,7 @@ maintainer: <owner who keeps it alive (may = source)>
      is the v0.1 form). The actor convention is `human:<id>`, `process:<id>` or
      `<producer>/<version>`.
 
-     STAMP = MERGE, NEVER CLOBBER: fill a MISSING key, preserve a filled one and any third-party
+     Stamp by merge: fill a missing key, keep a filled one and any third-party
      key (OKF consumers, a legacy `status:`, site generators). Field migration when aligning a
      legacy doc: `summary:` → `description:`, `updated:` → `generated.at` when the actor is known
      (otherwise keep a legacy `timestamp` — a v0.2 consumer reads it as the fallback). Identity is

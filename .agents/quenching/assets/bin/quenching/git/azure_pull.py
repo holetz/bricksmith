@@ -163,6 +163,13 @@ def merge_azure(args, match: re.Match) -> int:
     if not all(isinstance(pr.get(key), str) and pr[key].startswith("refs/heads/")
                for key in ("sourceRefName", "targetRefName")):
         return finish("merge-state", "source or target branch unreadable")
+    from quenching.git.window import merge_refusal
+
+    held = merge_refusal(os.getcwd(), pr["targetRefName"][len("refs/heads/"):],
+                         pr["sourceRefName"][len("refs/heads/"):], head,
+                         bool(pr.get("forkSource")))
+    if held is not None:   # before the policies: a held PR spends no CI wait
+        return finish(**held)
     deadline = time.monotonic() + args.wait
     while True:
         state, names, message = _checks(number, org)
@@ -188,6 +195,11 @@ def merge_azure(args, match: re.Match) -> int:
             or now.get("targetRefName") != pr.get("targetRefName")
             or now.get("lastMergeSourceCommit") != source):
         return finish("merge-state", "head, target, draft or merge status changed or is unclean")
+    held = merge_refusal(os.getcwd(), now["targetRefName"][len("refs/heads/"):],
+                         now["sourceRefName"][len("refs/heads/"):],
+                         now["lastMergeSourceCommit"]["commitId"], bool(now.get("forkSource")))
+    if held is not None:   # again: a window may have opened during the CI wait
+        return finish(**held)
     body = {"status": "completed", "lastMergeSourceCommit": {"commitId": head},
             "completionOptions": {"mergeStrategy": "noFastForward", "squashMerge": False,
                                   "bypassPolicy": False, "deleteSourceBranch": False,

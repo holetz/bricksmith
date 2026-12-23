@@ -1,0 +1,26 @@
+{
+  "note": "Pinned interface libraries of the project portal, copied from bricksmith (src/bricksmith/app/static/vendor/, commit c4fb3322504871c113b007307f7c7815dffbaeac). htm/preact/standalone bundles Preact (MIT); its licence text is taken from the preact package. quenching/tests/test_portal_shell.py recomputes every sha256.",
+  "files": [
+    {
+      "file": "htm-preact-standalone.module.js",
+      "package": "htm",
+      "version": "3.1.1",
+      "member": "preact/standalone.module.js",
+      "sha256": "72284e8e9079c87817145df1110f74e8a2aa040b2fc384922e18dfcb46fc1fd7"
+    },
+    {
+      "file": "htm.LICENSE",
+      "package": "htm",
+      "version": "3.1.1",
+      "member": "LICENSE",
+      "sha256": "740725f7252e750af735d0028cc534970772f513331e9f68150fede8fb3ce00f"
+    },
+    {
+      "file": "preact.LICENSE",
+      "package": "preact",
+      "version": "10.29.8",
+      "member": "LICENSE",
+      "sha256": "1fe6958409c8c257a70c587a18b6f7f412b179b456630790d30b2ec9a8e4b7d4"
+    }
+  ]
+}

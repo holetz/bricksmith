@@ -3,15 +3,17 @@
 It shares the adopt-worktree pair and answers only when `source` is `compact`.
 
 A compaction drops which spec and task the session was on. The work branch carries the id —
-`plan/<id>-<handle>` — so this body reads `.git/HEAD` (no subprocess), and answers a constant
-pointer to `cq specs status <id>`. Anywhere else (the base, a detached HEAD, no repository, any
+`plan/<id>-<handle>`, or `<type>/<id>-<handle>` — so this body reads `.git/HEAD` (no subprocess),
+and answers a constant pointer to `cq specs status <id>`. Anywhere else (the base, a detached HEAD, no repository, any
 failure) it prints `{}`: absence is a no-op, never a block.
 """
 import json
 import os
 import re
 
-BRANCH = re.compile(r"ref: refs/heads/plan/([0-9]+)(?:-[^\s/]*)?\s*$")
+# The prefixes of `quenching/common/workref.py`; a name led by a date is no spec's.
+BRANCH = re.compile(r"ref: refs/heads/((?:plan|feat|fix|hotfix|refactor|perf|docs|test|ci|build|chore|style|revert)/"
+                    r"(?!\d{4}-\d{2}-\d{2})([0-9]+))(?:-[^\s/]*)?\s*$")
 
 
 def _head(directory: str) -> str | None:
@@ -49,11 +51,11 @@ def decide(raw: str) -> dict:
         found = BRANCH.match(head or "")
         if not found:
             return {}
-        spec = found.group(1)
+        work, spec = found.groups()
         return {"hookSpecificOutput": {
             "hookEventName": "SessionStart",
             "additionalContext": (f"quenching: this session was building spec {spec} (branch "
-                                  f"plan/{spec}-…). Run `cq specs status {spec}` to see its stage "
+                                  f"{work}-…). Run `cq specs status {spec}` to see its stage "
                                   "and next task before continuing.")}}
     except Exception:
         return {}

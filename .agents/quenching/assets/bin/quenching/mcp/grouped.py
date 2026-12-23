@@ -194,3 +194,7 @@ class GroupedSurface:
 
     def read_resource(self, uri, root):
         return self.inner.read_resource(uri, root)
+
+    def health(self) -> list[dict]:
+        check = getattr(self.inner, "health", None)
+        return check() if check is not None else []

@@ -24,9 +24,13 @@ import subprocess
 
 from quenching.common.config import repository_document
 from quenching.common.git import _git
+from quenching.common.output import shell_line
+from quenching.common.remote import without_credentials
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, display_locator
 from quenching.specs.config import load_config
+from quenching.specs.parse.records import unreadable_reason
+from quenching.specs.parse.tasks import malformed_tasks_error
 
 CUSTOM_AGENT = "quenching-spec-runner"
 SPEC_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
@@ -97,7 +101,8 @@ def _gh_agent_task(root: str, base: str, agent: str,
             "--custom-agent", agent]
     done = subprocess.run(argv, cwd=root, input=brief, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=GH_TIMEOUT_S)
-    return done.returncode, done.stdout.strip(), done.stderr.strip()
+    said = [without_credentials(text).strip() for text in (done.stdout, done.stderr)]
+    return done.returncode, *said
 
 
 def cmd_delegate(args, root: str, out: Emitter) -> int:
@@ -116,12 +121,18 @@ def cmd_delegate(args, root: str, out: Emitter) -> int:
             "code": "sp-unknown-id", "exit": 2, "id": spec_id,
             "message": f"no spec with id '{spec_id}'"})
 
+    unreadable = unreadable_reason(info, "approved", "branch")
+    if unreadable:
+        return _refusal(out, args, "sp-record-unreadable", f"spec {spec_id}: {unreadable}")
     fm = info.get("frontmatter") or {}
     if not fm.get("approved"):
         return _refusal(out, args, "sp-delegate-approved",
                         f"spec {spec_id} is not approved; develop stamps `approved:` before "
                         f"a delegation",
                         remedy=f"run `/quenching-specs develop {spec_id}` or approve it first")
+    # The brief counts and orders the tasks that were read: an unread one would never be sent.
+    if bad := malformed_tasks_error(info, "the spec was not delegated"):
+        return out.emit_err(args.json, bad)
     branch = fm.get("branch") or {}
     work = str(branch.get("work") or "").strip() if isinstance(branch, dict) else ""
     base = str(branch.get("base") or "").strip() if isinstance(branch, dict) else ""
@@ -153,8 +164,9 @@ def cmd_delegate(args, root: str, out: Emitter) -> int:
                         f"the branch {work} is not on `origin`; the cloud agent's pull request "
                         f"needs it as its base",
                         work=work,
-                        remedy=f"push the branch first: `.agents/quenching/bin/cq git push "
-                               f"--branch {work}`")
+                        remedy="push the branch first: `"
+                               + shell_line([".agents/quenching/bin/cq", "git", "push", "--branch", work])
+                               + "`")
     agent_file = f".github/agents/{agent}.agent.md"
     if not (root and os.path.isfile(os.path.join(root, agent_file))):
         return _refusal(out, args, "sp-delegate-agent",

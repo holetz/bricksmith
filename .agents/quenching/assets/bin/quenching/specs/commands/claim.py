@@ -7,34 +7,41 @@ could not answer).
 from __future__ import annotations
 
 from quenching.specs import claims
+from quenching.specs.commands import promote
 from quenching.specs.commands.output import Emitter
+from quenching.specs.parse.records import unreadable_reason
 
 
-def _terminal(root: str, ids: list[str]) -> dict[str, bool]:
-    """`{id: terminal}`: archived, or carrying an `outcome` or `merge` record. A backend that does
-    not open, or an id it does not resolve, reads as not terminal."""
+def _infos(root: str, ids: list[str]) -> dict:
+    """The specs behind `ids`; empty when the backend does not open."""
     if not ids:
         return {}
     try:
         from quenching.specs.backends import open_backend
         backend, err = open_backend(root)
-        infos = {} if err else backend.read_specs(ids)
+        return {} if err else backend.read_specs(ids)
     except Exception:  # noqa: BLE001 — the lease stays authoritative when the store cannot answer
-        infos = {}
-    out = {}
-    for i in ids:
-        info = infos.get(str(i)) or {}
-        front = info.get("frontmatter") or {}
-        out[str(i)] = info.get("phase") == "archive" or bool(front.get("outcome")) \
-            or bool(front.get("merge"))
-    return out
+        return {}
+
+
+def _terminal(root: str, ids: list[str]) -> dict[str, bool]:
+    """`{id: terminal}` (`promote.closed`). An id the store does not resolve is not terminal."""
+    infos = _infos(root, ids)
+    return {str(i): promote.closed(infos.get(str(i)), root) for i in ids}
+
+
+def _unreadable(root: str, ids: list[str]) -> dict[str, str]:
+    """`{id: reason}` for each spec whose `merge` record cannot be read, so cannot end its lease."""
+    return {str(i): reason for i, info in _infos(root, ids).items()
+            if info and (reason := unreadable_reason(info, "merge"))}
 
 
 def _line(v: dict) -> str:
     state = "terminal" if v["terminal"] else "expired" if v["expired"] else "live"
     label = f" ({v['label']})" if v.get("label") else ""
     mine = " · mine" if v["mine"] else ""
-    return f"{v['spec']}: {v['holder']}{label} · {state} · expires {v['expires']}{mine}"
+    why = f" · {v['unreadable']}" if v.get("unreadable") else ""
+    return f"{v['spec']}: {v['holder']}{label} · {state} · expires {v['expires']}{mine}{why}"
 
 
 def cmd_claim(args, root: str, out: Emitter) -> int:
@@ -59,7 +66,9 @@ def _list(args, root, store, me, out) -> int:
     found = store.read_all()
     at = claims.now()
     terminal = _terminal(root, sorted(found))
-    rows = [claims.view({**lease, "spec": i}, me, at, terminal.get(i, False))
+    unreadable = _unreadable(root, sorted(found))
+    rows = [{**claims.view({**lease, "spec": i}, me, at, terminal.get(i, False)),
+             **({"unreadable": unreadable[i]} if i in unreadable else {})}
             for i, (_, lease) in sorted(found.items())]
     payload = {"ok": True, "action": "list", "scope": store.scope, "holder": me, "claims": rows}
     out.emit(args.json, payload, "\n".join(_line(r) for r in rows) or "no claims")
@@ -77,7 +86,11 @@ def _change(args, root, store, me, spec_id, out) -> int:
     def held(reason: str, lease_view: dict | None) -> int:
         payload = {"ok": False, **base, "reason": reason, "heldBy": lease_view}
         who = lease_view["holder"] if lease_view else "nobody"
-        out.emit(args.json, payload, f"{spec_id}: {reason} — held by {who}")
+        why = _unreadable(root, [spec_id]).get(spec_id)
+        if why:
+            payload["unreadable"] = why
+        out.emit(args.json, payload,
+                 f"{spec_id}: {reason} — held by {who}" + (f"; {why}" if why else ""))
         return 1
 
     if action == "release":
@@ -117,22 +130,3 @@ def _reread(store, spec_id, me, root) -> dict | None:
     if sha is None:
         return None
     return claims.view(lease, me, claims.now(), _terminal(root, [spec_id]).get(spec_id, False))
-
-
-def add_parser(sub, add_json) -> None:
-    sp = sub.add_parser("claim", help="a build's reservation of a spec on the origin "
-                                      "(refs/quenching/claims/<id>, compare-and-swap)")
-    csub = sp.add_subparsers(dest="claim_action", required=True)
-    for action, text in (("acquire", "reserve the spec; a live lease of another machine is exit 1"),
-                         ("renew", "push the expiry forward; only the holder's machine"),
-                         ("release", "delete the lease; only the holder's machine"),
-                         ("take", "replace a live lease of another machine (a human's call)"),
-                         ("list", "every lease, with live, mine, expired and terminal")):
-        cp = add_json(csub.add_parser(action, help=text))
-        if action != "list":
-            cp.add_argument("claim_id", metavar="ID", help="the spec id")
-        cp.add_argument("--remote", default="origin")
-        cp.add_argument("--session", help="the session id (default: OPENCODE_SESSION_ID or "
-                                          "CLAUDE_SESSION_ID)")
-        if action in ("acquire", "take", "renew"):
-            cp.add_argument("--label", help="an optional label the user declares; never inferred")

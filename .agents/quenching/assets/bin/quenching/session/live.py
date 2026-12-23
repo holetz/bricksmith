@@ -11,6 +11,8 @@ Fixed output, per session:
   sessionId, pid, cwd, status, statusSince, lastEvent, state, pendingQuestion,
   subagents[{agentType, start, end, active}], activity[60] (events per minute, oldest first)
 `state` is `waiting` (pending question), `busy` or `idle`.
+A read narrowed by `cwds` drops the question of a session outside the repository of `asked`, and
+that row alone also carries `questionOmitted: true`.
 """
 from __future__ import annotations
 
@@ -19,7 +21,9 @@ import os
 from datetime import datetime, timezone
 from pathlib import Path
 
-from quenching.session.transcript import encode_cwd
+from quenching.common.paths import claude_project_names
+from quenching.session.transcript import newest
+from quenching.session.worktrees import foreign_to
 
 WINDOW_MINUTES = 60
 TAIL_BYTES = 512 * 1024
@@ -120,7 +124,14 @@ def _from_millis(value):
 def _valid_identity(info: dict) -> bool:
     pid = info.get("pid")
     return (isinstance(pid, int) and not isinstance(pid, bool)
-            and isinstance(info.get("sessionId"), str) and isinstance(info.get("cwd"), str))
+            and _names_a_path(info.get("sessionId")) and _names_a_path(info.get("cwd")))
+
+
+def _names_a_path(value) -> bool:
+    try:
+        return isinstance(value, str) and b"\0" not in os.fsencode(value)
+    except ValueError:
+        return False
 
 
 def _iso(moment) -> str | None:
@@ -244,9 +255,10 @@ def _session_row(info: dict, projects: Path, now: datetime) -> dict:
     activity = [0] * WINDOW_MINUTES
     events, bad, subagents = [], 0, []
     if isinstance(cwd, str) and isinstance(session_id, str):
-        folder = projects / encode_cwd(cwd)
-        events, bad = _tail_events(folder / f"{session_id}.jsonl")
-        subagents = _subagents(folder / session_id / "subagents", now, activity)
+        files = [projects / name / f"{session_id}.jsonl" for name in claude_project_names(cwd)]
+        file = newest(files) or files[0]
+        events, bad = _tail_events(file)
+        subagents = _subagents(file.parent / session_id / "subagents", now, activity)
     last = _bucket(events, now, activity)
     pending = _pending(events)
     tool, question = pending if pending else (None, None)
@@ -257,12 +269,15 @@ def _session_row(info: dict, projects: Path, now: datetime) -> dict:
             "unparsed": bad}
 
 
-def read_live(claude_root, projects=None, now=None, cwds=None, alive=_alive) -> dict:
-    """The fixed-field view of every live session; `cwds` keeps only sessions under them."""
+def read_live(claude_root, projects=None, now=None, cwds=None, alive=_alive, asked=None) -> dict:
+    """The fixed-field view of every live session. `cwds` keeps only sessions under them, and the
+    question of one outside the repository of `asked` (the directory the caller was given; the
+    first of `cwds` when unset) is omitted: a listed worktree may have become another repository."""
     root = Path(claude_root)
     projects = Path(projects) if projects else root / "projects"
     now = now or datetime.now(timezone.utc)
     keep = [os.path.realpath(c) for c in cwds] if cwds is not None else None
+    foreign = foreign_to(asked or cwds[0]) if cwds else None
     rows = []
     for path in sorted((root / "sessions").glob("*.json")):
         try:
@@ -276,5 +291,8 @@ def read_live(claude_root, projects=None, now=None, cwds=None, alive=_alive) -> 
             real = os.path.realpath(cwd) if isinstance(cwd, str) else None
             if real is None or not any(real == k or real.startswith(k + os.sep) for k in keep):
                 continue
-        rows.append(_session_row(info, projects, now))
+        row = _session_row(info, projects, now)
+        if row["pendingQuestion"] is not None and foreign and foreign(cwd):
+            row.update(pendingQuestion=None, questionOmitted=True)
+        rows.append(row)
     return {"generatedAt": _iso(now), "windowMinutes": WINDOW_MINUTES, "sessions": rows}

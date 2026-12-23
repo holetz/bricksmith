@@ -17,6 +17,7 @@ from quenching.common.git import _git
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import SpecBackend
 from quenching.specs.commands.output import Emitter, display_locator
+from quenching.specs.parse.records import record_of, unreadable_record
 
 PR_NUMBER_RE = re.compile(r"(\d+)\s*$")
 
@@ -40,20 +41,22 @@ def _commit_subject(sha: str) -> str | None:
 
 
 def find_match(backend: SpecBackend, *, branch: str | None = None,
-               commit_subject: str | None = None, pr: str | None = None) -> dict[str, Any] | None:
+               commit_subject: str | None = None, pr: str | None = None,
+               unreadable: list | None = None) -> dict[str, Any] | None:
     """The first spec whose records match one of the three criteria, or `None`.
 
     `pr` is already normalised to bare digits by the caller; `commit_subject` is already
     resolved from a sha to the commit's own subject line — this function does neither, so it
-    stays pure over whatever a backend hands back."""
+    stays pure over whatever a backend hands back. `unreadable` collects the ids whose record the
+    criterion asks for cannot be read: they may be the owner, so a miss is not proof of none."""
     for descriptor in backend.list_specs():
         info, err = backend.read_spec(descriptor["id"])
         if err or info is None:
             continue
-        fm = info["frontmatter"]
-        rec_branch = fm.get("branch") or {}
-        rec_pr = fm.get("pr") or {}
-        rec_merge = fm.get("merge") or {}
+        rec_branch, rec_pr, rec_merge = (record_of(info, k) for k in ("branch", "pr", "merge"))
+        asked = (("branch",) if branch else ()) + (("pr", "merge") if pr else ())
+        if unreadable is not None and any(unreadable_record(info, k) is not None for k in asked):
+            unreadable.append(info["id"])
 
         # `work == base` is a spec built in place, not a branch that identifies it — every
         # such spec records the same base, so matching it would hand back an arbitrary one of
@@ -90,7 +93,8 @@ def cmd_find(args, root: str, out: Emitter) -> int:
                      f"error: '{args.commit}' does not resolve to a commit here")
             return 1
 
-    hit = find_match(backend, branch=args.branch, commit_subject=commit_subject,
+    unreadable: list = []
+    hit = find_match(backend, unreadable=unreadable, branch=args.branch, commit_subject=commit_subject,
                      pr=_pr_number(args.pr) if args.pr else None)
 
     if hit:
@@ -102,7 +106,10 @@ def cmd_find(args, root: str, out: Emitter) -> int:
         return 0
 
     criterion = args.branch or args.commit or args.pr
+    message = f"no spec matches {criterion!r}" + (
+        f"; a record of {', '.join(map(str, unreadable))} cannot be read, so it may be the owner"
+        if unreadable else "")
     out.emit(args.json, {"ok": False, "code": "sp-find-no-match", "criterion": criterion,
-                         "message": f"no spec matches {criterion!r}"},
-             f"no spec matches {criterion!r}")
+                         **({"unreadable": unreadable} if unreadable else {}),
+                         "message": message}, message)
     return 1

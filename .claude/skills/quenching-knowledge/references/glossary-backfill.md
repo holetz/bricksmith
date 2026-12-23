@@ -30,7 +30,7 @@ is the dedupe baseline every slice's candidates get checked against.
 
 ### 2. List the bundle, bounded
 List every doc path under `/docs/` with `Glob`, paths only — never read bodies here,
-excluding `index.md`, `log.md`, and harness files (`AGENTS.md`; legacy `AGENTS.md`). `catalog/**` and
+excluding `index.md`, `log.md`, and harness files (`AGENTS.md`; legacy `CLAUDE.md`). `catalog/**` and
   `external/repositories/**` are listed but **not** body-scanned by default — note them as
   excluded from the sweep. If `$ARGUMENTS` names a home or slice, restrict the candidate set to
   that subtree and report the omitted homes; otherwise scan the whole bundle. **Done when:** the
@@ -69,7 +69,6 @@ position as `* [<Term>](<path>.md) — <definition>` (linked) or `* **<Term>** �
 entry — never overwrite a filled definition or link. The glossary is the only file this
 command writes; the count of terms added and refined belongs in the report, not in the bundle.
 **Done when:** every approved add/refine is written or its refusal is reported.
-**Done when:** every approved add/refine is written or its refusal is reported.
 
 ### 7. Self-check against the conformance core
 Verify every file you touched against
@@ -77,18 +76,12 @@ Verify every file you touched against
 plus this skill's own gate: the list is still sorted and its links resolve. **Done when:** the
 glossary passes the conformance and link checks.
 
-## Invariants to never violate
+## Invariants
 
-- Never invent a definition or a link target — a candidate must trace to its source doc's
-  own words, and a link must point at a doc that actually exists.
-- Never let a sub-agent write `glossary.md` directly — sub-agents only propose; the
-  orchestrator is the sole writer.
-- Never skip the single consolidated confirmation or present per-slice lists — every slice
-  merges into ONE plan before any write. A cycle-authorized run (convergence.md §The cycle-authorization contract) replaces
-  the gate with narration but still merges everything into ONE presented plan.
-- Never clobber a filled entry (definition or link) on merge, and never leave the list
-  unsorted.
-- Never blindly descend into `catalog/**` or `external/repositories/**` — list-only by
-  default, reported as excluded, opt-in only.
-- Never author a `concepts/` concept doc or ask the human what a term means — that is
-  `/quenching-knowledge learn`'s job, not this skill's.
+- A candidate traces to its source doc's own words, and a link points at a doc that exists.
+- Sub-agents only propose; the orchestrator is the sole writer of `glossary.md`.
+- Every slice merges into ONE plan before any write; a cycle-authorized run (convergence.md §The cycle-authorization contract) replaces
+  the gate with narration but still presents ONE plan.
+- A merge keeps every filled entry, and the list stays sorted.
+- `catalog/**` and `external/repositories/**` are list-only, reported as excluded, opt-in.
+- `concepts/` docs and the meaning of a term are `/quenching-knowledge learn`'s.

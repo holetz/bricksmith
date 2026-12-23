@@ -17,11 +17,7 @@ CLI  `project [<bundle-dir>] [--write|--check|--json]`
    Checks or materializes the deterministic documentation projection of the canonical glossary.
    `--write` is the explicit mutation mode; the default is a read-only projection gate.
 
-CLI  `site-source [<bundle-dir>] [<destination>] [--write|--check|--json]`
-   Materializes or verifies the bounded tree that Zensical may read. Raw `catalog/` and
-   `external/` homes are never copied into it.
-
-`validate`, `doctor`, `status`, `project`, `nav` and `site-source` are the verbs `main` routes. The `hook` verb (`quenching.knowledge.hook.run_hook`,
+`validate`, `doctor`, `status`, `project` and `listing` are the verbs `main` routes. The `hook` verb (`quenching.knowledge.hook.run_hook`,
 answering the plugin's self-installed `PostToolUse`/`Stop`/`PreToolUse` wiring) was retired along
 with that wiring — this pillar no longer answers a hook event at all.
 
@@ -40,6 +36,7 @@ import sys
 from pathlib import Path
 
 from quenching.common.frontmatter import parse_frontmatter
+from quenching.common.io import keep_eol
 from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse
 from quenching.common.version import VERSION
 from quenching.controls.evaluate import owner_controls, summary_line
@@ -47,10 +44,10 @@ from quenching.knowledge.config import ConfigError, _load_config, _project_dir
 from quenching.knowledge.render import _render_activity, _render_text, _split
 from quenching.knowledge.projection import (
     DEFAULT_SNIPPET,
+    SKELETON_SNIPPET,
     projection_findings,
     write_projection,
 )
-from quenching.knowledge.site_source import site_source_findings, stage_site_source
 from quenching.knowledge.schema import recency
 from quenching.knowledge.stale import resource_activity
 from quenching.knowledge.structure import regenerate_listing
@@ -74,6 +71,18 @@ def _activity_rows(bundle_root: str, ignore_globs: tuple[str, ...]) -> list[tupl
         if activity is not None:
             rows.append((os.path.relpath(path, bundle_root).replace(os.sep, "/"), activity))
     return rows
+
+
+def _top_rows(rows: list[tuple[str, dict]], top: int) -> list[tuple[str, dict]]:
+    """Keep the `top` widest intervals across the bundle: `0d` and unmeasured entries never rank."""
+    ranked = [(entry["days"], i, j) for i, (_, act) in enumerate(rows) if act.get("scopeMeasured")
+              for j, entry in enumerate(act["entries"]) if entry.get("days")]
+    ranked.sort(key=lambda r: (-r[0], r[1], r[2]))
+    keep: dict[int, set[int]] = {}
+    for _, i, j in ranked[:top]:
+        keep.setdefault(i, set()).add(j)
+    return [(rel, dict(act, entries=[e for j, e in enumerate(act["entries"]) if j in keep[i]]))
+            for i, (rel, act) in enumerate(rows) if i in keep]
 
 
 HOMES = ("standards", "vision", "decisions", "tutorials", "how-to", "documentation", "project",
@@ -169,6 +178,8 @@ def _declare_validate(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("bundle", nargs="?", default="docs")
     parser.add_argument("--root", default=".", help="repository root (default: current directory)")
     parser.add_argument("--activity", action="store_true", help="report activity instead of findings")
+    parser.add_argument("--top", type=int, default=None, metavar="N",
+                        help="with --activity: only the N widest intervals, `0d` never ranked")
     parser.add_argument("--json", action="store_true", help="machine-readable output")
 
 
@@ -192,30 +203,15 @@ def _declare_listing(parser: argparse.ArgumentParser) -> None:
     parser.add_argument("--json", action="store_true")
 
 
-def _declare_nav(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("bundle", nargs="?", default="docs")
-    parser.add_argument("--root", default=".", help="repository root (default: current directory)")
-    parser.add_argument("--config", default="zensical.toml",
-                        help="root zensical.toml whose nav is generated (default: zensical.toml)")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--write", action="store_true", help="write the generated nav")
-    mode.add_argument("--check", action="store_true", help="check without writing (the default)")
-    parser.add_argument("--json", action="store_true")
-
-
-def _declare_site_source(parser: argparse.ArgumentParser) -> None:
-    parser.add_argument("bundle", nargs="?", default="docs")
-    parser.add_argument("destination", nargs="?", default="site-source")
-    parser.add_argument("--root", default=".", help="repository root (default: current directory)")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--write", action="store_true", help="replace the generated source tree")
-    mode.add_argument("--check", action="store_true", help="check without writing (the default)")
-    parser.add_argument("--json", action="store_true")
-
-
 _VERB_DECLARERS = {"validate": _declare_validate, "doctor": _declare_surface,
                    "status": _declare_surface, "project": _declare_project,
-                   "listing": _declare_listing, "nav": _declare_nav, "site-source": _declare_site_source}
+                   "listing": _declare_listing}
+
+_VERB_HELP = {"validate": "validate the OKF bundle and report findings",
+              "doctor": "check the documentation surface against its config",
+              "status": "summarize the documentation surface",
+              "project": "write the deterministic projection of the bundle",
+              "listing": "check or rewrite the generated listing rows of standards/index.md"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -225,13 +221,13 @@ def build_parser() -> argparse.ArgumentParser:
     the same `_declare_*` functions, so the two cannot drift."""
     parser = NoAbbrevParser(
         prog="cq knowledge",
-        description="the OKF bundle — validate and stage documentation surfaces",
+        description="the OKF bundle — validate and project documentation surfaces",
     )
     parser.add_argument("--root", help="repository root (default: current directory)")
     parser.add_argument("--version", action="version", version=f"cq knowledge {VERSION}")
     sub = parser.add_subparsers(dest="verb")
     for name, declare in _VERB_DECLARERS.items():
-        declare(sub.add_parser(name))
+        declare(sub.add_parser(name, help=_VERB_HELP[name]))
     return parser
 
 
@@ -272,6 +268,27 @@ def _run_status(argv: list[str]) -> int:
     return 0 if payload["ok"] else FINDINGS
 
 
+def _snippet_stale(target: str, bundle: str) -> list[tuple[str, str, str, str]]:
+    """The `project --check` findings `validate` shares: a snippet left behind by its glossary,
+    and an unreadable snippet. An unreadable glossary is already `validate_tree`'s finding.
+
+    A missing snippet stays `project --check`'s alone, and so does the shipped skeleton's: a
+    bundle that never generated one does not start failing here. A snippet with nothing to
+    abbreviate on either side is not reported either."""
+    payload, findings = projection_findings(Path(target))
+    if any(item["code"] == "unreadable" and item["path"] == payload["snippet"] for item in findings):
+        return [("ERROR", DEFAULT_SNIPPET, "unreadable", "cannot read file")]
+    stale = [item for item in findings if item["code"] == "glossary-snippet-stale"]
+    if not stale:
+        return []
+    snippet = Path(stale[0]["path"]).read_text(encoding="utf-8")
+    if snippet == SKELETON_SNIPPET.read_text(encoding="utf-8") or (
+            not payload["terms"] and "\n*[" not in snippet):
+        return []
+    return [("ERROR", DEFAULT_SNIPPET, stale[0]["code"],
+             f"{stale[0]['message']}; run `cq knowledge project {bundle} --write`")]
+
+
 def run_cli(argv: list[str]) -> int:
     parser = NoAbbrevParser(
         prog="cq knowledge validate",
@@ -292,7 +309,12 @@ def run_cli(argv: list[str]) -> int:
     # would rebuild the verdict out of adjacency. It also exits 0 whatever it prints — there
     # is no interval that is a failure.
     if args.activity:
+        if args.top is not None and args.top < 1:
+            return refuse({"code": "knowledge-bad-top",
+                           "message": "--top takes a positive number of intervals"}, as_json)
         rows = _activity_rows(target, ignore_globs)
+        if args.top is not None:
+            rows = _top_rows(rows, args.top)
         if as_json:
             print(json.dumps([dict(activity, path=rel) for rel, activity in rows], indent=2))
         else:
@@ -300,6 +322,7 @@ def run_cli(argv: list[str]) -> int:
         return OK
     # no deadline in CLI mode — always a full scan
     findings = validate_tree(target, ignore_globs=ignore_globs)
+    findings += _snippet_stale(target, args.bundle)
     if as_json:
         print(json.dumps([
             {"severity": s, "path": r, "code": c, "message": m} for s, r, c, m in findings
@@ -315,11 +338,10 @@ def run_cli(argv: list[str]) -> int:
 
 
 def run_project(argv: list[str]) -> int:
-    """Materialize or verify the glossary's abbreviation snippet without importing Zensical.
+    """Materialize or verify the glossary's abbreviation snippet without any renderer.
 
     `--plan`, `--config` and `--route` are gone with the derived glossary route they served: the
-    canonical glossary is staged as `glossary.md` in `site-source`, and no second editable copy
-    exists.
+    canonical glossary is the only editable copy.
     """
     parser = NoAbbrevParser(prog="cq knowledge project")
     _declare_project(parser)
@@ -384,85 +406,6 @@ def run_listing(argv: list[str]) -> int:
     return FINDINGS if stale else OK
 
 
-def run_nav(argv: list[str]) -> int:
-    """Generate the site `nav` from the bundle tree, or prove the one on disk is current.
-
-    `--check` is the gate `site-nav-stale` reads: it is a byte comparison, because the generator
-    is idempotent by construction. Anything it would change is a diff, never a judgement call."""
-    parser = NoAbbrevParser(prog="cq knowledge nav")
-    _declare_nav(parser)
-    args = parser.parse_args(argv)
-
-    from quenching.knowledge.nav import NavUnclosedError, generate
-
-    bundle = _rooted(args.root, args.bundle)
-    config = _rooted(args.root, args.config)
-    if not os.path.isdir(bundle):
-        return refuse({"code": "nav-no-bundle", "message": f"{bundle} is not a directory"},
-                      args.json)
-
-    try:
-        current, desired = generate(bundle, config)
-    except NavUnclosedError as error:
-        return refuse({"code": "nav-unclosed", "message": f"{config}: {error}"}, args.json)
-    if not current:
-        return refuse({"code": "nav-config-unreadable",
-                       "message": f"{config} is missing or unreadable"}, args.json)
-
-    stale = current != desired
-    if stale and args.write:
-        with open(config, "w", encoding="utf-8") as handle:
-            handle.write(desired)
-    payload = {"ok": not stale or args.write,
-               "mode": "write" if args.write else "check",
-               "config": config, "bundle": bundle,
-               "changed": bool(stale and args.write),
-               "findings": ([] if not stale or args.write else
-                            [{"path": config, "code": "site-nav-stale",
-                              "message": "the nav does not match the bundle tree — "
-                                         "run `cq knowledge nav --write`"}])}
-    if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-    elif args.write:
-        print(f"knowledge nav — {'rewrote' if stale else 'already current:'} {config}")
-    else:
-        print(f"knowledge nav — {'STALE' if stale else 'current'}: {config}")
-    return FINDINGS if payload["findings"] else OK
-
-
-def run_site_source(argv: list[str]) -> int:
-    """Stage or verify the small, explicit source tree used by Zensical."""
-    parser = NoAbbrevParser(prog="cq knowledge site-source")
-    _declare_site_source(parser)
-    args = parser.parse_args(argv)
-    bundle = _rooted(args.root, args.bundle)
-    destination = _rooted(args.root, args.destination)
-
-    try:
-        if args.write:
-            payload = stage_site_source(bundle, destination)
-            payload["mode"] = "write"
-            errors: list[dict] = []
-        else:
-            payload, errors = site_source_findings(bundle, destination)
-            payload["mode"] = "check"
-        payload["findings"] = errors
-        payload["ok"] = not errors
-    except (OSError, ValueError) as exc:
-        payload = {"ok": False, "mode": "write" if args.write else "check",
-                   "findings": [{"code": "site-source-error", "message": str(exc)}]}
-
-    if args.json:
-        print(json.dumps(payload, indent=2, ensure_ascii=False))
-    else:
-        state = "OK" if payload["ok"] else "FINDINGS"
-        print(f"knowledge site source — {state} ({payload.get('files', 0)} files)")
-        for finding in payload["findings"]:
-            print(f"  [ERROR] {finding.get('path', destination)}: "
-                  f"{finding['message']} ({finding['code']})")
-    return FINDINGS if payload["findings"] else OK
-
-
 def main(argv: list[str]) -> int:
     """The pillar's whole entry: the declared token chooses the mode.
 
@@ -470,7 +413,7 @@ def main(argv: list[str]) -> int:
     looking at the world: no `argv` **and** a non-tty stdin meant "hook". That test does not survive
     a pillar prefix, and it should not: it misfires under CI, under a subprocess, and under any
     redirection, silently and with no way to override it. `main` routes the DECLARED token —
-    `validate` to `run_cli`, `project` to `run_project`, `nav` to `run_nav`, and nothing else now
+    `validate` to `run_cli`, `project` to `run_project`, and nothing else now
     that `hook` is retired — and nothing in this
     pillar calls `isatty`. Any argv that is not the verb was once read as a bundle path, which the
     spec's `## Out of Scope` rules out by name, so a token that is not a verb is a usage refusal.
@@ -482,11 +425,11 @@ def main(argv: list[str]) -> int:
     word that names no verb, and it can only be reached before any bundle is read."""
     parser = NoAbbrevParser(
         prog="cq knowledge",
-        description="the OKF bundle — validate and stage documentation surfaces",
+        description="the OKF bundle — validate and project documentation surfaces",
     )
     parser.add_argument("--root", help="repository root (default: current directory)")
     parser.add_argument("--version", action="version", version=f"cq knowledge {VERSION}")
-    parser.add_argument("verb", nargs="?", choices=("validate", "doctor", "status", "project", "listing", "nav", "site-source"),
+    parser.add_argument("verb", nargs="?", choices=("validate", "doctor", "status", "project", "listing"),
                         help="the knowledge operation")
     parser.add_argument("rest", nargs=argparse.REMAINDER,
                         help="the operation's bundle and options")
@@ -498,6 +441,5 @@ def main(argv: list[str]) -> int:
     if args.root:
         rest = ["--root", args.root] + rest
     dispatch = {"validate": run_cli, "doctor": _run_doctor, "status": _run_status,
-                "project": run_project, "listing": run_listing,
-                "nav": run_nav, "site-source": run_site_source}
+                "project": run_project, "listing": run_listing}
     return dispatch[args.verb](rest)

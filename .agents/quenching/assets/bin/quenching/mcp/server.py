@@ -15,6 +15,7 @@ and the in-process dispatch, so a tool behaves the same under either.
 """
 from __future__ import annotations
 
+import collections
 import contextlib
 import io
 import json
@@ -92,6 +93,8 @@ def dispatch(main, argv: list[str], stdin: str | None = None,
     The verb sees an empty stdin unless one is given, never the protocol's; its output is
     captured; a `SystemExit` becomes its exit code; the working directory is restored whatever
     the verb did with it."""
+    from quenching.specs.backends import reset_listing_cache   # local: keeps the server import light
+    reset_listing_cache()   # each verb starts without the listing the previous one left
     out, err = io.StringIO(), io.StringIO()
     held_stdin, held_cwd = sys.stdin, os.getcwd()
     sys.stdin = io.StringIO(stdin or "")
@@ -152,6 +155,11 @@ class Composite:
     def resource_templates(self) -> list[dict]:
         return [tpl for part in self.parts for tpl in part.resource_templates()]
 
+    def health(self) -> list[dict]:
+        """The startup failures of every part that reports them."""
+        return [failure for part in self.parts if hasattr(part, "health")
+                for failure in part.health()]
+
     def read_resource(self, uri, root):
         for part in self.parts[:-1]:
             try:
@@ -168,6 +176,18 @@ def _result(request_id, result: dict) -> dict:
 
 def _error(request_id, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": request_id, "error": {"code": code, "message": message}}
+
+
+def instructions(surface) -> str:
+    """`INSTRUCTIONS`, plus one sentence naming each module the surface's `health` hook reports
+    broken and its repair; exactly `INSTRUCTIONS` when nothing is."""
+    check = getattr(surface, "health", None)
+    failures = check() if check is not None else []
+    if not failures:
+        return INSTRUCTIONS
+    named = "; ".join(f"{f['module']} ({f['error']})" for f in failures)
+    repairs = " ".join(dict.fromkeys(f["repair"] for f in failures if f.get("repair")))
+    return f"{INSTRUCTIONS} These modules failed to import at startup: {named}. {repairs}".rstrip()
 
 
 def handle(message, root: str, session: Session | None, surface):
@@ -202,7 +222,7 @@ def handle(message, root: str, session: Session | None, surface):
             "capabilities": {"tools": {"listChanged": False},
                              "resources": {"subscribe": False, "listChanged": False}},
             "serverInfo": {"name": surface.name, "version": VERSION},
-            "instructions": INSTRUCTIONS})
+            "instructions": instructions(surface)})
     if method == "ping":
         return _result(request_id, {})
     if method == "tools/list":
@@ -237,10 +257,12 @@ def serve(root: str, surface, stdin=None, stdout=None) -> int:
     stdin, stdout = stdin or sys.stdin, stdout or sys.stdout
     lines = iter(stdin)
     counter = [0]
+    pending: collections.deque = collections.deque()
 
     def ask(message: str):
         """Server-to-client `elicitation/create`, read synchronously: the loop is serial, so the
-        next line answering this id is the human's reply. Anything else meanwhile is dropped."""
+        next line answering this id is the human's reply. Any other line meanwhile is queued and
+        handled after the reply, in arrival order; nothing is dropped."""
         counter[0] += 1
         request_id = f"elicit-{counter[0]}"
         _emit(stdout, {"jsonrpc": "2.0", "id": request_id, "method": "elicitation/create",
@@ -252,14 +274,27 @@ def serve(root: str, surface, stdin=None, stdout=None) -> int:
             try:
                 reply = json.loads(line)
             except ValueError:
+                pending.append(line)  # the loop answers it with a parse error, in its turn
                 continue
             if isinstance(reply, dict) and reply.get("id") == request_id:
                 result = reply.get("result")
                 return result if isinstance(result, dict) else {"action": "cancel"}
+            pending.append(line)
         return {"action": "cancel"}
 
+    def incoming():
+        """The queued lines first, then the stream: what `ask` set aside is handled in order."""
+        while True:
+            if pending:
+                yield pending.popleft()
+                continue
+            try:
+                yield next(lines)
+            except StopIteration:
+                return
+
     session = Session(ask=ask)
-    for line in lines:
+    for line in incoming():
         line = line.strip()
         if not line:
             continue
@@ -272,7 +307,9 @@ def serve(root: str, surface, stdin=None, stdout=None) -> int:
             reply = handle(message, root, session, surface)
         except Exception as exc:  # one request never takes the whole stdio session down
             request_id = message.get("id") if isinstance(message, dict) else None
-            reply = _error(request_id, -32603, f"internal error: {type(exc).__name__}")
+            detail = " ".join(str(exc).split())
+            reply = _error(request_id, -32603, f"internal error: {type(exc).__name__}"
+                                               + (f": {detail}" if detail else ""))
         if reply is not None:
             _emit(stdout, reply)
     return OK
@@ -291,7 +328,8 @@ def private_stdio():
         return sys.stdin, sys.stdout
     sys.stdout.flush()
     proto_in = os.fdopen(os.dup(in_fd), "r", encoding="utf-8")
-    proto_out = os.fdopen(os.dup(out_fd), "w", encoding="utf-8")
+    # A path that is not UTF-8 reaches the answer as a lone surrogate: its `\udcXX` is valid JSON.
+    proto_out = os.fdopen(os.dup(out_fd), "w", encoding="utf-8", errors="backslashreplace")
     null = os.open(os.devnull, os.O_RDONLY)
     os.dup2(null, in_fd)
     os.close(null)

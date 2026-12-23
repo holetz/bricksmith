@@ -7,26 +7,15 @@ chosen, the concept is filed exactly as `/quenching-knowledge add` would — see
 [knowledge-align/taxonomy.md](.agents/quenching/references/knowledge-align/taxonomy.md) for the
 boundaries.
 
-This skill writes to **only three destinations** — two `knowledge/` homes, `standards/` and
+This skill writes to **only three destinations** — two `/docs/` homes, `standards/` and
 `concepts/`, plus `specs/plans/` for a **unit of work** (a quenching-managed folder outside the OKF
 bundle). `vision/`, `documentation/`, `external/` (and `catalog/`) are out of scope.
 
 ## The memory file
 
 <!-- rules -->
-A the host project memory lives under
-`~/.claude/projects/<encoded-cwd>/memory/` as one fact per `.md` file with frontmatter:
-
-`<encoded-cwd>` is the **native** absolute working directory — the path the OS reports, not a
-shell's mount view — with every `\`, `/`, `:` and `.` replaced by `-`:
-
-| Native cwd | Encoded directory |
-| --- | --- |
-| `/home/me/repos/app` | `-home-me-repos-app` |
-| `/Users/me/src/app.v2` | `-Users-me-src-app-v2` |
-| `c:\Users\me\repos\app` | `c--Users-me-repos-app` |
-
-Match the encoded directory case-insensitively.
+The host's project memory is one fact per `.md` file with frontmatter, in the folder
+`components_read(verb="session_memory")` names; never spell that folder by hand:
 
 ```yaml
 ---
@@ -41,10 +30,9 @@ metadata:
 `MEMORY.md` (same folder) is the index — one `- [Title](<file>.md) — hook` line per memory.
 
 <!-- rationale -->
-The Windows drive letter produces the **double** dash (`c:` + `\`) and its case is not stable. This
-is why the path is resolved in Python rather than from `pwd`, which under Windows Git Bash reports
-`/c/Users/…` and encodes to a directory that does not exist —
-`/quenching-knowledge import-memory` §The memory file owns the resolver.
+The folder name is the native path with every character outside `[A-Za-z0-9]` as `-`, cut and hashed
+when long. Two paths can share one name, and `pwd` under Windows Git Bash reports `/c/Users/…`, which
+names no folder: so one tool owns the rule, `claude_project_name` in `common/paths.py`.
 
 ## Routing table — memory `type` → likely home (content overrides)
 

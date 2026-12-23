@@ -4,7 +4,7 @@ How a checkout gets onto its own branch or worktree before code is written, and 
 once it has — the default form, the names, and the two records that survive it: the
 `branch:` frontmatter record and the branch's own description line. Read
 [conventions.md](.agents/quenching/references/git/conventions.md) first: the read-if-present
-rule and the two prohibitions bind here too.
+rule and the prohibitions bind here too.
 
 ## Contents
 
@@ -21,79 +21,57 @@ session is standing on the repository's base branch:
 | Where the session stands | What `execute` does |
 | --- | --- |
 | **on** the spec's work ref | nothing — the spec is isolated, and the loop starts |
-| on any other non-base branch | **adopts it** as `work`, stamps `branch:`, and starts the loop |
+| on any other branch | **adopts it** as `work`, stamps `branch:`, and starts the loop |
 | on the base, work ref alive and unclaimed | cuts a **worktree** over it, unasked, and starts the loop |
 | on the base, no work ref | cuts a **worktree** from the remote base, stamps `branch:`, and starts the loop |
 
-**The build always runs in a worktree, and the worktree is the default.** Standing on the base is
-the only case this step exists for, and its answer is fixed: a worktree cut from the remote base,
-with no question in front of it. The question had one safe answer — every other form ends with the
-code in the main checkout — so asking it every build only cost the turn it took to answer it.
+**Under the integration flow, `releaseBranch` counts as the base** in this table: the primary only
+receives the promote, and `record branch` refuses it as `work`
+(`sp-record-branch-release`).
 
-Standing anywhere but the base means the human already answered the isolation question at checkout,
-so asking again buys nothing and costs the turns it takes.
+**A `hotfix/<id>-…` branch has the primary as its base** under that flow: it is cut from
+`<remote>/<releaseBranch>`, and `branch.base` records the primary whether the branch is cut or
+adopted. The record then carries the base through the gate, the PR, the merge and the reconcile. A
+`hotfix/` branch that holds commits only the integration branch has was cut from the wrong base and
+is refused, never adopted: cut it again from the primary.
 
-**A plain branch is an override, never an offer.** It stays reachable when the human asks for it in
-the run's own words — "no worktree", "use this checkout" — and for a build that already started on a
-branch someone checked out by hand. It is never offered beside the worktree, no default leads to it,
-and a failed `git worktree add` is a **stop**, never a fallback: a silent branch cut would leave the
-build in the main checkout, which is the outcome the default exists to prevent.
+**The build runs in a worktree, the default.** On the base the answer is fixed: a worktree cut from
+the remote base, with no question in front of it. Anywhere but the base, the human already answered
+at checkout.
 
-**Isolated means "this checkout is on the work ref", never "the ref exists".** The two come apart in
-one ordinary case — the base checked out, `plan/<id>-<handle>` sitting one branch over from an earlier
-session, nobody holding it — and treating existence as the answer sends the loop to build and commit
-onto the base, which is precisely what the isolation is for. The work ref itself is the `branch` record's
-`work` when one is stamped, else `plan/<id>-<handle>`; a live ref held by another worktree is a **stop**,
-not a cut, because two checkouts building one spec fork it.
+**A plain branch is an override, never an offer.** It is taken when the human asks for it in the
+run's own words — "no worktree", "use this checkout" — and for a build that already started on a
+branch someone checked out by hand. A failed `git worktree add` is a **stop**, never a fallback: a
+silent branch would leave the build in the main checkout.
 
-`/quenching-specs create` and `/quenching-specs develop` take no branch at all — they write into
-`plans/` and stay wherever they were run. That is a narrowing from the retired command, and the
-trade is deliberate: the isolation costs a worktree, and the stage where it reliably pays is the one
-about to write code.
+**Isolated means "this checkout is on the work ref", never "the ref exists".** With the base checked
+out and `plan/<id>-<handle>` alive one branch over, the loop cuts a worktree over it instead of
+building on the base. The work ref is the `branch` record's `work` when stamped, else
+`plan/<id>-<handle>`; a live ref held by another worktree is a **stop**, because two checkouts
+building one spec fork it.
+
+`/quenching-specs create` and `/quenching-specs develop` take no branch: they write into `plans/` and
+stay where they were run.
 
 **Asking "am I isolated?" writes nothing and is answered elsewhere.** `specs_read(verb="next")`
 reads the live ref and reports it, and demotes a spec whose branch is checked out somewhere else.
 `/quenching-specs status` reads the frontmatter records and deliberately never asks git.
 
-**Merging is not here.** It stays inside `/quenching-specs conclude`, behind that command's review and
-archive gates — a merge invocable on its own could run against a spec nobody reviewed and nothing
-archived, and would have to duplicate every refusal `conclude` already owns.
+**Merging is not here.** It stays inside `/quenching-specs conclude`, behind its review and archive
+gates.
 
 <!-- rationale -->
 
 **On `plan/<id>-<handle>` as the default name.** A branch named to it is greppable against
-`specs_read(verb="list")`,
-and `git branch --list 'plan/*'` is the list of work cut by the default. A human who already checked
-out `fix/isolate-flow` or `123-my-branch` before running `execute` gets that branch recorded, not a
-second one cut beside it.
+`specs_read(verb="list")`, and `git branch --list 'plan/*'` is the list of work cut by the default; a
+branch the human checked out by hand gets recorded, not a second one cut beside it.
 
-**On putting the worktree beside the repo.** Inside the repo it lands in the tree the spec is about
-to change, and shows up in every `git status`, every glob, and every checker this plugin runs. A
-worktree leaves the main checkout untouched, which is what lets several specs be built at once and
-what keeps satisfying the clean tree the loop demands of itself. A default that changes from repo
-to repo cannot be documented in one sentence, and guessing somebody else's build is how a default
-becomes a silent trap. So the form is fixed, and the override is what the human says rather than
-something the command discovers.
-
-**On asking nothing.** The offer was a question whose answers did not move the work: every form it
-carried ended with the code in a checkout of its own, and the one form that did not was removed for
-producing builds on the base. What the question still cost was real — a turn, a decision sheet, and
-a confirmation to read before any code moved — so the form the command recommends is now the form
-it takes, and choosing otherwise is an explicit instruction rather than an answer to a menu.
+**On putting the worktree beside the repo.** Inside it lands in the tree the spec is about to change
+and shows up in every `git status`, glob and checker; beside it, several specs build at once.
 
 **The configuration has a neutral home.** The target's `.agents/quenching.json` (or the legacy
-`.agents/quenching.json`) carries `worktreeSetup` alongside the provider placement settings, so the
-same isolation contract applies
-regardless of where the spec is hosted. Whether the command resolves can only be judged against
-the new worktree's path, which `.agents/quenching/bin/cq specs` is never told.
-
-**On stamping `branch:` for a branch this plugin never cut.** A human may have checked one out by
-hand before running `execute`, and a spec built there with nothing stamped leaves
-`/quenching-specs conclude` unable to say what it merges into.
-
-**On removing the worktree after a merge.** Isolation nobody cleans up accumulates: directories
-beside the repo, each pointing at an already integrated branch, none of them obviously safe to
-delete.
+`.claude/quenching.json`) carries `worktreeSetup` beside the provider placement settings. Whether the
+command resolves can only be judged against the new worktree's path, which `cq specs` is never told.
 
 ## Branch and worktree names
 
@@ -106,12 +84,12 @@ plan/<id>-<handle>
 The **default** when the isolation cuts the worktree. The **ID leads and
 is the whole identity** — `plan/974` resolves the spec on its own; the `<handle>`, kebab-case from
 the title, rides along so `git branch` reads as names rather than as numbers and is never parsed
-back. `specs_read(verb="next")` ranks on whether `plan/<id>-<handle>` is **alive**, so a branch named
-to the default is what tells that ranking this spec is already under way without a stamped `branch`
+back. `specs_read(verb="next")` ranks on whether `plan/<id>-<handle>`, or a semantic
+`<type>/<id>-<handle>` a target declares, is **alive**, so a branch named that way is what tells that ranking this spec is already under way without a stamped `branch`
 record.
 
-**The name is a default, never a contract.** When `/quenching-specs execute` starts on a branch that is not
-the repository's base — whatever it is named — that branch is **adopted** as `work` outright: no
+**The name is a default, never a contract.** When `/quenching-specs execute` starts on a branch that is
+neither the repository's base nor its release branch — whatever it is named — that branch is **adopted** as `work` outright: no
 rename, no refusal, and no requirement that it match `plan/<id>-<handle>`.
 
 A worktree goes beside the repo, never inside it, and it is a **slot**:
@@ -135,6 +113,12 @@ after the merge — detached at the remote base and re-locked as free under `que
   machine-local `.code-workspace` projects the primary checkout and the active slots for the
   editor.
 
+- With `--spec`, `acquire` reads the spec's `dependsOn` and refuses (exit 2,
+  `git-worktree-open-dependencies`, each dependency listed with its phase) while any is not in
+  `archive`: the worker would start on a base without what the dependency delivers. A human who
+  accepts that passes `--allow-open-deps --reason <text>`; the payload's `openDependencies` carries
+  the reason, `--allow-open-deps` without a reason is refused, and the orchestrator never passes
+  it. Without `--spec`, or with no `dependsOn`, nothing changes.
 - `shared.worktreeSlots.max` (default 12) is a **ceiling**: at it, `acquire` refuses, or with
   `--wait` waits, and a timed-out wait is reported to the human. No worktree is cut past it.
 - At the ceiling, `acquire` takes a held slot only when its branch has a commit of its own in its
@@ -146,11 +130,17 @@ after the merge — detached at the remote base and re-locked as free under `que
   generated in `.quenching/bootstrap/` (`bootstrapCleared` in the payload): a previous branch's
   copy reads as drift to `cq deploy --check`, an absent one does not, and `cq deploy --write`
   regenerates it.
+  Nothing regenerates it on its own, so the payload carries `bootstrapWarning` (and the human
+  output a `warning:` line) whenever files were cleared: run `cq deploy --write` in the slot before
+  anything that needs the bootstrap. No file cleared, no warning.
 - `shared.worktreeSlots.min` (default 4) is a **floor**: `/quenching-git cleanup` never offers
   the lowest-numbered free slots up to it (`slot-floor`); free slots above it are candidates.
 - A slot is released only clean: a dirty tree, or ignored content no `shared.regenerablePaths`
   entry covers, keeps it held — nothing of one spec leaks into the next, and nothing is committed or
   discarded to free it.
+- A release names what it gives back: `branch` and `spec` are what the slot must still hold, and
+  the check and the detach run under the same pool mutex `acquire` claims under. A slot another
+  session took meanwhile is refused `git-worktree-release-holder-changed` and left as it is.
 - Only slots count. A worktree under any other name — cut before slots, or by the harness — is
   listed and never counted, never taken; a merged one is removed with `retire`.
 
@@ -163,15 +153,13 @@ venv — and a reinstall; a branch switch inside a warm slot rewrites only what 
 
 <!-- rules -->
 
-`/quenching-specs execute` takes a **worktree**, unconditionally and unasked, whenever the
-build starts from the base. No heuristic sniffs the target for `package.json` or `.venv/`: what the
-report states is the **cost** — a fresh checkout carries only what git tracks, no installed
+`/quenching-specs execute` takes a **worktree**, unasked, whenever the build starts from the base.
+The report states the **cost** — a fresh checkout carries only what git tracks, no installed
 dependencies, no `.env`, no venv, no build output — and the `worktreeSetup` command that closes it
 where the target declares one.
 
-**A plain branch in the current checkout is taken only on an explicit human request**, in the run's
-own words. It runs `git checkout -b` in the checkout the session already has, stamps the same
-`branch:` record, and skips the setup: there is no new tree to prepare.
+**A plain branch** is taken only on the human's explicit request: `git checkout -b` in the current
+checkout, the same `branch:` record, no setup.
 
 ### A worktree the harness cut is adopted, never cut again
 
@@ -192,7 +180,7 @@ never counts it, and `acquire` neither takes nor reuses it. Adoption is the whol
   detect the linked worktree from git: `--git-dir` differing from `--git-common-dir`.
 - **A worker given no worktree asks before cutting.** In a linked worktree it runs `adopt`, stamps
   `branch: {base, work}` from what the verb reports and works there; in a slot it uses the slot as
-  it stands; only on the base does it cut. The orchestrator that stands in an adopted worktree
+  it stands; only on the base or the release branch does it cut. The orchestrator that stands in an adopted worktree
   holds one worker at a time and names that path in every prompt — one checkout cannot host two
   indexes, two HEADs or two branches.
 - **Adoption takes no lock.** The harness opens one session per worktree and owns its lifecycle;
@@ -240,18 +228,14 @@ tree, so an uncommitted edit cannot choose what runs; `--no-setup` skips it. A r
 `git worktree add` (a second worktree inside a build) runs it by hand, the same way.
 `.agents/quenching/bin/cq specs` reads the value and never executes it.
 
-No file, no key, or a command that does not resolve all mean **no setup**, and none of them is a
-finding — most repos declare nothing, and declaring nothing must cost nothing. `specs_read(verb="doctor")`
-reports only the two ways it can be *wrong*, both `warn`: `sp-config-unknown-key` and
-`sp-config-unparseable`. They exist for the one real failure mode of a machine-read config —
-`worktree_setup` written where `worktreeSetup` was expected, and silence afterwards.
+No file, no key, or a command that does not resolve all mean **no setup**, and none is a finding.
+`specs_read(verb="doctor")` reports the two ways it can be *wrong*, both `warn`:
+`sp-config-unknown-key` and `sp-config-unparseable`.
 
 **Its consent is the declaration, displayed verbatim before it runs.** The command sits in the
-target's own tracked configuration, and the isolation displays it **verbatim** in the block that
-reports the cut: running it is the default, under `autonomous` too, where no human reads the display
-and the declaration is the whole authorisation. No second prompt, no remembered
-"this repository is authorised" state. A failing setup is reported and **never undoes the
-worktree**.
+target's tracked configuration and the block that reports the cut displays it verbatim: running it is
+the default, under `autonomous` too, with no second prompt. A failing setup is reported and **never
+undoes the worktree**.
 
 ## Recording the isolation
 
@@ -266,17 +250,10 @@ specs_write(verb="record", spec=<id>, name="branch", fields={"base": "main", "wo
 not — **after the merge, git cannot say what the branch was cut from**, which is the whole reason
 the record exists and why it is captured while still true.
 
-**Every resolved work ref gets `branch:` stamped**, including a branch this plugin never cut. A
-record reading `work == base` is no longer written — no form of the isolation leaves the build on
-the base — but records stamped before that, when declining isolation stamped `work` equal to
-`base`, still exist, and an absent record and `work == base` remain different claims: nobody has
-decided yet, versus a human declined isolation.
-
-**`work == base` means no isolation was taken, and every consumer must read it that way.** It is
-not a work ref that happens to be alive: the base is always alive, so anything ranking, diffing or
-merging on the mere PRESENCE of the record gets the in-place case backwards. `specs_read(verb="next")` guards
-it explicitly, and `/quenching-specs conclude` branches on `work != base` rather than on the record
-existing — there is no branch diff to review and nothing to merge when the work never left the base.
+**Every resolved work ref gets `branch:` stamped**, including a branch this plugin never cut.
+Older records read `work == base`: no isolation was taken, and an absent record means nobody decided
+yet. The base is always alive, so a consumer ranking, diffing or merging reads `work != base`, never
+the mere presence of the record — `specs_read(verb="next")` and `/quenching-specs conclude` do.
 
 **For a branch this plugin cuts, `base` is an observed fact** — it was what stood checked out the
 moment the branch was created. **For a branch it adopts, `base` is inferred**, in this order,
@@ -296,18 +273,19 @@ ancestral to three branches identifies none of them.
 
 The record is `writeOnce: true`, and `specs_write(verb="record")` enforces it: a second stamp refuses (exit 2)
 naming the value already held. A later run **reads** it rather than rewriting it, and a current
-branch that disagrees with `work` is a finding to report, never a value to correct. Never edit the
-frontmatter to get past that refusal — the refusal is the rule, working.
+branch that disagrees with `work` is a finding to report.
 
 **A rebuilt branch has one audited route, and only on an authorized rebuild** (the human's
 decision, or the epic's recorded policy): `specs_write(verb="record", spec=<id>, name="branch",
 fields={"work": "<rebuilt branch>"}, supersede="<reason>")`. It moves `work`, keeps the previous
 head in `supersedes` and the reason in `reason`, and refuses on any other record, with no record
-yet, or with the same head; `supersedes` and `reason` are never set by hand.
+yet, or with the same head; `supersedes` and `reason` are never set by hand. The same write drops
+the spec's `reviewed` record: the rebuilt branch carries a new diff the old head's review does not
+cover, so the conclude reads it again and re-stamps.
 
-**The record is not the signal.** A human may cut `plan/<id>-<handle>` by hand and stamp nothing, and a
-record outlives the branch it names. Anything asking "is this spec in flight?" asks git for a live
-ref — the record only supplies the ref's name when it is not the default.
+**The record is not the signal.** A hand-cut `plan/<id>-<handle>` stamps nothing and a record outlives
+its branch: "is this spec in flight?" asks git for a live ref, and the record only supplies the name
+when it is not the default.
 
 ### Marking the branch with the specs it built
 
@@ -328,11 +306,9 @@ the current description and rewrite — never duplicate — the one line it owns
 quenching-specs: <id1>,<id2>
 ```
 
-Any other text already in the description — a line a human wrote by hand — is preserved untouched
-above and below it. A second spec built on the same branch appends its native ID to the same line
-rather than writing a second one, and the line is rewritten on every task commit, which is what keeps it
-current with HEAD without a separate cleanup pass. The read-merge-write, run by
-`/quenching-specs execute` after every task's commit:
+Other text in the description is preserved above and below it. A second spec built on the same
+branch appends its ID to the same line. The read-merge-write, run by `/quenching-specs execute` after
+every task's commit:
 
 ```text
 git_write(verb="specs", branch=<work>, add=<id>)
@@ -342,18 +318,12 @@ git_write(verb="specs", branch=<work>, add=<id>)
 building on — one adopted or cut by the isolation. A legacy spec recorded with `work == base`
 carries no mark, because the base is shared and was never this command's to describe.
 
-The description is tied to the **ref**, not to a worktree's physical directory, so it reads back
-identically whether the isolation taken was **Worktree** or the explicit plain **Branch** override.
-
 `/quenching-specs conclude`, without a `--spec` argument, reads this same line to resolve which spec(s)
 built the branch it is closing — the record git alone cannot reproduce once the branch is merged and
 deleted.
 
 <!-- rationale -->
 
-The branch description was chosen over a dedicated `git config` key, a branch-name convention, or a
-versioned file in the branch: it needs no new git plumbing, ties to the ref rather than a directory
-or a name a human might rename, and never leaks into the branch's own tree. Its cost is symmetric
-with its simplicity — the description is local to the `.git` that wrote it and does not survive a
-clone or fetch, which `/quenching-specs conclude`'s own fallback exists to cover when it does not
-resolve.
+The branch description ties to the ref, not a directory or a name a human might rename, and never
+leaks into the branch's tree. It is local to the `.git` that wrote it and does not survive a clone or
+fetch, which `/quenching-specs conclude`'s own fallback covers.

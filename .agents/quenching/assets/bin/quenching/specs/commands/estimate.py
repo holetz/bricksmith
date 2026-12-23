@@ -12,7 +12,7 @@ from pathlib import Path
 from quenching.session.commands.context import BUDGETS
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, read_one
-from quenching.specs.parse.tasks import _files_bad_annotation
+from quenching.specs.parse.tasks import _files_bad_annotation, malformed_field
 from quenching.specs.parse.text import STANDARD_PATH_RE, strip_comments
 from quenching.specs.schema import headings_for_moment
 
@@ -166,7 +166,8 @@ def estimate_build(info: dict, root: str | Path, budget: int = WORKER_BUDGET_TOK
                          "available": not preamble_missing}, "specBuildBytes": build_bytes,
             "standards": standards, "sections": rows, "maxSectionTokens": peak,
             "totalReadTokens": sum(row["estimatedTokens"] for row in rows),
-            "complete": bool(rows) and all(row["complete"] for row in rows),
+            "complete": bool(rows) and all(row["complete"] for row in rows)
+            and not info.get("malformed"), **malformed_field(info),
             "overBudget": peak > budget, "excluded": EXCLUDED,
             "uncertainty": "Incomplete build forecast: below budget never proves the build fits; "
                            "unknown files and excluded overhead can dominate. "

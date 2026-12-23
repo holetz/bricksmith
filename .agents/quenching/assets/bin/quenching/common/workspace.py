@@ -24,8 +24,8 @@ TASKS_PATH = ".vscode/tasks.json"
 CQ = ".agents/quenching/bin/cq"
 CQ_WINDOWS = ".agents\\quenching\\bin\\cq.cmd"
 # Root-relative on purpose: a settings glob without `**/` matches at the workspace root only, so a
-# nested `site` fixture the `.gitignore` reopens is not hidden.
-EXCLUDED = (".agents/quenching", ".claude/skills", "site", "site-source")
+# nested copy of a generated tree is not hidden.
+EXCLUDED = (".agents/quenching", ".claude/skills")
 # The client's default is 25 (VS Code reference, consulted 2026-11-25); long flows need more room.
 MAX_REQUESTS = 100
 KEYS = ("files.exclude", "chat.agent.maxRequests")

@@ -13,6 +13,7 @@ from __future__ import annotations
 import importlib
 import json
 import os
+import sys
 
 from quenching.common.output import CQArgumentParser
 from quenching.mcp import catalog, grouped, resources, server
@@ -60,4 +61,6 @@ def main(argv: list[str]) -> int:
     # resolves its verbs, so the static import graph the affected-test selector reads does not
     # tie every catalog consumer to the epic reader.
     importlib.import_module("quenching.specs.commands.epic").remember_merged()
+    if catalog.router().present("specs") and (only is None or "specs" in only):
+        importlib.import_module("quenching.specs.mcp").probe(sys.stderr)
     return server.run_stdio(os.path.abspath(args.root or os.getcwd()), surface(only=only))

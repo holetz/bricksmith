@@ -10,6 +10,6 @@ A task that declares `files:` and writes nothing under `/docs/` **may** go to an
 components_read(verb="read", path=".agents/quenching/references/specs-execute/execution-delegation.md", sections=["§Delegating an executor"])
 ```
 
-**The `haiku` rung is per task.** For the `Task` executor, `specs_read(verb="estimate", spec=<id>,
+**The `haiku` rung is a per-task model pin inside the one file- or section-level sub-agent, never a spawn per task.** For the `Task` executor, `specs_read(verb="estimate", spec=<id>,
 task=<task-id>)` reporting `smallTierEligible: true` admits a `haiku` pin for one
 attempt, under §Delegating an executor; anything else pins the session model.

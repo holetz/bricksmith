@@ -2,7 +2,7 @@
 type: standard
 title: Test run cost
 description: What a run may write, how many workers it may take and how much of the suite each tier runs — one temp root outside the repository, a git configuration of the run's own, a shared worker budget and three scopes, with a narrow local gate that never replaces CI
-resource: AGENTS.md, /docs/standards/ci-cd/test-cost.md
+resource: AGENTS.md
 tags: [tests, performance, gate, temp, workers, ci]
 generated: { by: quenching/7.5.0, at: 2026-11-06T00:00:00Z }
 audience: both

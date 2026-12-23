@@ -31,6 +31,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
+from quenching.common.paths import claude_dashed, claude_legacy_name
+
 
 def _load_patterns():
     """`leak_patterns`, loaded by path and registered under its package name. A plain import would
@@ -109,9 +111,11 @@ def _home() -> str:
 
 
 def _home_slug(home: str) -> str:
-    """The prefix Claude Code gives a project directory under `home`: every `/`, `\\`, `:` and
-    `.` becomes `-`, one for one (`session.transcript.encode_cwd`): `/a/b.c` → `-a-b-c`."""
-    return "".join("-" if c in "\\/:." else c for c in home)
+    """A regex for the prefix Claude Code gives a project directory under `home`, in the current
+    spelling or the older one (`common.paths`): `/a/b_c` → `-a-b-c` or `-a-b_c`. Never cut at the
+    client's length limit: the home is only the start of the name."""
+    return "(?:" + "|".join(re.escape(name) for name in
+                            dict.fromkeys((claude_dashed(home), claude_legacy_name(home)))) + ")"
 
 
 def path_patterns() -> dict[str, re.Pattern[str]]:
@@ -121,7 +125,7 @@ def path_patterns() -> dict[str, re.Pattern[str]]:
         return {}
     return {
         "home-path": re.compile(re.escape(home) + r"(?![\w.-])"),
-        "home-slug": re.compile(_SLUG_LEFT + re.escape(_home_slug(home)) + r"(?![\w.])"),
+        "home-slug": re.compile(_SLUG_LEFT + _home_slug(home) + r"(?![\w.])"),
     }
 
 
@@ -184,7 +188,7 @@ def normalize_paths(text: str, root: str | None = None) -> str:
     home = _home()
     if home:
         text = re.sub(re.escape(home) + r"(?![\w.-])", "~", text)
-        text = re.sub(_SLUG_LEFT + re.escape(_home_slug(home)) + r"(?:-[^/\s`'\")\]]*)?(?![\w.])", "<project>", text)
+        text = re.sub(_SLUG_LEFT + _home_slug(home) + r"(?:-[^/\s`'\")\]]*)?(?![\w.])", "<project>", text)
     return text
 
 

@@ -151,6 +151,7 @@ def _pyproject(path: Path, root: Path) -> tuple[Artifact, list[Artifact]]:
     details = {
         **_status(error),
         "ecosystem": "python",
+        "hasProject": bool(data) and isinstance(data.get("project"), dict),
         "name": project.get("name") if isinstance(project, dict) else None,
         "version": project.get("version") if isinstance(project, dict) else None,
         "requiresPython": project.get("requires-python") if isinstance(project, dict) else None,

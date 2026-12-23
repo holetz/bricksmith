@@ -78,17 +78,12 @@ the timestamp in; never read the clock inside a case.
 
 `target.kind` is `skill`, `rule`, `hook`, `agent` or `agents-md-line`; a non-skill target keeps the same two-arm contract, and `skill` stays the name the artifacts directory mirrors.
 
-Every field is required. `branch` names which path through the workflow the case exercises.
+Every field is required. `branch` names which path through the workflow the case exercises. One optional key: `max_turns`, a positive integer, is the case's floor under the runner's `--max-turns`, given alike to every arm — for a case whose `with` arm spends turns in a sub-agent the harness counts in the parent.
 
 <!-- rationale -->
-**Why a mirrored tree rather than a sibling folder** (§Where the artifacts live). A case set used
-to sit *beside* the skill it measured, so that it survived a rename and was reviewed in the same
-diff as the body it tests. A command is a single file — there is no folder to sit beside.
-Mirroring the path keeps both properties by a different mechanism: renaming a command renames its
-eval folder in the same mechanical step, and the two paths differ by one prefix, so a reviewer
-looking at `commands/knowledge/add.md` can find `evals/knowledge/add/` without searching. What it does
-**not** preserve is co-location in a single directory listing; that is the honest cost of a
-one-file surface.
+**Why a mirrored tree** (§Where the artifacts live): a command is a single file with no folder to
+sit beside, so mirroring its path keeps the eval folder renamed in the same step and findable by
+one prefix, at the cost of co-location in one directory listing.
 
 **Why the case rules take the shape they do** (§Writing cases). An assertion about how the reply
 is phrased grades the model's prose style and will flap between runs on a skill that never
@@ -108,7 +103,7 @@ command reported as run, a path *not* written.
 | Weak assertion | Why it fails | Stronger |
 | --- | --- | --- |
 | "the response is helpful" | nothing observable | "a file exists at communications/teams/\<slug>.md" |
-| "it mentions the glossary" | wording, not outcome | "knowledge/glossary.md gained an entry for the coined term" |
+| "it mentions the glossary" | wording, not outcome | "docs/glossary.md gained an entry for the coined term" |
 | "it does the right thing" | untestable | "no file is written outside communications/teams/" |
 
 **At least one declining case.** Assert on the absence — no write outside its scope — and on the
@@ -148,9 +143,8 @@ Record per arm: the output, `tokens`, `durationMs`, and `error` when the subagen
 is recorded, never dropped — a case silently missing one arm turns into a fabricated delta.
 
 <!-- rationale -->
-**Why the without-arm cannot be this conversation.** The orchestrator has read the skill in order
-to derive the cases. Any arm it runs itself is contaminated by exactly the text the without-arm is
-defined by lacking.
+**Why the without-arm cannot be this conversation.** The orchestrator has read the skill to derive
+the cases, so an arm it runs itself is contaminated by the text the without-arm lacks.
 
 ## `grading.json` — one per case
 

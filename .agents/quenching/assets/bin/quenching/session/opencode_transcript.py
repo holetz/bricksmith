@@ -27,6 +27,7 @@ from pathlib import Path
 
 from quenching.session.commands.cache import _inside, _sessions, _tables, opencode_db
 from quenching.session.cqcalls import MCP_NAME, code_mode_tools
+from quenching.session.worktrees import same_repository
 
 OPENCODE_ID = "ses_"
 SESSION_ID = re.compile(r"[A-Za-z0-9_-]+")
@@ -145,10 +146,10 @@ def _lines(db: sqlite3.Connection, sid: str, directory: str | None, parts: dict)
 
 
 def current_session(db: sqlite3.Connection, sessions: dict, cwd: Path) -> str | None:
-    """The newest root session that ran in `cwd` or beneath it."""
+    """The newest root session that ran in `cwd` or beneath it, never in another repository."""
     for (sid,) in db.execute("SELECT id FROM session_v2 WHERE parent_id IS NULL "
                              "ORDER BY time_updated DESC"):
-        if sid in sessions and _inside(sid, sessions, cwd):
+        if sid in sessions and _inside(sid, sessions, cwd) and same_repository(sessions[sid][2], cwd):
             return sid
     return None
 

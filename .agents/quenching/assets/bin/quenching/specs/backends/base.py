@@ -56,6 +56,14 @@ class SpecBackend:
             out[str(spec_id)] = info
         return out
 
+    def relist(self) -> None:
+        """Drop the listing held in memory and read it once more, so the reads that follow see
+        what another process wrote and cost no request of their own."""
+        invalidate = getattr(self, "_invalidate", None)
+        if invalidate:
+            invalidate()
+        self.list_specs()
+
     def write_spec(self, info: dict, text: str) -> None:
         """Replace one spec's whole document with `text`."""
         raise NotImplementedError

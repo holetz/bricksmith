@@ -6,10 +6,10 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Bash(python3:*), As
 
 **Input**: `$ARGUMENTS` (an optional target repository root; omit to use the current repository).
 
-This command owns the delivery front's bounded convergence pass. It probes the workflow tree,
-classifies static pipeline findings, applies only authorized mechanical or structural shape
-repairs, and leaves provider, environment, promotion, publication and permission choices with the
-target owner. The finding bands live in
+The delivery front's bounded convergence pass: it probes the workflow tree, classifies static
+pipeline findings and applies authorized mechanical or structural shape repairs; provider,
+environment, promotion, publication and permission choices stay with the target owner. The finding
+bands live in
 [delivery-align/bands.md](.agents/quenching/references/delivery-align/bands.md); the common
 front floor lives in [front-align/mold.md](.agents/quenching/references/front-align/mold.md).
 
@@ -56,8 +56,8 @@ Missing delivery is not drift; an applicable but unmeasured provider is not a gr
 
 Present the full plan, target files and closing verifier, then ask once for authorization of the
 routine batch. Under that authorization, apply only deterministic or bounded structural edits
-whose answer is already declared by the target. Never select a provider, environment, promotion
-branch, publish scope, permission set or deployment command. Never run a release or deployment.
+whose answer is already declared by the target. Provider, environment, promotion
+branch, publish scope, permission set and deployment command stay with the owner, and no release or deployment runs.
 
 After authorized edits, run the same probe again:
 
@@ -76,15 +76,12 @@ judgement findings remain untouched.
 Report the target root, applicability, workflow count, applied repairs, closing doctor result and
 every residual finding with its evidence and the exact owner action from `delivery/bands.md`.
 State explicitly when the front is not applicable, refused, not measured or already conformant.
-This report is the run record; do not append a log file to the target.
+This report is the run record.
 
 **Done when:** the report distinguishes applicability, applied repairs, verifier state and every
 residual owner action.
 
 ## Invariants
 
-- Applicability is probed before inventory, classification and confirmation.
-- `delivery_read(verb="status")` remains read-only; align never invents a workflow tree.
-- Mechanical and bounded structural findings may be repaired only under one authorization.
-- Provider, environment, promotion, publication, permission and deployment choices remain human-owned.
 - The closing verifier is the same `delivery_read(verb="doctor")` program as the probe.
+- The workflow tree comes from the target; the align adds none.

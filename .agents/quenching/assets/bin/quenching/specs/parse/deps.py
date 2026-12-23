@@ -8,6 +8,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 import heapq
 
+from quenching.specs.schema import is_done
+
 
 def deps_of(fm: dict) -> list[str]:
     """Normalized dependency ids, deduplicated in declaration order."""
@@ -94,14 +96,12 @@ def dep_findings(infos: dict[str, dict]) -> list[dict]:
                     "code": "sp-dep-missing", "severity": "error", "spec": spec,
                     "message": f"spec {spec} depends on {dep}, which is not in the store",
                 })
-            elif infos[dep]["phase"] == "archive":
-                outcome = str(infos[dep]["frontmatter"].get("outcome") or "").strip()
-                if outcome != "done":
-                    findings.append({
-                        "code": "sp-dep-dropped", "severity": "warn", "spec": spec,
-                        "outcome": outcome,
-                        "message": f"spec {spec} depends on {dep}, which was dropped",
-                    })
+            elif infos[dep]["phase"] == "archive" and not is_done(infos[dep]["frontmatter"]):
+                findings.append({
+                    "code": "sp-dep-dropped", "severity": "warn", "spec": spec,
+                    "outcome": str(infos[dep]["frontmatter"].get("outcome") or "").strip(),
+                    "message": f"spec {spec} depends on {dep}, which was dropped",
+                })
     cycle = find_cycle(edges)
     if cycle:
         findings.append({
@@ -163,7 +163,7 @@ def schedule(infos: dict[str, dict], ids: list[str] | None = None) -> dict:
         duration = (target - start).days if start and target and target >= start else None
         earliest, driven_by = start, None
         blocked = False
-        archived_done = info["phase"] == "archive" and str(fm.get("outcome") or "").strip() == "done"
+        archived_done = info["phase"] == "archive" and is_done(fm)
         for dep in edges[spec]:
             finish = finishes[dep]
             if finish is None and infos[dep]["phase"] != "archive":
@@ -188,8 +188,7 @@ def schedule(infos: dict[str, dict], ids: list[str] | None = None) -> dict:
             "critical": False, "drivenBy": driven_by,
         }
         if info["phase"] == "archive":
-            outcome = str(fm.get("outcome") or "").strip()
-            finishes[spec] = (end or target) if outcome == "done" else None
+            finishes[spec] = (end or target) if archived_done else None
         else:
             finishes[spec] = finish
         for successor in successors[spec]:
@@ -199,7 +198,7 @@ def schedule(infos: dict[str, dict], ids: list[str] | None = None) -> dict:
 
     known = [spec for spec in nodes if nodes[spec]["earliestFinish"] is not None
              and not (infos[spec]["phase"] == "archive"
-                      and str(infos[spec]["frontmatter"].get("outcome") or "").strip() != "done")]
+                      and not is_done(infos[spec]["frontmatter"]))]
     critical_path = []
     if known:
         latest = max(nodes[spec]["earliestFinish"] for spec in known)

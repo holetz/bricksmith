@@ -79,6 +79,3 @@ plainly when the delta is **zero**.
 - Never downgrade an arm's model to `haiku`; the delta is only comparable between equal arms.
 - Never rewrite a skill body here — report it with its `/quenching-components command-new` invocation. The description is
   the single exception, and only under step 7's own confirmation.
-- Never duplicate an unchanged `components_read(verb="lint")` check; after editing a description, rerun it and
-  report the new findings by code.
-- Never hand this command file `context: fork` — steps 4 and 7 gate mid-flow.

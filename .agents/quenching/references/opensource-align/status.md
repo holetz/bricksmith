@@ -6,14 +6,13 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Bash(python3:*)
 
 **Input**: `$ARGUMENTS` (an optional target repository root; omit to use the current repository).
 
-This command is the read-only view of the open source front. The common front contract is in
+The read-only view of the open source front. The common front contract is in
 [front-align/mold.md](.agents/quenching/references/front-align/mold.md), the catalog
 contract is in
 [opensource-controls/catalog.md](.agents/quenching/references/opensource-align/opensource-controls/catalog.md),
 and the finding-to-owner map is in
 [opensource-align/bands.md](.agents/quenching/references/opensource-align/bands.md).
-It aggregates what each owning front already answers; it never probes another owner's control and
-never writes an artifact.
+It aggregates what each owning front already answers.
 
 Resolve `cq` per
 [tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
@@ -24,9 +23,7 @@ opensource_read(verb="status", root="$TARGET_ROOT")
 ```
 
 Branch on the JSON and exit code: `0` is a clean report, `1` carries findings, and `2` is a
-refusal. On exit `2`, preserve the refusal exactly; never guess a root, license, maintainer or
-owner. On `0` or `1`, use the returned payload as the complete read model and do not invoke a
-write-capable command.
+refusal. On exit `2`, preserve the refusal exactly. On `0` or `1`, the returned payload is the complete read model.
 
 ## Workflow
 
@@ -61,14 +58,12 @@ disposition, and an unmeasured requirement remains unmeasured.
 ### 3. Hand back control
 
 State that this command wrote nothing. For an `os-*` finding or advisory, name
-`/quenching-align opensource` as the closing command. For another owner's residue, name
-the `command` its owner block returned; status never runs it.
+`/quenching-align opensource` as the closing command; for an `os-readme-*` row, name its `command` and `guide` ([`readme-story.md`](readme-story.md)) instead, since `owner: knowledge`. For another owner's residue, name
+the `command` its owner block returned.
 
 **Done when:** the report states its read-only boundary and observed exit code.
 
 ## Invariants
 
-- Read only: no artifact written, no license, maintainer, contact or funding chosen.
-- The aggregate never re-measures another owner's control; it reports that owner's own answer.
-- The baseline level is the route's; it is never rounded up past an `unknown` level.
+- The aggregate reports each owner's own answer, and the baseline level is the route's, `unknown` levels included.
 - Findings retain their stable `os-*` code, severity, evidence and disposition band.

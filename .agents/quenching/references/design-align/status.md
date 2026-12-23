@@ -21,8 +21,8 @@ design_read(verb="status")
 design_write(verb="build", check=true)
 ```
 
-Read the source and named findings only as needed to explain them. Do not write, import, build,
-render, install Impeccable, or reinterpret an external `DESIGN.md` as source.
+Read the source and named findings only as needed to explain them; the view writes, imports and
+builds nothing, and an external `DESIGN.md` stays a proposal.
 
 Report one compact table:
 
@@ -45,6 +45,5 @@ keeps its code, and the report states that nothing was written.
 
 ## Invariants
 
-- Never repair while reporting status.
-- Never call a missing optional detector healthy.
-- Never infer round-trip fidelity beyond the five portable groups.
+- A missing optional detector is reported as missing.
+- Round-trip fidelity covers the five portable groups.

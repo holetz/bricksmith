@@ -2,10 +2,10 @@
 
 <!-- rules -->
 
-This file owns the `pr-*` codes of `opensource_read(verb="readiness")`, the evidence each class accepts and
+The `pr-*` codes of `opensource_read(verb="readiness")`, the evidence each class accepts and
 the shape of the report `/quenching-align status opensource` builds from it. Readiness is a
-separate assessment from the baseline: it never converts into an OSPS level, and the catalog in
-[`opensource-controls/catalog.md`](../opensource-controls/catalog.md) never reads it.
+separate assessment from the baseline: it yields no OSPS level, and the catalog in
+[`opensource-controls/catalog.md`](../opensource-controls/catalog.md) does not read it.
 
 ## The assessed scope
 
@@ -15,7 +15,7 @@ shallow and whether every reachable object is present (`historyComplete`). Untra
 files are counted and never scanned (`untrackedScanned: false`); they are not part of what would be
 published, and they are not represented as history either.
 
-The route never fetches, never changes a ref, never writes to the target and never runs a target
+The route fetches nothing, changes no ref, writes nothing to the target and runs no target
 script: every git call, its own and the scanners', runs with `core.fsmonitor=false` and an empty
 hooks path. Scanner reports go to a disposable directory outside the target, deleted when the
 assessment ends; a scratch directory that resolves inside the target refuses the scanner
@@ -34,13 +34,13 @@ assessment ends; a scratch directory that resolves inside the target refuses the
 | `history-consent` | the owner's reviewed evidence file | the evidence names a state and a reviewer | `pr-consent-withheld` | blocker |
 | `provenance` | the owner's reviewed evidence file | the evidence names a state and a reviewer | `pr-provenance-derived` | blocker |
 
-No regular expression stands in for a secret scanner: without a supported one, `secrets` is
-`not-measured` (`pr-no-safe-scanner`), never clean. A scanner is refused, not run, when it is
+Only a supported scanner measures secrets: without one, `secrets` is
+`not-measured` (`pr-no-safe-scanner`). A scanner is refused, not run, when it is
 absent (`pr-scanner-absent`), its version cannot be read (`pr-scanner-version-unknown`) or lies
 outside the supported range (`pr-scanner-unsupported`). A run that times out, exits with an error or
 returns a payload outside the allowlisted schema is `pr-scanner-timeout`, `pr-scanner-failed` or
 `pr-scanner-malformed`, and the class stays unmeasured. `reuse` establishes attribution and license
-files only; it never establishes dependency compatibility or author consent.
+files only, not dependency compatibility or author consent.
 
 A tenant segment that names no organization (the vendor's own `marketplace`, `login` or `www`, and the
 documentation placeholders `org`, `example`, `contoso` and their kin) is not a finding; a `{org}` or
@@ -85,16 +85,15 @@ each leaves its class `not-measured`. The reviewer's name is checked, never echo
 | `1` | every class measured, at least one blocker or warning |
 | `2` | at least one class `not-measured`, `partial` or `refused`; measured findings are still returned |
 
-`grantsPublication` is always `false`. A clean exit describes the assessed scope; it is never an
-approval to change visibility. A repository with no commit, a path outside git or a path that is
+`grantsPublication` is always `false`: a clean exit describes the assessed scope and approves no change of visibility. A repository with no commit, a path outside git or a path that is
 not the repository root refuses every class (`pr-no-commits`, `pr-not-a-repository`,
 `pr-not-repository-root`).
 
 ## The report
 
 Every finding carries `code`, `class`, `severity`, `remediation`, `owner` and, where it applies, a
-`location` and a validated `commit`. Nothing else crosses from a scanner: no snippet, match,
-rule text, entropy value, scanner message, personal address or absolute path. A location is a
+`location` and a validated `commit`. Nothing else crosses from a scanner (snippets, matches,
+rule text, entropy values, scanner messages, personal addresses and absolute paths stay out). A location is a
 relative path only when every segment is plain and no run of twenty alphanumerics could be a
 value; otherwise it is `opaque:<sha256 prefix>`. At most fifty findings per code are returned;
 `truncated` counts the rest.
@@ -104,8 +103,7 @@ is named as the reason the assessment is incomplete.
 
 ## Disposition
 
-Every `pr-*` code is owner-only. The route and the command never remediate, never rewrite
-history, never rotate a credential and never publish. Each row's `remediation` names the owner's
+Every `pr-*` code is owner-only: remediation, history rewrite, credential rotation and publication are the owner's. Each row's `remediation` names the owner's
 route; the command hands back control and names itself again to reassess once the owner acts.
 
 | Code | Owner remediation |
@@ -123,6 +121,4 @@ route; the command hands back control and names itself again to reassess once th
 <!-- rationale -->
 
 Readiness is distinct from align because its failures are not repairable by writing a file: a
-secret in history stays public once pushed, and consent is a fact about people. Reporting an
-unmeasured category as a gap, rather than as clean, is what keeps a missing scanner from reading as
-a green light.
+secret in history stays public once pushed, and consent is a fact about people.

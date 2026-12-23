@@ -3,6 +3,7 @@
 `backend.create_spec`."""
 from __future__ import annotations
 
+import difflib
 import json
 import re
 import sys
@@ -16,12 +17,16 @@ from quenching.specs.commands.push import card_failures, card_warnings
 from quenching.specs.commands.scope import check_value
 from quenching.specs.config import (azure_workitemtype_retirement, load_config,
                                     resolve_subject, resolve_type_key)
+from quenching.specs.parse.epics import DECLARED_LEVELS
 from quenching.specs.parse import derive_info
 from quenching.specs.parse.edit import (MOJIBAKE_THRESHOLD, mojibake_words, split_section_stream,
+                                        stream_heading_names,
                                         upsert_section)
 from quenching.specs.parse.fields import (scalar_break, set_frontmatter_record,
                                           yaml_title_scalar)
 from quenching.specs.parse.sections import section_state
+from quenching.specs.parse.tasks import malformed_tasks_error
+from quenching.specs.parse.text import section_text
 from quenching.specs.schema import (DEFAULT_VERIFICATION, canonical_headings, capture_form,
                                     load_schema, section_guidance)
 
@@ -111,6 +116,14 @@ def cmd_new(args, root: str, out: Emitter) -> int:
             return 2
         complexity_record = {"complexity": args.complexity}
 
+    level = (getattr(args, "level", None) or "").strip()
+    if level and level not in DECLARED_LEVELS:
+        message = f"'{level}' is not a declarable level — only `epic` is; nothing was written"
+        out.emit(args.json, {"ok": False, "code": "sp-bad-level", "given": level,
+                             "levels": list(DECLARED_LEVELS), "message": message},
+                 f"refused: {message}")
+        return 2
+
     # The stdin stream — read once, decomposed and checked before the document exists at all.
     content = sys.stdin.read() if not sys.stdin.isatty() else ""
     blocks: list[tuple[str | None, str]] = []
@@ -129,14 +142,25 @@ def cmd_new(args, root: str, out: Emitter) -> int:
             return 2
         unresolved = [i for i, (h, _) in enumerate(blocks, 1) if h is None]
         if unresolved:
+            canon = canonical_headings(schema)
+            names = stream_heading_names(content)
+            stray = [names[i - 1] for i in unresolved if i - 1 < len(names)]
+            suggest = {}
+            for n in stray:
+                near = difflib.get_close_matches(n, canon, n=1, cutoff=0.4)
+                suggest[n] = near[0] if near else None
+            detail = "; ".join(
+                f"`{n}` is not canonical" + (f"; the closest is `{suggest[n]}`" if suggest[n] else "")
+                for n in stray)
+            msg = ("the stream carries a `## ` heading that is not one of the thirteen "
+                   f"canonical ones, at block(s) {', '.join(str(i) for i in unresolved)}"
+                   + (f": {detail}" if detail else ""))
             out.emit(args.json,
                      {"ok": False, "code": "sp-stray-heading", "source": "stream",
-                      "unresolvedBlocks": unresolved, "canonical": canonical_headings(schema),
-                      "message": "the stream carries a `## ` heading that is not one of the "
-                                 "thirteen canonical ones, at block(s) "
-                                 f"{', '.join(str(i) for i in unresolved)}"},
-                     f"error: non-canonical `## ` heading at stream block(s) "
-                     f"{', '.join(str(i) for i in unresolved)}")
+                      "unresolvedBlocks": unresolved, "heading": stray[0] if stray else None,
+                      "stray": stray, "suggest": suggest, "canonical": canon,
+                      "message": msg},
+                     f"error: {msg}")
             return 2
         carried = [h for h, _ in blocks]
         if len(set(carried)) != len(carried):
@@ -177,6 +201,9 @@ def cmd_new(args, root: str, out: Emitter) -> int:
     if type_key:
         close = body.index("\n---\n")
         body = body[:close] + f"\nworkItemType: {type_key}" + body[close:]
+    if level:
+        close = body.index("\n---\n")
+        body = body[:close] + f"\nlevel: {level}" + body[close:]
     for key, value in scope_keys:
         close = body.index("\n---\n")
         body = body[:close] + f"\n{key}: {value}" + body[close:]
@@ -187,16 +214,17 @@ def cmd_new(args, root: str, out: Emitter) -> int:
         # section's write invalidates the next one's line offsets.
         cur = derive_info({"phase": "plans"}, body)
         for heading, section_body in blocks:
-            block = (f"## {heading}\n\n{section_body.strip()}\n"
+            block = (f"## {heading}\n\n{section_text(heading, section_body)}\n"
                      if section_body.strip() else section_guidance(heading))
             body, _ = upsert_section(cur, heading, block)
             cur = derive_info({"phase": "plans"}, body)
     # The parent, by contrast, has no canonical-document counterpart to carry it in — it is
     # `azure-boards`-only, applied through the SAME `self.parent_id` the backend already
-    # reaffirms on every write (§2.4); a resolved subject here simply overrides the
-    # `defaultSubject` `open_azure_backend` applied when the backend was opened.
-    if subject and subject.get("parent") and hasattr(backend, "parent_id"):
-        backend.parent_id = subject["parent"]
+    # reaffirms on every write (§2.4). It is set around the create alone, below: a server keeps
+    # the backend between commands, and the next write to another spec must not inherit it.
+    parent = subject.get("parent") if subject and hasattr(backend, "parent_id") else None
+    if malformed := malformed_tasks_error({"text": body}, "nothing was written"):
+        return out.emit_err(args.json, malformed)
     card_args = {}
     if getattr(args, "card", None) is not None:
         if not hasattr(backend, "read_card"):
@@ -210,12 +238,24 @@ def cmd_new(args, root: str, out: Emitter) -> int:
         item = backend.read_card(args.card)
         cur = derive_info({"phase": "plans"}, body)
         if item["body"].strip() and section_state(cur["sections"], "Problem") != "filled":
-            body, _ = upsert_section(cur, "Problem", f"## Problem\n\n{item['body'].strip()}\n")
+            body, _ = upsert_section(
+                cur, "Problem", f"## Problem\n\n{section_text('Problem', item['body'])}\n")
+        if malformed := malformed_tasks_error({"text": body}, "nothing was written"):
+            malformed["message"] += ("; or send your own `## Problem` on stdin, which replaces "
+                                     "the text of the adopted item")
+            return out.emit_err(args.json, malformed)
         card_args = {"card": args.card}
     if backend.name == "git":
         # A capture is a local pending write; the push belongs to the sync point, not to it.
         card_args["push"] = False
-    path = backend.create_spec("plans", body, **card_args)
+    if parent:
+        held, backend.parent_id = backend.parent_id, parent
+    synced = getattr(backend, "last_sync", None)
+    try:
+        path = backend.create_spec("plans", body, **card_args)
+    finally:
+        if parent:
+            backend.parent_id = held
     # The provider-native id is the locator's trailing number (issue or work-item URL); a
     # caller chaining `validate --spec <id>` must not have to parse the URL to get it.
     id_match = re.search(r"(\d+)(?:\.md)?/?(?:[?#].*)?$", path or "")
@@ -227,9 +267,10 @@ def cmd_new(args, root: str, out: Emitter) -> int:
     target = f"--spec {spec_id}" if spec_id is not None else "--spec <id>"
     next_step = (f"cq specs validate {target}" if wrote
                  else "write ## Problem, then continue with the provider-native spec ID")
-    # The sync that wrote the spec may have carried other pending specs whose card could not
-    # follow: the spec exists either way, so that is a warning beside it, never a failure.
-    failures = card_failures(backend)
+    # A creation that synced may have carried other pending specs whose card could not follow: the
+    # spec exists either way, so that is a warning beside it, never a failure. A server keeps the
+    # backend between commands, so an earlier command's sync is told apart and left out.
+    failures = card_failures(backend, synced)
     out.emit(args.json,
              {"ok": True, "id": spec_id, "title": title, "verification": policy,
               "workItemType": type_key,

@@ -27,6 +27,15 @@ ASSET_DIR = os.path.normpath(os.path.join(HERE, "..", "..", "..", "specs"))
 VERIFICATION_POLICIES = ("per-task", "per-section", "end-of-plan")
 DEFAULT_VERIFICATION = "per-section"
 OUTCOMES = ("done", "abandoned")
+
+
+def is_done(fm: dict) -> bool:
+    """Whether an archived spec delivered: `outcome: done`, or no outcome beside a `merge`
+    record (a PR the provider closed archives the spec that way). `abandoned` never is."""
+    outcome = str(fm.get("outcome") or "").strip()
+    return outcome == "done" or (not outcome and bool(fm.get("merge")))
+
+
 # The four strategies `/quenching-specs conclude` offers. Two of them create no merge commit, so the
 # record has no subject to name and carries an explicit none instead — a fact about the
 # strategy, not a gap in the record.
@@ -52,11 +61,11 @@ DEFAULT_SCHEMA: dict = {
     "frontmatter": {
         "required": ["title", "date"],
         "optional": ["verification", "card", "priority", "refined", "approved", "branch", "pr", "reviewed",
-                     "merge", "buildCost", "run", "swept", "outcome", "workItemType", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "classOfService", "due", "costOfDelay"],
+                     "merge", "buildCost", "run", "swept", "released", "testCost", "integrationDecision", "outcome", "workItemType", "level", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "milestones", "classOfService", "due", "costOfDelay"],
         "verification": list(VERIFICATION_POLICIES),
         "outcome": list(OUTCOMES),
         "records": {
-            "card": {"fields": ["number"], "writtenBy": "create", "writeOnce": True},
+            "card": {"fields": ["number", "provider"], "writtenBy": "create", "writeOnce": True},
             "priority": {"fields": ["level", "criticality", "complexity", "date"],
                          "writtenBy": "triage", "writeOnce": False, "label": "spec:ranked",
                          "complexity": {"levels": ["low", "medium", "high", "xhigh"],
@@ -91,6 +100,17 @@ DEFAULT_SCHEMA: dict = {
                     "writtenBy": "spec-runner", "writeOnce": False},
             "swept": {"fields": ["captured", "declined", "date"],
                       "writtenBy": "conclude", "writeOnce": False},
+            "released": {"fields": ["date", "version"],
+                         "writtenBy": "git:promote", "writeOnce": False},
+            "testCost": {"fields": ["currency", "threshold", "estimated", "actual", "cuts",
+                                    "verdict", "by", "date"],
+                         "verdict": {"levels": ["pass", "stop", "unknown"]},
+                         "by": {"levels": ["human", "human-in-context", "session"]},
+                         "writtenBy": "git:release", "writeOnce": False},
+            "integrationDecision": {"fields": ["decision", "until", "by", "date"],
+                                    "decision": {"levels": ["include", "revert", "defer"]},
+                                    "by": {"levels": ["human", "human-in-context", "session"]},
+                                    "writtenBy": "po, or git:revert", "writeOnce": False},
             "costOfDelay": {"fields": ["business", "time", "risk", "size", "date"],
                             "writtenBy": "triage", "writeOnce": False,
                             "business": {"levels": ["1", "2", "3", "5", "8", "13", "20"]},
@@ -358,7 +378,8 @@ verification: <VERIFICATION>
        - [ ] S2 Migration — spec: #2139 — after: S1
 
      A spec with at least one spec item is a COMPOSITE and needs no `workItemType: epic`.
-     `### N.` headings are waves: one wave is a feature, more than one is an epic. A
+     `### N.` headings are waves and take no part in the level: a composite is a feature, and
+     only `level: epic` declares an epic. A
      composite may be a member of another, and a spec may belong to several. Its items'
      state is derived from the members and never ticked here (`.agents/quenching/bin/cq specs link add|remove`).
 

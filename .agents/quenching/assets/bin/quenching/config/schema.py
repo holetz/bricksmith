@@ -16,7 +16,9 @@ Scope says which layer may hold the key:
 """
 from __future__ import annotations
 
-from quenching.config.autonomy import COMPLEXITY, DEFAULTS as AUTONOMY, MERGE
+import re
+
+from quenching.config.autonomy import COMPLEXITY, DEFAULTS as AUTONOMY, EXECUTE_VIA, MERGE
 from quenching.config.ci import DEFAULTS as CI, ENFORCE as CI_ENFORCE
 from quenching.config.host import DEFAULTS as WORK_HOST
 from quenching.session.commands.context import BUDGETS
@@ -38,6 +40,7 @@ CATEGORIES = (
     ("components", "Skills and components", "Skills e componentes"),
     ("cache", "Prompt cache", "Cache de prompt"),
     ("quota", "Subscription quota", "Cota da assinatura"),
+    ("portal", "Project portal", "Portal do projeto"),
 )
 
 SLOTS = {"min": 4, "max": 12, "waitMinutes": 30, "pollSeconds": 30, "setupIdempotent": False}
@@ -83,6 +86,12 @@ _k("shared.worktreeSetup", "string", None, "worktrees", "project", "cq git workt
 _k("shared.sharedPaths", "paths", [], "worktrees", "project", "cq git worktree link",
    ("Shared paths", "Repo-relative paths linked into every worktree from one store."),
    ("Caminhos compartilhados", "Caminhos ligados em todo worktree a partir de um só lugar."))
+_k("shared.workArea", "string", None, "worktrees", "project",
+   "cq git workarea, cq git worktree link, cq specs handoff write",
+   ("Work area", "Repo-relative folder for agents' temporary files, by subject; shared by every "
+                 "worktree."),
+   ("Área de trabalho", "Pasta dos arquivos temporários dos agentes, por assunto; compartilhada "
+                        "por todo worktree."))
 _k("shared.regenerablePaths", "paths", [], "worktrees", "project",
    "cq git worktree retire / release, cq git stale",
    ("Regenerable paths", "Ignored paths that may be discarded with a worktree (caches)."),
@@ -149,6 +158,12 @@ _k("shared.autonomy.claimMinutes", "integer", AUTONOMY["claimMinutes"], "autonom
    ("Spec claim validity (minutes)", "How long a build's reservation of a spec lasts unrenewed."),
    ("Validade da reserva (minutos)", "Quanto dura a reserva de uma spec sem renovação."),
    minimum=1)
+_k("shared.autonomy.executeVia", "enum", AUTONOMY["executeVia"], "autonomy", "either",
+   "/quenching-specs execute",
+   ("Execute via", "session: a single-spec execute runs in the main session; runner: it launches "
+    "the spec-runner and relays its report."),
+   ("Execute via", "session: o execute de spec única roda na sessão principal; runner: lança o "
+    "spec-runner e repassa o relatório dele."), choices=list(EXECUTE_VIA))
 _k("shared.contextBudgets.main", "integer", BUDGETS["main"], "autonomy", "machine",
    "cq components session context", ("Main session budget", "Tokens the main session plans around."),
    ("Orçamento da sessão principal", "Tokens que a sessão principal considera."), minimum=1)
@@ -186,6 +201,35 @@ _k("shared.git.releaseBranch", "string", None, "git", "project",
     "main. Must differ from the integration branch."),
    ("Branch primária", "Onde o release fica; ausente: origin/HEAD, depois init.defaultBranch, "
     "depois main. Deve diferir da branch de integração."))
+_k("shared.git.promotion", "enum", "merge", "git", "project",
+   "cq git base, cq git inventory, cq git promotion-branch, /quenching-git promote and the "
+   "guard-shell hook",
+   ("Promotion to the primary", "merge: /quenching-git promote merges the whole integration "
+    "branch into the primary; selective: it cherry-picks only the chosen specs onto a promotion "
+    "branch cut from the primary. selective needs shared.git.integrationBranch."),
+   ("Promoção para a primária", "merge: o /quenching-git promote leva a branch de integração "
+    "inteira à primária por merge; selective: aplica por cherry-pick só as specs escolhidas numa "
+    "branch de promoção cortada da primária. selective exige shared.git.integrationBranch."),
+   choices=["merge", "selective"])
+_k("shared.git.generated", "strings", None, "git", "project", "cq git promotion-branch",
+   ("Generated files", "Globs of files a command regenerates; a selective promotion keeps the "
+    "branch's version on a conflict there and regenerates them in the same commit. Unset: "
+    "nothing is regenerated."),
+   ("Arquivos gerados", "Globs de arquivos que um comando regenera; a promoção seletiva fica com "
+    "a versão da branch num conflito neles e os regenera no mesmo commit. Ausente: nada é "
+    "regenerado."))
+_k("shared.git.regenerate", "string", None, "git", "project", "cq git promotion-branch",
+   ("Regenerate command", "The command that rewrites shared.git.generated, run without a shell "
+    "at the repository root, with a timeout, by a selective promotion. Unset: nothing runs."),
+   ("Comando de regeneração", "O comando que reescreve shared.git.generated, rodado sem shell na "
+    "raiz do repositório, com timeout, pela promoção seletiva. Ausente: nada roda."))
+_k("shared.git.hotfix", "object", None, "git", "project", "cq git hotfix-checks",
+   ("Hotfix preflight", "Object with `preflight`, a list of `{paths, run}`: when a hotfix touches "
+    "a `paths` glob, its `run` command is announced to the agent before the PR to the primary; "
+    "`cq` never executes it. Unset: nothing is announced."),
+   ("Preflight do hotfix", "Objeto com `preflight`, uma lista de `{paths, run}`: quando um hotfix "
+    "toca um glob de `paths`, o comando `run` é anunciado ao agente antes do PR para a primária; o "
+    "`cq` nunca o executa. Ausente: nada é anunciado."))
 _k("shared.git.branchPattern", "string", None, "git", "project", "the guard-shell hook",
    ("Branch name pattern", "Regex a new branch name must match; the guard-shell hook warns on a "
     "branch created outside it. Unset: nothing is judged."),
@@ -215,6 +259,15 @@ _k("shared.git.protectBranches", "boolean", False, "git", "project",
    ("Proteger branches longas", "Os hooks enviados recusam commit direto nas branches de "
     "integração, release e do store de specs, e push que atualize a integração ou a release; "
     "QUENCHING_RELEASE=1 libera o release na branch de release."))
+_k("shared.git.testRequired", "object", None, "git", "project", "the commit-msg githook",
+   ("Require a test beside the code", "Object with `code` and `tests` (glob lists) and `mode` "
+    "(`warn`, the default, or `block`). On a plan/ branch, the shipped commit-msg hook judges a "
+    "task commit whose staged files touch a `code` glob and no `tests` glob: `warn` prints the "
+    "remediation, `block` refuses. Unset: nothing is judged."),
+   ("Exigir teste junto do código", "Objeto com `code` e `tests` (listas de globs) e `mode` "
+    "(`warn`, o padrão, ou `block`). Num ramo plan/, o hook commit-msg enviado julga o commit de "
+    "task cujo staged toca um glob de `code` e nenhum de `tests`: `warn` imprime a remediação, "
+    "`block` recusa. Ausente: nada é julgado."))
 # — Skills and components —
 _k("shared.components.usageWindowDays", "integer", 60, "components", "either",
    "cq components status",
@@ -243,6 +296,16 @@ _k("shared.cache.costStyle", "enum", CACHE_BAR["costStyle"], "cache", "either",
    ("Show cost as", "dollars at list price, or times more than a normal message."),
    ("Mostrar custo como", "dólares a preço de tabela, ou quantas vezes mais que uma mensagem normal."),
    choices=list(COST_STYLES))
+_k("shared.cache.autoCompactMinutes", "integer", CACHE_BAR["autoCompactMinutes"], "cache", "machine",
+   "quenching-cache plugin (OpenCode)",
+   ("Auto-compact lead (minutes)", "How early before a 1-hour cache expires an idle chat is compacted; 0 turns it off."),
+   ("Compactação automática (minutos)", "Quanto antes de expirar o cache de 1 hora um chat ocioso é compactado; 0 desliga."),
+   minimum=0)
+_k("shared.cache.autoCompactMinTokens", "integer", CACHE_BAR["autoCompactMinTokens"], "cache", "either",
+   "quenching-cache plugin (OpenCode)",
+   ("Auto-compact minimum (tokens)", "A chat smaller than this is never compacted automatically."),
+   ("Mínimo para compactar (tokens)", "Um chat menor que isto nunca é compactado automaticamente."),
+   minimum=0)
 # — Subscription quota (the quenching-quota band) —
 _k("shared.quota.warnPercent", "integer", QUOTA_BAR["warnPercent"], "quota", "either",
    "quenching-quota plugin",
@@ -284,18 +347,55 @@ _k("specs.cardAt", "enum", None, "specs", "project", "the card layer",
 _k("specs.artifactLanguage", "string", None, "specs", "project", "cq specs",
    ("Artifact language", "The language spec documents are written in."),
    ("Idioma dos artefatos", "O idioma em que as specs são escritas."))
-_k("specs.chat.model", "string", "sonnet", "specs", "either", "the portal's --chat",
-   ("Portal chat model", "The model answering in the portal chat."),
-   ("Modelo do chat do portal", "O modelo que responde no chat do portal."))
-_k("specs.chat.budgetUsd", "number", 0.5, "specs", "either", "the portal's --chat",
-   ("Portal chat budget (USD)", "Spend cap for one portal chat."),
-   ("Orçamento do chat (USD)", "Teto de gasto de um chat do portal."), minimum=0)
-_k("specs.chat.timeoutSeconds", "integer", 300, "specs", "either", "the portal's --chat",
-   ("Portal chat timeout (seconds)", "How long one chat answer may take."),
-   ("Tempo limite do chat (segundos)", "Quanto uma resposta do chat pode levar."), minimum=1)
 _k("specs.estimate.writeOnly", "paths", [], "specs", "project", "cq specs estimate",
    ("Write-only paths", "Generated or tool-edited paths the estimate lists but never counts."),
    ("Caminhos só de escrita", "Caminhos gerados ou editados por ferramenta que a estimativa lista e não conta."))
+_k("specs.release.testCost", "object", None, "specs", "project", "cq specs test-cost",
+   ("Test-cost gate", "The estimator, the optional actual-cost reader, the total threshold and "
+                      "its currency, run before a release; edit in the file."),
+   ("Trava de custo dos testes", "O estimador, o leitor opcional do custo real, o limite total "
+                                 "e a moeda, rodados antes de um release; edite no arquivo."))
+_k("specs.release.testIndex", "string", None, "specs", "project", "cq specs test-cost",
+   ("Test index", "Repo-relative path, with {id}, of the file listing one spec's tests."),
+   ("Índice de testes", "Caminho no repositório, com {id}, do arquivo que lista os testes de "
+                        "uma spec."))
+_k("specs.release.maxAgeDays", "integer", None, "specs", "project", "cq specs flow, context, doctor",
+   ("Max age on integration", "Days a done spec may wait on the integration branch before the "
+                              "alert; absent, no alert."),
+   ("Idade máxima na integração", "Dias que uma spec pronta pode esperar na integração antes do "
+                                  "alerta; ausente, sem alerta."), minimum=1)
+_k("specs.release.cadence", "object", None, "specs", "project", "cq specs flow, context",
+   ("Release cadence", "`{days, anchor}`: a release is due every `days` days from the `anchor` "
+                       "date; a reminder, never a release. Edit in the file."),
+   ("Cadência do release", "`{days, anchor}`: um release é esperado a cada `days` dias desde a "
+                           "data `anchor`; lembrete, nunca um release. Edite no arquivo."))
+_k("specs.release.window", "object", None, "specs", "project",
+   "cq git window show, open, check, pr merge",
+   ("Release window", "`open` and `close`: the commands the release flow announces, never run by "
+                      "cq; `ignore`: globs of shared files the window does not compare. Edit in "
+                      "the file."),
+   ("Janela do release", "`open` e `close`: os comandos que o flow do release anuncia, nunca "
+                         "executados pelo cq; `ignore`: globs dos arquivos compartilhados que a "
+                         "janela não compara. Edite no arquivo."))
+_k("specs.release.executorRoot", "string", None, "specs", "project", "cq git release status",
+   ("Release executor folder", "Repo-relative path, with {id}, where the release flow writes the "
+                               "executor of the consolidated tests."),
+   ("Pasta do executor do release", "Caminho no repositório, com {id}, onde o flow do release "
+                                    "grava o executor dos testes consolidados."))
+_k("specs.release.run", "string", None, "specs", "project", "cq git release status",
+   ("Release test command", "The command the release flow announces to run the executor; cq never "
+                            "runs it."),
+   ("Comando dos testes do release", "O comando que o flow do release anuncia para rodar o "
+                                     "executor; o cq nunca o executa."))
+_k("specs.release.publish", "boolean", None, "specs", "project", "cq git release status",
+   ("Publish stage", "Whether a release writes the changelog entry and the tag; absent, only "
+                     "when CHANGELOG.md exists."),
+   ("Estágio publicar", "Se um release grava a entrada do changelog e a tag; ausente, só quando "
+                        "o CHANGELOG.md existe."))
+_k("specs.release.workItemType", "string", None, "specs", "project", "cq git release status",
+   ("Release spec type", "The work item type of the release spec; absent, the target's default."),
+   ("Tipo da spec de release", "O tipo de item de trabalho da spec de release; ausente, o padrão "
+                               "do alvo."))
 for _name, _en, _pt in (
         ("azureStates", "Azure states", "Estados do Azure"),
         ("azurePlacement", "Azure placement", "Posicionamento no Azure"),
@@ -306,7 +406,6 @@ for _name, _en, _pt in (
         ("people", "People", "Pessoas"),
         ("teams", "Teams", "Times"),
         ("areas", "Areas", "Áreas"),
-        ("iterations", "Iterations", "Iterações"),
         ("milestones", "Milestones", "Marcos"),
         ("classesOfService", "Classes of service", "Classes de serviço"),
         ("flow", "Flow and forecast", "Fluxo e previsão"),
@@ -376,6 +475,10 @@ _k("shared.dispatch", "object", None, "ops", "project", "cq deploy",
    ("Hook dispatcher", "The PreToolUse timeout of the hook dispatcher and the repository's own hook bodies it runs in the same process (PreToolUse, PostToolUse, SessionStart, Stop or SubagentStop), each with an optional `if` list of permission rules; edit in the file."),
    ("Despachante de hooks", "O timeout do PreToolUse do despachante de hooks e os corpos de hook do próprio repositório que ele roda no mesmo processo, cada um com uma lista `if` opcional de regras de permissão; edite no arquivo."))
 
+_k("shared.opencodeModels", "object", None, "ops", "project", "cq deploy",
+   ("OpenCode model pins", "Maps each source model band (`opus`, `sonnet`) to the host's `providerID/modelID`; cq deploy writes it as `model:` in `.opencode/agents/` so a worker does not inherit the caller's model, and warns when a band has no entry. Edit in the file."),
+   ("Pins de modelo no OpenCode", "Mapeia cada faixa de modelo da fonte (`opus`, `sonnet`) para o `providerID/modelID` do host; o cq deploy escreve como `model:` em `.opencode/agents/` para o worker não herdar o modelo do chamador, e avisa quando uma faixa não tem entrada. Edite no arquivo."))
+
 _k("shared.projections", "strings", [], "ops", "project", "cq deploy",
    ("Client projections", "The client file families cq deploy writes from the same source; `github` writes `.github/agents/`, `.github/instructions/` and `.github/workflows/copilot-setup-steps.yml`, and seeds `REVIEW.md`."),
    ("Projeções por cliente", "As famílias de arquivos por cliente que o cq deploy escreve da mesma fonte; `github` escreve `.github/agents/`, `.github/instructions/` e `.github/workflows/copilot-setup-steps.yml`, e semeia o `REVIEW.md`."))
@@ -387,6 +490,24 @@ _k("shared.okfValidate.warnAsError", "boolean", False, "knowledge", "either",
 _k("shared.okfValidate.ignoreGlobs", "strings", [], "knowledge", "either",
    "cq knowledge validate", ("Ignored globs", "Paths the knowledge validation skips."),
    ("Globs ignorados", "Caminhos que a validação do conhecimento pula."))
+
+# — Project portal —
+_k("shared.portal.brand.logo", "string", None, "portal", "project", "cq portal serve",
+   ("Portal logo", "Repo-relative path of an SVG or PNG of up to 256 KB, drawn for a dark "
+                   "background; without it the portal shows the name."),
+   ("Logo do portal", "Caminho no repositório de um SVG ou PNG de até 256 KB, desenhado para fundo "
+                      "escuro; sem ele o portal mostra o nome."))
+_k("shared.portal.brand.name", "string", None, "portal", "project", "cq portal serve",
+   ("Portal name", "The name the portal shows and the logo's alternative text; without it, the "
+                   "project folder."),
+   ("Nome no portal", "O nome que o portal mostra e o texto alternativo da logo; sem ele, a pasta "
+                      "do projeto."))
+_k("shared.portal.brand.accent", "string", None, "portal", "project", "cq portal serve",
+   ("Portal accent color", "`#rrggbb`: the main action and what waits for a person; the portal "
+                           "picks the text color over it. Without it, the default blue."),
+   ("Cor de destaque do portal", "`#rrggbb`: a ação principal e o que espera uma pessoa; o portal "
+                                 "escolhe a cor do texto sobre ela. Sem ela, o azul padrão."),
+   pattern=r"#[0-9a-fA-F]{6}", example="#2456d6")
 
 REGISTRY: dict[str, dict] = {entry["key"]: entry for entry in _ENTRIES}
 
@@ -430,9 +551,11 @@ def unknown_leaves(document: dict) -> list[str]:
     the keys `cq specs` reads from its merged `shared`+`specs` view, or under `specs.store`.
     Top-level keys are left to `unknownKeys`, which the envelope already reports."""
     from quenching.common.config import NAMESPACES
-    from quenching.specs.config import BRANCH_CONFIG_KEYS, CONFIG_KEYS   # deferred: specs imports config
+    from quenching.specs.config import (BRANCH_CONFIG_KEYS, CONFIG_KEYS,   # deferred: specs
+                                        REMOVED_KEYS)                    # imports config
 
-    merged = (set(CONFIG_KEYS) - {"backend"}) | set(BRANCH_CONFIG_KEYS)
+    # A removed key (spec 2613) is `doctor`'s own `sp-iterations-removed`, never a second finding.
+    merged = (set(CONFIG_KEYS) - {"backend"}) | set(BRANCH_CONFIG_KEYS) | set(REMOVED_KEYS)
     out: list[str] = []
     for name in NAMESPACES:
         block = document.get(name)
@@ -489,6 +612,8 @@ def validate(key: str, value) -> tuple[object, str | None]:
         return None, f"{key} is one of: {', '.join(spec['choices'])}"
     elif kind in ("string", "prose") and not (isinstance(value, str) and value.strip()):
         return None, f"{key} takes a non-empty string"
+    elif "pattern" in spec and not re.fullmatch(spec["pattern"], value):
+        return None, f"{key} takes a value like {spec['example']}"
     elif kind in ("paths", "strings") and not (
             isinstance(value, list) and all(isinstance(i, str) and i for i in value)):
         return None, f"{key} takes a list of non-empty strings"

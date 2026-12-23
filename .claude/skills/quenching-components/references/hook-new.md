@@ -69,13 +69,29 @@ hook's block, preserve everything else including hooks the plugin does not own.
 
 ### 7. Verify the wiring
 ```bash
-python3 -m json.tool .claude/settings.json          # the merge left valid JSON
-echo '{"hook_event_name":"<other>"}' | python3 .claude/hooks/<name>.py   # fast path → {}
+python3 - <<'PY'
+import json, os, subprocess
+wired = json.load(open(".claude/settings.json", encoding="utf-8"))["hooks"]   # the merge left valid JSON
+commands = [h["command"] for groups in wired.values() for g in groups for h in g["hooks"]
+            if "/<name>.py" in h.get("command", "")]
+assert commands, "no wiring names <name>.py"
+payloads = ['{"hook_event_name":"<other>"}', '<one matching payload>']
+root = os.getcwd()
+for command in commands:
+    for payload in payloads:
+        for cwd in (root, os.path.join(root, ".claude", "hooks")):   # the root, then a subfolder
+            run = subprocess.run(command, shell=True, cwd=cwd, input=payload, text=True, capture_output=True,
+                                 env={**os.environ, "CLAUDE_PROJECT_DIR": root})
+            print(os.path.relpath(cwd, root), run.returncode, run.stdout.strip(), run.stderr.strip())
+PY
 ```
-Then feed one **matching** synthetic payload and confirm the finding fires with the chosen
-action. A frontmatter wiring is checked with `components_read(verb="lint", path=<owning-command>)`
-instead. **Done when:** the fast path prints `{}`, the matching payload fires, and the wiring
-parses.
+It runs the **wired command**, not the script alone: the path in the wiring is what breaks outside
+the root. The first payload prints `{}`, the matching one the finding with the chosen action, and
+each prints the same from both directories. An empty output means the guard did not find the script:
+fix the path. For a frontmatter wiring, set `commands` to a list holding its `command:` value and drop
+the `wired` line, then run `components_read(verb="lint", path=<owning-command>)`.
+**Done when:** from the root and from the subfolder alike, the fast path prints `{}` and the
+matching payload fires, and the wiring parses.
 
 ### 8. OKF tail and report
 Bundle present: write the rule if planned, per
@@ -85,12 +101,9 @@ the exact line that enables it. **Done when:** the report states the cost claim.
 
 ## Invariants
 
-- Never write before the single OK; a declined plan leaves the repo untouched.
-- Never overwrite `settings.json` or an existing hook — MERGE; never delete a hook without
-  the human stating it is obsolete.
+- Merge into `settings.json` and existing hooks; delete a hook only when the human states it is obsolete.
 - Never default to `block` — the action is the human's explicit choice, and an intrusive
   rule ships disabled.
 - Never wire a `prompt`/`agent` handler onto a tool event without its stated reason
   (`sk-hook-llm-frequent`).
 - Never install an unmatched tool-event hook without its stated reason (`sk-hook-unmatched`).
-- Never hand this command file `context: fork` — the plan gate is mid-flow.

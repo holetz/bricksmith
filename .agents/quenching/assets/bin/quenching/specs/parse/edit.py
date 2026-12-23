@@ -10,7 +10,8 @@ from quenching.specs.parse.handoff import (current_handoff_section, parse_handof
                                            task_section_title)
 from quenching.specs.parse.sections import section_spans
 from quenching.specs.parse.tasks import parse_tasks
-from quenching.specs.parse.text import FENCE_RE, HEADING_RE, body_after_frontmatter, split_lines
+from quenching.specs.parse.text import (FENCE_RE, HEADING_RE, body_after_frontmatter, section_text,
+                                        split_lines)
 from quenching.specs.schema import canonical_headings, section_guidance
 
 
@@ -104,6 +105,26 @@ def split_section_stream(text: str, candidates: list[str]) -> list[tuple[str | N
     return [(h, "\n".join(b).strip("\n")) for h, b in zip(heads, bodies)]
 
 
+def stream_heading_names(text: str) -> list[str]:
+    """The raw text of every unfenced `## ` heading of a stream, in order — the names
+    `split_section_stream` drops when a block resolves to `None`, so a refusal can say them."""
+    names: list[str] = []
+    fence: str | None = None
+    for line in split_lines(text):
+        m = FENCE_RE.match(line)
+        if m:
+            mark = m.group(1)
+            if fence is None:
+                fence = mark[0] * len(mark)
+            elif mark[0] == fence[0] and len(mark) >= len(fence):
+                fence = None
+        elif fence is None:
+            h = HEADING_RE.match(line)
+            if h and len(h.group(1)) == 2:
+                names.append(h.group(2).strip())
+    return names
+
+
 def nested_heading(text: str) -> str | None:
     """The first unfenced `## ` line of a text, or None — the line that, spliced into a document,
     would open a section the writer never named. Same fence rule `parse_sections` holds."""
@@ -177,6 +198,17 @@ def mojibake_words(text: str) -> list[str]:
     words = " ".join(prose).split()
     return [w for w in words
             if _MOJIBAKE_WORD.search(w) and not any(c in w for c in ("://", "=", "&"))]
+
+
+def new_mojibake_words(text: str, stored: str) -> list[str]:
+    """`mojibake_words` of the lines `text` adds or changes against the `stored` document.
+
+    A line the spec already holds byte for byte was accepted when it was written (or predates the
+    check), so carrying it back unchanged — as an append to an approved `## Tasks` must — is not a
+    new loss in the pipe. Only the lines that are new or changed are read."""
+    held = {ln.strip() for ln in split_lines(stored)}
+    fresh = [ln for ln in split_lines(text) if ln.strip() not in held]
+    return mojibake_words("\n".join(fresh) + "\n")
 
 
 def whole_body(content: str, heading: str) -> tuple[str, str | None]:
@@ -290,13 +322,18 @@ def write_handoff_block(info: dict, scope: str, body: str) -> tuple[str, str]:
         global_text = parsed["global"].strip("\n")
         title = next((b["title"] for b in parsed["blocks"] if b["section"] == n),
                      None) or task_section_title(body_text, n) or str(n)
-        blocks = [dict(b, body=new_body) if b["section"] == n else b
-                 for b in parsed["blocks"]]
-        if not any(b["section"] == n for b in parsed["blocks"]):
-            blocks = blocks + [{"section": n, "title": title, "body": new_body}]
+        blocks, placed = [], False
+        for b in parsed["blocks"]:
+            if b["section"] != n:
+                blocks.append(b)
+            elif not placed:      # a repeated `### n.` would only repeat the new body
+                blocks.append(dict(b, body=new_body))
+                placed = True
+        if not placed:
+            blocks.append({"section": n, "title": title, "body": new_body})
 
     parts = [global_text] if global_text else []
     parts += [f"### {b['title']}\n\n{b['body'].strip(chr(10))}" for b in blocks]
-    section_text = "\n\n".join(p for p in parts if p.strip())
-    block = f"## Handoff\n\n{section_text}\n" if section_text else section_guidance("Handoff")
+    whole = section_text("Handoff", "\n\n".join(p for p in parts if p.strip()))
+    block = f"## Handoff\n\n{whole}\n" if whole else section_guidance("Handoff")
     return upsert_section(info, "Handoff", block)

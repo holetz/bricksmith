@@ -1,6 +1,6 @@
 # The execution profile — strategic capability use, priced
 
-Every the host lever a command, agent, or hook may use, each stated three ways: what it
+Every host lever a command, agent, or hook may use, each stated three ways: what it
 buys, what it costs, and the default. Thresholds and finding codes live in `.agents/quenching/bin/cq components` and
 `docs/standards/automation/skills.md` — this file names the code, never the number.
 
@@ -32,10 +32,6 @@ Read every lever below against this table: name what it buys and which row it ch
 A quality gain charged to the always-on or
 per-event rows is paid by every iteration in the repo, including the ones it never helps.
 
-A validation hook that runs on the whole session
-buys its quality gain at the price of every iteration in the project — including every
-iteration that touches nothing it validates.
-
 ## The default profile
 
 **Fonte:** <https://code.claude.com/docs/en/skills>. Campos de frontmatter de skill conforme a tabela de referência da página; sem versão declarada; Conferido em 2026-10-11 contra the host 2.1.296.
@@ -48,7 +44,6 @@ A minted command starts with **all levers off**:
 - `allowed-tools` scoped to what the steps run (`sk-unscoped-bash` otherwise);
 - default invocation — no `user-invocable`, no `disable-model-invocation`, no `paths`.
 
-This profile costs one description and nothing else, and most commands never need more.
 Each departure is chosen at mint against the section that owns it, and the reason travels
 into the plan (§The profile is part of the plan). "It might help" is not a reason;
 "step 3 greps the whole repo and only the summary matters" is.
@@ -71,15 +66,13 @@ result.
    main context forever;
 3. only the **summary** matters — the caller needs the report, not the trail.
 
-Read-only status views, audits, research sweeps, and log analyses are the home cases. The
-main conversation pays one invocation line and one result instead of the whole trail.
+Read-only status views, audits, research sweeps, and log analyses are the home cases.
 
 **When it is a trap:**
 
 - **Any mid-flow gate.** A forked context cannot present a plan and wait for the OK, and
   cannot ask the user a question. `context: fork` beside an `AskUserQuestion` grant is
-  incoherent by construction — `sk-fork-gate`, an error. This is the standing rule this
-  plugin applies to its own sweeps, generalized.
+  incoherent by construction — `sk-fork-gate`, an error.
 - **Work that needs the conversation.** The fork starts blank; a command that reacts to what
   was just discussed forks away exactly the context it runs on.
 - **Small tasks.** A fork costs a fresh context build on a cold cache; a two-tool-call
@@ -209,21 +202,19 @@ no-match*. A hook that cannot state that line is not ready to install.
 **A handler whose script may not be installed guards its own absence.** `python3 <missing-file>`
 exits **2**, and exit 2 is the hook protocol's *error* code — on `PostToolUse` it feeds stderr
 back as a failure. Lead with the guard, and keep the checker's own exit code
-rather than swallowing it:
+rather than swallowing it. `<path>` starts at `$CLAUDE_PROJECT_DIR/`: a hook runs in the session's
+current directory, and a relative path makes the guard skip the check from any subfolder:
 
 ```yaml
 command: 'test -f "<path>" || exit 0; python3 "<path>"'
 ```
 
-`… || true` is the wrong shape. The
-rule is one-directional: a **missing** handler is a no-op, a **failing** one still reports.
+A **missing** handler is a no-op, a **failing** one still reports.
 
 <!-- rationale -->
-So a hook pointing at a tool some other command merely *offers* to install
-turns every matched tool call into a reported error in exactly the repos that declined the offer,
-and it does so where nobody wired it.
-
-`… || true` hides the handler's real failures alongside its absence.
+A hook pointing at a tool some other command merely *offers* to install turns every matched tool
+call into a reported error in the repos that declined the offer; `… || true` hides the handler's
+real failures alongside its absence.
 
 ## Invocation-surface controls — what each costs
 
@@ -239,9 +230,7 @@ price of each control:
 - **`user-invocable: false`** hides the `/` entry; the model can still fire it and its
   description **still loads**. This is a routing control, not a cost control.
 - **`paths:`** binds *autonomous* firing to glob patterns — the model reaches for the
-  command only when the files in play match. The natural reinforcement for a domain-bound
-  command: `/communications:teams:create` with `paths: ["communications/teams/**"]` stops
-  costing spurious-invocation risk everywhere else in the repo. Typed invocation is
+  command only when the files in play match. Typed invocation is
   unaffected.
 
 ## Dynamic context — pay at render, not in turns
@@ -264,8 +253,7 @@ Two bounds keep it a lever instead of a leak:
 
 `${CLAUDE_SKILL_DIR}` (the command's own directory) and `.` (the repo
 root) substitute in bodies and `allowed-tools`, and are how a command cites its assets
-portably. Re-invocation is deduplicated by rendered content: a second run whose render is
-identical costs a note, not the body again — one more reason to keep dynamic output stable.
+portably.
 
 ## The profile is part of the plan
 

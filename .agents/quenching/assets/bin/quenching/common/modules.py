@@ -60,7 +60,7 @@ def load_manifest(root: Path) -> dict:
     data = json.loads(safe_path(root, MANIFEST).read_text(encoding="utf-8"))
     if data.get("schemaVersion") != 3 or not isinstance(data.get("modules"), list):
         raise ValueError("unsupported module manifest schema")
-    for field in ("source", "marketplace", "versionConstant"):
+    for field in ("source", "versionConstant", *(("marketplace",) if "marketplace" in data else ())):
         safe_path(root, data[field])
     names = set()
     planned_owners = set()
@@ -130,19 +130,23 @@ def load_manifest(root: Path) -> dict:
 
 def release_artifacts(manifest: dict) -> tuple[tuple[str, str], ...]:
     """Every file that carries the release version: the source `VERSION`, the marketplace plugins, the
-    marketplace catalog and the `cq` version constant."""
+    marketplace catalog (only a manifest that declares one) and the `cq` version constant."""
     source = manifest["source"]
     artifacts = [(source + "/VERSION", "plain")]
     artifacts += [(plugin["path"] + "/.claude-plugin/plugin.json", "json")
                   for plugin in manifest.get("plugins", []) if plugin["marketplace"]]
-    return tuple(artifacts + [(manifest["marketplace"], "jsonall"),
-                              (manifest["versionConstant"], "py")])
+    if "marketplace" in manifest:
+        artifacts.append((manifest["marketplace"], "jsonall"))
+    return tuple(artifacts + [(manifest["versionConstant"], "py")])
 
 
 def distribution_findings(root: Path, manifest: dict) -> list[str]:
     """Prove the Claude marketplace lists exactly the marketplace plugins, at their paths.
 
-    Shared by the repository gate and release preflight, before any version is written."""
+    Shared by the repository gate and release preflight, before any version is written. A manifest
+    that declares no catalog publishes nothing to prove."""
+    if "marketplace" not in manifest:
+        return []
     rel = manifest["marketplace"]
     expected = {p["name"]: p for p in manifest.get("plugins", []) if p["marketplace"]}
     findings = []

@@ -21,6 +21,7 @@ SKIP_DIRS = {"node_modules", "__pycache__", "venv", "dist", "build"}
 LINK_RE = re.compile(r"\]\((?!https?:|mailto:|#)([^)#\s]+)")
 TICKED_RE = re.compile(r"`(/?[A-Za-z0-9_.][^`\s*<>{}$]*/[^`\s*<>{}$]*)`")
 FENCE_RE = re.compile(r"^\s*(```|~~~)")
+EPHEMERAL_RE = re.compile(r"^Ephemeral writes:\s*`?([^\s`]+)`?")
 
 
 def repo_root(root: str) -> str | None:
@@ -53,6 +54,49 @@ def _prose_lines(text: str):
             continue
         if not fenced:
             yield number, line
+
+
+def _declared_area(repo: str) -> str | None:
+    from quenching.common.config import load_config, namespace
+    from quenching.common.workarea import declared
+
+    try:
+        return declared(namespace(load_config(repo, detect_provider_info=False), "shared"))
+    except Exception:  # an unreadable configuration is the config check's finding, not this one
+        return None
+
+
+def _area_key(path: str) -> str:
+    return os.path.normpath(path.strip().lstrip("/").rstrip("/\\")).replace(os.sep, "/")
+
+
+def workarea_findings(repo: str) -> list[dict]:
+    """`sk-harness-workarea-line`: `shared.workArea` is declared and the root harness's
+    `Ephemeral writes:` line is missing or names another path, so a session that never runs `cq`
+    does not learn where the work area is."""
+    area = _declared_area(repo)
+    if area is None:
+        return []
+    roots = [n for n in HARNESS_FILES if os.path.isfile(os.path.join(repo, n))]
+    if not roots:
+        return []
+    rel = roots[0]
+    named = None
+    for _number, line in _prose_lines(read_text(os.path.join(repo, rel)) or ""):
+        match = EPHEMERAL_RE.match(line.strip())
+        if match:
+            named = match.group(1)
+            break
+    want = _area_key(area)
+    if named is not None and _area_key(named) == want:
+        return []
+    line = (f"Ephemeral writes: {want}/ — the contract is "
+            "/docs/standards/agents/ephemeral-writes.md")
+    said = ("has no `Ephemeral writes:` line" if named is None
+            else f"names `{named}` in its `Ephemeral writes:` line")
+    return [finding("sk-harness-workarea-line", "warn",
+                    f"{rel} {said}, while shared.workArea is `{want}`", command=rel, path=rel,
+                    remedy=f"write `{line}` in {rel} (/quenching-align components)")]
 
 
 def harness_findings(root: str) -> list[dict]:
@@ -93,4 +137,5 @@ def harness_findings(root: str) -> list[dict]:
                         "sk-harness-missing-path", "error",
                         f"{rel}:{number} cites `{cited}`, which does not exist", **where,
                         remedy=f"update the path in {rel} or remove the citation"))
+    findings.extend(workarea_findings(repo))
     return findings

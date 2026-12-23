@@ -1,11 +1,11 @@
-"""`flow`, `forecast` and `capacity` — the flow metrics and the probabilistic forecast over the
-store's own history (spec 754), read only.
+"""`flow` and `forecast` — the flow metrics and the probabilistic forecast over the store's own
+history (spec 754), read only. `capacity` left with the iterations (spec 2613).
 
 Each verb reads the store once (`forecast.read_store`: both phases and the activity feed), narrows
 the history and the items by the effective `--team`/`--area` (`spec_scope`, spec 752), and
 derives everything at read time against the UTC day. No hours: items and days. Below
 `specs.flow.minSamples` every block says `insufficient-history` and carries no number.
-`--contract management/v1` wraps the payload as `flow`, `forecast` or `capacity`."""
+`--contract management/v1` wraps the payload as `flow` or `forecast`."""
 from __future__ import annotations
 
 import json
@@ -16,6 +16,9 @@ from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter
 from quenching.specs.config import load_config
 from quenching.specs.contract import CONTRACTS, envelope
+from quenching.specs.milestone_scope import ScopeIndex
+from quenching.specs.parse.tasks import malformed_field, malformed_lines
+from quenching.specs.selective import load_release_calendar
 
 
 def _scope_args(args) -> dict:
@@ -41,8 +44,11 @@ def _read(args, root: str, out: Emitter):
     archived = [i for i in store["archived"]
                 if fc.in_scope(i, cfg, scope.get("team"), scope.get("area"))]
     rows, counts = fc.departures(archived, store["events"], cfg, policy["cycleStart"])
+    infos = {str(i["id"]): i for i in store["open"] + store["archived"]}
     return {"cfg": cfg, "scope": scope, "store": store, "policy": policy, "day": day,
+            "reach": ScopeIndex(infos, cfg) if cfg.get("milestones") else None,
             "rows": rows, "hist": fc.history(rows, day, policy, counts),
+            "archived": archived,
             "open": [i for i in store["open"]
                      if fc.in_scope(i, cfg, scope.get("team"), scope.get("area"))]}, 0
 
@@ -81,9 +87,42 @@ def _weeks(samples: list[int]) -> list[int]:
     return [sum(tail[i:i + 7]) for i in range(0, len(tail), 7)]
 
 
+def _production_lines(prod: dict) -> list[str]:
+    lead, waiting = prod["leadTime"], prod["awaiting"]
+    if lead["status"] == "ok":
+        pct, seg = lead["percentiles"], lead["segments"]
+        parts = " · ".join(f"{name} {b['percentiles']['50']}d"
+                           for name, b in seg.items() if b["percentiles"])
+        lines = [f"  lead time to production ({lead['count']} released): {pct['85']}d at 85% · "
+                 f"50% {pct['50']}d · 95% {pct['95']}d" + (f" — p50 by stretch: {parts}"
+                                                           if parts else "")]
+    else:
+        lines = ["  lead time to production: " + _insufficient_line(lead)]
+    lines.append(f"  awaiting production: {waiting['count']} done since the first release stamp"
+                 + (f", the oldest {waiting['maxWaitDays']}d" if waiting["count"] else "")
+                 + (f"; {prod['unreleased']} older without a stamp" if prod["unreleased"] else ""))
+    lines += [f"    {str(r['id']):<8} {r['waitDays']:>4}d  {r['title'][:48]}"
+              for r in waiting["specs"]]
+    if "overAge" in prod:
+        over = prod["overAge"]
+        lines.append(f"  over age on integration: {over['count']} past {over['maxAgeDays']}d "
+                     f"without `released`")
+        lines += [f"    {str(r['id']):<8} {r['waitDays']:>4}d  {r['title'][:48]} — "
+                  + (f"{r['decision']} ({r['decided'] or 'undated'})" if r["decision"]
+                     else "undecided: include, revert or defer") for r in over["specs"]]
+    if "nextRelease" in prod:
+        lines.append(f"  next release: {prod['nextRelease']}"
+                     + (" — due: no `released` since the last date of the cadence"
+                        if prod["releaseDue"] else ""))
+    return lines
+
+
 def cmd_flow(args, root: str, out: Emitter) -> int:
     """Throughput of the window, the SLE (cycle-time percentiles from the configured start
     signal to the archive) and every open spec in progress aged against it."""
+    calendar, err = load_release_calendar(root)
+    if calendar is None:
+        return out.emit_err(args.json, err)
     ctx, code = _read(args, root, out)
     if ctx is None:
         return code
@@ -96,7 +135,9 @@ def cmd_flow(args, root: str, out: Emitter) -> int:
                                          for p in fc.PERCENTILES}
     sle = fc.sle(hist, policy)
     aged = fc.aging(ctx["open"], ctx["store"]["events"], sle, policy, ctx["day"])
-    obj = {**_head(ctx), "throughput": throughput, "sle": sle,
+    prod = {**fc.production(ctx["archived"], ctx["store"]["events"], policy, ctx["day"]),
+            **fc.integration_alert(calendar, ctx["archived"], ctx["store"], policy, ctx["day"])}
+    obj = {**_head(ctx), "throughput": throughput, "sle": sle, "production": prod,
            "aging": {"count": len(aged),
                      "overSle": sum(1 for r in aged if r["flag"] == "over-sle"),
                      "specs": aged}}
@@ -110,6 +151,7 @@ def cmd_flow(args, root: str, out: Emitter) -> int:
                      f"{pct['85']}d at 85% · 50% {pct['50']}d · 95% {pct['95']}d")
     else:
         lines.append("  SLE: " + _insufficient_line(sle))
+    lines += _production_lines(prod)
     lines.append(f"  aging WIP: {len(aged)} in progress, {obj['aging']['overSle']} over the SLE")
     for r in aged:
         lines.append(f"    {str(r['id']):<8} {r['ageDays']:>4}d  {r['flag']:<20} "
@@ -163,7 +205,7 @@ def _queue(ctx: dict) -> list[dict]:
     policy = ctx["cfg"]["classesOfService"]
     ranked = []
     for info in ctx["open"]:
-        service = spec_service(info, ctx["cfg"], ctx["day"])
+        service = spec_service(info, ctx["cfg"], ctx["day"], ctx["reach"])
         key = rank_key(service, policy, (info.get("frontmatter") or {}).get("priority"),
                        info.get("date"), info["id"])
         ranked.append((key, info, service))
@@ -177,12 +219,12 @@ def _target(args, ctx: dict, out: Emitter):
     """`(target, exit)`: what is forecast — `{kind, id?, items, specs?, due?, dueVia?, until?}`."""
     cfg, day = ctx["cfg"], ctx["day"]
     when = [k for k in ("items", "epic", "milestone") if getattr(args, k, None) is not None]
-    howmany = [k for k in ("by", "by_iteration") if getattr(args, k, None)]
+    howmany = [k for k in ("by",) if getattr(args, k, None)]
     dues = bool(getattr(args, "dues", False))
     if len(when) + len(howmany) + int(dues) != 1:
         return None, _refuse(args, out, "sp-forecast-target",
                              "name one question: --items N, --epic E or --milestone M (when), "
-                             "--by D or --by-iteration I (how many), or --dues")
+                             "--by D (how many), or --dues")
     due = None
     if getattr(args, "due", None):
         due = _day_arg(args.due)
@@ -192,19 +234,11 @@ def _target(args, ctx: dict, out: Emitter):
     if dues:
         return {"kind": "dues"}, 0
     if howmany:
-        if howmany[0] == "by":
-            until = _day_arg(args.by)
-            if not until:
-                return None, _refuse(args, out, "sp-forecast-bad-date",
-                                     f"'{args.by}' is not a real YYYY-MM-DD date", given=args.by)
-            target = {"kind": "date", "until": until}
-        else:
-            it = next((i for i in cfg["iterations"] if i["id"] == args.by_iteration), None)
-            if it is None or not it.get("end"):
-                return None, _refuse(args, out, "sp-unknown-iteration",
-                                     f"`{args.by_iteration}` is no dated iteration of "
-                                     f"`specs.iterations`", given=args.by_iteration)
-            target = {"kind": "iteration", "id": it["id"], "until": it["end"]}
+        until = _day_arg(args.by)
+        if not until:
+            return None, _refuse(args, out, "sp-forecast-bad-date",
+                                 f"'{args.by}' is not a real YYYY-MM-DD date", given=args.by)
+        target = {"kind": "date", "until": until}
         if target["until"] <= day:
             return None, _refuse(args, out, "sp-forecast-bad-date",
                                  f"{target['until']} is not after today ({day} UTC)",
@@ -222,8 +256,9 @@ def _target(args, ctx: dict, out: Emitter):
             return None, _refuse(args, out, "sp-unknown-milestone",
                                  f"`{args.milestone}` is no milestone of `specs.milestones`",
                                  given=args.milestone)
-        from quenching.specs.iterations import spec_plan
-        specs = [i["id"] for i in ctx["open"] if spec_plan(i, cfg, day)["milestone"] == ms["id"]]
+        reach = ctx["reach"]
+        left = {k for k in reach.stories(ms["id"]) if not reach.done(k)}
+        specs = [i["id"] for i in ctx["open"] if str(i["id"]) in left]
         return {"kind": "milestone", "id": ms["id"], "items": len(specs), "specs": specs,
                 "due": due or ms.get("due"),
                 "dueVia": "given" if due else "milestone" if ms.get("due") else None}, 0
@@ -236,9 +271,12 @@ def _target(args, ctx: dict, out: Emitter):
     via = "given" if due else None
     if not due:
         from quenching.specs.service import effective_due
-        found = effective_due(epic, cfg, day)
+        found = effective_due(epic, cfg, day, ctx["reach"])
         due, via = found["due"], found["dueVia"]
-    return {"kind": "epic", "id": epic["id"], "items": len(members["specs"]), **members,
+    # A malformed line may name a member nobody can read: it is one more item to do.
+    unread = malformed_field(epic)
+    return {"kind": "epic", "id": epic["id"],
+            "items": len(members["specs"]) + len(epic.get("malformed") or []), **members, **unread,
             "due": due, "dueVia": via}, 0
 
 
@@ -258,7 +296,7 @@ def _when_text(block: dict) -> list[str]:
 
 def cmd_forecast(args, root: str, out: Emitter) -> int:
     """The Monte Carlo over the history's daily throughput: when N items, an epic or a
-    milestone are done (50/85/95), how many are done by a day or the end of an iteration, or
+    milestone are done (50/85/95), how many are done by a day, or
     `--dues`, each open spec with a due forecast at its place in the `rank` queue."""
     trials = getattr(args, "trials", None)
     if trials is not None and not 1 <= trials <= fc.MAX_TRIALS:
@@ -274,7 +312,7 @@ def cmd_forecast(args, root: str, out: Emitter) -> int:
     trials = trials or ctx["policy"]["trials"]
     if target["kind"] == "dues":
         block = fc.due_risk(hist, _queue(ctx), day, seed=seed, trials=trials)
-    elif target["kind"] in ("date", "iteration"):
+    elif target["kind"] == "date":
         block = fc.forecast_howmany(hist, target["until"], day, seed=seed, trials=trials)
     else:
         block = fc.forecast_when(hist, target["items"], day, due=target.get("due"), seed=seed,
@@ -296,108 +334,12 @@ def cmd_forecast(args, root: str, out: Emitter) -> int:
                   f"{round(r['probabilityByDue'] * 100)}% {r['risk']}" for r in block["specs"]]
         if not block["specs"]:
             lines.append("  no open spec in scope has a due")
-    elif target["kind"] in ("date", "iteration"):
+    elif target["kind"] == "date":
         pct = block["percentiles"]
         lines.append(f"  by {block['until']} ({block['days']}d): at least {pct['50']} at 50% · "
                      f"{pct['85']} at 85% · {pct['95']} at 95%")
     else:
         lines += _when_text(block)
-    print("\n".join(lines))
-    return 0
-
-
-# -- capacity -------------------------------------------------------------------- #
-def _planned(it: dict, ctx: dict) -> list[dict]:
-    """Every spec committed to the iteration, open or already archived, with its relative size
-    (`job_size`, spec 758)."""
-    from quenching.specs.iterations import spec_plan
-    from quenching.specs.service import job_size
-    rows = []
-    for phase, infos in (("plans", ctx["store"]["open"]), ("archive", ctx["store"]["archived"])):
-        for info in infos:
-            if spec_plan(info, ctx["cfg"], ctx["day"])["iteration"] != it["id"]:
-                continue
-            fm = info.get("frontmatter") or {}
-            size = job_size(fm)
-            rows.append({"id": info["id"], "title": fm.get("title", ""),
-                         "open": phase == "plans", "jobSize": size["jobSize"],
-                         "jobSizeVia": size["jobSizeVia"]})
-    return rows
-
-
-def _capacity_text(c: dict) -> list[str]:
-    load = c["load"]
-    head = (f"  {c['iteration']} ({c['team'] or 'shared'}, {c['start']}..{c['end']}, "
-            f"{c['state']}): {load['open']} open + {load['done']} done planned, jobSize "
-            f"{load['openJobSize']} open of {load['jobSize']}")
-    lines = [head]
-    per = c["perIteration"]
-    if per["count"]:
-        lines.append(f"    delivered per past iteration ({per['count']}): {per['done']['50']} "
-                     f"at 50% · jobSize {per['jobSize']['50']} at 50%")
-    if c["verdict"] == fc.INSUFFICIENT:
-        lines.append("    " + _insufficient_line(c["forecast"]))
-    elif c["verdict"] != "past":
-        lines.append(f"    {round(c['probabilityFits'] * 100)}% likely to finish the open part "
-                     f"in {c['days']}d — {c['verdict']}"
-                     + (f"; size {c['sizeVerdict']}" if c.get("sizeVerdict") else ""))
-    return lines
-
-
-def capacity_rows(ctx: dict, chosen: list[dict], *, seed, trials: int) -> list[dict]:
-    """The load check of each iteration in `chosen`, against the history of its own team (the
-    scope's team for a shared one) — what `capacity` and `context` both report."""
-    cfg, day, policy = ctx["cfg"], ctx["day"], ctx["policy"]
-    results = []
-    for it in chosen:
-        team = it.get("team") or ctx["scope"].get("team")
-        rows = [r for r in ctx["rows"] if team is None or r["team"] == team]
-        hist = fc.history(rows, day, policy)
-        past = fc.iteration_history(rows, cfg["iterations"], it.get("team"), day)
-        result = fc.capacity(it, team, _planned(it, ctx), hist, past, day, seed=seed,
-                             trials=trials)
-        results.append({**result, "teamHistory": fc.public_history(hist)})
-    return results
-
-
-def cmd_capacity(args, root: str, out: Emitter) -> int:
-    """The load check of an iteration (the one named, else every iteration current today,
-    narrowed by `--team`): what is planned in count and relative size, what the team delivered
-    per past iteration, and the probability the open part fits the days left."""
-    trials = getattr(args, "trials", None)
-    if trials is not None and not 1 <= trials <= fc.MAX_TRIALS:
-        return _refuse(args, out, "sp-forecast-bad-trials",
-                       f"--trials takes 1..{fc.MAX_TRIALS}", given=trials)
-    ctx, code = _read(args, root, out)
-    if ctx is None:
-        return code
-    cfg, day, policy = ctx["cfg"], ctx["day"], ctx["policy"]
-    team_arg = ctx["scope"].get("team")
-    wanted = getattr(args, "iteration", None)
-    if wanted:
-        chosen = [i for i in cfg["iterations"] if i["id"] == wanted and i.get("start")
-                  and i.get("end")]
-        if not chosen:
-            return _refuse(args, out, "sp-unknown-iteration",
-                           f"`{wanted}` is no dated iteration of `specs.iterations`",
-                           given=wanted)
-    else:
-        chosen = iterations.current_iterations(cfg["iterations"], day, team=team_arg,
-                                               any_team=team_arg is None)
-    results = capacity_rows(ctx, chosen, seed=getattr(args, "seed", None),
-                            trials=trials or policy["trials"])
-    obj = {"ok": True, "day": day, "policy": policy, "feed": ctx["store"]["feed"],
-           **({"scope": ctx["scope"]} if ctx["scope"] else {}), "count": len(results),
-           "iterations": results}
-    if args.json:
-        return _print_json(args, obj, "capacity")
-    if not results:
-        print(f"no iteration current on {day} (UTC)" + (f" for team {team_arg}" if team_arg
-                                                         else "")
-              + " — name one: cq specs capacity <iteration>")
-        return 0
-    lines = [f"capacity — {day} (UTC), in items and relative size, never hours"]
-    for c in results:
-        lines += _capacity_text(c)
+    lines += [f"  {line}" for line in malformed_lines({"malformed": target.get("malformedTasks")})]
     print("\n".join(lines))
     return 0

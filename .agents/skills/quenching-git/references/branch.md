@@ -8,13 +8,12 @@ allowed-tools: Bash(cq git base:*), Bash(cq git conventions:*), Bash(cq git spec
 `quenching-specs:` marking) or a short name for standalone work with no spec behind it. Omitted →
 ask what the isolation is for.
 
-Cuts a **worktree** before the first line of code — the form is the default and is taken unasked; a
-plain branch in the current checkout only when the human asks for it. The mechanics — the names,
-`worktreeSetup`, `sharedPaths` and the two records a taken isolation leaves behind — are owned by
-[git/isolation.md](.agents/quenching/references/git/isolation.md), cited below rather
-than restated; this command is its standalone entry point for a caller with no build loop of its own.
+Cuts a **worktree** before the first line of code, unasked; a plain branch only when the human asks
+for it. The mechanics — names, `worktreeSetup`, `sharedPaths` and the two records a taken isolation
+leaves behind — are owned by [git/isolation.md](.agents/quenching/references/git/isolation.md); this
+command is its standalone entry point for a caller with no build loop of its own.
 
-**Grants.** `allowed-tools` holds only the `cq` verbs a caller that holds no `Skill` also holds, so the body stays followable from a `tools:` list of `cq` verbs and a call outside them here would leave the step blocked. `git checkout -b` and the `specs_write(verb="record")` stamps go through the normal permission prompt. The declared `worktreeSetup` runs inside `git_write(verb="worktree_add")`, so its grant covers it: the declaration in the target's tracked configuration is the consent ([git/isolation.md](.agents/quenching/references/git/isolation.md)).
+**Grants.** `allowed-tools` holds only the `cq` verbs a caller that holds no `Skill` also holds. `git checkout -b` and the `specs_write(verb="record")` stamps go through the normal permission prompt. The declared `worktreeSetup` runs inside `git_write(verb="worktree_add")`: the declaration in the target's tracked configuration is the consent ([git/isolation.md](.agents/quenching/references/git/isolation.md)).
 
 ## Workflow
 
@@ -49,11 +48,12 @@ step 4, only the worktree itself. **Done when:** the ID (or its absence) and any
 existing `branch:` record are resolved.
 
 ### 3. Take the worktree — only from the base, and with nothing to ask
-If the current branch is already different from the resolved base, report that the checkout is
-already isolated and carry it forward; do not cut a second branch or worktree. If it is the base,
+If the current branch is neither the resolved base nor, under `flow: integration`,
+`releaseBranch`, report that the checkout is already isolated and carry it forward; do not cut a
+second branch or worktree. On either of the two — the release branch is never a work ref —
 the form is **Worktree**, unasked, and the worktree is a **slot**: a reusable `../<repo>-slot-<n>`
 that outlives the spec, so its `.venv` and caches are not rebuilt — or rescanned by an on-access
-antivirus — for every spec. State the base branch (from step 1), the branch name that will be
+antivirus — for every spec. State the base branch (from step 1, or the primary for a hotfix, below), the branch name that will be
 cut — `config.branchName` from step 1 governs it where declared, else the target's docs, else
 `plan/<id>-<handle>` with an ID and a kebab-case name derived from `$ARGUMENTS` or asked for without
 one — and the worktree path, with its cost in the same block: a fresh checkout carries only what
@@ -62,12 +62,17 @@ holds them, and only a new slot pays that cost. `worktreeSetup`
 non-null is displayed **verbatim** there and runs as part of the cut; `sharedPaths` non-empty is
 displayed verbatim too. There is no decision sheet on the form.
 
-**A plain branch is the human's override, and only theirs.** When the request says so in its own
-words — "no worktree", "just a branch", "use this checkout" — run `git checkout -b <branch>` in this
-checkout instead, and skip the setup: there is no new tree to prepare. Never offer the two as a
-choice, never pick Branch because the target looks awkward, and never fall back to it after a
-`git worktree add` failure: a failed cut is reported verbatim and the run stops, because a silent
-branch would leave the build in the main checkout. **Done when:** the form is resolved — Worktree by
+**A `hotfix/<id>-<handle>` name is cut from the primary.** Under `flow: integration`, when the name
+resolved above starts with `hotfix/`, `<base>` is the `releaseBranch` of step 1 from here on, in
+`base=` below and in the `branch.base` record: a hotfix reaches the primary without what the
+integration branch accumulated. The prefix alone decides; no word of the request and no work item
+type turns another name into a hotfix. Every other name keeps the resolved base.
+
+**A plain branch is the human's override.** When the request says so in its own words — "no
+worktree", "just a branch", "use this checkout" — run `git checkout -b <branch>` in this checkout
+instead (on the release branch, or for a hotfix, `git checkout -b <branch> --no-track origin/<base>`), and skip the
+setup. A failed `git worktree add` is reported verbatim and the run stops: a silent branch would
+leave the build in the main checkout. **Done when:** the form is resolved — Worktree by
 default, Branch only on an explicit request — or the run stops on a git error.
 
 ### 4. Take a slot, run the setup, and stamp
@@ -75,15 +80,21 @@ Take a slot; a failure is reported verbatim and nothing is stamped. **The branch
 remote base**, because a PR merged through `gh` moves no local ref and the local `<base>` may miss
 the dependency the run waited on:
 ```text
-git_write(verb="worktree_acquire", branch=<branch>, base=<base>, spec=<id>)   # spec= only with an ID from step 2
+git_write(verb="worktree_acquire", branch=<branch>, base=<base>, spec=<id>, session=<session>)   # spec= only with an ID from step 2
 ```
+The MCP server does not inherit the session id: pass `session=` with `$OPENCODE_SESSION_ID` or `$CLAUDE_CODE_SESSION_ID` read from the shell, or the lock names `-` and the payload carries `sessionWarning` (the primary-checkout guard is inert for that slot).
 `acquire` locks a free clean slot (`git worktree lock` is the mutex, its reason naming spec,
 session, host and date), else cuts a new one while fewer than `shared.worktreeSlots.max` (12) exist,
 else frees a held slot whose branch is already merged; any other worktree is never counted and
 never taken. At the ceiling it refuses `git-worktree-slots-full` and names every holder with the
 `release` command that frees it: rerun with `--wait` (it polls every `pollSeconds` up to
 `waitMinutes`), and on `git-worktree-slots-timeout` (`needsHuman: true`) **stop and tell the human
-the limit was reached** — never fall back to a one-off worktree or a branch. The payload's `path`
+the limit was reached** — never fall back to a one-off worktree or a branch. A fetch that fails
+during the wait costs that lap only and a slot is never handed over on an older base; a wait that
+ends with the fetch still failing exits `git-worktree-fetch-failed` (`needsHuman: true`,
+`lastError`), not a full pool: quote `lastError` to the human, never a cause it does not name.
+`git-worktree-base-missing` exits at once, waiting or not: the remote answered and has no such
+base, so ask the human for the right one. The payload's `path`
 is the worktree from here on. `add` (`--path <path>` instead of a slot) cuts a one-off worktree
 only when the human asks for one by path.
 With an ID from step 2, pass `--spec`: the verb refuses (exit 2, nothing cut) a spec that does not
@@ -133,6 +144,5 @@ stayed in the base — the round reports them, and nothing of them is in the wor
 - Never fall back to a branch or the base after a failed `git worktree add` — report the failure and
   stop.
 - Never leave the work on the base — no form of the isolation commits there.
-- Stamp `branch:` only once per id — a record already present is read, never overwritten.
 - Never install `docs/standards/git/**` into the target, and never write `gitConventions` into its
   `.agents/quenching.json`; a repo's own conventions are read, never written, by this command.

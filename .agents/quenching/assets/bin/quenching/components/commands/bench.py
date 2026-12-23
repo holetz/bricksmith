@@ -1,6 +1,6 @@
 """bench — the fixed cost and the specs cycle of an installed quenching, against any target.
 
-Two layers (`superficie`, `ciclo`) over `quenching.components.bench` and `bench_cycle`. The target is
+Three layers (`superficie`, `ciclo`, `direcionamento`) over `quenching.components.bench` and `bench_cycle`. The target is
 the repository measured (`--target`, default the cwd); nothing is written into it, and the `ciclo`
 fixture lives in the temp area and is removed. Exit 0 no finding, 1 a finding (a budget passed, a
 citation that does not resolve, a verb of the cycle that failed), 2 a layer that could not run.
@@ -13,7 +13,9 @@ from pathlib import Path
 from quenching.common.output import finding, refuse
 from quenching.components import bench, bench_cycle
 
-LAYERS = ("superficie", "ciclo")
+LAYERS = ("superficie", "ciclo", "direcionamento")
+#: The human output names this many files; `--json` carries every one.
+DENSEST = 15
 
 
 def _csv(allowed: tuple[str, ...]):
@@ -30,7 +32,8 @@ def _csv(allowed: tuple[str, ...]):
 def add_arguments(sp) -> None:
     sp.add_argument("--layers", type=_csv(LAYERS), default=("superficie",),
                     help="superficie (fixed cost and flow ceilings; default), ciclo (the specs cycle on a "
-                         "throwaway fixture), or both comma-separated")
+                         "throwaway fixture), direcionamento (characters, prohibitions, repeated and test-pinned "
+                         "sentences of the instruction text), or several comma-separated")
     sp.add_argument("--harness", type=_csv(bench.HARNESSES), default=bench.HARNESSES,
                     help="claude,opencode,copilot")
     sp.add_argument("--budget", help="a JSON file {prefix: {harness: tokens}, flow: {flow: tokens}} "
@@ -54,6 +57,15 @@ def _human(payload: dict, findings: list[dict]) -> str:
         lines.append(f"  ciclo: {'closed' if cycle['closed'] else 'open'}")
         for flow, row in cycle["flows"].items():
             lines.append(f"    {flow}: {row['verbs']} verbs, {row['seconds']}s, {row['tokens']} tokens")
+    text = payload.get("direcionamento")
+    if text:
+        total = text["total"]
+        lines.append(f"  direcionamento: {total['files']} files, {total['chars']} chars, {total['prohibitions']} "
+                     f"prohibitions, {total['repeated']} repeated sentences ({total['repeatedChars']} chars), "
+                     f"{total['pinned']} pinned by {len(text['pinnedBy'])} test files")
+        densest = sorted(text["files"].items(), key=lambda item: -item[1]["prohibitions"])[:DENSEST]
+        lines += [f"    {name}: {row['chars']} chars, {row['prohibitions']} prohibitions, "
+                  f"{row['repeated']} repeated, {row['pinned']} pinned" for name, row in densest]
     errors = sum(f["severity"] == "error" for f in findings)
     lines.append(f"  {errors} error(s), {len(findings) - errors} warning(s)")
     lines += [f"  [{f['severity']}] {f['message']}  ({f['code']})" for f in findings]
@@ -75,6 +87,9 @@ def cmd_bench(args, root: str) -> int:
         try:
             if layer == "superficie":
                 payload[layer], found = bench.measure(target, args.harness, budget)
+            elif layer == "direcionamento":
+                payload[layer] = bench.measure_directives(target)
+                found = bench.directives_findings(payload[layer], budget)
             else:
                 payload[layer], found = bench_cycle.measure(target, keep=args.keep_fixture)
             findings.extend(found)

@@ -2,15 +2,13 @@
 
 <!-- rules -->
 
-This file owns only proof finding codes, their disposition bands and the layer, fixture,
+Proof finding codes, their disposition bands and the layer, fixture,
 measurement, floor, CI and order-specific closures. The common axis is defined in
 [`front-align/mold.md`](.agents/quenching/references/front-align/mold.md) §Disposition bands.
 
 ## Mechanical findings
 
-The proof align has no mechanical finding in the first contract. This band remains explicit so a
-future generated proof artifact can be added without quietly changing the meaning of structural
-or judgement work.
+The proof align has no mechanical finding.
 
 ## Structural findings
 
@@ -26,15 +24,10 @@ edit per affected declaration, then re-runs `proof_read(verb="doctor")` before r
 | `pf-no-floor` | Write the floor at the achieved value, but only when the measured surface is unchanged in this run. |
 | `pf-order-unproven` | Add the declared, observable order experiment to the existing gate when that is a bounded non-blocking edit. |
 
-These changes repair the published proof shape. They do not decide which layer a test proves,
-whether a source surface should enter the measurement, whether CI should be installed, or whether
-an operations entry point is intentionally outside the test surface.
-
 ## Judgement findings
 
 The align reports each judgement finding with its evidence and the command that can close it for
-the target. It never invokes that command and never converts the finding into an automatic edit.
-The command named in the table is a hand-off, not an instruction for the align to execute.
+the target; the command named in the table is a hand-off for the owner.
 
 | Code | Evidence to report | Closing command to name |
 | --- | --- | --- |
@@ -50,28 +43,24 @@ The command named in the table is a hand-off, not an instruction for the align t
 
 ## The floor-deferral rule
 
-The bands answer **who decides**; they do not answer **in what order**. The align never sets a
-floor in the same run that changes the measured surface. `pf-no-floor` is structural and normally
+The bands answer who decides, and the order is this: the align sets no floor
+in the same run that changes the measured surface. `pf-no-floor` is structural and normally
 closes by writing the achieved value, but where `pf-unmeasured-surface` is also open the floor is
 deferred. The report names the unmeasured surface, says that no floor was written, and names the
 next `/quenching-align proof` run after the human closes the surface.
 
-A floor is a promise about a measurement. Changing what is measured in the same run makes that
-promise about something else, so the two findings cannot be silently closed under one OK.
+A floor is a promise about a measurement, so the two findings do not close under one OK.
 
 ## Resolved decisions
 
 `pf-order-unproven` is structural only when an existing proof-gate invocation can gain a bounded,
 non-blocking order experiment. If the only honest repair would install or materially change a
 blocking CI gate, the finding is judgement for that run: the align reports the risk and names the
-target owner's CI change. This keeps the disposition tied to the evidence available in the target,
-not to a promise that every CI edit is harmless.
-
+target owner's CI change. 
 A target that declares no layers at all is not offered inferred layers or placeholder directories.
 The align reports its unlayered modules and any layer findings as judgement residue, names
-`/quenching-components layer-new` as the command that can establish a layer deliberately, and lets the
-rest of the report reduce to the gate findings. This follows the sweep's evidence-gating rule:
-absence of a declaration is not evidence for a taxonomy.
+`/quenching-components layer-new` as the command that can establish a layer, and lets the
+rest of the report reduce to the gate findings.
 
 ## The complete mapping
 
@@ -85,7 +74,6 @@ The fifteen codes have one and only one disposition:
 
 <!-- rationale -->
 
-The split keeps an align useful without making it a taxonomy or verification authority. Marker,
-failure-collection, fixture-ownership, order-evidence, and floor edits have bounded repairs. Layer
-membership, measured-surface scope, CI installation, and active-entry-point coverage change what
-the repository claims to prove and therefore stay with the human who owns that claim.
+Marker, failure-collection, fixture-ownership, order-evidence, and floor edits have bounded repairs;
+layer membership, measured-surface scope, CI installation, and active-entry-point coverage change what
+the repository claims to prove and stay with the human who owns that claim.

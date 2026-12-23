@@ -75,18 +75,21 @@ def class_of(fm: dict) -> tuple[str, str]:
     return DEFAULT_CLASS, "default"
 
 
-def effective_due(info: dict, cfg: dict, day: str | None = None) -> dict:
-    """`{due, dueVia, dueMilestone}`: the declared `due` when it is a real day (`declared`),
-    else the due date of the spec's milestone (`milestone`, spec 753), else nothing."""
+def effective_due(info: dict, cfg: dict, day: str | None = None, scope=None) -> dict:
+    """`{due, dueVia, dueMilestone, dueReason}`: the declared `due` when it is a real day
+    (`declared`), else the earliest due among the milestones not delivered that the spec serves
+    (`milestone`), else nothing. With `scope` (a `ScopeIndex`) those include the ones reached
+    through a feature, an epic or a dependency, which `dueReason` names."""
     fm = info.get("frontmatter") or {}
     declared = _day(fm.get("due"))
     if declared:
-        return {"due": declared, "dueVia": "declared", "dueMilestone": None}
-    plan = spec_plan(info, cfg, day)
+        return {"due": declared, "dueVia": "declared", "dueMilestone": None, "dueReason": None}
+    plan = spec_plan(info, cfg, day, scope)
     if plan["milestoneDue"]:
+        why = scope.for_spec(info.get("id")).get(plan["milestone"]) if scope else None
         return {"due": plan["milestoneDue"], "dueVia": "milestone",
-                "dueMilestone": plan["milestone"]}
-    return {"due": None, "dueVia": None, "dueMilestone": None}
+                "dueMilestone": plan["milestone"], "dueReason": why["via"] if why else "direct"}
+    return {"due": None, "dueVia": None, "dueMilestone": None, "dueReason": None}
 
 
 def days_between(start: str, end: str) -> int:
@@ -135,15 +138,15 @@ def job_size(fm: dict) -> dict:
             "jobSizeVia": "default"}
 
 
-def spec_service(info: dict, cfg: dict, day: str | None = None) -> dict:
+def spec_service(info: dict, cfg: dict, day: str | None = None, scope=None) -> dict:
     """Everything `rank` and `status` explain about a spec's service, components included:
-    `{classOfService, classVia, due, dueVia, dueMilestone, dueState, daysToDue, business, time,
-    risk, costOfDelay, size, jobSize, jobSizeVia, wsjf, missing, ageDays}`."""
+    `{classOfService, classVia, due, dueVia, dueMilestone, dueReason, dueState, daysToDue,
+    business, time, risk, costOfDelay, size, jobSize, jobSizeVia, wsjf, missing, ageDays}`."""
     day = day or _iterations.today()
     fm = info.get("frontmatter") or {}
     policy = cfg.get("classesOfService") or POLICY
     cls, via = class_of(fm)
-    due = effective_due(info, cfg, day)
+    due = effective_due(info, cfg, day, scope)
     state, left = due_state(due["due"], day, policy["fixed-date"]["leadDays"])
     cod = cost_of_delay(fm.get("costOfDelay"))
     size = job_size(fm)
@@ -197,6 +200,8 @@ def rank_reason(service: dict, policy: dict) -> str:
         left = service["daysToDue"]
         when = (f"due {due} ({-left}d late)" if left < 0 else f"due {due} (in {left}d)") \
             + (f" via milestone {service['dueMilestone']}" if service["dueVia"] == "milestone"
+               else "") \
+            + (f" ({service['dueReason']})" if service.get("dueReason") not in (None, "direct")
                else "")
     if service["wsjf"] is not None:
         value = (f"WSJF {service['wsjf']} = {service['costOfDelay']}/{service['jobSize']} "

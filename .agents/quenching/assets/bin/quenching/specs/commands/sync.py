@@ -17,9 +17,9 @@ import sys
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+from quenching.common.loopback import bind_refusal, is_loopback
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter
-from quenching.specs.portal import is_loopback
 from quenching.specs.sync import (EventError, SyncCache, SyncedBackend, apply_event, cache_dir,
                                   reconcile_ttl)
 
@@ -163,7 +163,10 @@ def _serve(args, synced: SyncedBackend, out: Emitter) -> int:
         return out.emit_err(args.json, {
             "code": "sp-sync-secret", "exit": 2,
             "message": f"set {ENV_SECRET} in the environment (never as an argument)"})
-    server = make_receiver(synced, args.host, args.port, secret)
+    try:
+        server = make_receiver(synced, args.host, args.port, secret)
+    except (OSError, OverflowError) as exc:
+        return out.emit_err(args.json, bind_refusal(args.host, args.port, exc))
     port = server.server_address[1]
     stop = start_reconciler(synced, max(1.0, reconcile_ttl()))
     info = {"ok": True, "host": args.host, "port": port, "path": HOOK_PATH,

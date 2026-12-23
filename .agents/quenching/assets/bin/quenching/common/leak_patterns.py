@@ -35,9 +35,20 @@ GENERIC_PATTERNS: dict[str, re.Pattern[str]] = {
 }
 
 
-# Paths whose content may carry sample secrets on purpose: the scanner's own tests and fixtures.
-# Only the write-time guard honours it; `cq security leak` still scans every tracked file.
+# Paths that hold samples on purpose: the scanner's own tests and fixtures. The write-time guard
+# no longer lets the whole path through (a real secret pasted into a test is a real leak): it only
+# honours the two example marks below there. `cq security leak` still scans every tracked file.
 EXEMPT_PATH = re.compile(r"(?:^|/)(?:tests?|fixtures?|testdata)/")
+
+# An example mark on the matched value itself: the `EXAMPLE` suffix of AWS's documentation keys, or
+# `fake`, `dummy`, `example`, `placeholder` anywhere in the token the edges below cut around it.
+SAMPLE_MARK = re.compile(r"fake|dummy|example|placeholder", re.IGNORECASE)
+# An explicit annotation on the same line, for a value that cannot carry the mark (a CPF, a hex id).
+SAMPLE_NOTE = re.compile(r"\bleak-ok\b")
+# What bounds the value around a match: whitespace, quotes and the punctuation that glues a variable
+# name (`FAKE_KEY=`), another CSV column (`a@example.com,`) or a URL host (`example.com/?k=`) to it.
+# A narrower token only tightens the guard: a mark outside the value no longer exempts it.
+VALUE_EDGE = re.compile(r"[\s\"'`=,:;?&/@()\[\]{}<>]")
 
 
 def scan_generic(text: str) -> list[str]:
@@ -45,6 +56,28 @@ def scan_generic(text: str) -> list[str]:
     return [label for label, pattern in GENERIC_PATTERNS.items() if pattern.search(text)]
 
 
+def _marked(text: str, start: int, end: int) -> bool:
+    """Whether the match `text[start:end]` carries an example mark or a same-line annotation."""
+    line_start = text.rfind("\n", 0, start) + 1
+    line_end = text.find("\n", end)
+    line_end = len(text) if line_end < 0 else line_end
+    if SAMPLE_NOTE.search(text[line_start:line_end]):
+        return True
+    left = start
+    while left > line_start and not VALUE_EDGE.match(text[left - 1]):
+        left -= 1
+    right = end
+    while right < line_end and not VALUE_EDGE.match(text[right]):
+        right += 1
+    return bool(SAMPLE_MARK.search(text[left:right]))
+
+
+def scan_unmarked(text: str) -> list[str]:
+    """Like `scan_generic`, but a label counts only while one of its matches is not marked as an example."""
+    return [label for label, pattern in GENERIC_PATTERNS.items()
+            if any(not _marked(text, m.start(), m.end()) for m in pattern.finditer(text))]
+
+
 def exempt(rel_path: str) -> bool:
-    """Whether the root-relative `rel_path` is a test or fixture the write-time guard lets through."""
+    """Whether the root-relative `rel_path` is a test or fixture, where the example marks are honoured."""
     return bool(EXEMPT_PATH.search(rel_path.replace("\\", "/")))

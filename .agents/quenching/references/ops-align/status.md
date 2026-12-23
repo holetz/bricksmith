@@ -10,12 +10,9 @@ The common front contract is in
 [front-align/mold.md](.agents/quenching/references/front-align/mold.md), and the ops
 disposition map is in
 [ops-align/bands.md](.agents/quenching/references/ops-align/bands.md). This read-only
-view preserves the router, registry and entry-point deltas owned by the ops front.
-
-This command is the read-only view of the operations front. It reports the configuration, router,
+view reports the configuration, router,
 entry points by package, lifecycle states, findings by code and disposition band, and registry
-freshness. It never repairs a finding, writes a registry, or turns an absent optional artifact into
-a healthy one.
+freshness. It never repairs a finding, writes a registry, or turns an absent optional artifact into a healthy one.
 
 The payload and target tree are defined by
 [ops-align/target-structure.md](.agents/quenching/references/ops-align/target-structure.md),
@@ -35,9 +32,8 @@ Set `TARGET_ROOT` to the supplied argument, or to `.` when the argument is omitt
 ops_read(verb="status", root="$TARGET_ROOT")
 ```
 
-On exit `2`, report the refusal and every missing configuration key exactly as returned. Do not
-guess an operations root, router, registry, or optional file. On exit `0` or `1`, use the payload
-as the complete read model; do not invoke a write-capable subcommand.
+On exit `2`, report the refusal and every missing configuration key exactly as returned. On exit `0` or `1`, the payload
+is the complete read model.
 
 **Done when:** the status payload is captured, or a configuration refusal has been reported, and
 nothing has been written.
@@ -49,7 +45,7 @@ Report one compact table:
 | Band | Evidence |
 | --- | --- |
 | Configuration | declared operations root, configuration refusal state, and target root |
-| Router | declared path, kind, existence, and `health`; missing is missing, never healthy |
+| Router | declared path, kind, existence, and `health`; a missing router reads as missing |
 | Surface | scanned count and entry points grouped by package |
 | Lifecycle | active, archived, and undeclared counts |
 | Mechanical | `op-undocumented` and `op-registry-stale` counts, with registry freshness state |
@@ -58,7 +54,7 @@ Report one compact table:
 
 Map findings to their bands through `bands.md`, preserve every finding code, and distinguish
 errors from warnings using the payload's `errors` and `warnings`. A missing or stale registry is
-reported with its emitted code; never create it or call it healthy because no rows were found.
+reported with its emitted code.
 
 **Done when:** every returned field has an authoritative row or an explicit missing/refused state,
 and every finding keeps its code and disposition.
@@ -67,15 +63,12 @@ and every finding keeps its code and disposition.
 
 State that this command wrote nothing. For an actionable mechanical or structural finding, name
 `/quenching-align ops` as the command that can converge it. For a judgement finding, retain its
-evidence and name the target owner's closing command from `bands.md`; status never runs it.
+evidence and name the target owner's closing command from `bands.md`.
 
-**Done when:** the report ends with the appropriate owner for each finding and no repair has been
-attempted.
+**Done when:** the report ends with the appropriate owner for each finding.
 
 ## Invariants
 
-- Read only: no registry generation, entry-point edit, router selection, or lifecycle move.
-- A configuration refusal, missing router, and missing registry remain explicit states.
-- Finding codes and their three disposition bands come from `bands.md`; none are invented or
-  softened.
+- A configuration refusal, missing router and missing registry stay explicit states.
+- Finding codes and their disposition bands come from `bands.md`.
 - The report distinguishes errors, warnings, and clean capability notes.

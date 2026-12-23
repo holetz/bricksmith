@@ -2,27 +2,17 @@
 
 <!-- rules -->
 
-The plugin has **two** aligns: `/quenching-align knowledge` (`knowledge/`) and
-`/quenching-align components` (`.agents/` and the Claude bridge) — plus `/quenching-align`, which conducts both. The specs front is
+Every local front has an align: `knowledge` (`/docs/`), `design`, `components` (`.agents/` and the
+Claude bridge), `ops`, `proof`, `toolchain`, `delivery` and `opensource`, conducted by `/quenching-align`. The specs front is
 provider-owned and has no align.
 Everything about **how** the operation behaves is identical across them and lives here; only a
 front's own deltas (what it inventories, which findings it produces, what its verifier is) stay in
 its command body and its own `references/`.
 
-This file is **self-contained**: an align reads it and needs nothing else. Its conductor-side
-peer — authorization across a whole run, convergence to a fixpoint, the anti-spin guards — is its
-sibling
-[`convergence.md`](.agents/quenching/references/align/convergence.md), and the one
-place the two touch (a cycle-authorized run) is stated here in full at §3 rather than deferred.
-
-<!-- rationale -->
-
-A reference that sends a reader to another reference makes the second one mandatory, which is the
-opposite of what the loading hierarchy is for.
-
-## Contents
-
-`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
+This file is self-contained: an align reads it and needs nothing else. Its conductor-side peer —
+authorization across a whole run, convergence to a fixpoint, the anti-spin guards — is
+[`convergence.md`](.agents/quenching/references/align/convergence.md), and the cycle-authorized run
+is stated here in full at §3.
 
 ## 1. Probe before the inventory
 
@@ -38,9 +28,8 @@ exit codes before reading anything else:
 | exit 0, findings are all ones the front only **reports** (§6) | STOP the same way, then list them with the command that closes each. Structure is conformant; the residue is the cycle's. |
 | exit 1 or 2 | Run the full inventory and continue. |
 
-The probe and the final verification are the **same programs run twice** — which is why this costs
-a couple of tool calls rather than a second contract to maintain. An align that applied anything
-re-runs them afterwards and reports what they say (§8); the probe never substitutes for that.
+The probe and the final verification are the same programs run twice: an align that applied
+anything re-runs them afterwards and reports what they say (§8).
 
 **A stage the probe cannot price is offered, never run to find out.** Some content work has no
 cheap signal — a whole-bundle glossary sweep is the standing example. Such a stage is gated on a
@@ -49,16 +38,9 @@ cost, never entered automatically.
 
 <!-- rationale -->
 
-**This is load-bearing, not an optimization.** An align that is expensive on a clean repo is an
-align nobody runs as the repo grows — which is exactly when drift accumulates. Making the no-op
-case cost a couple of tool calls is what permits an align to carry its front's content stages at
-all, instead of those stages needing a separate command nobody invokes.
-
-It also inverts the order these sweeps used to run in, where a full read-only inventory was paid
-for before anything knew whether there was work — even though the verifier reads the same files and
-already answers the question with an exit code.
-
-Guessing costs the user the very expense this section exists to avoid.
+An align that is expensive on a clean repo is an align nobody runs as the repo grows, which is
+when drift accumulates. A no-op that costs a couple of tool calls is what lets an align carry its
+front's content stages.
 
 ## 2. Convergence, not accommodation
 
@@ -91,7 +73,9 @@ That authorization covers every routine write a stage performs — frontmatter s
 docs, index/log/glossary entries, routine renames, variant migrations and the deletions they
 require, structural repairs — **as long as it touches no product code**. It covers nothing else.
 Two classes still gate individually, exactly as when the align runs standalone, and after the
-run-start OK they are the only possible stops:
+run-start OK they are the only possible stops, besides the `CLAUDE.md` confirmations of `harness-align`
+and the one for its move to `AGENTS.md`
+([convergence.md](.agents/quenching/references/align/convergence.md)):
 
 1. **Code-coupled items** — the exception above, unchanged. No authorization from any conductor
    ever absorbs one.
@@ -141,9 +125,9 @@ skill nobody has said is obsolete — these are **cycle actions**, not conforman
 each is reported with the skill that owns it. The sweep never archives, never ranks, never
 proposes, never abandons.
 
-This is the plugin's **anti-fabrication boundary**, and it is why the aligns are safe to run on
-a repo nobody has read: a sweep closes only what it can close deterministically from what the
-repo already contains. Everything requiring a human to state something new is **surfaced**.
+This is the plugin's anti-fabrication boundary: a sweep closes what it can close
+deterministically from what the repo already contains, and surfaces everything that needs a human
+to state something new.
 
 ## 7. Citing a command — three forms, one condition each
 
@@ -170,11 +154,9 @@ So an align invokes its stage as `quenching-knowledge import-memory` and tells a
 
 <!-- rationale -->
 
-The rows above carry `<front>` and `<verb>` deliberately: a sentence that explains a form and then
-shows a real command is the one sentence a later mechanical sweep corrupts, because the sweep
-cannot tell a use from a mention. Two sites in this plugin were corrupted exactly that way before
-the rule was written down. A placeholder matches no sweep's pattern, so it survives every one of
-them.
+A sentence that explains a form and then shows a real command is the one a later mechanical sweep
+corrupts, because the sweep cannot tell a use from a mention; a placeholder matches no sweep's
+pattern.
 
 ## 8. End honest
 
@@ -185,17 +167,16 @@ it deliberately did not close, each with the command that closes it.
 
 | Front | Align | Verifier |
 | --- | --- | --- |
-| `knowledge/` | `/quenching-align knowledge` | `knowledge_read(verb="validate", bundle=<knowledge-dir>)` — exit 0 **and** no `dir-no-index` / `index-broken-link` / `index-orphan` (they are WARN; read the findings) |
+| `/docs/` | `/quenching-align knowledge` | `knowledge_read(verb="validate", bundle=<knowledge-dir>)` — exit 0 **and** no `dir-no-index` / `index-broken-link` / `index-orphan` (they are WARN; read the findings) |
 | `.agents/` + bridge | `/quenching-align components` | `components_read(verb="lint")` + `components_read(verb="doctor")`, `components_write(verb="migrate")` reporting `conformant: true` (empty plan) and `components_write(verb="bridge", check=true)` exit 0, plus `components_write(verb="registry_reindex")` reporting `changed: false` for the zone |
+| every other front | `/quenching-align <front>` | the front's `<front>_read(verb="doctor")`, as its `align.md` step 1 names it |
 
-All three verifiers read the same contract — `--json` on every subcommand and exit **0** ok · **1**
+Every front's verifier reads the same contract — `--json` on every subcommand and exit **0** ok · **1**
 findings · **2** refusal — so an align branches on data it did not have to interpret. Warnings are
 reported and never set the exit code; an align that ends on exit 0 with warnings names each one by
 its code rather than implying the front is clean.
 
 <!-- rationale -->
 
-Residue reported plainly beats a clean-looking run that quietly dropped something.
-
-Each front's verifier is now a **program**, and that is the point: a rule whose only check is a
-sentence decays, because nothing fails when it is broken.
+Residue reported plainly beats a clean-looking run that quietly dropped something, and a verifier
+that is a program fails when the rule breaks.

@@ -29,7 +29,7 @@ checker cannot drift apart.
 | `context: fork` never beside a mid-flow gate | `lint` | `sk-fork-gate` (error) |
 | `effort`/`context` values the host can parse | `lint` | `sk-profile-value` |
 | A plugin's commands are cited in a form that resolves | `lint` | `sk-bare-citation` |
-| **The no-op test, sediment, sprawl, positive prescription** | **a reader** | — |
+| **The destination of a directive, sediment, sprawl, writing for the model** | **a reader** | — |
 | **Every non-default lever carries a stated buy** | **a reader** | — |
 
 Each of those needs a claim about how an agent would *behave*, and no parser makes one. They are
@@ -92,8 +92,7 @@ and never edits a plugin agent or a `quenching-*` skill, per `/docs/standards/au
 
 A description carries what it does, when it fires, and — conditionally — when it does not. Nothing
 else: how the command works is body, and a reader who needs the step order has already fired it and
-paid for the body — cutting exactly that prose from 17 descriptions recovered 2,605 always-on
-characters without touching one trigger phrase.
+paid for the body.
 
 | Slot | Earned by | Absent → |
 | --- | --- | --- |
@@ -133,8 +132,8 @@ level that still reaches it in time:
 
 1. **In-body steps** — the numbered workflow. Only what every run needs, in execution
    order. This is the most expensive real estate: it loads on every invocation.
-2. **In-body reference** — sections after the workflow (`## Special cases`,
-   `## Invariants`) consulted when a step points at them.
+2. **In-body reference** — sections after the workflow (`## Special cases`, limits that span the
+   whole flow) consulted when a step points at them.
 3. **A bundled reference file** — doctrine, tables, and formats loaded only when a step reads
    them. It lives beside the skill, in `references/` inside the skill's own folder, and is
    cited by absolute path (`.agents/skills/<name>/references/<file>.md`); one read by two
@@ -156,21 +155,49 @@ command exits 0, a table matches disk. "Handle the edge cases" is not a step;
 A skill whose last step has a checkable criterion cannot end early and call itself done — that is
 the guard against premature conclusion.
 
+## The destination of a directive
+
+Every directive written for a model (skill, reference, agent, rule, `AGENTS.md`) gets one
+destination. Ask in this order and stop at the first answer that fits:
+
+| Question | Destination |
+| --- | --- |
+| Without the line, would the model act differently in some real case of this run? No. | **remove** |
+| Does code already guarantee it in every supported client? Yes. | **remove**; the code's refusal message teaches the right path |
+| Can code decide it, with no exception and no judgement? Yes. | **mechanize**, then remove the prose |
+| Is the action irreversible, costly or external, and not stopped by code? Yes. | **keep**: once, in the step where it happens, with the consequence |
+| None of the above | **convert** into the wanted behavior |
+
+When a mechanism is missing in one supported client, or has a known open failure, one mention stays
+until it covers them all. A refusal inside `cq` reaches every client, so it is the preferred form.
+
+Two directives that contradict each other are a defect: report both sides and let the human choose.
+
 ## The no-op test
 
-For every line, name an input on which the agent behaves **differently** because the line
-exists. A line with no such input — restated context, praise for the approach, a rule
-already enforced by a stricter rule — is a no-op: delete it. Apply the test on every mint
-**and every edit**; a skill body only grows when new behavior arrives, and prose that stopped
-changing behavior leaves with the edit that obsoleted it.
+The first question of the table, applied on every mint and every edit: name an input on which the
+agent behaves differently because the line exists. Restated context, praise for the approach and a
+rule a stricter rule already carries have no such input.
 
 ## Positive prescription
 
-State the target behavior, not the prohibition: "name the file after the folder path" beats
-"don't use arbitrary names" — a prohibition leaves the agent choosing among everything not
-forbidden, which is the opposite of predictability. Negation is reserved for **hard
-invariants** whose violation is irreversible or costly (a deletion, a clobber, an unguarded
-write), stated once, with the consequence attached.
+Converting states what to do at the moment it is done; it does not invert the sentence. "Never write
+mid-stage" becomes "Accumulate the edits and write once, at step 7". When the step already says
+that, the negative is removed.
+
+## Writing for the model
+
+- **Condition, action, observable result.** Each instruction carries the three, in the step where it
+  applies, with one term per concept.
+- **The reason takes one clause**, where it helps decide a case nobody foresaw. Measurements, dates
+  and incidents belong to the standard or ADR that owns the subject under `docs/`.
+- **Freedom follows fragility.** State the intent, the result and the `Done when:`, and leave the
+  path to the model. Write an exact sequence where the operation is fragile.
+- **A limits section holds only rules that span the whole flow.** A rule that belongs to one step
+  lives in that step and nowhere else.
+- **Plain weight.** Leave out bold as reinforcement, notes on which file owns a rule, notices of what
+  the flow no longer does, requests to check again what a `Done when:` already proves, and lists of
+  rare cases the general criterion resolves.
 
 ## The execution profile
 
@@ -191,4 +218,4 @@ Judge a draft (and an existing skill under review) against these six; each has a
 | **Sediment** | Lines surviving edits that no longer change behavior | Re-run the no-op test on every edit; delete with the edit that obsoleted them |
 | **Sprawl** | Body creeping toward the context it was meant to save | Push doctrine down the hierarchy; `lint` reports the caps (`sk-body-length`, `sk-metadata-cap`) — staying *well* under them is the judgement it cannot make |
 | **No-op** | A line no input can distinguish from its absence | The no-op test, at mint and at every edit |
-| **Negation** | Rules phrased as prohibitions with no stated target | Rewrite positively; keep negation only for hard invariants with consequences |
+| **Negation** | Rules phrased as prohibitions with no stated target | Convert or remove, per §The destination of a directive |

@@ -6,9 +6,18 @@ bodies `ENFORCED` names:
 * `sk-cq-cli-citation` — a `cq <pillar> <verb>` whose verb has a tool (a catalog row or a
   hand-written specs tool), on a line no `cli: <reason>` marker covers. A verb with no tool — an
   `EXCEPTIONS` entry of `mcp/coverage.py`, or one no row publishes — is the CLI's by right.
+* `sk-mcp-hidden-citation` — with a named `shared.mcp.mount`, a `<pillar>_<class>(` citation of a
+  pillar the mount leaves out that the deploy cannot render as its CLI line (`deploy/citations.py`):
+  the installed text would still send the model to a tool the session lacks. Under that mount the
+  CLI is the target's form, so `sk-cq-cli-citation` is not raised for the pillars it hides — in a
+  deployed body only: quenching's source (`source=True`) stays written for the whole server.
 * `sk-mcp-unknown-tool` — a `<pillar>_<…>(` citation that is no call of the published catalog: the
   tool is one `<pillar>_<class>` (`read`, `write`, `external`) and its first argument names the verb,
   `git_read(verb="state", …)`. A bare per-verb name (`git_state(`) is refused with the form to cite.
+
+quenching's own source (`source=True`) is held to three more: a call that names one argument twice, a
+false `cli: no MCP tool` marker, and a verb of another class in `CLI_HOMES`. A target is not: its
+`agents/` and `references/` are the user's, and what the deploy installs was checked at the source.
 
 `ENFORCED` is a ratchet: every quenching skill, every shared reference and every flow agent under
 `agents/` is held to it, and the tuple stays as the one place a new body class would be added.
@@ -26,20 +35,43 @@ from quenching.mcp import catalog, coverage
 # through its `skills/quenching-` folder, and a target's own skill never is.
 ENFORCED = ("skills/quenching-", "references/", "agents/")
 
-# The one body whose job is to spell the CLI: the fallback of the convention itself.
+# The one body whose job is to spell the CLI: the fallback of the convention itself. In the source, a
+# call there that names its `verb` is still checked; a bare name is its counter-example.
 CLI_HOMES = ("references/align/tool-resolution.md",)
 
 MARK = re.compile(r"(?:<!--\s*cli:\s*\S[^>]*-->|#\s*cli:\s*\S)")
 MARK_LINE = re.compile(r"^\s*<!--\s*cli:\s*\S[^>]*-->\s*$")
+# A marker claiming the verb has no tool at all ("no MCP tool", "no tool for the README") exempts
+# nothing: the catalog answers that. A narrower reason ("no MCP tool publishes --table", "no tool in
+# the default server") is not that claim, and stands.
+_DENIES = (r"cli:\s*no (?:MCP )?tool"
+           r"(?:\s+for\b(?:(?!--\w|\b(?:server|flag|option|argument)\b)[^>\n])*?)?\s*\.?\s*")
+NO_TOOL = re.compile(rf"<!--\s*{_DENIES}-->|#\s*{_DENIES}$", re.IGNORECASE)
+# How many lines one call may span before its argument list is left unread.
+CALL_LINES = 40
 FENCE = re.compile(r"^\s*(```|~~~)")
+
+
+def mount_of(root: str) -> frozenset[str] | None:
+    """The pillars the repository's `shared.mcp.mount` publishes, or None (`all`, absent, unreadable)."""
+    from quenching.common.config import repository_document
+    document, _info, _refusal = repository_document(root)
+    shared = (document or {}).get("shared")
+    raw = shared.get("mcp") if isinstance(shared, dict) else None
+    value = raw.get("mount", "all") if isinstance(raw, dict) else "all"
+    if not isinstance(value, str) or value == "all" or catalog.mount_refusal(value):
+        return None
+    return frozenset(catalog.mount_pillars(value))
 
 
 def enforced(path: str) -> bool:
     path = path.replace("\\", "/")
-    if any(path.endswith(home) for home in CLI_HOMES):
-        return False
     return any(path.startswith(frag) or f"/{frag}" in path if frag.startswith("skills/")
                else path.startswith(frag) or f"/quenching/{frag}" in path for frag in ENFORCED)
+
+
+def cli_home(path: str) -> bool:
+    return path.replace("\\", "/").endswith(CLI_HOMES)
 
 
 def tool_paths() -> dict[tuple[str, ...], str]:
@@ -90,6 +122,39 @@ def call_finding(name: str, rest: str) -> str | None:
     return None
 
 
+def repeated_argument(rest: str) -> str | None:
+    """The first argument named twice in the call whose text after `(` is `rest`, or None. Names
+    nested in a list, an object or a string are values; a call that never closes is not read. A `'`
+    opens a string only where a value starts, so the apostrophe of `<the task's id>` is text."""
+    seen: set[str] = set()
+    repeated, depth, quote, start, i = None, 0, "", 0, 0
+    while i < len(rest):
+        char = rest[i]
+        if quote:
+            if char == "\\":
+                i += 1
+            elif char == quote:
+                quote = ""
+        elif char == '"' or char == "'" and rest[:i].rstrip()[-1:] in tuple("=,:([{"):
+            quote = char
+        elif char in "([{":
+            depth += 1
+        elif char in ")]}":
+            if depth == 0:
+                return repeated
+            depth -= 1
+        elif depth == 0 and char == ",":
+            start = i + 1
+        elif depth == 0 and char == "=":
+            name = rest[start:i].strip()
+            if name in seen and repeated is None:
+                repeated = name
+            seen.add(name)
+            start = i + 1
+        i += 1
+    return None
+
+
 def exempt_lines(lines: list[str]) -> set[int]:
     """0-based indexes of the lines a `cli:` marker covers: its own line, or — a marker alone on
     its line — the paragraph or fenced block that follows it."""
@@ -121,36 +186,63 @@ def exempt_lines(lines: list[str]) -> set[int]:
     return out
 
 
-def findings(body: str, where: dict) -> list[dict]:
-    """The citation-form findings of one body; `where["path"]` decides whether it is enforced."""
-    if not enforced(str(where.get("path", ""))):
+def findings(body: str, where: dict, source: bool = False,
+             mount: frozenset[str] | None = None) -> list[dict]:
+    """The citation-form findings of one body; `where["path"]` decides whether it is enforced, and
+    `source` whether it is quenching's own source, held to the stricter checks. `mount` is the
+    named mount of the repository being linted (None: the whole server)."""
+    path = str(where.get("path", ""))
+    home = cli_home(path)
+    if not enforced(path) or home and not source:
         return []
     tools, call_re = tool_paths(), _tool_call_re()
     lines = body.splitlines()
+    if source:
+        lines = [NO_TOOL.sub("", line) for line in lines]
     skip = exempt_lines(lines)
+    # The source is written for the whole server: the checkout's mount exempts only a deployed body.
+    hidden = None if source else mount
     out: list[dict] = []
+    if mount is not None and not home:
+        from quenching.deploy import citations
+        for number, head, why in citations.unrewritable("\n".join(lines), mount):
+            if number - 1 in skip:
+                continue
+            out.append(finding(
+                "sk-mcp-hidden-citation", "error",
+                f"`{head}(` cites a pillar the mount `{','.join(sorted(mount))}` does not publish "
+                f"and the deploy cannot render it as a CLI line: {why} (body line {number})",
+                remedy="write the call as `<pillar>_<class>(verb=\"<v>\", flag=value, …)` with arguments "
+                       "the verb's parser has, or mark the line `cli: <reason>`",
+                invocation=head, line=number, **where))
     for index, line in enumerate(lines):
         number = index + 1
-        if index not in skip:
+        if index not in skip and not home:
             for match in coverage.CITE.finditer(line):
                 try:
-                    path = coverage.verb_path(match.group(1).split())
+                    cli = coverage.verb_path(match.group(1).split())
                 except ImportError:
                     # A pillar this install does not ship (a core-only target citing
                     # `cq security`) publishes no tool here, so the CLI form stands.
-                    path = None
-                if path is None or path not in tools:
+                    cli = None
+                if cli is None or cli not in tools or hidden is not None and cli[0] not in hidden:
                     continue
-                cited = "cq " + " ".join(path)
+                cited = "cq " + " ".join(cli)
                 out.append(finding(
                     "sk-cq-cli-citation", "error",
-                    f"`{cited}` at body line {number}: cite the tool, `{cited_form(tools[path])}` "
+                    f"`{cited}` at body line {number}: cite the tool, `{cited_form(tools[cli])}` "
                     "(align/tool-resolution.md §Citing a verb in a body), or mark the line "
                     "`cli: <flag|fallback>`",
                     invocation=cited, line=number, **where))
         for match in call_re.finditer(line):
-            why = call_finding(match.group(1), line[match.end():])
-            if why is not None:
+            rest = line[match.end():]
+            if home and VERB_ARG.match(rest) is None:
+                continue
+            why = call_finding(match.group(1), rest)
+            if why is None and source:
+                name = repeated_argument("\n".join([rest, *lines[index + 1:index + CALL_LINES]]))
+                why = name and f"`{match.group(1)}(` names the argument `{name}` twice"
+            if why:
                 out.append(finding(
                     "sk-mcp-unknown-tool", "error", f"{why} (body line {number})",
                     invocation=match.group(1), line=number, **where))

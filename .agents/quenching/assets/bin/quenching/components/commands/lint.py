@@ -19,7 +19,7 @@ from quenching.common.frontmatter import parse_frontmatter
 from quenching.components.cq_calls import check_cq_calls, extract_calls
 from quenching.components.hooks import hook_ladder_findings
 from quenching.components import mcp_citations
-from quenching.components.surface import (AGENTS_DIR, COMMANDS_DIR, REFERENCES_DIR, SKILL_FILE,
+from quenching.components.surface import (AGENTS_DIR, COMMANDS_DIR, REFERENCES_DIR, SKILL_FILE, SKILLS_DIR,
                                           SURFACE_MISSING,
                                           _quoted_phrases, agent_definitions,
                                           body_after_frontmatter, discover_commands,
@@ -81,6 +81,9 @@ RETIRED_ROUTES: dict[str, str] = {
     # Spec 678: the handoff is a flow of the specs router.
     f"/quenching-{'handoff'}": "/quenching-specs handoff",
 }
+# The hyphenated spelling of a retired router flow (router, hyphen, flow) is the same dead route.
+RETIRED_HYPHENATED: dict[str, str] = {
+    old.replace(" ", "-"): new for old, new in RETIRED_ROUTES.items() if " " in old}
 # Slash commands of the host that are no skill of any surface.
 HOST_SLASH_COMMANDS = frozenset({
     "clear", "compact", "help", "model", "init", "config", "review", "memory", "agents", "mcp",
@@ -114,7 +117,7 @@ GATE_PATTERNS = (
 )
 
 SHELL_COMMANDS = ("git", "gh", "az", "python3", "py", "rm", "mv", "mkdir", "find",
-                  "grep", "rg", "mktemp", "npx", "uv", "zensical")
+                  "grep", "rg", "mktemp", "npx", "uv")
 SHELL_COMMAND_RE = re.compile(r"^(?:" + "|".join(SHELL_COMMANDS) + r")\b")
 
 
@@ -288,14 +291,39 @@ def _grant_covers(command: str, prefixes: list[str]) -> bool:
 
 def _cq_call_findings(body: str, where: dict) -> list[dict]:
     """A `cq` call the parsers of the pillar it names would refuse — the verb that does not exist,
-    the required option left out, the flag nobody declared. One finding per call, at its line."""
+    the required option left out, the flag nobody declared. One finding per call, at its line.
+    A pillar whose module is not installed is a warning: the call may be right, and nothing here
+    can tell."""
     out = []
     for issue in check_cq_calls(body):
+        if issue.kind == "module-absent":
+            out.append(finding("sk-cq-module-absent", "warn", issue.detail, pillar=issue.pillar,
+                               module=issue.module, invocation=issue.call, line=issue.line, **where))
+            continue
         code = "sk-cq-unknown-verb" if issue.kind == "unknown-verb" else "sk-cq-flag"
         out.append(finding(code, "error",
                            f"`{issue.call}` at body line {issue.line}: {issue.detail}",
                            invocation=issue.call, line=issue.line, **where))
     return out
+
+
+def _fold_absent_modules(findings: list[dict]) -> list[dict]:
+    """One `sk-cq-module-absent` per pillar, at its first citation, counting the others."""
+    cited: dict[str, list[dict]] = {}
+    for f in findings:
+        if f["code"] == "sk-cq-module-absent":
+            cited.setdefault(f["pillar"], []).append(f)
+    for pillar, group in cited.items():
+        first = group[0]
+        more = f" (+{plural(len(group) - 1, 'other citation')})" if len(group) > 1 else ""
+        remedy = ("to check them, run from a quenching checkout `python3 quenching/assets/bin/cq deploy --target "
+                  f"<repo> --modules <the installed ones>,{first['module']} --write` (the list replaces the installed one)")
+        first.update(message=f"`{first['invocation']}` at body line {first['line']}{more}: `{pillar}` "
+                             f"belongs to module `{first['module']}`, which is not installed, so the "
+                             f"arguments were not checked — {remedy}",
+                     citations=len(group), remedy=remedy)
+    kept = {id(group[0]) for group in cited.values()}
+    return [f for f in findings if f["code"] != "sk-cq-module-absent" or id(f) in kept]
 
 
 def _granted_words(binary: str, args: list[str]) -> list[str]:
@@ -312,19 +340,40 @@ def _granted_words(binary: str, args: list[str]) -> list[str]:
     return words
 
 
+# `cq deploy` re-roots an agent's `Bash(cq …)` at the launcher it installs; a body keeps the bare `cq`.
+INSTALLED_CQ_RE = re.compile(r"\.agents/quenching/bin/cq(?:\.cmd)?(?= |$)")
+
+
 def _agent_grant_findings(body: str, tools: str, where: dict) -> list[dict]:
     """Every `cq`, `git` or `gh` an agent body tells it to run must sit under a `Bash(<prefix>:*)`
-    of its own `tools:` — the agent has no other grant to fall back on."""
+    of its own `tools:` — the agent has no other grant to fall back on. A grant on the installed
+    launcher for a command the body types as bare `cq …` is a warning: the grant exists, and the
+    harness matches what the agent types. Any other spelling is an error."""
     unrestricted, prefixes = _bash_grants({"allowed-tools": tools})
     if unrestricted:
         return []
+    launchers = [p for p in prefixes if INSTALLED_CQ_RE.match(p)]
     out, flagged = [], set()
     for call in extract_calls(body, ("cq", "git", "gh")):
         if call.binary == "cq" and not any(not a.startswith("-") for a in call.args):
             continue
         words = _granted_words(call.binary, call.args)
         form = " ".join(words[:3 if call.binary == "cq" else 2])
-        if _grant_covers(call.text, prefixes):
+        if _grant_covers(call.text, prefixes) or _grant_covers(call.typed, launchers):
+            continue
+        spelled = next((p for p in launchers
+                        if _grant_covers(call.text, [INSTALLED_CQ_RE.sub("cq", p, count=1)])), None)
+        if spelled and call.bare:
+            if (form, spelled) not in flagged:
+                flagged.add((form, spelled))
+                path = INSTALLED_CQ_RE.match(spelled).group()
+                remedy = f"tell the agent to type `{path}{call.text[len('cq'):]}`"
+                out.append(finding("sk-agent-grant-gap", "warn",
+                                   f"`{call.text}` at body line {call.line} is granted only as "
+                                   f"`{spelled}`, and the harness matches the typed command "
+                                   "literally — " + remedy,
+                                   tool=form, invocation=call.text, line=call.line, remedy=remedy,
+                                   **where))
             continue
         displaced = _grant_covers(" ".join(words), prefixes)
         if (form, displaced) in flagged:
@@ -390,14 +439,29 @@ def _agent_skill_findings(tools: str, where: dict) -> list[dict]:
     return out
 
 
-def lint_agents(root: str, base: str) -> list[dict]:
+def import_memory_model_findings(body: str, where: dict) -> list[dict]:
+    """The `guard-edits` rule for the import-memory sources, for the clients whose hook never ran."""
+    from quenching.deploy.rules import EDITS   # `deploy` imports this module at its top level
+    path = where["path"].replace(os.sep, "/")
+    if not any(source.removeprefix(EDITS["skillSources"]) in path for source in EDITS["importMemory"]):
+        return []
+    if not re.search(EDITS["haiku"]["source"], body, re.I):
+        return []
+    return [finding("sk-import-memory-model", "error",
+                    "an import-memory sub-agent is pinned to `haiku` — its self-check authorizes "
+                    "deleting a memory, so it inherits the session model",
+                    remedy="remove the `model:` pin", **where)]
+
+
+def lint_agents(root: str, base: str, source: bool = False,
+                mount: frozenset[str] | None = None) -> list[dict]:
     out: list[dict] = []
     for filename, fm in agent_definitions(root):
         path = os.path.join(root, "agents", filename)
         body = body_after_frontmatter(read_text(path) or "")
         where = {"command": f"agent:{filename[:-3]}", "path": rel(path, base)}
         out.extend(_cq_call_findings(body, where))
-        out.extend(mcp_citations.findings(body, where))
+        out.extend(mcp_citations.findings(body, where, source=source, mount=mount))
         disallowed = fm.get("disallowedTools", "")
         if isinstance(disallowed, list):
             disallowed = ", ".join(str(item) for item in disallowed)
@@ -1036,6 +1100,8 @@ def route_hint(cite: str, vendor: str | None, routers: dict[str, set[str]]) -> s
     flow of a router (`/quenching-<router>-<flow>` → `/quenching-<router> <flow>`), else None."""
     if cite in RETIRED_ROUTES:
         return RETIRED_ROUTES[cite]
+    if cite in RETIRED_HYPHENATED:
+        return RETIRED_HYPHENATED[cite]
     if vendor and cite.startswith("/" + vendor + "-"):
         tail = cite[len(vendor) + 2:]
         for name in sorted(routers, key=len, reverse=True):
@@ -1046,8 +1112,8 @@ def route_hint(cite: str, vendor: str | None, routers: dict[str, set[str]]) -> s
 
 
 def sibling_plugins(surface: str) -> set[str]:
-    """The names of the plugins and modules that ship with this surface (`quenching-cache`,
-    `quenching-specs`, …), read from the `modules.json` of the source or of its installed copy:
+    """The names of the plugins and modules that ship with this surface (`quenching-specs`,
+    `quenching-git`, …), read from the `modules.json` of the source or of its installed copy:
     a router a target gets from the plugin is no skill of its own `.agents/`, and citing it is no
     dead route."""
     for rel_path in (("assets", "modules.json"), ("quenching", "assets", "modules.json")):
@@ -1062,19 +1128,35 @@ def sibling_plugins(surface: str) -> set[str]:
     return set()
 
 
+def _closes_inline_code(body: str, pos: int) -> bool:
+    """True when the backtick at `pos` closes an inline code span (`` `nbformat`/metadata ``): an
+    odd number of backticks precede it on its line, so a `/` after it is running prose, not a route."""
+    line_start = body.rfind("\n", 0, pos) + 1
+    return body.count("`", line_start, pos) % 2 == 1
+
+
 def unresolved_route_citations(body: str, invocations: set[str], routers: dict[str, set[str]],
                                vendor: str | None, source: bool, project: str | None,
-                               siblings: frozenset[str] | set[str] = frozenset()) -> list[str]:
+                               siblings: frozenset[str] | set[str] = frozenset(),
+                               vendor_only: bool = False) -> list[str]:
     """The `` `/route` `` citations that resolve to no skill of this surface: a router removed
     (`/<vendor>-<x>` with no such router), and — on a target — a `/<skill>` that is gone or a flow
     the cited router does not list. A route another namespace owns is not this surface's to judge,
     and a name that is a path (`/docs`, `/tmp`) or a host command is no route."""
     seen: list[str] = []
     for m in ROUTE_CITATION_RE.finditer(body):
+        if m.group(0).startswith("`") and _closes_inline_code(body, m.start()):
+            continue
         name, flow = m.groups()
         cite = "/" + name
         if cite in seen or name in HOST_SLASH_COMMANDS \
                 or any(name == p or name.startswith(p + "-") for p in siblings):
+            continue
+        if cite in RETIRED_HYPHENATED and cite not in invocations:
+            seen.append(cite)
+            continue
+        if flow and f"{cite} {flow}" in RETIRED_ROUTES and f"{cite} {flow}" not in seen:
+            seen.append(f"{cite} {flow}")
             continue
         if cite in invocations:
             if flow and not source and name in routers and not name.startswith("quenching-") \
@@ -1087,7 +1169,7 @@ def unresolved_route_citations(body: str, invocations: set[str], routers: dict[s
             fronts = [r[len(vendor) + 1:] for r in routers if r.startswith(vendor + "-")]
             if not any(name[len(vendor) + 1:].startswith(f + "-") for f in fronts):
                 seen.append(cite)
-        elif not source and not name.startswith("quenching-"):
+        elif not source and not vendor_only and not name.startswith("quenching-"):
             if project and os.path.exists(os.path.join(project, name)) or os.path.exists("/" + name):
                 continue
             seen.append(cite)
@@ -1098,7 +1180,8 @@ def lint_dangling(body: str, invocations: set[str], where: dict, prefix: str | N
                   fronts: set[str] | None = None,
                   routers: dict[str, set[str]] | None = None,
                   vendor: str | None = None, project: str | None = None,
-                  siblings: frozenset[str] | set[str] = frozenset()) -> list[dict]:
+                  siblings: frozenset[str] | set[str] = frozenset(),
+                  vendor_only: bool = False) -> list[dict]:
     """One finding per file, like `lint_citations`: the citations that resolve to nothing.
 
     `fronts` are the routers' short names: `/<vendor>-<router>-<x>` is a retired shortcut, a router
@@ -1111,7 +1194,8 @@ def lint_dangling(body: str, invocations: set[str], where: dict, prefix: str | N
     if vendor:
         dangling += dangling_hyphen_citations(body, invocations, vendor, fronts or set())
         dangling += dangling_flow_citations(body, routers)
-    for cite in unresolved_route_citations(body, invocations, routers, vendor, bool(prefix), project, siblings):
+    for cite in unresolved_route_citations(body, invocations, routers, vendor, bool(prefix), project,
+                                           siblings, vendor_only):
         if cite not in dangling:
             dangling.append(cite)
     if not dangling:
@@ -1157,6 +1241,12 @@ def resolve_lint_targets(path_arg: str | None, root: str) -> tuple[str, list[dic
         base = os.path.dirname(os.path.dirname(target))
         return base, [c for c in discover_skills(base)
                       if os.path.abspath(c["path"]) == target], []
+    if os.path.isdir(target) and os.path.isfile(os.path.join(target, SKILL_FILE)):
+        # One skill folder is ONE command with its references, never a commands/ tree.
+        skill = os.path.join(target, SKILL_FILE)
+        base = os.path.dirname(target)
+        return base, [c for c in discover_skills(base)
+                      if os.path.abspath(c["path"]) == os.path.abspath(skill)], []
     if os.path.isfile(target):
         base = nearest_commands_dir(target) or os.path.dirname(target)
         return base, [c for c in discover_commands(base)
@@ -1172,6 +1262,9 @@ def surface_root_of(base: str, root: str) -> str:
     surface (`skills/` and no `commands/`, as the source of quenching) is its own root too."""
     probe = os.path.abspath(base)
     if os.path.basename(probe) == COMMANDS_DIR:
+        return os.path.dirname(probe)
+    if os.path.basename(probe) == SKILLS_DIR and not os.path.isdir(os.path.join(probe, COMMANDS_DIR)):
+        # A `skills/` folder is the entry-point tree of the surface that holds it.
         return os.path.dirname(probe)
     if os.path.isdir(entry_points_dir(probe)):
         return probe
@@ -1195,8 +1288,21 @@ def source_behind(root: str) -> str | None:
     return source if plugin_prefix(source) == "quenching" else None
 
 
+def project_prose_files(project: str) -> list[str]:
+    """The prose a target keeps outside its surface that still cites routes: its `AGENTS.md` and
+    every `docs/**/*.md`."""
+    found = []
+    agents = os.path.join(project, "AGENTS.md")
+    if os.path.isfile(agents):
+        found.append(agents)
+    for dirpath, _dirs, names in os.walk(os.path.join(project, "docs")):
+        found.extend(os.path.join(dirpath, n) for n in sorted(names) if n.endswith(".md"))
+    return found
+
+
 def cmd_lint(args, root: str) -> int:
     deployed = None if args.path else root
+    mount = mcp_citations.mount_of(args.path or root)
     source = source_behind(root) if deployed else None
     if source:
         root = source
@@ -1206,7 +1312,7 @@ def cmd_lint(args, root: str) -> int:
         # A surface of agents alone is still a surface: its agents are checked, not refused.
         return report_findings(args.json, f"components lint — {base} (0 commands)",
                                {"root": base, "commandCount": 0},
-                               lint_agents(base, base), "command")
+                               _fold_absent_modules(lint_agents(base, base, mount=mount)), "command")
     if not commands:
         return report_findings(args.json, f"components lint — {base}",
                                {"root": base, "commandCount": 0},
@@ -1233,13 +1339,14 @@ def cmd_lint(args, root: str) -> int:
                                      known_refs, plugin_source=bool(prefix)))
         where = {"command": cmd["command"], "path": rel(cmd["path"], base)}
         findings.extend(_cq_call_findings(cmd["body"], where))
-        findings.extend(mcp_citations.findings(cmd["body"], where))
+        findings.extend(mcp_citations.findings(cmd["body"], where, source=bool(prefix),
+                                               mount=mount))
         flows = surface_flows.get(cmd["command"].lstrip("/")) or {}
         if flows:
             findings.extend(router_grant_findings(cmd, flows, where))
             findings.extend(router_description_findings(cmd, flows, where))
     if base == surface:
-        findings.extend(lint_agents(base, base))
+        findings.extend(lint_agents(base, base, source=bool(prefix), mount=mount))
 
     invocations = {c["command"] for c in surface_commands}
     vendor = prefix or ("quenching" if any(i.startswith("/quenching-") for i in invocations)
@@ -1260,18 +1367,27 @@ def cmd_lint(args, root: str) -> int:
                                       vendor, project, siblings))
     for ref in references:
         where = {"command": SURFACE_MISSING, "path": rel(ref["path"], base)}
+        findings.extend(import_memory_model_findings(ref["body"], where))
         if prefix:
             findings.extend(lint_citations(prefix, ref["body"], spellings, where))
         findings.extend(lint_dangling(ref["body"], invocations, where, prefix, fronts, routers,
                                       vendor, project, siblings))
 
+    if not prefix and vendor:
+        for doc_path in project_prose_files(project):
+            body = read_text(doc_path) or ""
+            findings.extend(lint_dangling(
+                body, invocations, {"command": SURFACE_MISSING, "path": rel(doc_path, project)},
+                None, fronts, routers, vendor, project, siblings, vendor_only=True))
+
     for ref in references:
         findings.extend(mcp_citations.findings(
-            ref["body"], {"command": SURFACE_MISSING, "path": rel(ref["path"], base)}))
+            ref["body"], {"command": SURFACE_MISSING, "path": rel(ref["path"], base)},
+            source=bool(prefix), mount=mount))
 
     header = f"components lint — {base} ({plural(len(commands), 'command')}"
     header += f", {plural(len(references), 'reference')})" if references else ")"
     summary = {"root": base, "commandCount": len(commands), "referenceCount": len(references)}
     if source:
         summary["deployed"] = deployed
-    return report_findings(args.json, header, summary, findings, "command")
+    return report_findings(args.json, header, summary, _fold_absent_modules(findings), "command")

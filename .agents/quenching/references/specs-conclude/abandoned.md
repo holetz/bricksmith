@@ -8,7 +8,7 @@ still existing.
 
 `/docs/standards/workflows/plan-git-record.md` §Every record is written where it needs to
 survive is the contract, where a target repo keeps one; this file is the mechanics `conclude.md`'s
-steps 3, 4, 5 and 6 cite rather than restate.
+steps 3, 4, 5 and 7 cite rather than restate.
 
 ## Locating the checkout and writing into it
 
@@ -53,7 +53,7 @@ path>/.specs status --spec <id> --json`, in place of the bare form.
 
 <!-- rules -->
 
-By the time step 6 offers anything, the closing itself already survives — nothing above depends on
+By the time step 7 offers anything, the closing itself already survives — nothing above depends on
 the branch anymore. Say that split before asking: name the commits the branch would take with it
 (`git log <base>..<work> --oneline`, the `branch` record's own `work`) and that the closing is
 already safe on `<base>` regardless

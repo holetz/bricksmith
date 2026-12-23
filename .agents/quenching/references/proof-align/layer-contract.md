@@ -2,29 +2,22 @@
 
 <!-- rules -->
 
-This file is self-contained: a proof align reads it to classify tests, derive markers, place
+A proof align reads this file to classify tests, derive markers, place
 fixtures and decide when a declared layer is empty.
-
-## Contents
-
-`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
 
 ## The four layer rules
 
 ### 1. Directory classification
 
 Every collected test belongs to one declared layer directory. The directory's name is the
-classification; a test left at the proof root or outside any declared layer is not silently
-assigned to a default.
+classification, and a test outside any declared layer is reported.
 
 `pf-unlayered` is raised when a test has no layer directory or when its path cannot be mapped to
 one declared layer.
 
 ### 2. Derived marker
 
-The collector derives the runner marker from the layer directory. A hand-applied marker is not a
-second authority: if a test's explicit marker disagrees with the directory projection, the
-projection wins and the disagreement is reported for removal.
+The collector derives the runner marker from the layer directory. The directory projection wins over a hand-applied marker, and a disagreement is reported for removal.
 
 `pf-unmarked` is raised when collection cannot attach the derived marker to a test, or when the
 test carries a layer marker that does not match its directory.
@@ -46,8 +39,7 @@ root-bootstrap rule below.
 
 `pf-loose-fixture` is raised when the same fixture name is defined in two or more test modules
 instead of being defined once in the shared library. The inventory records the library's declared
-reach for the later gate; this check does not infer reach from pytest's `scope` field. `custom:<reason>`
-is reported, not graded as a new reach by this contract.
+reach for the later gate, and `custom:<reason>` is reported without grading.
 
 ### 4. Thin bootstrap and declared layers
 
@@ -61,8 +53,8 @@ duplicates the fixture library, or carries environment work that a layer can own
 
 `pf-empty-layer` is decided by one question: **did the target declare this layer as required
 evidence?** If yes, an empty directory is an error because the declaration promises a proof kind
-the suite does not exercise. If no, the absent or empty optional layer is not a finding; the target
-records its non-applicability rather than creating a placeholder.
+the suite does not exercise. If no, the absent or empty optional layer is not a finding, and the target
+records its non-applicability.
 
 ## Minting one declared layer
 
@@ -77,16 +69,14 @@ records its non-applicability rather than creating a placeholder.
 | Regenerate `tests/README.md` | Publishes the layer's meaning, reach, budget, marker, test count, and fixture module from the inventory. |
 
 The layer's reach and budget are declarations in `.agents/quenching.json` (or the legacy
-`.agents/quenching.json`) under `layers`; the
-fixture module does not become a second configuration store. A newly minted layer may be empty
-until the owner separately accepts a proposed test migration, but its five structural edits are
-not split across partially declared states. The collection-hook and fixture templates under
+`.claude/quenching.json`) under `layers`. A newly minted layer may be empty
+until the owner separately accepts a proposed test migration, and its five structural edits land together. The collection-hook and fixture templates under
 `.agents/quenching/assets/templates/proof/` are the canonical shapes for those two generated
 files.
 
 ## Finding codes
 
-The layer contract owns these codes and no other reference defines them:
+The layer contract defines these codes:
 
 | Code | Meaning | Severity |
 | --- | --- | --- |
@@ -96,16 +86,10 @@ The layer contract owns these codes and no other reference defines them:
 | `pf-fat-conftest` | Root conftest contains layer-specific or duplicative setup; the fixture-library conftest is exempt. | `error` |
 | `pf-empty-layer` | A layer declared as required evidence has no collected tests. | `error` |
 
-An optional layer is not made green by suppressing `pf-empty-layer`; it is omitted from the
-declaration and recorded as not applicable. That deciding question is what keeps a genuinely
-missing proof kind distinct from a repository that never claimed it.
+An optional layer is omitted from the declaration and recorded as not applicable.
 
 <!-- rationale -->
 
-The directory-to-marker projection removes a second label that can drift while still looking
-plausible to a runner. Fixture reach remains orthogonal because isolation is a property of setup,
-not of the assertion layer that happens to consume it.
-
-The empty-layer decision is declaration-sensitive by design. A universal error would force every
-target to claim data or integration evidence; a universal waiver would let a target promise a layer
-without exercising it. The deciding question makes the boundary explicit.
+The directory-to-marker projection removes a second label that can drift. The empty-layer decision
+is declaration-sensitive: a universal error would force every target to claim data or integration
+evidence, and a universal waiver would let a target promise a layer without exercising it.

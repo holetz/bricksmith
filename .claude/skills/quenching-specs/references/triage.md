@@ -13,19 +13,12 @@ writes each spec's `priority` record, with the class of service and the cost of 
 **This is the only command that ranks.** `specs_read(verb="next")` consumes what this writes; with no
 `priority` anywhere its ordering falls back to age alone.
 
-**It ranks and nothing else.** Closing out is `/quenching-specs conclude`'s, resolving
-`## Discoveries` is `/quenching-specs develop`'s discoveries stage.
-
-The layout, the derived stages and the front's on-write check live in
+The derived stages live in
 [specs-develop/spec-driven.md](.agents/quenching/references/specs-develop/spec-driven.md)
-§The spec document §Derived stages. The `.agents/quenching/bin/cq specs` surface lives in
-[specs-surface.md](.agents/quenching/references/specs-develop/specs-surface.md)
-§The `.agents/quenching/bin/cq specs` tool surface; the report mold, which owns the shape of both the step 2 table and
-the step 6 report, lives in
+§The spec document §Derived stages; the report mold, which owns the shape of the step 2 table and
+the step 6 report, in
 [report-mold.md](.agents/quenching/references/specs-develop/report-mold.md)
-§The report mold. How the tool is resolved and its path written lives in
-[align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
-§Resolving the tool §Write the resolved path literally on every invocation.
+§The report mold.
 
 ## Resolving the tool
 
@@ -47,7 +40,7 @@ priority:
 | Field | What it is | Rule |
 | --- | --- | --- |
 | `level` | this spec's **position in one ordered list** — 1 is next | an integer, unique across the front. This is what ranks. |
-| `criticality` | a coarse word: `critical` · `high` · `medium` · `low` | the fallback that still ranks a half-filled record. Never the primary answer. |
+| `criticality` | a coarse word: `critical` · `high` · `medium` · `low` | the fallback that still ranks a half-filled record; `level` is the primary answer. |
 | `complexity` | one of `low` · `medium` · `high` · `xhigh`, never a numeric size — see below | proposed on **every** ranked row. `low` needs concrete grounds; without them the floor is `medium` |
 | `date` | when the ranking was made | stamped on every write |
 
@@ -77,9 +70,7 @@ specs_read(verb="list", phase="plans")   # every spec in plans/: folder, derived
 specs_read(verb="section", spec=<id>, headings="Problem")   # per spec being ranked, for the reason column
 specs_read(verb="rank")   # the class, effective due, WSJF and missing components of every open spec
 ```
-`specs_read(verb="list", phase="plans")` carries the `records` for exactly the front this sweep ranks, so the
-current `priority` of every spec in scope arrives in that one call — **never open a spec to read
-it.** Read `/docs/vision/` when present, to ground the ordering in where the repo is going rather
+The `list` call carries each spec's folder, stage and which records exist, not their values; the `rank` call carries each spec's current `priority`, so no spec is opened to read it. Read `/docs/vision/` when present, to ground the ordering in where the repo is going rather
 than in what is loudest.
 
 Note what the table will have to explain: specs already ranked, specs whose ranking predates their
@@ -95,12 +86,9 @@ then the four this command adds:
 
 Rules for the table:
 - **Every spec in scope gets a row** — including "stays unranked, because …".
-- `level` values are **contiguous from 1** across the ranked rows. A gap or a duplicate is a bug in
-  the proposal, not a nuance.
+- `level` values are **contiguous from 1** across the ranked rows.
 - A spec already carrying a `priority` appears with its current value and a **stated reason** for
-  any change; no reason means no change. `Complexity` and `Proposed complexity` are two columns for
-  that reason: the value on disk and the value being proposed sit side by side, so a re-judgement is
-  visible as one and an unchanged row repeats itself.
+  any change; no reason means no change. 
 - **Every ranked row proposes a `complexity`** — `medium` when the spec is too thin to judge, and
   the reason column says which of the two it is ("floored at `medium`, no `## Proposal` yet" reads
   differently from "`medium` — the pattern is proven in the tree"). `low` appears only where the
@@ -110,7 +98,7 @@ Rules for the table:
   in the reason column.
 - Anything the sweep noticed but does not rank — a near-duplicate pair, a stub going nowhere, a
   ranking whose grounds have expired — is listed **below** the table as an observation naming the
-  command **and the exact argument** that would act on it, runnable as printed. Never as a row.
+  command **and the exact argument** that would act on it, runnable as printed, outside the table's rows.
 **Done when:** one table covers every spec in scope, with contiguous levels and a reason per change.
 
 ### 3. One OK
@@ -121,8 +109,7 @@ rather than asking it open-ended.
 **Done when:** the human has approved, adjusted, or rejected the whole table.
 
 ### 4. Apply exactly what was approved
-One `specs_write(verb="record")` call per approved spec, **in sequence**, and never an edit to
-the file. On the git store each write is a local compare-and-swap on the clone's pending commit, so
+One `specs_write(verb="record")` call per approved spec, **in sequence**, through the record verb (the spec file stays as it is). On the git store each write is a local compare-and-swap on the clone's pending commit, so
 writers still run one at a time; a refusal stops the sequence, and the run resumes from the refused
 call (`sp-git-cas-exhausted` is re-run alone). The priorities reach the branch and the cards at the
 next sync point; run `specs_external(verb="push")` after the sequence when another clone or the board needs the
@@ -138,10 +125,7 @@ merges, so a component not named survives:
 specs_write(verb="service", spec=<id1>, value="<class>")
 specs_write(verb="record", spec=<id1>, name="costOfDelay", fields={"business": "<n>", "time": "<n>", "risk": "<n>", "date": "<today>"})
 ```
-One fully-formed `priority` call per approved row — all four fields on every call, since `complexity` is
-floored at `medium`, never omitted. The tool merges: a field not named survives, and the spec's
-`id`, `title`, `date`, `verification` and its other records are never in reach of this write. The
-record's own `date` is a different key from the spec's capture `date:`.
+One fully-formed `priority` call per approved row — all four fields on every call, so the merge never decides a field here; the spec's own frontmatter stays out of reach.
 **Done when:** each approved row is recorded through `.agents/quenching/bin/cq specs` and no unapproved row was touched.
 
 ### 5. Check
@@ -171,9 +155,7 @@ Emit §The report mold. Two body blocks:
    values now on disk. Specs that stayed unranked keep their row, `Priority` and `Complexity` both
    reading `—`.
 
-   **`--order priority` is required:** the default ordering leads with what is in flight, and the
-   unranked sort last under `priority`. Quote the output; never re-sort it, re-tally it, or reach
-   for the payload behind it.
+   **`--order priority` is required:** the default ordering leads with what is in flight.
 2. **Observations** — optional, omitted whole when there are none. §The observations table, each
    row's `Recommended action` **runnable as printed**: the command with its real argument
    substituted, never a bare command name the reader has to complete.
@@ -182,23 +164,18 @@ Then §The next-step block, whose recommended line is `/quenching-specs execute 
 spec the approved ranking put first — the first thing the `priority` this just wrote decides.
 **Done when:** both blocks and the next-step block are shown.
 
-## Invariants to never violate
+## Invariants
 
-- Never write anything before the single consolidated confirmation; a rejected plan applies nothing.
-- Never silently clobber a human-set `priority` — a re-rank carries an explicit reason and an
-  explicit approval.
-- Never propose duplicate or non-contiguous `level` values, and never force a rank onto a spec the
-  sweep cannot honestly place.
-- Never write a ranked row without a `complexity`, and never guess one below `medium`. `low` is a
-  claim that the work can run almost unattended, so it is written only where the reason names what
+- Write after the single consolidated confirmation; a rejected plan applies nothing.
+- A human-set `priority` changes with an explicit reason and approval; a spec the
+  sweep cannot honestly place stays unranked.
+- Every ranked row carries a `complexity`, floored at `medium`. `low` is a
+  claim that the work can run almost unattended, so it is written where the reason names what
   earned it.
-- Never write outside the `priority` record, the `classOfService` key and the `costOfDelay`
-  record, and never a class or a cost of delay the sweep had no grounds for. This command ranks;
-  it does not develop, execute, or conclude.
-- Never edit a spec's frontmatter directly; `specs_write(verb="record")` is the writer.
-- Never remove a spec, move a spec, tick a checkbox, or resolve a `## Discoveries` line.
-- Never infer completion or abandonment, and never treat staleness as evidence of either.
-- Never fan out sub-agents, and never re-implement a check in prose — run `specs_read(verb="validate")` and
-  report what it says.
-- **Never print an observation whose `Recommended action` is not runnable as printed** — a bare
+- Writes cover the `priority` record, the `classOfService` key and the `costOfDelay`
+  record, with a class or a cost of delay the sweep had grounds for. This command ranks;
+  develop, execute and conclude are other flows.
+- Specs stay in place, checkboxes stay as they are, and `## Discoveries` lines stay unresolved.
+- Completion and abandonment are the human's to declare; staleness is no evidence of either.
+- **An observation's `Recommended action` is runnable as printed**: a bare
   command name, or a literal `<id>` reaching the output, is a defect.

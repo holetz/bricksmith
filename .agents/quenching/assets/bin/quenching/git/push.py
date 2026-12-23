@@ -13,6 +13,9 @@ commit under `--force-with-lease` against the tip it read (a fast-forward where 
 refuses the rewrite). Where the specs or their cards live on Azure Boards, `boards_gate` reads
 those Boards through `az` before git is asked to push, and refuses (`sp-az-unauthenticated`,
 remedy `az login --allow-no-subscriptions`) instead of publishing a branch whose card cannot follow.
+The one refusal that does not stop the code is `sp-az-destination-conflict`: which Boards hold the
+cards is the repository's to declare, so the push lands, no card is touched and the refusal is
+reported under `boards`.
 
 Exit 0 pushed · 1 git refused the push (non-fast-forward, auth) · 2 refusal."""
 from __future__ import annotations
@@ -21,6 +24,7 @@ import os
 
 from quenching.common.git import _git_run
 from quenching.common.output import FINDINGS, OK, emit, refuse
+from quenching.common.remote import without_credentials
 from quenching.git.audit import SAFE, _branch_ok, _commit, _run
 
 _HOOKS_OFF = SAFE.index("core.hooksPath=/dev/null")
@@ -61,6 +65,16 @@ def boards_gate(cwd: str) -> dict:
     return azure_boards_preflight(root)
 
 
+def stops_publication(gate: dict) -> bool:
+    """Whether the refusal of `boards_gate` holds the code back, or is only reported beside it."""
+    from quenching.specs.backends.azure import AZ_DESTINATION_CONFLICT
+    return bool(gate) and gate.get("code") != AZ_DESTINATION_CONFLICT
+
+
+def boards_note(gate: dict) -> str:
+    return f"; warning: the code was published, the cards were not: {gate['message']}" if gate else ""
+
+
 def cmd_push(args) -> int:
     cwd = os.getcwd()
     if args.branch.startswith("-") or not _branch_ok(cwd, args.branch):
@@ -72,12 +86,12 @@ def cmd_push(args) -> int:
                        "message": f"no local branch named {args.branch}"}, args.json)
     if remote_probe(cwd, args.remote) is None:
         return refuse({"code": "git-push-remote-unreadable",
-                       "message": f"git could not read the remote: {args.remote}"}, args.json)
+                       "message": f"git could not read the remote: {without_credentials(args.remote)}"}, args.json)
     if not remote_ok(cwd, args.remote):
         return refuse({"code": "git-push-remote-unknown",
-                       "message": f"not a configured remote: {args.remote}"}, args.json)
+                       "message": f"not a configured remote: {without_credentials(args.remote)}"}, args.json)
     gate = boards_gate(cwd)
-    if gate:
+    if stops_publication(gate):
         return refuse(gate, args.json)
     ref = f"refs/heads/{args.branch}"
     code, _out, err = _git_run(cwd, *PUBLISH, "push", "--set-upstream", "--porcelain", "--",
@@ -90,8 +104,9 @@ def cmd_push(args) -> int:
     from quenching.specs.config import find_repo_root
     specs = sync_store(find_repo_root(cwd))
     emit(args.json, {"ok": True, "remote": args.remote, "branch": args.branch, "sha": sha,
-                     "specs": specs},
-         f"pushed {args.branch} ({sha[:12]}) to {args.remote}" + _specs_note(specs))
+                     "specs": specs, **({"boards": gate} if gate else {})},
+         f"pushed {args.branch} ({sha[:12]}) to {args.remote}" + _specs_note(specs)
+         + boards_note(gate))
     return OK
 
 

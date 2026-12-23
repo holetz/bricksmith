@@ -13,6 +13,7 @@ the one the hooks `cq deploy` ships call, because the `git` package is in every 
 """
 from __future__ import annotations
 
+import os
 import subprocess
 from fnmatch import fnmatchcase
 
@@ -130,3 +131,21 @@ def render(gate: str, mode: str, found: list[Finding]) -> str:
         lines.append(STAGED_REMEDY if mode == "staged" else PUSH_REMEDY)
     lines.append(f"{gate} ({mode}): {len(found)} finding(s)" if found else f"{gate} ({mode}): clean")
     return "\n".join(lines)
+
+
+# The session a slot lock or a build reservation names: an explicit id, else the first set of these.
+# OpenCode exports the first, Claude Code the second; the third is kept for compatibility.
+SESSION_ENVS = ("OPENCODE_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "CLAUDE_SESSION_ID")
+NONE = "-"
+
+
+def current_session(explicit: str | None = None) -> str | None:
+    """`explicit`, else the first non-empty of `SESSION_ENVS`, else `None` (the caller writes `-`
+    and says the protection that needs the id is inert)."""
+    if explicit:
+        return explicit
+    for name in SESSION_ENVS:
+        value = os.environ.get(name)
+        if value:
+            return value
+    return None

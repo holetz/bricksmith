@@ -12,9 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from quenching.common.git import _git
+from quenching.common.git import _git_run, path_text, status_records
 from quenching.common.io import read_text, write_text
 from quenching.common.modules import distribution_findings, load_manifest, release_artifacts
+from quenching.git.ignored import is_regenerable, literal
 
 
 # --------------------------------------------------------------------------- #
@@ -119,14 +120,150 @@ _REGENERATE_STEPS = (
 )
 
 
+def _changed(repo: str, *options: str) -> list[tuple[str, str]]:
+    """`(XY, raw path)` of every change git reports. A failed read raises: an unreadable tree is
+    never a clean one."""
+    code, out, err = _git_run(repo, "status", "--porcelain", "-z", "--untracked-files=all", *options,
+                              raw=True)
+    if code != 0:
+        raise OSError(f"git status failed: {err.strip()}")
+    return [(xy, path) for xy, path, _old in status_records(out)]
+
+
 def dirty_paths(repo: str) -> list[str]:
-    """Paths `git status --porcelain` reports, untracked ones included."""
-    paths = []
-    for line in _git(repo, "status", "--porcelain", "--untracked-files=all").splitlines():
-        path = line[3:].split(" -> ")[-1].strip().strip('"')
-        if path:
-            paths.append(path)
-    return paths
+    """Paths `git status --porcelain` reports, untracked ones included, written for a reader
+    (`path_text`): never a path to open or to hand back to git."""
+    return [path_text(path) for _xy, path in _changed(repo)]
+
+
+def _stamp(repo: str, rel: str) -> tuple[int, int, int] | None:
+    try:
+        st = os.lstat(os.path.join(repo, rel))
+    except OSError:
+        return None
+    return st.st_mode, st.st_size, st.st_mtime_ns
+
+
+def untracked_files(repo: str, rules: list[str]) -> dict[str, tuple[int, int, int] | None]:
+    """Every file git does not track, ignored ones included, by raw path, with the stamp that
+    tells whether it was written since. None for what no one compares: a cache `rules` covers, or
+    a nested repository (`dir/`)."""
+    code, out, err = _git_run(repo, "ls-files", "-z", "--others", raw=True)
+    if code != 0:
+        raise OSError(f"git ls-files failed: {err.strip()}")
+    return {rel: None if rel.endswith("/") or is_regenerable(literal(rel), rules) else _stamp(repo, rel)
+            for rel in out.split("\0") if rel}
+
+
+def newly_tracked(repo: str, before: dict[str, tuple[int, int, int] | None]) -> list[str]:
+    """The paths of `before`, untracked when the run started, that the index now holds: raw, with
+    no final `/`, since the index names a nested repository `dir`."""
+    code, out, err = _git_run(repo, "ls-files", "-z", raw=True)
+    if code != 0:
+        raise OSError(f"git ls-files failed: {err.strip()}")
+    return sorted({rel.rstrip("/") for rel in before} & set(out.split("\0")))
+
+
+def rollback_release(repo: str, changelog: bytes | None,
+                     before: dict[str, tuple[int, int, int] | None] | None = None,
+                     rules: list[str] | None = None) -> list[str]:
+    """Undo what a refused release wrote: unstage, restore every tracked path to HEAD, delete the
+    untracked ones the run created, and put CHANGELOG.md back to the exact bytes it had before the
+    verb ran (the one edit the human brought).
+
+    `before` is `untracked_files` read before the first write. A path in it is the human's file and
+    is never deleted, even when the run changed the ignore rules that hid it; without it, only what git ignores is safe. Returns what failed
+    or could not be undone, empty when the tree is back to its entry state."""
+    known, before = before is not None, before or {}
+    failures: list[str] = []
+    seen = {"CHANGELOG.md"}
+
+    def fail(rel: str, what: str) -> None:
+        seen.add(rel)
+        failures.append(what)
+
+    code, _, err = _git_run(repo, "reset", "-q")
+    if code != 0:
+        failures.append(f"reset: {err.strip()}")
+    try:
+        # Tracked files first: the ignore rules are back before anything is judged untracked.
+        for xy, rel in _changed(repo, "--no-renames"):
+            if xy == "??" or rel in before or rel in seen:
+                continue
+            code, _, err = _git_run(repo, "--literal-pathspecs", "restore", "--source=HEAD",
+                                    "--worktree", "--", rel)
+            if code != 0:
+                fail(rel, f"restore {path_text(rel)}: {err.strip()}")
+        # Again until nothing new shows: deleting a generated .gitignore uncovers what it hid.
+        while created := [rel for xy, rel in _changed(repo, "--no-renames")
+                          if xy == "??" and rel not in before and rel not in seen]:
+            for rel in created:
+                try:
+                    os.remove(os.path.join(repo, rel))
+                except OSError as exc:
+                    fail(rel, f"remove {path_text(rel)}: {exc.strerror}")
+                seen.add(rel)
+    except OSError as exc:
+        failures.append(str(exc))
+    if changelog is not None:
+        try:
+            with open(os.path.join(repo, "CHANGELOG.md"), "wb") as fh:
+                fh.write(changelog)
+        except OSError as exc:
+            failures.append(f"CHANGELOG.md: {exc}")
+    for rel, stamp in before.items():
+        if stamp is not None and rel not in seen and _stamp(repo, rel) != stamp:
+            gone = not os.path.lexists(os.path.join(repo, rel))
+            fail(rel, f"untracked file {'deleted' if gone else 'rewritten'} during the run, "
+                      f"not recoverable here: {path_text(rel)}")
+    try:
+        for _xy, rel in _changed(repo, "--no-renames"):
+            if rel not in seen:
+                fail(rel, f"still changed: {path_text(rel)}")
+        for rel, stamp in untracked_files(repo, rules or []).items():
+            if known and stamp is not None and rel not in before and rel not in seen:
+                fail(rel, f"ignored file created during the run, kept: {path_text(rel)}")
+    except OSError as exc:
+        failures.append(str(exc))
+    return failures
+
+
+def stamp_released_version(backend, version: str) -> dict:
+    """Write `version` into the `released` record of every spec that carries `released` without
+    one (spec 2613): the specs the promotes carried to the release branch since the previous tag.
+
+    Idempotent: a `released` that already names a version is never rewritten, and a spec without
+    `released` (not yet in production) is never stamped. Returns the stamped ids and the ones a
+    write refused, so the caller reports them without undoing the tag."""
+    from quenching.specs.parse.fields import set_frontmatter_record
+
+    stamped: list[str] = []
+    failed: list[dict] = []
+    pending: list[tuple[dict, str]] = []
+    ids = [row["id"] for row in backend.list_specs()]
+    for info in backend.read_specs(ids).values():
+        if not info:
+            continue
+        current = info.get("frontmatter", {}).get("released")
+        if not isinstance(current, dict) or not current.get("date") or current.get("version"):
+            continue
+        merged = {"date": str(current["date"]), "version": version}
+        pending.append((info, set_frontmatter_record(info["text"], "released", merged)))
+    writer = getattr(backend, "write_specs", None)
+    if writer is not None and pending:
+        try:
+            writer(pending)
+            stamped = [str(info["id"]) for info, _ in pending]
+        except Exception as exc:  # noqa: BLE001 — the tag stands; the refusal is reported
+            failed = [{"id": str(info["id"]), "message": str(exc)} for info, _ in pending]
+    else:
+        for info, text in pending:
+            try:
+                backend.write_spec(info, text)
+                stamped.append(str(info["id"]))
+            except Exception as exc:  # noqa: BLE001 — one refusal never hides the others
+                failed.append({"id": str(info["id"]), "message": str(exc)})
+    return {"version": version, "stamped": stamped, "failed": failed}
 
 
 def regenerate_copies(repo: str) -> str | None:

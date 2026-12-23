@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+from itertools import combinations
 from pathlib import Path
 
 from quenching.common.front import register_checks
@@ -66,28 +67,39 @@ def check_generated_stale(inventory: ToolchainInventory) -> list[Finding]:
     return findings
 
 
-def _version(value: object) -> str | None:
+_NUMBER = r"(\d+(?:\.\d+)?)"
+_EXACT = re.compile(r"={0,3}\s*(?:v|(?:cpython|pypy|python)[-@]?)?" + _NUMBER + r"[-+.\w*]*")
+_MAJOR = re.compile(r"[~^]\s*v?(\d+)[-+.\w*]*")
+_PIN_TAIL = re.compile(r"\s*#.*|/envs/.*")
+_FLOOR = re.compile(r"(?:>=?|\^|~[=>]?)\s*v?" + _NUMBER)
+
+_Declaration = tuple[str, str, tuple[int, ...], str]
+
+
+def _declaration(path: str, value: object, *, pin: bool = False) -> _Declaration | None:
+    """`(path, text, version, kind)`, or None for a value this check cannot compare.
+
+    `^N…` and `~N…` alone are compared as the exact major `N`. Elsewhere,
+    every operator of `_FLOOR` demands at least its version, so a lower pin is a sure error. An
+    upper bound is not read, and alternatives (`||`) are never compared.
+    """
     if not isinstance(value, str):
         return None
-    match = re.search(r"\d+(?:\.\d+)?", value)
-    return match.group(0) if match else None
-
-
-def _declared(value: object) -> tuple[str, str] | None:
-    """A manifest value as `(version, kind)`: led by `>=` or `>` it is a floor the project
-    accepts; anything else is the exact version it names, as before."""
-    version = _version(value)
-    if version is None:
+    text = (_PIN_TAIL.sub("", value) if pin else value).strip()
+    if "||" in text:
         return None
-    return version, "floor" if str(value).lstrip().startswith(">") else "exact"
+    match, kind = _EXACT.fullmatch(text), "exact"
+    if match is None and not pin:
+        match = _MAJOR.fullmatch(text)
+    if match is None and not pin:
+        match, kind = _FLOOR.search(text), "floor"
+    if match is None:
+        return None
+    return path, text, tuple(int(part) for part in match.group(1).split(".")), kind
 
 
-def _key(version: str) -> tuple[int, ...]:
-    return tuple(int(part) for part in version.split("."))
-
-
-def _runtime(inventory: ToolchainInventory) -> dict[str, list[tuple[str, str, str]]]:
-    values: dict[str, list[tuple[str, str, str]]] = {}
+def _runtime(inventory: ToolchainInventory) -> dict[str, list[_Declaration]]:
+    values: dict[str, list[_Declaration]] = {}
     for artifact in inventory.manifests:
         details = artifact.details
         if artifact.kind in {"pyproject", "setup-cfg"}:
@@ -98,33 +110,33 @@ def _runtime(inventory: ToolchainInventory) -> dict[str, list[tuple[str, str, st
             group, raw = "rust", details.get("rustVersion")
         else:
             continue
-        declared = _declared(raw)
+        declared = _declaration(artifact.path, raw)
         if declared:
-            values.setdefault(group, []).append((artifact.path, *declared))
+            values.setdefault(group, []).append(declared)
     for pin in inventory.language_pins:
         group = "python" if pin.path == ".python-version" else "node"
-        value = _version(pin.details.get("value"))
-        if value:
-            values.setdefault(group, []).append((pin.path, value, "exact"))
+        declared = _declaration(pin.path, pin.details.get("value"), pin=True)
+        if declared:
+            values.setdefault(group, []).append(declared)
     return values
 
 
-def _disagree(declarations: list[tuple[str, str, str]]) -> bool:
-    exact = {value for _, value, kind in declarations if kind == "exact"}
-    floors = {value for _, value, kind in declarations if kind == "floor"}
-    if len(exact) > 1 or len(floors) > 1:
-        return True
-    return bool(exact and floors) and _key(next(iter(exact))) < _key(next(iter(floors)))
+def _disagree(declarations: list[_Declaration]) -> bool:
+    exact = [version for _, _, version, kind in declarations if kind == "exact"]
+    floors = {(*version, 0)[:2] for _, _, version, kind in declarations if kind == "floor"}
+    # `20` covers every 20.x, so an exact version is compared only as far as both sides go.
+    return (len(floors) > 1
+            or any(a[:len(b)] != b[:len(a)] for a, b in combinations(exact, 2))
+            or any(version < floor[:len(version)] for version in exact for floor in floors))
 
 
 def check_runtime_drift(inventory: ToolchainInventory) -> list[Finding]:
     findings = []
     for declarations in _runtime(inventory).values():
         if _disagree(declarations):
-            path = declarations[-1][0]
-            rendered = ", ".join(f"{source}={'>=' if kind == 'floor' else ''}{value}"
-                                 for source, value, kind in declarations)
-            findings.append(_finding("tc-runtime-drift", f"runtime declarations disagree: {rendered}", path))
+            rendered = ", ".join(f"{path}={text}" for path, text, _, _ in declarations)
+            findings.append(_finding("tc-runtime-drift", f"runtime declarations disagree: {rendered}",
+                                     declarations[-1][0]))
     return findings
 
 
@@ -161,6 +173,9 @@ def check_build_backend(inventory: ToolchainInventory) -> list[Finding]:
         if artifact.kind != "pyproject" or artifact.details.get("buildBackend"):
             continue
         if artifact.details.get("uvPackage") is False:
+            continue
+        # An unreadable manifest stays accused: no other finding reports it.
+        if artifact.details.get("parse") == "ok" and not artifact.details.get("hasProject"):
             continue
         findings.append(_finding("tc-build-backend-missing",
                                  "buildable pyproject.toml has no build backend", artifact.path))

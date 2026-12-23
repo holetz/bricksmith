@@ -32,13 +32,15 @@ from datetime import datetime
 from quenching.common import identity
 from quenching.common.cache import cache_path
 from quenching.common.config import find_repo_root
-from quenching.common.git import (remember_remote_absent, remember_remote_url,
+from quenching.common.git import (real_git_path, remember_remote_absent, remember_remote_url,
                                    remembered_remote_url, remote_known_absent)
 from quenching.common.leak import guard_store_write, patterns, scan_text, store_refusal
+from quenching.common.remote import without_credentials
 from quenching.specs.backends.base import (BackendRefusal, SpecBackend, artifact_owner,
                                            check_artifact)
 from quenching.specs.backends.lean_cache import LeanCache, lean_key
 from quenching.specs import activity
+from quenching.specs.parse.epics import presentation_level
 from quenching.specs.parse import PHASES, derive_info, derive_labels, resolve_one
 from quenching.specs.parse.fields import set_frontmatter_record
 
@@ -57,6 +59,7 @@ TIP_MEMO_S = 1.0   # one read pass resolves the tip once; a longer-lived process
 MAX_ATTEMPTS = 5
 CACHE_VERSION = 1
 GIT_TIMEOUT_S = 120
+GIT_NO_ANSWER = 127   # git did not run, or ran past the timeout
 NO_FETCH_ENV = "QUENCHING_SPECS_NO_FETCH"
 PENDING_PREFIX = "refs/quenching/pending/"
 
@@ -271,8 +274,9 @@ class GitBackend(SpecBackend):
             run = subprocess.run([*self._base(), *argv], input=stdin, capture_output=True,
                                  timeout=GIT_TIMEOUT_S, env=env)
         except (OSError, subprocess.SubprocessError) as exc:
-            return 127, b"", str(exc)
-        return run.returncode, run.stdout, run.stderr.decode("utf-8", "replace")
+            # A timeout names the whole command, and a mirror's fetch names its source by URL.
+            return GIT_NO_ANSWER, b"", without_credentials(str(exc))
+        return run.returncode, run.stdout, without_credentials(run.stderr.decode("utf-8", "replace"))
 
     def _git_ok(self, action: str, *argv: str, stdin: bytes | None = None,
                 env: dict | None = None) -> bytes:
@@ -310,13 +314,21 @@ class GitBackend(SpecBackend):
         argv = ("fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
                 source, f"+refs/heads/{self.branch}:{self.tracking_ref}")
         code, _, err = self._git(*argv)
-        if code != 0 and "cannot lock ref" in err:
-            # Another clone sharing this `.git` won the compare-and-swap on the tracking ref;
-            # one more fetch rereads the ref. A second failure of any kind surfaces below.
-            code, _, err = self._git(*argv)
+        absent = False
+        if code not in (0, GIT_NO_ANSWER):
+            # Only the exit code of `ls-remote --exit-code` is read, never git's sentence, which it
+            # translates: 2 is a remote that answered without the branch.
+            probe = self._git("ls-remote", "--exit-code", "--heads", source,
+                              f"refs/heads/{self.branch}")[0]
+            absent = probe == 2
+            if probe == 0:
+                # The remote answers and has the branch, so the fetch failed on this side: another
+                # clone sharing this `.git` won the compare-and-swap on the tracking ref. One more
+                # fetch rereads the ref; a second failure of any kind surfaces below.
+                code, _, err = self._git(*argv)
         self._fetched_at = time.monotonic()
         if code != 0:
-            if "couldn't find remote ref" in err:
+            if absent:
                 self._git("update-ref", "-d", self.tracking_ref)
                 self._touch_cache()
                 return None
@@ -447,12 +459,13 @@ class GitBackend(SpecBackend):
 
     # -- the read model -------------------------------------------------------- #
     def _snapshot(self, tip: str | None) -> "_Tree":
-        """Everything under `specs/` at `tip`: one `ls-tree`, texts loaded on demand."""
+        """Everything under `specs/`, and `quenching.json`, at `tip`: one `ls-tree`, texts loaded
+        on demand."""
         if tip is None:
             return _Tree(self, {})
         if tip not in self._snapshots:
             listing = self._git_ok("listing the store tree", "ls-tree", "-r", "-z",
-                                   "--full-tree", tip, "--", SPECS_DIR)
+                                   "--full-tree", tip, "--", SPECS_DIR, CONFIG_PATH)
             blobs: dict[str, str] = {}
             for record in listing.split(b"\0"):
                 if not record:
@@ -512,6 +525,11 @@ class GitBackend(SpecBackend):
             merged = self._merged_events(before.get(path), local[path], remote.get(path))
             if merged is not None:
                 changes[path] = merged
+        if CONFIG_PATH in touched and CONFIG_PATH in local:
+            merged = self._merged_config(before.get(CONFIG_PATH), local[CONFIG_PATH],
+                                         remote.get(CONFIG_PATH))
+            if merged is not None:
+                changes[CONFIG_PATH] = merged
         if COUNTER_PATH in touched and COUNTER_PATH in local:
             mine, theirs = local[COUNTER_PATH], remote.get(COUNTER_PATH)
             texts = self._texts([b for b in (mine, theirs) if b])
@@ -591,13 +609,15 @@ class GitBackend(SpecBackend):
                     fields = {"title": info["frontmatter"].get("title", ""),
                               "records": derive_labels(info),
                               "epic": info["frontmatter"].get("epic"),
-                              "workItemType": info["frontmatter"].get("workItemType")}
+                              "workItemType": info["frontmatter"].get("workItemType"),
+                              "level": presentation_level(info)}
                     cache.put(key, fields)
                 row.update({"title": fields["title"],
                             "state": "closed" if spec_phase == "archive" else "open",
                             "records": list(fields["records"]),
                             "epic": fields["epic"],
-                            "workItemType": fields["workItemType"]})
+                            "workItemType": fields["workItemType"],
+                            "level": fields["level"]})
             rows.append(row)
         if cache is not None:
             cache.save({lean_key(ph, snapshot.blobs[p]) for ph, p in index.values()})
@@ -607,8 +627,8 @@ class GitBackend(SpecBackend):
         """The git directory the `list --lean` cache sits in: untracked, shared by worktrees."""
         if self.mirror_dir:
             return self.mirror_dir if os.path.isdir(self.mirror_dir) else None
-        code, out, _ = self._git("rev-parse", "--path-format=absolute", "--git-common-dir")
-        path = out.decode("utf-8", "replace").strip()
+        code, out, _ = self._git("rev-parse", "--git-common-dir")
+        path = real_git_path(self.repo_root, out.decode("utf-8", "replace").strip())
         return path if code == 0 and os.path.isdir(path) else None
 
     def read_spec(self, spec_id: str | int) -> tuple[dict | None, dict]:
@@ -714,6 +734,11 @@ class GitBackend(SpecBackend):
                 exc.err["message"] += " — the card is created first, so no spec was written"
                 raise
             created_card = True
+        if client is not None and spec_id is not None and (adopting or created_card):
+            # The proof the spec owns a tracker item (`cards.spec_item` reads it): the store
+            # cannot tell a spec created with a card from one created before the card was on.
+            text = set_frontmatter_record(
+                text, "card", {"number": int(spec_id), "provider": client.provider})
         try:
             try:
                 locator = self._create(phase, text, spec_id, push)
@@ -723,7 +748,8 @@ class GitBackend(SpecBackend):
                 # The tracker's number is already a spec (a legacy archived one): the counter
                 # gives the spec its next free id and the `card` record keeps the number.
                 number = int(spec_id)
-                text = set_frontmatter_record(text, "card", {"number": number})
+                text = set_frontmatter_record(
+                    text, "card", {"number": number, "provider": client.provider})
                 locator = self._create(phase, text, None, push)
                 moved_id = int(locator.rsplit("/", 1)[1][:-3])
                 moved = derive_info({"id": moved_id, "phase": phase}, text)
@@ -910,24 +936,36 @@ class GitBackend(SpecBackend):
     # -- configuration on the branch ------------------------------------------ #
     def read_config(self) -> dict:
         """The `specs` namespace of the branch's `quenching.json`, or {} when absent."""
-        tip = self._tip()
-        if tip is None:
-            return {}
-        code, out, _ = self._git("cat-file", "blob", f"{tip}:{CONFIG_PATH}")
-        if code != 0:
+        text = self._config_at(self._tip(), self._pending())
+        if text is None:
             return {}
         try:
-            value = json.loads(out.decode("utf-8"))
+            value = json.loads(text)
         except ValueError:
             return {}
         specs = value.get("specs") if isinstance(value, dict) else None
         return specs if isinstance(specs, dict) else {}
 
     def _config_text(self, _snapshot=None) -> str | None:
-        """The raw `quenching.json` at the current tracking tip, or None."""
+        """The raw `quenching.json` at the current tracking tip, an unsent local edit laid over
+        it, or None."""
         memo = getattr(self, "_tip_memo", None)
-        fresh = memo is not None and time.monotonic() - memo[0] <= TIP_MEMO_S
-        tip = memo[1] if fresh else self._local_tip()
+        if memo is not None and time.monotonic() - memo[0] <= TIP_MEMO_S:
+            tip, pending = memo[1], memo[2]
+        else:
+            self._seen_pending = None
+            tip = self._local_tip()
+            pending = self._seen_pending[0] if self._seen_pending else self._pending()
+        return self._config_at(tip, pending)
+
+    def _config_at(self, tip: str | None, pending: str | None) -> str | None:
+        if pending:
+            mine = self._snapshot(pending).blobs.get(CONFIG_PATH)
+            was = self._snapshot(self._parent(pending)).blobs.get(CONFIG_PATH)
+            if mine and mine != was:
+                theirs = self._snapshot(tip).blobs.get(CONFIG_PATH)
+                held = str(self._merged_config(was, mine, theirs) or theirs)
+                return self._texts([held])[held]
         if tip is None:
             return None
         code, out, _ = self._git("cat-file", "blob", f"{tip}:{CONFIG_PATH}")
@@ -937,6 +975,16 @@ class GitBackend(SpecBackend):
         """Replace the branch's `quenching.json` with `{"specs": specs_namespace}`."""
         text = json.dumps({"specs": specs_namespace}, indent=2, ensure_ascii=False) + "\n"
         self._store(lambda snapshot: ({CONFIG_PATH: text}, None), "configure")
+
+    def update_config(self, apply) -> None:
+        """Rewrite the `specs` namespace of the branch's `quenching.json` as `apply(specs)`,
+        keeping every other key; a pending write like a spec's."""
+        def change(snapshot):
+            held = snapshot[CONFIG_PATH][1] if CONFIG_PATH in snapshot else ""
+            value = json.loads(held) if held.strip() else {}
+            merged = {**value, "specs": apply(dict(value.get("specs") or {}))}
+            return ({CONFIG_PATH: json.dumps(merged, indent=2, ensure_ascii=False) + "\n"}, None)
+        self._store(change, "configure", sync=False)
 
     # -- the one write path ---------------------------------------------------- #
     def _store(self, apply, message, sync: bool = True, drop: tuple = (),
@@ -1077,6 +1125,39 @@ class GitBackend(SpecBackend):
         self._algo(mine)
         blob = self._put("blob", merged.encode("utf-8"))
         self._blob_text[blob] = merged
+        return _Blob(blob)
+
+    def _merged_config(self, base: str | None, mine: str, theirs: str | None) -> "_Blob | None":
+        """The `quenching.json` a replay carries: the local blob while the remote did not touch
+        it, else the remote file with what the local write changed laid over it, key by key and,
+        in `specs.milestones`, id by id. None when the result is the remote's own file."""
+        if theirs == base:
+            return _Blob(mine)
+        if theirs == mine:
+            return None
+        texts = self._texts([b for b in (base, mine, theirs) if b])
+        was, held, now = (json.loads(texts[b]) if b else {} for b in (base, mine, theirs))
+
+        def merge(old, new, other):
+            if new == old:
+                return other
+            if isinstance(new, dict) and isinstance(other, dict):
+                old = old if isinstance(old, dict) else {}
+                out = {k: merge(old.get(k), new.get(k), other.get(k)) for k in {**other, **new}}
+                return {k: v for k, v in out.items() if v is not None}
+            if all(isinstance(v, list) and all(isinstance(e, dict) and "id" in e for e in v)
+                   for v in (new, other)):
+                by_id = [{e["id"]: e for e in (v if isinstance(v, list) else [])}
+                         for v in (old, new, other)]
+                out = [merge(by_id[0].get(i), by_id[1].get(i), by_id[2].get(i))
+                       for i in {**by_id[2], **by_id[1]}]
+                return [e for e in out if e is not None]
+            return new
+
+        text = json.dumps(merge(was, held, now), indent=2, ensure_ascii=False) + "\n"
+        self._algo(mine)
+        blob = self._put("blob", text.encode("utf-8"))
+        self._blob_text[blob] = text
         return _Blob(blob)
 
     def _blob_id(self, value: str, sample: str | None) -> str:
@@ -1350,7 +1431,7 @@ class GitBackend(SpecBackend):
             said = out.decode("utf-8", "replace") + err
             if code != 0:
                 said = f"{said.rstrip()}\n{_RETRIED_LINE}"
-        return code, said
+        return code, without_credentials(said)
 
     def _close(self, sent: str | None, pushed: str | None, observed: str | None) -> None:
         """Move the tracking ref from `observed` (the tip the sync read) to `pushed`, and retire
@@ -1434,7 +1515,8 @@ class GitBackend(SpecBackend):
         # Standalone artifacts carry no document to conflict with, so they are rescued on
         # their own: a write that landed while the sync ran is re-based onto the pushed commit.
         for path in sorted(set(base) | set(local) | set(sent_tree)):
-            if not (path.startswith(ARTIFACTS_DIR + "/") or activity.is_event_path(path)) \
+            if not (path.startswith(ARTIFACTS_DIR + "/") or activity.is_event_path(path)
+                    or path == CONFIG_PATH) \
                     or _path_owner(path) is not None:
                 continue
             if local.get(path) != sent_tree.get(path) and \
@@ -1526,7 +1608,7 @@ class GitBackend(SpecBackend):
         specs = sorted({_path_owner(p) for p in touched} - {None})
         standalone = sorted(p[len(ARTIFACTS_DIR) + 1:] for p in touched
                             if p.startswith(ARTIFACTS_DIR + "/") and _path_owner(p) is None)
-        if not specs and not standalone:
+        if not specs and not standalone and CONFIG_PATH not in touched:
             return None
         oldest = self._show("reading the pending date", "%aI", pending).decode().strip()
         # git 2.45+ prints UTC as `Z` and older releases as `+00:00`: one form for every caller.
@@ -1564,9 +1646,9 @@ class GitBackend(SpecBackend):
     def _objects_dir(self) -> str:
         """The object directory this repository writes to, asked of git once per instance."""
         if self._objdir is None:
-            self._objdir = os.path.abspath(os.path.join(self.repo_root, self._git_ok(
-                "locating the object directory", "rev-parse", "--path-format=absolute",
-                "--git-path", "objects").decode("utf-8", "replace").strip()))
+            self._objdir = real_git_path(self.repo_root, self._git_ok(
+                "locating the object directory", "rev-parse",
+                "--git-path", "objects").decode("utf-8", "replace").strip())
         return self._objdir
 
     def _algo(self, sample: str | None) -> str:
@@ -1671,7 +1753,8 @@ class GitBackend(SpecBackend):
         # The new tree is the base's plus `changes`: its `specs/` listing and the texts hashed
         # here are known, so the next read of this commit spawns no `ls-tree` nor `cat-file`.
         self._snapshots[commit] = {path: entry[1] for path, entry in listing.items()
-                                   if path.startswith(SPECS_DIR + "/") and entry[0] != "160000"}
+                                   if (path.startswith(SPECS_DIR + "/") or path == CONFIG_PATH)
+                                   and entry[0] != "160000"}
         for path, sha in blobs.items():
             self._blob_text[sha] = changes[path]
         return commit, blobs

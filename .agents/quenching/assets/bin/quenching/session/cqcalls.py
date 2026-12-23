@@ -21,7 +21,10 @@ import re
 SHELL_CQ = re.compile(
     r"(?:^|[\s;&|(`'\"=/])cq(?:\.cmd)?(?:[ \t]+--root[ \t]+\S+)?((?:[ \t]+[a-z][a-z0-9-]*)+)")
 MCP_NAME = re.compile(r"^(?:mcp__quenching__|quenching_)(?P<tool>[A-Za-z0-9_]+)$")
-CODE_MODE = re.compile(r"tools\.quenching(?:\.([A-Za-z_]\w*)|\[\s*[\"']([\w-]+)[\"']\s*\])")
+TOOL_ACCESS = r"(?:\.([A-Za-z_]\w*)|\[\s*[\"']([\w-]+)[\"']\s*\])"
+CODE_MODE = re.compile(r"tools\.quenching" + TOOL_ACCESS)
+# `const q = tools.quenching;` — the alias's own `q.<tool>(` calls count as Code Mode calls too.
+CODE_MODE_ALIAS = re.compile(r"\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*tools\.quenching\b(?!\s*[.\[])")
 # The `verb` of a Code Mode call, read from the object literal that opens its arguments.
 CODE_MODE_VERB = re.compile(r"\s*\(\s*\{[^{}]*?\bverb[\"']?\s*:\s*[\"'](\w+)[\"']")
 CLASSES = ("read", "write", "external")
@@ -61,8 +64,11 @@ def code_mode_tools(code: str | None) -> list[str]:
     """The `quenching` tools a Code Mode script calls, in order."""
     if not isinstance(code, str):
         return []
+    matches = list(CODE_MODE.finditer(code))
+    for alias in {m.group(1) for m in CODE_MODE_ALIAS.finditer(code)}:
+        matches += re.finditer(rf"(?<![\w$.]){re.escape(alias)}{TOOL_ACCESS}", code)
     out = []
-    for match in CODE_MODE.finditer(code):
+    for match in sorted(matches, key=lambda m: m.start()):
         verb = CODE_MODE_VERB.match(code, match.end())
         out.append(logical((match.group(1) or match.group(2)).replace("-", "_"),
                            verb.group(1) if verb else None))

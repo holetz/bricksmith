@@ -14,13 +14,16 @@ from quenching.specs.commands.output import Emitter, display_locator, read_one
 from quenching.specs.commands.task import _find_task
 from quenching.specs.parse import derive_info
 from quenching.specs.parse.edit import (MOJIBAKE_THRESHOLD, _match_heading, fold_stray_heading,
-                                        mojibake_words, resolve_heading_name, split_section_stream,
+                                        mojibake_words, new_mojibake_words,
+                                        resolve_heading_name, split_section_stream,
                                         unclosed_fence, upsert_section, whole_body,
                                         write_handoff_block)
 from quenching.specs.parse.handoff import current_handoff_section, parse_handoff
-from quenching.specs.parse.sections import section_state, stray_headings
-from quenching.specs.parse.tasks import TAIL_RE
-from quenching.specs.parse.text import body_after_frontmatter
+from quenching.specs.parse.sections import (section_state, section_version, stray_headings,
+                                            versions_answer)
+from quenching.specs.parse.tasks import (TAIL_RE, malformed_field, malformed_lines,
+                                         malformed_tasks_error, parse_tasks, spec_label_tasks)
+from quenching.specs.parse.text import body_after_frontmatter, section_text, strip_comments
 from quenching.specs.schema import canonical_headings, headings_for_moment, section_guidance
 
 
@@ -177,9 +180,9 @@ def _read_sections(args, out: Emitter, info: dict, headings: list[str], scope) -
             if r["state"] == "absent":
                 print(f"(## {r['heading']} is absent)")
             elif len(rows) == 1:
-                print(r["body"].strip())
+                print(section_text(r["heading"], r["body"]))
             else:
-                print(f"## {r['heading']}\n\n{r['body'].strip()}\n")
+                print(f"## {r['heading']}\n\n{section_text(r['heading'], r['body'])}\n")
     return 0 if not absent else 1
 
 
@@ -217,6 +220,16 @@ def _refuse_empty_body(args, out: Emitter, empty: list[str]) -> int:
            "template's guidance; pass --clear to ask for that, or send the body")
     out.emit(args.json, {"ok": False, "code": "sp-write-empty-body", "headings": empty,
                          "message": msg}, f"error: {msg}")
+    return 2
+
+
+def _refuse_label_shape(args, out: Emitter, bad: list[dict]) -> int:
+    labels = ", ".join(t["text"].split()[0] for t in bad)
+    msg = (f"## Tasks writes {labels} as a spec-item label in a spec with no member — the item "
+           "gets no id and `next` / `task --check` cannot address it; write each task as "
+           "`<section>.<n> <title>` (1.1, 1.2), or add `— spec: #<id>` to name a member")
+    out.emit(args.json, {"ok": False, "code": "sp-task-label-shape",
+                         "tasks": [t["text"] for t in bad], "message": msg}, f"error: {msg}")
     return 2
 
 
@@ -276,7 +289,7 @@ def _splice_stream(args, out: Emitter, info: dict, headings: list[str],
     # hand the backend the one text they all landed in.
     new_text, results, cur = info["text"], [], info
     for heading, body in pairs:
-        block = (f"## {heading}\n\n{body.strip()}\n"
+        block = (f"## {heading}\n\n{section_text(heading, body)}\n"
                  if body.strip() else section_guidance(heading))
         new_text, action = upsert_section(cur, heading, block)
         results.append({"heading": heading, "action": action})
@@ -296,9 +309,23 @@ def _task_contract(t: dict) -> tuple:
 
 def _frozen_task_changes(old: list[dict], new: list[dict]) -> list[str]:
     """Ids of approved tasks the new `## Tasks` dropped or rewrote; appending is not one."""
-    now = {t["id"]: t for t in new if t["id"]}
-    return [t["id"] for t in old if t["id"]
-            and (t["id"] not in now or _task_contract(t) != _task_contract(now[t["id"]]))]
+    # Grouped per id and paired by occurrence, so two tasks sharing an id are each compared with
+    # their own homonym instead of the last one collapsing the rest.
+    now: dict[str, list[dict]] = {}
+    for t in new:
+        if t["id"]:
+            now.setdefault(t["id"], []).append(t)
+    seen: dict[str, int] = {}
+    changed: list[str] = []
+    for t in old:
+        if not t["id"]:
+            continue
+        nth = seen[t["id"]] = seen.get(t["id"], 0) + 1
+        peers = now.get(t["id"], [])
+        if nth > len(peers) or _task_contract(t) != _task_contract(peers[nth - 1]):
+            if t["id"] not in changed:
+                changed.append(t["id"])
+    return changed
 
 
 def _refuse_frozen_tasks(args, out: Emitter, ids: list[str]) -> int:
@@ -308,6 +335,25 @@ def _refuse_frozen_tasks(args, out: Emitter, ids: list[str]) -> int:
     out.emit(args.json, {"ok": False, "code": "sp-tasks-frozen", "tasks": ids, "message": msg},
              f"error: {msg}")
     return 2
+
+
+def _same_section(info: dict, heading: str, content: str, root: str) -> bool:
+    return section_version(info["sections"], heading, root) == section_version(
+        {heading: {"body": content}}, heading, root)
+
+
+def _section_changed(info: dict, heading: str, expect: str, content: str,
+                     root: str) -> dict | None:
+    """The refusal of a write whose author read another text, with the text that is there now.
+    Judged on the `info` the write splices into, so the store's own compare-and-swap covers
+    whatever changes after it. Writing the very text already stored loses nothing and passes."""
+    current = section_version(info["sections"], heading, root)
+    if current == expect or _same_section(info, heading, content, root):
+        return None
+    return {"ok": False, "code": "sp-section-changed", "section": heading, "version": current,
+            "current": section_text(heading, info["sections"].get(heading, {}).get("body", "")),
+            "message": f"`## {heading}` changed after it was read; nothing was written",
+            "remedy": "read the current text, then write again with its version"}
 
 
 def cmd_section(args, root: str, out: Emitter) -> int:
@@ -358,7 +404,7 @@ def cmd_section(args, root: str, out: Emitter) -> int:
         return _refuse_scope(args, out, headings)
 
     content = sys.stdin.read() if not sys.stdin.isatty() else ""
-    if len(garbled := mojibake_words(content)) >= MOJIBAKE_THRESHOLD:
+    if len(garbled := new_mojibake_words(content, info["text"])) >= MOJIBAKE_THRESHOLD:
         return refuse_mojibake(args, out, garbled)
     if scope or (len(headings) == 1
                  and not split_section_stream(content, canonical_headings())):
@@ -371,7 +417,15 @@ def cmd_section(args, root: str, out: Emitter) -> int:
         return _refuse_unclosed_fence(args, out, headings[0], opener)
     if scope and not content.strip() and not getattr(args, "clear", False):
         return _refuse_empty_body(args, out, headings)
-    if scope:
+    expect = getattr(args, "expect", None)
+    if expect is not None and (refusal := _section_changed(info, headings[0], expect, content, root)):
+        out.emit(args.json, refusal, f"error: {refusal['message']}")
+        return 2
+    unchanged = expect is not None and _same_section(info, headings[0], content, root)
+    if unchanged:
+        # A splice rewrites the blank lines around the section, so the same text is not written.
+        new_text, results = info["text"], [{"heading": headings[0], "action": "unchanged"}]
+    elif scope:
         new_text, action = write_handoff_block(info, scope, content)
         results = [{"heading": "Handoff", "action": action}]
     else:
@@ -379,7 +433,13 @@ def cmd_section(args, root: str, out: Emitter) -> int:
         if isinstance(spliced, int):
             return spliced
         new_text, results = spliced
-    backend.write_spec(info, new_text)
+        if "Tasks" in headings and (malformed := malformed_tasks_error(
+                {**info, "text": new_text}, "nothing was written")):
+            return out.emit_err(args.json, malformed)
+        if "Tasks" in headings and (bad := spec_label_tasks(parse_tasks(new_text))):
+            return _refuse_label_shape(args, out, bad)
+    if not unchanged:
+        backend.write_spec(info, new_text)
     # ONE heading answers in the shape it always answered — `heading` and `action`, flat —
     # so no caller written against the singular write has to learn a second reading of it.
     # `sections` is what the plural form ADDS, and only it.
@@ -387,6 +447,7 @@ def cmd_section(args, root: str, out: Emitter) -> int:
         if len(results) == 1 else {"sections": results}
     out.emit(args.json,
              {"ok": True, "id": info["id"], **shape,
+              **versions_answer(args, info, new_text, headings[0], root),
               "scope": scope, "path": display_locator(info["path"], root)},
              "\n".join(f"{r['action']} ## {r['heading']}"
                        f"{f' ({scope})' if scope else ''} in "
@@ -403,7 +464,8 @@ def cmd_section(args, root: str, out: Emitter) -> int:
 # empty list — the verifier would then excuse a sha it owes (`files: (operational)`) or
 # charge one the task does not owe.
 SHOWN_TASK_KEYS = ("index", "id", "state", "checked", "blocked", "reason", "text",
-                   "section", "parallel", "files", "operational", "dropped", "pattern", "verify",
+                   "section", "parallel", "files", "operational", "dropped", "descoped", "pattern",
+                   "verify",
                    "subject", "commit", "lineno")
 
 
@@ -426,6 +488,7 @@ def _show_index(info: dict) -> dict:
         "strays": stray_headings(info["sections"]),
         "tasks": [{"id": t["id"], "index": t["index"], "state": t["state"], "text": t["text"]}
                   for t in info["tasks"]],
+        **malformed_field(info),
     }
 
 
@@ -448,6 +511,7 @@ def _show_human(obj: dict, info: dict) -> str:
             out.append(f"  tasks ({len(obj['tasks'])})")
             for t in obj["tasks"]:
                 out.append(f"    [{t['state']}] {t['text']}")
+        out += [f"  {line}" for line in malformed_lines(info)]
         out.append(f"  read sections: cq specs section {obj['id']} \"<Heading>,<Heading>\"\n"
                    f"  read one task: cq specs show --spec {obj['id']} --task <id>"
                    f"   (--full for the whole document)")
@@ -515,8 +579,11 @@ def cmd_show(args, root: str, out: Emitter) -> int:
            "stage": info["stage"], "phase": info["phase"], "folder": info["folder"],
            "path": display_locator(info["path"], root), "view": view}
     if view == "full":
-        obj["document"] = info["text"]
-        obj["lines"] = len(info["text"].splitlines())
+        # The template's guidance comment is not data: `section` strips it, and so does the
+        # whole-document read every scout and verifier pays for.
+        doc = strip_comments(info["text"])
+        obj["document"] = doc
+        obj["lines"] = len(doc.splitlines())
     elif view == "slice":
         obj["tasks"] = tasks
     else:

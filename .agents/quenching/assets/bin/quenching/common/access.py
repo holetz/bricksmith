@@ -2,10 +2,13 @@
 
 The slots (`<parent>/<repo>-slot-*`) and the sibling stores (`<primary>.*`) live outside the
 project folder. Every client asks for them in its own artifact: OpenCode under
-`permission.external_directory` and `permission.bash`, Claude Code under `permissions.allow`, the
-VS Code workspace under `chat.tools.terminal.*`. This module derives the family once, from the
+`external_directory`, Claude Code under `permissions.allow`, the VS Code workspace under
+`chat.tools.terminal.*`. The family names one machine's checkout, so its grants live in that
+machine's user files (the per-user bootstrap writes them); the project files carry only the `cq`
+entry point, the same on every machine. This module derives the family once, from the
 repository's git common dir (so a command run inside a slot names the primary's family), and
-renders each declaration and the report `cq doctor --access` prints.
+renders each declaration and the report `cq doctor --access` prints, which reads the project and
+the user files together.
 
 Read-only: nothing here writes a file.
 """
@@ -16,11 +19,17 @@ import json
 import os
 import subprocess
 
+from quenching.common.git import real_git_path
 from quenching.common.jsonc import jsonc_loads
+from quenching.common.output import shell_line
 
 OPENCODE = "opencode.json"
 CLAUDE = ".claude/settings.json"
+CLAUDE_LOCAL = ".claude/settings.local.json"
 VSCODE = ".vscode/settings.json"
+OPENCODE_GLOBAL_NAMES = ("opencode.json", "opencode.jsonc", "config.json")
+BOOTSTRAP_HINT = ("the slot and store grants are per machine: run "
+                  "`.quenching/bootstrap/bootstrap.sh --write` (bootstrap.cmd on Windows)")
 
 AUTO_APPROVE = "chat.tools.terminal.autoApprove"
 BLOCK_WRITES = "chat.tools.terminal.blockDetectedFileWrites"
@@ -59,15 +68,14 @@ _TIMEOUT = 15
 def primary(root: str) -> tuple[str | None, str | None]:
     """`(primary checkout, reason)` from the git common dir: a slot resolves to its primary."""
     try:
-        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--path-format=absolute",
-                               "--git-common-dir"], capture_output=True, text=True,
+        done = subprocess.run(["git", "-C", str(root), "rev-parse", "--git-common-dir"], capture_output=True, text=True,
                               encoding="utf-8", errors="replace", timeout=_TIMEOUT)
     except (OSError, subprocess.SubprocessError) as error:
         return None, str(error)
     common = done.stdout.strip()
     if done.returncode != 0 or not common:
         return None, "not a git checkout"
-    common = os.path.normpath(common)
+    common = real_git_path(str(root), common)
     if os.path.basename(common) != ".git":
         return None, "the git directory does not end in .git"
     return os.path.dirname(common), None
@@ -85,6 +93,42 @@ def patterns(primary_root: str, home: str | None = None) -> list[str]:
     return found
 
 
+def family_rules(primary_root: str, home: str | None = None) -> list[str]:
+    """The `Read/Edit/Write` rules for the family alone: what the user's settings carry."""
+    return [f"{tool}({_rule_path(pattern)}/**)" for pattern in patterns(primary_root, home)
+            for tool in CLAUDE_FILE_TOOLS]
+
+
+def opencode_global_paths(env: dict) -> list[str]:
+    """Where OpenCode looks for the user's config: `OPENCODE_CONFIG`, then
+    `$XDG_CONFIG_HOME/opencode/` (default `~/.config/opencode/`)."""
+    paths = [env["OPENCODE_CONFIG"]] if env.get("OPENCODE_CONFIG") else []
+    base = env.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
+    return [*paths, *(os.path.join(base, "opencode", name) for name in OPENCODE_GLOBAL_NAMES)]
+
+
+def claude_user_settings(env: dict) -> str:
+    """The user's Claude Code settings file: `$CLAUDE_CONFIG_DIR/settings.json`, else `~/.claude`."""
+    base = env.get("CLAUDE_CONFIG_DIR") or os.path.join(os.path.expanduser("~"), ".claude")
+    return os.path.join(base, "settings.json")
+
+
+def opencode_allowed(document: dict) -> list[str]:
+    """The `external_directory` resources a config allows, in the V1 object form
+    (`permission.external_directory`) and the V2 rule list (`permissions`)."""
+    found: list[str] = []
+    permission = document.get("permission")
+    directories = permission.get("external_directory") if isinstance(permission, dict) else None
+    if isinstance(directories, dict):
+        found += [key for key, value in directories.items() if value == "allow"]
+    rules = document.get("permissions")
+    if isinstance(rules, list):
+        found += [rule["resource"] for rule in rules
+                  if isinstance(rule, dict) and rule.get("action") == "external_directory"
+                  and rule.get("effect") == "allow" and isinstance(rule.get("resource"), str)]
+    return list(dict.fromkeys(found))
+
+
 def _rule_path(pattern: str) -> str:
     """A family pattern as a Claude permission rule path: `~/` stays, absolute takes `//`."""
     return pattern if pattern.startswith("~/") else "//" + pattern.lstrip("/")
@@ -92,10 +136,7 @@ def _rule_path(pattern: str) -> str:
 
 def claude_rules(primary_root: str, home: str | None = None) -> list[str]:
     """The `permissions.allow` rules that name the family and the CLI entry point."""
-    rules = list(CLAUDE_BASH)
-    for pattern in patterns(primary_root, home):
-        rules.extend(f"{tool}({_rule_path(pattern)}/**)" for tool in CLAUDE_FILE_TOOLS)
-    return rules
+    return [*CLAUDE_BASH, *family_rules(primary_root, home)]
 
 
 def vscode_block() -> dict:
@@ -126,7 +167,7 @@ def sibling_directories(primary_root: str) -> list[str]:
 def copilot_invocation(primary_root: str) -> str:
     """The Copilot CLI invocation: one `--add-dir` per existing sibling directory, never the parent."""
     directories = sibling_directories(primary_root)
-    return " ".join(["copilot", *(f'--add-dir "{item}"' for item in directories)])
+    return shell_line(["copilot", *(word for item in directories for word in ("--add-dir", item))])
 
 
 def _static_parent(pattern: str) -> str:
@@ -170,41 +211,70 @@ def _read_jsonc(path: str) -> tuple[dict | None, str | None]:
     return document, None
 
 
-def _opencode_report(root: str, wanted: list[str]) -> dict:
+def _source(path: str, label: str, reader) -> tuple[dict, dict | None]:
+    """`({path, state}, document)` for one file the report reads; `document` None unless read."""
+    document, error = reader(path)
+    state = "present" if document is not None else "absent" if error == "absent" else "unreadable"
+    item = {"path": label, "state": state}
+    if state == "unreadable":
+        item["reason"] = error
+    return item, document
+
+
+def _opencode_report(root: str, wanted: list[str], env: dict) -> dict:
+    """The project `opencode.json` (the `cq` shell rules) and, with the user's global config, the
+    `external_directory` allows: a pattern held in either counts."""
     path = os.path.join(root, OPENCODE)
     document, error = _read_jsonc(path)
-    out = {"path": OPENCODE, "state": "absent" if error == "absent" else "present",
+    sources = [{"path": OPENCODE, "state": "absent" if error == "absent"
+                else "present" if document is not None else "unreadable"}]
+    out = {"path": OPENCODE, "state": sources[0]["state"],
            "patterns": [], "missingPatterns": list(wanted), "stalePatterns": [],
-           "bash": [], "missingBash": list(OPENCODE_BASH)}
-    if document is None:
-        if error != "absent":
-            out.update(state="unreadable", reason=error)
-        return out
-    permission = document.get("permission")
-    permission = permission if isinstance(permission, dict) else {}
-    directories = permission.get("external_directory")
-    recorded = list(directories) if isinstance(directories, dict) else []
-    bash = permission.get("bash")
-    shell = list(bash) if isinstance(bash, dict) else []
-    out.update(patterns=recorded, missingPatterns=[p for p in wanted if p not in recorded],
-               stalePatterns=[p for p in recorded if not os.path.isdir(_static_parent(p))],
-               bash=shell, missingBash=[p for p in OPENCODE_BASH if p not in shell])
+           "bash": [], "missingBash": list(OPENCODE_BASH), "sources": sources}
+    if error not in (None, "absent"):
+        out["reason"] = sources[0]["reason"] = error
+    held = opencode_allowed(document) if document is not None else []
+    for global_path in dict.fromkeys(opencode_global_paths(env)):
+        if not os.path.isfile(global_path):
+            continue
+        item, global_document = _source(global_path, global_path, _read_jsonc)
+        sources.append(item)
+        if global_document is not None:
+            held += [p for p in opencode_allowed(global_document) if p not in held]
+    out.update(patterns=held, missingPatterns=[p for p in wanted if p not in held],
+               stalePatterns=[p for p in held if not os.path.isdir(_static_parent(p))])
+    if document is not None:
+        permission = document.get("permission")
+        permission = permission if isinstance(permission, dict) else {}
+        bash = permission.get("bash")
+        shell = list(bash) if isinstance(bash, dict) else []
+        out.update(bash=shell, missingBash=[p for p in OPENCODE_BASH if p not in shell])
     return out
 
 
-def _claude_report(root: str, wanted: list[str]) -> dict:
-    path = os.path.join(root, CLAUDE)
-    document, error = _read_json(path)
-    out = {"path": CLAUDE, "state": "absent" if error == "absent" else "present",
-           "rules": [], "missingRules": list(wanted)}
-    if document is None:
-        if error != "absent":
-            out.update(state="unreadable", reason=error)
-        return out
-    permissions = document.get("permissions")
+def _allow_rules(document: dict | None) -> list[str]:
+    permissions = document.get("permissions") if isinstance(document, dict) else None
     allow = permissions.get("allow") if isinstance(permissions, dict) else None
-    rules = [rule for rule in allow if isinstance(rule, str)] if isinstance(allow, list) else []
-    out.update(rules=rules, missingRules=[rule for rule in wanted if rule not in rules])
+    return [rule for rule in allow if isinstance(rule, str)] if isinstance(allow, list) else []
+
+
+def _claude_report(root: str, wanted: list[str], env: dict) -> dict:
+    """`permissions.allow` across the project settings, the local settings and the user's
+    settings: Claude Code combines the three lists, so a rule held in any counts."""
+    user = claude_user_settings(env)
+    sources: list[dict] = []
+    rules: list[str] = []
+    for path, label in ((os.path.join(root, CLAUDE), CLAUDE),
+                        (os.path.join(root, CLAUDE_LOCAL), CLAUDE_LOCAL), (user, user)):
+        item, document = _source(path, label, _read_json)
+        if item["state"] == "absent" and label != CLAUDE:
+            continue
+        sources.append(item)
+        rules += [rule for rule in _allow_rules(document) if rule not in rules]
+    out = {"path": CLAUDE, "state": sources[0]["state"], "rules": rules,
+           "missingRules": [rule for rule in wanted if rule not in rules], "sources": sources}
+    if "reason" in sources[0]:
+        out["reason"] = sources[0]["reason"]
     return out
 
 
@@ -230,8 +300,10 @@ def _vscode_report(root: str) -> dict:
             "blockDetectedFileWrites": block, "complete": all(keys.values())}
 
 
-def report(root: str) -> dict:
-    """What each client declares today, and what is missing or stale against the live family."""
+def report(root: str, env: dict | None = None) -> dict:
+    """What each client declares today, and what is missing or stale against the live family.
+    `env` locates the user's files (`CLAUDE_CONFIG_DIR`, `OPENCODE_CONFIG`, `XDG_CONFIG_HOME`)."""
+    env = os.environ if env is None else env
     root = os.path.abspath(root)
     home = os.path.expanduser("~")
     primary_root, reason = primary(root)
@@ -247,8 +319,8 @@ def report(root: str) -> dict:
         invocation = copilot_invocation(primary_root)
         family = {"state": "present", "primary": primary_root, "patterns": wanted,
                   "directories": directories}
-    opencode = _opencode_report(root, wanted)
-    claude = _claude_report(root, rules)
+    opencode = _opencode_report(root, wanted, env)
+    claude = _claude_report(root, rules, env)
     vscode = _vscode_report(root)
     complete = (family["state"] == "present"
                 and not opencode["missingPatterns"] and not opencode["missingBash"]
@@ -293,6 +365,8 @@ def human(value: dict) -> str:
     for name in ("opencode", "claude", "vscode"):
         item = value[name]
         lines.append(f"{name}: {item['path']} ({item['state']})")
+        lines.extend(f"  also read: {source['path']} ({source['state']})"
+                     for source in item.get("sources", [])[1:])
         if name == "opencode":
             lines.extend(f"  missing pattern: {pattern}"
                          for pattern in item["missingPatterns"])
@@ -303,6 +377,9 @@ def human(value: dict) -> str:
         else:
             lines.extend(f"  missing key: {key}" for key, present in item["keys"].items()
                          if not present)
+    if value["opencode"]["missingPatterns"] or [
+            rule for rule in value["claude"]["missingRules"] if rule not in CLAUDE_BASH]:
+        lines += ["", f"remedy: {BOOTSTRAP_HINT}"]
     cli = value["copilotCli"]
     lines += ["", "Copilot CLI (no repository-level permission key; launch with):",
               f"  {cli['invocation']}" if cli["invocation"] else "  (not a git checkout)"]

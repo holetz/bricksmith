@@ -10,13 +10,10 @@ The common front contract is in
 [front-align/mold.md](.agents/quenching/references/front-align/mold.md), and the proof
 disposition map is in
 [proof-align/bands.md](.agents/quenching/references/proof-align/bands.md). This
-read-only view preserves proof's layer, fixture, measurement, floor, CI and order deltas.
-
-This command is the read-only view of the proof front. It reports the declared proof root, layers
+read-only view reports the declared proof root, layers
 with reach, budgets and test counts, fixture-library health, measured roots and floors, CI
 definitions and invocation evidence, and findings grouped by the disposition bands. It reports an
-absent floor or artifact as absent, never as healthy, and states plainly that the target suite was
-not run.
+absent floor or artifact as absent and states that the target suite was not run.
 
 The payload is produced by `proof_read(verb="status")`; the finding and disposition rules live in
 [proof-align/bands.md](.agents/quenching/references/proof-align/bands.md),
@@ -36,10 +33,7 @@ Set `TARGET_ROOT` to the supplied argument, or to `.` when the argument is omitt
 proof_read(verb="status", root="$TARGET_ROOT")
 ```
 
-On exit `2`, report the refusal and every missing or invalid declaration exactly as returned. Do
-not guess a proof root, layer, floor, coverage result, CI provider, or operations applicability.
-On exit `0` or `1`, use the payload as the complete read model and do not invoke a write-capable
-subcommand.
+On exit `2`, report the refusal and every missing or invalid declaration exactly as returned. On exit `0` or `1`, the payload is the complete read model.
 
 **Done when:** the status payload is captured, or a refusal has been reported, and nothing has
 been written.
@@ -51,7 +45,7 @@ Report one compact table:
 | Band | Evidence |
 | --- | --- |
 | Configuration | target root, declared proof root, layer declarations and any refusal state |
-| Layers | every declared layer's reach, budget, required state and collected test count; empty means empty, not healthy |
+| Layers | every declared layer's reach, budget, required state and collected test count; an empty layer reads as empty |
 | Fixtures | fixture-library count and health, loose copies, and conftest ownership |
 | Measurement | measured roots, their floor and last achieved value when the payload has one; absent or stale artifacts remain explicit |
 | CI and order | each discovered provider and invocation, whether it runs the gate, and whether order is randomized |
@@ -63,9 +57,7 @@ Report one compact table:
 Preserve each finding code, path, severity, evidence and disposition. If no layers are declared,
 say so and report the unlayered modules without inferring a taxonomy. If `ops` is absent, include
 the explicit not-applicable note for `pf-untested-entrypoint`; if the suite was not run, say that
-in the report even when the static surface is conformant. A floor or last-achieved value is only
-reported when the payload or an existing artifact supplies it; status never runs the suite to
-produce one.
+in the report even when the static surface is conformant. A floor or last-achieved value is reported when the payload or an existing artifact supplies it.
 
 **Done when:** every returned field has an authoritative row or an explicit missing state, every
 finding keeps its code and band, and the report distinguishes static evidence from run evidence.
@@ -74,20 +66,15 @@ finding keeps its code and band, and the report distinguishes static evidence fr
 
 State that this command wrote nothing and that the suite was not run. For a structural finding,
 name `/quenching-align proof` as the command that can converge it. For a judgement finding,
-retain its evidence and name the target owner's closing command from `bands.md`; status never
-runs that command. For a missing layer, name `/quenching-components layer-new`; for a missing CI gate,
+retain its evidence and name the target owner's closing command from `bands.md`. For a missing layer, name `/quenching-components layer-new`; for a missing CI gate,
 name the target owner's reviewed CI change.
 
-**Done when:** the report ends with the appropriate owner for each finding and no repair or test
-execution has been attempted.
+**Done when:** the report ends with the appropriate owner for each finding.
 
 ## Invariants
 
-- Read only: no layer, fixture, gate, measured-root, floor, CI, or operations declaration is
-  created or changed.
-- An absent floor, artifact, layer, CI definition, or optional operations front remains explicit;
-  nothing is called healthy because it is missing.
+- An absent floor, artifact, layer, CI definition, or optional operations front stays explicit.
 - Findings come from `bands.md` and retain their severity and code.
-- The target suite is never run; status reports this explicitly.
+- The target suite stays unrun, and status says so.
 - Status names `/quenching-align proof` for bounded repair and `/quenching-components layer-new` for
-  layer creation, without invoking either.
+  layer creation.

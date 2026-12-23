@@ -3,8 +3,7 @@
 Data and model quality — per-row data checks, data drift/stability, model monitoring.
 
 **Boundary:** *observing correctness* of data and models over time; the *modeling* that
-defines the data lives in [../data-modeling/](../data-modeling/index.md); the model
-lifecycle in [../mlops/](../mlops/index.md). One standard per file (files, not
+defines the data lives in [../data-modeling/](../data-modeling/index.md). One standard per file (files, not
 sub-folders); each carries `type: standard` + a derived `resource:`; add each to
 [../index.md](../index.md).
 

@@ -1,19 +1,9 @@
 # Gathering evidence economically — the aggregate, never the dump
 
-Front-neutral: any command body that gathers evidence from `grep`/`gh`/`cq` to answer a small
+Front-neutral: a command body that gathers evidence from `grep`/`gh`/`cq` to answer a small
 question, or reads a doctrine or standard to obey part of it, pays for what it reads on every turn
-that follows. This file states the two rules that keep that payment proportional to the question
-being answered and the rule that governs a source gathered from the web, cited by
-`.agents/quenching` from wherever a command needs them.
-
-Measured on one real `/quenching-specs develop` session (`renomear-docs-para-knowledge`, backend
-`github`): raw evidence was 36.6% of the ~58k tokens ingested — one `grep` alone returned 14,252
-chars to produce an eight-line table — and whole-reference reads were 20.2%. Neither number is the
-rule; both are why it was written down.
-
-## Contents
-
-`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
+that follows. This file states the two rules that keep that payment proportional to the question,
+and the rule that governs a source gathered from the web.
 
 ## 1. Extract the aggregate; never paste the raw dump
 
@@ -28,20 +18,16 @@ output, not the one that reads it.
 
 Where the sweep is wide and the question is still "one small table from many files," delegate
 instead of narrowing badly: a read-only sub-agent (`Read, Grep, Glob`, nothing else) that returns
-the table and no trail. This is not a new mechanism —
+the table and no trail, as
 [specs-develop/questions.md](.agents/quenching/references/specs-develop/questions.md)
 §Gathering the evidence and
 [align/sweep-doctrine.md](.agents/quenching/references/align/sweep-doctrine.md) §4 The
-blast-radius sweep both already delegate exactly this way; this rule is what generalizes their
-shared shape to every other site that gathers evidence the same way.
+blast-radius sweep do.
 
 <!-- rationale -->
 
-A raw dump costs the same whether the reader keeps three lines of it or three hundred — the
-extraction has to happen somewhere, and doing it in the shell means the conversation never carries
-the part that gets thrown away. A grep that returns 14,252 chars for an eight-line table paid for
-the other 14,000-odd chars for nothing; `grep -c` or `grep -l` would have answered the same
-question for a few dozen.
+A raw dump costs the same whether the reader keeps three lines of it or three hundred, and
+extracting in the shell keeps the discarded part out of the conversation.
 
 ## 2. Section-address any markdown — a target's `/docs/` included
 
@@ -54,13 +40,10 @@ govern its decision, address them the same way this plugin already addresses its
 reading the whole file through the plain file-reading tool is never the default once the file's
 own heading index would have answered narrower.
 
-A doctrine text that says "read `/docs/standards/<subject>.md`" without naming a section is instructing a
-whole-file read on purpose — a short file with one governing rule throughout, or a step that
-genuinely needs all of it. That default never changes on its own; narrowing to a section is an
-assertion the citing text makes deliberately, the same way
+A doctrine text that says "read `/docs/standards/<subject>.md`" without naming a section instructs a
+whole-file read on purpose; narrowing to a section is an assertion the citing text makes, as
 [specs-execute/execution.md](.agents/quenching/references/specs-execute/execution.md)
-§Read what the tasks must satisfy already narrows a spec's own `## Impact`-declared standards when
-the bullet carries a `§`address.
+§Read what the tasks must satisfy does for a spec's `## Impact`-declared standards.
 
 **A `§`address is only as stable as the file it points at.** Against this plugin's own
 `references/**` it is stable by construction — the reference ships in the same commit as the
@@ -74,15 +57,9 @@ runtime and read whole is unaffected — there is no address to be wrong.
 
 <!-- rationale -->
 
-The mechanism already generalizes — nothing about `components_read(verb="read")` is specific to the plugin's
-own `references/`, and a doctrine site that still reaches for the plain file-reading tool on
-a target's `/docs/` is paying for that gap, not for a real constraint. A rule two sections long
-costs the same to read narrow as it does to read whole; only the surrounding rules that were not
-in question stop being paid for.
-
-The exit 2 is the useful half of the stability constraint: it names the headings the file actually
-has, so a body that plans for it recovers in one call. What the constraint forbids is the silent
-assumption that a target's bundle is shaped like this repository's.
+The exit 2 names the headings the file actually has, so a body that plans for it recovers in one
+call; what the constraint rules out is the silent assumption that a target's bundle is shaped like
+this repository's.
 
 ## 3. A web source is cited, dated, and never the rule alone
 
@@ -109,6 +86,5 @@ rather than cited.
 
 <!-- rationale -->
 
-A citation with no retrieval date cannot be told apart from one copied from another summary.
 The date pair places the source's publication and its observation in time; a rule that rests on a
 page expires silently when the page moves.

@@ -51,7 +51,8 @@ pullRequestThreads` (`status` closed), the argv built in the module. A failed th
 
 Read `specs_read(verb="config")` and the `origin` URL before
 choosing a provider. A GitHub route requires a GitHub host and `gh repo view`; an Azure route
-requires a DevOps host and the `az` CLI's detected project/repository context. A host mismatch,
+requires a DevOps host and the organization, project and repository the `origin` URL names. Under an
+SSH alias the host names no provider, and the config's `provider` stands for it. A host mismatch,
 unknown backend or unauthenticated CLI is a refusal with its cause.
 
 The selector is resolved in this order:
@@ -81,13 +82,15 @@ state and never reduce it to a boolean green value.
 
 ## Azure DevOps collection
 
-Use `az repos pr show --id <id> --detect true --output json` for an explicit id and
-`az repos pr list --source-branch <branch> --status active --detect true --output json` for the
-current branch. Preserve the returned pull request id, URL, source/target refs, status, reviewers,
+Take the organization, project and repository from the `origin` URL (`v3/<org>/<project>/<repo>` or
+`<org>/<project>/_git/<repo>`), with `<org-url>` as `https://dev.azure.com/<org>`. `--detect` answers from the machine's default organization under an SSH alias, so pass the explicit org.
+Use `az repos pr show --id <id> --organization "<org-url>" --output json` for an explicit id and
+`az repos pr list --source-branch <branch> --status active --organization "<org-url>"
+--project "<project>" --repository "<repo>" --output json` for the current branch. Preserve the returned pull request id, URL, source/target refs, status, reviewers,
 merge status and policy/status rows. Normalize the identity as `id`, `webUrl` and `apiUrl`: use
 `repository.webUrl/pullrequest/pullRequestId` for the Link para revisão and keep the response's
 `url` as the API URL. Collect threads through the read-only
-`az devops invoke --area git --resource pullRequestThreads` route using the project, repository and
+`az devops invoke --area git --resource pullRequestThreads --organization "<org-url>"` route using the project, repository and
 pull request ids returned by the PR object. Count non-terminal thread statuses and report any
 pagination or provider truncation.
 

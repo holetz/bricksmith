@@ -5,14 +5,13 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Bash, Read, Glob, Grep, Write, Edit, 
 # /quenching-specs execute — build one spec, one task at a time
 
 **Input**: `$ARGUMENTS` — optionally a spec id. Omitted → infer from the conversation, or
-auto-select when exactly one spec is under way; vague or ambiguous → you MUST prompt.
+auto-select when exactly one spec is under way; vague or ambiguous → prompt.
 
 Builds the `## Tasks` of ONE spec: writing each task, verifying it under the spec's declared
 policy, reviewing its diff, committing it alone, and recording the spec task after that commit.
 
 **This command stops at the last commit.** Reviewing the whole branch, writing the `/docs/` the work
-revealed, merging, and archiving belong to `/quenching-specs conclude` — the archive only after the
-merge.
+revealed, merging, and archiving (after the merge) belong to `/quenching-specs conclude`.
 
 `Bash` is unrestricted: the verification and Git commands are resolved from the live spec. The
 commit itself is one `git_write(verb="commit", subject=…, root=<worktree>)` call, which commits the worktree's existing index.
@@ -21,8 +20,7 @@ commit itself is one `git_write(verb="commit", subject=…, root=<worktree>)` ca
 
 Resolve `cq` (`components_read(verb="read")` is the section reader every `§X` citation in this body resolves through)
 per [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
-§Resolving the tool; branch on the **exit code** (0 ok · 1 findings · 2 refusal) and the `--json`,
-never on prose.
+§Resolving the tool; branch on the **exit code** (0 ok · 1 findings · 2 refusal) and the `--json`.
 
 ## Workflow
 
@@ -49,7 +47,7 @@ Run it from [step-4-read-what-tasks-satisfy.md](.agents/skills/quenching-specs/r
 Run it from [step-5-implement-tasks.md](.agents/skills/quenching-specs/references/specs-execute/step-5-implement-tasks.md) — read that file whole when this step starts, and not before.
 **Done when:** every task is `- [x]` or `- [!]`, or the run pauses with the reason stated.
 
-### 6. Refresh `## Handoff` on four events, never on judgment
+### 6. Refresh `## Handoff` on four events
 Run it from [step-6-refresh-handoff.md](.agents/skills/quenching-specs/references/specs-execute/step-6-refresh-handoff.md) — read that file whole when this step starts, and not before.
 **Done when:** the global block and the current section's `## Handoff` block describe the tree as
 it stands after the run's last commit.
@@ -60,10 +58,9 @@ Run it from [step-7-report-and-hand-off.md](.agents/skills/quenching-specs/refer
 
 ## Output during the loop
 
-Progress as it happens, not a report — the mold governs step 7, this governs the loop. Its glyphs
-are §The report mold's, and mean the same. **Only the mold's own header line opens with a `##` that
-carries the ID** — this banner prints plain text, never a heading, so the two can never be
-confused for each other:
+Progress as it happens; the mold governs step 7. Its glyphs
+are §The report mold's, and mean the same. The banner prints plain text, and only the mold's own header line opens with a `##` that
+carries the ID:
 
 ```
 Building: <id>
@@ -77,48 +74,40 @@ Task 3/7 — 3.2 <task title>
     committed a1b2c3d — subject matches
 ```
 
-## Hard rules — no exceptions, and no "just this once"
+## Hard rules
 
 Every way a build ships a lie with a green checkbox is enumerated in
 execution.md §The commit (loaded by step 5d), and
-each is absolute. The three whose failure is **silent and permanent**:
+each is absolute. Three have a silent and permanent failure:
 
-- **Never edit the `verify:` command, the test, or the assertion** so it stops failing — and never
-  disable, skip, `xfail` or delete a test. Change the code, or report the task blocked.
-- **Never amend or rewrite an earlier task's commit**, and never force-push.
-- **Never tick a checkbox for work that was not verified.** The spec task is ticked only after
+- **The `verify:` command, the test and the assertion stay as written**: when one fails, change the code, or report the task blocked; a skipped, `xfail`ed or deleted test is a lie.
+- **An earlier task's commit stays as committed**: a mistake is fixed by a new commit, and the branch is pushed without force.
+- **A checkbox is ticked for work that was verified.** The spec task is ticked after
   the task was verified, self-reviewed and committed. If nothing could verify it, say so in the
-  report rather than implying the task was proved.
+  report.
 
-## Invariants to never violate
+## Invariants
 
 - Require a clean tree before the first code change; **isolated means this checkout is ON the work
-  ref**, never that the ref exists somewhere — and where it is not, cut a worktree over a live ref
+  ref**: where it is not, cut a worktree over a live ref
   or hand off to `/quenching-git branch` to cut one. The worktree is the default and is taken
-  unasked; a plain branch only when the run's input asked for it.
-- Drive off `specs_read(verb="status")` / `next` / `task` and their exit codes. Never assume a path, never
-  choose the next task by reading `## Tasks`, and never hand-edit a `- [ ]` / `- [x]` character.
-- Verify per the spec's **declared** policy. Never decide mid-build when to test, and never ask the
-  human to decide it then.
-- Tick each spec task **after** its commit succeeds — with the subject and sha that commit
-  actually carried. A failed spec write leaves the commit preserved and the task unchecked for
-  a retry; never rebuild or amend that commit.
-- Never write an ordinary record after the commit it describes. The spec task is the explicit
-  post-commit exception and carries that commit's subject and sha; no later history rewrite or
-  anchor repair is part of a section close.
-- Never refuse over a missing `approved`; ask inline and stamp it with `specs_write(verb="record")`, never by
-  editing the frontmatter. The one exception is `autonomous`, where it is a real block.
-- Stamp `branch:` once the work ref is resolved, taken or declined (`work` then equals `base`) —
-  never over an existing record, through `specs_write(verb="record")`, never the frontmatter.
-- Write **only** the `/docs/` a task explicitly names. Emergent findings are one `specs_write(verb="discover")`
-  line — never an unrequested standard, and never a loose code comment. A pre-existing error is the
+  unasked; a plain branch when the run's input asked for it.
+- Drive off `specs_read(verb="status")` / `next` / `task` and their exit codes: read each path from them, take the next task from `next`, and tick `- [ ]` / `- [x]` through `task`.
+- Verify per the spec's **declared** policy; the policy, not the build, decides when to test.
+- Tick each spec task **after** its commit succeeds, with the subject and sha that commit
+  carried. A failed spec write leaves the commit preserved and the task unchecked for
+  a retry.
+- The spec task is the one record written after the commit it describes; it carries that commit's subject and sha, and a section close needs no history rewrite or anchor repair.
+- A missing `approved` is asked inline and stamped with `specs_write(verb="record")` (the frontmatter stays as it is). Under `autonomous` it is a real block.
+- Stamp `branch:` once the work ref is resolved, taken or declined (`work` then equals `base`),
+  through `specs_write(verb="record")`.
+- Write the `/docs/` a task explicitly names. Emergent findings are one `specs_write(verb="discover")`
+  line. A pre-existing error is the
   exception (5i): a declared `[fix-preexistente]` task, or a captured spec resolved `promoted: <id>`.
-- Delegate an executor only under
+- Delegate an executor under
   execution-delegation.md §Delegating an executor (loaded by step 5b) (declares `files:`, touches no `/docs/`, pinned to the session model —
-  `haiku` only on a task `specs_read(verb="estimate", task=…)` reports `smallTierEligible`), and run two tasks in parallel only when `specs_read(verb="parallel")` reports the `[P]`
+  `haiku` only on a task `specs_read(verb="estimate", task=…)` reports `smallTierEligible`), and run two tasks in parallel when `specs_read(verb="parallel")` reports the `[P]`
   group eligible.
-- Never review the whole branch, merge, or archive from here — that is `/quenching-specs conclude`.
-- Keep changes minimal and scoped to each task; pause on errors, blockers, or unclear requirements
-  rather than guessing.
-- **Route other durable learning to its OKF home**: an insight worth keeping beyond this spec goes
-  through `/quenching-knowledge learn` / `/quenching-knowledge add` / `/quenching-knowledge define` — offered, never auto-written.
+- Branch review, merge and archive belong to `/quenching-specs conclude`.
+- Keep changes minimal and scoped to each task; pause on errors, blockers, or unclear requirements.
+- **Route other durable learning to its OKF home**: an insight worth keeping beyond this spec is offered through `/quenching-knowledge learn` / `/quenching-knowledge add` / `/quenching-knowledge define`.

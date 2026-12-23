@@ -7,17 +7,24 @@ from __future__ import annotations
 
 import os
 
-from quenching.session.transcript import encode_cwd
+from quenching.common.paths import claude_project_name
+
+
+def _read_path(path: str) -> str | None:
+    """The text of a git file that names a path, decoded as the system spells paths: a directory
+    name need not be UTF-8. None when it is unreadable or holds what no path can."""
+    try:
+        with open(path, "rb") as stream:
+            text = os.fsdecode(stream.read()).rstrip("\r\n")
+    except (OSError, ValueError):
+        return None
+    return None if "\0" in text else text
 
 
 def worktree_gitdir(git_file: str) -> str | None:
     """The real gitdir a linked worktree's `.git` file points at."""
-    try:
-        with open(git_file, encoding="utf-8") as stream:
-            value = next((line[len("gitdir:"):].strip()
-                          for line in stream if line.startswith("gitdir:")), "")
-    except OSError:
-        return None
+    value = next((line[len("gitdir:"):].strip() for line in (_read_path(git_file) or "").split("\n")
+                  if line.startswith("gitdir:")), "")
     if not value:
         return None
     if not os.path.isabs(value):
@@ -27,11 +34,7 @@ def worktree_gitdir(git_file: str) -> str | None:
 
 def worktree_branch(gitdir: str) -> str | None:
     """The branch a gitdir's HEAD names, or None when HEAD is detached or unreadable."""
-    try:
-        with open(os.path.join(gitdir, "HEAD"), encoding="utf-8") as stream:
-            head = stream.read().strip()
-    except OSError:
-        return None
+    head = (_read_path(os.path.join(gitdir, "HEAD")) or "").strip()
     prefix = "ref: refs/heads/"
     return head[len(prefix):] if head.startswith(prefix) else None
 
@@ -58,12 +61,27 @@ def _common_dir(root: str) -> str | None:
     gitdir = worktree_gitdir(dot_git)
     if not gitdir:
         return None
-    try:
-        with open(os.path.join(gitdir, "commondir"), encoding="utf-8") as stream:
-            value = stream.read().strip()
-    except OSError:
+    value = (_read_path(os.path.join(gitdir, "commondir")) or "").strip()
+    if not value:
         return gitdir
     return os.path.realpath(value if os.path.isabs(value) else os.path.join(gitdir, value))
+
+
+def same_repository(where, cwd) -> bool:
+    """Whether a session that ran in `where` may be picked unasked from `cwd`: the same directory,
+    or one of the same repository. A repository nested under `cwd` is another project."""
+    if os.path.realpath(where) == os.path.realpath(cwd):
+        return True
+    common = _common_dir(os.fspath(cwd))
+    return common is not None and common == _common_dir(os.fspath(where))
+
+
+def foreign_to(asked):
+    """`foreign(where)`: whether a session in `where` is outside the repository of `asked`, the one
+    directory the caller named. Outside any repository, `asked` claims all that lies under it."""
+    if _checkout_root(os.fspath(asked)) is None:
+        return lambda where: False
+    return lambda where: not same_repository(where, asked)
 
 
 def _main_path(common: str, root: str) -> str | None:
@@ -71,14 +89,10 @@ def _main_path(common: str, root: str) -> str | None:
     else the checkout discovery started from when it holds the common dir itself."""
     if os.path.basename(common) == ".git":
         return os.path.dirname(common)
-    try:
-        with open(os.path.join(common, "config"), encoding="utf-8") as stream:
-            for line in stream:
-                key, _, value = line.partition("=")
-                if key.strip() == "worktree" and value.strip():
-                    return os.path.realpath(os.path.join(common, value.strip()))
-    except OSError:
-        pass
+    for line in (_read_path(os.path.join(common, "config")) or "").split("\n"):
+        key, _, value = line.partition("=")
+        if key.strip() == "worktree" and value.strip():
+            return os.path.realpath(os.path.join(common, value.strip()))
     checkout = _checkout_root(root)
     if checkout and worktree_gitdir(os.path.join(checkout, ".git")) == common:
         return checkout
@@ -103,11 +117,7 @@ def list_worktrees(root: str) -> list[dict]:
     linked = []
     for name in names:
         entry = os.path.join(base, name)
-        try:
-            with open(os.path.join(entry, "gitdir"), encoding="utf-8") as stream:
-                pointer = stream.read().strip()
-        except OSError:
-            continue
+        pointer = (_read_path(os.path.join(entry, "gitdir")) or "").strip()
         if not pointer:
             continue
         path = os.path.dirname(os.path.normpath(os.path.join(entry, pointer)))
@@ -118,7 +128,7 @@ def list_worktrees(root: str) -> list[dict]:
 
 def session_slug(path) -> str:
     """The `~/.claude/projects/` folder name for a cwd — the direct direction only."""
-    return encode_cwd(path)
+    return claude_project_name(path)
 
 
 def with_slugs(worktrees: list[dict]) -> list[dict]:

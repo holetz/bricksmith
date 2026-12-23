@@ -8,13 +8,8 @@
         ".agents/quenching/assets/bin/cq",
         "mcp"
       ],
-      "enabled": true
-    }
-  },
-  "permission": {
-    "external_directory": {
-      "~/Projetos/bricksmith-slot-*": "allow",
-      "~/Projetos/bricksmith.*": "allow"
+      "enabled": true,
+      "protocol": "legacy"
     }
   }
 }

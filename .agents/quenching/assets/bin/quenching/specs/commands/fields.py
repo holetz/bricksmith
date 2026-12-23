@@ -9,11 +9,17 @@ from __future__ import annotations
 import datetime
 import json
 
+from quenching.common.config import GitFlowRefusal
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, read_one
-from quenching.specs.parse.fields import (scalar_break, set_frontmatter_key,
-                                          set_frontmatter_record, set_frontmatter_title)
-from quenching.specs.parse.records import record_keys
+from quenching.specs.parse import derive_info
+from quenching.specs.parse.epics import (DECLARED_LEVELS, declared_level, is_declared_epic,
+                                         presentation_level)
+from quenching.specs.parse.fields import (drop_frontmatter_record, scalar_break,
+                                          set_frontmatter_key,
+                                          set_frontmatter_record, set_frontmatter_title,
+                                          strip_frontmatter_keys)
+from quenching.specs.parse.records import record_keys, unreadable_reason
 from quenching.specs.schema import (DEFAULT_VERIFICATION, MERGE_NO_PR_STRATEGIES,
                                     VERIFICATION_POLICIES, load_schema)
 
@@ -68,6 +74,47 @@ def cmd_verification(args, root: str, out: Emitter) -> int:
     return 0
 
 
+def cmd_level(args, root: str, out: Emitter) -> int:
+    """Read ONE spec's level, declare it (`level <id> epic`) or withdraw it (`--clear`).
+
+    Only `epic` is declarable: a feature and a story are read off the composition."""
+    backend, err = open_backend(root)
+    if err:
+        return out.emit_err(args.json, err)
+    info, err = read_one(backend, args.spec, out)
+    if err:
+        return out.emit_err(args.json, err)
+    current = declared_level(info) or None
+    clear = getattr(args, "clear", False)
+    if args.value is not None and clear:
+        message = "give a value or --clear — one of them"
+        out.emit(args.json, {"ok": False, "code": "sp-scope-conflict", "id": info["id"],
+                             "message": message}, f"refused: {message}")
+        return 2
+    if args.value is not None and args.value not in DECLARED_LEVELS:
+        message = (f"'{args.value}' is not a declarable level — only `epic` is; a feature and a "
+                   "story are read off the composition")
+        out.emit(args.json, {"ok": False, "code": "sp-bad-level", "id": info["id"],
+                             "given": args.value, "levels": list(DECLARED_LEVELS),
+                             "message": message}, f"refused: {message}")
+        return 2
+    if clear and current is not None:
+        text = strip_frontmatter_keys(info["text"], ("level",))
+    elif args.value is not None and args.value != current:
+        text = set_frontmatter_key(info["text"], "level", args.value)
+    else:
+        text = None
+    if text is not None:
+        backend.write_spec(info, text)
+        info = derive_info(info, text)
+    declared = declared_level(info) or None
+    level = presentation_level(info)
+    out.emit(args.json, {"ok": True, "id": info["id"], "declared": declared, "level": level,
+                         "previous": current},
+             f"{info['id']} — level: {level}" + ("  (declared)" if declared else ""))
+    return 0
+
+
 def cmd_title(args, root: str, out: Emitter) -> int:
     """Read ONE spec's `title`, or set it — quoted when the text needs it, through the backend.
 
@@ -100,6 +147,26 @@ def cmd_title(args, root: str, out: Emitter) -> int:
              {"ok": True, "id": info["id"], "title": title, "previous": current or None},
              f"{info['id']} — title: {title}")
     return 0
+
+
+def _release_work_refusal(root: str, work: str) -> dict | None:
+    """Why `branch.work` may not be `work`, or `None` when it may.
+
+    Under the integration flow the primary only receives the promote, so a checkout standing on it
+    is not isolated: adopting it would build the spec straight onto the release branch."""
+    from quenching.git.base import branch_flow   # deferred: `quenching.git` imports `cmd_record`
+
+    try:
+        flow = branch_flow(root)
+    except GitFlowRefusal:
+        return None   # a flow that cannot resolve already stops the build at `git base`
+    primary = flow["releaseBranch"]
+    if flow["flow"] != "integration" or work != primary:
+        return None
+    return {"code": "sp-record-branch-release", "work": work, "base": flow["base"],
+            "releaseBranch": primary,
+            "message": f"`{primary}` is the release branch and never a spec's work ref — cut a "
+                       f"worktree from `origin/{flow['base']}` (`/quenching-git branch <id>`)"}
 
 
 def record_field_value_error(rspec: dict, k: str, v: str) -> str | None:
@@ -244,6 +311,24 @@ def cmd_record(args, root: str, out: Emitter) -> int:
     info, err = read_one(backend, args.spec, out)
     if err:
         return out.emit_err(args.json, err)
+    # The portal's own condition, judged on the `info` written below, so the store's
+    # compare-and-swap covers whatever changes after it.
+    guard = getattr(args, "guard", None)
+    if guard and (refusal := guard(info)):
+        out.emit(args.json, {"ok": False, **refusal}, f"refused: {refusal['message']}")
+        return 2
+    if args.name == "approved" and fields and is_declared_epic(info):
+        message = (f"spec {info['id']} is a declared epic — it has no design approval; approve "
+                   "its members")
+        out.emit(args.json, {"ok": False, "code": "sp-epic-level-no-approval", "id": info["id"],
+                             "record": args.name, "message": message}, f"refused: {message}")
+        return 2
+    unreadable = unreadable_reason(info, args.name) if fields else None
+    if unreadable:
+        out.emit(args.json, {"ok": False, "code": "sp-record-unreadable", "id": info["id"],
+                             "record": args.name, "message": unreadable},
+                 f"refused: {unreadable}")
+        return 2
     current = info["frontmatter"].get(args.name) or None
 
     supersede = getattr(args, "supersede", None)
@@ -317,6 +402,12 @@ def cmd_record(args, root: str, out: Emitter) -> int:
                      f"refused: {err}")
             return 2
         merged[k] = v
+        if args.name == "branch" and k == "work":
+            refusal = _release_work_refusal(root, v)
+            if refusal:
+                out.emit(args.json, {"ok": False, "record": args.name, **refusal},
+                         f"refused: {refusal['message']}")
+                return 2
     if (args.name == "merge" and merged.get("pr")
             and merged.get("strategy") in MERGE_NO_PR_STRATEGIES):
         out.emit(args.json,
@@ -342,6 +433,17 @@ def cmd_record(args, root: str, out: Emitter) -> int:
             return 2
         if verdict and verdict[-1] not in RUN_VERDICTS:
             merged.pop("by", None)
+    if args.name == "integrationDecision":
+        if merged.get("decision") != "defer":
+            merged.pop("until", None)
+        elif parse_field_date(str(merged.get("until") or "")) is None:
+            message = ("`decision=defer` needs `until=<YYYY-MM-DD>`, the day the alert comes "
+                       "back after")
+            out.emit(args.json,
+                     {"ok": False, "code": "sp-integration-decision-until", "record": args.name,
+                      "given": merged.get("until"), "message": message},
+                     f"refused: {message}")
+            return 2
     if supersede is not None:
         merged["supersedes"] = str(current.get("work", "")).strip()
         merged["reason"] = supersede.strip()
@@ -350,7 +452,12 @@ def cmd_record(args, root: str, out: Emitter) -> int:
     # The schema's field order, so a record reads the same however it was assembled and a
     # re-stamp never reshuffles what a human wrote.
     ordered = {k: merged[k] for k in fields if k in merged}
-    backend.write_spec(info, set_frontmatter_record(info["text"], args.name, ordered))
+    text = set_frontmatter_record(info["text"], args.name, ordered)
+    if supersede is not None:
+        # A rebuilt branch carries a new diff: the old head's review signature does not cover it,
+        # so the conclude reads the diff again and re-stamps `reviewed`.
+        text = drop_frontmatter_record(text, "reviewed")
+    backend.write_spec(info, text)
     out.emit(args.json,
              {"ok": True, "id": info["id"], "record": args.name, "value": ordered},
              f"{info['id']} — {args.name}: "

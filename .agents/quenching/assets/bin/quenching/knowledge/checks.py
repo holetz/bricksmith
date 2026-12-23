@@ -22,6 +22,7 @@ PARSE HONESTY (per-doc; WARN — this checker naming its own misread)
 from __future__ import annotations
 
 import re
+import unicodedata
 
 from quenching.common.frontmatter import frontmatter_anomalies, frontmatter_block, parse_frontmatter
 from quenching.knowledge.schema import (
@@ -49,7 +50,7 @@ def _strict_yaml_findings(text: str) -> list[tuple[str, str, str]]:
     """Top-level plain scalars a strict YAML loader rejects, which this tolerant parser reads.
 
     Stdlib-only heuristic: a plain scalar containing `: ` (or ending in `:`), or opening with a
-    reserved indicator, is not valid YAML — zensical's strict loader fails the whole build on it."""
+    reserved indicator, is not valid YAML — a strict loader fails on it."""
     out: list[tuple[str, str, str]] = []
     block = text.split("\n---", 1)[0].splitlines()[1:]
     for line in block:
@@ -416,7 +417,10 @@ GLOSSARY_MAX_WORDS = 70
 
 
 def _glossary_key(term: str) -> str:
-    return re.sub(r"[^a-z0-9 ]", "", term.casefold())
+    """Sort and duplicate key: an accented letter counts as its base letter."""
+    decomposed = unicodedata.normalize("NFKD", term.casefold())
+    base = "".join(c for c in decomposed if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9 ]", "", base)
 
 
 def check_glossary(text: str) -> list[tuple[str, str, str]]:
