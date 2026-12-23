@@ -3,7 +3,7 @@
 // symbol; the critical path is marked "◆" and listed in text, so nothing depends on colour.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
-  Select, SearchField, DecisionStrip, Legend, plural, stylesheet,
+  Select, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
@@ -162,8 +162,9 @@ function Tasks({ run }) {
   const task = rows.find((t) => t.id === picked) || rows.find((t) => t.state === "failed")
     || rows.find((t) => stuck.has(t.id)) || rows.find((t) => t.state === "running") || rows[0];
   const columns = [
+    // the no-break space keeps the mark on the line where the name starts, however long the name is
     { key: "id", label: "Task", className: "col-task", render: (t) => html`${critical.has(t.id)
-      ? html`<span title="on the critical path">◆ </span>` : null}${t.id}${t.lane ? html`<span class="sub" data-test="lane">${t.lane}</span>` : null}` },
+      ? html`<span title="on the critical path">◆\u00a0</span>` : null}<span data-test="task-name">${t.id}</span>${t.lane ? html`<span class="sub" data-test="lane">${t.lane}</span>` : null}` },
     { key: "state", label: "State", render: (t) => html`<${TaskState} state=${t.state} />` },
     { key: "attempts", label: "Attempts", className: "num" },
     { key: "duration", label: "Actual · planned", className: "num", render: (t) =>
@@ -221,10 +222,12 @@ export default function RunsScreen({ panel, view, tick }) {
       actions=${recorded ? html`<${Select} label="Run" data-test="run-picker" value=${chosen} onPick=${open} all="latest"
         options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${plural(r.progress.total, "task")}${named(
           NOT_RUN_YET.map((s) => [s, r.progress[s]]))} · ${r.origin}`])} />` : null} />
-    <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length}
+    <${Behind} resources=${[history, run]} />
+    <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length && !d.skipped}
       empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(found) => html`
       ${found.problems.length ? html`<${Card} title="Trace files that did not load">
         <ul data-test="problems">${found.problems.map((p) => html`<li>${p.file}: ${p.error}</li>`)}</ul><//>` : null}
+      ${found.skipped ? html`<p class="notice" role="status" data-test="skipped">${plural(found.skipped, "line")} of the run log could not be read, so a run may be missing or incomplete.</p>` : null}
       ${found.runs.length ? html`<${ResourceView} resource=${run}>${(one) => html`<${RunDetail} run=${one} />`}<//>` : null}`}<//>
   </div>`;
 }

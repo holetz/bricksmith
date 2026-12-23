@@ -146,23 +146,70 @@ def test_summary_and_inbox_name_failed_runs_and_stuck_tasks(portal_runs_project:
     early = _at(0.5)
     assert early.read_run(_ctx(portal_runs_project), {})["stuck"] == []
     summary = early.summary(_ctx(portal_runs_project))
-    assert (summary.state, summary.waiting) == ("attention", 1)
-    assert summary.text == "latest r3: running · 1 of 2 tasks ran"
+    assert (summary.state, summary.waiting) == ("attention", 2)  # the failure, and the file nobody could read
+    assert summary.text == "latest r3: running · 1 of 2 tasks ran · 1 trace file could not be read"
     late = _at(3)
     stuck = late.read_run(_ctx(portal_runs_project), {})["stuck"]
     assert stuck == [{"run_id": "r3", "task_id": "clean", "running_seconds": 10720, "expected_seconds": 300.0}]
     items = late.inbox(_ctx(portal_runs_project))
     assert [(i.id, i.kind, i.href) for i in items] == [
         ("run-r2", "failed-run", "#/runs/r2"), ("stuck-r3-clean", "stuck-task", "#/runs/r3"),
+        ("unread-runs", "unread", "#/runs"),
     ]  # fmt: skip
     much_later = _at(30)
-    assert [i.id for i in much_later.inbox(_ctx(portal_runs_project))] == ["stuck-r3-clean"]
+    assert [i.id for i in much_later.inbox(_ctx(portal_runs_project))] == ["stuck-r3-clean", "unread-runs"]
+
+
+def _short(sink: RunLogSink, run_id: str, start: datetime, state: str, seconds: int = 60) -> None:
+    _events(sink, run_id, start, [
+        (0, RUN_STARTED, {}),
+        (0, TASK_STARTED, {"task_id": "prune", "attempt": 1}),
+        (seconds, TASK_FINISHED, {"task_id": "prune", "attempt": 1, "state": state, "seconds": float(seconds)}),
+        (seconds, RUN_FINISHED, {"state": state}),
+    ])  # fmt: skip
+
+
+def test_a_failure_followed_by_a_full_history_still_waits(tmp_path: Path) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _short(sink, "old", START - timedelta(days=3), "failed")
+    _short(sink, "bad", START, "failed")
+    for n in range(40):
+        _short(sink, f"good{n}", START + timedelta(minutes=n + 5), "succeeded")
+    late, ctx = _at(2), _ctx(tmp_path)
+    assert (late.summary(ctx).state, [i.id for i in late.inbox(ctx)]) == ("attention", ["run-bad"])
+    listed = [r["run_id"] for r in late.read_runs(ctx, {})["runs"]]
+    assert (len(listed), listed[-1]) == (31, "bad")
+    assert late.read_run(ctx, {"run_id": "bad"})["state"] == "failed"
+
+
+def test_a_failure_counts_by_when_the_run_ended(tmp_path: Path) -> None:
+    _short(RunLogSink.for_project(tmp_path), "long", START - timedelta(hours=29), "failed", 28 * 3600)
+    (tmp_path / TRACES).mkdir(parents=True)
+    tasks = [{"id": "a", "planned_seconds": 60, "actual_start": 0, "actual_end": 28 * 3600, "state": "failed"}]
+    trace = {"run_id": "slow", "started": (START - timedelta(hours=29)).isoformat(), "tasks": tasks}
+    (tmp_path / TRACES / "slow.json").write_text(json.dumps(trace), encoding="utf-8")
+    assert {i.id for i in _at(0).inbox(_ctx(tmp_path))} == {"run-long", "run-slow"}
+    assert _at(30).inbox(_ctx(tmp_path)) == []
+
+
+def test_a_line_that_could_not_be_read_never_leaves_the_panel_ok(tmp_path: Path) -> None:
+    sink, ctx = RunLogSink.for_project(tmp_path), _ctx(tmp_path)
+    sink.path.parent.mkdir(parents=True)
+    sink.path.write_text("not an event\n", encoding="utf-8")
+    summary = _at(1).summary(ctx)
+    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert summary.text == "no run could be read: 1 run log line could not be read"
+    _short(sink, "good", START, "succeeded")
+    summary = _at(1).summary(ctx)
+    assert summary.state == "unknown"
+    assert summary.text == "latest good: succeeded · 1 of 1 tasks ran · 1 run log line could not be read"
+    assert _at(1).read_runs(ctx, {})["skipped"] == 1
 
 
 def test_without_runs_the_panel_is_ok_and_says_so(tmp_path: Path) -> None:
     summary = Runs().summary(_ctx(tmp_path))
     assert (summary.state, summary.text) == ("ok", "no run recorded yet")
-    assert Runs().read_runs(_ctx(tmp_path), {}) == {"runs": [], "problems": []}
+    assert Runs().read_runs(_ctx(tmp_path), {}) == {"runs": [], "problems": [], "skipped": 0}
 
 
 def test_a_finished_latest_run_is_ok_or_running(tmp_path: Path) -> None:

@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from bricksmith.portal.panel import PortalContext, Read
     from bricksmith.portal.work.source import WorkSource
+    from bricksmith.runner.milestones import MilestoneEntry
 
 TABLE = "quality"
 
@@ -93,14 +94,23 @@ class Quality(Panel):
         if isinstance(found, str):
             raise Refused(422, found)
         today = self._today() if self._today else None
-        return found, dimensions.evaluate(found, dimensions.ledger_probe(found, ctx.project), today)
+        probe = dimensions.ledger_probe(found, ctx.project)
+        unread = bool(self._unreadable(ctx, found.ledger))
+
+        def observe(item: dimensions.Evidence) -> dimensions.Observation | None:
+            if unread and item.kind != dimensions.DOCUMENT:
+                return dimensions.Observation(dimensions.UNREAD, source=found.ledger)
+            return probe(item)
+
+        return found, dimensions.evaluate(found, observe, today)
 
     def _measures(
         self, ctx: PortalContext
     ) -> tuple[measures.MeasuresDeclaration, measures.RevisionReport, list[measures.DeliveryState], str]:
         """Return the measure declaration, the revision report, every delivery's state and why none is measured.
 
-        Without a milestones file no outcome is known, so the last value is the reason and no state may be counted.
+        Without a milestones file read whole no outcome is known, so the last value is the reason and no state may be
+        counted: an entry that could not be read may be the one that delivers, or the one that takes it back.
         """
         decl = measures.parse(ctx.config.tables.get(TABLE) or {})
         revisions_path = _inside(ctx.project, decl.revisions)
@@ -111,29 +121,56 @@ class Quality(Panel):
         unmeasured = "" if decl.milestones else "no milestones file declared"
         if decl.milestones and (milestones_path is None or not milestones_path.is_file()):
             unmeasured = f"milestones file {decl.milestones} not found"
-        entries = measures.read_milestones(milestones_path) if milestones_path and not unmeasured else []
+        entries: list[MilestoneEntry] = []
+        if milestones_path and not unmeasured:
+            try:
+                entries, bad = measures.milestone_entries(milestones_path)
+            except ConfigError as error:
+                unmeasured = str(error).replace(str(milestones_path), decl.milestones)
+            else:
+                rows = "entry" if bad == 1 else "entries"
+                unmeasured = f"{bad} {rows} of milestones file {decl.milestones} could not be read" if bad else ""
         today = self._today() if self._today else None
         return decl, report, measures.deliveries(decl.deliveries, entries, today), unmeasured
+
+    @staticmethod
+    def _unreadable(ctx: PortalContext, ref: str) -> str:
+        """Return why the declared file ``ref`` cannot be read, or an empty string (a file not there yet is empty)."""
+        path = _inside(ctx.project, ref)
+        return measures.unreadable(path) if path else ""
 
     def summary(self, ctx: PortalContext) -> Summary:
         """Critical when evidence fails; attention for stale, missing, overdue, uncovered or an uncaused delay.
 
-        Deliveries nobody could measure are named and change no state.
+        With none of those, ``unknown`` when a declared file could not be read. Deliveries nobody could measure are
+        named; a project that declares no milestones file for them asked for no measure, so its state stays.
         """
-        _decl, rows = self._evaluate(ctx)
-        _measured, _report, delivered, unmeasured = self._measures(ctx)
+        decl, rows = self._evaluate(ctx)
+        measured, _report, delivered, unmeasured = self._measures(ctx)
+        files = [("outcomes ledger", decl.ledger), ("revision ledger", measured.revisions)]
+        unread = [f"{what} {ref} {why}" for what, ref in files if (why := self._unreadable(ctx, ref))]
         failing = sum(e.state == dimensions.FAILING for r in rows for e in r.evidence)
         gaps = sum(len(r.gaps) for r in rows)
         uncovered = sum(r.state == dimensions.UNCOVERED for r in rows)
         proven = sum(r.state == dimensions.PROVEN for r in rows)
         uncaused = 0 if unmeasured else sum(d.uncaused for d in delivered)
         state = "critical" if failing else "attention" if gaps or uncovered or uncaused else "ok"
-        text = f"{proven} of {len(rows)} dimensions proven: {gaps} evidence gaps, {uncovered} uncovered"
+        if state == "ok" and (unread or (unmeasured and measured.milestones)):
+            state = "unknown"
+        unknown = sum(e.state == dimensions.UNREAD for r in rows for e in r.evidence)
+        counts = [f"{gaps} evidence gaps"] if gaps or not unknown else []
+        counts += [f"{unknown} evidence not read"] if unknown else []
+        known = f"{proven} of {len(rows)} dimensions proven"
+        if unknown:  # the evidence that was not read may be a pass or a gap: a count is a floor and none is left out
+            known = f"at least {known}" if proven else f"{len(rows)} dimensions"
+            counts = [f"at least {counts[0]}", *counts[1:]] if gaps else counts
+        text = f"{known}: {', '.join([*counts, f'{uncovered} uncovered'])}"
         if unmeasured:
             text += f"; {len(delivered)} deliveries not measured: {unmeasured}"
         elif delivered:
             late = sum(d.state in {measures.LATE, measures.OVERDUE} for d in delivered)
             text += f"; {late} of {len(delivered)} deliveries late or overdue, {uncaused} without a cause"
+        text += "".join(f"; {problem}" for problem in unread)
         return Summary(state, 0, text, self.source)
 
     def reads(self) -> Mapping[str, Read]:
@@ -151,8 +188,13 @@ class Quality(Panel):
             "gaps": gaps,
             "uncovered": [r.name for r in rows if r.state == dimensions.UNCOVERED],
             "ledger": decl.ledger,
+            "ledger_unread": self._unreadable(ctx, decl.ledger),
             "deadlines": {k: v.isoformat() for k, v in sorted(decl.deadlines.items())},
-            "revisions": {**report.payload(), "ledger": measured.revisions},
+            "revisions": {
+                **report.payload(),
+                "ledger": measured.revisions,
+                "unread": self._unreadable(ctx, measured.revisions),
+            },
             "deliveries": {
                 "items": [{**d.payload(), **blank} for d in delivered],
                 "milestones": measured.milestones,

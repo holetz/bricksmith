@@ -23,7 +23,7 @@ from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
 from tests.unit.portal.browser.harness import serve
-from tests.unit.portal.test_portal_jobsource import NOW
+from tests.unit.portal.test_portal_jobsource import NOW, job, run
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
 from tests.unit.portal.test_portal_runs import START, TRACE, write_log
 
@@ -333,3 +333,134 @@ def test_a_trace_file_run_opens_by_route(page: Page) -> None:
     expect(page.page.locator("[data-task=a] [data-test=lane]")).to_have_text("ingest", use_inner_text=True)
     expect(page.page.locator("[data-test=timeline] canvas")).to_be_visible()
     assert page.console == []
+
+
+def test_a_failure_behind_the_runs_shown_is_listed_with_its_actions(page: Page, jobs_runs_served: Portal) -> None:
+    later = [run(90 - n, 1, "TERMINATED", "SUCCESS", n + 1) for n in range(6)]
+    jobs_runs_served.fake.runs[1] = [*later, run(50, 1, "TERMINATED", "FAILED", 20, message="frost on the lines")]
+    page.sign_in("#/jobs")
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail).to_have_attribute("data-detail", "1")  # the job that failed is still chosen first
+    expect(detail.locator("[data-test=runs] [data-run]")).to_have_count(5)
+    older = detail.locator("[data-test=older-failures]")
+    expect(older.locator("[data-run='50']")).to_contain_text("frost on the lines", use_inner_text=True)
+    expect(older.locator("[data-test=repair]")).to_have_count(1)
+    expect(page.page.locator("[data-test=filter] [data-value=failed]")).to_have_text("Failed in 24 h · 1")
+    expect(page.page.locator("[data-test=partial]")).to_have_count(0)
+    page.shot("jobs-older-failure")
+    assert page.console == []
+
+
+def test_a_window_that_was_not_covered_is_said_and_never_ok(page: Page, jobs_runs_served: Portal) -> None:
+    jobs_runs_served.fake.runs[1] = [run(900 - n, 1, "TERMINATED", "SUCCESS", n * 0.1) for n in range(200)]
+    jobs_runs_served.fake.runs[2] = [run(20, 2, "TERMINATED", "SUCCESS", 3)]
+    page.sign_in("#/jobs")
+    said = page.page.locator("[data-test=partial]")
+    expect(said).to_contain_text("behind the newest 100 runs of Daily load", use_inner_text=True)
+    failed = page.page.locator("[data-test=filter] [data-value=failed]")
+    expect(failed).to_have_text("Failed in 24 h")  # a floor of none is left out
+    failed.click()
+    expect(page.page.locator("[data-test=jobs-table]")).to_contain_text("No failure among the runs that were read.")
+    expect(page.page.locator("[data-panel=jobs] .sr-only[data-state]")).to_have_text("unknown")
+    page.page.goto(f"{page.portal.url}/#/home")
+    expect(page.page.locator("[data-item=unread-runs]").first).to_contain_text(
+        "not every run of the last 24 h was read"
+    )
+    assert page.console == []
+
+
+def test_a_capped_job_list_leaves_no_count_looking_exact(
+    page: Page, jobs_runs_served: Portal, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bricksmith.portal.panels.jobs.bundle_name", lambda _project: None)
+    fake = jobs_runs_served.fake
+    fake.jobs = [job(n, f"Bed {n:02}", None) for n in range(1, 60)]
+    fake.runs = {n: [run(n, n, "TERMINATED", "SUCCESS", 2)] for n in range(1, 60)}
+    page.sign_in("#/jobs")
+    expect(page.page.locator("[data-test=partial]")).to_have_text(
+        "Not every run of the last 24 h was read: only the first 50 jobs are listed."
+        " A count is a floor, and a count of none is left out."
+    )
+    expect(page.page.locator("[data-test=filter] button")).to_have_text(
+        ["All · at least 50", "Failed in 24 h", "Running", "Scheduled", "Paused"]
+    )
+    expect(page.page.locator("[data-test=jobs] .page-title p")).to_contain_text("The first 50 jobs")
+    page.page.locator("[data-test=filter] [data-value=running]").click()
+    expect(page.page.locator("[data-test=jobs-table]")).to_contain_text("No listed job matches this filter.")
+    page.shot("jobs-capped")
+    assert page.console == []
+
+
+def test_a_job_with_no_run_kept_does_not_claim_it_never_ran(page: Page, jobs_runs_served: Portal) -> None:
+    jobs_runs_served.fake.runs = {1: [], 2: []}
+    page.sign_in("#/jobs")
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail.locator("[data-test=no-run]")).to_have_text("No run in the period the platform keeps.")
+    expect(page.page.locator("[data-test=jobs]")).not_to_contain_text(re.compile("never|not run yet"))
+    page.shot("jobs-no-run")
+
+
+@pytest.mark.parametrize(("route", "read"), [("#/jobs", "jobs/jobs"), ("#/runs", "runs/runs"), ("#/runs", "runs/run")])
+def test_a_refresh_that_fails_says_the_figures_are_old(page: Page, route: str, read: str) -> None:
+    page.sign_in(route)
+    table = page.page.locator("[data-test=jobs-table], [data-test=tasks]")
+    expect(table).to_be_visible()
+    page.page.route(f"**/api/panels/{read}", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.page.click("[data-test=refresh]")
+    behind = page.page.locator("[data-test=behind]")
+    expect(behind).to_contain_text("may be out of date")
+    expect(table).to_be_visible()
+    page.shot(f"behind-{read.replace('/', '-')}")
+    page.page.unroute(f"**/api/panels/{read}")
+    behind.locator("button").click()
+    expect(behind).to_have_count(0)
+
+
+def test_a_line_of_the_log_that_could_not_be_read_is_said(page: Page, jobs_runs_served: Portal) -> None:
+    log = jobs_runs_served.project / ".bricksmith" / "runlog" / "events.jsonl"
+    whole = log.read_text(encoding="utf-8")
+    log.write_text("not an event\n", encoding="utf-8")
+    for trace in (jobs_runs_served.project / TRACES).glob("*.json"):
+        trace.unlink()
+    page.sign_in("#/runs")
+    said = page.page.locator("[data-test=skipped]")
+    expect(said).to_contain_text("1 line of the run log could not be read")
+    expect(page.page.locator("[data-test=runs]")).not_to_contain_text("No run recorded yet")
+    log.write_text(whole + "not an event\n", encoding="utf-8")
+    page.page.click("[data-test=refresh]")
+    expect(page.page.locator("[data-test=run-id]")).to_have_text("r3")
+    expect(said).to_be_visible()
+    page.shot("runs-skipped")
+    assert page.console == []
+
+
+#: Whether the critical-path mark and the first letter of the task's name are painted on one line.
+SAME_LINE = """(row) => {
+  const at = (node) => {
+    const range = document.createRange();
+    range.setStart(node, 0);
+    range.setEnd(node, 1);
+    return range.getBoundingClientRect();
+  };
+  const button = row.querySelector(".row-pick");
+  const texts = [];
+  const walk = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+  while (walk.nextNode()) if (walk.currentNode.data.trim()) texts.push(walk.currentNode);
+  return [texts[0].data[0], Math.abs(at(texts[0]).top - at(texts[1]).top)];
+}"""
+
+
+@pytest.mark.parametrize("width", [980, 1440])
+def test_a_very_long_task_name_keeps_its_critical_path_mark(page: Page, jobs_runs_served: Portal, width: int) -> None:
+    name = "greenhouse_" + "irrigationschedule" * 12
+    task = {"id": name, "planned_seconds": 60, "actual_start": 0, "actual_end": 50, "state": "succeeded"}
+    trace = {"run_id": "long", "started": START.isoformat(), "tasks": [task]}
+    (jobs_runs_served.project / TRACES / "long.json").write_text(json.dumps(trace), encoding="utf-8")
+    page.page.set_viewport_size({"width": width, "height": 900})
+    page.sign_in("#/runs/long")
+    row = page.page.locator("[data-test=tasks] tbody tr")
+    expect(row).to_have_count(1)
+    mark, apart = row.evaluate(SAME_LINE)
+    assert mark == "◆"
+    assert apart < 4
+    page.shot(f"runs-long-name-{width}")

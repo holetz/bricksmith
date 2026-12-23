@@ -16,7 +16,7 @@ const OFF = "not configured";
 function Monitoring({ word }) {
   return MONITORING.includes(word)
     ? html`<${StateBadge} state=${word} />`
-    : html`<span class="note" data-test="monitoring-none">${word === OFF ? "not configured or not read" : word}</span>`;
+    : html`<span class="note" data-test="monitoring-none">${word}</span>`;
 }
 
 function Aliases({ aliases }) {

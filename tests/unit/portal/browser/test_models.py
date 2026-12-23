@@ -237,3 +237,15 @@ def test_a_filter_never_stays_on_without_its_control(page: Page, models_portal: 
     page.page.click("[data-test=refresh]")
     expect(page.page.locator("[data-test=filter]")).to_have_count(0)
     expect(page.page.locator("[data-test=model]")).to_have_count(2)
+
+
+def test_a_cut_list_with_no_known_alert_is_unknown(
+    page: Page, models_portal: ModelsHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("bricksmith.portal.models.MAX_MODELS", 1)
+    models_portal.panel._states = lambda _ctx: {"churn": "ok"}  # noqa: SLF001 - the fake's seam
+    page.sign_in("#/models")
+    expect(page.page.locator("[data-test=models]")).to_contain_text("listing truncated: narrow the scopes.")
+    page.expect_nav_states({"models": "unknown"})
+    page.shot("models-cut")
+    assert page.console == []

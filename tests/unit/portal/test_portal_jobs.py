@@ -15,7 +15,7 @@ from bricksmith.portal.panels.jobs import PANEL, Jobs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
 from bricksmith.portal.session import Session
-from tests.unit.portal.test_portal_jobsource import NOW
+from tests.unit.portal.test_portal_jobsource import NOW, run
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
 
 if TYPE_CHECKING:
@@ -123,10 +123,33 @@ def test_a_capped_list_is_said_in_the_summary(
     portal_jobs_panel: Jobs, portal_jobs_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     source = portal_jobs_panel.jobs_source(_ctx(portal_jobs_project))
-    found = {**source.jobs(), "capped": True}
+    found = {**source.jobs(), "capped": True, "partial": True}
     monkeypatch.setattr(portal_jobs_panel, "jobs_source", lambda _ctx: SimpleNamespace(jobs=lambda: found))
     summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
-    assert summary.text == "1 failed run in the last 24 h · the first 2 jobs (bundle demo)"
+    assert summary.text == "at least 1 failed run in the last 24 h · the first 2 jobs (bundle demo)"
+    found.update(failures=[])
+    summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
+    assert (summary.state, summary.waiting) == ("running", 1)
+    assert summary.text == (
+        "at least 1 running · the first 2 jobs (bundle demo) · not every run of the last 24 h was read"
+    )
+    found.update(running=0)
+    summary = portal_jobs_panel.summary(_ctx(portal_jobs_project))
+    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert summary.text == "the first 2 jobs, not every run of the last 24 h was read (bundle demo)"
+    [item] = portal_jobs_panel.inbox(_ctx(portal_jobs_project))
+    assert (item.id, item.state, item.kind) == ("unread-runs", "unknown", "unread")
+
+
+def test_a_failure_older_than_the_runs_shown_waits_and_can_be_repaired(
+    portal_jobs_panel: Jobs, portal_jobs_fake: FakeJobs, portal_jobs_project: Path
+) -> None:
+    later = [run(90 - n, 1, "TERMINATED", "SUCCESS", n + 1) for n in range(6)]
+    portal_jobs_fake.runs[1] = [*later, run(50, 1, "TERMINATED", "FAILED", 20)]
+    ctx = _ctx(portal_jobs_project)
+    assert portal_jobs_panel.summary(ctx).text.startswith("1 failed run in the last 24 h")
+    assert [i.id for i in portal_jobs_panel.inbox(ctx)] == ["run-50"]
+    assert portal_jobs_panel.repair(ctx, {"run_id": 50})["repair_id"] == 7
 
 
 def test_the_cli_names_the_profile(portal_jobs_panel: Jobs, portal_jobs_project: Path) -> None:
