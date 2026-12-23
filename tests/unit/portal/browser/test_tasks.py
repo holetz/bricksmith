@@ -17,6 +17,7 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from bricksmith.portal.work.models import Epic, EpicMember, Progress
 from tests.unit.portal.browser.a11y import CHECK
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_tasks import FakeWork
@@ -299,6 +300,171 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     expect(page.page.locator("tr[data-member=S3]")).to_have_count(0)
     page.page.click("[data-test=epic-graph] [data-member=S1]")
     page.page.wait_for_selector("[data-test=spec-title]:has-text('Board screen')")
+    assert page.console == []
+
+
+def _planting_epic(work: FakeWork, waves: tuple[tuple[str, ...], ...], after: dict[str, tuple[str, ...]]) -> None:
+    """Make epic 10 one with these member titles per wave and these ``after`` edges (labels S1, S2… by order)."""
+    titles = [(group, title) for group, wave in enumerate(waves, 1) for title in wave]
+    members = tuple(
+        EpicMember(f"S{i}", title, spec=str(20 + i), group=group, status="open", stage="ready",
+                   after=after.get(f"S{i}", ()))
+        for i, (group, title) in enumerate(titles, 1)
+    )  # fmt: skip
+    epic = Epic(
+        summary=work.rows[0], groups=tuple(f"Season {n}" for n in range(1, len(waves) + 1)), members=members,
+        progress=Progress(done=0, total=len(members), blocked=0, ready=len(members)),
+    )  # fmt: skip
+    work.epic = lambda _spec_id: epic  # type: ignore[method-assign]
+
+
+THREE_WAVES = (
+    ("Order the seed catalogue for the walled garden", "Test the soil of every raised bed", "Mend the cold frames"),
+    ("Sow the early brassicas under glass", "Prune the espaliered pear trees along the south wall"),
+    ("Plant out the seedlings after the last frost", "Label the rows"),
+)
+# S1->S2 and S1->S3 stay inside a wave; S2->S6, S3->S7 and S1->S7 skip one.
+THREE_AFTER = {
+    "S2": ("S1",), "S3": ("S1",), "S4": ("S1",), "S5": ("S3",), "S6": ("S2", "S4"), "S7": ("S3", "S1", "S5"),
+}  # fmt: skip
+
+# Every point sampled along an edge is outside the inside of every node; text stays in its node.
+GEOMETRY = """() => {
+  const svg = document.querySelector('[data-test=epic-graph]');
+  const nodes = [...svg.querySelectorAll('.node')].map((g) => ({ label: g.dataset.member, g,
+    box: g.querySelector('rect').getBBox() }));
+  const hits = [], ends = {}, starts = {}, drawn = [], outside = [];
+  const view = svg.viewBox.baseVal;
+  for (const path of svg.querySelectorAll('[data-edge]')) {
+    const [from, to] = path.dataset.edge.split('->');
+    const length = path.getTotalLength();
+    const points = [];
+    drawn.push({ edge: path.dataset.edge, from, points });
+    for (let at = 0; at <= length; at += 1) {
+      const p = path.getPointAtLength(at);
+      points.push(p);
+      if (p.x < 0 || p.y < 0 || p.x > view.width || p.y > view.height) outside.push(path.dataset.edge);
+      for (const n of nodes) {
+        const b = n.box;
+        if (p.x > b.x + 1 && p.x < b.x + b.width - 1 && p.y > b.y + 1 && p.y < b.y + b.height - 1)
+          hits.push(`${path.dataset.edge} crosses ${n.label}`);
+      }
+    }
+    const last = path.getPointAtLength(length), first = path.getPointAtLength(0);
+    (ends[to] ||= []).push([Math.round(last.x), Math.round(last.y)]);
+    (starts[from] ||= []).push([Math.round(first.x), Math.round(first.y)]);
+  }
+  // A run is shared when edges of two specs stay on one another for more than a crossing would.
+  const merged = [];
+  const cells = drawn.map((d) => new Set(d.points.map((p) => `${Math.round(p.x)},${Math.round(p.y)}`)));
+  const near = (set, p) => [-1, 0, 1].some((i) => [-1, 0, 1].some((j) =>
+    set.has(`${Math.round(p.x) + i},${Math.round(p.y) + j}`)));
+  drawn.forEach((one, i) => drawn.forEach((other, j) => {
+    if (j <= i || one.from === other.from) return;
+    let along = 0;
+    for (const p of one.points) {
+      along = near(cells[j], p) ? along + 1 : 0;
+      if (along > 6) { merged.push(`${one.edge} runs on ${other.edge}`); break; }
+    }
+  }));
+  const shared = Object.keys(ends).filter((label) => ends[label].some((e) =>
+    (starts[label] || []).some((s) => Math.hypot(s[0] - e[0], s[1] - e[1]) < 8)));
+  const spills = nodes.filter((n) => [...n.g.querySelectorAll('text')].some((t) =>
+    t.getBBox().x + t.getBBox().width > n.box.x + n.box.width - 4)).map((n) => n.label);
+  const scroll = svg.parentElement;
+  return { hits: [...new Set(hits)], outside: [...new Set(outside)], merged, shared, spills,
+    graph: svg.getBoundingClientRect().width,
+    room: scroll.clientWidth, over: scroll.scrollWidth - scroll.clientWidth,
+    page: document.querySelector('.content').scrollWidth - document.querySelector('.content').clientWidth };
+}"""
+
+
+def _graph(page: Page, width: int, *, over: bool) -> dict[str, Any]:
+    """The graph's geometry at ``width``, once it has followed the card to scrolling or to fitting."""
+    page.page.set_viewport_size({"width": width, "height": 900})
+    expect(page.page.locator("[data-test=graph-cue]")).to_have_count(int(over))
+    page.page.wait_for_function(
+        """(over) => { const s = document.querySelector('[data-test=epic-graph]').parentElement;
+        return (s.scrollWidth > s.clientWidth) === over; }""",
+        arg=over,
+    )
+    return page.page.evaluate(GEOMETRY)
+
+
+def test_three_waves_fit_the_card_and_no_edge_crosses_a_node(page: Page) -> None:
+    _planting_epic(_work(page), THREE_WAVES, THREE_AFTER)
+    page.sign_in("#/tasks/epic%3A10")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    for width in (1440, 980):
+        found = _graph(page, width, over=False)
+        assert (found["hits"], found["shared"], found["spills"], found["page"]) == ([], [], [], 0), width
+        assert found["graph"] <= found["room"], width
+        assert (found["outside"], found["merged"]) == ([], []), width
+    expect(page.page.locator("[data-test=graph-scroll]")).not_to_have_attribute("tabindex", "0")
+    page.shot("tasks-epic-graph")
+    assert page.console == []
+
+
+def test_more_waves_than_fit_scroll_inside_the_card_and_say_so(page: Page) -> None:
+    waves = tuple(
+        (f"Lift and store the dahlias of border {n}", f"Divide the irises of border {n}") for n in range(1, 8)
+    )
+    _planting_epic(_work(page), waves, {"S3": ("S1",), "S13": ("S2",), "S14": ("S13",), "S1": ("S11",)})
+    page.sign_in("#/tasks/epic%3A10")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    found = _graph(page, 980, over=True)
+    assert (found["hits"], found["shared"], found["spills"], found["page"]) == ([], [], [], 0)
+    assert (found["outside"], found["merged"]) == ([], [])
+    expect(page.page.locator("[data-test=graph-cue]")).to_have_text(
+        "Scroll sideways to see all 7 waves →", use_inner_text=True
+    )
+    area = page.page.get_by_role("region", name="Dependency graph, scrolls sideways")
+    area.focus()
+    expect(area).to_be_focused()
+    page.page.keyboard.press("ArrowRight")
+    page.page.wait_for_function("() => document.querySelector('[data-test=graph-scroll]').scrollLeft > 0")
+    assert page.page.evaluate(CHECK) == []
+    area.evaluate("(el) => { el.scrollLeft = 0; el.blur(); }")
+    page.shot("tasks-epic-graph-wide")
+    assert page.console == []
+
+
+def test_an_edge_back_from_the_last_wave_stays_inside_the_picture(page: Page) -> None:
+    _planting_epic(_work(page), THREE_WAVES, {"S1": ("S6", "S7"), "S4": ("S7",)})
+    page.sign_in("#/tasks/epic%3A10")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    for width in (1440, 980):
+        found = _graph(page, width, over=False)
+        assert (found["outside"], found["hits"], found["merged"]) == ([], [], []), width
+    assert page.console == []
+
+
+def test_edges_of_different_specs_never_share_a_run(page: Page) -> None:
+    waves = (
+        tuple(f"Turn compost heap {n}" for n in range(1, 8)),
+        ("Net the soft fruit", "Stake the runner beans"),
+        tuple(f"Mulch the long border {n}" for n in range(1, 8)),
+    )
+    # Six specs of the first wave skip to the last one through the same gap between rows; others stay or step.
+    skips = tuple(f"S{i}" for i in range(1, 7))
+    after = {
+        "S16": skips, "S15": skips[:4], "S7": ("S1", "S2", "S3", "S4"), "S6": ("S5",),
+        "S8": skips[1:5], "S9": skips[:5], "S2": ("S10", "S11"),
+    }  # fmt: skip
+    _planting_epic(_work(page), waves, after)
+    page.sign_in("#/tasks/epic%3A10")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    for width in (1440, 980):
+        page.page.set_viewport_size({"width": width, "height": 900})
+        page.page.wait_for_function(
+            """() => { const g = document.querySelector('[data-test=epic-graph]');
+            return g.parentElement.clientWidth > 0; }"""
+        )
+        found = page.page.evaluate(GEOMETRY)
+        assert (found["merged"], found["outside"], found["hits"], found["shared"], found["page"]) == (
+            [], [], [], [], 0,
+        ), width  # fmt: skip
+    page.shot("tasks-epic-graph-dense")
     assert page.console == []
 
 
