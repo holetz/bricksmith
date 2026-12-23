@@ -473,6 +473,11 @@ def _until(session: Session) -> Any:  # noqa: ANN401
     return session.page.locator("[data-test=action-bar] [name=valid_until]")
 
 
+def _lost(session: Session, reads: list[str]) -> str:
+    """What the page's requests say when an expected read never came: a cut connection, a refusal or no request."""
+    return f"answers: {len(reads)}; failed: {session.failed}; refused: {session.refused}; console: {session.console}"
+
+
 def test_a_typed_end_date_survives_a_refresh_tick_and_a_visibility_change(session: Session, harness: Harness) -> None:
     reads: list[str] = []
     session.page.on(
@@ -482,9 +487,10 @@ def test_a_typed_end_date_survives_a_refresh_tick_and_a_visibility_change(sessio
     _until(session).fill("2026-03-15")
     before = len(reads)
     session.page.get_by_role("button", name="Refresh").click()
-    assert _reads_exceed(session, reads, before)  # the policy was read again, and handed over as a new object
+    # the policy was read again, and handed over as a new object
+    assert _reads_exceed(session, reads, before), _lost(session, reads)
     session.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    assert _reads_exceed(session, reads, before + 1)
+    assert _reads_exceed(session, reads, before + 1), _lost(session, reads)
     expect(_until(session)).to_have_value("2026-03-15")
     session.page.locator("[data-test=action-bar] [name=action][value=snooze]").check()  # an action change resets it
     expect(_until(session)).to_have_value("2026-02-02")
@@ -507,3 +513,35 @@ def test_a_typed_end_date_outside_the_new_bounds_is_reset(session: Session, harn
     session.page.get_by_role("button", name="Refresh").click()
     expect(_until(session)).to_have_attribute("min", "2026-03-20")
     expect(_until(session)).not_to_have_value("2026-03-15")
+
+
+def test_a_refresh_cut_by_the_network_is_read_again_and_not_lost(session: Session, harness: Harness) -> None:
+    answers: list[str] = []
+    session.page.on(
+        "response", lambda response: answers.append(response.url) if response.url.endswith("/api/policy") else None
+    )
+    _open(session, harness)
+    before, cut = len(answers), []
+
+    def cut_once(route: Any) -> None:  # noqa: ANN401
+        if cut:
+            route.continue_()
+        else:
+            cut.append(route.request.url)
+            route.abort("connectionreset")
+
+    session.page.route("**/api/policy", cut_once)
+    session.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    assert _reads_exceed(session, answers, before), _lost(session, answers)
+    assert len(cut) == 1 and [url for url, _ in session.failed] == cut
+
+
+def test_a_decision_cut_by_the_network_is_reported_and_never_sent_twice(session: Session, harness: Harness) -> None:
+    _open(session, harness)
+    session.page.route("**/api/stability/actions", lambda route: route.abort("connectionreset"))
+    _box(session, PSI).check()
+    _save(session)
+    expect(session.page.locator("[data-test=notice]")).not_to_have_text("")
+    session.page.wait_for_timeout(600)  # longer than the pause before a read is repeated
+    assert len(session.sent("/api/stability/actions")) == 1
+    assert harness.stability.decisions == []

@@ -3,13 +3,26 @@
 let apiBase = "/api";
 export function setApiBase(base) { apiBase = base; }
 
+// A read that got no answer at all (the connection was cut, the network changed) is asked once more: nobody would repeat it
+// before the next refresh. A write is never sent twice, because the first one may have reached the server.
+const RETRY_MS = 200;
+async function send(path, init, read) {
+  try {
+    return await fetch(path, init);
+  } catch (error) {
+    if (!read) throw error;
+    await new Promise((done) => { setTimeout(done, RETRY_MS); });
+    return fetch(path, init);
+  }
+}
+
 // The JSON API: one function for reads and writes; a refusal throws with the server's message and status.
 export async function api(path, body) {
   if (apiBase !== "/api" && path.startsWith("/api")) path = apiBase + path.slice(4);
   const init = body
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
     : {};
-  const reply = await fetch(path, init);
+  const reply = await send(path, init, !body);
   const data = await reply.json();
   if (!reply.ok) {
     const error = new Error(data.error || String(reply.status));

@@ -40,7 +40,7 @@ between the monitors, each with its own overview (`#/stability`, `#/model`):
 tags and the actions; its tabs (Series, Alerts, Runs, and Marks, Settings or Replay where they apply) live in the URL
 hash, so a link opens the same view and the back button works. The
 blocks of a detail load in parallel behind skeletons, the page refreshes every 60 seconds (`/?refresh=<seconds>` changes
-it) and pauses while the tab is hidden, timestamps show in your browser's time zone with the ISO value as the tooltip,
+it) and pauses while the tab is hidden, a read cut by the network is asked once more, timestamps show in your browser's time zone with the ISO value as the tooltip,
 and the theme follows your system with a toggle.
 
 Colours, sizes and corners come from the project's design tokens: `static/tokens.css` is a copy of
