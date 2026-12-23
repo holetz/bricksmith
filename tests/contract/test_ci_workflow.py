@@ -145,10 +145,12 @@ def test_the_extras_job_syncs_the_remote_group_and_runs_the_unit_tests() -> None
     assert "uv sync --locked --group remote" in runs
     first_pytest = next(i for i, run in enumerate(runs) if run.startswith("uv run pytest"))
     assert runs.index("uv sync --locked --group remote") < first_pytest
+    check = runs.index("uv run python scripts/extras_check.py")
+    assert runs.index("uv sync --locked --group remote") < check < first_pytest
     tests = [run for run in runs if run.startswith("uv run pytest")]
     assert len(tests) == 1
     assert tests[0].startswith("uv run pytest tests/unit")
-    assert job["env"]["EXTRAS_SKIP_BUDGET"] == "40"
+    assert job["env"]["EXTRAS_SKIP_BUDGET"] == "33"
     # Same pinned actions as the other jobs; the workflow-level permissions stay read-only.
     assert yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["permissions"] == {"contents": "read"}
 
@@ -196,8 +198,8 @@ NO_BROWSER = browser_gate.unavailable(RuntimeError("BrowserType.launch: Executab
             0,
             id="browser-left-out",
         ),
-        pytest.param(_skipped(40, "live mode") + "9 passed, 40 skipped in 1s\n", 40, 0, 0, id="at-the-limit"),
-        pytest.param(_skipped(41, "live mode") + "9 passed, 41 skipped in 1s\n", 41, 0, 1, id="over-the-limit"),
+        pytest.param(_skipped(33, "live mode") + "9 passed, 33 skipped in 1s\n", 33, 0, 0, id="at-the-limit"),
+        pytest.param(_skipped(34, "live mode") + "9 passed, 34 skipped in 1s\n", 34, 0, 1, id="over-the-limit"),
         pytest.param("10049 passed in 1s\n", 0, 0, 0, id="no-skip"),
         pytest.param(
             _skipped(41, "Playwright's Firefox is not available (x)") + "9 passed, 41 skipped in 1s\n",
@@ -220,7 +222,7 @@ def test_the_extras_skip_budget_counts_every_skip_but_the_missing_browser(
 ) -> None:
     result = _skip_budget(tmp_path, log, _jobs()["extras"]["env"]["EXTRAS_SKIP_BUDGET"])
     assert result.returncode == returncode, result.stdout + result.stderr
-    assert f"skipped: {counted}, budget: 40 (browser skips left out: {left_out})" in result.stdout
+    assert f"skipped: {counted}, budget: 33 (browser skips left out: {left_out})" in result.stdout
 
 
 @pytest.mark.parametrize(
