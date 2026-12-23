@@ -235,6 +235,11 @@ announces it to screen readers. Every state carries its word and symbol, never c
 accessibility check (names, labels, landmarks, headings, duplicate ids and WCAG AA contrast) over every built-in screen
 in both themes.
 
+## Jobs and Runs
+
+**Jobs** and **Runs** (section Engineering) are each a table beside the detail of the chosen row, described in
+[Jobs and runs](jobs-and-runs.md).
+
 ## Stability and model monitoring panels
 
 Two built-in panels bring the [monitoring app](monitoring-app.md) into the portal without forking it: **Stability**
