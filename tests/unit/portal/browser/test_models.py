@@ -103,6 +103,8 @@ def test_list_detail_and_a_review_request(page: Page) -> None:
     assert portal.work.calls[0][0] == f"Review model {CHURN}"
     page.shot("models-detail")
 
-    page.page.click("[data-test=detail-close]")
-    page.page.wait_for_selector("[data-test=model]")
+    page.page.click("[data-test=model]:has-text('ltv') .row-pick")
+    expect(page.page.locator("[data-test=detail]")).to_have_attribute("data-detail", f"{SCOPE}.ltv")
+    page.page.click("[data-test=filter] button[data-value=ok]")
+    expect(page.page.locator("[data-test=model]")).to_have_count(0)
     assert page.console == []
