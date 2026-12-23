@@ -58,8 +58,9 @@ def _model(linear: Any, config: SelectionConfig) -> tuple[Any, str]:  # noqa: AN
         return model, "r2"
     kwargs: dict[str, Any] = {"C": options.c, "l1_ratio": options.l1_ratio, "solver": "saga", "max_iter": MAX_ITER,
                               "random_state": config.seed}  # fmt: skip
-    if inspect.signature(linear.LogisticRegression).parameters["penalty"].default != "deprecated":
-        kwargs["penalty"] = "elasticnet"  # scikit-learn before 1.8 needs the penalty named
+    penalty = inspect.signature(linear.LogisticRegression).parameters.get("penalty")
+    if penalty is not None and penalty.default != "deprecated":
+        kwargs["penalty"] = "elasticnet"  # before 1.8 it must be named; 1.8 deprecates it and 1.10 removes it
     return linear.LogisticRegression(**kwargs), "roc_auc"
 
 
