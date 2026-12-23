@@ -113,11 +113,35 @@ def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(portal_re
     assert missing is not None
     assert failing is not None
     assert registry.summary(missing, portal_registry_ctx) == Summary("unknown", reason="no warehouse configured")
-    assert registry.summary(failing, portal_registry_ctx).reason == "the summary failed: RuntimeError: boom"
+    assert registry.summary(failing, portal_registry_ctx) == Summary(
+        "unknown", reason="the summary failed: RuntimeError: boom", unread=True
+    )
     with pytest.raises(Unavailable, match="no warehouse"):
         registry.read(missing, "rows", portal_registry_ctx, {})
     with pytest.raises(KeyError):
         registry.read(missing, "other", portal_registry_ctx, {})
+
+
+def test_the_inbox_names_the_panels_nobody_could_read(portal_registry_ctx: PortalContext) -> None:
+    class Asleep(Panel):
+        id, title, section = "asleep", "Asleep", "data"
+
+        def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+            msg = "the warehouse is asleep"
+            raise Unavailable(msg)
+
+    plugins = [Point("q", Waiting()), Point("w", Missing()), Point("f", Failing()), Point("s", Asleep())]
+    registry = Registry.load(builtins=(), plugins=[*plugins, Point("raises", ImportError("no module"))])
+    found = registry.inbox(portal_registry_ctx)
+    assert [i["id"] for i in found["items"]] == ["a", "b"]  # what was read stays
+    assert {u["panel"]: u["reason"] for u in found["unread"]} == {
+        "failing": "the inbox failed: RuntimeError: boom",
+        "asleep": "the warehouse is asleep",
+        "raises": "failed to load: ImportError: no module",  # nobody knows what it holds
+    }  # and not the panel that is not set up in this project
+    broken = registry.get("raises")
+    assert broken is not None
+    assert registry.summary(broken, portal_registry_ctx).unread
 
 
 def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(portal_registry_ctx: PortalContext) -> None:
@@ -130,7 +154,7 @@ def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(portal_regi
     assert {r["id"]: r["state"] for r in aggregate["panels"]} == {
         "about": "ok", "queue": "attention", "failing": "unknown", "warehouse": "unknown",
     }  # fmt: skip
-    assert [i["id"] for i in registry.inbox(portal_registry_ctx)] == ["a", "b"]
+    assert [i["id"] for i in registry.inbox(portal_registry_ctx)["items"]] == ["a", "b"]
     assert registry.panels_payload(portal_registry_ctx)[0]["summary"]["waiting"] == 2
     assert registry.read(registry.panels[0], "rows", portal_registry_ctx, {"q": "x"}) == {"rows": ["x"]}
 

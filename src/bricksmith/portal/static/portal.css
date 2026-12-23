@@ -185,6 +185,8 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 .top-menu a:last-child { border-bottom: 0; }
 .top-menu .menu-all { justify-content: center; font-size: 12px; font-weight: 600; }
 .top-menu p { padding: 14px; color: var(--muted); }
+.top-menu p strong { color: var(--text); }
+.top-menu p + p { padding-top: 0; }
 .top-menu :focus-visible { outline-color: var(--focus); outline-offset: -2px; }
 .menu-text { flex: 1; min-width: 0; }
 .menu-text strong { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; }
@@ -431,6 +433,8 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .notice-error { border-color: transparent; background: var(--critical-bg); color: var(--critical-fg); }
 .notice a { color: inherit; font-weight: 700; }
 .notice .btn { margin-left: auto; }
+.notice-text { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
+.notice-text ul { margin: 4px 0 0; padding: 0; list-style: none; }
 
 /* ---- palette and dialogs ---- */
 .palette-backdrop, .dialog-backdrop {

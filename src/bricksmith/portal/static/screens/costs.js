@@ -252,14 +252,14 @@ export function CostsView({ data }) {
 
 export default function CostsScreen({ panel, view, tick }) {
   const [days, setDays] = useState(30);
-  const [fresh, setFresh] = useState(0);
+  const [fresh, setFresh] = useState(0); // the moment of the last press: an address no cache has seen, at any visit
   const base = `/api/panels/${encodeURIComponent(panel.id)}/overview?days=${days}`;
   const overview = useResource(fresh ? `${base}&fresh=1&n=${fresh}` : base, tick);
   const data = overview.data;
   return html`<div class="stack costs">
     <${PageHead} panel=${panel} view=${view} lead="DBU spend and list-price cost of the project's jobs, from the billing system tables."
       actions=${html`<${Segmented} label="Window" options=${WINDOWS} value=${days} onPick=${setDays} data-test="window" />
-        <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(fresh + 1)}>Read again</button>`} />
+        <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(Date.now())}>Read again</button>`} />
     ${data ? html`<p class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</p>` : null}
     <${ResourceView} resource=${overview}>${(found) => html`<${CostsView} data=${found} />`}<//>
   </div>`;

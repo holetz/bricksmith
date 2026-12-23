@@ -58,8 +58,8 @@ class OpenCode:
                 rows = connection.execute(_QUERY).fetchall()
             finally:
                 connection.close()
-        except sqlite3.Error:
-            result.skipped += 1
+        except sqlite3.Error as error:
+            result.failed(self.name, error)
             return result
         children: dict[str, int] = {}
         for row in rows:

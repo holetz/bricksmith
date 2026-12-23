@@ -179,12 +179,13 @@ class Costs(Panel):
         return [InboxItem("costs", f"budget-{budget['month']}", budget["alerts"][0], state, "#/costs", "", "budget")]
 
     def reads(self) -> Mapping[str, Read]:
-        """One read, ``overview`` (``?days=`` up to 92, ``?fresh=1`` to read past the cache)."""
+        """One read, ``overview`` (``?days=`` up to 92, ``?fresh=1`` or "Read again" to read past the cache)."""
         return {"overview": self.read_overview}
 
     def read_overview(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the overview of the window the query names."""
-        return self.overview(ctx, _days(query), fresh=str(query.get("fresh", "")).strip() in ("1", "true"))
+        asked = str(query.get("fresh", "")).strip() in ("1", "true") or bool(ctx.extras.get("fresh"))
+        return self.overview(ctx, _days(query), fresh=asked)
 
 
 def _floor(cut: bool) -> str:  # noqa: FBT001 - a one-word prefix

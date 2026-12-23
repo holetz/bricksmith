@@ -7,8 +7,10 @@ import os
 import shlex
 import sqlite3
 import time
-from collections.abc import Sequence  # noqa: TC003 - annotation of a fake
-from pathlib import Path  # noqa: TC003 - used at runtime by the helpers
+from collections.abc import Iterator, Sequence  # noqa: TC003 - annotation of a fake
+from pathlib import Path
+
+import pytest  # noqa: TC002 - annotation of a fixture
 
 from bricksmith.portal.agent_sessions import scan
 from bricksmith.portal.agent_sessions.claude import Claude, encode
@@ -89,8 +91,9 @@ def test_claude_live_state_from_the_sessions_directory(tmp_path: Path) -> None:
     (home / "sessions" / "a.json").write_text(json.dumps({"pid": os.getpid(), "sessionId": "live-1", "status": "busy"}))
     (home / "sessions" / "b.json").write_text(json.dumps({"pid": 2**30, "sessionId": "dead-1", "status": "busy"}))
     (home / "sessions" / "c.json").write_text("garbage")
-    states = {s.id: s.state for s in Claude(home).read([root]).sessions}
-    assert states == {"live-1": "active", "dead-1": "ended"}
+    result = Claude(home).read([root])
+    assert {s.id: s.state for s in result.sessions} == {"live-1": "active", "dead-1": "ended"}
+    assert result.skipped == 1  # the session the damaged file names would read as ended
 
 
 def test_claude_ignores_a_transcript_of_another_directory(tmp_path: Path) -> None:
@@ -136,7 +139,31 @@ def test_opencode_missing_or_unreadable_database_never_raises(tmp_path: Path) ->
     bad.write_text("not a database")
     result = OpenCode(bad).read([tmp_path])
     assert result.sessions == []
-    assert result.skipped == 1
+    assert result.skipped == 0
+    [unread] = result.unread  # a source that did not answer is named, not counted as one odd row
+    assert unread.source == "opencode"
+    assert "file is not a database" in unread.reason
+
+
+def test_claude_names_a_directory_it_cannot_list_and_keeps_the_others(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    root, closed, home = tmp_path / "proj", tmp_path / "closed", tmp_path / "home"
+    for each, sid in ((root, "s1"), (closed, "s2")):
+        each.mkdir()
+        write_claude(home, each, sid)
+    listed = Path.iterdir
+
+    def guarded(self: Path) -> Iterator[Path]:
+        if self.name == encode(closed):
+            raise PermissionError(13, "Permission denied", str(self))
+        return listed(self)
+
+    monkeypatch.setattr(Path, "iterdir", guarded)
+    result = Claude(home).read([root, closed])
+    assert [s.id for s in result.sessions] == ["s1"]
+    assert [u.source for u in result.unread] == ["claude"]
+    assert result.partial
 
 
 def test_branch_of_follows_a_worktree_git_file(tmp_path: Path) -> None:
@@ -168,7 +195,8 @@ def test_scan_merges_sources_newest_first_and_isolates_failures(tmp_path: Path) 
     make_db(db, [("o1", None, str(root), "T", 0, 0, 0, 0, 0, 0, int(time.time() * 1000), None)])
     result = scan([Boom(), Claude(home), OpenCode(db)], [root])
     assert [s.id for s in result.sessions] == ["o1", "c1"]
-    assert result.skipped == 1
+    assert result.skipped == 0
+    assert [(u.source, u.reason) for u in result.unread] == [("boom", "RuntimeError")]
 
 
 def test_claude_resume_quotes_a_directory_with_spaces_and_shell_syntax(tmp_path: Path) -> None:

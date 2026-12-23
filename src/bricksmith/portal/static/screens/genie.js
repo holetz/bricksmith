@@ -4,7 +4,7 @@
 // The server reads conversations per space, so the second view composes them for the chosen space only.
 import {
   html, useState, useEffect, useRef, api, useResource, ResourceView, PageHead, Card, Split, Table, Chips, Facts,
-  CodeBlock, KpiRow, Kpi, Tag, Loading, ErrorState, Empty, StateView, Behind, atLeast, plural, stylesheet,
+  CodeBlock, KpiRow, Kpi, Tag, Loading, ErrorState, Empty, StateView, Behind, atLeast, plural, press, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/genie.css");
@@ -80,12 +80,12 @@ function useMessages(space) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const [stale, setStale] = useState([]); // conversations triaged whose re-read failed: the list is behind the log
   const seq = useRef(0);
-  const read = async () => {
+  const read = async (again) => {
     const mine = ++seq.current;
     setState({ data: null, error: null, loading: true });
     setStale([]);
     try {
-      const { conversations, more } = await api(`${BASE}/conversations?${q({ space })}`);
+      const { conversations, more } = await api(`${BASE}/conversations?${q({ space })}`, { again });
       const found = new Array(conversations.length);
       let next = 0;
       let failed = 0;
@@ -96,7 +96,7 @@ function useMessages(space) {
           const at = next++;
           const conversation = conversations[at];
           try {
-            const answer = await api(`${BASE}/messages?${q({ space, conversation: conversation.id })}`);
+            const answer = await api(`${BASE}/messages?${q({ space, conversation: conversation.id })}`, { again });
             cut = cut || answer.more;
             found[at] = answer.messages.map((m) => ({ ...m, conversation, key: `${conversation.id}/${m.id}` }));
           } catch (error) {
@@ -128,7 +128,7 @@ function useMessages(space) {
       if (mine === seq.current) setStale((old) => [...old.filter((c) => c.id !== conversation.id), conversation]);
     }
   };
-  return { ...state, stale, reload, again: read };
+  return { ...state, stale, reload, again: () => read(press()) };
 }
 
 // Failed wins over negative feedback, so each message waiting is counted once.

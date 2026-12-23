@@ -14,16 +14,22 @@ function writeSettings(settings) {
   try { localStorage.setItem(STORE, JSON.stringify(settings)); } catch { /* a private window keeps it for the page only */ }
 }
 
-// What the user is looking at, composed at send time: the panel, the view, its summary and the visible text.
+const SCREEN_CHARS = 4000;
+
+// What the user is looking at, composed at send time: the panel, the view, its summary and the visible text. A text that
+// does not fit ends with the mark the server's own cuts carry, so the model knows it reads a part; `cut` tells the drawer.
 export function screenContext(panel, view) {
   const screen = document.querySelector("article.screen");
-  return {
+  const text = screen ? screen.innerText.replace(/\s+\n/g, "\n") : "";
+  const cut = text.length > SCREEN_CHARS;
+  const context = {
     panel: panel ? panel.id : "",
     title: panel ? panel.title : "",
     view: view || "",
     summary: panel ? panel.summary : null,
-    screen_text: screen ? screen.innerText.replace(/\s+\n/g, "\n").slice(0, 4000) : "",
+    screen_text: cut ? `${text.slice(0, SCREEN_CHARS)}\n… [${text.length - SCREEN_CHARS} more characters not shown]` : text,
   };
+  return { context, cut };
 }
 
 // Read a Server-Sent Events body and call `onEvent(name, data)` for each complete event.
@@ -92,6 +98,7 @@ export function Assistant({ panel, view, close }) {
   const [failure, setFailure] = useState("");
   const [reading, setReading] = useState("");
   const [draft, setDraft] = useState("");
+  const [cut, setCut] = useState(false); // the last message carried only part of the screen
   const input = useRef(null);
   const list = useRef(null);
   const abort = useRef(null);
@@ -113,7 +120,7 @@ export function Assistant({ panel, view, close }) {
   const chosen = providers.find((p) => p.name === settings.provider) || providers.find((p) => p.default) || providers[0];
   const shownModel = settings.model || (chosen && chosen.model) || "provider default";
 
-  const reset = () => { setMessages([]); setConversation(""); setUsage(null); setFailure(""); setReading(""); };
+  const reset = () => { setMessages([]); setConversation(""); setUsage(null); setFailure(""); setReading(""); setCut(false); };
   const open = async (id) => {
     if (!id) { reset(); return; }
     try {
@@ -135,7 +142,7 @@ export function Assistant({ panel, view, close }) {
   const send = async () => {
     const text = draft.trim();
     if (!text || busy || !chosen) return;
-    setDraft(""); setFailure(""); setReading(""); setBusy(true);
+    setDraft(""); setFailure(""); setReading(""); setCut(false); setBusy(true);
     setMessages((old) => [...old, { role: "user", text }, { role: "assistant", text: "" }]);
     const grow = (piece) => setMessages((old) => {
       const copy = old.slice();
@@ -143,7 +150,11 @@ export function Assistant({ panel, view, close }) {
       return copy;
     });
     const body = { message: text, provider: chosen.name, model: settings.model || undefined, conversation: conversation || undefined };
-    if (settings.context) body.context = screenContext(panel, view);
+    if (settings.context) {
+      const screen = screenContext(panel, view);
+      body.context = screen.context;
+      setCut(screen.cut);
+    }
     const controller = new AbortController();
     abort.current = controller;
     try {
@@ -156,7 +167,7 @@ export function Assistant({ panel, view, close }) {
         throw new Error((data && data.error) || `The server answered ${response.status}.`);
       }
       await readEvents(response, (name, data) => {
-        if (name === "start") setConversation(data.conversation);
+        if (name === "start") { setConversation(data.conversation); if (data.context_cut) setCut(true); }
         else if (name === "delta") grow(data.text);
         else if (name === "tool") setReading(data.read);
         else if (name === "usage") setUsage({ ...data.conversation, last: data });
@@ -199,6 +210,7 @@ export function Assistant({ panel, view, close }) {
         ${messages.length ? messages.map((m) => html`<${Message} message=${m} />`)
           : html`<li class="muted">Ask about what this screen shows. Nothing is sent until you press Send.</li>`}
       </ol>
+      ${cut ? html`<p class="muted assistant-status" role="status" data-test="assistant-cut">Only part of this screen was sent: its text is longer than one message carries. The assistant was told.</p>` : null}
       ${reading ? html`<p class="muted assistant-status" role="status" data-test="assistant-reading">Reading ${reading}…</p>` : null}
       ${failure ? html`<${ErrorState} error=${failure} />` : null}
       <div class="assistant-foot">

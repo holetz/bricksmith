@@ -7,7 +7,8 @@ panels through the entry point group :data:`ENTRY_POINTS`; an entry point may na
 
 Nothing a panel does breaks the portal. A panel that fails to load, breaks the contract or repeats an id becomes a
 placeholder in state ``unknown`` carrying the reason; a panel that is not available, or whose summary, inbox or read
-raises, answers ``unknown`` with the reason.
+raises, answers ``unknown`` with the reason. A panel that was asked and could not answer is also named as unread, so no
+reader takes its silence for "nothing waits" (docs/standards/design/read-outcomes.md).
 """
 
 from __future__ import annotations
@@ -78,6 +79,15 @@ def _failure(error: BaseException) -> str:
     return f"{type(error).__name__}: {error}"
 
 
+def _unread(error: Exception, panel: Panel, what: str) -> str:
+    """Return the one-line reason ``what`` (the summary, the inbox) could not be read; the full detail is logged."""
+    if isinstance(error, Unavailable):
+        return str(error)
+    traceback.print_exception(error)
+    LOG.warning("panel %s %s failed: %s", panel.id, what, _failure(error))
+    return f"the {what} failed: {short_reason(error, panel.id)}"
+
+
 class Registry:
     """The panels of one portal, in navigation order, with every call to a panel isolated."""
 
@@ -129,31 +139,37 @@ class Registry:
         try:
             reason = panel.available(ctx)
             if reason:
-                return Summary("unknown", source=panel.source, reason=reason)
+                return Summary("unknown", source=panel.source, reason=reason, unread=isinstance(panel, Broken))
             found = panel.summary(ctx)
             if not isinstance(found, Summary):
-                return Summary("unknown", source=panel.source, reason="the panel's summary is not a Summary")
-        except Unavailable as error:
-            return Summary("unknown", source=panel.source, reason=str(error))
+                reason = "the panel's summary is not a Summary"
+                return Summary("unknown", source=panel.source, reason=reason, unread=True)
         except Exception as error:  # noqa: BLE001 - one panel's failure is its own state, never the portal's
-            traceback.print_exc()
-            LOG.warning("panel %s summary failed: %s", panel.id, _failure(error))  # the full detail stays in the log
-            return Summary(
-                "unknown", source=panel.source, reason=f"the summary failed: {short_reason(error, panel.id)}"
-            )
+            return Summary("unknown", source=panel.source, reason=_unread(error, panel, "summary"), unread=True)
         return found
 
-    def inbox(self, ctx: PortalContext) -> list[dict[str, Any]]:
-        """Return every available panel's items, heaviest state first; a failing panel contributes nothing."""
+    def inbox(self, ctx: PortalContext) -> dict[str, list[dict[str, Any]]]:
+        """Return ``items`` (what waits, heaviest state first) and ``unread`` (the panels whose items are not known).
+
+        An unread panel is ``{panel, title, reason}``: its inbox raised, or the panel itself could not be loaded. A
+        panel that is not set up in this project has no inbox to read and is in neither list.
+        """
         items: list[dict[str, Any]] = []
+        unread: list[dict[str, Any]] = []
         for panel in self.panels:
+            reason = None
             try:
-                if panel.available(ctx):
-                    continue
-                items.extend(item.payload() for item in panel.inbox(ctx))
+                missing = panel.available(ctx)
+                if not missing:
+                    items.extend([item.payload() for item in panel.inbox(ctx)])
+                elif isinstance(panel, Broken):
+                    reason = missing
             except Exception as error:  # noqa: BLE001 - one panel's failure is its own state, never the portal's
-                LOG.warning("panel %s inbox failed: %s", panel.id, _failure(error))
-        return sorted(items, key=lambda i: (-weight(i["state"]), i.get("since") or "", i["panel"], i["id"]))
+                reason = _unread(error, panel, "inbox")
+            if reason:
+                unread.append({"panel": panel.id, "title": panel.title, "reason": reason})
+        items.sort(key=lambda i: (-weight(i["state"]), i.get("since") or "", i["panel"], i["id"]))
+        return {"items": items, "unread": unread}
 
     def panels_payload(self, ctx: PortalContext) -> list[dict[str, Any]]:
         """Return every panel's declaration with its summary."""

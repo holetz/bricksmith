@@ -114,6 +114,7 @@ def test_panels_list_declarations_with_summaries_sections_and_settings(
     assert by_id["queue"]["summary"]["text"] == "one waits for ana@example.com"
     assert by_id["warehouse"]["summary"] == {
         "state": "unknown", "waiting": 0, "text": "", "source": "", "reason": "no warehouse configured",
+        "unread": False,
     }  # fmt: skip
 
 
@@ -125,7 +126,29 @@ def test_summary_and_inbox_are_the_trays_aggregate(tmp_path: Path, portal_server
     assert summary["project"] == tmp_path.name
     assert summary["at"]
     assert summary["notifications"] is True
-    assert client.get("/api/inbox", headers=BEARER).json()["items"][0]["href"] == "#/queue/a"
+    inbox = client.get("/api/inbox", headers=BEARER).json()
+    assert inbox["items"][0]["href"] == "#/queue/a"
+    assert inbox["unread"] == []
+
+
+def test_the_inbox_names_the_panel_it_could_not_read_and_keeps_the_rest(
+    tmp_path: Path, portal_server_queue: Queue
+) -> None:
+    class Down(Panel):
+        id, title, section = "down", "Down", "data"
+
+        def inbox(self, ctx: PortalContext) -> list[InboxItem]:
+            msg = "timed out\n  at line 7 of the driver"
+            raise TimeoutError(msg)
+
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(portal_server_queue), Point(Down())])
+    app = create_portal(
+        registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN)
+    )
+    body = TestClient(app, base_url=f"http://{HOST}").get("/api/inbox", headers=BEARER).json()
+    assert [i["panel"] for i in body["items"]] == ["queue"]
+    reason = "the inbox failed: the workspace did not answer in time; try again"
+    assert body["unread"] == [{"panel": "down", "title": "Down", "reason": reason}]
 
 
 def test_summary_carries_the_effective_notifications_setting(tmp_path: Path, portal_server_queue: Queue) -> None:

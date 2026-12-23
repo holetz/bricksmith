@@ -1,10 +1,16 @@
-"""What every session source returns: a :class:`Session`, the :class:`Source` protocol and the :class:`Scan` result."""
+"""What every session source returns: a :class:`Session`, the :class:`Source` protocol and the :class:`Scan` result.
+
+A scan tells "none found" from "could not be read": a source that did not answer is named in :attr:`Scan.unread`, and a
+file or a row that could not be read is counted in :attr:`Scan.skipped`.
+"""
 
 from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any, Protocol
+
+from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -43,21 +49,41 @@ class Session:
         return asdict(self)
 
 
+@dataclass(frozen=True)
+class Unread:
+    """A source (its adapter's name) that did not answer, in whole or for one directory, and the one-line reason."""
+
+    source: str
+    reason: str
+
+
 @dataclass
 class Scan:
-    """The sessions found and how many sources (files or rows) could not be read."""
+    """The sessions found, the sources that could not be read and how many files, lines or rows were skipped."""
 
     sessions: list[Session] = field(default_factory=list)
     skipped: int = 0
+    unread: list[Unread] = field(default_factory=list)
+
+    @property
+    def partial(self) -> bool:
+        """Whether something was left out, so no count of this scan is whole."""
+        return bool(self.unread or self.skipped)
+
+    def failed(self, source: str, error: Exception) -> None:
+        """Name ``source`` as unread, once, with the first reason."""
+        if all(u.source != source for u in self.unread):
+            self.unread.append(Unread(source, short_reason(error, "sessions")))
 
     def extend(self, other: Scan) -> None:
-        """Add another scan's sessions and skipped count."""
+        """Add another scan's sessions, skipped count and unread sources."""
         self.sessions.extend(other.sessions)
         self.skipped += other.skipped
+        self.unread.extend(other.unread)
 
 
 class Source(Protocol):
-    """A session source: read-only, tolerant of drift, never raises for unreadable data."""
+    """A session source: read-only and tolerant of drift; data it cannot read is named or counted in the scan."""
 
     name: str
 

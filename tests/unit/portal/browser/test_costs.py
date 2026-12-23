@@ -320,3 +320,17 @@ def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None
     expect(page.page.locator("[data-test=budget-alert]")).to_have_count(0)
     page.expect_nav_states({"costs": "ok"})
     assert page.console == []
+
+
+def test_a_press_at_a_second_visit_asks_for_a_read_no_cache_has_seen(page: Page) -> None:
+    page.sign_in("#/costs")
+    asked: list[str] = []
+    for _ in range(2):
+        page.page.wait_for_selector("[data-test=top-jobs]")
+        with page.page.expect_response(lambda r: "fresh=1" in r.url) as answer:
+            page.page.click("[data-test=read-again]")
+        asked.append(answer.value.url)
+        page.page.evaluate("() => { location.hash = '#/nowhere'; }")
+        expect(page.page.locator("[data-test=read-again]")).to_have_count(0)
+        page.page.evaluate("() => { location.hash = '#/costs'; }")
+    assert asked[0] != asked[1]
