@@ -314,3 +314,11 @@ def test_a_run_with_no_process_and_a_trace_file_have_no_lane(portal_runs_project
     panel, ctx = _at(0.5), _ctx(portal_runs_project)
     assert panel.read_run(ctx, {"run_id": "r2"})["lanes"] == {"rows": [], "unplaced": 2}
     assert panel.read_run(ctx, {"run_id": "q7"})["lanes"] == {"rows": [], "unplaced": 0}
+
+
+def test_a_task_an_ended_run_left_open_is_not_drawn_as_running(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w4", START, [
+        (0, RUN_STARTED, {}), _held(0, "a", "shed-1"), (90, RUN_FINISHED, {"state": "abandoned"}),
+    ])  # fmt: skip
+    [lane] = _at(1).read_run(_ctx(tmp_path), {})["lanes"]["rows"]
+    assert lane["tasks"] == [{"id": "a", "state": "no-end", "start": 0.0, "end": 90.0, "track": 0}]

@@ -133,11 +133,9 @@ def _look(project: Path, record: RunRecord) -> RunPlan:
         LOG.warning("the local plan could not be built: %s", error)
         problems.append(str(error) if isinstance(error, PlanError) else short_reason(error, "runs"))
     if problems:
-        said = (
-            "not every local plan could be built, and the others are not this run's"
-            if built
-            else ("the local plan could not be built")
-        )
+        said = "the local plan could not be built"
+        if built:
+            said = "not every local plan could be built, and the others are not this run's"
         return RunPlan(UNREAD, f"{said}: {problems[0]}")
     return RunPlan(DIFFERS, _DIFFERS)
 

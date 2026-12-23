@@ -10,9 +10,9 @@ plan-versus-actual timeline::
 Offsets are seconds from the run start (``started``, ISO 8601), so lanes from different clocks line up; ``actual_*`` is
 ``null`` for a task that has not started or finished. :func:`load_trace` validates a file, :meth:`Trace.from_run`
 derives a trace from a run-log run (planned starts scheduled from dependencies and expected durations),
-A task may also carry ``planned_from``, where its planned seconds come from (:data:`ORIGINS`). :func:`critical_path`
-returns the longest planned chain, :func:`remaining_path` what is left of it now, and :func:`progress` counts the run's
-tasks.
+:func:`critical_path` returns the longest planned chain, :func:`remaining_path` what is left of it now, and
+:func:`progress` counts the run's tasks. A task may also carry ``planned_from``, where its planned seconds come from
+(:data:`ORIGINS`).
 """
 
 from __future__ import annotations

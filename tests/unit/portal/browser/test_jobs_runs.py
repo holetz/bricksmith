@@ -14,6 +14,7 @@ import pytest
 from playwright.sync_api import expect
 
 from bricksmith.app.access import Access
+from bricksmith.ops.events import RUN_FINISHED
 from bricksmith.portal import jobsource
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panels.home import PANEL as HOME
@@ -674,3 +675,15 @@ def test_a_failed_refresh_keeps_the_workers_and_says_they_are_old(page: Page, jo
     expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
     expect(page.page.locator("[data-lane]")).to_have_count(2)
     expect(path).to_contain_text("◆ Critical path")
+
+
+def test_a_task_with_no_end_in_an_ended_run_is_an_outline_and_leaves_the_idle_time_open(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    steps = [began(0, "a", "shed-1"), (90, RUN_FINISHED, {"state": "abandoned"})]
+    log_run(jobs_runs_served.project, "w4", "", steps, start=START + timedelta(hours=1))
+    page.sign_in("#/runs/w4")
+    card = page.page.locator("[data-test=timeline-card]")
+    expect(card.locator("[data-lane-task=a]")).to_have_class(re.compile("fill-outline"))
+    expect(card.locator("[data-test=timeline-legend]")).to_have_text("no end in the log; drawn to the end of the run")
+    expect(card.locator("[data-test=idle]")).to_have_text("not known")

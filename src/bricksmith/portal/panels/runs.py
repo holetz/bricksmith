@@ -43,6 +43,8 @@ STUCK_FLOOR = timedelta(hours=1)
 RECENT = timedelta(hours=24)
 #: The state of a task on the lane of a worker that lost it to another one.
 TAKEN_OVER = "taken-over"
+#: The state of a task that a run which ended left with no end in the log.
+NO_END = "no-end"
 #: The plan of a trace file: the edges it holds.
 OWN = RunPlan(MATCHED)
 
@@ -139,8 +141,9 @@ def _lanes(entry: Entry, elapsed: float | None) -> dict[str, Any]:
     """Return one lane per process that ran a task: its class, its tasks in order and its idle seconds between them.
 
     Tasks that overlap on one process sit on different ``track``s of its lane. A task another process took over ends
-    where that one started it (``taken-over``: when the first one stopped is not recorded). ``unplaced`` counts the
-    tasks that started with no process, or at a time nobody can read.
+    where that one started it (``taken-over``: when the first one stopped is not recorded), and one that an ended run
+    left without an end goes to the end of the run (``no-end``). ``unplaced`` counts the tasks that started with no
+    process, or at a time nobody can read.
     """
     record, origin = entry.record, _instant(entry.started)
     if record is None:
@@ -155,7 +158,8 @@ def _lanes(entry: Entry, elapsed: float | None) -> dict[str, Any]:
             if start is None or end is None:
                 unplaced.add(task.task_id)
                 continue
-            state = stint.state or (task.state if last else TAKEN_OVER)
+            open_state = task.state if entry.state() == RUNNING else NO_END
+            state = stint.state or (open_state if last else TAKEN_OVER)
             held.setdefault(stint.process, []).append(
                 {"id": task.task_id, "state": state, "start": start, "end": max(start, end)}
             )

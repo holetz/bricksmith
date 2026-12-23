@@ -94,9 +94,10 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 - **Workers** (*By worker*): one lane per process that ran a task, with the class its queue worker declared, its tasks on
   a time axis and its idle time, which is the gaps between its first and its last task. A lane reads *class not recorded*
   when no worker event names its process. A task that another worker took over is on both lanes: the first part is an
-  outline that ends where the second one starts, because the log does not say when the first worker stopped. Idle time is
-  then *at least*, and it is *at most* when some task has no worker in the log. The view is there when the log names the
-  process of a task; without one, and for a trace file, the card says why and shows the plan.
+  outline that ends where the second one starts, because the log does not say when the first worker stopped. A task
+  that an ended run left with no end in the log is an outline up to the end of the run. Idle time is then *at least*,
+  and it is *at most* when some task has no worker in the log. The view is there when the log names the process of a
+  task; without one, and for a trace file, the card says why and shows the plan.
 - **Plan versus actual** (*Against the plan*): one row per task; the planned interval is drawn as a dashed outline and the
   actual one as a filled bar. Tasks on the critical path are marked `◆` on the axis and in the table. The legend names the
   state of each colour.

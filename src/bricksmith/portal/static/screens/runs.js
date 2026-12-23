@@ -1,6 +1,7 @@
-// The "runs" screen: a run of the history, one key figure per task state, the timeline in two views (one lane per worker,
-// and the plan against the actual run, drawn by ECharts) with the critical path, and a filterable task table beside the chosen task's detail. Status is always a word and a
-// symbol; the critical path is marked "◆" and listed in text, so nothing depends on colour.
+// The "runs" screen: a run of the history, one key figure per task state, the timeline in two views (one lane per
+// worker, and the plan against the actual run, drawn by ECharts) with the critical path, and a filterable task table
+// beside the chosen task's detail. Status is always a word and a symbol; the critical path is marked "◆" and listed in
+// text, so nothing depends on colour.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
   Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
@@ -21,7 +22,12 @@ const WORDS = {
 };
 // The fill of a task's bar: the kit's class in the legend, the same token on the canvas.
 const FILL = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent", blocked: "fill-attention" };
-const LANE_FILL = { ...FILL, "taken-over": "fill-outline" };
+const LANE_FILL = { ...FILL, "taken-over": "fill-outline", "no-end": "fill-outline" };
+// The words of the two states only a lane has: the end of the task there is not in the log.
+const LANE_WORDS = {
+  "taken-over": "taken over by another worker; when it stopped is not recorded",
+  "no-end": "no end in the log; drawn to the end of the run",
+};
 const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };
 
 export function TaskState({ state }) {
@@ -146,8 +152,8 @@ function TimelineCard({ run, looking }) {
   const byWorker = rows.length > 0 && picked !== "plan";
   const states = byWorker ? rows.flatMap((lane) => lane.tasks.map((t) => t.state))
     : run.trace.tasks.filter((t) => t.actual_start !== null).map((t) => t.state);
-  const drawn = [...TASK_STATES, "taken-over"].filter((state) => states.includes(state)).map((state) => [LANE_FILL[state] || "fill-neutral",
-    state === "taken-over" ? "taken over by another worker; when it stopped is not recorded" : WORDS[state].toLowerCase()]);
+  const drawn = [...TASK_STATES, ...Object.keys(LANE_WORDS)].filter((state) => states.includes(state)).map((state) => [LANE_FILL[state] || "fill-neutral",
+    LANE_WORDS[state] || WORDS[state].toLowerCase()]);
   const outline = ["fill-outline", run.critical_path ? "planned" : "planned duration, from the actual start"];
   return html`<${Card} title=${byWorker ? "Workers" : "Plan versus actual"} data-test="timeline-card"
       actions=${rows.length ? html`<${Segmented} label="Timeline view" data-test="timeline-view" value=${byWorker ? "lanes" : "plan"} onPick=${setPicked}
@@ -159,9 +165,9 @@ function TimelineCard({ run, looking }) {
       ${byWorker && unplaced ? html`<p class="note" data-test="unplaced">${plural(unplaced, "task")} started with no worker in the log, so not every task is on a lane.</p>` : null}<//>`;
 }
 
-// The idle time of a lane: a ceiling when a task with no worker may have run in it, a floor when a task was taken over.
+// The idle time of a lane: a ceiling when a task with no worker may have run in it, a floor when a task has no known end.
 function idleWords(lane, unplaced) {
-  const lost = lane.tasks.some((t) => t.state === "taken-over");
+  const lost = lane.tasks.some((t) => t.state in LANE_WORDS);
   if (lost && (unplaced || !lane.idle)) return "not known";
   return `${lost ? "at least " : unplaced && lane.idle ? "at most " : ""}${seconds(lane.idle)}`;
 }
