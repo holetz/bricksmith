@@ -18,6 +18,7 @@ class Home(Panel):
     title = "Home"
     section = "overview"
     order = 0
+    icon = "home"
     screen = Path(__file__).parent.parent / "static" / "screens" / "home.js"
     source = "every enabled panel's summary and inbox"
     cli = "bricksmith portal panels --project {project}"

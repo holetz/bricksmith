@@ -132,6 +132,7 @@ class Portal:
             "sections": list(SECTIONS),
             "refresh_seconds": self.config.refresh_seconds,
             "read_only": self.read_only,
+            "connection": {"profile": self.config.profile, "warehouse": self.config.warehouse},
             "panels": [{**p.describe(ctx), "summary": found[p.id]} for p in self.registry.panels],
         }
 

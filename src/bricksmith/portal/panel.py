@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 #: The states of a summary, lightest first: the aggregate of many panels is the heaviest of them.
 STATES = ("ok", "unknown", "running", "attention", "critical")
 #: The sections of the navigation, in the order the shell shows them.
-SECTIONS = ("overview", "work", "engineering", "data", "ai", "support")
+SECTIONS = ("overview", "work", "development", "engineering", "data", "bi", "ai", "mlops", "support")
 _WEIGHT = {state: weight for weight, state in enumerate(STATES)}
 
 type Read = Callable[["PortalContext", Mapping[str, str]], Any]
@@ -118,6 +118,24 @@ class Action:
             raise ValueError(msg)
 
 
+@dataclass(frozen=True)
+class Link:
+    """One entry of the navigation: a view of the panel, its title and its icon (a name of the kit's ``ICONS``).
+
+    ``view`` is the route's second segment, empty for the panel's default view. A ``create`` link is the outlined
+    button that starts something new; the shell hides it when the portal is read-only.
+    """
+
+    view: str
+    title: str
+    icon: str = ""
+    create: bool = False
+
+    def payload(self) -> dict[str, Any]:
+        """Return the link as JSON-able fields."""
+        return asdict(self)
+
+
 class Panel:
     """A screen of the portal. Subclass it, set the class attributes and override what the panel answers."""
 
@@ -125,6 +143,10 @@ class Panel:
     title: str = ""
     section: str = "overview"
     order: int = 100
+    #: The panel's icon in the navigation, a name of the kit's ``ICONS`` (an unknown or empty name draws the default).
+    icon: str = ""
+    #: The panel's entries in the navigation, in order; empty means one entry with the panel's own title and icon.
+    links: tuple[Link, ...] = ()
     #: The screen module served at ``/screens/<id>.js`` (a path on disk, inside the panel's own package).
     screen: Path | None = None
     #: Where the panel's data comes from, shown on every screen.
@@ -167,6 +189,8 @@ class Panel:
             "title": self.title,
             "section": self.section,
             "order": self.order,
+            "icon": self.icon,
+            "links": [link.payload() for link in self.links or (Link("", self.title, self.icon),)],
             "source": self.source,
             "cli": self.cli.format(project=ctx.project),
             "reads": sorted(self.reads()),
@@ -189,6 +213,6 @@ def check(panel: object) -> str | None:
 
 
 __all__ = [
-    "SECTIONS", "STATES", "Action", "InboxItem", "Panel", "PortalContext", "Read", "Run", "Summary", "check",
+    "SECTIONS", "STATES", "Action", "InboxItem", "Link", "Panel", "PortalContext", "Read", "Run", "Summary", "check",
     "heaviest", "weight",
 ]  # fmt: skip

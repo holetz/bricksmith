@@ -7,7 +7,18 @@ from typing import Any, cast
 
 import pytest
 
-from bricksmith.portal.panel import SECTIONS, STATES, InboxItem, Panel, PortalContext, Summary, check, heaviest, weight
+from bricksmith.portal.panel import (
+    SECTIONS,
+    STATES,
+    InboxItem,
+    Link,
+    Panel,
+    PortalContext,
+    Summary,
+    check,
+    heaviest,
+    weight,
+)
 
 
 class Sample(Panel):
@@ -55,11 +66,32 @@ def test_an_inbox_item_may_declare_a_role_and_a_primary_action() -> None:
     assert item.payload()["action"] == action
 
 
+def test_a_panel_declares_its_icon_and_its_entries_in_the_navigation(tmp_path: Path) -> None:
+    class Views(Sample):
+        """A panel whose second view is its own entry."""
+
+        icon = "board"
+        links = (Link("new", "New sample", "plus", create=True), Link("", "Board", "board"))
+
+    ctx = PortalContext(tmp_path, cast("Any", None))
+    assert check(Views()) is None
+    described = Views().describe(ctx)
+    assert described["icon"] == "board"
+    assert [(link["view"], link["title"], link["create"]) for link in described["links"]] == [
+        ("new", "New sample", True), ("", "Board", False),
+    ]  # fmt: skip
+
+
+def test_every_section_id_of_the_first_contract_stays_valid() -> None:
+    assert {"overview", "work", "engineering", "data", "ai", "support"} <= set(SECTIONS)
+
+
 def test_the_declaration_formats_the_cli_and_lists_reads_and_screen(tmp_path: Path) -> None:
     ctx = PortalContext(tmp_path, cast("Any", None))  # the declaration reads no setting
     described = Sample().describe(ctx)
     assert described == {
-        "id": "sample", "title": "Sample", "section": "data", "order": 100, "source": "memory",
+        "id": "sample", "title": "Sample", "section": "data", "order": 100, "source": "memory", "icon": "",
+        "links": [{"view": "", "title": "Sample", "icon": "", "create": False}],
         "cli": f"bricksmith portal panels --project {tmp_path}", "reads": ["info", "rows"],
         "writes": [], "screen": "/screens/sample.js",
     }  # fmt: skip

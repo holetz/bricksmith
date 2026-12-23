@@ -75,7 +75,8 @@ class Costs(Panel):
     id = "costs"
     title = "Costs"
     section = "engineering"
-    order = 20
+    order = 50
+    icon = "money"
     screen = Path(__file__).parent.parent / "static" / "screens" / "costs.js"
     source = "Databricks billing system tables"
     cli = "databricks api post /api/2.0/sql/statements --json @costs.json"

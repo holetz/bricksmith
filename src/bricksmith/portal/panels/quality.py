@@ -57,7 +57,8 @@ class Quality(Panel):
     id = "quality"
     title = "Quality"
     section = "engineering"
-    order = 30
+    order = 20
+    icon = "shield"
     screen = Path(__file__).parent.parent / "static" / "screens" / "quality.js"
     source = (
         "[portal.quality] declaration in bricksmith.toml; outcomes from its ledger file and documents on disk; "

@@ -32,7 +32,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
 from bricksmith.portal.bi.dashboards import DEFAULT_STALE_HOURS, catalog
 from bricksmith.portal.bi.semantic import AlreadyRunning, SemanticError
-from bricksmith.portal.panel import Action, InboxItem, Panel, Summary, heaviest
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, heaviest
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -200,8 +200,10 @@ class BI(Panel):
 
     id = "bi"
     title = "BI"
-    section = "data"
-    order = 40
+    section = "bi"
+    order = 10
+    icon = "chart"
+    links = (Link("", "Dashboards", "chart"), Link("models", "Model refresh", "refresh"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "bi.js"
     source = (
         "AI/BI dashboards and Unity Catalog table updates of the workspace; the semantic model provider's refreshes"

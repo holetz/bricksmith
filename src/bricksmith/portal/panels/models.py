@@ -62,8 +62,9 @@ class Models(Panel):
 
     id = "models"
     title = "Models"
-    section = "data"
-    order = 20
+    section = "mlops"
+    order = 10
+    icon = "cube"
     screen = Path(__file__).parent.parent / "static" / "screens" / "models.js"
     source = "Unity Catalog model registry (MLflow) and bricksmith promotion records"
     cli = "bricksmith model --help  (registry views: aliases, versions, promotion plans)"

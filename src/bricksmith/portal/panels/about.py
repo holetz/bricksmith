@@ -29,8 +29,9 @@ class About(Panel):
 
     id = "about"
     title = "About"
-    section = "overview"
-    order = 900
+    section = "support"
+    order = 40
+    icon = "info"
     screen = Path(__file__).parent.parent / "static" / "screens" / "about.js"
     source = PROJECT_FILE
     cli = "bricksmith portal panels --project {project}"

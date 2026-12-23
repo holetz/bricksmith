@@ -18,6 +18,7 @@ class States(Panel):
     title = "States"
     section = "support"
     order = 30
+    icon = "panel"
     screen = Path(__file__).parent.parent / "static" / "screens" / "states.js"
     source = "the portal's shared states library"
     cli = "bricksmith portal panels --project {project}"

@@ -55,7 +55,7 @@ def panel(workspace: FakeWorkspace, provider: FakeProvider) -> BI:
 
 def test_the_panel_keeps_the_contract_and_is_registered() -> None:
     assert check(PANEL) is None
-    assert PANEL.section == "data"
+    assert PANEL.section == "bi"
     assert "bricksmith.portal.panels.bi" in BUILTINS
     assert "bi" in [p.id for p in Registry.load(plugins=[]).panels]
 

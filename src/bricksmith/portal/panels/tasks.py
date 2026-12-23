@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -113,7 +113,9 @@ class Tasks(Panel):
     id = "tasks"
     title = "Tasks"
     section = "work"
-    order = 10
+    order = 20
+    icon = "board"
+    links = (Link("new", "New task", "plus", create=True), Link("", "Board", "board"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "tasks.js"
     source = "quenching spec store"
     cli = f"{CQ} rank --json"

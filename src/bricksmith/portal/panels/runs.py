@@ -84,7 +84,8 @@ class Runs(Panel):
     id = "runs"
     title = "Runs"
     section = "engineering"
-    order = 20
+    order = 40
+    icon = "queue"
     screen = Path(__file__).parent.parent / "static" / "screens" / "runs.js"
     source = f"{DEFAULT_PATH.as_posix()} and {TRACES.as_posix()}/*.json"
     cli = "bricksmith portal panels --panel runs --project {project}"
