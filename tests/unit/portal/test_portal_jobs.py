@@ -9,6 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
+from bricksmith.app.guards import Refused
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
 from bricksmith.portal.panels.jobs import PANEL, Jobs
@@ -288,3 +289,23 @@ def test_diagnose_read_refuses_foreign_runs_and_bad_ids(
     assert portal_jobs_client.get("/api/panels/jobs/diagnose?run_id=30", headers=BEARER).status_code == 404
     assert portal_jobs_client.get("/api/panels/jobs/diagnose?run_id=abc", headers=BEARER).status_code == 400
     assert "Diagnose" in portal_jobs_client.get("/screens/jobs.js", headers=BEARER).text
+
+
+def test_the_job_read_answers_run_as_for_a_job_of_the_bundle_only(
+    portal_jobs_panel: Jobs, portal_jobs_fake: FakeJobs, portal_jobs_project: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ctx = _ctx(portal_jobs_project)
+    assert portal_jobs_panel.read_job(ctx, {"job_id": "1"}) == {"job_id": 1, "run_as": "loader@example.com"}
+    assert portal_jobs_fake.calls == ["get"]
+    with pytest.raises(Refused) as outside:
+        portal_jobs_panel.read_job(ctx, {"job_id": "3"})
+    assert outside.value.status == 404
+
+    def refuse(**_kwargs: Any) -> None:  # noqa: ANN401
+        msg = "PERMISSION_DENIED: no view permission on the job"
+        raise RuntimeError(msg)
+
+    monkeypatch.setattr(portal_jobs_fake, "get", refuse)
+    with pytest.raises(Refused) as refused:
+        portal_jobs_panel.read_job(ctx, {"job_id": "1"})
+    assert (refused.value.status, "permission denied" in refused.value.message) == (503, True)

@@ -284,6 +284,11 @@ def _mask_url_credentials(text: str) -> str:
     return "".join(out)
 
 
+def sensitive_key(name: str) -> bool:
+    """Tell whether ``name`` looks like the name of a secret, so that its value is not to be shown."""
+    return bool(_SENSITIVE_KEY.search(name))
+
+
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
     """Mask secret-looking assignments, tokens, credentials in URLs, ``Row(...)`` and literal ``secrets``; bound the length."""
     out = text
