@@ -181,3 +181,43 @@ def test_detail_carries_bodies_records_complexity_assignee_and_tags(
         "ana",
         ("portal", "ui"),
     )
+
+
+BLOCKED = "## Tasks\n\n- [x] 1.1 Sow\n- [!] 1.2 Water — blocked: the pump is broken\n"
+APPROVED = "approved: {date: 2026-01-02, by: human}\n"
+
+
+def test_a_blocked_task_blocks_its_spec_and_waits_for_a_decision(make_store: Callable[[dict[str, str]], Path]) -> None:
+    store = GitStoreSource(
+        make_store({
+            "specs/1.md": EPIC.replace("- [ ] S3 Polish", "- [!] S3 Polish"),
+            "specs/3.md": spec("Water the beds", APPROVED, FULL + BLOCKED),
+            "specs/archive/2.md": spec("Closed", APPROVED + "outcome: done\n", BLOCKED),
+        })
+    )  # fmt: skip
+    stages = {s.id: s.stage for s in store.specs()}
+    assert stages == {"1": "designed", "2": "archive", "3": "blocked"}  # a member's box does not block the epic
+    assert [(t.checked, t.blocked) for t in store.spec("3").tasks] == [(True, False), (False, True)]
+    assert [(w.spec, w.kind) for w in store.waiting()] == [("3", "decision")]
+    epic = store.epic("1")
+    assert [m.status for m in epic.members] == ["done", "blocked", "blocked"]
+    assert (epic.progress.blocked, epic.progress.ready) == (2, 0)
+
+
+def test_the_store_branch_says_that_it_reads_no_dates(gitstore_store: GitStoreSource) -> None:
+    assert gitstore_store.schedule().unread == "dates are not read without the launcher"
+
+
+def test_a_folder_that_could_not_be_listed_is_not_an_empty_store(
+    gitstore_store: GitStoreSource, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    git = gitstore_store._git  # noqa: SLF001 - the one seam a git failure passes through
+
+    def slow(*args: str) -> str:
+        if args[0] == "ls-tree":
+            raise WorkError("work-timeout", "git exceeded 30.0s")  # noqa: EM101 - a fixed message
+        return git(*args)
+
+    monkeypatch.setattr(gitstore_store, "_git", slow)
+    with pytest.raises(WorkError):
+        gitstore_store.specs()
