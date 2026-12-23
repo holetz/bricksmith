@@ -105,10 +105,10 @@ views share one rule, **dates are read, never invented**. A date is the schedule
 
 | View | Route | What it shows |
 | --- | --- | --- |
-| Portfolio | `#/portfolio` | every open epic as a row: a progress bar per wave (done and blocked counts in words), the stage mix of its members, the members at risk with the reason, and the epic's first and last date. A tag filter narrows the rows |
-| Gantt | `#/portfolio/gantt` | one bar per dated spec, dependency edges, the critical path (outlined and marked "◆ critical"), the today line, a week or month zoom, an epic filter, the same bars as a table, and the specs without dates |
+| Portfolio | `#/portfolio` | key figures (open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, and its health with the reason (slipping, blocked, done, no dates or on track). A row opens its waves, the stages of its specs and those at risk. Filters: name, health and tag |
+| Gantt | `#/portfolio/gantt` | dated specs on a calendar beside a column of names, grouped by epic and collapsible; each bar has the colour and the word of its state, and the epic bar says the share of its specs that are done. Dependency arrows, the critical path (outlined and marked "◆ critical"), the today line, a week or month zoom, an epic filter, key figures, the same bars as a table and the specs without dates |
 
-A spec with only a target date is drawn as a diamond. A member is at risk when it is blocked, or when the schedule
+A spec with only a target date is drawn as a diamond. A spec is at risk when it is blocked or waits on another, or when the schedule
 reports it slipping. The read-only store fallback derives no schedule, so the Gantt says so instead of drawing an empty
 chart. Filtering by area is not offered: the work source does not expose one.
 
