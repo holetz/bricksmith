@@ -151,6 +151,7 @@ one chosen space, filtered by what waits for triage, with the question, the answ
 feedback and the triage form in the side detail. It reads the space's conversations and then each one's messages. One
 page of each Genie listing is read: where there are more, or a conversation cannot be read, the figures say *at least*
 or are left out.
+A space that lists no source shows a dash, because a detail that could not be read looks the same.
 
 A message that failed or got negative feedback waits for a **triage**: pick one class (source-field, grain-measure,
 filter-value, join, business-logic, ground-truth, conflicting-instructions, missing-data or out-of-scope) and a decision.

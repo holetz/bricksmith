@@ -111,3 +111,13 @@ def test_a_listing_with_a_next_page_token_says_there_is_more() -> None:
     assert paged.messages("s1", "c1").more
     assert not whole.spaces().more
     assert not whole.messages("s1", "c1").more
+
+
+def test_a_next_page_of_conversations_says_there_is_more() -> None:
+    class Paged(FakeGenie):
+        def list_conversations(self, **kw: object) -> Obj:
+            found = super().list_conversations(**kw)
+            return Obj(conversations=found.conversations, next_page_token="page-2")  # noqa: S106 - a page cursor
+
+    assert SdkGenie(Obj(genie=Paged())).conversations("s1", 25).more
+    assert not SdkGenie(Obj(genie=FakeGenie())).conversations("s1", 25).more

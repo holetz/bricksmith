@@ -4,7 +4,7 @@
 // The server reads conversations per space, so the second view composes them for the chosen space only.
 import {
   html, useState, useEffect, useRef, api, useResource, ResourceView, PageHead, Card, Split, Table, Chips, Facts,
-  CodeBlock, KpiRow, Kpi, Tag, Loading, ErrorState, Empty, StateView, plural, stylesheet,
+  CodeBlock, KpiRow, Kpi, Tag, Loading, ErrorState, Empty, StateView, Behind, atLeast, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/genie.css");
@@ -32,9 +32,6 @@ function latestOf(rows) {
   return [...latest.values()];
 }
 
-// A figure counted over part of the data says it is a floor.
-const atLeast = (n, partial) => (partial ? `at least ${n}` : n);
-
 // ---- spaces ----------------------------------------------------------------------------------------------------
 
 function Spaces({ spaces, more, triaged, pick }) {
@@ -43,22 +40,24 @@ function Spaces({ spaces, more, triaged, pick }) {
   const of = (id) => triaged.filter((r) => r.space === id);
   const backlog = (rows) => rows.filter((r) => r.decision === "backlog").length;
   const mine = of(space.id);
+  // A space whose detail could not be read lists no source, the same as one with none: the total is then a floor.
+  const sources = atLeast(new Set(spaces.flatMap((s) => s.sources)).size, more || spaces.some((s) => !s.sources.length));
   const columns = [
     { key: "title", label: "Space", className: "col-name", render: (s) => html`${s.title || s.id}<span class="sub"><code>${s.id}</code></span>` },
-    { key: "sources", label: "Sources", className: "num", render: (s) => s.sources.length },
+    { key: "sources", label: "Sources", className: "num", render: (s) => s.sources.length || "—" },
     { key: "triaged", label: "Triaged", className: "num", render: (s) => of(s.id).length },
     { key: "backlog", label: "In backlog", className: "num", render: (s) => backlog(of(s.id)) },
   ];
   return html`<${KpiRow} data-test="figures">
       <${Kpi} label="Genie spaces" value=${atLeast(spaces.length, more)} />
-      <${Kpi} label="Source tables of these spaces" value=${atLeast(new Set(spaces.flatMap((s) => s.sources)).size, more)} />
+      ${sources === null ? null : html`<${Kpi} label="Source tables of these spaces" value=${sources} />`}
       <${Kpi} label="Messages triaged" value=${triaged.length} />
       <${Kpi} label="Messages in the backlog" value=${backlog(triaged)} tone=${backlog(triaged) ? "attention" : undefined} /><//>
     <${Split} label="Selected space" detail=${html`<${Card} data-test="detail" data-detail=${space.id}>
         <div class="detail-head"><span class="note">Genie space</span><h2>${space.title || space.id}</h2></div>
         <p>${space.description || "No description."}</p>
         <${Facts} tiles items=${[
-          ["Sources", space.sources.length], ["Messages triaged", mine.length],
+          ["Sources", space.sources.length || "—"], ["Messages triaged", mine.length],
           ["In the backlog", backlog(mine)], ["Captured as specs", mine.filter((r) => r.spec).length],
         ]} />
         <div><h3>Answers from</h3>${space.sources.length
@@ -222,7 +221,7 @@ function Conversations({ space, title }) {
   if (data.loading) return html`<${Loading} />`;
   if (!data.data) return html`<${ErrorState} error=${data.error} retry=${data.again} />`;
   const { rows: all, conversations, failed, cut, more, refusal } = data.data;
-  if (!conversations) return html`<${Empty} text="No conversations in this space." />`;
+  if (!conversations) return html`<${Empty} text=${more ? "No conversation on the first page; the space has more." : "No conversations in this space."} />`;
   if (failed === conversations) {
     return html`<${StateView} tone="error" role="alert" data-test="unread" kicker="Not read"
       title=${`None of the ${plural(conversations, "conversation")} could be read`} text=${refusal.message}
@@ -230,7 +229,7 @@ function Conversations({ space, title }) {
   }
   const partial = failed > 0 || cut || more;
   // A count of zero over part of the messages says nothing, so it is left out.
-  const count = (keep) => { const n = all.filter(keep).length; return partial ? (n ? atLeast(n, true) : undefined) : n; };
+  const count = (keep) => atLeast(all.filter(keep).length, partial) ?? undefined;
   const unread = [
     failed ? `${plural(failed, "conversation")} could not be read.` : "",
     cut ? "Some conversations hold more messages than were read." : "",
@@ -284,7 +283,9 @@ export default function Genie({ panel, view, tick }) {
         ? space ? html`<label class="field">Space <select data-test="space-select" onChange=${(e) => setChosen(e.target.value)}>
             ${list.map((s) => html`<option value=${s.id} selected=${s.id === space.id}>${s.title || s.id}</option>`)}</select></label>` : null
         : null} />
-    <${ResourceView} resource=${spaces} isEmpty=${(d) => d.spaces.length === 0} empty="No Genie spaces in this workspace.">${() => (triage
+    <${Behind} resources=${[spaces, log]} />
+    <${ResourceView} resource=${spaces} isEmpty=${(d) => d.spaces.length === 0}
+      empty=${spaces.data && spaces.data.more ? "No space on the first page; the workspace has more." : "No Genie spaces in this workspace."}>${() => (triage
       ? html`<${Conversations} key=${space.id} space=${space.id} title=${space.title || space.id} />`
       : html`<${ResourceView} resource=${log}>${(d) => html`<${Spaces} spaces=${list} more=${spaces.data.more} triaged=${latestOf(d.rows)} pick=${open} />`}<//>`)}<//>
   </div>`;

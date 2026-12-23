@@ -166,3 +166,23 @@ def test_a_screen_that_never_shows_says_what_the_page_did(page: Page) -> None:
     assert "/api/panels" in said
     assert "ERR_CONNECTION_RESET" in said
     assert "The portal server cannot be reached" in said
+
+
+def test_an_answer_with_an_http_error_is_not_asked_again(page: Page) -> None:
+    page.sign_in("#/queue")
+    seen: list[str] = []
+
+    def answer(route: Route) -> None:
+        seen.append(route.request.url)
+        route.fulfill(status=503, json={"error": "source down"})
+
+    page.page.route("**/api/panels/queue/once", answer)
+    status = page.page.evaluate(
+        """async () => {
+          const { api } = await import("/static/js/kit.js");
+          try { await api("/api/panels/queue/once"); return 200; } catch (error) { return error.status; }
+        }"""
+    )
+    assert status == 503
+    page.page.wait_for_timeout(600)  # longer than the pause before a repeat
+    assert len(seen) == 1

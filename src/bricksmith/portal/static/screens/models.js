@@ -3,7 +3,7 @@
 // registry: nothing here retrains, promotes or moves an alias. Monitoring state is a word and a glyph, never colour alone.
 import {
   html, useState, useResource, ResourceView, api, plural, PageHead, Card, Split, Table, Chips, Facts, KpiRow, Kpi, Tag,
-  Notice, StateBadge, stylesheet,
+  Notice, StateBadge, ErrorState, Behind, atLeast, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/models.css");
@@ -16,7 +16,7 @@ const OFF = "not configured";
 function Monitoring({ word }) {
   return MONITORING.includes(word)
     ? html`<${StateBadge} state=${word} />`
-    : html`<span class="note" data-test="monitoring-none">${word}</span>`;
+    : html`<span class="note" data-test="monitoring-none">${word === OFF ? "not configured or not read" : word}</span>`;
 }
 
 function Aliases({ aliases }) {
@@ -70,10 +70,10 @@ function Versions({ found }) {
       </li>`)}</ul></div>
     ${Object.keys(found.history).length ? html`<div><h3>Alias history</h3>
       <ul class="history" data-test="history">${Object.entries(found.history).map(([alias, moves]) => html`<li key=${alias}>${alias}: ${moves.length
-        ? moves.map((m) => `${m.from == null ? "—" : "v" + m.from} → v${m.to}`).join(", ") : "no recorded move"}</li>`)}</ul></div>` : null}`;
+        ? moves.map((m) => `${m.from == null ? "—" : "v" + m.from} → v${m.to}`).join(", ") : "no move read"}</li>`)}</ul></div>` : null}`;
 }
 
-function Detail({ model, tick, review }) {
+function Detail({ model, tick, review, refused }) {
   const found = useResource(`/api/panels/models/detail?name=${encodeURIComponent(model.name)}`, tick);
   return html`<${Card} data-test="detail" data-detail=${model.name}>
     <div class="detail-head"><span class="note">${scopeOf(model.name)}</span><h2>${short(model.name)}</h2>
@@ -84,18 +84,25 @@ function Detail({ model, tick, review }) {
       ["Monitoring", html`<${Monitoring} word=${model.monitoring} />`],
     ]} />
     ${model.monitoring === OFF ? null : html`<a href="#/model-monitoring" data-test="monitoring-link">Open model monitoring</a>`}
+    <${Behind} resources=${[found]} />
     <${ResourceView} resource=${found} empty="No such model.">${(d) => html`<${Versions} found=${d} />`}<//>
-    ${review ? html`<${Review} name=${model.name} done=${review} />` : null}<//>`;
+    ${review ? html`<${Review} name=${model.name} done=${review} />` : null}
+    ${refused ? html`<${ErrorState} error=${refused.error} retry=${refused.retry} />` : null}<//>`;
 }
 
 const FILTERS = [["all", "All"], ["critical", "Critical"], ["attention", "Attention"], ["ok", "OK"], ["unknown", "Unknown"]];
 
-function Models({ found, tick, review }) {
+function Models({ found, tick, review, refused }) {
   const [filter, setFilter] = useState("all");
   const [picked, setPicked] = useState("");
   const all = found.models;
   const monitored = all.some((m) => m.monitoring !== OFF);
   const count = (word) => all.filter((m) => m.monitoring === word).length;
+  const cut = found.truncated;
+  const figure = (label, n, tone) => {
+    const value = atLeast(n, cut);
+    return value === null ? null : html`<${Kpi} label=${label} value=${value} tone=${n ? tone : undefined} />`;
+  };
   const rows = filter === "all" ? all : all.filter((m) => m.monitoring === filter);
   const model = rows.find((m) => m.name === picked) || rows.find((m) => m.monitoring === "critical") || rows[0];
   const columns = [
@@ -106,18 +113,18 @@ function Models({ found, tick, review }) {
     { key: "monitoring", label: "Monitoring", render: (m) => html`<${Monitoring} word=${m.monitoring} />` },
   ];
   return html`<${KpiRow} data-test="figures">
-      <${Kpi} label="Registered models" value=${all.length} />
-      <${Kpi} label="Versions of these models" value=${all.reduce((n, m) => n + m.versions, 0)} />
-      ${monitored ? html`<${Kpi} label="Models with critical monitoring" value=${count("critical")} tone=${count("critical") ? "critical" : undefined} />
-        <${Kpi} label="Models needing attention" value=${count("attention")} tone=${count("attention") ? "attention" : undefined} />` : null}<//>
+      ${figure("Registered models", all.length)}
+      ${figure("Versions of these models", all.reduce((n, m) => n + m.versions, 0))}
+      ${monitored ? html`${figure("Models with critical monitoring", count("critical"), "critical")}
+        ${figure("Models needing attention", count("attention"), "attention")}` : null}<//>
     ${monitored ? html`<${Chips} label="Filter by monitoring" data-test="filter" value=${filter} onPick=${setFilter}
-      options=${FILTERS.map(([id, text]) => [id, text, id === "all" ? all.length : count(id)])} />` : null}
-    <${Split} label="Selected model" detail=${model ? html`<${Detail} key=${model.name} model=${model} tick=${tick} review=${review} />` : null}>
+      options=${FILTERS.map(([id, text]) => [id, text, atLeast(id === "all" ? all.length : count(id), cut) ?? undefined])} />` : null}
+    <${Split} label="Selected model" detail=${model ? html`<${Detail} key=${model.name} model=${model} tick=${tick} review=${review} refused=${refused} />` : null}>
       <${Card} flush>
         <${Table} data-test="table" caption="Registered models" columns=${columns} rows=${rows} rowKey=${(m) => m.name}
-          selected=${model && model.name} onPick=${setPicked} empty="No model matches this filter."
+          selected=${model && model.name} onPick=${setPicked} empty=${cut ? "No listed model matches this filter." : "No model matches this filter."}
           rowProps=${(m) => ({ "data-test": "model", "data-name": m.name })}
-          foot=${`${plural(all.length, "model")} in ${found.scopes.join(", ")}${found.truncated ? "; listing truncated: narrow the scopes" : ""}.`} />
+          foot=${`${plural(all.length, "model")} ${cut ? "listed from" : "in"} ${found.scopes.join(", ")}${cut ? "; listing truncated: narrow the scopes" : ""}.`} />
       <//>
     <//>`;
 }
@@ -128,13 +135,16 @@ export default function ModelsScreen({ panel, view, tick }) {
   const [notice, setNotice] = useState(null);
   // A read-only portal refuses the write, so it offers no button; until the answer arrives none is shown either.
   const writes = Boolean(portal.data && !portal.data.read_only && (panel.writes || []).includes("review"));
+  const refused = !portal.data && portal.error && (panel.writes || []).includes("review")
+    ? { error: portal.error, retry: portal.reload } : null;
   const review = writes ? (spec) => setNotice({ kind: "ok", test: "review-note", text: `Review requested as spec #${spec}.` }) : null;
   const monitored = data.data && data.data.monitoring;
   return html`<div class="models stack" data-test="models">
     <${PageHead} panel=${panel} view=${view} lead="The registered models of the configured scopes, their versions and aliases. A review request captures a spec; nothing changes in the registry."
       actions=${monitored ? html`<a class="btn primary" href="#/model-monitoring">View monitoring</a>` : null} />
     <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
-    <${ResourceView} resource=${data} isEmpty=${(d) => d.models.length === 0} empty="No registered models in the configured scopes.">
-      ${(d) => html`<${Models} found=${d} tick=${tick} review=${review} />`}<//>
+    <${Behind} resources=${[data]} />
+    <${ResourceView} resource=${data} isEmpty=${(d) => d.models.length === 0 && !d.truncated} empty="No registered models in the configured scopes.">
+      ${(d) => html`<${Models} found=${d} tick=${tick} review=${review} refused=${refused} />`}<//>
   </div>`;
 }

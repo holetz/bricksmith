@@ -25,6 +25,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from playwright.sync_api import Route
+
     from tests.fixtures.portal_browser import Page
 
 
@@ -92,7 +94,7 @@ def test_list_detail_and_a_review_request(page: Page) -> None:
     )
     history = page.page.locator("[data-test=history]").inner_text()
     assert "champion: v1 → v2" in history
-    assert "challenger: no recorded move" in history
+    assert "challenger: no move read" in history
     expect(page.page.locator("[data-test=monitoring-link]")).to_have_attribute("href", "#/model-monitoring")
 
     page.page.click("[data-test=review-open]")
@@ -108,3 +110,43 @@ def test_list_detail_and_a_review_request(page: Page) -> None:
     page.page.click("[data-test=filter] button[data-value=ok]")
     expect(page.page.locator("[data-test=model]")).to_have_count(0)
     assert page.console == []
+
+
+def test_a_truncated_listing_leaves_no_count_looking_exact(page: Page, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("bricksmith.portal.models.MAX_MODELS", 1)
+    page.sign_in("#/models")
+    page.page.wait_for_selector("[data-test=model]")
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("at least 1", use_inner_text=True)
+    expect(figures).not_to_contain_text("critical monitoring", use_inner_text=True)
+    expect(page.page.locator("[data-test=filter] button[data-value=all]")).to_have_text(
+        "All · at least 1", use_inner_text=True
+    )
+    expect(page.page.locator("[data-test=filter] button[data-value=critical]")).to_have_text(
+        "Critical", use_inner_text=True
+    )
+
+
+def _refuse_the_screens_read(page: Page) -> None:
+    """Reload with the shell's own read of ``/api/panels`` answered and every later one refused."""
+    seen: list[str] = []
+
+    def answer(route: Route) -> None:
+        seen.append(route.request.url)
+        if len(seen) == 1:
+            route.continue_()
+        else:
+            route.fulfill(status=503, json={"error": "source down"})
+
+    page.page.route("**/api/panels", answer)
+    page.page.reload()
+
+
+def test_a_refused_mode_read_is_shown_where_the_review_would_be(page: Page) -> None:
+    page.sign_in("#/models")
+    _refuse_the_screens_read(page)
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    page.page.unroute("**/api/panels")
+    detail.locator("[data-test=error] button").click()
+    expect(detail.locator("[data-test=review-open]")).to_be_visible()

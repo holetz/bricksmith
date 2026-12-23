@@ -54,7 +54,8 @@ shows a warning, not an error. The service principal's secret is read only when 
 read, a summary or an error.
 
 When a model's history cannot be read, the screen says how many, and the failed and running figures say *at least* or are
-left out.
+left out. The same holds for stale figures when a source table cannot be read or named; such a dashboard is never
+*fresh*. A later read that fails keeps the last answer and says it may be out of date.
 
 ## In the summary and the inbox
 

@@ -145,3 +145,30 @@ def test_a_listing_with_more_pages_reads_as_a_floor(page: Page) -> None:
     page.page.route("**/api/panels/genie/spaces", lambda r: r.fulfill(json={"spaces": [space], "more": True}))
     page.sign_in("#/genie")
     expect(page.page.locator("[data-test=figures]")).to_contain_text("at least 1", use_inner_text=True)
+
+
+@pytest.mark.parametrize("path", ["conversations", "messages"])
+def test_a_next_page_of_conversations_or_messages_reads_as_a_floor(page: Page, path: str) -> None:
+    def answer(route: Route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "more": True})
+
+    page.sign_in("#/genie")
+    page.page.wait_for_selector("[data-test=open-conversations]")
+    page.page.route(f"**/api/panels/genie/{path}?*", answer)
+    page.page.click("[data-test=open-conversations]")
+    expect(page.page.locator("[data-test=filter] button[data-value=all]")).to_contain_text(
+        "at least", use_inner_text=True
+    )
+
+
+def test_a_space_that_lists_no_source_makes_the_total_a_floor(page: Page) -> None:
+    spaces = [
+        {"id": "s1", "title": "Sales", "description": "", "sources": ["c.s.orders"]},
+        {"id": "s2", "title": "Unread", "description": "", "sources": []},
+    ]
+    page.page.route("**/api/panels/genie/spaces", lambda r: r.fulfill(json={"spaces": spaces, "more": False}))
+    page.sign_in("#/genie")
+    expect(page.page.locator("[data-test=figures]")).to_contain_text(
+        "Source tables of these spaces\nat least 1", use_inner_text=True
+    )

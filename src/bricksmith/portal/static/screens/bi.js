@@ -3,7 +3,7 @@
 // refresh is a warning. State is always a word and a glyph, never colour alone.
 import {
   html, useState, useResource, ResourceView, api, ago, plural, PageHead, Card, Split, Table, Tabs, FilterBar, SearchField,
-  KpiRow, Kpi, Facts, stylesheet,
+  KpiRow, Kpi, Facts, ErrorState, Behind, atLeast, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/bi.css");
@@ -36,8 +36,26 @@ function duration(refresh) {
   return s < 3600 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 }
 
-const tableNames = (dashboards, state) =>
-  new Set(dashboards.flatMap((d) => d.tables.filter((t) => !state || t.state === state).map((t) => t.name))).size;
+const tableNames = (dashboards, keep) => new Set(dashboards.flatMap((d) => d.tables.filter(keep).map((t) => t.name))).size;
+
+// How many of a dashboard's sources were not read: an unreadable table, or a name that is not a table's.
+const unreadOf = (d) => d.tables.filter((t) => t.state === "unknown").length + d.unresolved.length;
+// A dashboard with a source not read, or none found, may be stale without the screen knowing.
+const incomplete = (d) => unreadOf(d) > 0 || !d.tables.length;
+const maybeStale = (dashboards) => dashboards.filter((d) => d.state !== "stale" && incomplete(d)).length;
+
+// A key figure, left out when it could only say "at least none".
+const figureOf = (label, value, tone) => (value === null ? null
+  : html`<${Kpi} label=${label} value=${value} tone=${value ? tone : undefined} />`);
+
+function staleTables(d) {
+  const total = d.tables.length + d.unresolved.length;
+  if (!total) return "—";
+  const stale = d.tables.filter((t) => t.state === "stale").length;
+  const unread = unreadOf(d);
+  if (!unread) return `${stale} of ${total}`;
+  return stale ? `at least ${stale} of ${total}` : `${unread} of ${total} not read`;
+}
 
 // ---- dashboards ------------------------------------------------------------------------------------------------
 
@@ -48,7 +66,7 @@ function DashboardDetail({ item, staleHours }) {
     <${Facts} tiles items=${[
       ["Owner", item.owner || "—"],
       ["Last edited", when(item.updated)],
-      ["Source tables", item.tables.length],
+      ["Source tables", item.tables.length ? atLeast(item.tables.length, item.unresolved.length > 0) : "—"],
       staleHours ? ["Stale after", `${staleHours} h`] : null,
     ]} />
     <div><h3>Reads from</h3>
@@ -71,18 +89,19 @@ function Dashboards({ found, query }) {
   const columns = [
     { key: "name", label: "Dashboard", className: "col-name", render: (d) => d.name },
     { key: "state", label: "Source data", render: (d) => html`<${Word} state=${d.state} data-test="state" />` },
-    { key: "stale", label: "Stale tables", className: "num",
-      render: (d) => (d.tables.length ? `${d.tables.filter((t) => t.state === "stale").length} of ${d.tables.length}` : "—") },
+    { key: "stale", label: "Stale tables", className: "num", render: staleTables },
     { key: "owner", label: "Owner", render: (d) => d.owner || "—" },
   ];
+  const partial = found.dashboards.some(incomplete);
   return html`
     ${found.missing.length ? html`<p class="note" data-test="missing">Declared but not found in the workspace: ${found.missing.join(", ")}</p>` : null}
     ${found.dashboards.length ? html`<${KpiRow} data-test="figures">
       <${Kpi} label="Dashboards listed" value=${found.dashboards.length} />
-      <${Kpi} label="Dashboards with stale data" value=${found.dashboards.filter((d) => d.state === "stale").length}
-        tone=${found.dashboards.some((d) => d.state === "stale") ? "attention" : undefined} />
-      <${Kpi} label="Source tables read" value=${tableNames(found.dashboards)} />
-      <${Kpi} label="Stale source tables" value=${tableNames(found.dashboards, "stale")} /><//>
+      ${figureOf("Dashboards with stale data", atLeast(found.dashboards.filter((d) => d.state === "stale").length, maybeStale(found.dashboards) > 0), "attention")}
+      <${Kpi} label="Source tables read" value=${tableNames(found.dashboards, (t) => t.state !== "unknown")} />
+      ${figureOf("Stale source tables", atLeast(tableNames(found.dashboards, (t) => t.state === "stale"), partial))}<//>
+    ${partial ? html`<p class="notice" role="status" data-test="unread-tables">Not every source table could be read or named:
+      stale figures are floors, and a count of none is left out.</p>` : null}
     <${Split} label="Selected dashboard" detail=${item ? html`<${DashboardDetail} item=${item} staleHours=${found.stale_hours} />` : null}>
       <${Card} flush>
         <${Table} data-test="dashboards" caption="Dashboards" columns=${columns} rows=${rows} rowKey=${(d) => d.id}
@@ -116,7 +135,7 @@ function ModelDetail({ model }) {
     <div class="detail-head"><span class="note">Semantic model</span><h2>${model.name}</h2>
       <code class="note">${model.id}</code></div>
     ${model.error ? html`<p class="ink-critical" role="alert" data-test="model-error">${model.error}</p>` : null}
-    <div><h3>Refresh history</h3>
+    <div><h3>Newest refreshes, up to 10</h3>
       ${model.history.length ? html`<ul class="history" data-test="history">
         ${model.history.map((h, i) => html`<li key=${i} data-test="refresh-row" data-status=${h.status}>
           <${Word} state=${h.status} /><span>${when(h.started)}</span>
@@ -132,11 +151,7 @@ function Models({ found, refresh, busy }) {
   const count = (state) => rows.filter((m) => m.state === state).length;
   // A model whose history read failed may have failed or be refreshing: the two counts are floors, or left out.
   const unread = rows.filter((m) => m.error).length;
-  const figure = (label, state, tone) => {
-    const n = count(state);
-    if (unread && !n) return null;
-    return html`<${Kpi} label=${label} value=${unread ? `at least ${n}` : n} tone=${n ? tone : undefined} />`;
-  };
+  const figure = (label, state, tone) => figureOf(label, atLeast(count(state), unread > 0), tone);
   const columns = [
     { key: "name", label: "Semantic model", className: "col-name", render: (m) => html`${m.name}<span class="sub"><code>${m.id}</code></span>` },
     { key: "state", label: "Latest status", render: (m) => html`<${Word} state=${m.latest} data-test="state" />` },
@@ -190,10 +205,18 @@ export default function BI({ panel, view, tick }) {
   const writes = Boolean(portal.data && !portal.data.read_only && (panel.writes || []).includes("refresh"));
   const count = (resource, key) => (resource.data && !resource.data.reason ? resource.data[key].length : undefined);
   const declared = semantic.data && !semantic.data.reason;
-  // The panel's own summary counts an unread model as not failed, so it is not repeated while one is unread.
-  const partial = declared && semantic.data.models.some((m) => m.error);
+  // The panel's own summary counts what was not read as not stale and not failed: it is shown only over whole reads.
+  const unsure = [
+    catalog.data && maybeStale(catalog.data.dashboards) ? "source tables" : "",
+    declared && semantic.data.models.some((m) => m.error) ? "refresh histories" : "",
+  ].filter(Boolean);
+  let lead = "";
+  if (catalog.data && semantic.data) lead = unsure.length ? `Some ${unsure.join(" and ")} could not be read.` : undefined;
+  // Without the portal's mode no button is offered, and the screen says why.
+  const refused = !portal.data && portal.error && (panel.writes || []).includes("refresh");
   return html`<div class="bi stack" data-test="bi">
-    <${PageHead} panel=${panel} view=${view} lead=${partial ? "Some refresh histories could not be read." : undefined} />
+    <${PageHead} panel=${panel} view=${view} lead=${lead} />
+    <${Behind} resources=${[catalog, semantic]} />
     ${tab === "dashboards" ? html`<${FilterBar}>
       <${SearchField} label="Filter by dashboard, owner or table" placeholder="Filter dashboards" value=${query} onInput=${setQuery} data-test="search" />
       ${declared ? html`<a class="btn primary" href="#/bi/models">View model refresh</a>` : null}<//>` : null}
@@ -203,6 +226,7 @@ export default function BI({ panel, view, tick }) {
     ]} />
     ${notice ? html`<p class=${"notice" + (notice.kind === "warning" ? "" : " notice-" + notice.kind)}
       role=${notice.kind === "error" ? "alert" : "status"} data-test="notice" data-kind=${notice.kind}>${notice.text}</p>` : null}
+    ${tab === "models" && refused ? html`<${ErrorState} error=${portal.error} retry=${portal.reload} />` : null}
     ${tab === "dashboards" ? html`<${ResourceView} resource=${catalog}
         isEmpty=${(d) => d.dashboards.length === 0 && d.missing.length === 0 && !d.reason} empty="No dashboards declared.">
       ${(d) => (d.reason ? html`<${Card}><p class="note" data-test="reason">${d.reason}</p><//>`

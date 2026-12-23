@@ -127,6 +127,8 @@ Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago
 | `Empty` | `text`, `title`, `done`, `actions` | Nothing to show. `done` adds the check mark: the emptiness is good news |
 | `ErrorState` | `error`, `retry` | What failed and the remedy. An error with `status` 401, 403, 404, 409 or 503 gets its own title |
 | `Offline` | `retry` | The portal server cannot be reached |
+| `Behind` | `resources` | A later read failed and the earlier answer is still shown, with a button that reads again. |
+| `atLeast` | `n`, `partial` | A figure over part of the data: `at least n`, or `null` (leave it out) when `n` is none. |
 | `StateView` | `kicker`, `title`, `text`, `remedy`, `actions`, `strip`, `icon`, `tone` | The base of the others, for a state of the screen's own |
 
 Every state names the problem **and** the remedy. The States screen (`#/states`) shows them all.
