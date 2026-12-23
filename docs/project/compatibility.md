@@ -46,4 +46,4 @@ unit suite passes there, and no older release was tried. Lowering a floor needs 
 - `bricksmith doctor` check `DR009` compares each installed integration with the range its extra declares, read
   from the installed distribution's metadata. See [the doctor page](../how-to/doctor.md).
 - The CI `extras` job syncs `--group remote` and runs `tests/unit` with the integrations installed, under a skip
-  budget. See [the worker gate](worker-gate.md).
+  budget that leaves out the missing-Chromium skips. See [the worker gate](worker-gate.md).

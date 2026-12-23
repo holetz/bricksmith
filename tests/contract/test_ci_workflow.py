@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING, Any
 import pytest
 import yaml
 
+from tests.unit import browser_gate
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
@@ -146,7 +148,7 @@ def test_the_extras_job_syncs_the_remote_group_and_runs_the_unit_tests() -> None
     tests = [run for run in runs if run.startswith("uv run pytest")]
     assert len(tests) == 1
     assert tests[0].startswith("uv run pytest tests/unit")
-    assert int(job["env"]["EXTRAS_SKIP_BUDGET"]) > 0
+    assert job["env"]["EXTRAS_SKIP_BUDGET"] == "40"
     # Same pinned actions as the other jobs; the workflow-level permissions stay read-only.
     assert yaml.safe_load(WORKFLOW.read_text(encoding="utf-8"))["permissions"] == {"contents": "read"}
 
@@ -162,26 +164,72 @@ def test_a_failing_pytest_fails_the_extras_step_under_the_shell_github_uses(tmp_
     assert result.returncode != 0, "a failing pytest left the extras step green"
 
 
-@pytest.mark.parametrize(
-    ("summary", "budget", "within"),
-    [
-        ("10049 passed, 32 skipped, 30 warnings in 268.98s", 40, 0),
-        ("10049 passed, 40 skipped in 268.98s", 40, 0),
-        ("10049 passed, 41 skipped in 268.98s", 40, 1),
-        ("10049 passed in 268.98s", 0, 0),
-    ],
-)
-def test_the_extras_skip_budget_fails_when_skips_exceed_it(
-    tmp_path: Path, summary: str, budget: int, within: int
-) -> None:
+def _skip_budget(tmp_path: Path, log: str, budget: str) -> subprocess.CompletedProcess[str]:
     step = next(s for s in _jobs()["extras"]["steps"] if "EXTRAS_SKIP_BUDGET" in s.get("run", ""))
-    (tmp_path / "extras-pytest.log").write_text(f"SKIPPED [1] x.py:1: y\n{summary}\n", encoding="utf-8")
-    result = subprocess.run(
-        ["bash", "-eo", "pipefail", "-c", step["run"]],
+    (tmp_path / "extras-pytest.log").write_text(log, encoding="utf-8")
+    # GitHub's shell for a step with no `shell:` key is `bash -e {0}`.
+    return subprocess.run(
+        ["bash", "-e", "-c", step["run"]],
         cwd=tmp_path,
-        env={"EXTRAS_SKIP_BUDGET": str(budget), "PATH": "/usr/bin:/bin"},
+        env={"EXTRAS_SKIP_BUDGET": budget, "PATH": "/usr/bin:/bin"},
         capture_output=True,
         text=True,
         check=False,
     )
-    assert result.returncode == within, result.stdout + result.stderr
+
+
+def _skipped(count: int, reason: str) -> str:
+    return f"SKIPPED [{count}] tests/unit/test_x.py:1: {reason}\n"
+
+
+#: The reason the browser fixtures skip with, as the gate module words it today.
+NO_BROWSER = browser_gate.unavailable(RuntimeError("BrowserType.launch: Executable doesn't exist at /x (y)"))
+
+
+@pytest.mark.parametrize(
+    ("log", "counted", "left_out", "returncode"),
+    [
+        pytest.param(
+            _skipped(193, NO_BROWSER) + _skipped(32, "no local Spark session") + "9 passed, 225 skipped in 1s\n",
+            32,
+            193,
+            0,
+            id="browser-left-out",
+        ),
+        pytest.param(_skipped(40, "live mode") + "9 passed, 40 skipped in 1s\n", 40, 0, 0, id="at-the-limit"),
+        pytest.param(_skipped(41, "live mode") + "9 passed, 41 skipped in 1s\n", 41, 0, 1, id="over-the-limit"),
+        pytest.param("10049 passed in 1s\n", 0, 0, 0, id="no-skip"),
+        pytest.param(
+            _skipped(41, "Playwright's Firefox is not available (x)") + "9 passed, 41 skipped in 1s\n",
+            41,
+            0,
+            1,
+            id="changed-reason-counts",
+        ),
+        pytest.param(
+            _skipped(1, NO_BROWSER) + "SKIPPED unreadable\n9 passed, 42 skipped in 1s\n",
+            41,
+            1,
+            1,
+            id="unread-skips-count",
+        ),
+    ],
+)
+def test_the_extras_skip_budget_counts_every_skip_but_the_missing_browser(
+    tmp_path: Path, log: str, counted: int, left_out: int, returncode: int
+) -> None:
+    result = _skip_budget(tmp_path, log, _jobs()["extras"]["env"]["EXTRAS_SKIP_BUDGET"])
+    assert result.returncode == returncode, result.stdout + result.stderr
+    assert f"skipped: {counted}, budget: 40 (browser skips left out: {left_out})" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "log",
+    [
+        pytest.param("9 passed, 3 skipped in 1s\n", id="no-skipped-line"),
+        pytest.param(_skipped(3, NO_BROWSER), id="no-summary"),
+    ],
+)
+def test_the_extras_skip_budget_fails_closed_on_a_log_it_cannot_read(tmp_path: Path, log: str) -> None:
+    result = _skip_budget(tmp_path, log, "40")
+    assert result.returncode != 0, result.stdout + result.stderr
