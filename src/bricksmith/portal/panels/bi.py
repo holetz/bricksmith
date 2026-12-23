@@ -257,20 +257,30 @@ class BI(Panel):
         return self._dashboards(ctx, settings), self._models(ctx, settings)
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Attention when a source table is stale or the latest refresh failed; running while a refresh runs."""
+        """Attention when a source table is stale or the latest refresh failed; running while a refresh runs.
+
+        ``unknown`` when neither holds but a source or a refresh history could not be read. A model whose history could
+        not be read is named and waits for a person: its latest refresh may have failed.
+        """
         dashboards, models = self._read(ctx)
         stale = [d for d in dashboards["dashboards"] if d["state"] == "stale"]
         failed = [m for m in models["models"] if m["state"] == "failed"]
         running = [m for m in models["models"] if m["state"] == "running"]
-        states = ["attention" if stale or failed else "ok", *(["running"] if running else [])]
+        unread = [m["name"] for m in models["models"] if m["error"]]
+        unsure = [d for d in dashboards["dashboards"] if d["state"] == "unknown"]
+        states = ["attention" if stale or failed else "unknown" if unread or unsure else "ok"]
+        states += ["running"] if running else []
         text = (
-            f"{len(dashboards['dashboards'])} dashboards ({len(stale)} with stale data), "
-            f"{len(models['models'])} semantic models ({len(failed)} failed)"
+            f"{len(dashboards['dashboards'])} dashboards ({len(stale)} with stale data"
+            f"{f', {len(unsure)} with a source that could not be read' if unsure else ''}), "
+            f"{len(models['models'])} semantic models ({len(failed)} failed"
+            f"{f', {len(unread)} could not be read: ' + ', '.join(unread) if unread else ''})"
         )
-        return Summary(heaviest(states), waiting=len(stale) + len(failed), text=text, source=self.source)
+        waiting = len(stale) + len(failed) + len(unread)
+        return Summary(heaviest(states), waiting=waiting, text=text, source=self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
-        """Dashboards over stale tables and models whose latest refresh failed."""
+        """Dashboards over stale tables, and models whose latest refresh failed or whose history could not be read."""
         dashboards, models = self._read(ctx)
         items = [
             InboxItem(
@@ -284,6 +294,14 @@ class BI(Panel):
             for m in models["models"]
             if m["state"] == "failed"
         ]
+        items += [
+            InboxItem(
+                self.id, f"unread:{m['id']}", f"{m['name']}: refresh history could not be read", "unknown",
+                "#/bi/models", "", "unread",
+            )
+            for m in models["models"]
+            if m["error"]
+        ]  # fmt: skip
         return items
 
     def reads(self) -> Mapping[str, Read]:
