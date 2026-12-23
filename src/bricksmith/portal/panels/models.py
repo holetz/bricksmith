@@ -45,6 +45,12 @@ def _build_sdk_registry(ctx: PortalContext) -> Registry:
     return models.StoreRegistry(ModelStore(SdkRegistryClient(workspace_client(ctx))))
 
 
+def _judged(row: dict[str, Any]) -> dict[str, Any]:
+    """Read a period no rule judged (``no_rule`` or no light) as ``unknown``, where the shared mapping says ``ok``."""
+    unjudged = str(row.get("status") or "").lower() in ("", "no_rule")
+    return {**row, "state": "unknown"} if unjudged and row["state"] == "ok" else row
+
+
 def _monitoring_states(ctx: PortalContext) -> dict[str, str] | None:
     """Return the model-monitoring state per model, or ``None`` when monitoring is not configured or unreachable."""
     from bricksmith.portal import monitoring  # noqa: PLC0415 - kept off the import path of the root
@@ -52,7 +58,8 @@ def _monitoring_states(ctx: PortalContext) -> dict[str, str] | None:
     if monitoring.unavailable(ctx.config, on_behalf_of_ok=ctx.token is not None) is not None:
         return None
     try:
-        return models.monitoring_states(monitoring.entities("model", monitoring.operations(ctx, "model").status()))
+        rows = monitoring.entities("model", monitoring.operations(ctx, "model").status())
+        return models.monitoring_states([_judged(r) for r in rows])
     except Exception:  # noqa: BLE001 - monitoring being down never hides the registry
         return None
 

@@ -11,7 +11,7 @@ import pytest
 import uvicorn
 from playwright.sync_api import expect
 
-from bricksmith.portal.bi.semantic import AlreadyRunning, Model, SemanticError
+from bricksmith.portal.bi.semantic import AlreadyRunning, Model, Refresh, SemanticError
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panels.bi import BI
 from bricksmith.portal.registry import Registry
@@ -27,7 +27,6 @@ if TYPE_CHECKING:
 
     from playwright.sync_api import Route
 
-    from bricksmith.portal.bi.semantic import Refresh
     from tests.fixtures.portal_browser import Page
 
 TABLES = {"dashboards": ["Sales"], "stale_hours": 24, "semantic": SEMANTIC}
@@ -143,6 +142,7 @@ def test_an_unreadable_table_leaves_no_stale_figure_looking_exact(page: Page, bi
     page.sign_in("#/bi")
     row = page.page.locator("[data-test=dashboard][data-id=d1]")
     expect(row).to_contain_text("2 of 3 not read", use_inner_text=True)
+    expect(row.locator("[data-test=state]")).to_have_text("? unknown", use_inner_text=True)
     figures = page.page.locator("[data-test=figures]")
     expect(figures).to_contain_text("Source tables read\n1", use_inner_text=True)
     expect(figures).not_to_contain_text("stale", ignore_case=True, use_inner_text=True)
@@ -215,8 +215,45 @@ def test_a_failed_or_empty_read_shows_no_figure(
     expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
     expect(screen.locator("[data-test=figures]")).to_have_count(0)
     expect(page.page.locator("[data-test=summary-text]")).to_have_count(0)
+    tab = screen.locator(f"nav.tabs a[data-view={'models' if read == 'semantic' else 'dashboards'}]")
+    expect(tab.locator(".tab-count")).to_have_count(0)
     page.page.unroute(pattern)
     page.page.route(pattern, lambda r: r.fulfill(json=empty))
     screen.locator("[data-test=error] button").click()
     expect(screen).to_contain_text(text, use_inner_text=True)
     expect(screen.locator("[data-test=figures]")).to_have_count(0)
+
+
+def test_tab_counts_missing_names_and_a_filter_that_matches_nothing(
+    page: Page, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(TABLES, "dashboards", ["Sales", "Gone board"])
+    page.sign_in("#/bi")
+    screen = page.page.locator("[data-test=bi]")
+    expect(screen.locator("[data-test=missing]")).to_contain_text("Gone board", use_inner_text=True)
+    expect(screen.locator("nav.tabs .tab-count")).to_have_text(["1", "2"], use_inner_text=True)
+    page.page.fill("[data-test=search]", "zzz")
+    expect(screen).to_contain_text("No dashboard matches this filter.", use_inner_text=True)
+
+
+def test_failed_and_running_counts_beside_an_unread_history_are_floors(page: Page, bi_portal: BIHarness) -> None:
+    read = bi_portal.provider.history
+
+    def history(model: str, top: int = 10) -> list[Refresh]:
+        if model == "m3":
+            msg = "the refresh history could not be read"
+            raise SemanticError(msg)
+        if model == "m1":
+            return [Refresh("running", datetime.now(UTC).isoformat())]
+        return read(model, top)
+
+    bi_portal.provider.history = history  # type: ignore[method-assign]
+    bi_portal.provider.models = lambda: [Model("m1", "Sales"), Model("m2", "Costs"), Model("m3", "Stock")]  # type: ignore[method-assign]
+    page.sign_in("#/bi/models")
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("Latest refresh failed\nat least 1", use_inner_text=True)
+    expect(figures).to_contain_text("Refreshing now\nat least 1", use_inner_text=True)
+    unread = page.page.locator("[data-test=model][data-id=m3]")
+    expect(unread).to_contain_text("none read", use_inner_text=True)
+    expect(unread.locator("td").nth(2)).to_have_text("—", use_inner_text=True)  # Started
+    expect(unread.locator("td").nth(3)).to_have_text("—", use_inner_text=True)  # Duration

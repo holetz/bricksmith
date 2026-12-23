@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import socket
 import threading
 from typing import TYPE_CHECKING
@@ -144,7 +145,13 @@ def test_a_listing_with_more_pages_reads_as_a_floor(page: Page) -> None:
     space = {"id": "s1", "title": "Sales", "description": "", "sources": ["c.s.orders"]}
     page.page.route("**/api/panels/genie/spaces", lambda r: r.fulfill(json={"spaces": [space], "more": True}))
     page.sign_in("#/genie")
-    expect(page.page.locator("[data-test=figures]")).to_contain_text("at least 1", use_inner_text=True)
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("Genie spaces\nat least 1", use_inner_text=True)
+    expect(figures).to_contain_text("Source tables of these spaces\nat least 1", use_inner_text=True)
+    page.page.goto(f"{page.portal.url}/#/genie/conversations")
+    expect(page.page.locator("[data-test=genie]")).to_contain_text(
+        "The workspace has more spaces than the list offers.", use_inner_text=True
+    )
 
 
 @pytest.mark.parametrize("path", ["conversations", "messages"])
@@ -172,6 +179,10 @@ def test_a_space_that_lists_no_source_makes_the_total_a_floor(page: Page) -> Non
     expect(page.page.locator("[data-test=figures]")).to_contain_text(
         "Source tables of these spaces\nat least 1", use_inner_text=True
     )
+    row = page.page.locator("[data-test=space][data-id=s2]")
+    expect(row).to_contain_text("—", use_inner_text=True)
+    row.locator(".row-pick").click()
+    expect(page.page.locator("[data-test=detail]")).to_contain_text("Sources\n—", use_inner_text=True)
 
 
 @pytest.mark.parametrize(
@@ -205,3 +216,41 @@ def test_a_failed_triage_log_read_shows_no_triage_count(page: Page) -> None:
     screen = page.page.locator("[data-test=genie]")
     expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
     expect(screen.locator("[data-test=figures]")).to_have_count(0)
+
+
+def test_a_saved_triage_shows_in_the_spaces_view_without_waiting_for_the_refresh(page: Page) -> None:
+    page.sign_in("#/genie")
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("Messages triaged\n0", use_inner_text=True)
+    page.page.click("[data-test=open-conversations]")
+    page.page.select_option("[data-test=triage-class]", "join")
+    page.page.select_option("[data-test=triage-decision]", "fix")
+    page.page.click("[data-test=triage-save]")
+    expect(page.page.locator("[data-test=triage-notice]")).to_contain_text("spec #321", use_inner_text=True)
+    page.page.goto(f"{page.portal.url}/#/genie")
+    expect(figures).to_contain_text("Messages triaged\n1", use_inner_text=True)
+    expect(page.page.locator("[data-test=detail]")).to_contain_text("Captured as specs\n1", use_inner_text=True)
+
+
+def test_the_nav_badge_is_the_backlog_of_the_log(page: Page, tmp_path: Path) -> None:
+    row = {"at": "2026-12-01T00:00:00+00:00", "space": "s1", "conversation": "c1", "message": "m1", "class": "join",
+           "decision": "backlog", "spec": ""}  # fmt: skip
+    (tmp_path / "triage.jsonl").write_text(json.dumps(row) + "\n", encoding="utf-8")
+    page.sign_in("#/genie")
+    expect(page.page.locator("nav a[data-panel=genie][data-view=''] .count")).to_have_text("1", use_inner_text=True)
+    expect(page.page.locator("[data-test=figures]")).to_contain_text("Messages in the backlog\n1", use_inner_text=True)
+
+
+@pytest.mark.parametrize(("more", "empty"), [(False, "No message matches"), (True, "No message read matches")])
+def test_a_filter_that_matches_nothing_says_whether_everything_was_read(page: Page, *, more: bool, empty: str) -> None:
+    def answer(route: Route) -> None:
+        response = route.fetch()
+        route.fulfill(response=response, json={**response.json(), "more": more})
+
+    page.page.route("**/api/panels/genie/conversations?*", answer)
+    page.sign_in("#/genie/conversations")
+    page.page.click("[data-test=filter] button[data-value=triaged]")
+    screen = page.page.locator("[data-test=genie]")
+    expect(screen).to_contain_text(f"{empty} this filter.", use_inner_text=True)
+    expect(screen).to_contain_text("recent conversation", use_inner_text=True)
+    expect(screen.get_by_text("The space has more conversations.")).to_have_count(int(more))

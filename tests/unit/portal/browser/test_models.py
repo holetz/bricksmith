@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import threading
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -14,7 +15,7 @@ from playwright.sync_api import expect
 from bricksmith.mlops.store import ModelStore
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.models import StoreRegistry
-from bricksmith.portal.panels.models import Models
+from bricksmith.portal.panels.models import Models, _monitoring_states
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
@@ -49,6 +50,7 @@ class ModelsHarness(Harness):
         project.mkdir()
         work: Any = self.work
         panel = Models(StoreRegistry(ModelStore(fake_client())), lambda _ctx: {"churn": "attention"}, lambda _ctx: work)
+        self.panel = panel
         registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
@@ -89,6 +91,8 @@ def test_list_detail_and_a_review_request(page: Page) -> None:
     page.page.wait_for_selector("[data-test=version]")
     versions = [v.get_attribute("data-version") for v in page.page.locator("[data-test=version]").all()]
     assert versions == ["3", "2", "1"]
+    expect(row).to_contain_text("v3", use_inner_text=True)  # the Latest column
+    expect(page.page.locator("[data-test=detail]")).to_contain_text("3 versions", use_inner_text=True)
     expect(page.page.locator("[data-test=version][data-version='2']")).to_contain_text(
         "promote (champion)", use_inner_text=True
     )
@@ -109,6 +113,7 @@ def test_list_detail_and_a_review_request(page: Page) -> None:
     expect(page.page.locator("[data-test=detail]")).to_have_attribute("data-detail", f"{SCOPE}.ltv")
     page.page.click("[data-test=filter] button[data-value=ok]")
     expect(page.page.locator("[data-test=model]")).to_have_count(0)
+    expect(page.page.locator("[data-test=table]")).to_contain_text("No model matches this filter.", use_inner_text=True)
     assert page.console == []
 
 
@@ -125,6 +130,13 @@ def test_a_truncated_listing_leaves_no_count_looking_exact(page: Page, monkeypat
     expect(page.page.locator("[data-test=filter] button[data-value=critical]")).to_have_text(
         "Critical", use_inner_text=True
     )
+    expect(figures).to_contain_text("Versions of these models\nat least 3", use_inner_text=True)
+    expect(figures).to_contain_text("Models needing attention\nat least 1", use_inner_text=True)
+    screen = page.page.locator("[data-test=models]")
+    expect(screen).to_contain_text("1 model listed from", use_inner_text=True)
+    expect(screen).to_contain_text("listing truncated: narrow the scopes.", use_inner_text=True)
+    page.page.click("[data-test=filter] button[data-value=ok]")
+    expect(screen).to_contain_text("No listed model matches this filter.", use_inner_text=True)
 
 
 def _refuse_the_screens_read(page: Page) -> None:
@@ -177,3 +189,27 @@ def test_a_failed_detail_read_keeps_the_table_and_says_so(page: Page) -> None:
     expect(detail.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
     expect(detail.locator("[data-test=versions]")).to_have_count(0)
     expect(page.page.locator("[data-test=model]")).to_have_count(2)
+
+
+def test_a_model_no_rule_judged_reads_unknown_never_ok(
+    page: Page, models_portal: ModelsHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rows = [
+        {"model": name, "model_version": 1, "monitoring_period": "2026-11", "light": light, "errors": 0}
+        for name, light in (("churn", "no_rule"), ("ltv", ""))
+    ]
+    monkeypatch.setattr("bricksmith.portal.monitoring.unavailable", lambda *_a, **_k: None)
+    monkeypatch.setattr("bricksmith.portal.monitoring.operations", lambda *_a: SimpleNamespace(status=lambda: rows))
+    monkeypatch.setattr(models_portal.panel, "_states", _monitoring_states)
+    page.sign_in("#/models")
+    table = page.page.locator("[data-test=model]")
+    expect(table).to_have_count(2)
+    expect(table).to_contain_text(["unknown", "unknown"], use_inner_text=True)
+    expect(page.page.locator("[data-test=filter] button")).to_have_text(
+        ["All · 2", "Critical", "Attention", "OK", "Unknown · 2"], use_inner_text=True
+    )
+    figures = page.page.locator("[data-test=figures]")
+    expect(figures).to_contain_text("Registered models\n2", use_inner_text=True)
+    expect(figures).not_to_contain_text("monitoring", use_inner_text=True)
+    expect(figures).not_to_contain_text("attention", use_inner_text=True)
+    expect(page.page.locator("[data-test=unjudged]")).to_contain_text("2 of 2 models", use_inner_text=True)

@@ -149,8 +149,8 @@ The **Genie** panel (AI section) reads the workspace's Genie spaces through the 
 side detail (description, sources and triage counts). *Conversations* lists the messages of the recent conversations of
 one chosen space, filtered by what waits for triage, with the question, the answer, the SQL, any failure, the user's
 feedback and the triage form in the side detail. It reads the space's conversations and then each one's messages. One
-page of each Genie listing is read: where there are more, or a conversation cannot be read, the figures say *at least*
-or are left out.
+page of each Genie listing is read: where there are more, a conversation cannot be read or a space lists no source, the figures say
+*at least* or are left out.
 A space that lists no source shows a dash, because a detail that could not be read looks the same.
 
 A message that failed or got negative feedback waits for a **triage**: pick one class (source-field, grain-measure,
@@ -294,7 +294,8 @@ scopes = ["<catalog>.<schema>"]   # required: the registry scopes to list
 ```
 
 The panel is `unknown` with the reason while `scopes` or the profile is missing. The monitoring state reads
-`not configured` until `[portal.monitoring]` is set (see above). Unity Catalog's registry search takes no filter, so the
+`not configured` until `[portal.monitoring]` is set (see above); a model with a version no rule judged reads
+`unknown`, and the critical and attention counts then say *at least* or are left out. Unity Catalog's registry search takes no filter, so the
 listing is bounded (200 models) and the screen says when it was cut: narrow the scopes. The summary is `critical` when a
 model's monitoring is red and `attention` when it is yellow. Run as a Databricks App on behalf of the user, the panel needs
 no profile: it reads the registry with the caller's own token through the Databricks SDK (never shared between callers).

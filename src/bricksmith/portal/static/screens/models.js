@@ -99,8 +99,11 @@ function Models({ found, tick, review, refused }) {
   const monitored = all.some((m) => m.monitoring !== OFF);
   const count = (word) => all.filter((m) => m.monitoring === word).length;
   const cut = found.truncated;
-  const figure = (label, n, tone) => {
-    const value = atLeast(n, cut);
+  // A model with an unknown state may belong under any judged one, so those counts are floors.
+  const unjudged = monitored ? count("unknown") : 0;
+  const floor = (id) => cut || (unjudged > 0 && !["all", "unknown"].includes(id));
+  const figure = (label, n, tone, partial = cut) => {
+    const value = atLeast(n, partial);
     return value === null ? null : html`<${Kpi} label=${label} value=${value} tone=${n ? tone : undefined} />`;
   };
   const rows = filter === "all" ? all : all.filter((m) => m.monitoring === filter);
@@ -115,10 +118,12 @@ function Models({ found, tick, review, refused }) {
   return html`<${KpiRow} data-test="figures">
       ${figure("Registered models", all.length)}
       ${figure("Versions of these models", all.reduce((n, m) => n + m.versions, 0))}
-      ${monitored ? html`${figure("Models with critical monitoring", count("critical"), "critical")}
-        ${figure("Models needing attention", count("attention"), "attention")}` : null}<//>
+      ${monitored ? html`${figure("Models with critical monitoring", count("critical"), "critical", floor("critical"))}
+        ${figure("Models needing attention", count("attention"), "attention", floor("attention"))}` : null}<//>
+    ${unjudged ? html`<p class="notice" role="status" data-test="unjudged">${unjudged} of ${plural(all.length, "model")} ${unjudged === 1 ? "has" : "have"} no judged monitoring state:
+      the critical, attention and OK counts are floors, and a count of none is left out.</p>` : null}
     ${monitored ? html`<${Chips} label="Filter by monitoring" data-test="filter" value=${filter} onPick=${setFilter}
-      options=${FILTERS.map(([id, text]) => [id, text, atLeast(id === "all" ? all.length : count(id), cut) ?? undefined])} />` : null}
+      options=${FILTERS.map(([id, text]) => [id, text, atLeast(id === "all" ? all.length : count(id), floor(id)) ?? undefined])} />` : null}
     <${Split} label="Selected model" detail=${model ? html`<${Detail} key=${model.name} model=${model} tick=${tick} review=${review} refused=${refused} />` : null}>
       <${Card} flush>
         <${Table} data-test="table" caption="Registered models" columns=${columns} rows=${rows} rowKey=${(m) => m.name}

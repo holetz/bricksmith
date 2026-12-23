@@ -212,7 +212,7 @@ function MessageDetail({ space, title, message, classes, readOnly, refused, retr
           : html`<p class="note">Reading the classes…</p>`}</div><//>`;
 }
 
-function Conversations({ space, title }) {
+function Conversations({ space, title, saved }) {
   const data = useMessages(space);
   const known = useResource(`${BASE}/classes`, 0);
   const portal = useResource("/api/panels", 0);
@@ -255,7 +255,7 @@ function Conversations({ space, title }) {
     ${failed ? html`<div class="notice" data-test="partial"><span>${plural(failed, "conversation")} could not be read; the counts are partial.</span>
       <button type="button" class="btn btn-small" onClick=${data.again}>Read again</button></div>` : null}
     <${Split} label="Selected message" detail=${message ? html`<${MessageDetail} space=${space} title=${title} message=${message}
-        classes=${known.data && known.data.classes} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} refused=${refused} retry=${retry} onDone=${() => { setPicked(message.key); data.reload(message.conversation); }} />` : null}>
+        classes=${known.data && known.data.classes} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} refused=${refused} retry=${retry} onDone=${() => { setPicked(message.key); data.reload(message.conversation); saved(); }} />` : null}>
       <${Card} flush>
         <${Table} data-test="messages" caption="Messages" columns=${columns} rows=${rows} rowKey=${(m) => m.key}
           selected=${message && message.key} onPick=${setPicked} empty=${partial ? "No message read matches this filter." : "No message matches this filter."}
@@ -286,7 +286,7 @@ export default function Genie({ panel, view, tick }) {
     <${Behind} resources=${[spaces, log]} />
     <${ResourceView} resource=${spaces} isEmpty=${(d) => d.spaces.length === 0}
       empty=${spaces.data && spaces.data.more ? "No space on the first page; the workspace has more." : "No Genie spaces in this workspace."}>${() => (triage
-      ? html`<${Conversations} key=${space.id} space=${space.id} title=${space.title || space.id} />`
+      ? html`<${Conversations} key=${space.id} space=${space.id} title=${space.title || space.id} saved=${log.reload} />`
       : html`<${ResourceView} resource=${log}>${(d) => html`<${Spaces} spaces=${list} more=${spaces.data.more} triaged=${latestOf(d.rows)} pick=${open} />`}<//>`)}<//>
   </div>`;
 }
