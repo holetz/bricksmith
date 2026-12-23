@@ -7,7 +7,9 @@ import {
   html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Notice,
   plural, stylesheet,
 } from "/static/js/kit.js";
-import { read, write, viewHref, capital, toNotice, Confirm, SpecView, EpicsView, EpicView, DecideView } from "/static/screens/tasks/detail.js";
+import { read, write, viewHref, capital, toNotice, Confirm, SpecView } from "/static/screens/tasks/detail.js";
+import { EpicsView, EpicView } from "/static/screens/tasks/epic.js";
+import { DecideView } from "/static/screens/tasks/decide.js";
 
 await stylesheet("/static/screens/tasks.css");
 export const ownsHead = true;

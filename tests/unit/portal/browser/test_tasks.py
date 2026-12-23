@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -16,6 +17,7 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.unit.portal.browser.a11y import CHECK
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_tasks import FakeWork
 
@@ -258,9 +260,10 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     page.sign_in("#/tasks/epics")
     page.page.click("[data-epic='10']")
     page.page.wait_for_selector("[data-test=epic-graph]")
-    expect(page.page.locator("[data-test=progress]")).to_have_text(
-        re.compile(r"^0/3 done · 1 blocked · 1 ready"), use_inner_text=True
-    )
+    figures = page.page.locator("[data-test=progress]")
+    expect(figures).to_contain_text("0 of 3", use_inner_text=True)
+    expect(figures).to_contain_text("1 blocked · 1 ready to start", use_inner_text=True)
+    expect(page.page.locator("[data-test=epic-waits]")).to_contain_text("1 decision", use_inner_text=True)
     edges = [e.get_attribute("data-edge") for e in page.page.locator("[data-test=epic-graph] .edge").all()]
     assert edges == ["S1->S3", "S2->S3"]
     assert [t.strip() for t in page.page.locator(".wave-title").all_text_contents()] == ["1. Screens", "2. Polish"]
@@ -268,10 +271,20 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     assert "blocked" in (blocked.get_attribute("class") or "")
     assert "■ blocked" in (blocked.text_content() or "")
     expect(page.page.locator("tr[data-member=S3] [data-test=member-state]")).to_have_text(
-        "■ blocked (waits on S1)", use_inner_text=True
+        "Blocked", use_inner_text=True
+    )
+    expect(page.page.locator("tr[data-member=S3] [data-test=member-waits]")).to_have_text(
+        "waits on S1", use_inner_text=True
     )
     expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs status 10 --json", use_inner_text=True)
+    detail = page.page.locator("[data-test=member-detail]")
+    expect(detail).to_contain_text("ready and not approved", use_inner_text=True)  # what waits for a person comes first
     page.shot("tasks-epic")
+    page.page.click("tr[data-member=S3] button")
+    expect(detail.locator("h2")).to_have_text("Epic view", use_inner_text=True)
+    assert detail.locator(".linked li code").all_inner_texts() == ["S1", "S2"]
+    page.page.click("[data-wave='2'] .wave button")
+    expect(page.page.locator("tr[data-member=S3]")).to_have_count(0)
     page.page.click("[data-test=epic-graph] [data-member=S1]")
     page.page.wait_for_selector("[data-test=spec-title]:has-text('Board screen')")
     assert page.console == []
@@ -310,4 +323,25 @@ def test_read_only_hides_every_write_control(page: Page) -> None:
     page.page.wait_for_selector(".decide-item")
     expect(page.page.locator("[data-test=decide-approve], [data-test=decide-note]")).to_have_count(0)
     assert _work(page).calls == []
+    assert page.console == []
+
+
+VIEWS = ("board", "spec%3A12", "spec%3A14", "epics", "epic%3A10", "decide")
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_every_view_passes_the_check_and_keeps_the_page_width(page: Page, view: str) -> None:
+    long = "Keep the board readable when a title is as long as the store accepts, with no break in sight " * 2
+    work = _work(page)
+    work.rows = [replace(row, title=long.strip()) if row.id in {"10", "12"} else row for row in work.rows]
+    page.sign_in(f"#/tasks/{view}")
+    for theme in ("light", "dark"):
+        page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+        assert page.page.evaluate(CHECK) == [], theme
+    for width in (980, 1440):
+        page.page.set_viewport_size({"width": width, "height": 860})
+        over = page.page.evaluate(
+            "['html', '.content'].map((s) => document.querySelector(s)).map((e) => e.scrollWidth - e.clientWidth)"
+        )
+        assert over == [0, 0], width
     assert page.console == []
