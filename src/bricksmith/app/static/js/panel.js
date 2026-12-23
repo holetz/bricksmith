@@ -31,6 +31,7 @@ function Focus({ points, period, theme }) {
     const limit = (field, color) => (finite(last[field]) ? [{ yAxis: Number(last[field]), lineStyle: { color, type: "dashed", width: 1.5 } }] : []);
     const limits = [...limit("green_limit", light.green), ...limit("red_limit", light.red)];
     const values = [...points.map((p) => p.value), last.green_limit, last.red_limit].filter(finite).map(Number);
+    if (!values.length) values.push(0);
     const pad = (Math.max(...values) - Math.min(...values)) * 0.12 || 1;
     chart.setOption({
       animation: false,

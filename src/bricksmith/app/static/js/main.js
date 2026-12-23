@@ -11,7 +11,7 @@ const KINDS = { stability: "Stability", model: "Model monitoring" };
 // The route lives in the hash: "#/" is the first monitor's overview, "#/<monitor>" another's, "#/<monitor>/<name>/<tab>" a detail.
 function parse() {
   const [kind, name, tab] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  return kind in KINDS ? { kind, name: name || "", tab: tab || "series" } : { kind: "", name: "", tab: "series" };
+  return Object.hasOwn(KINDS, kind || "") ? { kind, name: name || "", tab: tab || "series" } : { kind: "", name: "", tab: "series" };
 }
 const link = (kind, name, tab) => "#/" + [kind, name, tab].filter(Boolean).map(encodeURIComponent).join("/");
 

@@ -135,7 +135,7 @@ function Inspect({ row, column, isColumn, series, alerts, nav, pickColumn }) {
           <code>${key || "(table)"}</code></button><span><${Value} value=${point.value} light=${lightOf(point)} /></span><span class="subtle">${point.metric}</span></div>`)}</div>` : null)}
     ${lead ? html`<div class="tight"><h4>${label(lead.metric)}${isColumn || !lead.column ? "" : ` of ${lead.column}`}, last ${Math.min(6, sameSeries(points, lead).length)} periods</h4>
       <${MiniBars} series=${sameSeries(points, lead)} /></div>` : null}
-    <div class="tight"><h4>Open alerts · ${alerts.data ? mine.length : "…"}</h4>
+    <div class="tight"><h4>Open alerts${alerts.data ? ` · ${mine.length}` : ""}</h4>${pending(alerts)}
       ${mine.slice(0, 3).map((a) => html`<div class="alert-line"><${Badge} value=${a.severity || "open"} square=${true} /><span>${a.message}</span></div>`)}
       ${mine.length > 3 ? html`<p class="subtle">and ${mine.length - 3} more in the queue</p>` : alerts.data && !mine.length ? html`<p class="subtle">None.</p>` : null}</div>
     <div class="foot"><a class="btn primary" href=${nav.href(row.name)} data-test="open-detail">Open dataset</a>
