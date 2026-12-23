@@ -190,7 +190,7 @@ def test_the_chart_takes_the_other_theme_without_reading_again(page: Page, costs
 def test_a_capped_list_of_failed_runs_never_reads_as_a_jobs_whole_cost(
     page: Page, costs_served: Portal, *, capped: bool
 ) -> None:
-    costs_served.sql.failed = [{**FAILED[0], "run_id": str(900 + n)} for n in range(50 if capped else 1)]
+    costs_served.sql.failed = [{**FAILED[0], "run_id": str(900 + n)} for n in range(51 if capped else 1)]
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=top-jobs]")
     cells = page.page.locator("[data-test=top-jobs] tbody td:last-child")
@@ -206,6 +206,74 @@ def test_a_money_budget_without_any_usage_does_not_speak_of_a_price(page: Page, 
     row = page.page.locator("[data-limit=cost]")
     expect(row).to_contain_text("no usage billed")
     expect(row).not_to_contain_text("no list price")
+    assert page.console == []
+
+
+def _jobs(count: int) -> object:
+    def listed(_self: object, **_kwargs: object) -> list[SimpleNamespace]:
+        path = "/Workspace/x/.bundle/demo/dev/state/metadata.json"
+        meta = SimpleNamespace(metadata_file_path=path)
+        return [
+            SimpleNamespace(job_id=11 + 11 * n, settings=SimpleNamespace(name=f"job_{n}", deployment=meta))
+            for n in range(count)
+        ]
+
+    return listed
+
+
+@pytest.mark.parametrize("budget", ["max_monthly_cost = 10000\nmax_monthly_dbus = 10000"])
+@pytest.mark.parametrize("count", [50, 51])
+def test_a_capped_job_list_is_said_at_each_figure(page: Page, monkeypatch: pytest.MonkeyPatch, count: int) -> None:
+    monkeypatch.setattr(Jobs, "list", _jobs(count))
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=budget-table]")
+    screen = page.page.locator("[data-test=costs]")
+    states = page.page.locator("[data-test=budget] [data-budget-state]")
+    if count == 50:
+        expect(screen).not_to_contain_text("at least")
+        expect(states).to_have_text([re.compile("within budget$")] * 3)
+        page.expect_nav_states({"costs": "ok"})
+    else:
+        for kpi, text in (
+            ("dbus", "at least 54.0"), ("cost", "at least 37.80 USD"),
+            ("failed", "at least 2"), ("wasted", "at least 4.20 USD"),
+        ):  # fmt: skip
+            expect(page.page.locator(f"[data-test=kpi-{kpi}]")).to_have_text(text, use_inner_text=True)
+        expect(page.page.locator("[data-test=scope]")).to_contain_text("more than 50 jobs, 50 read")
+        for test in ("jobs-capped", "chart-floor", "budget-floor"):
+            expect(page.page.locator(f"[data-test={test}]")).to_contain_text("at least")
+        expect(page.page.locator(".card-head", has_text="Top consumers")).to_contain_text("among the 50 read")
+        expect(page.page.locator(".card-head", has_text="Failed runs")).to_contain_text("of the 50 jobs read")
+        expect(page.page.locator("[data-limit=cost]")).to_contain_text("at least")
+        expect(states).to_have_text([re.compile("not known$")] * 3)
+        expect(screen).not_to_contain_text("within budget")
+        page.expect_nav_states({"costs": "unknown"})
+    assert page.console == []
+
+
+def test_a_failed_run_that_was_not_billed_is_not_a_dash(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.failed = [FAILED[1]]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    expect(page.page.locator("[data-test=top-jobs] tbody td:last-child")).to_have_text(["—", "not billed"])
+    assert page.console == []
+
+
+def test_a_failed_run_in_another_currency_is_not_read_as_zero(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.failed = [{**FAILED[0], "currency": "EUR"}]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=wasted]")
+    expect(page.page.locator("[data-test=wasted] tbody td:last-child")).to_have_text(["priced in EUR"])
+    expect(page.page.locator("[data-test=top-jobs] tbody td:last-child")).to_have_text(["no list price", "—"])
+    assert page.console == []
+
+
+def test_the_top_table_says_how_many_of_the_jobs_it_holds(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.daily = [{**DAILY[1], "job_id": str(100 + n)} for n in range(21)]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    expect(page.page.locator("[data-test=top-jobs] tbody tr")).to_have_count(20)
+    expect(page.page.locator(".card-head", has_text="Top consumers")).to_contain_text("20 of 21 jobs with usage")
     assert page.console == []
 
 

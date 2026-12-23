@@ -313,3 +313,69 @@ def test_the_panel_list_summary_does_not_depend_on_the_deadline(
         rows: list[Any] = found.get("/api/panels", headers=BEARER).json()["panels"]
     [row] = [r for r in rows if r["id"] == "costs"]
     assert (row["summary"]["state"], row["summary"].get("pending")) == ("ok", None)
+
+
+class ManyJobs:
+    """A workspace with ``count`` jobs of the bundle, ids from 11, so the two billed jobs are among the first."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+
+    def list(self, **_kwargs: object) -> list[SimpleNamespace]:
+        return [_job(11 + 11 * n, f"job_{n}") for n in range(self.count)]
+
+
+def _many(count: int, sql: FakeSql) -> Costs:
+    return Costs(
+        lambda _profile: SimpleNamespace(jobs=ManyJobs(count)), sdk=True, now=lambda: NOW, runner=lambda _c, _w: sql
+    )
+
+
+@pytest.mark.parametrize(("count", "capped"), [(50, False), (51, True)])
+def test_the_job_list_is_capped_only_past_fifty_jobs(
+    portal_costs_panel_project: Path, count: int, *, capped: bool
+) -> None:
+    _budget(portal_costs_panel_project, "max_monthly_cost = 10000\nmax_monthly_dbus = 10000")
+    costs = _many(count, FakeSql(DAILY, FAILED))
+    ctx = _ctx(portal_costs_panel_project)
+    found = costs.overview(ctx)
+    assert (found["jobs"], found["capped"]) == (50, capped)
+    summary = costs.summary(ctx)
+    if capped:
+        assert summary.state == "unknown"
+        assert summary.text == (
+            "at least 54.0 DBU, at least 37.80 USD at list price in the last 30 days, "
+            "budget not known: only 50 jobs are read · at least 2 failed runs wasted at least 4.20 USD"
+        )
+    else:
+        assert summary.state == "ok"
+        assert "within budget" in summary.text
+        assert "at least" not in summary.text
+
+
+@pytest.mark.parametrize(("limit", "state", "word"), [(30, "attention", "is over"), (100, "attention", "forecast")])
+def test_a_capped_job_list_keeps_over_and_forecast_over(
+    portal_costs_panel_project: Path, limit: int, state: str, word: str
+) -> None:
+    _budget(portal_costs_panel_project, f"max_monthly_cost = {limit}")
+    costs = _many(51, FakeSql(DAILY, FAILED))
+    ctx = _ctx(portal_costs_panel_project)
+    summary = costs.summary(ctx)
+    assert summary.state == state
+    assert word in summary.text
+    assert "at least" in summary.text
+    assert "at least" in costs.inbox(ctx)[0].title
+
+
+def test_the_summary_says_a_cut_list_of_failed_runs_and_unpriced_money_are_floors(
+    portal_costs_panel_project: Path,
+) -> None:
+    many = [{**FAILED[0], "run_id": str(n)} for n in range(51)]
+    costs = _many(2, FakeSql(DAILY, many))
+    assert "at least 50 failed runs wasted at least 210.00 USD" in costs.summary(_ctx(portal_costs_panel_project)).text
+    _budget(portal_costs_panel_project, "max_monthly_cost = 10000")
+    unpriced = {**DAILY[0], "currency": None, "cost": "0", "unpriced_dbus": "3"}
+    summary = _many(2, FakeSql([*DAILY, unpriced])).summary(_ctx(portal_costs_panel_project))
+    assert summary.state == "unknown"
+    assert "at least 37.80 USD" in summary.text
+    assert "within budget" not in summary.text

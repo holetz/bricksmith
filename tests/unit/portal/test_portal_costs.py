@@ -91,12 +91,13 @@ def test_the_overview_adds_spend_per_day_per_job_and_the_wasted_runs() -> None:
     assert found["priced"] is True
 
 
-def test_a_full_list_of_failed_runs_is_flagged_as_capped() -> None:
+def test_only_a_list_of_more_than_fifty_failed_runs_is_capped() -> None:
     one = {**FAILED[0], "run_id": "1"}
-    full = [{**one, "run_id": str(n)} for n in range(50)]
+    full = [{**one, "run_id": str(n)} for n in range(51)]
     for failed, capped in ((full, True), (full[:-1], False)):
         cost = CostSource(FakeSql(DAILY, failed), warehouse="wh1", budgets=Budgets(), now=lambda: NOW)  # type: ignore[arg-type]
-        assert cost.overview([11], days=30)["wasted_capped"] is capped
+        found = cost.overview([11], days=30)
+        assert (found["wasted_capped"], found["totals"]["failed_runs"]) == (capped, 50)
 
 
 def test_the_month_is_billed_only_when_it_has_usage_rows() -> None:
@@ -104,6 +105,15 @@ def test_the_month_is_billed_only_when_it_has_usage_rows() -> None:
     assert cost.overview([11], days=30)["month_billed"] is True
     cost, _ = source(daily=[row("2026-11-20", "11", "1", "1")])
     assert cost.overview([11], days=30)["month_billed"] is False
+
+
+def test_money_left_out_keeps_a_money_budget_from_being_within_its_limit() -> None:
+    budgets = Budgets(max_monthly_dbus=10_000, max_monthly_cost=10_000)
+    for extra in (row("2026-12-09", "11", "4", "0", None, "4"), row("2026-12-09", "11", "4", "3", "EUR")):
+        cost, _ = source([*DAILY, extra], budgets)
+        budget = cost.overview([11], days=30)["budget"]
+        assert {n: x["state"] for n, x in budget["limits"].items()} == {"dbus": "ok", "cost": "partial"}
+        assert budget["state"] == "partial"
 
 
 def test_the_window_trims_the_series_but_not_the_month() -> None:
