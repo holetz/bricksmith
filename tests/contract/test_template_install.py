@@ -9,6 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from verify_dist import venv_executable
 
 ROOT = Path(__file__).resolve().parents[2]
 TEMPLATE = ROOT / "template"
@@ -46,7 +47,12 @@ def test_a_rendered_project_installs_the_built_wheel_and_plans_offline(tmp_path:
 
     env = {key: value for key, value in os.environ.items() if key != "VIRTUAL_ENV"}
     env["UV_PROJECT_ENVIRONMENT"] = str(tmp_path / "venv")
-    _run([UV, "sync", "--find-links", str(wheels)], project, env=env)
+    # The wheel is installed apart with --no-cache: uv keys a local archive by its path, so caching it would leave
+    # one more copy of bricksmith in the person's cache on each run. Its dependencies stay cached.
+    _run([UV, "sync", "--find-links", str(wheels), "--no-install-package", "bricksmith"], project, env=env)
+    python = str(venv_executable(tmp_path / "venv", "python"))
+    _run([UV, "pip", "install", "--no-cache", "--no-deps", "--python", python, str(wheel)], project, env=env)
+    _run([UV, "pip", "check", "--python", python], project, env=env)
 
     def bricksmith(*args: str) -> subprocess.CompletedProcess[str]:
         return _run([UV, "run", "--no-sync", "bricksmith", *args], project, env=env)

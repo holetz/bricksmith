@@ -4,6 +4,8 @@ Usage: ``python scripts/verify_dist.py [--dist DIR] [--require-kernel]``. Withou
 are built into a temporary directory. ``--require-kernel`` fails when the wheel or the sdist lacks the JVM feature
 kernel JAR (CI builds it first with ``scripts/build_kernel.py``). Each artifact is installed alone, so heavy
 integrations (Databricks SDK, Connect, bundles, MLflow, scikit-learn) are absent; every module must still import.
+The source archive is built into a wheel first, and no bricksmith artifact is stored in the uv cache: uv keys a
+local archive by its path, so each run from a new temporary directory would leave one more copy there.
 """
 
 from __future__ import annotations
@@ -54,12 +56,13 @@ def venv_executable(env: Path, name: str) -> Path:
     return env / "bin" / name
 
 
-def verify(artifact: Path, workdir: Path) -> None:
-    """Install ``artifact`` into a fresh environment and run the import probe with isolated mode."""
+def verify(artifact: Path, wheel: Path, workdir: Path) -> None:
+    """Install ``wheel``, ``artifact`` or built from it, into a fresh environment and probe the imports with -I."""
     env = workdir / f"venv-{artifact.suffix.lstrip('.') or 'sdist'}"
     run("uv", "venv", "--quiet", "--python", f"{sys.version_info.major}.{sys.version_info.minor}", env)
     python = venv_executable(env, "python")
-    run("uv", "pip", "install", "--quiet", "--python", python, artifact)
+    # --no-cache keeps bricksmith out of the person's uv cache; it has no base dependencies to download again.
+    run("uv", "pip", "install", "--quiet", "--no-cache", "--python", python, wheel)
     sys.stdout.write(f"{artifact.name}: ")
     run(python, "-I", "-c", PROBE.format(heavy=HEAVY))
     run(venv_executable(env, "bricksmith"), "context", "show")
@@ -93,8 +96,11 @@ def main() -> int:
             sys.exit(f"expected one wheel and one sdist in {dist}, found {len(wheels)} and {len(sdists)}")
         if args.require_kernel:
             require_kernel(wheels[0], sdists[0])
-        for artifact in (*wheels, *sdists):
-            verify(artifact, work)
+        # `uv build` takes the build backend from the shared cache and stores nothing of bricksmith there.
+        run("uv", "build", "--quiet", "--wheel", "--out-dir", work / "from-sdist", sdists[0])
+        (from_sdist,) = (work / "from-sdist").glob("*.whl")
+        verify(wheels[0], wheels[0], work)
+        verify(sdists[0], from_sdist, work)
     return 0
 
 
