@@ -1,7 +1,7 @@
 // The Series tab: filters and the rich series chart (Apache ECharts, vendored). One selection draws the full view with
 // limits, trend band and marks; several segments, metrics or versions draw one line each.
 import { html, useState, useMemo } from "./lib.js";
-import { Badge, Block, CutNote, Figure, NOT_READ, Reading, ok } from "./ui.js";
+import { Badge, Block, CutNote, Figure, MarksCut, NOT_READ, Reading, ok } from "./ui.js";
 import { ChartFrame, matchesAlert } from "./charts/core.js";
 import { MultiSelect } from "./charts/filters.js";
 import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
@@ -49,11 +49,11 @@ function Incident({ points, period, alerts, metric, column, onOpenAlerts, compar
 
 function MarksCard({ marks, openMarks }) {
   const held = marks.data || [];
-  return html`<${Block} title="Marks in force" resource=${marks}>${held.length ? html`<ul class="entries">${held.slice(0, 4).map((m) => html`<li>
+  return html`<${Block} title="Marks in force" resource=${marks}><${MarksCut} cut=${marks.cut} />${held.length ? html`<ul class="entries">${held.slice(0, 4).map((m) => html`<li>
       <strong>${[m.period, m.mark && words(m.mark), m.column, m.metric].filter(Boolean).join(" · ")}</strong>
       <span class="reason">${[m.reason, m.author, m.valid_until && "until " + show("valid_until", m.valid_until)].filter(Boolean).join(" · ")}</span></li>`)}</ul>
-      ${held.length > 4 ? html`<button type="button" class="btn link" onClick=${openMarks}>See all ${held.length}</button>` : null}`
-    : ok(marks) ? html`<p class="subtle">No mark in force.</p>` : null}</${Block}>`;
+      ${held.length > 4 ? html`<button type="button" class="btn link" onClick=${openMarks}>See ${marks.cut ? "the" : "all"} ${held.length}${marks.cut ? " that were read" : ""}</button>` : null}`
+    : ok(marks) ? html`<p class="subtle">${marks.cut ? "No mark that was read is in force." : "No mark in force."}</p>` : null}</${Block}>`;
 }
 
 // Every column (every version, for a model) in the latest period: one coloured value per metric, the trend and the alert.

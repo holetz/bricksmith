@@ -145,6 +145,53 @@ def test_the_counts_of_a_partial_period_are_a_floor(session: Session, harness: H
     expect(session.page.locator("[data-test=series-cut]")).to_contain_text("only its worst ones are here")
 
 
+# ---- a history of marks that starts later --------------------------------------------------------------------------
+
+SINCE = "2025-04-02T12:00:00+00:00"
+MARK = {"dataset": "orders", "mark": "accepted", "reason": "known promotion", "author": "seed@example.org",
+        "valid_until": "", "segment": "", "column": "", "metric": ""}  # fmt: skip
+
+
+@pytest.mark.parametrize("path", ["stability/orders/marks", "stability/orders/series"])
+def test_marks_that_were_cut_say_since_when_they_were_read(session: Session, harness: Harness, path: str) -> None:
+    page = session.page
+    harness.stability.marks_held = [{**MARK, "mark_id": f"m{n}", "period": f"2025-{n:02d}"} for n in range(1, 7)]
+    harness.stability.marks_cut = (SINCE, False)
+    _open(session, harness, path)
+    note = page.locator("[data-test=marks-cut]")
+    expect(note).to_have_text(
+        re.compile(r"^Only the marks written since .*2025.* were read: an older one may still be in force\.$")
+    )
+    expect(note.locator("time")).to_have_attribute("title", SINCE)
+    expect(page.locator("#tab-marks")).to_have_text("Marks (at least 6)")
+    if path.endswith("series"):
+        expect(page.get_by_role("button", name="See the 6 that were read")).to_be_visible()
+    assert session.console == []
+
+
+@pytest.mark.parametrize("path", ["stability/orders/marks", "stability/orders/series"])
+def test_a_cut_read_with_no_mark_in_force_never_says_that_there_is_none(
+    session: Session, harness: Harness, path: str
+) -> None:
+    page = session.page
+    harness.stability.marks_held = []
+    harness.stability.marks_cut = (SINCE, True)
+    _open(session, harness, path)
+    expect(page.locator("[data-test=marks-cut]")).to_contain_text("only a part of them is here, and no older one.")
+    expect(page.get_by_text("No mark that was read is in force.")).to_be_visible()
+    expect(page.get_by_text("No mark in force.")).to_have_count(0)
+    expect(page.locator("#tab-marks")).to_have_text("Marks")
+
+
+@pytest.mark.parametrize("path", ["stability/orders/marks", "stability/orders/series"])
+def test_a_whole_read_of_the_marks_says_nothing_of_a_cut(session: Session, harness: Harness, path: str) -> None:
+    page = session.page
+    harness.stability.marks_held = []
+    _open(session, harness, path)
+    expect(page.get_by_text("No mark in force.")).to_be_visible()
+    expect(page.locator("[data-test=marks-cut]")).to_have_count(0)
+
+
 # ---- the light in words ----------------------------------------------------------------------------------------------
 
 
