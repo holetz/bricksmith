@@ -1,0 +1,14 @@
+/* The Genie screen's own rules, linked by genie.js (the portal's content security policy allows no inline style). */
+.genie .col-name { width: 100%; min-width: 180px; }
+.genie .table th, .genie .table td { padding-left: 8px; padding-right: 8px; }
+.genie .table th:first-child, .genie .table td:first-child { padding-left: 16px; }
+.genie .table th:last-child, .genie .table td:last-child { padding-right: 16px; }
+.genie .table td:not(.col-name) { font-size: 12px; white-space: nowrap; }
+.genie .table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.genie h3 { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.genie .detail-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.genie .detail-head h2 { font-size: 16px; line-height: 1.4; }
+.genie .sources { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.genie .sources li { padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md); }
+.genie .capture-form select { max-width: none; width: 100%; }
+.genie .split-side > .card > .btn { align-self: flex-start; }

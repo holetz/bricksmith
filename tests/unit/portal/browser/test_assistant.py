@@ -14,6 +14,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from playwright.sync_api import Route
+
     from tests.fixtures.portal_browser import Page
 
 
@@ -135,3 +137,18 @@ def test_an_over_budget_or_failing_provider_is_said_in_words(page: Page) -> None
     ask(page, "hello")
     expect(page.page.locator("[data-test=error]")).to_contain_text("used its budget")
     expect(page.page.locator("[data-test=assistant-messages]")).to_have_count(1)
+
+
+def test_a_message_that_got_no_answer_is_sent_once(page: Page) -> None:
+    page.sign_in("#/jobs")
+    page.page.click("[data-test=assistant-open]")
+    sent: list[str] = []
+
+    def cut(route: Route) -> None:
+        sent.append(route.request.method)
+        route.abort("connectionreset")
+
+    page.page.route("**/api/assistant/chat", cut)
+    ask(page, "hello")
+    page.page.wait_for_timeout(600)  # longer than the pause before a repeat of a read
+    assert sent == ["POST"]

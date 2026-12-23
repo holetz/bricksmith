@@ -1,12 +1,12 @@
 """The ``genie`` panel (ai): Genie spaces, their conversations and a triage of wrong or unanswered messages.
 
-The screen drills from spaces to conversations to messages (with the user's feedback and any failure). A person
-triages a message into one class of a closed set with a decision: ``fix`` captures a spec through the work source,
-``backlog`` keeps it waiting, ``discard`` closes it. A triage may carry the corrected SQL and one proposed instruction
-line, which ``bundle genie-propose`` turns into proposed changes to the agent declaration. Every triage is appended to
-a local JSON Lines file in the user's state directory (never rewritten, never in the repository). The optional
-``suggest`` write asks a ``bricksmith.ai`` provider to propose a class; nothing is sent to a provider until a person
-asks, and the person still confirms.
+The screen lists the spaces and, for one space, the messages of its conversations (with the user's feedback and any
+failure). A person triages a message into one class of a closed set with a decision: ``fix`` captures a spec through
+the work source, ``backlog`` keeps it waiting, ``discard`` closes it. A triage may carry the corrected SQL and one
+proposed instruction line, which ``bundle genie-propose`` turns into proposed changes to the agent declaration. Every
+triage is appended to a local JSON Lines file in the user's state directory (never rewritten, never in the repository).
+The optional ``suggest`` write asks a ``bricksmith.ai`` provider to propose a class; nothing is sent to a provider until
+a person asks, and the person still confirms.
 
 Optional ``[portal.genie]``: ``triage_path`` (the log file), ``provider`` (an ``[ai]`` provider name) and ``limit``
 (conversations listed per space).
@@ -21,7 +21,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
 from bricksmith.portal.genie.api import DEFAULT_LIMIT, MAX_LIMIT, GenieApi, SdkGenie
 from bricksmith.portal.genie.triage import CLASSES, DECISIONS, FILE_NAME, TriageStore, make_row, parse_class
-from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -90,6 +90,11 @@ def _query(query: Mapping[str, str], name: str) -> str:
     return value
 
 
+def _more(found: object) -> bool:
+    """Whether the source holds rows a listing does not (a plain list is whole)."""
+    return bool(getattr(found, "more", False))
+
+
 class Genie(Panel):
     """Genie spaces of the workspace with message triage."""
 
@@ -98,6 +103,7 @@ class Genie(Panel):
     section = "ai"
     order = 10
     icon = "sparkles"
+    links = (Link("", "Genie spaces", "sparkles"), Link("conversations", "Conversations", "chat"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "genie.js"
     source = "Databricks Genie API (spaces, conversations) and a local triage log"
     cli = "databricks genie list-spaces --profile <profile>"
@@ -153,7 +159,7 @@ class Genie(Panel):
                 self.id,
                 f"{r['space']}-{r['message']}",
                 f"Genie {r.get('class')}: {r.get('question') or r['message']}",
-                href="#/genie",
+                href="#/genie/conversations",
                 since=str(r.get("at", "")),
                 kind="backlog",
             )
@@ -177,24 +183,26 @@ class Genie(Panel):
         return {"classes": CLASSES, "decisions": list(DECISIONS)}
 
     def spaces(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
-        """Return the workspace's spaces."""
-        return {"spaces": [s.payload() for s in self.api(ctx).spaces()]}
+        """Return the workspace's spaces; ``more`` when the listing holds others."""
+        found = self.api(ctx).spaces()
+        return {"spaces": [s.payload() for s in found], "more": _more(found)}
 
     def conversations(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return a space's recent conversations (``space``)."""
         found = self.api(ctx).conversations(_query(query, "space"), settings(ctx)["limit"])
-        return {"conversations": [c.payload() for c in found]}
+        return {"conversations": [c.payload() for c in found], "more": _more(found)}
 
     def messages(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return a conversation's messages (``space``, ``conversation``), each with its latest triage."""
         space, conversation = _query(query, "space"), _query(query, "conversation")
         latest = triage_store(ctx).latest()
         rows = []
-        for message in self.api(ctx).messages(space, conversation):
+        found = self.api(ctx).messages(space, conversation)
+        for message in found:
             triage = latest.get((space, message.id))
             needs = (message.failed or message.rating == "negative") and triage is None
             rows.append({**message.payload(), "triage": triage, "needs_triage": needs})
-        return {"messages": rows}
+        return {"messages": rows, "more": _more(found)}
 
     def triage(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:  # noqa: ARG002
         """Return every triage row, newest first."""

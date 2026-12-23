@@ -37,11 +37,25 @@ export class ApiError extends Error {
   }
 }
 
+// A read that got no answer at all (the connection was cut, the network changed) is asked once more: nobody would
+// repeat it before the next refresh. A write is never sent twice, because the first one may have reached the server.
+const RETRY_MS = 200;
+
+async function send(path, init) {
+  try {
+    return await fetch(path, init);
+  } catch (error) {
+    if (init.method !== "GET") throw error;
+    await new Promise((done) => { setTimeout(done, RETRY_MS); });
+    return fetch(path, init);
+  }
+}
+
 // GET (or POST with a JSON body) one API path; a refusal throws its message, an unreachable server throws offline.
 export async function api(path, { method = "GET", body } = {}) {
   let reply;
   try {
-    reply = await fetch(path, {
+    reply = await send(path, {
       method,
       credentials: "same-origin",
       headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
@@ -437,6 +451,21 @@ export function ResourceView({ resource, isEmpty, empty, children }) {
   }
   if (resource.data === null || (isEmpty && isEmpty(resource.data))) return html`<${Empty} text=${empty} />`;
   return typeof children === "function" ? children(resource.data) : children;
+}
+
+// A later read that failed leaves the earlier answer on screen: say so, with a way to read again.
+export function Behind({ resources }) {
+  const failed = resources.filter((r) => r.data && r.error);
+  if (!failed.length) return null;
+  return html`<div class="notice" role="alert" data-test="behind">
+    <span>The last read failed, so what is shown may be out of date. ${failed[0].error.message}</span>
+    <button type="button" class="btn btn-small" onClick=${() => failed.forEach((r) => r.reload())}>Read again</button></div>`;
+}
+
+// A figure over part of the data is a floor; a floor of none says nothing, so it is null.
+export function atLeast(n, partial) {
+  if (!partial) return n;
+  return n ? `at least ${n}` : null;
 }
 
 // The panel's state, where its data comes from and the command that answers the same; the shell adds it to every screen.

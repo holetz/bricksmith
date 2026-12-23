@@ -236,6 +236,9 @@ def test_review_refuses_a_viewer_and_maps_store_errors() -> None:
 def test_monitoring_states_keep_the_heaviest_per_name() -> None:
     rows = [{"name": "a", "state": "ok"}, {"name": "a", "state": "critical"}, {"name": "b", "state": "attention"}]
     assert models.monitoring_states(rows) == {"a": "critical", "b": "attention"}
+    mixed = [{"name": "a", "state": "ok"}, {"name": "a", "state": "unknown"}, {"name": "b", "state": "unknown"},
+             {"name": "b", "state": "attention"}]  # fmt: skip
+    assert models.monitoring_states(mixed) == {"a": "unknown", "b": "attention"}
 
 
 # -- on behalf of the user: the registry is read through the SDK with the caller's own token -------------------
