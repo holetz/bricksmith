@@ -170,7 +170,43 @@ def test_a_declared_milestones_file_that_is_not_there_measures_no_delivery(
     rows = page.page.locator("[data-test=delivery]")
     expect(rows).to_have_count(2)
     expect(rows).to_contain_text(["not measured", "not measured"], use_inner_text=True)
-    expect(page.page.locator("[data-test=deliveries]")).to_contain_text("milestones.json (file not found)")
+    expect(page.page.locator("[data-test=deliveries]")).to_contain_text("milestones file milestones.json not found")
     expect(page.page.locator("[data-test=counts]")).not_to_contain_text("Deliveries late")
     page.shot("quality-unmeasured")
     assert page.console == []
+
+
+def test_a_milestones_file_that_cannot_be_parsed_is_an_error_with_its_path(
+    page: Page, quality_portal: QualityHarness
+) -> None:
+    (quality_portal.project / "milestones.json").write_text("[")
+    page.sign_in("#/quality")
+    rows = page.page.locator("[data-test=delivery]")
+    expect(rows).to_contain_text(["not measured", "not measured"], use_inner_text=True)
+    expect(page.page.locator("[data-test=unmeasured]")).to_have_text(
+        "milestones file milestones.json is not valid JSON"
+    )
+    expect(page.page.locator("[data-test=deliveries]")).not_to_contain_text("overdue")
+    expect(page.page.locator("[data-test=counts]")).not_to_contain_text("Deliveries late")
+    page.shot("quality-unparsable")
+    assert page.console == []
+
+
+def test_a_ledger_that_cannot_be_parsed_is_not_an_empty_one(page: Page, quality_portal: QualityHarness) -> None:
+    for name in ("ledger.json", "revisions.json"):
+        (quality_portal.project / name).write_text("[")
+    page.sign_in("#/quality")
+    expect(page.page.locator("[data-test=ledger-unread]")).to_contain_text("is not valid JSON")
+    expect(page.page.locator("[data-test=no-revisions]")).to_have_text(
+        "The revision ledger is not valid JSON, so no published value was read."
+    )
+    page.shot("quality-ledgers-unread")
+
+
+def test_a_refresh_that_fails_says_the_figures_are_old(page: Page) -> None:
+    page.sign_in("#/quality")
+    page.page.wait_for_selector("[data-test=grid-row]")
+    page.page.route("**/api/panels/quality/grid", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.page.click("[data-test=refresh]")
+    expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
+    expect(page.page.locator("[data-test=grid-row]")).to_have_count(3)

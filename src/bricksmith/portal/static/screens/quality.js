@@ -4,7 +4,7 @@
 // and a word (the evidence word, such as "stale"), never color alone. A figure appears only when a read backs it.
 import {
   html, useState, useResource, ResourceView, api, stylesheet, PageHead, Card, Split, KpiRow, Kpi, Table, Tag, Facts,
-  Segmented, plural,
+  Segmented, Behind, atLeast, plural,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/quality.css");
@@ -79,6 +79,7 @@ function Figures({ data }) {
   const uncaused = items.filter((d) => d.uncaused).length;
   const periods = data.revisions.tables.flatMap((t) => t.periods);
   const revised = periods.filter((p) => p.changed).length;
+  const seen = atLeast(revised, data.revisions.unreadable > 0); // a row that could not be read may be a revision
   return html`<${KpiRow} data-test="counts">
     <${Kpi} label="Proven dimensions" value=${done} unit=${`of ${total}`} tone=${done === total ? "ok" : undefined}
       text="every evidence passes" />
@@ -86,7 +87,7 @@ function Figures({ data }) {
       text=${`${plural(data.gaps.length, "evidence gap")} · ${plural(data.uncovered.length, "dimension")} without evidence`} />
     ${items.length ? html`<${Kpi} label="Deliveries late or overdue" value=${late} unit=${`of ${items.length}`}
       tone=${late ? "critical" : undefined} text=${`${uncaused} without a declared cause`} />` : null}
-    ${periods.length ? html`<${Kpi} label="Table periods revised" value=${revised} unit=${`of ${periods.length}`}
+    ${periods.length && seen !== null ? html`<${Kpi} label="Table periods revised" value=${seen} unit=${`of ${periods.length}`}
       tone=${revised ? "attention" : undefined} text=${`across ${plural(data.revisions.tables.length, "table")}`} />` : null}
   <//>`;
 }
@@ -103,7 +104,8 @@ function Grid({ data, filter, selected, pick }) {
         { key: "proven", label: "Proven", num: true, render: (d) => (d.evidence.length ? `${proven(d)}/${d.evidence.length}` : "—") },
         { key: "state", label: "State", render: (d) => html`<${Word} state=${d.state} />` },
       ]} />` : html`<p class="pad" data-test="no-gaps">Every declared dimension is proven.</p>`}
-    <p class="table-foot">Outcomes ledger: ${data.ledger ? html`<code>${data.ledger}</code>` : "none declared"}</p>
+    <p class="table-foot">Outcomes ledger: ${data.ledger ? html`<code>${data.ledger}</code>` : "none declared"}${data.ledger_unread
+      ? html` · <span data-test="ledger-unread">${data.ledger_unread}, so no outcome in it was read</span>` : null}</p>
   <//>`;
 }
 
@@ -118,7 +120,8 @@ function Revisions({ data }) {
   return html`<${Card} flush title="Revisions" note="first published against revised" data-test="revisions">
     <p class="pad note">Revision ledger: ${data.ledger ? html`<code>${data.ledger}</code>` : "none declared"}${data.unreadable
       ? html` · <span data-test="unreadable">${data.unreadable} unreadable rows</span>` : null}</p>
-    ${rows.length === 0 ? html`<p class="pad" data-test="no-revisions">No published values recorded.</p>` : html`<${Table} rows=${rows}
+    ${rows.length === 0 ? html`<p class="pad" data-test="no-revisions">${data.unread ? `The revision ledger ${data.unread}, so no published value was read.`
+      : data.unreadable ? "No published value could be read." : "No published values recorded."}</p>` : html`<${Table} rows=${rows}
       rowKey=${(r) => `${r.table}/${r.period}`}
       rowProps=${(r) => ({ "data-test": "revision", "data-table": r.table, "data-period": r.period, "data-changed": String(r.changed) })}
       columns=${[
@@ -134,12 +137,13 @@ function Revisions({ data }) {
   <//>`;
 }
 
-// Without a milestones file, or with one that is not there, no delivery can be judged: the deadlines are listed and the outcome is named as unmeasured.
+// Without a milestones file that was read whole no delivery can be judged: the deadlines are listed, the outcome is named as unmeasured and the reason is said.
 function Deliveries({ data }) {
   const read = !data.unmeasured;
   const unmeasured = html`<span class="muted">not measured</span>`;
   return html`<${Card} flush title="Deliveries" note="deadline, delay and cause" data-test="deliveries">
-    <p class="pad note">Milestone entries: ${data.milestones ? html`<code>${data.milestones}</code>${read ? "" : " (file not found)"}` : "none declared"}</p>
+    <p class="pad note">Milestone entries: ${data.milestones ? html`<code>${data.milestones}</code>` : "none declared"}${read || !data.milestones ? null
+      : html` · <span data-test="unmeasured">${data.unmeasured}</span>`}</p>
     <${Table} rows=${data.items} rowKey=${(d) => `${d.period}/${d.milestone}`}
       rowProps=${(d) => ({ "data-test": "delivery", "data-period": d.period, "data-milestone": d.milestone, "data-state": d.state })}
       columns=${[
@@ -167,6 +171,7 @@ export default function Quality({ panel, view, tick }) {
     <${PageHead} panel=${panel} view=${view} lead="Each declared quality dimension, the evidence that serves it and what is still missing."
       actions=${data && data.dimensions.length ? html`<${Segmented} label="Dimensions shown" value=${filter} onPick=${setFilter} data-test="filter"
         options=${[["all", "All", data.dimensions.length], ["gaps", "With a gap", open.length]]} />` : null} />
+    <${Behind} resources=${[resource]} />
     <${ResourceView} resource=${resource} isEmpty=${(d) => d.dimensions.length === 0} empty="No dimensions declared.">${(d) => {
       const shown = filter === "gaps" ? open : d.dimensions;
       const dim = shown.find((x) => x.name === chosen) || shown.find((x) => x.state !== "proven") || shown[0];

@@ -20,6 +20,7 @@ from bricksmith.portal.session import Session
 from tests.unit.portal.browser.harness import TOKEN, Harness, Point
 from tests.unit.portal.test_portal_bi import SEMANTIC, FakeProvider
 from tests.unit.portal.test_portal_bi_dashboards import Fake as FakeWorkspace
+from tests.unit.portal.test_portal_bi_dashboards import serialized
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -258,3 +259,22 @@ def test_failed_and_running_counts_beside_an_unread_history_are_floors(page: Pag
     expect(unread).to_contain_text("none read", use_inner_text=True)
     expect(unread.locator("td").nth(2)).to_have_text("—", use_inner_text=True)  # Started
     expect(unread.locator("td").nth(3)).to_have_text("—", use_inner_text=True)  # Duration
+
+
+def test_a_dashboard_that_was_not_found_has_the_same_state_everywhere(
+    page: Page, bi_portal: BIHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setitem(TABLES, "dashboards", ["Sales", "Harvest"])
+    fresh = int(datetime.now(UTC).timestamp() * 1000)
+    bi_portal.workspace.updated = dict.fromkeys(bi_portal.workspace.updated, fresh)
+    bi_portal.workspace.dashboards["d1"].serialized_dashboard = serialized("SELECT * FROM main.sales.orders")
+    bi_portal.provider.histories["m2"] = [Refresh("completed", "t3", "t4")]
+    page.sign_in("#/bi")
+    missing = page.page.locator("[data-test=missing]")
+    expect(missing).to_contain_text("1 declared dashboard not found in the workspace: Harvest.")
+    expect(missing.locator(".state")).to_have_text("? unknown", use_inner_text=True)
+    expect(page.page.locator("[data-test=summary-text]")).to_contain_text("1 declared but not found: Harvest")
+    expect(page.page.locator("[data-test=figures]")).not_to_contain_text("stale", ignore_case=True)
+    expect(page.page.locator("[data-panel=bi] .sr-only[data-state]").first).to_have_text("unknown")
+    page.shot("bi-missing")
+    assert page.console == []
