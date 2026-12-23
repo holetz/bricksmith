@@ -77,7 +77,7 @@ export function MonitoringScreen({ kind, panel, view, tick }) {
       data-test="notice">${notice.text}</p>
     ${route ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
         theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload}
-        nav=${nav} rows=${known} key=${kind + "/" + route.name} />`
-      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} />`}
+        nav=${nav} overview=${overview} rows=${known} key=${kind + "/" + route.name} />`
+      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} tick=${tick} />`}
   </div>`;
 }

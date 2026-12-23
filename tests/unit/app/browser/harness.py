@@ -120,6 +120,10 @@ class Fake:
         self._alerts.append(row)
         return row
 
+    def judge(self, index: int, **fields: Any) -> None:  # noqa: ANN401 - whatever a status row holds
+        """Change the status row ``index``, as a new run would."""
+        self._status[index].update(fields)
+
     def seed(self, name: str, count: int) -> None:
         """Open ``count`` numbered alerts of ``name``, spread over two columns and metrics."""
         for number in range(count):

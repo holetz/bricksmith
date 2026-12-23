@@ -1,7 +1,7 @@
 // The readable preview of a settings change: the value in effect against the proposed one, the direction, the colours
 // changed, the alerts opened and closed, and the series chart with the proposed limits and the points that change.
 import { html, useMemo } from "./lib.js";
-import { Table } from "./ui.js";
+import { CutNote, Stale, Table } from "./ui.js";
 import { ChartFrame } from "./charts/core.js";
 import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { label } from "./format.js";
@@ -33,12 +33,13 @@ export function overlayOf(kind, setting, body, assessed, series) {
 export function Preview({ assessed, kind, setting, body, series, theme }) {
   const preview = assessed.preview;
   const relax = assessed.direction === "relax";
-  const overlay = useMemo(() => overlayOf(kind, setting, body, assessed, series), [assessed, series]);
+  const overlay = useMemo(() => overlayOf(kind, setting, body, assessed, series.data || []), [assessed, series.data]);
   const entries = overlay ? [{ name: overlay.metric, points: overlay.points }] : [];
   const build = useMemo(() => (t) => seriesOption(entries, overlay ? overlay.metric : "", t,
     overlay ? { limits: overlay.limits, changed: overlay.changed } : null), [overlay, theme]);
   const rows = useMemo(() => seriesRows(entries), [overlay]);
   const changes = preview.changes || [];
+  const changed = preview.changed ?? changes.length;
   return html`<div class="preview" data-test="settings-preview">
     <p class=${"direction " + assessed.direction} data-test="preview-direction"><${Direction} value=${assessed.direction} /> <strong>Direction: ${assessed.direction}</strong>
       ${relax ? " — needs an approver who is not the author" : assessed.direction === "tighten" ? " — applies at once" : ""}</p>
@@ -46,17 +47,19 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
     ${assessed.diff.length ? html`<div class="table-wrap"><table data-test="preview-diff"><thead><tr><th>Field</th><th>Before</th><th>After</th></tr></thead>
       <tbody>${assessed.diff.map((d) => html`<tr><td>${d.field}</td><td>${show(d.before)}</td><td>${show(d.after)}</td></tr>`)}</tbody></table></div>` : html`<p class="hint">No difference from the value in effect.</p>`}
     ${!preview.supported ? html`<p class="hint" data-test="preview-note">${preview.note}</p>` : html`
+      <${CutNote} cut=${assessed.cut} />
       <div class="effects">
         <div data-test="preview-opened"><h5>Alerts opened (${preview.opened.length})</h5>
           ${preview.opened.length ? html`<ul>${preview.opened.map((a) => html`<li>${where(a)}</li>`)}</ul>` : html`<p class="subtle">none</p>`}</div>
         <div data-test="preview-closed"><h5>Alerts closed (${preview.closed.length})</h5>
           ${preview.closed.length ? html`<ul>${preview.closed.map((a) => html`<li>${where(a)}</li>`)}</ul>` : html`<p class="subtle">none</p>`}</div>
       </div>
-      <h5>Colours changed (${changes.length})</h5>
+      <h5>Colours changed (${changed})${changed > changes.length ? html` <span class="subtle">the first ${changes.length} are listed</span>` : null}</h5>
       <${Table} columns=${["period", "segment", "column", "metric", "value", "before", "after"]} rows=${changes}
         testid="preview-changes" empty="No stored result changes colour." />`}
     ${overlay ? html`<h5>On the series</h5>
       <${ChartFrame} build=${build} theme=${theme} tall=${true} testid="preview-chart" columns=${SERIES_COLUMNS} rows=${rows}
-        filename="proposed-limits" summary=${`${label(overlay.metric)} with the proposed limits and ${overlay.changed.size} changed points`} />` : null}
+        filename="proposed-limits" summary=${`${label(overlay.metric)} with the proposed limits and ${overlay.changed.size} changed points`} /><${Stale} resource=${series} />`
+      : preview.supported && !series.data ? html`<p class="hint" data-test="preview-series">${series.error ? "The series could not be read, so it is not drawn: " + series.error : "Reading the series…"}</p>` : null}
   </div>`;
 }

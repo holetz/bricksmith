@@ -1,7 +1,7 @@
 // The guided settings form: one field set per settings kind, built into the JSON body the routes already take. The raw
 // JSON stays one toggle away ("advanced"); both views edit the same value.
 import { html } from "./lib.js";
-import { label, words } from "./format.js";
+import { label, show, words } from "./format.js";
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 // A value as `{green: 0.1, red: 0.3}`, with what differs from `against` in bold.
@@ -132,7 +132,7 @@ export function EditorFields({ kinds, state, change, current, keys, errors, valu
       <datalist id="editor-keys">${keys.map((k) => html`<option value=${k}></option>`)}</datalist>
       ${errors.key ? html`<span class="field-error" role="alert" data-test="error-key">${errors.key}</span>` : null}</label>` : null}
     <p class="current" data-test="editor-current">${current
-      ? html`In effect: <code>${JSON.stringify(current.body)}</code> from ${current.effective_from}`
+      ? html`In effect: <code>${JSON.stringify(current.body)}</code> from ${show("effective_from", current.effective_from)}`
       : "Nothing in effect for this value: the defaults apply."}</p>
     <button type="button" class="btn" aria-pressed=${state.advanced} data-test="editor-advanced"
       onClick=${() => change({ advanced: !state.advanced })}>Advanced (JSON)</button>

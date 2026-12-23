@@ -10,6 +10,7 @@ export function ReplayTab({ name, onError, onInfo, reload }) {
   const [replay] = useSubmit({
     onError,
     send: async (body) => {
+      setRows(null); // an earlier preview must not answer for this one
       const path = "/api/model/replay?name=" + encodeURIComponent(name)
         + (body.as_of ? "&as_of=" + encodeURIComponent(body.as_of) : "");
       setRows((await api(path)).replay);
