@@ -233,7 +233,7 @@ def test_bars_share_the_legend_colours_read_at_4_5_and_no_status_is_cut(browser:
 
 
 @pytest.fixture
-def opened(browser: Any, tmp_path: Path) -> Iterator[Callable[..., Page]]:  # noqa: ANN401
+def portfolio_over(browser: Any, tmp_path: Path) -> Iterator[Callable[..., Page]]:  # noqa: ANN401
     """Open the portfolio over a work source on a given day."""
     running: list[tuple[Any, Harness]] = []
 
@@ -254,8 +254,8 @@ def _themes(page: Page) -> None:
         page.page.click("[data-test=theme]")
 
 
-def test_an_overdue_epic_reads_late_in_the_table_and_on_the_calendar(opened: Callable[..., Page]) -> None:
-    page = opened(Calm(_garden("2025-02-28", "2025-02-10", "2025-02-10", "2025-02-10")), date(2025, 3, 3))
+def test_an_overdue_epic_reads_late_in_the_table_and_on_the_calendar(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Calm(_garden("2025-02-28", "2025-02-10", "2025-02-10", "2025-02-10")), date(2025, 3, 3))
     page.sign_in("#/portfolio")
     health = page.page.locator("[data-test=epic-health]")
     expect(health).to_have_text("Past target the target 2025-02-28 has passed", use_inner_text=True)
@@ -272,13 +272,13 @@ def test_an_overdue_epic_reads_late_in_the_table_and_on_the_calendar(opened: Cal
 
 
 def test_without_the_launcher_no_screen_speaks_of_dates_it_did_not_read(
-    opened: Callable[..., Page], tmp_path: Path
+    portfolio_over: Callable[..., Page], tmp_path: Path
 ) -> None:
     from tests.fixtures.portal_work import make_store  # noqa: PLC0415 - the builder behind the fixture
 
     (tmp_path / "store").mkdir()
     store = make_store.__wrapped__(tmp_path / "store")(GARDEN)  # type: ignore[attr-defined]
-    page = opened(GitStoreSource(store))
+    page = portfolio_over(GitStoreSource(store))
     page.sign_in("#/portfolio")
     expect(page.page.locator("[data-test=dates-unread]")).to_contain_text("Dates are not read without the launcher.")
     expect(page.page.locator("[data-test=epic-dates]")).to_have_text("Not read")
@@ -297,9 +297,9 @@ def test_without_the_launcher_no_screen_speaks_of_dates_it_did_not_read(
     assert page.console == []
 
 
-def test_a_figure_over_the_epics_that_were_read_is_a_floor(opened: Callable[..., Page]) -> None:
+def test_a_figure_over_the_epics_that_were_read_is_a_floor(portfolio_over: Callable[..., Page]) -> None:
     calm = _garden("2026-03-31", "2026-02-10", "2026-02-10", "2026-02-10", "2026-02-10")
-    page = opened(Calm(calm, broken=True), date(2026, 1, 15))
+    page = portfolio_over(Calm(calm, broken=True), date(2026, 1, 15))
     page.sign_in("#/portfolio")
     figures = page.page.locator("[data-test=pf-figures]")
     expect(figures.locator(".kpi", has_text="Specs at risk").locator(".kpi-value")).to_have_text("—")
@@ -329,9 +329,9 @@ def test_a_refresh_that_fails_says_that_the_figures_are_old(page: Page, view: st
     expect(behind).to_have_count(0)
 
 
-def test_the_calendar_holds_many_specs_without_a_date(opened: Callable[..., Page]) -> None:
+def test_the_calendar_holds_many_specs_without_a_date(portfolio_over: Callable[..., Page]) -> None:
     loose = tuple(ScheduleNode(str(n), title=f"Label the seedlings of bed {n}") for n in range(100, 700))
-    page = opened(FakeWork(nodes=(*NODES, *loose)), date(2026, 1, 15))
+    page = portfolio_over(FakeWork(nodes=(*NODES, *loose)), date(2026, 1, 15))
     page.sign_in("#/portfolio/gantt")
     expect(page.page.locator("[data-test=undated] h2")).to_have_text("Without dates (602)")
     shown = page.page.locator("[data-undated]:visible")
