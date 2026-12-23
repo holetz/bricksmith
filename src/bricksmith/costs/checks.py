@@ -65,7 +65,9 @@ def _round(value: float) -> float:
     return round(value, 4)
 
 
-def budget_state(daily: Mapping[str, tuple[float, float]], budgets: Budgets, today: date) -> dict[str, Any]:
+def budget_state(
+    daily: Mapping[str, tuple[float, float]], budgets: Budgets, today: date, *, partial: tuple[str, ...] = ()
+) -> dict[str, Any]:
     """Evaluate the declared monthly limits against ``daily`` (day text → DBU, money) for the month of ``today``.
 
     Month-to-date is the sum of the days from the first of the month; the forecast is month-to-date over the elapsed
@@ -73,6 +75,9 @@ def budget_state(daily: Mapping[str, tuple[float, float]], budgets: Budgets, tod
     when only the forecast does, else ``ok``; the burn-down is the limit minus the cumulative spend per day, with the
     forecast line from today to the month's end. The overall state is the heaviest of the declared limits, ``none``
     when no limit is declared.
+
+    ``partial`` names the limits (``dbus``, ``cost``) whose spend in ``daily`` is only a part of the real one: such a
+    limit is never ``ok`` but ``partial`` (``over`` and ``forecast`` still hold), and its alert says ``at least``.
     """
     first = today.replace(day=1)
     length = calendar.monthrange(today.year, today.month)[1]
@@ -88,14 +93,16 @@ def budget_state(daily: Mapping[str, tuple[float, float]], budgets: Budgets, tod
         "alerts": [],
         "state": "none",
     }
-    rank = {"none": 0, "ok": 1, "forecast": 2, "over": 3}
+    rank = {"none": 0, "ok": 1, "partial": 2, "forecast": 3, "over": 4}
     for index, (name, limit) in enumerate(limits.items()):
         if limit is None:
             continue
         per_day = {d: v[index] for d, v in month.items()}
         spent = sum(per_day.values())
         forecast = spent / elapsed * length
-        state = "over" if spent > limit else "forecast" if forecast > limit else "ok"
+        floor = name in partial
+        state = "over" if spent > limit else "forecast" if forecast > limit else "partial" if floor else "ok"
+        at = "at least " if floor else ""
         label = "DBU" if name == "dbus" else "money (list price)"
         found["limits"][name] = {
             "limit": limit,
@@ -105,10 +112,10 @@ def budget_state(daily: Mapping[str, tuple[float, float]], budgets: Budgets, tod
             "used_percent": _round(spent / limit * 100),
         }
         if state == "over":
-            found["alerts"].append(f"Month-to-date {label} {_round(spent):g} is over the budget of {limit:g}.")
+            found["alerts"].append(f"Month-to-date {label} {at}{_round(spent):g} is over the budget of {limit:g}.")
         elif state == "forecast":
             found["alerts"].append(
-                f"The forecast {label} {_round(forecast):g} for {found['month']} exceeds the budget of {limit:g}."
+                f"The forecast {label} {at}{_round(forecast):g} for {found['month']} exceeds the budget of {limit:g}."
             )
         cumulative, series = 0.0, []
         for number in range(1, length + 1):

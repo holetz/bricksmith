@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import wait
 from datetime import UTC, datetime
+from pathlib import Path
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
@@ -22,7 +23,6 @@ from tests.unit.portal.test_portal_costs import DAILY, FAILED, FakeSql
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
-    from pathlib import Path
 
 HOST = "127.0.0.1:9000"
 TOKEN = "k" * 40
@@ -137,7 +137,8 @@ def test_the_summary_is_ok_without_a_budget_and_says_what_was_spent(
     summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
     assert (summary.state, summary.waiting) == ("ok", 0)
     assert summary.text == (
-        "54.0 DBU, 37.80 USD at list price in the last 30 days, no budget declared · 2 failed runs wasted 4.20 USD"
+        "54.0 DBU, 37.80 USD at list price in the last 30 days, no budget declared · 2 failed runs wasted 4.20 USD, "
+        "1 failed run not billed"
     )
     assert summary.source == "Databricks billing system tables"
     assert portal_costs_panel_panel.inbox(_ctx(portal_costs_panel_project)) == []
@@ -295,6 +296,31 @@ def test_an_expired_statement_makes_the_panel_unknown_with_a_short_reason(
     )
 
 
+@pytest.mark.parametrize(
+    ("manifest", "result"),
+    [({"truncated": True}, {}), ({"total_chunk_count": 2}, {}), ({}, {"next_chunk_index": 1})],
+)
+def test_a_result_the_api_says_is_cut_shows_no_figure(
+    portal_costs_panel_project: Path, manifest: dict[str, Any], result: dict[str, Any]
+) -> None:
+    response = SimpleNamespace(
+        statement_id="s1",
+        status=SimpleNamespace(state="SUCCEEDED", error=None),
+        manifest=SimpleNamespace(schema=None, **manifest),
+        result=SimpleNamespace(data_array=[], **result),
+    )
+    client = SimpleNamespace(jobs=Jobs(), statement_execution=SimpleNamespace(execute_statement=lambda **_: response))
+
+    def runner(found: object, warehouse: str) -> object:
+        built = _bounded_runner(found, warehouse)
+        built._parameter = lambda name, value: (name, value)  # noqa: SLF001 - no SDK object in this test
+        return built
+
+    panel = Costs(lambda _profile: client, sdk=True, now=lambda: NOW, runner=runner)
+    with pytest.raises(MonitorError, match="more than one read holds"):
+        panel.summary(_ctx(portal_costs_panel_project))
+
+
 def test_the_panel_list_summary_does_not_depend_on_the_deadline(
     portal_costs_panel_project: Path, portal_costs_panel_panel: Costs
 ) -> None:
@@ -313,3 +339,96 @@ def test_the_panel_list_summary_does_not_depend_on_the_deadline(
         rows: list[Any] = found.get("/api/panels", headers=BEARER).json()["panels"]
     [row] = [r for r in rows if r["id"] == "costs"]
     assert (row["summary"]["state"], row["summary"].get("pending")) == ("ok", None)
+
+
+class ManyJobs:
+    """A workspace with ``count`` jobs of the bundle, ids from 11, so the two billed jobs are among the first."""
+
+    def __init__(self, count: int) -> None:
+        self.count = count
+
+    def list(self, **_kwargs: object) -> list[SimpleNamespace]:
+        return [_job(11 + 11 * n, f"job_{n}") for n in range(self.count)]
+
+
+def _many(count: int, sql: FakeSql) -> Costs:
+    return Costs(
+        lambda _profile: SimpleNamespace(jobs=ManyJobs(count)), sdk=True, now=lambda: NOW, runner=lambda _c, _w: sql
+    )
+
+
+@pytest.mark.parametrize(("count", "capped"), [(50, False), (51, True)])
+def test_the_job_list_is_capped_only_past_fifty_jobs(
+    portal_costs_panel_project: Path, count: int, *, capped: bool
+) -> None:
+    _budget(portal_costs_panel_project, "max_monthly_cost = 10000\nmax_monthly_dbus = 10000")
+    costs = _many(count, FakeSql(DAILY, FAILED))
+    ctx = _ctx(portal_costs_panel_project)
+    found = costs.overview(ctx)
+    assert (found["jobs"], found["capped"]) == (50, capped)
+    summary = costs.summary(ctx)
+    if capped:
+        assert summary.state == "unknown"
+        assert summary.text == (
+            "at least 54.0 DBU, at least 37.80 USD at list price in the last 30 days, "
+            "budget not known: only 50 jobs are read · at least 2 failed runs wasted at least 4.20 USD, "
+            "1 failed run not billed"
+        )
+    else:
+        assert summary.state == "ok"
+        assert "within budget" in summary.text
+        assert "at least" not in summary.text
+
+
+@pytest.mark.parametrize(("limit", "state", "word"), [(30, "attention", "is over"), (100, "attention", "forecast")])
+def test_a_capped_job_list_keeps_over_and_forecast_over(
+    portal_costs_panel_project: Path, limit: int, state: str, word: str
+) -> None:
+    _budget(portal_costs_panel_project, f"max_monthly_cost = {limit}")
+    costs = _many(51, FakeSql(DAILY, FAILED))
+    ctx = _ctx(portal_costs_panel_project)
+    summary = costs.summary(ctx)
+    assert summary.state == state
+    assert word in summary.text
+    assert "at least" in summary.text
+    assert "at least" in costs.inbox(ctx)[0].title
+
+
+def test_the_summary_says_a_cut_list_of_failed_runs_and_unpriced_money_are_floors(
+    portal_costs_panel_project: Path,
+) -> None:
+    many = [{**FAILED[0], "run_id": str(n)} for n in range(51)]
+    costs = _many(2, FakeSql(DAILY, many))
+    assert "at least 50 failed runs wasted at least 210.00 USD" in costs.summary(_ctx(portal_costs_panel_project)).text
+    _budget(portal_costs_panel_project, "max_monthly_cost = 10000")
+    unpriced = {**DAILY[0], "currency": None, "cost": "0", "unpriced_dbus": "3"}
+    summary = _many(2, FakeSql([*DAILY, unpriced])).summary(_ctx(portal_costs_panel_project))
+    assert summary.state == "unknown"
+    assert "at least 37.80 USD" in summary.text
+    assert "within budget" not in summary.text
+
+
+@pytest.mark.parametrize(
+    ("failed", "said"),
+    [
+        ([FAILED[1]], " · 1 failed run not billed"),
+        (
+            [{**FAILED[1], "run_id": str(n)} for n in range(51)],
+            " · at least 50 failed runs, none billed among those read",
+        ),
+        ([{**FAILED[0], "currency": None, "cost": "0"}], " · 1 failed run wasted no list price"),
+        (FAILED, " · 2 failed runs wasted 4.20 USD, 1 failed run not billed"),
+    ],
+)
+def test_the_summary_says_not_billed_where_the_screen_does(
+    portal_costs_panel_project: Path, failed: list[dict[str, Any]], said: str
+) -> None:
+    text = _many(2, FakeSql(DAILY, failed)).summary(_ctx(portal_costs_panel_project)).text
+    assert text.endswith(said)
+    assert " 0.00 " not in text
+
+
+def test_the_how_to_uses_the_screens_words_for_a_capped_count() -> None:
+    how_to = (Path(__file__).parents[3] / "docs" / "how-to" / "costs.md").read_text(encoding="utf-8")
+    assert "`at least 50`" in how_to
+    assert "50+" not in how_to

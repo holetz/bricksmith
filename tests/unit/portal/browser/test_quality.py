@@ -110,19 +110,32 @@ def test_grid_evidence_and_a_gap_turned_into_a_spec(page: Page) -> None:
     assert (
         "failing" in page.page.locator("[data-test=grid-row][data-name=timeliness]").inner_text()
     )  # a word, not color
+    figures = page.page.locator("[data-test=counts] .kpi-value")
+    expect(figures).to_have_text(["0", "3", "1", "1"])
+    # the first dimension with a gap is open beside the table
+    expect(page.page.locator("[data-test=dimension]")).to_have_attribute("data-name", "completeness")
     expect(page.page.locator("[data-test=evidence][data-id=c1] [data-test=overdue]")).to_have_count(1)
-    expect(page.page.locator("[data-test=evidence][data-id=d1] [data-test=source]")).to_have_text(
-        "docs/sla.md", use_inner_text=True
-    )
     page.shot("quality-grid")
 
     page.page.locator("[data-test=gap][data-id=c1] [data-test=gap-spec]").click()
     page.page.wait_for_selector("[data-test=gap-note]:has-text('spec #301')")
     portal: Any = page.portal
     assert portal.work.calls[0][0] == "Close the completeness gap: no_nulls"
+
+    page.page.click("[data-test=grid-row][data-name=timeliness] button")
+    expect(page.page.locator("[data-test=evidence][data-id=d1] [data-test=source]")).to_have_text(
+        "docs/sla.md", use_inner_text=True
+    )
+    expect(page.page.locator("[data-test=gap][data-id=d1]")).to_have_count(0)
+    page.page.click("[data-test=grid-row][data-name=traceability] button")
     page.page.locator("[data-test=gap][data-kind=uncovered] [data-test=gap-spec]").click()
     page.page.wait_for_selector("[data-test=gap][data-kind=uncovered] [data-test=gap-note]:has-text('spec #301')")
     assert portal.work.calls[1][0] == "Cover the traceability quality dimension"
+    # the answer of the first gap is still there, so it is not captured twice by changing rows
+    page.page.click("[data-test=grid-row][data-name=completeness] button")
+    expect(page.page.locator("[data-test=gap][data-id=c1] [data-test=gap-spec]")).to_be_disabled()
+    page.page.click("[data-test=filter] [data-value=gaps]")
+    expect(page.page.locator("[data-test=grid-row]")).to_have_count(3)
     assert page.console == []
 
 

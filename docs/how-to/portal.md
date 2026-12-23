@@ -306,9 +306,10 @@ The **Quality** panel (section Engineering) shows which quality dimensions the p
 where the gaps are, for an auditor. You declare a closed list of dimensions and the evidence that serves each in
 `[portal.quality]`; [`bricksmith.quality.dimensions`](quality.md) evaluates every evidence to `proven`, `failing`,
 `stale` (a pass older than its `max_age_days`) or `missing`, and a dimension takes its heaviest evidence state, or
-`uncovered` when nothing serves it. The screen shows the dimension grid, each evidence with its source and observation
-date, the gaps, and **Turn gap into spec**, which captures a spec through the project's quenching launcher. It never
-runs a check.
+`uncovered` when nothing serves it. The screen opens with key figures (proven dimensions, dimensions with a gap and,
+when their ledgers hold rows, late deliveries and revised periods), then one table of dimensions, filtered to all or to
+those with a gap, beside the chosen dimension's evidence with its source and observation date. **Turn gap into spec**
+captures a spec through the project's quenching launcher. The screen never runs a check.
 
 ```toml
 [portal.quality]
@@ -331,7 +332,7 @@ No ledger, or no row for a `ref`, reads `missing`. The panel is `unknown` with t
 invalid (an unknown key, an undeclared dimension, a repeated id). The summary is `critical` when evidence fails and
 `attention` for stale, missing, overdue or uncovered dimensions.
 
-Below the gaps the screen shows two [information-quality measures](quality.md#information-quality-measures), each
+Below the dimensions the screen shows two [information-quality measures](quality.md#information-quality-measures), each
 optional:
 
 ```toml
@@ -346,6 +347,7 @@ deadline = "2026-12-05"
 cause = "upstream file arrived late"     # optional; a late or overdue delivery without one is flagged
 ```
 
+When no `milestones` file is declared, the screen lists the deadlines and marks each outcome as not measured.
 **Revisions** lists, per table and period, the first-published and the revised value with their versions, the
 deviation and the relative deviation. **Deliveries** lists each declared delivery as `on time`, `late`, `pending` or
 `overdue`, with the declaration date and author, the delay in days and the cause. A late or overdue delivery with no

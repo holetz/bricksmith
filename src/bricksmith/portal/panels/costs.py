@@ -44,8 +44,8 @@ STATEMENT_TIMEOUT = 120
 
 
 def _bounded_runner(client: Any, warehouse: str) -> SqlRunner:  # noqa: ANN401 - a WorkspaceClient or a fake
-    """Return a SQL runner whose every statement is cancelled after :data:`STATEMENT_TIMEOUT` seconds."""
-    return SqlRunner(client, warehouse, timeout_seconds=STATEMENT_TIMEOUT)
+    """Return a SQL runner that cancels a statement after :data:`STATEMENT_TIMEOUT` seconds and refuses a cut result."""
+    return SqlRunner(client, warehouse, timeout_seconds=STATEMENT_TIMEOUT, whole=True)
 
 
 def _days(query: Mapping[str, str]) -> int:
@@ -54,7 +54,10 @@ def _days(query: Mapping[str, str]) -> int:
 
 
 def project_jobs(workspace: Any, bundle: str | None) -> list[tuple[int, str]]:  # noqa: ANN401 - a WorkspaceClient or a fake
-    """Return the ``(job_id, name)`` of the bundle's jobs (every visible job without a bundle name), capped."""
+    """Return the ``(job_id, name)`` of the bundle's jobs (every visible job without a bundle name).
+
+    At most ``JOB_CAP + 1`` are returned: the extra one tells the caller there are more than the cap.
+    """
     found: list[tuple[int, str]] = []
     for job in workspace.jobs.list(expand_tasks=False) or []:
         settings = getattr(job, "settings", None)
@@ -64,7 +67,7 @@ def project_jobs(workspace: Any, bundle: str | None) -> list[tuple[int, str]]:  
         if not isinstance(job_id, int) or (bundle and f"/.bundle/{bundle}/" not in path):
             continue
         found.append((job_id, str(getattr(settings, "name", "") or job_id)))
-        if len(found) >= JOB_CAP:
+        if len(found) > JOB_CAP:
             break
     return found
 
@@ -134,26 +137,34 @@ class Costs(Panel):
             source = self._sources[profile, warehouse]
             source.budgets = load_ops_config(ctx.project).budgets
             bundle = bundle_name(ctx.project)
-            jobs = project_jobs(client, bundle)
-            found = source.overview([job_id for job_id, _ in jobs], days)
+            listed = project_jobs(client, bundle)
+            jobs, capped = listed[:JOB_CAP], len(listed) > JOB_CAP
+            found = source.overview([job_id for job_id, _ in jobs], days, capped=capped)
             found.update({
-                "profile": profile, "bundle": bundle, "capped": len(jobs) >= JOB_CAP, "cap": JOB_CAP,
+                "profile": profile, "bundle": bundle, "capped": capped, "cap": JOB_CAP,
                 "cached": False, "cache_age_seconds": 0, "cache_seconds": CACHE_SECONDS,
             })  # fmt: skip
             self._cache[key] = (self._clock(), found)
             return found
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """``attention`` while the month is over a declared budget or forecast to exceed it, else ``ok``."""
+        """``attention`` while the month is over a declared budget or forecast to exceed it.
+
+        Else ``unknown`` while a declared budget cannot be read as within its limit, because jobs or money are left
+        out, and ``ok`` otherwise. A total that leaves something out says ``at least``.
+        """
         found = self.overview(ctx)
-        budget, totals = found["budget"], found["totals"]
+        budget = found["budget"]
         spent = _spent(found)
         if budget["state"] in ("over", "forecast"):
             return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
-        declared = "within budget" if budget["state"] == "ok" else "no budget declared"
-        failed = totals["failed_runs"]
-        wasted = f" · {failed} failed runs wasted {_amount(totals['wasted_cost'], found)}" if failed else ""
-        return Summary("ok", 0, f"{spent} in the last {found['days']} days, {declared}{wasted}", self.source)
+        if budget["state"] == "partial":
+            why = f"only {found['cap']} jobs are read" if found["capped"] else "some usage is not in the money"
+            state, declared = "unknown", f"budget not known: {why}"
+        else:
+            state, declared = "ok", "within budget" if budget["state"] == "ok" else "no budget declared"
+        wasted = _failed_runs(found)
+        return Summary(state, 0, f"{spent} in the last {found['days']} days, {declared}{wasted}", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """One item while the budget is over or forecast to be."""
@@ -172,15 +183,43 @@ class Costs(Panel):
         return self.overview(ctx, _days(query), fresh=str(query.get("fresh", "")).strip() in ("1", "true"))
 
 
-def _amount(cost: float, found: Mapping[str, Any]) -> str:
-    """Return ``cost`` with its currency code (list price), or the DBU figure when nothing is priced."""
-    return f"{cost:,.2f} {found['currency']}" if found["currency"] else "no list price"
+def _floor(cut: bool) -> str:  # noqa: FBT001 - a one-word prefix
+    return "at least " if cut else ""
+
+
+def _money_cut(found: Mapping[str, Any]) -> bool:
+    """Tell whether usage is left out of the money figures: no list price, or another currency."""
+    return not found["priced"] or bool(found["other_currencies"])
+
+
+def _amount(cost: float, found: Mapping[str, Any], *, floor: bool) -> str:
+    """Return ``cost`` with its currency code (list price), or ``no list price`` when nothing is priced."""
+    return f"{_floor(floor)}{cost:,.2f} {found['currency']}" if found["currency"] else "no list price"
+
+
+def _failed_runs(found: Mapping[str, Any]) -> str:
+    """Return what the summary says of the failed runs, with the screen's words for money that was not billed."""
+    totals = found["totals"]
+    failed = totals["failed_runs"]
+    if not failed:
+        return ""
+    cut = found["capped"] or found["wasted_capped"]
+    count = f" · {_floor(cut)}{failed} failed run{'' if failed == 1 else 's'}"
+    billed = [run for run in found["wasted"] if run["dbus"]]
+    if not billed:
+        return f"{count}, none billed among those read" if found["wasted_capped"] else f"{count} not billed"
+    priced = any(found["currency"] and run["currency"] == found["currency"] for run in billed)
+    money = _amount(totals["wasted_cost"], found, floor=cut or _money_cut(found)) if priced else "no list price"
+    unbilled = failed - len(billed)
+    rest = f", {unbilled} failed run{'' if unbilled == 1 else 's'} not billed" if unbilled else ""
+    return f"{count} wasted {money}{rest}"
 
 
 def _spent(found: Mapping[str, Any]) -> str:
-    totals = found["totals"]
-    money = f", {_amount(totals['cost'], found)} at list price" if found["currency"] else ""
-    return f"{totals['dbus']:,.1f} DBU{money}"
+    totals, capped = found["totals"], found["capped"]
+    cost = _amount(totals["cost"], found, floor=capped or _money_cut(found))
+    money = f", {cost} at list price" if found["currency"] else ""
+    return f"{_floor(capped)}{totals['dbus']:,.1f} DBU{money}"
 
 
 PANEL = Costs()

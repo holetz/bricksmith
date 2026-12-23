@@ -89,7 +89,7 @@ def wasted_sql(count: int) -> str:
         "SELECT r.job_id AS job_id, r.run_id AS run_id, CAST(r.started AS STRING) AS started, r.result AS result, "
         "s.currency AS currency, COALESCE(s.dbus, 0) AS dbus, COALESCE(s.cost, 0) AS cost "
         f"FROM runs r LEFT JOIN spend s ON r.run_id = s.run_id WHERE r.result IN ({failed}) "
-        f"ORDER BY r.started DESC LIMIT {_WASTED}"
+        f"ORDER BY r.started DESC LIMIT {_WASTED + 1}"  # one more tells a full list from a cut one
     )
 
 
@@ -135,8 +135,11 @@ class CostSource:
             self.statements += 1
         return self.runner.run(statement, params)
 
-    def overview(self, job_ids: Sequence[int], days: int = DEFAULT_DAYS) -> dict[str, Any]:
-        """Return the spend over the last ``days`` days and the month's budget for ``job_ids``."""
+    def overview(self, job_ids: Sequence[int], days: int = DEFAULT_DAYS, *, capped: bool = False) -> dict[str, Any]:
+        """Return the spend over the last ``days`` days and the month's budget for ``job_ids``.
+
+        ``capped`` says ``job_ids`` are only part of the project's jobs, so no budget can be read as within its limit.
+        """
         days = max(1, min(int(days), MAX_DAYS))
         today = self._now().astimezone(UTC).date()
         window = today - timedelta(days=days - 1)
@@ -159,6 +162,7 @@ class CostSource:
         rows = self._run(daily_sql(len(ids)), {**params, "since": fetch_from.isoformat()})
         titles = {str(r["job_id"]): str(r["name"]) for r in self._run(names_sql(len(ids)), params)}
         failed = self._run(wasted_sql(len(ids)), {**params, "since": window.isoformat()})
+        wasted_capped, failed = len(failed) > _WASTED, failed[:_WASTED]
         currency = _main_currency(rows)
         daily = _daily(rows, currency)
         in_window = [r for r in rows if str(r["day"]) >= window.isoformat()]
@@ -168,6 +172,7 @@ class CostSource:
         spent_dbus, spent_cost = sum(j["dbus"] for j in by_job), sum(j["cost"] for j in by_job)
         wasted_dbus, wasted_cost = sum(w["dbus"] for w in wasted), sum(w["cost"] for w in wasted)
         other = _other_currencies(in_window, currency)
+        month = [r for r in rows if str(r["day"]) >= today.replace(day=1).isoformat()]
         return {
             **base,
             "currency": currency,
@@ -182,6 +187,9 @@ class CostSource:
                 "wasted_cost": _round(wasted_cost),
                 "wasted_percent": _round(wasted_cost / spent_cost * 100) if spent_cost else 0.0,
             },
+            "wasted_capped": wasted_capped,
+            "month_billed": bool(month),
+            "jobs_with_usage": len(by_job),
             "daily": [
                 {"day": d, "dbus": _round(v[0]), "cost": _round(v[1])}
                 for d, v in sorted(daily.items())
@@ -189,7 +197,7 @@ class CostSource:
             ],
             "by_job": by_job[:_TOP],
             "wasted": wasted,
-            "budget": budget_state(daily, self.budgets, today),
+            "budget": budget_state(daily, self.budgets, today, partial=_partial(month, currency, capped=capped)),
             "statements": [
                 {"name": "daily", "sql": daily_sql(len(ids))},
                 {"name": "jobs", "sql": names_sql(len(ids))},
@@ -227,11 +235,22 @@ def _empty() -> dict[str, Any]:
             "wasted_cost": 0.0,
             "wasted_percent": 0.0,
         },
+        "wasted_capped": False,
+        "month_billed": False,
+        "jobs_with_usage": 0,
         "daily": [],
         "by_job": [],
         "wasted": [],
         "budget": {"state": "none", "limits": {}, "alerts": [], "burn": {}},
     }
+
+
+def _partial(month: Sequence[Mapping[str, Any]], currency: str, *, capped: bool) -> tuple[str, ...]:
+    """Name the budget limits whose month-to-date is only a part: jobs left unread, or money left out."""
+    if capped:
+        return ("dbus", "cost")
+    left_out = any(_num(r["unpriced_dbus"]) or not _in(r, currency) for r in month)
+    return ("cost",) if left_out else ()
 
 
 def _main_currency(rows: Sequence[Mapping[str, Any]]) -> str:
@@ -309,6 +328,7 @@ def _wasted(failed: Sequence[Mapping[str, Any]], titles: Mapping[str, str], curr
             "result": str(r["result"]),
             "dbus": _round(_num(r["dbus"])),
             "cost": _round(_num(r["cost"])) if _in(r, currency) else 0.0,
+            "currency": str(r.get("currency") or ""),
         }
         for r in failed
     ]

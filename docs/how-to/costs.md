@@ -24,10 +24,22 @@ source and the equivalent command, and every state is a word with a symbol.
 
 ## What it shows
 
-- **Spend per day** (chart and table) and **top consumers** (DBU, money, share, and what failed runs wasted).
-- **Wasted runs**: runs whose result was `FAILED`, `ERROR` or `TIMED_OUT`, with the DBU and money they burned.
+- **Key figures** of the chosen window (7, 30 or 92 days): DBU, money, failed runs and what they spent. A figure with
+  no billed usage behind it is left out.
+- **Spend per day** (chart and table) and **top consumers** (up to 20 jobs: DBU, money, share and failed runs' cost).
+- **Failed runs**: runs whose result was `FAILED`, `ERROR` or `TIMED_OUT`, with the DBU and money they burned. The latest 50 are
+  read; past that the count reads `at least 50`, each job's failed runs' cost reads `at least`, and a job with none among
+  those read shows `not known`.
 - **Budget**: month to date against the limits you declare, a linear forecast for the month and the burn-down.
 - **Cost of these reads**: the statements this portal issued and the warehouse's own DBU in the window.
+
+A figure that leaves something out says so where it is read. Past 50 jobs, only 50 are read: every total, the chart and
+the budget month read `at least`, in the screen and in the panel's summary. No budget reads as within its limit then, nor
+a money budget over usage that is unpriced or in another currency: it reads `not known`, and the panel is `unknown`
+unless a limit is already over or forecast to be. A cut list of failed runs (more than 50) reads `at least` too. The failed
+runs' share of the cost and the top consumers' share column appear only when both sides are whole: the list of failed
+runs is not cut, and no usage is unpriced or in another currency. Runs with no billed usage read `not billed`. When the warehouse says a result
+is cut (truncated, or in more than one chunk), the panel shows no figure and says why: only one chunk is read.
 
 Money is the **list price** (`system.billing.list_prices`) of each DBU, never an invoice. A usage row without a list
 price counts its DBU and is flagged as unpriced; a second currency is shown apart and never added. Billing lags a run

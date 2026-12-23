@@ -1,183 +1,258 @@
 // The "costs" screen: DBU spend and list-price money of the project's jobs, top consumers, wasted runs and the budget.
 // Every state is written as a word with a symbol; colour only repeats it. Money is list price, never an invoice.
-import { html, useResource, ResourceView, useState, useRef, useEffect, stylesheet } from "/static/js/kit.js";
+// A figure appears only when a read backs it: without usage, a price or a job, the screen says so instead of a zero.
+import {
+  html, useState, useRef, useEffect, stylesheet, useResource, ResourceView, PageHead, Card, KpiRow, Kpi, Table, Tag,
+  Facts, Segmented, CodeBlock, Empty, plural,
+} from "/static/js/kit.js";
 
 await stylesheet("/static/screens/costs.css");
+
+export const ownsHead = true;
 
 const BUDGET = {
   none: ["unknown", "?", "no budget declared"], ok: ["ok", "✓", "within budget"],
   forecast: ["attention", "!", "forecast over budget"], over: ["critical", "✕", "over budget"],
+  partial: ["unknown", "?", "not known"],
 };
 const WINDOWS = [[7, "7 days"], [30, "30 days"], [92, "92 days"]];
 
 const number = (v, digits = 1) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const money = (v, currency) => (currency ? `${number(v, 2)} ${currency}` : "no list price");
+// money as a key figure: the currency is set smaller, so the amount stays on one line in a narrow tile
+const amount = (v, currency) => (currency ? html`${number(v, 2)} <small>${currency}</small>` : "no list price");
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || undefined;
+const dbuName = (name, currency) => (name === "dbus" ? "DBU" : `Money (${currency || "list price"})`);
+
+// A figure that leaves something out is a floor and says so where it is read.
+const floor = (cut, figure) => (cut ? html`<span class="floor">at least</span> ${figure}` : figure);
+// usage with no list price, or in another currency, is in no money figure
+const moneyCut = (data) => !data.priced || Object.keys(data.other_currencies || {}).length > 0;
+// A share is shown only when both of its sides are whole: no cut list of failed runs, no usage left out of the money.
+const wholeSides = (data) => !data.wasted_capped && !moneyCut(data) && data.wasted.every((w) => !w.dbus || w.currency === data.currency);
+const jobsRead = (data) => `only ${data.cap} jobs are read and the project has more`;
 
 export function BudgetState({ state }) {
   const [tone, symbol, word] = BUDGET[state] || BUDGET.none;
   return html`<span class=${"state state-" + tone} data-budget-state=${state}><span aria-hidden="true">${symbol}</span> ${word}</span>`;
 }
 
-// One ECharts chart over `option(data)`; a missing library leaves the text table, which carries the same numbers.
-function Chart({ option, label, test }) {
+// One ECharts chart over `build()`; a missing library leaves the text table, which carries the same numbers. The canvas
+// does not follow a stylesheet, so the tokens are read again whenever the theme changes.
+function Chart({ build, label, test }) {
   const host = useRef(null);
   const chart = useRef(null);
+  const latest = useRef(build);
+  latest.current = build;
   useEffect(() => {
     if (!host.current || !window.echarts) return undefined;
     chart.current = window.echarts.init(host.current, null, { renderer: "canvas" });
-    const observer = new ResizeObserver(() => chart.current && chart.current.resize());
-    observer.observe(host.current);
-    return () => { observer.disconnect(); chart.current.dispose(); chart.current = null; };
+    const resize = new ResizeObserver(() => chart.current && chart.current.resize());
+    resize.observe(host.current);
+    const theme = new MutationObserver(() => chart.current && chart.current.setOption(latest.current(), true));
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => { resize.disconnect(); theme.disconnect(); chart.current.dispose(); chart.current = null; };
   }, []);
-  useEffect(() => { if (chart.current) chart.current.setOption(option, true); }, [option]);
+  useEffect(() => { if (chart.current) chart.current.setOption(build(), true); }, [build]);
   if (!window.echarts) return html`<p class="note" data-test="no-chart">The chart library did not load; the table has the same numbers.</p>`;
   return html`<div ref=${host} class="chart" data-test=${test} role="img" aria-label=${label}></div>`;
 }
 
+const axis = (extra) => ({ axisLabel: { color: css("--muted") }, nameTextStyle: { color: css("--muted") }, ...extra });
+const valueAxis = (name) => axis({ type: "value", name, splitLine: { lineStyle: { color: css("--line") } } });
+
 function dailyOption(data) {
-  const money_ = Boolean(data.currency);
+  const priced = Boolean(data.currency);
   return {
     animation: false, textStyle: { fontFamily: css("--font") },
-    grid: { left: 56, right: 16, top: 24, bottom: 32 },
+    grid: { left: 56, right: 16, top: 32, bottom: 28 },
     tooltip: { trigger: "axis" },
-    xAxis: { type: "category", data: data.daily.map((d) => d.day), axisLabel: { color: css("--muted") } },
-    yAxis: { type: "value", name: money_ ? data.currency : "DBU", axisLabel: { color: css("--muted") },
-      splitLine: { lineStyle: { color: css("--border") } } },
-    series: [{ name: money_ ? "List-price cost" : "DBU", type: "bar", itemStyle: { color: css("--muted") },
-      data: data.daily.map((d) => (money_ ? d.cost : d.dbus)) }],
+    xAxis: axis({ type: "category", data: data.daily.map((d) => d.day.slice(5)) }),
+    yAxis: valueAxis(priced ? data.currency : "DBU"),
+    series: [{ name: priced ? "List-price cost" : "DBU", type: "bar", itemStyle: { color: css("--primary") },
+      data: data.daily.map((d) => (priced ? d.cost : d.dbus)) }],
   };
 }
 
 function burnOption(data, which) {
   const series = data.budget.burn[which];
-  const unit = which === "cost" ? data.currency : "DBU";
   return {
     animation: false, textStyle: { fontFamily: css("--font") },
-    grid: { left: 64, right: 16, top: 36, bottom: 32 },
+    grid: { left: 64, right: 16, top: 48, bottom: 40 },
     legend: { data: ["Remaining", "Forecast"], top: 4, textStyle: { color: css("--text") } },
     tooltip: { trigger: "axis" },
-    xAxis: { type: "category", data: series.map((p) => p.day.slice(8)), name: "day of month", nameLocation: "middle", nameGap: 22 },
-    yAxis: { type: "value", name: unit, axisLabel: { color: css("--muted") }, splitLine: { lineStyle: { color: css("--border") } } },
+    xAxis: axis({ type: "category", data: series.map((p) => p.day.slice(8)), name: "day of month", nameLocation: "middle", nameGap: 24 }),
+    yAxis: valueAxis(which === "cost" ? data.currency : "DBU"),
     series: [
-      { name: "Remaining", type: "line", data: series.map((p) => p.actual), itemStyle: { color: css("--text") } },
-      { name: "Forecast", type: "line", data: series.map((p) => p.projected),
-        lineStyle: { type: "dashed" }, itemStyle: { color: css("--muted") } },
+      { name: "Remaining", type: "line", data: series.map((p) => p.actual), itemStyle: { color: css("--primary") },
+        lineStyle: { color: css("--primary") } },
+      { name: "Forecast", type: "line", data: series.map((p) => p.projected), itemStyle: { color: css("--control") },
+        lineStyle: { type: "dashed", color: css("--control") } },
     ],
   };
 }
 
-function Kpis({ data }) {
+// The key figures; DBU and money need billed usage in the window, the money of failed runs needs a price too.
+function Figures({ data }) {
   const t = data.totals;
-  return html`<dl class="kpis" data-test="kpis">
-    <div><dt>DBU</dt><dd data-test="kpi-dbus">${number(t.dbus)}</dd></div>
-    <div><dt>Cost at list price</dt><dd data-test="kpi-cost">${money(t.cost, data.currency)}</dd></div>
-    <div><dt>Failed runs</dt><dd data-test="kpi-failed">${t.failed_runs}</dd></div>
-    <div><dt>Wasted by failed runs</dt><dd data-test="kpi-wasted">${money(t.wasted_cost, data.currency)}</dd>
-      <dd class="note">${number(t.wasted_dbus)} DBU · ${number(t.wasted_percent)}% of the cost</dd></div>
-  </dl>`;
+  const billed = data.by_job.length > 0;
+  const window_ = `last ${plural(data.days, "day")}`;
+  const read = data.capped ? `${window_}; ${data.cap} jobs read` : window_;
+  const failedCut = data.capped || data.wasted_capped;
+  const unbilled = data.wasted.filter((w) => !w.dbus).length;
+  const spentMoney = floor(failedCut || moneyCut(data), amount(t.wasted_cost, data.currency));
+  const spentDbu = `${failedCut ? "at least " : ""}${number(t.wasted_dbus)} DBU`;
+  return html`<${KpiRow} data-test="kpis">
+    ${billed ? html`<${Kpi} label="Usage" value=${html`<span data-test="kpi-dbus">${floor(data.capped, number(t.dbus))}</span>`} unit="DBU" text=${read} />
+      <${Kpi} label="Cost at list price" value=${html`<span data-test="kpi-cost">${floor(data.currency && (data.capped || moneyCut(data)), amount(t.cost, data.currency))}</span>`} text=${read} />` : null}
+    <${Kpi} label="Failed runs" tone=${t.failed_runs ? "critical" : undefined}
+      value=${html`<span data-test="kpi-failed">${floor(failedCut, t.failed_runs)}</span>`}
+      text=${data.wasted_capped ? `${read}; only the latest ${t.failed_runs} are read` : read} />
+    ${t.wasted_dbus ? html`<${Kpi} label="Spent by failed runs"
+      value=${html`<span data-test="kpi-wasted">${data.currency ? spentMoney : floor(failedCut, html`${number(t.wasted_dbus)} <small>DBU</small>`)}</span>`}
+      text=${(data.currency ? spentDbu + (wholeSides(data) ? ` · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "") : "with no list price")
+        + (unbilled ? ` · ${plural(unbilled, "failed run")} not billed` : "")} />` : null}
+  <//>`;
 }
 
 function Notes({ data }) {
   const others = Object.entries(data.other_currencies || {});
-  return html`<div>
-    ${!data.priced ? html`<p class="note" data-test="unpriced">${number(data.unpriced_dbus)} DBU have no list price and are not in the money figures.</p>` : null}
-    ${others.length ? html`<p class="note" data-test="other-currencies">Also priced in ${others.map(([c, v]) => money(v, c)).join(", ")}; never added to ${data.currency}.</p>` : null}
+  return html`<div class="notes">
+    ${data.capped ? html`<p class="note" data-test="jobs-capped">Only ${data.cap} jobs are read and the project has more: every total, the chart and the budget are at least what they show.</p>` : null}
+    ${!data.priced ? html`<p class="note" data-test="unpriced">${data.capped ? "At least " : ""}${number(data.unpriced_dbus)} DBU have no list price and are not in the money figures.</p>` : null}
+    ${others.length ? html`<p class="note" data-test="other-currencies">Also priced in ${others.map(([c, v]) => (data.capped ? "at least " : "") + money(v, c)).join(", ")}; never added to ${data.currency}.</p>` : null}
     <p class="note">Money is the list price of each DBU, not an invoice. Billing lags a run by hours, so recent figures can still grow.</p>
   </div>`;
 }
 
-function DailyTable({ data }) {
-  return html`<details><summary>Daily figures as a table</summary>
-    <table data-test="daily-table"><thead><tr><th>Day</th><th class="num">DBU</th><th class="num">Cost</th></tr></thead>
-      <tbody>${data.daily.map((d) => html`<tr><td>${d.day}</td><td class="num">${number(d.dbus)}</td><td class="num">${money(d.cost, data.currency)}</td></tr>`)}</tbody></table></details>`;
+function Daily({ data }) {
+  if (!data.daily.length) return html`<p class="note" data-test="no-daily">No usage in this window${data.capped ? ` for the ${data.cap} jobs read` : ""}.</p>`;
+  return html`${data.capped || moneyCut(data) ? html`<p class="note" data-test="chart-floor">Each day is at least what is drawn: ${data.capped ? jobsRead(data) : "some usage is not in the money"}.</p>` : null}
+    <${Chart} build=${() => dailyOption(data)} test="daily-chart" label=${`Spend per day over ${plural(data.daily.length, "day")} with usage.`} />
+    <details><summary>Daily figures as a table</summary>
+      <${Table} data-test="daily-table" rows=${data.daily} rowKey=${(d) => d.day} columns=${[
+        { key: "day", label: "Day" },
+        { key: "dbus", label: "DBU", num: true, render: (d) => number(d.dbus) },
+        { key: "cost", label: "Cost", num: true, render: (d) => money(d.cost, data.currency) },
+      ]} /></details>`;
+}
+
+// What a job's failed runs cost. A cut list of failed runs holds only a part of them: the sum is a floor, and a job
+// with none in the list is not known to have had none. A dash means no failed run; anything else says why it is no sum.
+function failedCost(job, data) {
+  const runs = data.wasted.filter((w) => w.job_id === job.job_id);
+  const billed = runs.filter((w) => w.dbus);
+  if (!billed.length) {
+    if (data.wasted_capped) return runs.length ? "none billed among those read" : "not known";
+    return runs.length ? "not billed" : "—";
+  }
+  if (!billed.some((w) => w.currency === data.currency && data.currency)) return "no list price";
+  return floor(data.wasted_capped || billed.some((w) => w.currency !== data.currency), money(job.wasted_cost, data.currency));
 }
 
 function TopConsumers({ data }) {
-  if (!data.by_job.length) return html`<p class="note" data-test="no-jobs">No usage found for the project's jobs in this window.</p>`;
-  return html`<table data-test="top-jobs"><thead><tr><th>Job</th><th class="num">DBU</th><th class="num">Cost</th><th class="num">Share</th><th class="num">Wasted</th></tr></thead>
-    <tbody>${data.by_job.map((j) => html`<tr data-job=${j.job_id}>
-      <td><strong>${j.name}</strong><div class="note">${j.job_id}</div></td>
-      <td class="num">${number(j.dbus)}</td><td class="num">${money(j.cost, data.currency)}</td>
-      <td class="num">${number(j.share_percent)}%</td><td class="num">${money(j.wasted_cost, data.currency)}</td>
-    </tr>`)}</tbody></table>`;
+  if (!data.by_job.length) return html`<p class="note pad" data-test="no-jobs">No usage found for ${data.capped ? `the ${data.cap} jobs read` : "the project's jobs"} in this window.</p>`;
+  return html`<${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
+    { key: "name", label: "Job", render: (j) => html`<strong>${j.name}</strong><span class="sub">${j.job_id}</span>` },
+    { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
+    { key: "cost", label: "Cost", num: true, render: (j) => money(j.cost, data.currency) },
+    ...(wholeSides(data) ? [{ key: "share", label: data.capped ? "Share of jobs read" : "Share", num: true, render: (j) => number(j.share_percent) + "%" }] : []),
+    { key: "wasted", label: "Failed runs' cost", num: true, render: (j) => failedCost(j, data) },
+  ]} />`;
 }
 
 function Wasted({ data }) {
-  if (!data.wasted.length) return html`<p class="note" data-test="no-wasted">No failed run in this window.</p>`;
-  return html`<table data-test="wasted"><thead><tr><th>Job</th><th>Run</th><th>Started</th><th>Result</th><th class="num">DBU</th><th class="num">Cost</th></tr></thead>
-    <tbody>${data.wasted.map((w) => html`<tr data-run=${w.run_id}>
-      <td>${w.job_name}</td><td>${w.run_id}</td><td>${w.started}</td><td><span class="state state-critical"><span aria-hidden="true">✕</span> ${w.result.toLowerCase()}</span></td>
-      <td class="num">${number(w.dbus)}</td><td class="num">${money(w.cost, data.currency)}</td>
-    </tr>`)}</tbody></table>`;
+  if (!data.wasted.length) return html`<p class="note pad" data-test="no-wasted">No failed run in this window${data.capped ? ` among the ${data.cap} jobs read` : ""}.</p>`;
+  return html`<${Table} data-test="wasted" rows=${data.wasted} rowKey=${(w) => w.run_id} rowProps=${(w) => ({ "data-run": w.run_id })} columns=${[
+    { key: "job_name", label: "Job", render: (w) => html`<strong>${w.job_name}</strong><span class="sub">run ${w.run_id}</span>` },
+    { key: "started", label: "Started", render: (w) => w.started.slice(0, 16).replace("T", " ") },
+    { key: "result", label: "Result", render: (w) => html`<${Tag} tone="critical"><span aria-hidden="true">✕</span> ${w.result.toLowerCase().replace("_", " ")}<//>` },
+    { key: "dbus", label: "DBU", num: true, render: (w) => (w.dbus ? number(w.dbus) : "not billed") },
+    { key: "cost", label: "Cost", num: true, render: (w) => {
+      if (!w.dbus) return "not billed";
+      if (!w.currency) return "no list price";
+      return w.currency === data.currency ? money(w.cost, data.currency) : `priced in ${w.currency}`;
+    } },
+  ]} />`;
 }
 
 function Budget({ data }) {
   const b = data.budget;
   const limits = Object.entries(b.limits || {});
-  return html`<div data-test="budget">
-    <p><${BudgetState} state=${b.state} /></p>
+  // a money limit over unpriced usage would read as zero spent: it is named, never measured
+  const measured = (name) => name === "dbus" || Boolean(data.currency);
+  const unread = data.month_billed ? "no list price" : "no usage billed";
+  const cut = (name) => data.capped || (name === "cost" && b.limits[name].state === "partial");
+  const atLeast = (row, value) => (measured(row.name) ? floor(cut(row.name), value) : unread);
+  const why = data.capped ? jobsRead(data) : "some usage this month is not in the money";
+  return html`<div data-test="budget" class="stack">
+    ${limits.some(([name]) => cut(name) || (name === "cost" && moneyCut(data))) ? html`<p class="note" data-test="budget-floor">Month to date, forecast and used are at least these figures, and what remains is at most the line drawn: ${why}.</p>` : null}
+    ${limits.every(([name]) => measured(name)) ? html`<p><${BudgetState} state=${b.state} /></p>` : null}
     ${b.alerts.map((a) => html`<p class="alert" role="alert" data-test="budget-alert">${a}</p>`)}
     ${!limits.length ? html`<p class="note" data-test="no-budget">Declare max_monthly_dbus or max_monthly_cost under [ops.budgets] in bricksmith.toml to get a burn-down and an alert.</p>` : html`
-      <table data-test="budget-table"><thead><tr><th>Limit</th><th class="num">Budget</th><th class="num">Month to date</th><th class="num">Forecast</th><th class="num">Used</th><th>State</th></tr></thead>
-        <tbody>${limits.map(([name, l]) => html`<tr data-limit=${name}>
-          <td>${name === "dbus" ? "DBU" : `Money (${data.currency || "list price"})`}</td>
-          <td class="num">${number(l.limit)}</td><td class="num">${number(l.month_to_date)}</td>
-          <td class="num">${number(l.forecast)}</td><td class="num">${number(l.used_percent)}%</td>
-          <td><${BudgetState} state=${l.state} /></td></tr>`)}</tbody></table>
+      <${Table} data-test="budget-table" rows=${limits.map(([name, l]) => ({ name, ...l }))} rowKey=${(l) => l.name} rowProps=${(l) => ({ "data-limit": l.name })} columns=${[
+        { key: "name", label: "Limit", render: (l) => dbuName(l.name, data.currency) },
+        { key: "limit", label: "Budget", num: true, render: (l) => number(l.limit) },
+        { key: "month_to_date", label: "Month to date", num: true, render: (l) => atLeast(l, number(l.month_to_date)) },
+        { key: "forecast", label: "Forecast", num: true, render: (l) => atLeast(l, number(l.forecast)) },
+        { key: "used", label: "Used", num: true, render: (l) => atLeast(l, number(l.used_percent) + "%") },
+        { key: "state", label: "State", render: (l) => (measured(l.name) ? html`<${BudgetState} state=${l.state} />` : html`<${Tag}>not measured<//>`) },
+      ]} />
       <p class="note">${b.month}: day ${b.elapsed_days} of ${b.days_in_month}. The forecast is month to date divided by the elapsed days, times the days in the month.</p>
-      ${limits.map(([name]) => html`<${Chart} key=${name} option=${burnOption(data, name)} test=${"burn-" + name}
+      ${limits.filter(([name]) => measured(name)).map(([name]) => html`<${Chart} key=${name} build=${() => burnOption(data, name)} test=${"burn-" + name}
         label=${`Burn-down of the ${name === "dbus" ? "DBU" : "money"} budget: remaining per day and forecast to month end.`} />`)}`}
   </div>`;
 }
 
 function Reads({ data }) {
   const r = data.portal_reads;
-  return html`<div data-test="reads">
+  const billed = r.warehouse_dbus > 0;
+  return html`<div data-test="reads" class="stack">
     <p>This portal issued <strong data-test="statements">${r.statements}</strong> statements on warehouse <code>${r.warehouse}</code> so far.
-      The warehouse itself spent <strong data-test="warehouse-dbus">${number(r.warehouse_dbus)} DBU</strong>
-      (${money(r.warehouse_cost, r.warehouse_currency)}) in this window.</p>
-    <p class="note">${r.note}</p>
-    <details><summary>The SQL this screen runs (values travel as named parameters)</summary>
-      ${data.statements.map((s) => html`<h3>${s.name}</h3><pre><code>${s.sql}</code></pre>`)}</details>
+      ${billed ? html` The warehouse itself spent <strong data-test="warehouse-dbus">${number(r.warehouse_dbus)} DBU</strong>
+        ${` (${money(r.warehouse_cost, r.warehouse_currency)})`} in this window.` : data.jobs ? " No usage of the warehouse is billed in this window yet." : null}</p>
+    ${data.statements.length ? html`<p class="note">${r.note}</p>
+      <details><summary>The SQL this screen runs (values travel as named parameters)</summary>
+        ${data.statements.map((s) => html`<h3>${s.name}</h3><${CodeBlock} text=${s.sql} />`)}</details>` : null}
   </div>`;
+}
+
+// How many of the jobs with usage the table holds, and of how many jobs.
+function consumers(data) {
+  const shown = data.by_job.length;
+  const count = data.jobs_with_usage > shown ? `${shown} of ${data.jobs_with_usage} jobs with usage` : `${plural(shown, "job")} with usage`;
+  return `${count}${data.capped ? ` among the ${data.cap} read` : ""}, costliest first${moneyCut(data) ? "; money is at least what it shows" : ""}`;
 }
 
 export function CostsView({ data }) {
-  return html`<div class="costs" data-test="costs">
-    <section class="card">
-      <dl class="facts">
-        <dt>Profile</dt><dd data-test="profile">${data.profile}</dd>
-        <dt>Jobs</dt><dd data-test="scope">${data.bundle ? `bundle ${data.bundle}` : "every job the profile sees"} · ${data.jobs} jobs${data.capped ? ` (first ${data.cap})` : ""}</dd>
-        <dt>Window</dt><dd>${data.since} to ${data.today}</dd>
-      </dl>
-      <${Kpis} data=${data} />
+  return html`<div class="stack" data-test="costs">
+    <${Facts} inline items=${[
+      ["Profile", data.profile, { "data-test": "profile" }],
+      ["Jobs", `${data.bundle ? `bundle ${data.bundle}` : "every job the profile sees"} · ${data.capped ? `more than ${data.jobs} jobs, ${data.jobs} read` : plural(data.jobs, "job")}`, { "data-test": "scope" }],
+      ["Window", `${data.since} to ${data.today}`],
+    ]} />
+    ${data.jobs === 0 ? html`<${Card}><${Empty} title="No job to measure" text="No job of this project was found, so no spend or budget was read." /><//>` : html`
+      <${Figures} data=${data} />
       <${Notes} data=${data} />
-    </section>
-    <section class="card"><h2>Spend per day</h2>
-      ${data.daily.length ? html`<${Chart} option=${dailyOption(data)} test="daily-chart"
-        label=${`Spend per day over ${data.daily.length} days.`} /><${DailyTable} data=${data} />` : html`<p class="note" data-test="no-daily">No usage in this window.</p>`}
-    </section>
-    <section class="card"><h2>Top consumers</h2><${TopConsumers} data=${data} /></section>
-    <section class="card"><h2>Wasted runs</h2><${Wasted} data=${data} /></section>
-    <section class="card"><h2>Budget</h2><${Budget} data=${data} /></section>
-    <section class="card"><h2>Cost of these reads</h2><${Reads} data=${data} /></section>
+      <${Card} title="Spend per day" note=${data.currency ? `list price in ${data.currency}` : "DBU"}><${Daily} data=${data} /><//>
+      <${Card} flush title="Top consumers" note=${consumers(data)}><${TopConsumers} data=${data} /><//>
+      <${Card} flush title="Failed runs" note=${(data.wasted_capped ? `the latest ${data.wasted.length} failed runs` : "failed runs and what they burned") + (data.capped ? ` · of the ${data.cap} jobs read` : "")}><${Wasted} data=${data} /><//>
+      <${Card} title="Budget" note="current month"><${Budget} data=${data} /><//>`}
+    <${Card} title="Cost of these reads"><${Reads} data=${data} /><//>
   </div>`;
 }
 
-export default function CostsScreen({ panel, tick }) {
+export default function CostsScreen({ panel, view, tick }) {
   const [days, setDays] = useState(30);
   const [fresh, setFresh] = useState(0);
   const base = `/api/panels/${encodeURIComponent(panel.id)}/overview?days=${days}`;
   const overview = useResource(fresh ? `${base}&fresh=1&n=${fresh}` : base, tick);
   const data = overview.data;
-  return html`<div>
-    <div class="toolbar costs">
-      <label>Window <select data-test="window" value=${days} onChange=${(e) => setDays(Number(e.target.value))}>
-        ${WINDOWS.map(([n, text]) => html`<option value=${n}>${text}</option>`)}</select></label>
-      <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(fresh + 1)}>Read again</button>
-      ${data ? html`<span class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</span>` : null}
-    </div>
+  return html`<div class="stack costs">
+    <${PageHead} panel=${panel} view=${view} lead="DBU spend and list-price cost of the project's jobs, from the billing system tables."
+      actions=${html`<${Segmented} label="Window" options=${WINDOWS} value=${days} onPick=${setDays} data-test="window" />
+        <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(fresh + 1)}>Read again</button>`} />
+    ${data ? html`<p class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</p>` : null}
     <${ResourceView} resource=${overview}>${(found) => html`<${CostsView} data=${found} />`}<//>
   </div>`;
 }

@@ -1,0 +1,15 @@
+/* The quality screen's own rules, linked by quality.js (the portal's content security policy allows no inline style). */
+.quality .kpi-row { grid-template-columns: repeat(auto-fit, minmax(155px, 1fr)); }
+.quality .kpi-value { font-size: 26px; }
+.quality .pad { padding: 10px 16px; }
+.quality .ref { display: block; }
+.quality code { overflow-wrap: anywhere; }
+.quality .split-main > .card { overflow-x: auto; }
+.quality .table th, .quality .table td { padding-left: 10px; padding-right: 10px; }
+.quality .table th:first-child, .quality .table td:first-child { padding-left: 16px; }
+.quality .evidence { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
+.quality .evidence-head { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.quality .gap {
+  display: flex; flex-direction: column; gap: 10px; padding: 10px 12px; border-radius: var(--radius-md); background: var(--attention-bg);
+  color: var(--attention-fg);
+}
