@@ -231,6 +231,57 @@ def test_a_run_that_reaches_the_start_of_a_cut_series_is_a_floor(
     expect(session.page.locator("[data-test=latest-reading]")).to_contain_text("at least 2 judged periods in a row")
 
 
+# ---- the scale of the limits -----------------------------------------------------------------------------------------
+
+KS = {"model": "churn", "model_version": "3", "monitoring_period": "2026-01", "metric": "ks",
+      "family": "discrimination", "value": 0.32, "direction": "lower", "green_limit": -0.15, "red_limit": -0.3,
+      "light": "yellow", "limit_kind": "relative", "limit_reference": "development",
+      "compared_value": "-0.2"}  # fmt: skip
+CONTROL = {"metric": "gini", "limit_kind": "control", "limit_reference": "", "direction": "both", "green_limit": 2,
+           "red_limit": 3, "light": "red"}  # fmt: skip
+NOT_STORED = "the judged value was not stored"
+RULE_KS = "green from -0.15 · red below -0.3"
+
+
+@pytest.mark.parametrize(
+    ("fields", "value", "rule"),
+    [
+        ({}, "-0.2 relative change from development · measured 0.32", RULE_KS),
+        ({"limit_reference": "out_of_time"}, "-0.2 relative change from out of time · measured 0.32", RULE_KS),
+        (
+            {**CONTROL, "compared_value": 3.4},
+            "3.4 standard deviations from the baseline mean · measured 0.32",
+            "green within 2 · red beyond 3",
+        ),
+        # the judged value was not stored: an infinite distance, a missing baseline or a table older than the column
+        (
+            {**CONTROL, "compared_value": None},
+            "0.32 as measured",
+            f"green within 2 · red beyond 3 in standard deviations from the baseline mean; {NOT_STORED}",
+        ),
+        (
+            {"compared_value": None, "value": None, "light": "no_data"},
+            "—",
+            f"{RULE_KS} in relative change from development; {NOT_STORED}",
+        ),
+        ({"limit_kind": "absolute", "green_limit": 0.4, "red_limit": 0.3, "compared_value": 0.32}, "0.32",
+         "green from 0.4 · red below 0.3"),
+        ({"limit_kind": None, "green_limit": 0.4, "red_limit": 0.3, "compared_value": None}, "0.32",
+         "green from 0.4 · red below 0.3"),
+        ({"limit_kind": "", "green_limit": None, "red_limit": None, "light": "no_rule"}, "0.32", "no rule"),
+    ],
+)  # fmt: skip
+def test_the_model_overview_shows_a_metric_on_the_scale_of_its_limits(  # noqa: PLR0913, PLR0917 - a fixture and a case
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], value: str, rule: str
+) -> None:
+    _serve(harness.model, [{**KS, **fields}], monkeypatch)
+    _open(session, harness, "model")
+    cells = session.page.locator("[data-test=metrics] tbody tr td")
+    expect(cells.nth(1)).to_have_text(value, use_inner_text=True)
+    expect(cells.nth(4)).to_have_text(rule, use_inner_text=True)
+    assert session.console == []
+
+
 # ---- the numbers -----------------------------------------------------------------------------------------------------
 
 FIGURE = "async ([v, beside]) => (await import('/static/js/format.js')).figure(v, beside)"
