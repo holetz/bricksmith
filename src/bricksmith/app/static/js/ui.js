@@ -2,14 +2,67 @@
 import { html, useState, useEffect, useRef, useCallback, useMemo } from "./lib.js";
 import { api } from "./api.js";
 import {
-  label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, tone, symbol, words,
+  label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, tone, words, figure,
 } from "./format.js";
 
-// A status as a symbol and a word: colour is never the only signal.
-export function Badge({ value }) {
-  const kind = tone(value);
-  return html`<span class=${"badge " + kind} data-status=${String(value)}>
-    <span aria-hidden="true">${symbol(value)}</span>${words(value)}</span>`;
+// A status as a word on its own colour: colour is never the only signal. `square` is the tag of a queue row.
+export function Badge({ value, square, text }) {
+  return html`<span class=${"badge " + tone(value) + (square ? " kind" : "")} data-status=${String(value)}>${text || words(value)}</span>`;
+}
+
+// A light beside a name, with its word for a screen reader.
+export function Dot({ value }) {
+  return html`<span class=${"dot " + tone(value)} title=${words(value)}><span class="sr-only">${words(value)}</span></span>`;
+}
+
+// A measured value on the colour of its light.
+export function Value({ value, light }) {
+  return html`<span class=${"value " + tone(light)} title=${light ? words(light) : null}>${figure(value)}</span>`;
+}
+
+const ICONS = {
+  catalog: "M5 6c0-1.7 3.1-3 7-3s7 1.3 7 3v12c0 1.7-3.1 3-7 3s-7-1.3-7-3zM5 6c0 1.7 3.1 3 7 3s7-1.3 7-3",
+  schema: "M4 4h16v16H4zM4 9h16M10 9v11",
+  table: "M3 5h18v14H3zM3 10h18M3 14.5h18M9 5v14",
+  column: "M10 4h4v16h-4z",
+  search: "M11 18a7 7 0 1 0 0-14 7 7 0 0 0 0 14zM20 20l-4-4",
+};
+export function Icon({ name, size = 15 }) {
+  return html`<svg class="icon" width=${size} height=${size} viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d=${ICONS[name]} /></svg>`;
+}
+
+// Where the page is: `items` is [{ text, href?, testid? }], the last one the current page.
+export function Crumbs({ items }) {
+  return html`<nav class="crumbs" aria-label="Breadcrumb">${items.map((item, i) => html`
+    ${i ? html`<span aria-hidden="true">›</span>` : null}
+    ${i === items.length - 1 ? html`<strong aria-current="page">${item.text}</strong>`
+      : item.href ? html`<a href=${item.href} data-test=${item.testid}>${item.text}</a>` : html`<span>${item.text}</span>`}`)}</nav>`;
+}
+
+export function PageHead({ crumbs, title, lead, actions }) {
+  return html`<${Crumbs} items=${crumbs} />
+    <header class="page-head"><div class="page-title"><h1>${title}</h1>${lead ? html`<p>${lead}</p>` : null}</div>
+      ${actions ? html`<div class="page-actions">${actions}</div>` : null}</header>`;
+}
+
+export function Kpi({ label: name, value, unit, tone: ink, testid }) {
+  return html`<div class="kpi" data-test=${testid}><span class="kpi-label">${name}</span>
+    <span class="kpi-line"><span class=${"kpi-value" + (ink ? " ink-" + ink : "")}>${value}</span>
+      ${unit ? html`<span class="kpi-unit">${unit}</span>` : null}</span></div>`;
+}
+
+// One choice among a few, as joined buttons (`Segmented`) or as pills (`Chips`); `options` is [{ value, text, testid? }].
+export function Segmented({ options, value, onChange, label: name, chips, testid }) {
+  return html`<div class=${chips ? "chips" : "segmented"} role="group" aria-label=${name} data-test=${testid}>
+    ${options.map((o) => html`<button type="button" aria-pressed=${o.value === value} data-test=${o.testid} data-value=${o.value}
+      onClick=${() => onChange(o.value)}>${o.text}</button>`)}</div>`;
+}
+
+export function Facts({ items, inline }) {
+  const shown = items.filter(([, value]) => value !== undefined && value !== null && value !== "");
+  return html`<dl class=${"facts" + (inline ? " facts-inline" : "")}>
+    ${shown.map(([name, value]) => html`<div><dt>${name}</dt><dd>${value}</dd></div>`)}</dl>`;
 }
 
 export function Skeleton() {
@@ -39,20 +92,26 @@ export function useResource(path, tick, pick) {
   return { ...state, reload: () => load(true) };
 }
 
-// A titled card whose body waits behind a skeleton and shows its own error.
-export function Block({ title, resource, children, testid, actions }) {
-  const waiting = resource && resource.loading && !resource.data;
-  return html`<section class="card" data-test=${testid}>
-    <header><h3>${title}</h3>${actions || null}</header>
-    ${waiting ? html`<${Skeleton} />`
-      : resource && resource.error && !resource.data ? html`<div class="block-error" role="alert">${resource.error}</div>`
-      : children}
+// What a resource shows in place of its content: a skeleton while it loads, the server's message when it failed, or null.
+export function pending(resource) {
+  if (!resource || resource.data) return null;
+  if (resource.loading) return html`<${Skeleton} />`;
+  return resource.error ? html`<div class="block-error" role="alert">${resource.error}</div>` : null;
+}
+
+// A titled card whose body waits behind a skeleton and shows its own error. `flush` lets a table touch the edges;
+// `note` is quiet text beside the title and `actions` sit at the right.
+export function Block({ title, note, resource, children, testid, actions, flush, kind }) {
+  return html`<section class=${"card" + (flush ? " card-flush" : "") + (kind ? " " + kind : "")} data-test=${testid}>
+    ${title ? html`<header><h2>${title}</h2>${note ? html`<span class="note">${note}</span>` : null}
+      ${actions ? html`<span class="end tags">${actions}</span>` : null}</header>` : null}
+    ${pending(resource) || children}
   </section>`;
 }
 
 export function Cell({ column, value }) {
   if (value === null || value === undefined || value === "") return html`<td></td>`;
-  if (isStatus(column)) return html`<td><${Badge} value=${value} /></td>`;
+  if (isStatus(column)) return html`<td><${Badge} value=${value} square=${true} /></td>`;
   if (isDateTime(column) || isDateOnly(column)) {
     return html`<td><time datetime=${String(value)} title=${String(value)}>${show(column, value)}</time></td>`;
   }
@@ -67,8 +126,8 @@ const order = (a, b) => {
   return String(x).localeCompare(String(y));
 };
 
-// A table with labelled, optionally sortable headers; `lead` and `trail` add a first and a last cell to each row.
-export function Table({ columns, rows, onPick, sortable, lead, trail, testid, empty }) {
+// A table with labelled, optionally sortable headers; `cells` draws a column its own way, `heads` names one its own way and `trail` adds a last cell.
+export function Table({ columns, rows, onPick, sortable, cells = {}, heads = {}, trail, testid, empty }) {
   const [sort, setSort] = useState({ column: "", dir: 1 });
   const sorted = useMemo(() => {
     if (!sort.column) return rows;
@@ -79,15 +138,13 @@ export function Table({ columns, rows, onPick, sortable, lead, trail, testid, em
   if (!rows.length) return html`<div class="empty" data-test=${testid}>${empty || "Nothing to show."}</div>`;
   return html`<div class="table-wrap"><table data-test=${testid}>
     <thead><tr>
-      ${lead ? html`<th><span class="subtle">Pick</span></th>` : null}
       ${columns.map((column) => html`<th aria-sort=${sort.column === column ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
-        ${sortable ? html`<button type="button" onClick=${() => flip(column)}>${label(column)}${mark(column)}</button>`
-          : label(column)}</th>`)}
-      ${trail ? html`<th></th>` : null}
+        ${sortable ? html`<button type="button" onClick=${() => flip(column)}>${heads[column] || label(column)}${mark(column)}</button>`
+          : heads[column] || label(column)}</th>`)}
+      ${trail ? html`<td></td>` : null}
     </tr></thead>
     <tbody>${sorted.map((row, index) => html`<tr key=${index} class=${onPick ? "pick" : ""} onClick=${onPick ? () => onPick(row) : null}>
-      ${lead ? lead(row) : null}
-      ${columns.map((column) => html`<${Cell} column=${column} value=${row[column]} />`)}
+      ${columns.map((column) => (cells[column] ? html`<td>${cells[column](row)}</td>` : html`<${Cell} column=${column} value=${row[column]} />`))}
       ${trail ? trail(row) : null}
     </tr>`)}</tbody>
   </table></div>`;

@@ -6,7 +6,7 @@ export const LABELS = {
   valid_until: "Valid until", message: "Message", started_at: "Started", finished_at: "Finished", gate: "Gate",
   latest_period: "Latest period", mark: "Mark", reason: "Reason", author: "Author", kind: "Kind", key: "Key",
   body: "Value", effective_from: "Effective from", change_id: "Change", direction: "Direction",
-  created_at: "Created", pending: "Pending",
+  created_at: "Created", pending: "Pending", domain: "Domain", criticality: "Criticality", owner: "Owner",
 };
 
 export const label = (column) =>
@@ -38,6 +38,19 @@ export function localDate(day) {
   return Number.isNaN(date.getTime()) ? String(day) : date.toLocaleDateString(undefined, { timeZone: "UTC" });
 }
 
+// "3 min ago", "5 h ago", "2 d ago" from an ISO time; "" when it is none.
+export function ago(iso) {
+  const at = Date.parse(iso || "");
+  if (Number.isNaN(at)) return "";
+  const s = Math.max(0, Math.round((Date.now() - at) / 1000));
+  if (s < 90) return `${s} s ago`;
+  if (s < 5400) return `${Math.round(s / 60)} min ago`;
+  if (s < 172_800) return `${Math.round(s / 3600)} h ago`;
+  return `${Math.round(s / 86_400)} d ago`;
+}
+
+export const plural = (n, one, many = one + "s") => `${n} ${n === 1 ? one : many}`;
+
 export function show(column, value) {
   if (empty(value)) return "";
   if (isDateTime(column)) return localDateTime(value);
@@ -49,12 +62,17 @@ const TONES = {
   red: "red", yellow: "yellow", green: "green", critical: "red", high: "red", warning: "yellow", medium: "yellow",
   open: "red", ok: "green", success: "green", closed: "green", pending: "pending",
 };
-const SYMBOLS = { red: "▲", yellow: "◆", green: "●", pending: "○" };
+// The one vocabulary of a light, whichever monitor wrote it: the word carries the meaning, the colour repeats it.
+const WORDS = { red: "Critical", yellow: "Attention", warning: "Attention", green: "Up to date", no_rule: "No rule" };
 
 export const tone = (value) => TONES[String(value).toLowerCase()] || "";
-export const symbol = (value) => SYMBOLS[tone(value)] || "•";
-export const words = (value) => String(value).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+export const words = (value) =>
+  WORDS[String(value).toLowerCase()] || String(value).replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 
 // A period of any monitor's series point.
 export const periodOf = (point) => point.period ?? point.monitoring_period;
 export const finite = (value) => !empty(value) && Number.isFinite(Number(value));
+
+// A measured value short enough for a tag, with the decimal point the charts and the exports use; a dash when there is none.
+export const figure = (value) =>
+  finite(value) ? Number(Number(value).toPrecision(4)).toLocaleString("en", { maximumFractionDigits: 4 }) : "—";
