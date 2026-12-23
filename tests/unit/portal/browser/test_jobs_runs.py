@@ -33,8 +33,10 @@ from tests.unit.portal.test_portal_runplan import (
     TASKS,
     WEIGH,
     began,
+    ended,
     log_run,
     plan_of,
+    two_workers,
     write_tasks,
 )
 from tests.unit.portal.test_portal_runs import START, TRACE, write_log
@@ -531,3 +533,77 @@ def test_a_plan_read_that_fails_is_said_and_the_run_stays(page: Page, jobs_runs_
     page.page.unroute("**/api/panels/runs/plan*")
     page.page.click("[data-test=refresh]")
     expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
+
+
+def test_the_timeline_shows_a_lane_per_worker_and_the_plan_as_its_other_view(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    log_run(project, "w1", plan_of(project).fingerprint, two_workers("shed-1", "shed-2"), start=START)
+    page.sign_in("#/runs/w1")
+    card = page.page.locator("[data-test=timeline-card]")
+    expect(card.locator("h2")).to_have_text("Workers")
+    lanes = card.locator("[data-lane]")
+    expect(lanes).to_have_count(2)
+    first, second = lanes.first, lanes.last
+    expect(first.locator("[data-test=lane-class]")).to_have_text("large")
+    expect(second.locator("[data-test=lane-class]")).to_have_text("class not recorded")
+    expect(first.locator("[data-test=idle]")).to_have_text("40s")
+    expect(first.locator("svg")).to_have_attribute(
+        "aria-label",
+        f"shed-1: {SOAK} succeeded, 5s to 1m 40s; {SPROUT} succeeded, 1m 50s to 2m 50s; "
+        f"{HARVEST} succeeded, 3m 20s to 4m 0s",
+    )
+    expect(card.locator("[data-test=critical-path]")).to_contain_text("◆ Critical path")
+    expect(card.locator("[data-test=no-lanes]")).to_have_count(0)
+    page.shot("runs-workers")
+    card.locator("[data-test=timeline-view] [data-value=plan]").click()
+    expect(card.locator("h2")).to_have_text("Plan versus actual")
+    expect(card.locator("[data-test=timeline] canvas")).to_be_visible()
+    expect(lanes).to_have_count(0)
+    page.page.click("[data-test=refresh]")
+    expect(card.locator("h2")).to_have_text("Plan versus actual")  # a refresh keeps the view a person chose
+    page.shot("runs-workers-plan")
+    assert page.console == []
+
+
+def test_one_worker_a_running_task_and_a_task_with_no_worker(page: Page, jobs_runs_served: Portal) -> None:
+    steps = [
+        began(0, "a", "shed-1"), ended(60, "a", 60.0), began(60, "b"), ended(80, "b", 20.0), began(90, "c", "shed-1"),
+        began(95, "d", "shed-1"), began(400, "d", "shed-2"),
+    ]  # fmt: skip
+    log_run(jobs_runs_served.project, "w2", "", steps, start=START + timedelta(hours=2, minutes=50))
+    page.sign_in("#/runs")
+    card = page.page.locator("[data-test=timeline-card]")
+    expect(card.locator("[data-lane]")).to_have_count(2)
+    expect(card.locator("[data-test=unplaced]")).to_have_text(
+        "1 task started with no worker in the log, so not every task is on a lane."
+    )
+    expect(card.locator("[data-test=timeline-legend]")).to_contain_text("taken over by another worker")
+    expect(card.locator(".lane-axis")).to_contain_text("now")
+    expect(card.locator("[data-lane='shed-1'] svg")).to_have_attribute(
+        "aria-label", re.compile("c running, 1m 30s to now")
+    )
+    expect(card.locator("[data-test=critical-path]")).to_contain_text("the run log holds no plan fingerprint")
+    page.shot("runs-workers-partial")
+    assert page.console == []
+
+
+@pytest.mark.parametrize(
+    ("run_id", "why"),
+    [
+        ("r2", "The log does not name the worker of any task of this run, so there is no view by worker."),
+        ("q7", "A trace file does not name the worker of a task, so there is no view by worker."),
+        ("w0", "No task of this run has started, so there is no view by worker."),
+    ],
+)
+def test_a_run_with_no_worker_offers_the_plan_only_and_says_why(
+    page: Page, jobs_runs_served: Portal, run_id: str, why: str
+) -> None:
+    log_run(jobs_runs_served.project, "w0", "", [], start=START - timedelta(hours=9))
+    page.sign_in(f"#/runs/{run_id}")
+    card = page.page.locator("[data-test=timeline-card]")
+    expect(card.locator("h2")).to_have_text("Plan versus actual")
+    expect(card.locator("[data-test=no-lanes]")).to_have_text(why)
+    expect(card.locator("[data-test=timeline-view]")).to_have_count(0)

@@ -56,6 +56,7 @@ from tests.unit.portal.test_portal_jobsource import NOW as JOBS_NOW
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
 from tests.unit.portal.test_portal_models import CHURN, SCOPE, FakeClient, fake_client
 from tests.unit.portal.test_portal_portfolio import NODES
+from tests.unit.portal.test_portal_runplan import log_run, plan_of, two_workers, write_tasks
 from tests.unit.portal.test_portal_runs import START, TRACE, write_log
 from tests.unit.portal.test_portal_tasks import FakeWork
 
@@ -89,7 +90,7 @@ ROUTES: dict[str, tuple[str, ...]] = {
     ),
     "quality": ("",),
     "jobs": ("",),
-    "runs": ("",),
+    "runs": ("", "w1"),
     "costs": ("",),
     "bi": ("", "models"),
     "genie": ("", "conversations"),
@@ -243,6 +244,9 @@ def _write_project(project: Path) -> dict[str, Any]:
     write_log(project)
     log = next(p for p in project.rglob("*.jsonl"))
     log.write_text(log.read_text(encoding="utf-8").replace('"clean"', json.dumps(stretch("clean", glue="_"))), "utf-8")
+    write_tasks(project)
+    workers = two_workers(stretch("potting-shed", glue="-"), stretch("cold-frame", glue="-"))
+    log_run(project, "w1", plan_of(project).fingerprint, workers, start=START - timedelta(hours=3))
     (project / TRACES).mkdir(parents=True, exist_ok=True)
     (project / TRACES / "q7.json").write_text(json.dumps(TRACE), encoding="utf-8")
     evidence = [{**e, "ref": ref} if e["ref"] == "sales_fresh" else e for e in QUALITY["evidence"]]

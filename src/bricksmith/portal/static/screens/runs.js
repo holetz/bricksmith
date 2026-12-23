@@ -1,9 +1,9 @@
-// The "runs" screen: a run of the history, one key figure per task state, the plan-versus-actual timeline (ECharts)
-// with the critical path, and a filterable task table beside the chosen task's detail. Status is always a word and a
+// The "runs" screen: a run of the history, one key figure per task state, the timeline in two views (one lane per worker,
+// and the plan against the actual run, drawn by ECharts) with the critical path, and a filterable task table beside the chosen task's detail. Status is always a word and a
 // symbol; the critical path is marked "◆" and listed in text, so nothing depends on colour.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
-  Select, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
+  Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
@@ -21,6 +21,7 @@ const WORDS = {
 };
 // The fill of a task's bar: the kit's class in the legend, the same token on the canvas.
 const FILL = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent", blocked: "fill-attention" };
+const LANE_FILL = { ...FILL, "taken-over": "fill-outline" };
 const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };
 
 export function TaskState({ state }) {
@@ -107,6 +108,55 @@ function Timeline({ run }) {
     `${run.trace.tasks.map((t) => `${t.id} ${t.state}`).join(", ")}; critical path ${run.critical_path ? run.critical_path.join(" then ") || "none" : "not known"}.`;
   if (!window.echarts) return html`<p class="note" data-test="no-chart">The chart library did not load; the table below has every task.</p>`;
   return html`<div ref=${host} class="chart" data-test="timeline" role="img" aria-label=${label}></div>`;
+}
+
+// How a run's time is divided on the axis of the worker view.
+const TICKS = [0, 1, 2, 3, 4, 5, 6];
+
+// One lane per process that ran a task: its class, its tasks in order and its idle time between them.
+function Lanes({ run }) {
+  const { rows } = run.lanes;
+  const end = Math.max(1, run.elapsed ?? 0, ...rows.flatMap((lane) => lane.tasks.map((t) => t.end)));
+  const said = (t) => `${t.id} ${t.state.replace("-", " ")}, ${seconds(t.start)} to ${t.state === "running" ? "now" : seconds(t.end)}`;
+  return html`<div class="lanes" data-test="lanes">
+    <div class="lane-row lane-axis" aria-hidden="true"><span></span>
+      <span class="lane-ticks">${TICKS.map((n) => html`<span>${n === 6 && run.state === "running" ? "now" : seconds((end * n) / 6)}</span>`)}</span>
+      <span class="lane-idle">Idle between tasks</span></div>
+    ${rows.map((lane) => html`<div class="lane-row" key=${lane.process} data-lane=${lane.process}>
+      <span class="lane-name"><strong title=${lane.process}>${lane.process}</strong><span class="note" data-test="lane-class">${lane.worker_class || "class not recorded"}</span></span>
+      <svg class="lane" role="img" width="100%" height=${lane.tracks * 26} aria-label=${`${lane.process}: ${lane.tasks.map(said).join("; ")}`}>
+        <rect class="lane-bed" width="100%" height=${lane.tracks * 26} rx="4" />
+        ${lane.tasks.map((t) => html`<rect class=${`lane-task ${LANE_FILL[t.state] || "fill-neutral"}`} data-lane-task=${t.id} data-state=${t.state}
+          x=${`${(t.start / end) * 100}%`} y=${t.track * 26 + 3} width=${`${Math.max(0.3, ((t.end - t.start) / end) * 100)}%`} height="20" rx="3"><title>${said(t)}</title></rect>`)}</svg>
+      <span class="lane-idle"><span class="sr-only">Idle between tasks: </span><span data-test="idle">${seconds(lane.idle)}</span></span></div>`)}
+  </div>`;
+}
+
+// Why a run has no view by worker.
+function noLanes(run) {
+  if (run.origin !== "run log") return "A trace file does not name the worker of a task, so there is no view by worker.";
+  return run.lanes.unplaced ? "The log does not name the worker of any task of this run, so there is no view by worker."
+    : "No task of this run has started, so there is no view by worker.";
+}
+
+// The timeline of the run: by worker when the log names them, or the plan against what happened.
+function TimelineCard({ run, looking }) {
+  const [picked, setPicked] = useState("");
+  const { rows, unplaced } = run.lanes;
+  const byWorker = rows.length > 0 && picked !== "plan";
+  const states = byWorker ? rows.flatMap((lane) => lane.tasks.map((t) => t.state))
+    : run.trace.tasks.filter((t) => t.actual_start !== null).map((t) => t.state);
+  const drawn = [...TASK_STATES, "taken-over"].filter((state) => states.includes(state)).map((state) => [LANE_FILL[state] || "fill-neutral",
+    state === "taken-over" ? "taken over by another worker; when it stopped is not recorded" : WORDS[state].toLowerCase()]);
+  const outline = ["fill-outline", run.critical_path ? "planned" : "planned duration, from the actual start"];
+  return html`<${Card} title=${byWorker ? "Workers" : "Plan versus actual"} data-test="timeline-card"
+      actions=${rows.length ? html`<${Segmented} label="Timeline view" data-test="timeline-view" value=${byWorker ? "lanes" : "plan"} onPick=${setPicked}
+        options=${[["lanes", "By worker"], ["plan", "Against the plan"]]} />` : null}>
+      <p class="note path" data-test="critical-path">${pathWords(run, looking)}</p>
+      ${byWorker ? html`<${Lanes} run=${run} />` : html`<${Timeline} run=${run} />`}
+      <${Legend} data-test="timeline-legend" items=${byWorker ? drawn : [outline, ...drawn]} />
+      ${rows.length ? null : html`<p class="note" data-test="no-lanes">${noLanes(run)}</p>`}
+      ${byWorker && unplaced ? html`<p class="note" data-test="unplaced">${plural(unplaced, "task")} started with no worker in the log, so not every task is on a lane.</p>` : null}<//>`;
 }
 
 // How long a task ran, or has been running in a run that is still going.
@@ -205,8 +255,6 @@ function Tasks({ run }) {
 }
 
 function RunDetail({ run, looking }) {
-  const tasks = run.trace.tasks;
-  const drawn = TASK_STATES.filter((state) => tasks.some((t) => t.state === state && t.actual_start !== null));
   return html`
     <${KpiRow} data-test="figures">${TASK_STATES.map((state) => {
       const count = countOf(run, state);
@@ -216,9 +264,7 @@ function RunDetail({ run, looking }) {
     ${run.stuck.length ? html`<${DecisionStrip} data-test="stuck" kicker="Stuck"
       title=${`${plural(run.stuck.length, "running task")} past twice the planned duration`}
       text=${run.stuck.map((s) => `${s.task_id}: ${seconds(s.running_seconds)} so far, planned ${seconds(s.expected_seconds)}`).join("; ")} />` : null}
-    <${Card} title="Plan versus actual" note=${html`<span data-test="critical-path">${pathWords(run, looking)}</span>`}>
-      <${Timeline} run=${run} />
-      <${Legend} data-test="timeline-legend" items=${[["fill-outline", run.critical_path ? "planned" : "planned duration, from the actual start"], ...drawn.map((state) => [FILL[state] || "fill-neutral", WORDS[state].toLowerCase()])]} /><//>
+    <${TimelineCard} run=${run} looking=${looking} key=${`time-${run.run_id}`} />
     <${Tasks} run=${run} key=${run.run_id} />`;
 }
 

@@ -9,7 +9,7 @@ import pytest
 
 from bricksmith.context import resolve_context
 from bricksmith.graph.build import load_graph
-from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, RunEvents
+from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, WORKER_STARTED, RunEvents
 from bricksmith.ops.runlog import RunLogSink, RunRecord
 from bricksmith.plan.build import build_plan
 from bricksmith.portal import runplan
@@ -107,6 +107,16 @@ FULL = [
     began(150, HARVEST), ended(170, HARVEST, 20.0), ended(400, WEIGH, 300.0),
     (400, RUN_FINISHED, {"state": "succeeded"}),
 ]  # fmt: skip
+
+
+def two_workers(first: str, second: str) -> list[tuple[int, str, dict[str, Any]]]:
+    """Return the steps of a whole run on two processes, the first one with a class on record."""
+    return [
+        (0, WORKER_STARTED, {"fields": {"worker_id": f"{first}-1a2b", "worker_class": "large"}}),
+        began(5, SOAK, first), ended(100, SOAK, 95.0), began(110, SPROUT, first), began(115, WEIGH, second),
+        ended(170, SPROUT, 60.0), began(200, HARVEST, first), ended(240, HARVEST, 40.0), ended(260, WEIGH, 145.0),
+        (262, RUN_FINISHED, {"state": "succeeded"}),
+    ]  # fmt: skip
 
 
 def ctx_of(project: Path, press: str = "") -> PortalContext:

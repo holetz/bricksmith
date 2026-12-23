@@ -41,6 +41,8 @@ HISTORY = 30
 STUCK_FACTOR = 2.0
 STUCK_FLOOR = timedelta(hours=1)
 RECENT = timedelta(hours=24)
+#: The state of a task on the lane of a worker that lost it to another one.
+TAKEN_OVER = "taken-over"
 #: The plan of a trace file: the edges it holds.
 OWN = RunPlan(MATCHED)
 
@@ -131,6 +133,55 @@ def _ran(entry: Entry) -> str:
     ran = sum(t.state in ("succeeded", "failed") for t in entry.trace.tasks)
     rest = "".join(f" · {count[state]} {state}" for state in ("failed", "blocked") if count[state])
     return f"{ran} of {count['total']} tasks ran{rest}"
+
+
+def _lanes(entry: Entry, elapsed: float | None) -> dict[str, Any]:
+    """Return one lane per process that ran a task: its class, its tasks in order and its idle seconds between them.
+
+    Tasks that overlap on one process sit on different ``track``s of its lane. A task another process took over ends
+    where that one started it (``taken-over``: when the first one stopped is not recorded). ``unplaced`` counts the
+    tasks that started with no process, or at a time nobody can read.
+    """
+    record, origin = entry.record, _instant(entry.started)
+    if record is None:
+        return {"rows": [], "unplaced": 0}
+    held: dict[str, list[dict[str, Any]]] = {}
+    unplaced = {t.task_id for t in record.tasks.values() if t.started and not t.stints}
+    for task in record.tasks.values():
+        starts = [_since(origin, stint.started) for stint in task.stints]
+        for n, (stint, start) in enumerate(zip(task.stints, starts, strict=True)):
+            last = n == len(starts) - 1
+            end = _since(origin, stint.finished) if stint.finished else elapsed if last else starts[n + 1]
+            if start is None or end is None:
+                unplaced.add(task.task_id)
+                continue
+            state = stint.state or (task.state if last else TAKEN_OVER)
+            held.setdefault(stint.process, []).append(
+                {"id": task.task_id, "state": state, "start": start, "end": max(start, end)}
+            )
+    rows = [_lane(process, tasks, record.worker_classes(process)) for process, tasks in held.items()]
+    return {"rows": sorted(rows, key=lambda r: (r["tasks"][0]["start"], r["process"])), "unplaced": len(unplaced)}
+
+
+def _since(origin: datetime | None, when: str) -> float | None:
+    moment = _instant(when)
+    return None if origin is None or moment is None else max(0.0, (moment - origin).total_seconds())
+
+
+def _lane(process: str, tasks: list[dict[str, Any]], classes: list[str]) -> dict[str, Any]:
+    """Return one process's lane: its tasks by start, each on the first track that is free, and the gaps between."""
+    tasks = sorted(tasks, key=lambda t: (t["start"], t["end"]))
+    tracks: list[float] = []
+    idle, busy_until = 0.0, tasks[0]["start"]
+    for task in tasks:
+        free = next((n for n, until in enumerate(tracks) if until <= task["start"]), len(tracks))
+        tracks[free : free + 1] = [task["end"]]
+        task["track"] = free
+        idle += max(0.0, task["start"] - busy_until)
+        busy_until = max(busy_until, task["end"])
+    return {
+        "process": process, "worker_class": ", ".join(classes), "tracks": len(tracks), "idle": idle, "tasks": tasks,
+    }  # fmt: skip
 
 
 def _unread(problems: list[dict[str, str]], skipped: int) -> str:
@@ -322,6 +373,7 @@ class Runs(Panel):
         entry = self._chosen(ctx, query)
         origin = _instant(entry.started)
         record = entry.record
+        elapsed = self._elapsed(entry, origin)
         details = {t.task_id: t for t in record.tasks.values()} if record else {}
         trace, known = entry.trace.to_dict(), entry.plan.known
         if not known:
@@ -329,7 +381,7 @@ class Runs(Panel):
         found = {
             "run_id": entry.trace.run_id, "origin": entry.origin, "state": entry.state(), "started": entry.started,
             "finished": record.finished if record else "",
-            "elapsed": self._elapsed(entry, origin),
+            "elapsed": elapsed, "lanes": _lanes(entry, elapsed),
             "progress": entry.progress(), "unlogged": entry.unlogged, "plan": entry.plan.payload(),
             "critical_path": critical_path(entry.trace) if known else None,
             "stuck": self.stuck(entry), "trace": trace,

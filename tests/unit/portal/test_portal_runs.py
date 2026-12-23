@@ -10,7 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
-from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, RunEvents
+from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, WORKER_STARTED, RunEvents
 from bricksmith.ops.runlog import RunLogSink
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
@@ -259,3 +259,58 @@ def test_the_summary_counts_no_blocked_skipped_or_not_run_task_as_done(tmp_path:
     assert summary.text == "latest m1: failed · 2 of 5 tasks ran · 1 failed · 1 blocked"
     [entry] = _at(0.5).read_runs(_ctx(tmp_path), {})["runs"]
     assert (entry["progress"]["skipped"], entry["progress"]["not-run"]) == (1, 1)
+
+
+def _held(at: int, task: str, process: str) -> tuple[int, str, dict]:
+    return at, TASK_STARTED, {"task_id": task, "attempt": 1, "fields": {"process": process}}
+
+
+def _done(at: int, task: str, state: str = "succeeded") -> tuple[int, str, dict]:
+    return at, TASK_FINISHED, {"task_id": task, "attempt": 1, "state": state, "seconds": 1.0}
+
+
+def test_two_workers_get_a_lane_each_with_their_class_and_idle_time(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w2", START, [
+        (0, RUN_STARTED, {}),
+        (5, WORKER_STARTED, {"fields": {"worker_id": "shed-1-aa", "worker_class": "small"}}),
+        _held(10, "a", "shed-1"), _held(20, "b", "shed-2"), _done(40, "a"), _held(70, "c", "shed-1"),
+        _done(90, "c", "failed"),
+    ])  # fmt: skip
+    found = _at(120 / 3600).read_run(_ctx(tmp_path), {})["lanes"]
+    assert found == {"unplaced": 0, "rows": [
+        {"process": "shed-1", "worker_class": "small", "tracks": 1, "idle": 30.0, "tasks": [
+            {"id": "a", "state": "succeeded", "start": 10.0, "end": 40.0, "track": 0},
+            {"id": "c", "state": "failed", "start": 70.0, "end": 90.0, "track": 0},
+        ]},
+        {"process": "shed-2", "worker_class": "", "tracks": 1, "idle": 0.0, "tasks": [
+            {"id": "b", "state": "running", "start": 20.0, "end": 120.0, "track": 0},
+        ]},
+    ]}  # fmt: skip
+
+
+def test_one_worker_that_overlaps_its_tasks_counts_no_idle_time_twice(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w1", START, [
+        (0, RUN_STARTED, {}), _held(0, "a", "shed-1"), _held(5, "b", "shed-1"), _done(10, "b"), _done(50, "a"),
+        _held(60, "c", "shed-1"), _done(80, "c"), (80, RUN_FINISHED, {"state": "succeeded"}),
+    ])  # fmt: skip
+    [lane] = _at(1).read_run(_ctx(tmp_path), {})["lanes"]["rows"]
+    assert (lane["tracks"], lane["idle"]) == (2, 10.0)
+    assert [(t["id"], t["track"]) for t in lane["tasks"]] == [("a", 0), ("b", 1), ("c", 0)]
+
+
+def test_a_task_taken_over_is_on_both_lanes_and_a_task_with_no_process_on_none(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w3", START, [
+        (0, RUN_STARTED, {}), _held(0, "a", "shed-1"), _held(30, "a", "shed-2"), _done(50, "a"),
+        (50, TASK_STARTED, {"task_id": "b", "attempt": 1}), _done(60, "b"),
+    ])  # fmt: skip
+    found = _at(1).read_run(_ctx(tmp_path), {})["lanes"]
+    assert [(r["process"], r["tasks"][0]["state"], r["tasks"][0]["end"]) for r in found["rows"]] == [
+        ("shed-1", "taken-over", 30.0), ("shed-2", "succeeded", 50.0),
+    ]  # fmt: skip
+    assert found["unplaced"] == 1
+
+
+def test_a_run_with_no_process_and_a_trace_file_have_no_lane(portal_runs_project: Path) -> None:
+    panel, ctx = _at(0.5), _ctx(portal_runs_project)
+    assert panel.read_run(ctx, {"run_id": "r2"})["lanes"] == {"rows": [], "unplaced": 2}
+    assert panel.read_run(ctx, {"run_id": "q7"})["lanes"] == {"rows": [], "unplaced": 0}

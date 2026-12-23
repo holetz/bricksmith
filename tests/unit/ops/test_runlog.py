@@ -16,10 +16,11 @@ from bricksmith.ops.events import (
     TASK_FINISHED,
     TASK_RETRY,
     TASK_STARTED,
+    WORKER_STARTED,
     JsonLinesSink,
     RunEvents,
 )
-from bricksmith.ops.runlog import DEFAULT_PATH, DeltaEvents, RunLogSink, parse_runs, read_runs
+from bricksmith.ops.runlog import DEFAULT_PATH, DeltaEvents, RunLogSink, Stint, parse_runs, read_runs
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -151,3 +152,23 @@ def test_concurrent_emitters_never_interleave_lines(tmp_path: Path) -> None:
     assert log.skipped == 0
     assert len(log.runs) == 8
     assert all(r.state == "failed" for r in log.runs)
+
+
+def test_a_task_keeps_a_stint_per_process_and_a_worker_its_class() -> None:
+    import io  # noqa: PLC0415
+
+    stream = io.StringIO()
+    events = RunEvents(JsonLinesSink(stream), "fp", run_id="q", clock=_clock(datetime(2026, 1, 1, tzinfo=UTC)))
+    events.emit(WORKER_STARTED, fields={"worker_id": "shed-7-ab12", "worker_class": "large"})
+    events.emit(TASK_STARTED, task_id="a", attempt=1, fields={"process": "shed-7"})
+    events.emit(TASK_STARTED, task_id="a", attempt=2, fields={"process": "shed-7"})  # an attempt more, the same stint
+    events.emit(TASK_STARTED, task_id="a", attempt=1, fields={"process": "shed-71"})  # its lease ran out
+    events.emit(TASK_FINISHED, task_id="a", attempt=1, state="succeeded", seconds=1.0)
+    events.emit(TASK_STARTED, task_id="b", attempt=1)
+    run = parse_runs(stream.getvalue().splitlines()).runs[0]
+    at = "2026-01-01T00:00:0{}.000+00:00".format
+    assert run.tasks["a"].stints == [
+        Stint("shed-7", at(1)), Stint("shed-71", at(3), at(4), "succeeded"),
+    ]  # fmt: skip
+    assert (run.tasks["a"].process, run.tasks["b"].stints) == ("shed-7", [])
+    assert (run.worker_classes("shed-7"), run.worker_classes("shed-71"), run.worker_classes("x")) == (["large"], [], [])
