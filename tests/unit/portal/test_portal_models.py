@@ -154,6 +154,7 @@ def test_list_is_capped_and_says_so(monkeypatch: pytest.MonkeyPatch) -> None:
     found = panel(None).list(context(), {})
     assert len(found["models"]) == 1
     assert found["truncated"] is True
+    assert panel(None).summary(context()).text.startswith("only 1 models are listed, ")
 
 
 def test_detail_has_versions_events_and_history() -> None:
@@ -181,7 +182,9 @@ def test_detail_refuses_a_model_outside_the_scopes_or_missing() -> None:
 @pytest.mark.parametrize(
     ("states", "state", "text"),
     [
-        (None, "ok", "2 models, 4 versions: 0 red, 0 yellow"),
+        (None, "ok", "2 models, 4 versions: monitoring not configured or not read"),
+        ({"churn": "ok"}, "ok", "0 red, 0 yellow, 1 with no judged monitoring state"),
+        ({"churn": "unknown"}, "unknown", "0 red, 0 yellow, 2 with no judged monitoring state"),
         ({"churn": "attention"}, "attention", "1 yellow"),
         ({"churn": "attention", "ltv": "critical"}, "critical", "1 red, 1 yellow"),
     ],

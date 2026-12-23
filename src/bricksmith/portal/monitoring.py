@@ -40,6 +40,7 @@ SOURCE = {"stability": "stability monitoring tables", "model": "model monitoring
 ENTITY = {"stability": "dataset", "model": "model"}
 RED = ("red", "critical")
 YELLOW = ("yellow", "warning")
+GREEN = "green"  # the one light that says a rule judged the entity and found it well
 OPEN = ("", "open")
 _BAD = ("critical", "red")  # an alert of this severity waits for a person
 
@@ -149,7 +150,10 @@ def operations(ctx: PortalContext, kind: str) -> Operations:
 
 
 def entities(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Return one row per dataset, or per model version (its latest period), with a ``state`` word for the portal."""
+    """Return one row per dataset, or per model version (its latest period), with a ``state`` word for the portal.
+
+    Only a green light is ``ok``: no rule, no light and a word this code does not know are ``unknown``.
+    """
     if kind == "stability":
         shown = [
             {"name": r.get("dataset"), "status": r.get("status"), "open_alerts": r.get("open_alerts")} for r in rows
@@ -166,7 +170,8 @@ def entities(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         word = str(row["status"] or "").lower()
         errors = row.get("errors")
         failing = isinstance(errors, int | float) and errors > 0
-        row["state"] = "critical" if word in RED else "attention" if word in YELLOW or failing else "ok"
+        judged = "ok" if word == GREEN else "unknown"
+        row["state"] = "critical" if word in RED else "attention" if word in YELLOW or failing else judged
     return shown
 
 
@@ -216,16 +221,23 @@ def _view(name: str, tab: str) -> str:
 
 
 def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
-    """Return the summary: critical on a red entity or a critical alert, attention on a yellow one or a proposal."""
+    """Return the summary: critical on a red entity or a critical alert, attention on a yellow one or a proposal.
+
+    Else ``ok`` when some entity is green, and ``unknown`` when nothing was judged. The entities no rule judged are
+    counted in the text.
+    """
     rows = entities(kind, operations(ctx, kind).status())
     items = waiting(ctx, kind, panel)
     red = sum(r["state"] == "critical" for r in rows)
     yellow = sum(r["state"] == "attention" for r in rows)
     proposals = sum(i.kind == "proposal" for i in items)
     alerts = sum(i.kind == "alert" for i in items)
-    state = "critical" if red or alerts else "attention" if yellow or proposals else "ok"
-    noun = "datasets" if kind == "stability" else "models"
+    unjudged = sum(r["state"] == "unknown" for r in rows)
+    quiet = "ok" if any(r["state"] == "ok" for r in rows) else "unknown"
+    state = "critical" if red or alerts else "attention" if yellow or proposals else quiet
+    noun = "datasets" if kind == "stability" else "model versions"
     text = f"{len(rows)} {noun}: {red} red, {yellow} yellow"
+    text += f", {unjudged} not judged by a rule" if unjudged else ""
     text += f", {alerts} critical alert{'' if alerts == 1 else 's'}" if alerts else ""
     text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
     return Summary(state, len(items), text, source)
