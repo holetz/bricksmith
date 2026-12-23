@@ -418,7 +418,7 @@ tr.pick:hover td { background: var(--surface-2); }
 .node .name { min-width: 0; font-weight: 500; }
 .node .group { font-weight: 700; }
 .node code { font-size: 12px; }
-.node .why { margin-left: auto; padding-left: 8px; font-size: 11px; font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.node .why { flex: none; margin-left: auto; padding-left: 8px; font-size: 11px; font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .node .why.red { color: var(--red-fg); }
 .node .why.yellow { color: var(--yellow-fg); }
 .node .why.quiet { font-weight: 400; }
@@ -435,6 +435,7 @@ tr.pick:hover td { background: var(--surface-2); }
 .inspect .foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .tags { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .reading { display: grid; grid-template-columns: minmax(0, 1fr) 70px 110px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.reading > .btn.link { justify-content: flex-start; }
 .reading > .subtle { font-size: 11px; }
 .reading > span:nth-child(2) { justify-self: start; }
 .alert-line { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.4; }

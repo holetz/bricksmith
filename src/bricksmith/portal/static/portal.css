@@ -18,8 +18,8 @@
   --chrome-faint: var(--design-frame-faint);
   --chrome-count: var(--design-frame-count);
   --chrome-ink: var(--design-frame-ink);
-  --band: var(--design-frame-band);
-  --band-muted: var(--design-frame-band-muted);
+  --chrome-band: var(--design-frame-band);
+  --chrome-band-muted: var(--design-frame-band-muted);
   --scrim: var(--design-frame-scrim);
   --accent-chrome: var(--design-frame-accent);
   --on-accent-chrome: var(--design-frame-on-accent);
@@ -350,6 +350,8 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .table-wide { min-width: 820px; }
 .table th { padding: 10px 12px; background: var(--sunken); color: var(--text); font-size: 12px; font-weight: 700; text-align: left; white-space: nowrap; }
 .table td { padding: 9px 12px; border-top: 1px solid var(--line); vertical-align: middle; overflow-wrap: break-word; }
+/* a name with no space in it wraps, so it never pushes the state beside it out of the card */
+.table td:where(:first-child) { min-width: 120px; overflow-wrap: anywhere; }
 .table th:first-child, .table td:first-child { padding-left: 16px; }
 .table th:last-child, .table td:last-child { padding-right: 16px; }
 .table th.num, .table td.num { text-align: right; }
@@ -377,6 +379,9 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .fill-attention { fill: var(--fill-attention); }
 .fill-critical { fill: var(--fill-critical); }
 .fill-neutral { fill: var(--control); }
+.fill-outline { fill: none; stroke: var(--text); stroke-dasharray: 2 1; }
+.legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; font-size: 11px; color: var(--muted); }
+.legend svg { vertical-align: -1px; }
 .code-block { position: relative; }
 .code-block pre {
   margin: 0; padding: 12px; border-radius: var(--radius-md); background: var(--chrome); color: var(--chrome-text); line-height: 1.5;
@@ -420,7 +425,7 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .state-view code { padding: 1px 5px; border-radius: var(--radius-sm); background: var(--sunken); color: var(--text); }
 .state-title { color: var(--text); font-size: 17px; line-height: 1.3; }
 .state-view .page-actions { margin-top: 4px; }
-.state-strip { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 6px; background: var(--band); color: var(--chrome-ink); }
+.state-strip { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 12px; border-radius: 6px; background: var(--chrome-band); color: var(--chrome-ink); }
 .state-strip .dot { background: var(--chrome-muted); }
 .skeleton { display: flex; flex-direction: column; gap: 12px; }
 .bone { display: block; flex: 1; height: 64px; border-radius: 6px; background: var(--sunken); animation: pulse 1.4s ease-in-out infinite; }

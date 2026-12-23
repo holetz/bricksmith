@@ -11,6 +11,7 @@ from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.fidelity import (
     COVERED,
+    CUT,
     GAPS,
     INK,
     LAYOUT,
@@ -101,7 +102,7 @@ def test_a_screen_fills_the_shell_and_the_assistant_covers_no_control(walker: Pa
     for width in WIDTHS:
         walker.page.set_viewport_size({"width": width, "height": 860})
         open_route(walker, panel, view)
-        found[width] = [item for check in (WIDTH, GAPS, COVERED) for item in walker.page.evaluate(check)]
+        found[width] = [item for check in (WIDTH, GAPS, CUT, COVERED) for item in walker.page.evaluate(check)]
     assert found == {width: [] for width in WIDTHS}
 
 

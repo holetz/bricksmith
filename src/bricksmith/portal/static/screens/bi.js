@@ -3,7 +3,7 @@
 // refresh is a warning. State is always a word and a glyph, never colour alone.
 import {
   html, useState, useResource, ResourceView, api, ago, plural, PageHead, Card, Split, Table, Tabs, FilterBar, SearchField,
-  KpiRow, Kpi, Facts, ErrorState, Behind, atLeast, stylesheet,
+  KpiRow, Kpi, Facts, ErrorState, Behind, Legend, atLeast, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/bi.css");
@@ -124,12 +124,6 @@ function Bars({ history }) {
       <title>${h.status}, ${when(h.started)}</title></rect>`)}</svg>`;
 }
 
-function Legend() {
-  return html`<span class="legend" data-test="legend">Oldest first:
-    ${[["fill-ok", "completed"], ["fill-critical", "failed"], ["fill-accent", "running"], ["fill-neutral", "other"]].map(([fill, word]) => html`<span key=${word}>
-      <svg width="8" height="10" aria-hidden="true"><rect class=${fill} width="6" height="10" rx="1" /></svg> ${word}</span>`)}</span>`;
-}
-
 function ModelDetail({ model }) {
   return html`<${Card} data-test="detail" data-detail=${model.id}>
     <div class="detail-head"><span class="note">Semantic model</span><h2>${model.name}</h2>
@@ -172,7 +166,7 @@ function Models({ found, refresh, busy }) {
       <${Card} flush>
         <${Table} data-test="models" caption="Semantic models" columns=${columns} rows=${rows} rowKey=${(m) => m.id}
           selected=${model && model.id} onPick=${setPicked}
-          rowProps=${(m) => ({ "data-test": "model", "data-id": m.id, "data-state": m.state })} foot=${html`<${Legend} />`} />
+          rowProps=${(m) => ({ "data-test": "model", "data-id": m.id, "data-state": m.state })} foot=${html`<${Legend} lead="Oldest first:" data-test="legend" items=${[["fill-ok", "completed"], ["fill-critical", "failed"], ["fill-accent", "running"], ["fill-neutral", "other"]]} />`} />
       <//>
     <//>`;
 }

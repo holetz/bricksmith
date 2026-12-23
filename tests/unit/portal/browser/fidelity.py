@@ -374,7 +374,7 @@ WIDTH = """
   const screen = document.querySelector(".screen");
   const style = getComputedStyle(screen), box = screen.getBoundingClientRect();
   const left = box.left + parseFloat(style.paddingLeft), right = box.right - parseFloat(style.paddingRight);
-  const blocks = "section, .card, .kpi, .decision, .state-view, .columns, .detail-head, .page-head, .tabs, .notice, .groups, table";
+  const blocks = "section, .card, .kpi, .decision, .state-view, .columns, .detail-head, .page-head, .tabs, .notice, .groups, .code-block, table";
   const groups = new Map();
   for (const el of screen.querySelectorAll(blocks)) {
     if (!el.getClientRects().length || el.closest("[role=dialog]")) continue;
@@ -444,6 +444,26 @@ COVERED = """
     }
   }
   content.scrollTop = 0;
+  return out;
+}
+"""
+
+#: A long name takes no room from what stands beside it: every column starts inside its card, and a state word, a tag
+#: and the remark of a catalog row stay on one line.
+CUT = """
+() => {
+  const out = [];
+  const many = document.querySelectorAll(".screen table th");
+  for (const th of many) {
+    const card = th.closest(".card") || th.closest(".scroll-x"), box = th.getBoundingClientRect();
+    if (!card || !box.width || th.closest(".table-wide, .members, .scroll-y")) continue;
+    if (box.left >= card.getBoundingClientRect().right - 8) out.push(`the column "${th.textContent.trim()}" is outside its card`);
+  }
+  for (const el of document.querySelectorAll(".screen .state, .screen .badge, .screen .why, .screen .num.state")) {
+    const lines = parseFloat(getComputedStyle(el).lineHeight) || 1.45 * parseFloat(getComputedStyle(el).fontSize);
+    const style = getComputedStyle(el), inner = el.getBoundingClientRect().height - parseFloat(style.paddingTop) - parseFloat(style.paddingBottom);
+    if (inner > 1.7 * lines) out.push(`"${el.textContent.trim().slice(0, 30)}" is broken over lines`);
+  }
   return out;
 }
 """

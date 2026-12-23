@@ -253,6 +253,12 @@ export function SegBar({ parts, height = 8 }) {
     ${shown.map(([tone, n]) => { const at = x; x += (n / total) * 100; return html`<rect class=${"fill-" + tone} x=${at + "%"} width=${(n / total) * 100 + "%"} height=${height} />`; })}</svg>`;
 }
 
+// What each fill of a bar means: [[fill class, word]] after an optional lead-in. It draws with the bars' own classes.
+export function Legend({ lead, items, ...rest }) {
+  return html`<span class="legend" ...${rest}>${lead}${items.map(([fill, word]) => html`<span key=${word}>
+    <svg width="8" height="10" aria-hidden="true"><rect class=${fill} width="6" height="10" rx="1" /></svg> ${word}</span>`)}</span>`;
+}
+
 // ---- tags ------------------------------------------------------------------------------------------------------
 
 // A short word: a pill for a state, square corners for a `kind`. Tones: neutral, accent, strong, ok, attention, critical, outline.

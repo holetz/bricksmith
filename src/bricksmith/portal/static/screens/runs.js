@@ -3,7 +3,7 @@
 // symbol; the critical path is marked "◆" and listed in text, so nothing depends on colour.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
-  Select, SearchField, DecisionStrip, plural, stylesheet,
+  Select, SearchField, DecisionStrip, Legend, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
@@ -19,6 +19,8 @@ const WORDS = {
   pending: "Pending", running: "Running", succeeded: "Succeeded", skipped: "Skipped", failed: "Failed",
   blocked: "Blocked", "not-run": "Not run",
 };
+// The fill of a task's bar: the kit's class in the legend, the same token on the canvas.
+const FILL = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent", blocked: "fill-attention" };
 const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };
 
 export function TaskState({ state }) {
@@ -42,7 +44,7 @@ function timelineOption(run) {
   const critical = new Set(run.critical_path);
   const names = tasks.map((t) => (critical.has(t.id) ? "◆ " : "") + t.id);
   const now = run.elapsed ?? 0;
-  // the fill tokens the jobs bars use
+  // the tokens behind FILL, which the canvas cannot read from a class
   const tone = { succeeded: css("--fill-ok"), failed: css("--fill-critical"), running: css("--primary"),
     blocked: css("--fill-attention") };
   const planned = tasks.map((t, i) => [i, t.planned_start, t.planned_start + t.planned_seconds, t.id]);
@@ -63,13 +65,12 @@ function timelineOption(run) {
   return {
     animation: false,
     textStyle: { fontFamily: css("--font") },
-    grid: { left: 140, right: 64, top: 36, bottom: 40 },
-    legend: { data: ["Planned", "Actual"], top: 4, textStyle: { color: css("--text") } },
+    grid: { left: 140, right: 64, top: 12, bottom: 40 },
     tooltip: { formatter: (p) => `${p.seriesName} · ${p.value[3]}<br>${seconds(p.value[1])} → ${seconds(p.value[2])}` +
       (p.value[4] ? ` · ${p.value[4]}` : "") },
     xAxis: { type: "value", name: "time from start", nameLocation: "middle", nameGap: 26, nameTextStyle: { color: css("--muted") }, min: 0,
       axisLabel: { color: css("--muted"), formatter: (v) => seconds(v) }, splitLine: { lineStyle: { color: css("--border") } } },
-    yAxis: { type: "category", data: names, inverse: true, axisLabel: { color: css("--text") } },
+    yAxis: { type: "category", data: names, inverse: true, axisLabel: { color: css("--text"), width: 220, overflow: "truncate" } },
     series: [
       { name: "Planned", type: "custom", renderItem: bar(0.1, false), encode: { x: [1, 2], y: 0 }, data: planned,
         itemStyle: { color: "transparent", borderColor: css("--text"), borderType: "dashed", borderWidth: 1 } },
@@ -189,6 +190,7 @@ function Tasks({ run }) {
 
 function RunDetail({ run }) {
   const tasks = run.trace.tasks;
+  const drawn = TASK_STATES.filter((state) => tasks.some((t) => t.state === state && t.actual_start !== null));
   return html`
     <${KpiRow} data-test="figures">${TASK_STATES.map((state) => {
       const count = tasks.filter((t) => t.state === state).length;
@@ -199,7 +201,8 @@ function RunDetail({ run }) {
       title=${`${plural(run.stuck.length, "running task")} past twice the planned duration`}
       text=${run.stuck.map((s) => `${s.task_id}: ${seconds(s.running_seconds)} so far, planned ${seconds(s.expected_seconds)}`).join("; ")} />` : null}
     <${Card} title="Plan versus actual" note=${html`<span data-test="critical-path">◆ Critical path: ${run.critical_path.join(" → ") || "none"}</span>`}>
-      <${Timeline} run=${run} /><//>
+      <${Timeline} run=${run} />
+      <${Legend} data-test="timeline-legend" items=${[["fill-outline", "planned"], ...drawn.map((state) => [FILL[state] || "fill-neutral", WORDS[state].toLowerCase()])]} /><//>
     <${Tasks} run=${run} key=${run.run_id} />`;
 }
 
