@@ -213,6 +213,48 @@ def test_a_quiet_estate_whose_proposals_were_not_read_is_not_ok(
     assert summary.text == "1 datasets: 0 red, 0 yellow, limit proposals not read"
 
 
+@pytest.mark.parametrize(
+    ("errors", "expected"),
+    [
+        ("0", ("ok", "0 yellow", 0)),
+        ("2", ("attention", "1 yellow", 2)),
+        ("3.0", ("attention", "1 yellow", 3)),
+        (2, ("attention", "1 yellow", 2)),
+        (None, ("ok", "0 yellow", None)),
+        ("n/a", ("unknown", "0 yellow, 1 with an errors count that is no number", "n/a")),
+        ("", ("unknown", "0 yellow, 1 with an errors count that is no number", "")),
+        ("NaN", ("unknown", "0 yellow, 1 with an errors count that is no number", "NaN")),
+    ],
+)
+def test_an_errors_count_is_the_number_it_says_and_never_a_zero_nobody_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, errors: object, expected: tuple[str, str, object]
+) -> None:
+    state, text, shown = expected
+
+    class Quiet:
+        def status(self) -> list[dict[str, Any]]:
+            row = {"model": "churn", "model_version": "1", "monitoring_period": "2026-01", "light": "green"}
+            return [{**row, "errors": errors}]
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            return []
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"model": Quiet()})
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
+    [row] = MODELS.reads()["status"](_ctx(tmp_path), {})["entities"]
+    assert (row["state"], row["errors"]) == (state, shown)
+    summary = MODELS.summary(_ctx(tmp_path))
+    assert (summary.state, summary.text) == (state, f"1 model versions: 0 red, {text}")
+
+
+def test_a_red_light_stays_critical_whatever_its_errors_count_says() -> None:
+    row = {"model": "churn", "model_version": "1", "monitoring_period": "2026-01"}
+    states = [
+        monitoring.entities("model", [{**row, "light": w, "errors": "n/a"}])[0]["state"] for w in ("red", "yellow")
+    ]
+    assert states == ["critical", "attention"]
+
+
 @pytest.mark.parametrize("panel", [STABILITY, MODELS], ids=["stability", "model"])
 @pytest.mark.parametrize("word", ["no_rule", None, "", "chartreuse"])
 def test_an_entity_no_rule_judged_is_unknown_in_both_monitors(
