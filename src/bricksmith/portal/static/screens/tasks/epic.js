@@ -96,8 +96,8 @@ function Focus({ member: m, wave, epic, gantt }) {
 
 const NODE = { min: 150, max: 210, h: 74, gy: 24, top: 34 };
 const GAP = { min: 44, max: 70 };
-const BEND = 28; // room past the last column for an edge inside that wave
-const LANES = [0, -6, 6]; // offsets that keep two edges in one channel apart
+const LANE = { x: 5, y: 6 }; // between two runs side by side: vertical ones, then horizontal ones and arrow heads
+const EDGE = { out: 16, into: 16, clear: 8 }; // from a node to its first lane, and past the last lane of a margin
 const clip = (text, n) => (text.length > n ? text.slice(0, n - 1) + "…" : text);
 const clamp = (value, low, high) => Math.max(low, Math.min(high, value));
 
@@ -120,44 +120,78 @@ function rounded(points, radius = 6) {
   return `M${points[0]} ${turns.join(" ")} L${points[points.length - 1]}`;
 }
 
+// The index of ``key`` in the list kept under ``name``, added when it is new: each key has its own lane.
+function lane(lists, name, key) {
+  const list = (lists[name] ||= []);
+  if (!list.includes(key)) list.push(key);
+  return list.indexOf(key);
+}
+const lanes = (lists, name) => (lists[name] || []).length;
+
 // Columns are waves and rows are the order inside a wave. Widths follow ``room``, down to a readable minimum.
+// An edge never crosses a third node: its vertical runs stay beside the columns and its long runs between two rows.
+// Edges from different specs never share a run: each takes a lane of its own, and the room grows with the lanes.
 function layout(edges, waves, room) {
   const cell = {};
   waves.forEach((wave, col) => wave.members.forEach((m, row) => { cell[m.label] = { col, row }; }));
-  const drawn = edges.filter((e) => cell[e.from] && cell[e.to]);
   const n = waves.length;
-  const left = drawn.some((e) => cell[e.to].col < cell[e.from].col) ? 32 : 8;
-  const right = drawn.some((e) => cell[e.from].col === n - 1 && cell[e.to].col === n - 1) ? BEND : 8;
+  // ``leaving`` lanes sit right of their column and ``arriving`` ones left of theirs; ``between`` lanes are under a row.
+  const leaving = {}, arriving = {}, between = {}, slots = {};
+  const routes = edges.filter((e) => cell[e.from] && cell[e.to]).map(({ from, to }) => {
+    const a = cell[from], b = cell[to];
+    const inside = a.col === b.col, next = b.col === a.col + 1, far = !inside && !next;
+    const straight = next && a.row === b.row;
+    // Where the arrow lands, off the middle of the node, where edges leave. Only a straight edge lands on the middle.
+    let offset = 0;
+    if (inside) {
+      const side = a.row < b.row ? -1 : 1;
+      offset = side * (2 * LANE.y + LANE.y * lane(slots, `${to} ${side}`, from));
+    } else if (!straight) {
+      const i = lane(slots, to, from);
+      offset = (i % 2 ? 1 : -1) * LANE.y * (Math.floor(i / 2) + 1);
+    }
+    const route = { from, to, a, b, inside, far, offset };
+    if (inside || far) route.out = lane(leaving, a.col, from);
+    if (!inside && !straight) route.into = lane(arriving, b.col, from);
+    if (far) {
+      route.under = b.row > a.row ? b.row : b.row === a.row ? a.row + 1 : b.row + 1; // the row the run passes above
+      route.run = lane(between, route.under, from);
+    }
+    return route;
+  });
+
+  const h = Math.max(NODE.h, ...routes.map((r) => 2 * Math.abs(r.offset) + 2 * LANE.y));
+  const rows = Math.max(1, ...waves.map((wave) => wave.members.length));
+  const below = (row) => Math.max(NODE.gy, LANE.y * (lanes(between, row) + 1)); // the room above ``row``
+  const tops = [NODE.top];
+  for (let row = 1; row <= rows; row += 1) tops.push(tops[row - 1] + h + below(row));
+
+  const left = lanes(arriving, 0) ? EDGE.into + LANE.x * lanes(arriving, 0) : 8;
+  const right = lanes(leaving, n - 1) ? EDGE.out + LANE.x * (lanes(leaving, n - 1) - 1) + EDGE.clear : 8;
   const free = (room || Infinity) - left - right;
   const gap = n > 1 ? clamp(Math.floor((free - n * NODE.max) / (n - 1)), GAP.min, GAP.max) : GAP.max;
-  const w = clamp(Math.floor((free - (n - 1) * gap) / n), NODE.min, NODE.max);
-  const x = (col) => left + col * (w + gap);
-  const y = (row) => NODE.top + row * (NODE.h + NODE.gy);
+  const gaps = waves.slice(1).map((_, i) =>
+    Math.max(gap, EDGE.out + EDGE.into + LANE.x * (lanes(leaving, i) + lanes(arriving, i + 1))));
+  const w = clamp(Math.floor((free - gaps.reduce((sum, g) => sum + g, 0)) / n), NODE.min, NODE.max);
+  const x = (col) => gaps.slice(0, col).reduce((sum, g) => sum + w + g, left);
 
-  // An edge never crosses a third node: it stays in a column gap, or runs in the free room between two rows.
-  const channels = {};
-  function path({ from, to }) {
-    const a = cell[from], b = cell[to];
-    const x1 = x(a.col) + w, y1 = y(a.row) + NODE.h / 2, x2 = x(b.col), y2 = y(b.row) + NODE.h / 2;
-    if (a.col === b.col) { // bends past the right side and ends beside, not on, the point where edges leave
-      const end = y2 + (a.row < b.row ? -NODE.h / 4 : NODE.h / 4);
-      return `M${x1},${y1} C${x1 + 30},${y1} ${x1 + 30},${end} ${x1 + 2},${end}`;
+  function path({ from, to, a, b, inside, far, offset, out, into, under, run }) {
+    const x1 = x(a.col) + w, y1 = tops[a.row] + h / 2, x2 = x(b.col), y2 = tops[b.row] + h / 2 + offset;
+    const beside = x1 + EDGE.out + LANE.x * out, before = x2 - EDGE.into - LANE.x * into;
+    if (inside) return rounded([[x1, y1], [beside, y1], [beside, y2], [x1 + 2, y2]]);
+    if (far) {
+      const across = tops[under] - below(under) / 2 + LANE.y * (run - (lanes(between, under) - 1) / 2);
+      return rounded([[x1, y1], [beside, y1], [beside, across], [before, across], [before, y2], [x2 - 2, y2]]);
     }
-    if (b.col === a.col + 1) return `M${x1},${y1} C${(x1 + x2) / 2},${y1} ${(x1 + x2) / 2},${y2} ${x2 - 2},${y2}`;
-    const below = b.row > a.row ? b.row : b.row === a.row ? a.row + 1 : b.row + 1; // the row the channel runs above
-    const sources = (channels[below] ||= []);
-    if (!sources.includes(from)) sources.push(from);
-    const run = y(below) - NODE.gy / 2 + LANES[sources.indexOf(from) % LANES.length];
-    const out = x1 + 10 + (a.row % 3) * 5, into = x2 - 16 - (b.row % 3) * 5;
-    return rounded([[x1, y1], [out, y1], [out, run], [into, run], [into, y2], [x2 - 2, y2]]);
+    return rounded(into === undefined ? [[x1, y1], [x2 - 2, y2]] : [[x1, y1], [before, y1], [before, y2], [x2 - 2, y2]]);
   }
 
   return {
-    w, x,
+    w, h, x,
     width: x(n - 1) + w + right,
-    height: y(Math.max(1, ...waves.map((wave) => wave.members.length))),
-    at: (label) => ({ x: x(cell[label].col), y: y(cell[label].row) }),
-    edges: drawn.map((e) => ({ key: `${e.from}->${e.to}`, d: path(e) })),
+    height: tops[rows],
+    at: (label) => ({ x: x(cell[label].col), y: tops[cell[label].row] }),
+    edges: routes.map((r) => ({ key: `${r.from}->${r.to}`, d: path(r) })),
   };
 }
 
@@ -186,7 +220,7 @@ function EpicGraph({ epic, waves }) {
     ${epic.members.map((m) => {
       const p = g.at(m.label);
       const node = html`<g class=${"node" + (m.blocked ? " blocked" : "") + (m.done ? " done" : "")} data-member=${m.label}><title>${m.title}</title>
-        <rect x=${p.x} y=${p.y} width=${g.w} height=${NODE.h} rx="8" />
+        <rect x=${p.x} y=${p.y} width=${g.w} height=${g.h} rx="8" />
         <text x=${p.x + 10} y=${p.y + 18} class="node-label">${m.label}${m.spec ? ` · #${m.spec}` : ""}</text>
         ${twoLines(m.title, chars).map((line, i) => html`<text x=${p.x + 10} y=${p.y + 35 + i * 15}>${line}</text>`)}
         <text x=${p.x + 10} y=${p.y + 66} class="node-stage">${m.blocked ? "■ blocked" : m.done ? "✓ done" : m.stage || m.status || ""}</text>
