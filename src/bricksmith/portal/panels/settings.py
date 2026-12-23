@@ -81,6 +81,7 @@ class Settings(Panel):
     title = "Settings"
     section = "support"
     order = 20
+    icon = "gear"
     screen = Path(__file__).parent.parent / "static" / "screens" / "settings.js"
     source = PROJECT_FILE
     cli = "bricksmith portal serve --project {project}  (flags override [portal] in bricksmith.toml)"

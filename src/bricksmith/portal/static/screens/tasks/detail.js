@@ -1,6 +1,6 @@
 // The tasks screen's detail views (one spec, the epics, one epic, decide) and the pieces the board shares with them:
 // the view links, the confirm dialog, the notice line, the stage chip and the write helper.
-import { html, useState, useEffect, useRef, api, useResource, ResourceView } from "/static/js/kit.js";
+import { html, useState, api, useResource, ResourceView, Dialog, Notice } from "/static/js/kit.js";
 import { Markdown, safeHref } from "./markdown.js";
 
 const BASE = "/api/panels/tasks";
@@ -19,34 +19,9 @@ export function StageChip({ stage }) {
   return html`<span class=${"chip stage-" + word} data-stage=${word}><span aria-hidden="true">${STAGE_SYMBOL[word] || "◇"}</span> ${word}</span>`;
 }
 
-// One line saying what happened: "ok" or "error" (a conflict is an error with its own message), always in words.
-export function Notice({ notice, onClose }) {
-  if (!notice) return null;
-  return html`<div class=${"notice notice-" + notice.kind} role=${notice.kind === "error" ? "alert" : "status"}
-      data-test=${notice.test || "notice"}>
-    <strong>${notice.kind === "error" ? "Not done" : "Done"}</strong> ${notice.text}
-    ${notice.href ? html` <a href=${notice.href}>Open</a>` : null}
-    <button type="button" class="btn btn-small" onClick=${onClose} aria-label="Dismiss">×</button></div>`;
-}
-
 export function toNotice(error) {
   const conflict = error && error.status === 409;
   return { kind: "error", text: (error && error.message) || "The write failed.", test: conflict ? "conflict" : "notice" };
-}
-
-// A modal asking before a write; Escape or Cancel closes it without writing.
-export function Dialog({ title, children, onClose, test = "dialog" }) {
-  const box = useRef(null);
-  useEffect(() => {
-    const first = box.current && box.current.querySelector("input, textarea, button.primary");
-    if (first) first.focus();
-    const keys = (event) => { if (event.key === "Escape") onClose(); };
-    window.addEventListener("keydown", keys);
-    return () => window.removeEventListener("keydown", keys);
-  }, []);
-  return html`<div class="dialog-backdrop" onClick=${(e) => { if (e.target === e.currentTarget) onClose(); }}>
-    <div class="dialog" role="dialog" aria-modal="true" aria-label=${title} data-test=${test} ref=${box}>
-      <h2>${title}</h2>${children}</div></div>`;
 }
 
 export function Confirm({ text, action, onConfirm, onClose }) {

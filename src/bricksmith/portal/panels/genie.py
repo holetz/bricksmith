@@ -96,7 +96,8 @@ class Genie(Panel):
     id = "genie"
     title = "Genie"
     section = "ai"
-    order = 20
+    order = 10
+    icon = "sparkles"
     screen = Path(__file__).parent.parent / "static" / "screens" / "genie.js"
     source = "Databricks Genie API (spaces, conversations) and a local triage log"
     cli = "databricks genie list-spaces --profile <profile>"

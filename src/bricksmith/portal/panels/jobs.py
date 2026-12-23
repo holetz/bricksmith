@@ -49,7 +49,8 @@ class Jobs(Panel):
     id = "jobs"
     title = "Jobs"
     section = "engineering"
-    order = 10
+    order = 30
+    icon = "jobs"
     screen = Path(__file__).parent.parent / "static" / "screens" / "jobs.js"
     source = "Databricks Jobs API"
     cli = "databricks jobs list-runs --output json"

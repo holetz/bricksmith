@@ -1,0 +1,47 @@
+/* The tasks screen's own rules (the content security policy allows no inline style). */
+.tasks .tabs { margin-bottom: var(--space-md); }
+.tasks .notice { margin-bottom: var(--space-md); }
+.tasks .board-bar { display: flex; align-items: flex-end; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
+.tasks .columns { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(220px, 1fr); gap: var(--space-md); overflow-x: auto; }
+.tasks .column { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm); }
+.tasks .column h3 { display: flex; gap: var(--space-sm); align-items: center; font-size: var(--text-sm); margin-bottom: var(--space-sm); }
+.tasks .cards { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.tasks .task-card {
+  background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-sm); padding: var(--space-sm);
+  display: flex; flex-direction: column; gap: var(--space-xs);
+}
+.tasks .task-card[draggable="true"] { cursor: grab; }
+.tasks .task-card.blocked { border-left: 4px solid var(--critical-fg); }
+.tasks .card-title { color: var(--text); text-decoration: none; font-weight: 600; }
+.tasks .card-meta, .tasks .card-moves { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.tasks .spec-head { display: flex; align-items: center; gap: var(--space-sm); flex-wrap: wrap; margin-bottom: var(--space-sm); }
+.tasks .spec-head h2 { font-size: var(--text-lg); }
+.tasks .spec-actions { display: flex; gap: var(--space-md); align-items: flex-end; flex-wrap: wrap; margin: var(--space-md) 0; }
+.tasks .spec-section { margin-top: var(--space-md); padding-top: var(--space-sm); border-top: 1px solid var(--border); }
+.tasks .spec-section h3 { font-size: var(--text-md); margin-bottom: var(--space-xs); }
+.tasks .md p, .tasks .md ul, .tasks .md ol, .tasks .md blockquote { margin: var(--space-xs) 0; }
+.tasks .md-heading { font-size: var(--text-md); margin-top: var(--space-sm); }
+.tasks .md-code, .tasks .md-table {
+  font-family: var(--mono); font-size: var(--text-sm); background: var(--surface-2); padding: var(--space-sm);
+  border-radius: var(--radius-sm); overflow-x: auto; white-space: pre;
+}
+.tasks .md-task, .tasks .checks li { list-style: none; }
+.tasks .checks { padding-left: var(--space-sm); }
+.tasks .view-cli { margin-top: var(--space-md); }
+.tasks .epic-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.tasks .graph-scroll { overflow-x: auto; margin: var(--space-sm) 0; }
+.tasks .epic-graph .node rect { fill: var(--surface); stroke: var(--border); }
+.tasks .epic-graph .node.blocked rect { stroke: var(--critical-fg); stroke-width: 3; stroke-dasharray: 6 3; }
+.tasks .epic-graph .node.done rect { stroke: var(--ok-fg); }
+.tasks .epic-graph text { fill: var(--text); font: 12px var(--font); }
+.tasks .epic-graph .node-label { font-weight: 600; }
+.tasks .epic-graph .wave-title { fill: var(--muted); font-weight: 600; }
+.tasks .epic-graph .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.tasks .epic-graph .edge-head { fill: var(--muted); }
+.tasks .members { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.tasks .members th, .tasks .members td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); }
+.tasks .members tr.blocked td { background: var(--critical-bg); color: var(--critical-fg); }
+.tasks .decide-list { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-sm); }
+.tasks .decide-item { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-sm) var(--space-md); }
+.tasks .decide-item > div { display: flex; gap: var(--space-sm); align-items: center; flex-wrap: wrap; }
+.tasks .decide-actions { margin-top: var(--space-xs); }

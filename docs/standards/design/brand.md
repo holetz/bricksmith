@@ -31,6 +31,10 @@ experience; paired `on-*` tokens govern foreground contrast.
 **The One Accent Rule.** One block gets one accent role; a second accent must encode meaning rather
 than add variety.
 
+**The Frame Rule.** In an application the frame (top bar and navigation, the `frame` group) is graphite in both themes,
+and only the content panel changes (`content` and `content-dark`). On screens the accent marks the main action and what
+waits for a person; state colours stay in their own `ok`, `attention` and `critical` roles, always beside a word.
+
 ## Typography
 
 Montserrat supplies a direct display voice and a highly legible working voice. Display, body, and
@@ -47,8 +51,8 @@ Depth separates functional layers. It never simulates glow or spectacle.
 
 ## Shapes
 
-Small radii keep controls precise, medium radii group cards, and the full radius is reserved for
-short pills or circular affordances.
+Small radii keep controls precise, the medium radius holds application controls, the large one groups
+cards, and the full radius is reserved for short pills or circular affordances.
 
 ## Components
 

@@ -26,8 +26,9 @@ class ModelMonitoring(Panel):
 
     id = "model-monitoring"
     title = "Model monitoring"
-    section = "data"
-    order = 10
+    section = "mlops"
+    order = 20
+    icon = "trend"
     screen = Path(__file__).parent.parent / "static" / "screens" / "model-monitoring.js"
     source = monitoring.SOURCE[KIND]
     cli = "bricksmith app --monitor model --scope <catalog.schema> --warehouse <id> --profile <profile>"

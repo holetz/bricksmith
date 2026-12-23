@@ -5,12 +5,12 @@ version: "alpha"
 name: "Project Design System"
 description: "A restrained, accessible system whose exact values have one source."
 colors:
-  primary: "#0F766E"
+  primary: "#2456D6"
   on-primary: "#FFFFFF"
-  secondary: "#CCFBEF"
-  on-secondary: "#042F2E"
-  surface: "#FAFAF9"
-  on-surface: "#1C1917"
+  secondary: "#D8E1F8"
+  on-secondary: "#1F49B6"
+  surface: "#FFFFFF"
+  on-surface: "#272525"
 typography:
   display:
     fontFamily: "Montserrat"
@@ -34,6 +34,7 @@ rounded:
   sm: "4px"
   md: "8px"
   full: "999px"
+  lg: "12px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -93,6 +94,10 @@ experience; paired `on-*` tokens govern foreground contrast.
 **The One Accent Rule.** One block gets one accent role; a second accent must encode meaning rather
 than add variety.
 
+**The Frame Rule.** In an application the frame (top bar and navigation, the `frame` group) is graphite in both themes,
+and only the content panel changes (`content` and `content-dark`). On screens the accent marks the main action and what
+waits for a person; state colours stay in their own `ok`, `attention` and `critical` roles, always beside a word.
+
 ## Typography
 
 Montserrat supplies a direct display voice and a highly legible working voice. Display, body, and
@@ -109,8 +114,8 @@ Depth separates functional layers. It never simulates glow or spectacle.
 
 ## Shapes
 
-Small radii keep controls precise, medium radii group cards, and the full radius is reserved for
-short pills or circular affordances.
+Small radii keep controls precise, the medium radius holds application controls, the large one groups
+cards, and the full radius is reserved for short pills or circular affordances.
 
 ## Components
 

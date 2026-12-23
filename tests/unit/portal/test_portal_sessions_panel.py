@@ -24,7 +24,7 @@ def context(project: Path, home: Path, db: Path, **extra: object) -> PortalConte
 
 def test_the_panel_keeps_the_contract_and_is_registered() -> None:
     assert check(PANEL) is None
-    assert PANEL.section == "work"
+    assert PANEL.section == "development"
     assert "bricksmith.portal.panels.sessions" in BUILTINS
     assert "sessions" in [p.id for p in Registry.load(plugins=[]).panels]
     assert PANEL.screen is not None

@@ -1,21 +1,13 @@
 // The "jobs" screen: the bundle's Databricks jobs, their recent runs, the last day's failures and the next schedules.
 // Every run state is written as a word with a symbol; colour only repeats it.
-import { html, useResource, ResourceView, useState, api } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, api, stylesheet } from "/static/js/kit.js";
+
+await stylesheet("/static/screens/jobs.css");
 
 const RUN = {
   succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"],
   canceled: ["unknown", "⊘"], skipped: ["unknown", "–"], "never-run": ["unknown", "?"],
 };
-
-// The screen's stylesheet, linked once (the portal's content security policy allows no inline style).
-function linkStyle() {
-  if (document.getElementById("jobs-screen-css")) return;
-  const link = document.createElement("link");
-  link.id = "jobs-screen-css";
-  link.rel = "stylesheet";
-  link.href = "/static/screens/jobs.css";
-  document.head.appendChild(link);
-}
 
 export function RunState({ state }) {
   const [tone, symbol] = RUN[state] || ["unknown", "?"];
@@ -111,7 +103,6 @@ export function JobsView({ data, actions, repairs }) {
 }
 
 export default function JobsScreen({ panel, tick }) {
-  linkStyle();
   const base = `/api/panels/${encodeURIComponent(panel.id)}`;
   const jobs = useResource(`${base}/jobs`, tick);
   const [ask, setAsk] = useState(null);

@@ -1,0 +1,28 @@
+/* The portfolio and Gantt views' own rules (the content security policy allows no inline style). */
+.portfolio .tabs { margin-bottom: var(--space-md); }
+.portfolio .notice { margin-bottom: var(--space-md); }
+.portfolio .board-bar { display: flex; align-items: flex-end; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
+.portfolio .view-cli { margin-top: var(--space-md); }
+.portfolio .graph-scroll { overflow-x: auto; margin: var(--space-sm) 0; }
+.portfolio .members { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
+.portfolio .members th, .portfolio .members td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); }
+.portfolio .members tr.blocked td { background: var(--critical-bg); color: var(--critical-fg); }
+.portfolio .pf-rows { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-md); }
+.portfolio .pf-row { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-md); }
+.portfolio .pf-waves { list-style: none; padding: 0; margin: var(--space-sm) 0; display: flex; flex-direction: column; gap: var(--space-xs); }
+.portfolio .pf-wave { display: grid; grid-template-columns: 200px 1fr 180px; gap: var(--space-sm); align-items: center; font-size: var(--text-sm); }
+.portfolio .pf-bar { display: flex; height: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-full); overflow: hidden; }
+.portfolio .pf-done { background: var(--ok-fg); }
+.portfolio .pf-blocked { background: var(--critical-fg); }
+.portfolio .gantt text { fill: var(--text); font: 12px var(--font); }
+.portfolio .gantt .tick line { stroke: var(--border); }
+.portfolio .gantt .tick text { fill: var(--muted); }
+.portfolio .gantt .bar-fill { fill: var(--primary); }
+.portfolio .gantt .bar-milestone { fill: var(--running-fg); }
+.portfolio .gantt .bar.critical .bar-fill, .portfolio .gantt .bar.critical .bar-milestone { stroke: var(--critical-fg); stroke-width: 3; }
+.portfolio .gantt .bar.critical .bar-label { font-weight: 700; }
+.portfolio .gantt .bar-slip { fill: var(--critical-fg); }
+.portfolio .gantt .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.portfolio .gantt .edge-head { fill: var(--muted); }
+.portfolio .gantt .today line { stroke: var(--critical-fg); stroke-width: 2; stroke-dasharray: 5 3; }
+.portfolio .gantt .today text { fill: var(--critical-fg); font-weight: 600; }

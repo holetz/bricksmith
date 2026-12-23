@@ -10,7 +10,7 @@ authority: current
 
 # BI screen: dashboards and semantic models
 
-The `bi` panel (section *data*) answers two questions for analysts: did the data behind a dashboard arrive, and when was
+The `bi` panel (section BI) answers two questions for analysts: did the data behind a dashboard arrive, and when was
 a semantic model last refreshed? It reads the workspace and an optional semantic model provider only when a screen, the
 summary or the inbox asks. See [Project portal](portal.md) for serving the portal.
 

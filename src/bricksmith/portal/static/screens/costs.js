@@ -1,22 +1,14 @@
 // The "costs" screen: DBU spend and list-price money of the project's jobs, top consumers, wasted runs and the budget.
 // Every state is written as a word with a symbol; colour only repeats it. Money is list price, never an invoice.
-import { html, useResource, ResourceView, useState, useRef, useEffect } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, useRef, useEffect, stylesheet } from "/static/js/kit.js";
+
+await stylesheet("/static/screens/costs.css");
 
 const BUDGET = {
   none: ["unknown", "?", "no budget declared"], ok: ["ok", "✓", "within budget"],
   forecast: ["attention", "!", "forecast over budget"], over: ["critical", "✕", "over budget"],
 };
 const WINDOWS = [[7, "7 days"], [30, "30 days"], [92, "92 days"]];
-
-// The screen's stylesheet, linked once (the portal's content security policy allows no inline style).
-function linkStyle() {
-  if (document.getElementById("costs-screen-css")) return;
-  const link = document.createElement("link");
-  link.id = "costs-screen-css";
-  link.rel = "stylesheet";
-  link.href = "/static/screens/costs.css";
-  document.head.appendChild(link);
-}
 
 const number = (v, digits = 1) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const money = (v, currency) => (currency ? `${number(v, 2)} ${currency}` : "no list price");
@@ -174,7 +166,6 @@ export function CostsView({ data }) {
 }
 
 export default function CostsScreen({ panel, tick }) {
-  linkStyle();
   const [days, setDays] = useState(30);
   const [fresh, setFresh] = useState(0);
   const base = `/api/panels/${encodeURIComponent(panel.id)}/overview?days=${days}`;

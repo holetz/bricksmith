@@ -114,7 +114,7 @@ def _ctx(tmp_path: Path, config: PortalConfig = CONFIG) -> PortalContext:
 
 def test_the_panels_are_built_in_and_say_what_is_missing(tmp_path: Path) -> None:
     assert "bricksmith.portal.panels.stability" in BUILTINS and "bricksmith.portal.panels.model_monitoring" in BUILTINS
-    assert (STABILITY.section, MODELS.section) == ("engineering", "data")
+    assert (STABILITY.section, MODELS.section) == ("engineering", "mlops")
     assert STABILITY.available(_ctx(tmp_path)) is None
     assert "no warehouse" in str(STABILITY.available(_ctx(tmp_path, PortalConfig(profile="free", tables=TABLES))))
     assert "no scope" in str(MODELS.available(_ctx(tmp_path, PortalConfig(profile="free", warehouse="w"))))

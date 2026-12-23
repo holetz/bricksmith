@@ -1,20 +1,23 @@
-// The portal shell: side navigation by section, the top bar with the refresh state, the Ctrl+K palette, hash routes
-// "#/<panel>/<view>", light and dark themes, and each panel's screen loaded from "/screens/<id>.js".
+// The portal shell: the graphite frame (top bar with the search, notices, help and theme; side navigation with icons
+// and collapsible groups), the Ctrl+K palette, hash routes "#/<panel>/<view>", light and dark themes, and each panel's
+// screen loaded from "/screens/<id>.js" into the content panel, the only part of the page that scrolls.
 import {
-  html, render, useState, useEffect, useLayoutEffect, useRef, useMemo,
-  useResource, usePendingReload, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter,
+  html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, SECTION_TITLES, route as link, activeLink, ago, plural,
+  useResource, usePendingReload, Icon, PageHead, Loading, Empty, ErrorState, Offline, StateView, StateBadge, ScreenFooter,
 } from "./kit.js";
 import { Assistant } from "./assistant.js";
 
-const SECTION_TITLES = {
-  overview: "Overview", work: "Work", engineering: "Engineering", data: "Data", ai: "AI", support: "Support",
-};
+// The group that opens the navigation without a title, and the one that stays at its foot.
+const LEAD = "overview";
+const FOOT = "support";
+
+function stored(key) { try { return localStorage.getItem(key); } catch { return null; } }
+function store(key, value) { try { localStorage.setItem(key, value); } catch { /* a private window keeps it for the page only */ } }
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
   return { panel: parts[0] || "", view: parts[1] || "" };
 }
-const link = (panel, view) => "#/" + [panel, view].filter(Boolean).map(encodeURIComponent).join("/");
 
 function useRoute() {
   const [route, setRoute] = useState(parse());
@@ -31,12 +34,11 @@ function useRoute() {
 }
 
 function useTheme() {
-  const stored = (() => { try { return localStorage.getItem("portal-theme"); } catch { return null; } })();
-  const [theme, setTheme] = useState(stored || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
-  useEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
+  const [theme, setTheme] = useState(stored("portal-theme") || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+  useLayoutEffect(() => { document.documentElement.setAttribute("data-theme", theme); }, [theme]);
   const toggle = () => {
     const next = theme === "dark" ? "light" : "dark";
-    try { localStorage.setItem("portal-theme", next); } catch { /* a private window keeps it for the page only */ }
+    store("portal-theme", next);
     setTheme(next);
   };
   return [theme, toggle];
@@ -66,22 +68,108 @@ function useOnline() {
   return online;
 }
 
-function Nav({ panels, sections, current }) {
-  const groups = sections.map((s) => [s, panels.filter((p) => p.section === s)]).filter(([, list]) => list.length);
-  return html`<nav class="side" aria-label="Panels">
-    ${groups.map(([section, list]) => html`<div class="nav-group" data-section=${section}>
-      <h2>${SECTION_TITLES[section] || section}</h2>
-      <ul>${list.map((p) => html`<li>
-        <a href=${link(p.id)} aria-current=${p.id === current ? "page" : undefined} data-panel=${p.id}>
-          <span class="nav-title">${p.title}</span>
-          <${StateBadge} state=${p.summary.state} />
-          ${p.summary.waiting ? html`<span class="count" role="img" aria-label=${p.summary.waiting + " waiting for a person"}
-            title="waiting for a person">${p.summary.waiting}</span>` : null}
-        </a></li>`)}</ul></div>`)}
+// ---- navigation ------------------------------------------------------------------------------------------------
+
+// The state of the connection to the portal server and the age of the last read; pressing it reads again.
+function Fresh({ at, offline, seconds, refresh }) {
+  const [, beat] = useState(0);
+  useEffect(() => { const timer = setInterval(() => beat((n) => n + 1), 10_000); return () => clearInterval(timer); }, []);
+  return html`<button type="button" class="fresh" onClick=${refresh} data-test="refresh"
+      title=${`Read again now; the portal reads every ${seconds} s`}>
+    <span class=${"dot " + (offline ? "dot-critical" : "dot-ok")} aria-hidden="true"></span>
+    <span role="status" data-test="freshness">${offline ? "Offline" : "Connected"}${at ? ` · read ${ago(at)}` : ""}</span></button>`;
+}
+
+function Nav({ data, current, view, open, status }) {
+  const [closed, setClosed] = useState((stored("portal-nav-closed") || "").split(",").filter(Boolean));
+  const toggle = (id) => {
+    const next = closed.includes(id) ? closed.filter((c) => c !== id) : [...closed, id];
+    store("portal-nav-closed", next.join(","));
+    setClosed(next);
+  };
+  const lit = current ? activeLink(current, view).view : null;
+  const badge = (n, hot) => html`<span class=${"count" + (hot ? " count-hot" : "")} role="img" aria-label=${n + " waiting for a person"}
+    title="waiting for a person">${n}</span>`;
+  const entry = (panel, item, first) => {
+    const { summary } = panel;
+    if (item.create) {
+      return data.read_only || summary.reason ? null : html`<li key=${panel.id + "/" + item.view}><a class="nav-new" href=${link(panel.id, item.view)}
+        data-test="nav-new"><${Icon} name=${item.icon} width=${2.4} />${item.title}</a></li>`;
+    }
+    const here = current && current.id === panel.id && item.view === lit;
+    return html`<li key=${panel.id + "/" + item.view}><a href=${link(panel.id, item.view)} data-panel=${panel.id} data-view=${item.view}
+        aria-current=${here ? "page" : undefined} title=${summary.reason ? "Unavailable: " + summary.reason : undefined}>
+      <${Icon} name=${item.icon || panel.icon} /><span class="nav-title">${item.title}</span>
+      ${first ? html`<span class="sr-only" data-state=${summary.state}>${summary.state}</span>` : null}
+      ${first && summary.waiting ? badge(summary.waiting, summary.state === "attention" || summary.state === "critical") : null}</a></li>`;
+  };
+  const group = (id) => {
+    const panels = data.panels.filter((p) => p.section === id);
+    if (!panels.length) return null;
+    const unfolded = id === LEAD || !closed.includes(id) || panels.includes(current);
+    const sum = panels.reduce((n, p) => n + p.summary.waiting, 0);
+    const title = SECTION_TITLES[id] || id;
+    return html`<div class="nav-group" data-section=${id} key=${id}>
+      ${id === LEAD ? html`<h2 class="sr-only">${title}</h2>` : html`<h2><button type="button" class="nav-label" aria-expanded=${unfolded}
+        onClick=${() => toggle(id)}><span>${title}</span><span class="nav-fold">${!unfolded && sum ? badge(sum, false) : null}
+        <${Icon} name="chevron" size=${12} width=${2.4} /></span></button></h2>`}
+      ${unfolded ? html`<ul>${panels.flatMap((p) => {
+        const main = p.links.find((l) => !l.create);
+        return p.links.map((l) => entry(p, l, l === main));
+      })}</ul>` : null}</div>`;
+  };
+  const { profile, warehouse } = data.connection;
+  return html`<nav class="side" id="portal-nav" data-open=${open} aria-label="Panels">
+    ${data.sections.filter((id) => id !== FOOT).map(group)}
+    <div class="spacer"></div>
+    ${group(FOOT)}
+    <div class="nav-foot" data-test="connection">
+      <div><span>CLI profile</span><strong title=${profile || undefined}>${profile || "not set"}</strong></div>
+      <div><span>Warehouse</span><strong title=${warehouse || undefined}>${warehouse || "not set"}</strong></div>
+      ${data.read_only ? html`<div><span>Writes</span><strong>read-only</strong></div>` : null}
+      ${status}
+    </div>
   </nav>`;
 }
 
-function Palette({ panels, close }) {
+// ---- top bar ---------------------------------------------------------------------------------------------------
+
+const DOT = { critical: "dot-critical", attention: "dot-accent", running: "dot-accent", ok: "dot-ok" };
+
+function NoticesMenu({ close }) {
+  const inbox = useResource("/api/inbox", 0);
+  const items = inbox.data ? inbox.data.items : [];
+  return html`<div class="top-menu" data-test="notices-menu"><strong class="menu-title">Notices</strong>
+    ${!inbox.data ? html`<p role="status">${inbox.error ? inbox.error.message : "Reading what waits…"}</p>`
+      : items.length ? items.slice(0, 6).map((i) => html`<a href=${i.href || link(i.panel)} onClick=${close} key=${i.panel + "/" + i.id}>
+        <span class=${"dot " + (DOT[i.state] || "")} aria-hidden="true"></span>
+        <span class="menu-text"><strong>${i.title}</strong><span>${i.kind ? i.kind.replaceAll("-", " ") : i.state}</span></span>
+        <span class="menu-age">${ago(i.since)}</span></a>`) : html`<p>Nothing waits for you.</p>`}
+    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>See everything that waits (${items.length})</a>` : null}</div>`;
+}
+
+// The count is the sum the panels' summaries already carry; the items are read only when the menu opens.
+function Notices({ waiting }) {
+  const [open, setOpen] = useState(false);
+  const box = useRef(null);
+  useEffect(() => {
+    if (!open) return undefined;
+    const away = (event) => { if (box.current && !box.current.contains(event.target)) setOpen(false); };
+    const keys = (event) => { if (event.key === "Escape") { setOpen(false); box.current.querySelector("button").focus(); } };
+    window.addEventListener("pointerdown", away);
+    window.addEventListener("keydown", keys);
+    return () => { window.removeEventListener("pointerdown", away); window.removeEventListener("keydown", keys); };
+  }, [open]);
+  return html`<div class="notices" ref=${box}>
+    <button type="button" class="top-btn" aria-expanded=${open} onClick=${() => setOpen(!open)} data-test="notices"
+      aria-label=${waiting ? `Notices: ${plural(waiting, "item")} waiting` : "Notices: nothing waits"}>
+      <${Icon} name="bell" size=${18} />${waiting ? html`<span class="top-count">${waiting > 99 ? "99+" : waiting}</span>` : null}</button>
+    ${open ? html`<${NoticesMenu} close=${() => setOpen(false)} />` : null}</div>`;
+}
+
+// ---- palette ---------------------------------------------------------------------------------------------------
+
+function Palette({ panels, readOnly, close }) {
   const [query, setQuery] = useState("");
   const [index, setIndex] = useState(0);
   const input = useRef(null);
@@ -93,9 +181,12 @@ function Palette({ panels, close }) {
   }, []);
   const found = useMemo(() => {
     const q = query.trim().toLowerCase();
-    return panels.filter((p) => !q || p.title.toLowerCase().includes(q) || p.id.includes(q) || p.section.includes(q));
-  }, [query, panels]);
-  const go = (p) => { if (p) { location.hash = link(p.id); close(); } };
+    return panels.flatMap((p) => p.links.filter((l) => !(l.create && (readOnly || p.summary.reason))).map((l) => ({
+      id: p.id + (l.view ? "-" + l.view : ""), panel: p.id, title: l.title, text: l.view ? "" : p.summary.reason || p.summary.text,
+      group: SECTION_TITLES[p.section] || p.section, href: link(p.id, l.view), words: `${p.title} ${p.id} ${p.section}`,
+    }))).filter((e) => !q || `${e.title} ${e.group} ${e.words}`.toLowerCase().includes(q));
+  }, [query, panels, readOnly]);
+  const go = (entry) => { if (entry) { location.hash = entry.href; close(); } };
   const keys = (event) => {
     if (event.key === "Escape") { event.preventDefault(); close(); }
     else if (event.key === "ArrowDown") { event.preventDefault(); setIndex((i) => Math.min(i + 1, found.length - 1)); }
@@ -105,38 +196,41 @@ function Palette({ panels, close }) {
   };
   return html`<div class="palette-backdrop" onClick=${(e) => { if (e.target === e.currentTarget) close(); }}>
     <div class="palette" role="dialog" aria-modal="true" aria-label="Go to a panel" data-test="palette">
-      <input ref=${input} type="search" placeholder="Go to a panel…" aria-label="Go to a panel" value=${query}
+      <input ref=${input} type="search" placeholder="Search screens…" aria-label="Go to a panel" value=${query}
         role="combobox" aria-expanded="true" aria-controls="palette-list" aria-autocomplete="list"
         aria-activedescendant=${found[index] ? "palette-" + found[index].id : undefined}
         onInput=${(e) => { setQuery(e.target.value); setIndex(0); }} onKeyDown=${keys} />
       <ul role="listbox" id="palette-list" aria-label="Panels">
-        ${found.length ? found.map((p, i) => html`<li role="option" id=${"palette-" + p.id} aria-selected=${i === index} data-panel=${p.id}
-            class=${i === index ? "active" : ""} onClick=${() => go(p)} onMouseEnter=${() => setIndex(i)}>
-            <span>${p.title}</span><span class="muted">${SECTION_TITLES[p.section] || p.section}</span>
-            <${StateBadge} state=${p.summary.state} /></li>`)
-          : html`<li class="muted" role="option" aria-disabled="true">No panel matches.</li>`}
+        ${found.length ? found.map((e, i) => html`<li role="option" id=${"palette-" + e.id} aria-selected=${i === index} data-panel=${e.panel}
+            key=${e.id} class=${i === index ? "active" : ""} onClick=${() => go(e)} onMouseEnter=${() => setIndex(i)}>
+            <span class="menu-text"><strong>${e.title}</strong>${e.text ? html`<span>${e.text}</span>` : null}</span>
+            <span class="menu-age">${e.group}</span></li>`)
+          : html`<li class="none" role="option" aria-disabled="true">No panel matches.</li>`}
       </ul>
     </div></div>`;
 }
 
+// ---- screen ----------------------------------------------------------------------------------------------------
+
 const modules = new Map();
 
 function Screen({ panel, view, tick }) {
-  const [loaded, setLoaded] = useState({ id: "", component: null, error: null });
+  const [loaded, setLoaded] = useState({ id: "", component: null, ownsHead: false, error: null });
   useEffect(() => {
     if (!panel.screen) return;
     let live = true;
     const load = modules.get(panel.id) || import(panel.screen);
     modules.set(panel.id, load);
-    load.then((m) => { if (live) setLoaded({ id: panel.id, component: m.default, error: null }); })
+    load.then((m) => { if (live) setLoaded({ id: panel.id, component: m.default, ownsHead: Boolean(m.ownsHead), error: null }); })
       .catch((error) => { modules.delete(panel.id); if (live) setLoaded({ id: panel.id, component: null, error }); });
     return () => { live = false; };
   }, [panel.id]);
   const summary = panel.summary;
   let body;
+  let head = true;
   if (summary.state === "unknown" && summary.reason) {
-    body = html`<div class="state-view unavailable" role="status" data-test="unavailable">
-      <${StateBadge} state="unknown" /> Unavailable: ${summary.reason}</div>`;
+    body = html`<${StateView} tone="unavailable" role="status" data-test="unavailable" kicker=${html`<${StateBadge} state="unknown" />`}
+      title=${panel.title + " is unavailable"} text=${"Unavailable: " + summary.reason} />`;
   } else if (!panel.screen) {
     body = html`<${Empty} text="This panel has no screen." />`;
   } else if (loaded.id !== panel.id) {
@@ -145,23 +239,24 @@ function Screen({ panel, view, tick }) {
     body = html`<${ErrorState} error=${"The screen could not be loaded: " + (loaded.error ? loaded.error.message : "no default export")} />`;
   } else {
     const Component = loaded.component;
+    head = !loaded.ownsHead;
     body = html`<${Component} panel=${panel} view=${view} tick=${tick} />`;
   }
   return html`<article class="screen" data-test="screen" data-panel=${panel.id}>
-    <header class="screen-head"><h1>${panel.title}</h1><${StateBadge} state=${summary.state} />
-      ${summary.text ? html`<span class="muted" data-test="summary-text">${summary.text}</span>` : null}</header>
+    ${head ? html`<${PageHead} panel=${panel} view=${view} />` : null}
     ${body}
     <${ScreenFooter} panel=${panel} />
   </article>`;
 }
 
-// On a route change (not the first render) the focus moves to the main landmark and the new screen is announced.
+// On a route change (not the first render) the content returns to its top, the focus moves to the main landmark and the
+// new screen is announced.
 function useRouteFocus(route, title, main) {
   const [message, setMessage] = useState("");
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
-    if (main.current) main.current.focus({ preventScroll: false });
+    if (main.current) { main.current.scrollTop = 0; main.current.focus({ preventScroll: true }); }
     setMessage(title ? `Opened ${title}` : "");
   }, [route.panel, route.view]);
   return message;
@@ -180,20 +275,21 @@ function App() {
   const [tick, refresh] = useTick(seconds);
   const [palette, setPalette] = useState(false);
   const [assistant, setAssistant] = useState(false);
-  const [updated, setUpdated] = useState("");
+  const [menu, setMenu] = useState(false);
+  const [updated, setUpdated] = useState(0);
   const panels = useResource("/api/panels", tick);
   usePendingReload(panels);
   const data = panels.data;
   useEffect(() => {
     if (!data) return;
-    setUpdated(new Date().toLocaleTimeString());
+    setUpdated(Date.now());
     if (data.refresh_seconds && data.refresh_seconds !== seconds) setSeconds(data.refresh_seconds);
     document.title = `${data.project} · Project portal`;
   }, [data]);
   useEffect(() => {
     const keys = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette((open) => !open); return; }
-      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target) || document.querySelector("[data-test=palette]")) return;
+      if (event.ctrlKey || event.metaKey || event.altKey || isTyping(event.target) || document.querySelector("[aria-modal=true]")) return;
       if (event.key === "/") { event.preventDefault(); setPalette(true); }
       else if (event.key === "?") { event.preventDefault(); location.hash = "#/help"; }
     };
@@ -202,18 +298,20 @@ function App() {
   }, []);
   const list = data ? data.panels : [];
   const current = list.find((p) => p.id === route.panel) || list[0];
-  const announced = useRouteFocus(route, current ? current.title : "", mainRef);
+  const announced = useRouteFocus(route, current ? activeLink(current, route.view).title : "", mainRef);
+  useEffect(() => { setMenu(false); }, [route.panel, route.view]);
   const offline = !online || (panels.error && panels.error.offline);
 
   let main;
+  const alone = (body) => html`<div class="alone">${body}</div>`;
   if (!data) {
-    main = panels.loading ? html`<${Loading} text="Loading the portal…" />`
+    main = alone(panels.loading ? html`<${Loading} text="Loading the portal…" />`
       : offline ? html`<${Offline} retry=${panels.reload} />`
-      : html`<${ErrorState} error=${panels.error} retry=${panels.reload} />`;
+      : html`<${ErrorState} error=${panels.error} retry=${panels.reload} />`);
   } else if (!current) {
-    main = html`<${Empty} text="No panel is enabled for this project." />`;
+    main = alone(html`<${Empty} text="No panel is enabled for this project." />`);
   } else if (route.panel && route.panel !== current.id) {
-    main = html`<${ErrorState} error=${`No panel named "${route.panel}".`} />`;
+    main = alone(html`<${ErrorState} error=${`No panel named "${route.panel}".`} />`);
   } else {
     main = html`<${Screen} panel=${current} view=${route.view} tick=${tick} key=${current.id} />`;
   }
@@ -223,27 +321,29 @@ function App() {
       onClick=${(event) => { event.preventDefault(); if (mainRef.current) mainRef.current.focus(); }}>Skip to content</a>
     <div class="sr-only" role="status" aria-live="polite" data-test="announce">${announced}</div>
     <header class="top">
-      <a class="brand" href="#/">${data ? data.project : "Project portal"}</a>
-      <span class="spacer"></span>
-      <span class="fresh" data-test="freshness" role="status">
-        ${offline ? "Offline" : updated ? `Updated ${updated}` : "Loading…"} · refreshes every ${seconds} s</span>
-      <button type="button" class="btn" onClick=${refresh} data-test="refresh">Refresh</button>
-      <button type="button" class="btn" onClick=${() => setPalette(true)} data-test="open-palette"
-        aria-keyshortcuts="Control+K Slash">Go to… <kbd>Ctrl K</kbd></button>
-      <button type="button" class="btn" onClick=${() => setAssistant((open) => !open)} aria-pressed=${assistant}
-        aria-controls="assistant-drawer" data-test="assistant-open">Assistant</button>
-      <button type="button" class="btn" onClick=${toggle} aria-pressed=${theme === "dark"} data-test="theme">
-        ${theme === "dark" ? "Light theme" : "Dark theme"}</button>
+      <button type="button" class="top-btn nav-toggle" aria-expanded=${menu} aria-controls="portal-nav" aria-label="Navigation"
+        onClick=${() => setMenu(!menu)}><${Icon} name="menu" size=${18} /></button>
+      <a class="brand" href="#/" title=${data ? data.project : undefined}><span>${data ? data.project : "Project portal"}</span></a>
+      <div class="top-search"><button type="button" class="top-field" onClick=${() => setPalette(true)} data-test="open-palette"
+        aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Search screens…</span><kbd>CTRL + K</kbd></button></div>
+      <${Notices} waiting=${list.reduce((n, p) => n + p.summary.waiting, 0)} />
+      ${list.some((p) => p.id === "help") ? html`<a class="top-btn" href="#/help" aria-label="Help" title="Help and shortcuts"><${Icon} name="help" size=${18} /></a>` : null}
+      <button type="button" class="top-btn" onClick=${toggle} data-test="theme" title=${theme === "dark" ? "Light theme" : "Dark theme"}
+        aria-label=${theme === "dark" ? "Use the light theme" : "Use the dark theme"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>
     </header>
     <div class="layout">
-      ${data ? html`<${Nav} panels=${list} sections=${data.sections} current=${current && current.id} />` : null}
+      ${data ? html`<${Nav} data=${data} current=${current} view=${route.view} open=${menu}
+        status=${html`<${Fresh} at=${updated} offline=${offline} seconds=${seconds} refresh=${refresh} />`} />` : html`<div class="side"></div>`}
       <main class="content" id="main-content" tabindex="-1" ref=${mainRef}>
-        ${data && offline ? html`<${Offline} retry=${panels.reload} />` : null}
+        ${data && offline ? html`<div class="alone"><${Offline} retry=${panels.reload} /></div>` : null}
         ${main}
       </main>
     </div>
+    ${data ? html`<button type="button" class="assistant-fab" onClick=${() => setAssistant((open) => !open)} aria-expanded=${assistant}
+      aria-controls="assistant-drawer" data-test="assistant-open" aria-label=${assistant ? "Close the assistant" : "Open the assistant"}
+      title="Assistant: ask about this screen"><${Icon} name=${assistant ? "chevron" : "chat"} size=${24} width=${2} /></button>` : null}
     ${assistant && data ? html`<${Assistant} panel=${current} view=${route.view} close=${() => setAssistant(false)} />` : null}
-    ${palette && data ? html`<${Palette} panels=${list} close=${() => setPalette(false)} />` : null}`;
+    ${palette && data ? html`<${Palette} panels=${list} readOnly=${data.read_only} close=${() => setPalette(false)} />` : null}`;
 }
 
 const root = document.getElementById("root");

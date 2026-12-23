@@ -1,15 +1,8 @@
 // The "help" screen: a searchable guide of every screen with its data source and equivalent command, and the keyboard
 // shortcuts. Search is a filter over the one `guide` read; data is text, never markup.
-import { html, useResource, ResourceView, useState, useMemo } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, useMemo, stylesheet } from "/static/js/kit.js";
 
-function linkStyle() {
-  if (document.getElementById("support-screen-css")) return;
-  const link = document.createElement("link");
-  link.id = "support-screen-css";
-  link.rel = "stylesheet";
-  link.href = "/static/screens/support.css";
-  document.head.appendChild(link);
-}
+await stylesheet("/static/screens/help.css");
 
 export const SHORTCUTS = [
   ["Ctrl K or Cmd K", "Open the go-to palette; press it again to close"],
@@ -29,14 +22,13 @@ function Shortcuts() {
 }
 
 export default function Help({ panel, tick }) {
-  linkStyle();
   const guide = useResource(`/api/panels/${encodeURIComponent(panel.id)}/guide`, tick);
   const [query, setQuery] = useState("");
   const filter = (entries) => {
     const q = query.trim().toLowerCase();
     return entries.filter((e) => !q || [e.title, e.id, e.section, e.source, e.cli].some((v) => (v || "").toLowerCase().includes(q)));
   };
-  return html`<div class="support" data-test="help">
+  return html`<div class="help" data-test="help">
     <section>
       <label class="search">Search the guide
         <input type="search" value=${query} data-test="search" onInput=${(e) => setQuery(e.target.value)} />

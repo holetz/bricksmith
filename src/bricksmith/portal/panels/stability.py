@@ -28,6 +28,7 @@ class Stability(Panel):
     title = "Stability"
     section = "engineering"
     order = 10
+    icon = "pulse"
     screen = Path(__file__).parent.parent / "static" / "screens" / "stability.js"
     source = monitoring.SOURCE[KIND]
     cli = "bricksmith app --monitor stability --scope <catalog.schema> --warehouse <id> --profile <profile>"

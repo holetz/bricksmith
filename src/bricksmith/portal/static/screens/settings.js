@@ -1,15 +1,8 @@
 // The "settings" screen: the portal and AI settings of bricksmith.toml, a readable preview of the change as a diff and a
 // validated save. Only changed fields are sent; the server validates, edits only those keys and writes atomically.
-import { html, useResource, ResourceView, useState, api } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, api, stylesheet } from "/static/js/kit.js";
 
-function linkStyle() {
-  if (document.getElementById("support-screen-css")) return;
-  const link = document.createElement("link");
-  link.id = "support-screen-css";
-  link.rel = "stylesheet";
-  link.href = "/static/screens/support.css";
-  document.head.appendChild(link);
-}
+await stylesheet("/static/screens/settings.css");
 
 const blank = (v) => (v === null || v === undefined ? "" : String(v));
 const orNull = (v) => (v.trim() === "" ? null : v.trim());
@@ -44,7 +37,6 @@ function changes(data, form) {
 }
 
 function Form({ data, reload, notice, setNotice }) {
-  linkStyle();
   const [form, setForm] = useState(() => initial(data));
   const [diff, setDiff] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +58,7 @@ function Form({ data, reload, notice, setNotice }) {
     setBusy(false);
   };
 
-  return html`<div class="support" data-test="settings">
+  return html`<div class="settings" data-test="settings">
     ${data.problem ? html`<div class="state-view error" role="alert" data-test="file-problem"><strong>Error</strong> ${data.problem}</div>` : null}
     ${data.restart ? html`<div class="state-view" role="status" data-test="restart">The saved settings differ from the running portal: they apply the next time it starts.</div>` : null}
     ${data.read_only ? html`<div class="state-view" role="status" data-test="read-only">The portal is read-only: settings can be read but not saved.</div>` : null}

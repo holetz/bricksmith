@@ -105,8 +105,25 @@ class Page:
             playwright_sync.expect(badge).to_have_text(re.compile(rf"{word}$"))  # the word, never colour alone
 
     def shot(self, name: str) -> None:
-        """Save a screenshot (an artefact, never an assertion)."""
-        self.page.screenshot(path=str(self.shots / f"{name}.png"), full_page=True)
+        """Save a screenshot of the whole screen (an artefact, never an assertion).
+
+        The content panel scrolls, not the page, so the viewport grows to the panel's full height for the capture.
+        Under ``$BRICKSMITH_SHOTS`` it saves four, ``<name>-<theme>-<width>.png``: both themes, at 980 px and 1440 px.
+        """
+        size, theme = self.page.viewport_size, self.page.locator("html").get_attribute("data-theme")
+        wanted = [(f"{name}.png", theme, size["width"])]
+        if os.environ.get("BRICKSMITH_SHOTS"):
+            wanted = [(f"{name}-{t}-{w}.png", t, w) for t in ("light", "dark") for w in (980, 1440)]
+        for file, dress, width in wanted:
+            self.page.evaluate("(t) => t && document.documentElement.setAttribute('data-theme', t)", dress)
+            self.page.set_viewport_size({"width": width, "height": 900})
+            tall = self.page.evaluate(
+                "Math.max(0, ...[...document.querySelectorAll('.content, .side')].map((e) => e.scrollHeight))"
+            )
+            self.page.set_viewport_size({"width": width, "height": max(900, tall + 60)})
+            self.page.screenshot(path=str(self.shots / file))
+        self.page.evaluate("(t) => t && document.documentElement.setAttribute('data-theme', t)", theme)
+        self.page.set_viewport_size(size)
 
 
 @pytest.fixture

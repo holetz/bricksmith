@@ -1,23 +1,15 @@
 // The "runs" screen: the run history, the chosen run's progress, a filterable task table and the plan-versus-actual
 // timeline (ECharts) with the critical path. Status is always a word and a symbol; the critical path is marked "◆" and
 // listed in text, so nothing depends on colour.
-import { html, useResource, ResourceView, useState, useEffect, useRef } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, useEffect, useRef, stylesheet } from "/static/js/kit.js";
+
+await stylesheet("/static/screens/runs.css");
 
 const TONE = {
   succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"], blocked: ["attention", "⛔"],
   pending: ["unknown", "…"], skipped: ["unknown", "–"], "not-run": ["unknown", "○"],
 };
 const TASK_STATES = ["succeeded", "failed", "running", "blocked", "pending", "skipped", "not-run"];
-
-// The screen's stylesheet, linked once (the portal's content security policy allows no inline style).
-function linkStyle() {
-  if (document.getElementById("runs-screen-css")) return;
-  const link = document.createElement("link");
-  link.id = "runs-screen-css";
-  link.rel = "stylesheet";
-  link.href = "/static/screens/runs.css";
-  document.head.appendChild(link);
-}
 
 export function TaskState({ state }) {
   const [tone, symbol] = TONE[state] || ["unknown", "?"];
@@ -149,7 +141,6 @@ function RunDetail({ panel, runId, tick }) {
 }
 
 export default function RunsScreen({ panel, view, tick }) {
-  linkStyle();
   const history = useResource(`/api/panels/${encodeURIComponent(panel.id)}/runs`, tick);
   const [chosen, setChosen] = useState(view || "");
   useEffect(() => { setChosen(view || ""); }, [view]);

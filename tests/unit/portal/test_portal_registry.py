@@ -88,7 +88,7 @@ def test_entry_points_load_instances_classes_and_modules_in_navigation_order() -
     registry = Registry.load(
         builtins=ONLY_ABOUT, plugins=[Point("queue", Waiting), Point("warehouse", module), Point("f", Failing())]
     )
-    assert [p.id for p in registry.panels] == ["about", "queue", "failing", "warehouse"]
+    assert [p.id for p in registry.panels] == ["queue", "failing", "warehouse", "about"]
     assert registry.get("queue") is not None
     assert registry.get("nothing") is None
 
@@ -131,8 +131,8 @@ def test_the_aggregate_takes_the_heaviest_state_and_sums_the_waiting(portal_regi
         "about": "ok", "queue": "attention", "failing": "unknown", "warehouse": "unknown",
     }  # fmt: skip
     assert [i["id"] for i in registry.inbox(portal_registry_ctx)] == ["a", "b"]
-    assert registry.panels_payload(portal_registry_ctx)[1]["summary"]["waiting"] == 2
-    assert registry.read(registry.panels[1], "rows", portal_registry_ctx, {"q": "x"}) == {"rows": ["x"]}
+    assert registry.panels_payload(portal_registry_ctx)[0]["summary"]["waiting"] == 2
+    assert registry.read(registry.panels[0], "rows", portal_registry_ctx, {"q": "x"}) == {"rows": ["x"]}
 
 
 def test_enabled_keeps_only_the_named_panels() -> None:

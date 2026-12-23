@@ -15,7 +15,7 @@ from starlette.testclient import TestClient
 from bricksmith.app.access import Access
 from bricksmith.app.cache import ReadCache
 from bricksmith.portal.config import PortalConfig
-from bricksmith.portal.panel import Action, InboxItem, Panel, PortalContext, Summary
+from bricksmith.portal.panel import SECTIONS, Action, InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
 from bricksmith.portal.session import Session
@@ -104,11 +104,12 @@ def test_panels_list_declarations_with_summaries_sections_and_settings(
 ) -> None:
     body = _local(tmp_path, portal_server_queue).get("/api/panels", headers=BEARER).json()
     assert body["project"] == tmp_path.name
-    assert body["sections"] == ["overview", "work", "engineering", "data", "ai", "support"]
+    assert body["sections"] == list(SECTIONS)
     assert body["refresh_seconds"] == 30
     assert body["read_only"] is False
+    assert body["connection"] == {"profile": None, "warehouse": None}
     by_id = {p["id"]: p for p in body["panels"]}
-    assert list(by_id) == ["about", "queue", "warehouse"]
+    assert list(by_id) == ["queue", "warehouse", "about"]
     assert by_id["queue"]["cli"] == f"bricksmith queue --project {tmp_path}"
     assert by_id["queue"]["summary"]["text"] == "one waits for ana@example.com"
     assert by_id["warehouse"]["summary"] == {

@@ -24,6 +24,7 @@ class Help(Panel):
     title = "Help"
     section = "support"
     order = 10
+    icon = "help"
     screen = Path(__file__).parent.parent / "static" / "screens" / "help.js"
     source = "the declaration of every registered panel"
     cli = "bricksmith portal panels --project {project}"

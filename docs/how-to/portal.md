@@ -12,8 +12,9 @@ authority: current
 
 `bricksmith portal` serves one web shell over a project's fronts. Each front is a **panel**: a plain Python object
 that declares its place in the navigation, summarizes its state in one word, lists what waits for a person and answers
-named reads. The shell draws the side navigation by section, the top bar with the refresh state, a Ctrl+K (Cmd+K)
-palette, hash routes `#/<panel>/<view>` and light and dark themes; each panel brings its own screen module. It needs
+named reads. The shell draws a graphite frame: the side navigation by section, with the connection and the age of the
+last read at its foot, and the top bar with the Ctrl+K (Cmd+K) palette, the notices, help and the light or dark theme.
+Routes are `#/<panel>/<view>`; each panel brings its own screen module, drawn in the content panel. It needs
 the `portal` extra (`pip install 'bricksmith[portal]'`: FastAPI, uvicorn and the SDK); the root import stays light.
 [Decision 0029](../decisions/0029-project-portal-panels-and-local-handshake.md) explains the choices.
 
@@ -66,13 +67,14 @@ no nonce link in this mode.
 
 ## Steer the specs from the Tasks panel
 
-The built-in **Tasks** panel (section Work) reads the project's quenching spec store. It goes through the project's own
+The built-in **Tasks** panel (section Tasks) reads the project's quenching spec store. It goes through the project's own
 launcher (`.agents/quenching/bin/cq`, or `QUENCHING_CQ`) when one exists. Otherwise it reads the `quenching` store
 branch, and then it cannot write. With neither, the panel is `unknown` and says why. Its summary counts the specs
 waiting for a person, and its inbox lists them.
 
 | View | Route | What it shows |
 | --- | --- | --- |
+| New task | `#/tasks/new` | the board with the capture dialog open; the navigation's **New task** button opens it |
 | Board | `#/tasks` | open specs in columns by derived stage, in rank order; cards carry id, title, complexity, epic, assignee, tags and the blocked and claimed markers, each in words |
 | Spec | `#/tasks/spec:<id>` | the sections rendered as markdown, tasks with their checks, discoveries, decisions, records, branch and pull request links |
 | Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | the waves, each member's stage and progress, the `after` edges drawn, and blocked members marked |
@@ -95,7 +97,7 @@ portal never pushes them.
 
 ## See the portfolio and the Gantt
 
-The `portfolio` panel (section Work) reads the same work source as Tasks, and only reads: it has no write. Its two
+The `portfolio` panel (section Tasks) reads the same work source as Tasks, and only reads: it has no write. Its two
 views share one rule, **dates are read, never invented**. A date is the schedule's own `start`, `target` or `end`
 (`cq specs schedule --json`); a spec with none of them is listed apart, never placed on the calendar.
 
@@ -168,7 +170,7 @@ and `--refresh-seconds` override the table.
 
 ## Help, Settings and States
 
-The **Support** section holds three screens that need no workspace.
+The **Support** section holds these screens, which need no workspace, and **About**.
 
 - **Help** lists every registered panel, project panels from the entry point group included, with what it shows, its
   data source and the equivalent CLI command; the search box filters by any of those words. The keyboard shortcuts are
@@ -203,7 +205,7 @@ in both themes.
 ## Stability and model monitoring panels
 
 Two built-in panels bring the [monitoring app](monitoring-app.md) into the portal without forking it: **Stability**
-(section Engineering, one card per dataset) and **Model monitoring** (section Data, one card per model version). Each
+(section Engineering, one card per dataset) and **Model monitoring** (section MLOps, one card per model version). Each
 opens the app's own pages: the overview, then a detail with the Series, Alerts, Runs, Marks (stability), Parameters and
 Replay (model) tabs, at `#/stability/<name>~<tab>` and `#/model-monitoring/<name>~<tab>`. The portal mounts the same
 routes the app serves, at `/api/monitoring`, so every behavior of the app (the acceptance window, bulk decisions, the
@@ -234,7 +236,7 @@ settles it. Lakebase acceleration stays with `bricksmith app`.
 
 ## Models panel
 
-The **Models** panel (section Data) lists the Unity Catalog registered models of the scopes you name, with each model's
+The **Models** panel (section MLOps) lists the Unity Catalog registered models of the scopes you name, with each model's
 aliases, version count, latest version and its model-monitoring state (a word and a glyph, linking to the Model
 monitoring screen). Opening a model shows its versions (state `active` or `retired`, aliases, run) with the newest
 review events and the alias history that [`bricksmith model`](models.md) records as registry tags. The screen is
@@ -310,7 +312,7 @@ files resolve under the project and never outside it; an absent file reads as no
 
 ## The assistant drawer
 
-The **Assistant** button in the top bar opens a chat drawer on every screen. It answers questions about what the portal
+The round **Assistant** button at the bottom right opens a chat drawer on every screen. It answers questions about what the portal
 shows (why a job failed, what an alert means) through the providers of the `[ai]` table, so configure at least one
 first ([LLM providers](ai.md)): the Databricks AI Gateway, a Claude subscription through the local Claude Code CLI, or an
 OpenAI-compatible endpoint. Without a provider the drawer says how to add one.
@@ -375,7 +377,8 @@ reviews = "my_package.portal:Reviews"
 ```
 
 The states are `ok`, `unknown`, `running`, `attention` and `critical`; the overview shows the heaviest. The sections
-are `overview`, `work`, `engineering`, `data`, `ai` and `support`. A read is served at
+are `overview`, `work`, `development`, `engineering`, `data`, `bi`, `ai`, `mlops` and `support`; `icon` and `links` set
+how the panel appears in the navigation ([Portal screens](portal-screens.md)). A read is served at
 `GET /api/panels/<id>/<name>` with the query string as its second argument. A panel may also declare writes:
 `writes()` returns `{name: Action(run, role="operator")}` (or `role="approver"`), served at
 `POST /api/panels/<id>/<name>` with the JSON object body as `run`'s second argument. A write refuses by raising
@@ -406,7 +409,8 @@ A write's screen offers no button the portal would refuse: the panel declaration
 `writes`, and `/api/panels` carries `read_only`. A write that starts work asks for confirmation first, showing the
 equivalent command (the Jobs screen's Run now and Repair do).
 
-The shell adds the panel's title, state, source and CLI command around every screen. The page follows the
+The shell adds the panel's title, state, source and CLI command around every screen;
+[Portal screens](portal-screens.md) documents the layout, every shared component and the tokens. The page follows the
 [vendored, no-build rules](../decisions/0028-vendored-no-build-interface-libraries.md): no inline script or style, data
-written as text. The content security policy refuses a `<style>` element, so a screen that needs its own rules ships a
-`.css` file beside its module and adds a `<link rel="stylesheet">` to it once (the Jobs and Runs screens do).
+written as text. The content security policy refuses a `<style>` element, so a screen that needs its own rules ships one
+`.css` file beside its module and awaits the kit's `stylesheet(href)` at its top level.

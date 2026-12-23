@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import Panel, Summary
+from bricksmith.portal.panel import Link, Panel, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -129,7 +129,9 @@ class Portfolio(Panel):
     id = "portfolio"
     title = "Portfolio"
     section = "work"
-    order = 20
+    order = 10
+    icon = "portfolio"
+    links = (Link("", "Portfolio", "portfolio"), Link("gantt", "Gantt", "gantt"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "portfolio.js"
     source = "quenching spec store"
     cli = f"{CQ} schedule --json"

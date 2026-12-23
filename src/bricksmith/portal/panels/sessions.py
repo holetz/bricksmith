@@ -52,8 +52,9 @@ class Sessions(Panel):
 
     id = "sessions"
     title = "Agent sessions"
-    section = "work"
-    order = 30
+    section = "development"
+    order = 10
+    icon = "sessions"
     screen = Path(__file__).parent.parent / "static" / "screens" / "sessions.js"
     source = "Claude Code transcripts (~/.claude/projects) and the OpenCode database"
     cli = "claude --resume <session> / opencode --session <session>  (run in the session's directory)"
