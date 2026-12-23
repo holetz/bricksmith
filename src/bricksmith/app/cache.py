@@ -136,8 +136,17 @@ class ReadCache:
 
         return self._single(("probe", identity, monitor), look)
 
-    def get(self, key: Key, probe: Callable[[], Hashable], compute: Callable[[], Any]) -> tuple[Any, str]:
-        """Return ``(value, how)``: from the cache (``hit``, ``stale``) or computed (``miss``)."""
+    def get(
+        self,
+        key: Key,
+        probe: Callable[[], Hashable],
+        compute: Callable[[], Any],
+        keep: Callable[[Any], bool] = lambda _value: True,
+    ) -> tuple[Any, str]:
+        """Return ``(value, how)``: from the cache (``hit``, ``stale``) or computed (``miss``).
+
+        A computed value that ``keep`` refuses is returned and not held, so the next read computes again.
+        """
         version = self.version(key.identity, key.monitor, probe)
         now = self._clock()
         stale: Any = None
@@ -161,12 +170,15 @@ class ReadCache:
                 self.metrics.misses += 1
         if serve_stale:
             if refresh:
-                self._spawn(lambda: self._refresh(key, version, compute))  # outside the lock: a refresh stores under it
+                self._spawn(
+                    lambda: self._refresh(key, version, compute, keep)
+                )  # outside the lock: a refresh stores under it
             return stale, STALE
 
         def build() -> Any:  # noqa: ANN401 - the read's value
             value = compute()
-            self._store(key, value, version)
+            if keep(value):
+                self._store(key, value, version)
             return value
 
         return self._single(("read", key), build), MISS
@@ -200,7 +212,7 @@ class ReadCache:
             flight.done.set()
         return flight.value
 
-    def _refresh(self, key: Key, version: Hashable, compute: Callable[[], Any]) -> None:
+    def _refresh(self, key: Key, version: Hashable, compute: Callable[[], Any], keep: Callable[[Any], bool]) -> None:
         try:
             value = compute()
         except Exception:  # noqa: BLE001 - a failed refresh drops the entry; the next read computes and reports
@@ -209,8 +221,12 @@ class ReadCache:
                 self._entries.pop(key, None)
                 self._refreshing.discard(key)
             return
-        self._store(key, value, version)
+        kept = keep(value)
+        if kept:
+            self._store(key, value, version)
         with self._lock:
+            if not kept:
+                self._entries.pop(key, None)
             self._refreshing.discard(key)
 
     def _store(self, key: Key, value: object, version: Hashable) -> None:

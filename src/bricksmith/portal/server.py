@@ -35,7 +35,7 @@ from bricksmith.app.access import Access, Identity, audit, require
 from bricksmith.app.cache import Key, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.portal import brand
-from bricksmith.portal.panel import SECTIONS, PortalContext
+from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
 from bricksmith.portal.summaries import Summaries
@@ -217,7 +217,7 @@ class Portal:
         version = getattr(panel, "version", None)
         probe = (lambda: version(ctx)) if callable(version) else (lambda: "")
         key = Key(ctx.identity, panel_id, name, "", tuple(sorted(query.items())))
-        value, how = self.cache.get(key, probe, compute)
+        value, how = self.cache.get(key, probe, compute, keep=lambda value: not isinstance(value, Partial))
         request.state.cache = how
         return value
 

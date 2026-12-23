@@ -84,6 +84,10 @@ The board groups the same cards by stage, complexity, epic or person, and filter
 at its foot counts what waits, the active agents, the blocked and the executing specs; press a count to see only those.
 Its links open the epics and the decision queue. Every view shows the `cq specs …` command that answers the same question.
 
+An epic carries the same word and reason as its Portfolio row. When the schedule cannot be read, that word is **Not
+known** and the members stay. A section that could not be read says so in its own place, with **Read again**; it is never
+listed as still to write, and the portal does not cache that answer.
+
 Writes go through the store's own CLI verbs, and the store accepts or refuses them:
 
 - **Rank**: drag a card within its column, or use its ↑ and ↓ buttons, then confirm. This changes rank only, never
@@ -101,16 +105,31 @@ portal never pushes them.
 
 The `portfolio` panel (section Tasks) reads the same work source as Tasks, and only reads: it has no write. Its two
 views share one rule, **dates are read, never invented**. A date is the schedule's own `start`, `target` or `end`
-(`cq specs schedule --json`); a spec with none of them is listed apart, never placed on the calendar.
+(`cq specs schedule --all --json`); a spec with none of them is listed apart, never placed on the calendar.
 
 | View | Route | What it shows |
 | --- | --- | --- |
-| Portfolio | `#/portfolio` | key figures (open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, and its health with the reason (slipping, blocked, past target when its specs or the epic itself end after it, done, no dates or on track). A row opens its waves, the stages of its specs and those at risk. Filters: name, health and tag |
+| Portfolio | `#/portfolio` | key figures (open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, and its health with the reason (see below). A row opens its waves, the stages of its specs and those at risk. Filters: name, health and tag |
 | Gantt | `#/portfolio/gantt` | dated specs on a calendar beside a column of names, grouped by epic and collapsible; each bar has the colour and the word of its state, and the epic bar says the share of its specs that are done. Dependency arrows, the critical path (outlined and marked "◆ critical"), the today line, a week or month zoom, an epic filter, key figures, the same bars as a table and the specs without dates |
 
 A spec with only a target date is drawn as a diamond. A spec is at risk when it is blocked or waits on another, or when the schedule
-reports it slipping. The read-only store fallback derives no schedule, so the Gantt says so instead of drawing an empty
-chart. Filtering by area is not offered: the work source does not expose one.
+reports it slipping. Filtering by area is not offered: the work source does not expose one.
+
+The health of an epic is judged against today, and the reason also names a target that has passed or will be missed:
+
+| Word | When |
+| --- | --- |
+| Blocked, Slipping | a spec is blocked or waits on another, or the schedule reports it slipping |
+| Past target | the epic is open and its target has passed, or its dates end after the target |
+| Late | the epic is open and its own end, or the last date of its specs, has passed |
+| On track | nothing above; the reason counts the specs that have no date |
+| Not known | the dates could not be read |
+| Done, No dates, No specs, Unreadable | every spec is done; nothing has a date; the epic lists no spec; the epic could not be read |
+
+A late epic makes the panel `attention`. With nothing bad in what was read, an epic or the dates that could not be read
+make it `unknown`, and a count over the rest is written as *at least*. Without the launcher the portal reads the store
+branch: blocked tasks and decisions show, and both views say that dates are not read. When a refresh fails, the older
+figures stay under a line that says so.
 
 ## Start from Home
 

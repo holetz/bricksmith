@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterable, Mapping
 
 
 @dataclass(frozen=True)
@@ -34,6 +34,7 @@ class Task:
 
     checked: bool
     text: str
+    blocked: bool = False
 
 
 @dataclass(frozen=True)
@@ -48,6 +49,8 @@ class SpecDetail:
     approved: bool = False
     bodies: Mapping[str, str] = field(default_factory=dict)
     record_values: Mapping[str, Any] = field(default_factory=dict)
+    #: The written sections whose text could not be read, each with the reason.
+    unread: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -102,10 +105,11 @@ class ScheduleNode:
 
 @dataclass(frozen=True)
 class Schedule:
-    """Derived dates and the critical path."""
+    """Derived dates and the critical path; ``unread`` says why there are none to read (empty: they were read)."""
 
     nodes: tuple[ScheduleNode, ...] = ()
     critical_path: tuple[str, ...] = ()
+    unread: str = ""
 
 
 @dataclass(frozen=True)
@@ -177,3 +181,16 @@ def tags_of(row: Mapping[str, Any]) -> tuple[str, ...]:
 def as_str(value: object) -> str | None:
     """`None` stays `None`; everything else becomes its string form."""
     return None if value is None else str(value)
+
+
+def waiting_in(specs: Iterable[SpecSummary]) -> list[WaitingItem]:
+    """Return what needs a person among ``specs``: an approval of a ready one, a decision on a blocked one."""
+    items: list[WaitingItem] = []
+    for s in specs:
+        if s.phase != "plans":
+            continue
+        if s.stage == "ready" and "spec:approved" not in s.records:
+            items.append(WaitingItem(s.id, "approval", "ready and not approved"))
+        elif s.stage == "blocked":
+            items.append(WaitingItem(s.id, "decision", "blocked and needs a decision"))
+    return items

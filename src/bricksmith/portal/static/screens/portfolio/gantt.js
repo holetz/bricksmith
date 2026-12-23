@@ -4,12 +4,13 @@
 // outlined and marked "◆ critical", so colour never carries anything alone.
 import {
   html, useState, useRef, useLayoutEffect, useResource, ResourceView, PageHead, Card, KpiRow, Kpi, FilterBar, Segmented,
-  Select, Table, Empty, plural, route,
+  Select, Table, Empty, Behind, atLeast, plural, route,
 } from "/static/js/kit.js";
 
 const DAY = 86_400_000;
 const PER_DAY = { week: 7, month: 3 };
 const SIZE = { head: 54, epic: 44, spec: 38, tall: 52, pad: 8 }; // portfolio.css draws the name column with the same heights
+const UNDATED = 60; // the specs without a date listed at once; the rest unfold
 const ONE_LINE = 24; // the longest status that fits one line of the narrowest name column
 const STATES = { done: "Done", building: "In progress", open: "Not started", blocked: "Blocked" };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -41,7 +42,7 @@ function rowsOf(groups, closed) {
   const rows = [];
   const add = (row, h) => { rows.push({ ...row, y, h }); y += h; };
   groups.forEach((group) => {
-    add({ kind: "epic", key: "epic:" + group.id, group }, SIZE.epic);
+    add({ kind: "epic", key: "epic:" + group.id, group }, noteOf(group).length > ONE_LINE + 4 ? SIZE.tall : SIZE.epic); // a smaller indent
     if (closed.includes(group.id)) return;
     group.specs.forEach((bar) => add({ kind: "spec", key: `${group.id}:${bar.id}`, group, bar },
       statusOf(bar).length > ONE_LINE ? SIZE.tall : SIZE.spec));
@@ -54,17 +55,20 @@ const statusOf = (b) => [STATES[b.state], b.critical ? "critical path" : "", b.s
   .filter(Boolean).join(" · ");
 const barWords = (b) => `${STATES[b.state]}${b.critical ? " ◆ critical" : ""}${b.slip_days ? ` +${b.slip_days}d` : ""}`;
 
+// What stands under an epic's name: its counts, and the word the Portfolio and the epic's own screen give it.
+const noteOf = (group) => (group.counts ? `${plural(group.counts.total, "spec")} · ${group.counts.done} done · ${group.health.label}`
+  : plural(group.specs.length, "spec"));
+
 function Names({ rows, height, closed, toggle }) {
   return html`<div class="gantt-names"><div class="gantt-names-head">Epic and specs</div>
     ${rows.map(({ kind, key, group, bar, h }) => (kind === "epic"
-      ? html`<div class="gantt-name gantt-name-epic" key=${key} data-group=${group.id}>
+      ? html`<div class=${"gantt-name gantt-name-epic" + (h === SIZE.tall ? " gantt-name-tall" : "")} key=${key} data-group=${group.id}>
           <button type="button" class="pf-caret" aria-expanded=${!closed.includes(group.id)}
             aria-label=${`${closed.includes(group.id) ? "Expand" : "Collapse"} ${group.id ? "epic " + group.id : "specs without an epic"}`}
             onClick=${() => toggle(group.id)}>${closed.includes(group.id) ? "▸" : "▾"}</button>
           <span class="pf-name">${group.id ? html`<a href=${epicHref(group.id)} title=${group.title}>#${group.id} ${group.title}</a>`
             : html`<strong>${group.title}</strong>`}
-            <span class="note">${group.counts ? `${plural(group.counts.total, "spec")} · ${group.counts.done} done`
-              : plural(group.specs.length, "spec")}</span></span></div>`
+            <span class="note" title=${group.health && group.health.reason}>${noteOf(group)}</span></span></div>`
       : html`<div class=${"gantt-name" + (h === SIZE.tall ? " gantt-name-tall" : "")} key=${key}><i class=${"swatch swatch-" + bar.state} aria-hidden="true"></i>
           <span class="pf-name"><a href=${route("tasks", "spec:" + bar.id)} title=${bar.title}>#${bar.id} ${bar.title}</a>
             <span class="note">${statusOf(bar)}</span></span></div>`))}
@@ -171,16 +175,17 @@ function Legend({ targets }) {
     <span>◆ critical: on the critical path</span>${targets ? html`<span><i class="swatch swatch-target" aria-hidden="true"></i>Epic target</span>` : null}</p>`;
 }
 
-const names = (list) => (list.length
+const names = (list, partial) => (list.length
   ? list.slice(0, 3).map((b) => `#${b.id} ${b.title}`).join(" · ") + (list.length > 3 ? ` · and ${list.length - 3} more` : "")
-  : "none");
+  : partial ? "not known while an epic could not be read" : "none");
 
 function Figures({ data }) {
   const late = data.bars.filter((b) => b.slip_days && b.state !== "done");
   const blocked = data.bars.filter((b) => b.state === "blocked");
+  const partial = data.unreadable.length > 0; // what a spec of an unread epic waits on is not known
   return html`<${KpiRow} data-test="gantt-figures">
     <${Kpi} label="Slipping specs on the calendar" value=${late.length} tone=${late.length ? "critical" : undefined} text=${names(late)} />
-    <${Kpi} label="Blocked specs on the calendar" value=${blocked.length} tone=${blocked.length ? "critical" : undefined} text=${names(blocked)} />
+    <${Kpi} label="Blocked specs on the calendar" value=${atLeast(blocked.length, partial) ?? "—"} tone=${blocked.length ? "critical" : undefined} text=${names(blocked, partial)} />
     <${Kpi} label="Open specs without dates" value=${data.undated.length} text="listed below, not on the calendar" /><//>`;
 }
 
@@ -207,12 +212,24 @@ function Calendar({ data }) {
     <${Legend} targets=${data.groups.some((g) => g.target)} /><//>`;
 }
 
+// The specs the calendar leaves out. Without dates to read, no spec is said to have one or to have none.
+function Undated({ data: d }) {
+  if (d.dates_unread) return html`<${Card} title="Without dates" data-test="undated"><p class="note">Not known: ${d.dates_unread}.</p><//>`;
+  const open = d.bars.some((b) => b.phase === "plans");
+  const listed = (specs) => html`<ul class="pf-undated">${specs.map((u) => html`<li data-undated=${u.id}>#${u.id} ${u.title}</li>`)}</ul>`;
+  return html`<${Card} title=${`Without dates (${d.undated.length})`} data-test="undated">
+    ${d.undated.length ? html`${listed(d.undated.slice(0, UNDATED))}
+        ${d.undated.length > UNDATED ? html`<details><summary>and ${d.undated.length - UNDATED} more</summary>${listed(d.undated.slice(UNDATED))}</details>` : null}`
+      : html`<p class="note">${open ? "Every open spec in this view has a date." : "No open spec in this view."}</p>`}<//>`;
+}
+
 export function GanttView({ panel, view, tick, query, Source }) {
   const [filters, setFilters] = useState({ epic: "", zoom: "week" });
   const res = useResource(query("gantt", filters), tick);
   return html`<div class="stack" data-test="gantt-view">
     <${PageHead} panel=${panel} view=${view} lead="Dated specs on a calendar, grouped by epic. A spec without a date is listed apart."
       actions=${html`<a class="btn" href=${route("portfolio")}>Open the Portfolio</a>`} />
+    <${Behind} resources=${[res]} />
     <${ResourceView} resource=${res}>${(d) => html`<div class="stack">
       <${FilterBar}>
         <${Segmented} label="Zoom" options=${[["week", "Weeks"], ["month", "Months"]]} value=${filters.zoom}
@@ -225,8 +242,6 @@ export function GanttView({ panel, view, tick, query, Source }) {
         <${Figures} data=${d} />
         <${Bars} bars=${d.bars} />`
         : html`<${Card}><div data-test="gantt-empty"><${Empty} text=${d.reason} /></div><//>`}
-      <${Card} title=${`Without dates (${d.undated.length})`} data-test="undated">
-        ${d.undated.length ? html`<ul class="pf-undated">${d.undated.map((u) => html`<li data-undated=${u.id}>#${u.id} ${u.title}</li>`)}</ul>`
-          : html`<p class="note">Every open spec in this view has a date.</p>`}<//>
+      <${Undated} data=${d} />
       <${Source} cli=${d.cli} /></div>`}<//></div>`;
 }
