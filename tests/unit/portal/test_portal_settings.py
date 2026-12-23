@@ -141,3 +141,16 @@ def test_an_invalid_change_is_refused_and_nothing_is_written(
 def test_a_model_needs_a_default_provider(tmp_path: Path) -> None:
     with pytest.raises(Refused, match="no default AI provider"):
         Settings.save(_ctx(_project(tmp_path, "[portal]\nrefresh_seconds = 20\n")), {"ai_model": "m"})
+
+
+def test_current_shows_the_brand_in_effect_and_a_logo_that_no_longer_loads(tmp_path: Path) -> None:
+    root = _project(tmp_path, '[portal.brand]\nlogo = "logo.svg"\nname = "Acme"\naccent = "#0a7d55"\n')
+    (root / "logo.svg").write_text("<svg/>", encoding="utf-8")
+    config = load(root)
+    data = Settings.current(_ctx(root, config), {})
+    assert data["brand"] == {"name": "Acme", "accent": "#0a7d55", "logo": "/brand/logo", "file": "logo.svg"}
+    assert (data["problem"], data["restart"]) == ("", False)
+    (root / "logo.svg").unlink()
+    assert "not a file of the project" in Settings.current(_ctx(root, config), {})["problem"]
+    plain = Settings.current(_ctx(tmp_path / "other"), {})["brand"]
+    assert plain == {"name": "other", "accent": None, "logo": None, "file": None}

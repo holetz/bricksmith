@@ -1,4 +1,4 @@
-"""The ``[portal]`` table of ``bricksmith.toml``: the profile, warehouse, panels and refresh the portal starts with.
+"""The ``[portal]`` table of ``bricksmith.toml``: the profile, warehouse, panels, refresh and brand of the portal.
 
 The profile is explicit and never ``DEFAULT`` (a portal must not follow whatever the machine's default workspace is).
 An unknown key is refused so a typo is not silently ignored. Command-line flags override the table
@@ -12,6 +12,7 @@ from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.errors import ConfigError
+from bricksmith.portal import brand as brands
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -20,7 +21,7 @@ if TYPE_CHECKING:
 PROJECT_FILE = "bricksmith.toml"
 DEFAULT_REFRESH_SECONDS = 60
 MIN_REFRESH_SECONDS = 5
-_KEYS = ("profile", "warehouse", "panels", "refresh_seconds", "notifications")
+_KEYS = ("profile", "warehouse", "panels", "refresh_seconds", "notifications", "brand")
 
 
 @dataclass(frozen=True)
@@ -33,6 +34,10 @@ class PortalConfig:
     refresh_seconds: int = DEFAULT_REFRESH_SECONDS
     #: Whether the desktop tray raises alerts (the shell reads it; the portal only stores and validates it).
     notifications: bool = True
+    #: ``[portal.brand]`` as declared (:mod:`bricksmith.portal.brand`).
+    brand: brands.BrandConfig = field(default_factory=brands.BrandConfig)
+    #: The declared logo's content, read by :func:`load`; ``None`` without a logo or without a project to read.
+    logo: brands.Logo | None = field(default=None, repr=False)
     #: Sub-tables a panel owns (``[portal.monitoring]``), by name; the panel validates its own.
     tables: dict[str, dict[str, Any]] = field(default_factory=dict)
 
@@ -53,6 +58,7 @@ class PortalConfig:
             "panels": list(self.panels) if self.panels is not None else None,
             "refresh_seconds": self.refresh_seconds,
             "notifications": self.notifications,
+            "brand": {"name": self.brand.name, "accent": self.brand.accent, "logo": self.brand.logo},
         }
 
 
@@ -67,7 +73,10 @@ def _text(table: dict[str, Any], key: str) -> str | None:
 
 
 def load(project: Path) -> PortalConfig:
-    """Read ``[portal]`` from ``project/bricksmith.toml``; a missing file or table yields the defaults."""
+    """Read ``[portal]`` from ``project/bricksmith.toml``; a missing file or table yields the defaults.
+
+    A declared logo is read and checked here (:func:`bricksmith.portal.brand.read_logo`), so a bad one stops the start.
+    """
     path = project / PROJECT_FILE
     if not path.is_file():
         return PortalConfig()
@@ -76,7 +85,10 @@ def load(project: Path) -> PortalConfig:
     except tomllib.TOMLDecodeError as error:
         msg = f"{path}: {error}"
         raise ConfigError(msg) from None
-    return from_data(data)
+    config = from_data(data)
+    if config.brand.logo is None:
+        return config
+    return replace(config, logo=brands.read_logo(project, config.brand.logo))
 
 
 def from_data(data: dict[str, Any]) -> PortalConfig:
@@ -108,6 +120,7 @@ def from_data(data: dict[str, Any]) -> PortalConfig:
         panels=tuple(panels) if panels is not None else None,
         refresh_seconds=refresh,
         notifications=notifications,
+        brand=brands.parse(table.get("brand")),
         tables=tables,
     )
 
