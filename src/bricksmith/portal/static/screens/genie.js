@@ -4,7 +4,7 @@
 // The server reads conversations per space, so the second view composes them for the chosen space only.
 import {
   html, useState, useEffect, useRef, api, useResource, ResourceView, PageHead, Card, Split, Table, Chips, Facts,
-  CodeBlock, KpiRow, Kpi, Tag, Loading, ErrorState, Empty, plural, stylesheet,
+  CodeBlock, KpiRow, Kpi, Tag, Loading, ErrorState, Empty, StateView, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/genie.css");
@@ -32,9 +32,12 @@ function latestOf(rows) {
   return [...latest.values()];
 }
 
+// A figure counted over part of the data says it is a floor.
+const atLeast = (n, partial) => (partial ? `at least ${n}` : n);
+
 // ---- spaces ----------------------------------------------------------------------------------------------------
 
-function Spaces({ spaces, triaged, pick }) {
+function Spaces({ spaces, more, triaged, pick }) {
   const [picked, setPicked] = useState("");
   const space = spaces.find((s) => s.id === picked) || spaces[0];
   const of = (id) => triaged.filter((r) => r.space === id);
@@ -47,8 +50,8 @@ function Spaces({ spaces, triaged, pick }) {
     { key: "backlog", label: "In backlog", className: "num", render: (s) => backlog(of(s.id)) },
   ];
   return html`<${KpiRow} data-test="figures">
-      <${Kpi} label="Genie spaces" value=${spaces.length} />
-      <${Kpi} label="Source tables of these spaces" value=${new Set(spaces.flatMap((s) => s.sources)).size} />
+      <${Kpi} label="Genie spaces" value=${atLeast(spaces.length, more)} />
+      <${Kpi} label="Source tables of these spaces" value=${atLeast(new Set(spaces.flatMap((s) => s.sources)).size, more)} />
       <${Kpi} label="Messages triaged" value=${triaged.length} />
       <${Kpi} label="Messages in the backlog" value=${backlog(triaged)} tone=${backlog(triaged) ? "attention" : undefined} /><//>
     <${Split} label="Selected space" detail=${html`<${Card} data-test="detail" data-detail=${space.id}>
@@ -65,7 +68,7 @@ function Spaces({ spaces, triaged, pick }) {
       <${Card} flush>
         <${Table} data-test="spaces" caption="Genie spaces" columns=${columns} rows=${spaces} rowKey=${(s) => s.id}
           selected=${space.id} onPick=${setPicked} rowProps=${(s) => ({ "data-test": "space", "data-id": s.id })}
-          foot="Triaged and backlog count this portal's triage log, latest decision per message." />
+          foot=${`Triaged and backlog count this portal's triage log, latest decision per message.${more ? " The workspace has more spaces than are listed here." : ""}`} />
       <//>
     <//>`;
 }
@@ -76,46 +79,57 @@ function Spaces({ spaces, triaged, pick }) {
 // time. A conversation that cannot be read is counted, never dropped in silence. Not repeated on the periodic refresh.
 function useMessages(space) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
+  const [stale, setStale] = useState([]); // conversations triaged whose re-read failed: the list is behind the log
   const seq = useRef(0);
   const read = async () => {
     const mine = ++seq.current;
     setState({ data: null, error: null, loading: true });
+    setStale([]);
     try {
-      const { conversations } = await api(`${BASE}/conversations?${q({ space })}`);
+      const { conversations, more } = await api(`${BASE}/conversations?${q({ space })}`);
       const found = new Array(conversations.length);
       let next = 0;
       let failed = 0;
+      let cut = false;
+      let refusal = null;
       const work = async () => {
         while (next < conversations.length && mine === seq.current) {
           const at = next++;
           const conversation = conversations[at];
           try {
-            const { messages } = await api(`${BASE}/messages?${q({ space, conversation: conversation.id })}`);
-            found[at] = messages.map((m) => ({ ...m, conversation, key: `${conversation.id}/${m.id}` }));
-          } catch {
+            const answer = await api(`${BASE}/messages?${q({ space, conversation: conversation.id })}`);
+            cut = cut || answer.more;
+            found[at] = answer.messages.map((m) => ({ ...m, conversation, key: `${conversation.id}/${m.id}` }));
+          } catch (error) {
             failed += 1;
+            refusal = error;
             found[at] = [];
           }
         }
       };
       await Promise.all(Array.from({ length: AT_ONCE }, work));
-      if (mine === seq.current) setState({ data: { rows: found.flat(), conversations: conversations.length, failed }, error: null, loading: false });
+      const data = { rows: found.flat(), conversations: conversations.length, failed, cut, more, refusal };
+      if (mine === seq.current) setState({ data, error: null, loading: false });
     } catch (error) {
       if (mine === seq.current) setState({ data: null, error, loading: false });
     }
   };
   useEffect(() => { read(); return () => { seq.current += 1; }; }, [space]);
-  // After a triage only its conversation is read again; a failed read keeps what is shown.
+  // After a triage only its conversation is read again; a failed read keeps what is shown and says it is behind.
   const reload = async (conversation) => {
     const mine = seq.current;
     try {
       const { messages } = await api(`${BASE}/messages?${q({ space, conversation: conversation.id })}`);
+      if (mine !== seq.current) return;
       const fresh = new Map(messages.map((m) => [m.id, m]));
-      if (mine === seq.current) setState((old) => ({ ...old, data: { ...old.data, rows: old.data.rows.map((row) => (
+      setState((old) => ({ ...old, data: { ...old.data, rows: old.data.rows.map((row) => (
         row.conversation.id === conversation.id && fresh.has(row.id) ? { ...row, ...fresh.get(row.id) } : row)) } }));
-    } catch { /* the triage is saved; the row updates on the next read */ }
+      setStale((old) => old.filter((c) => c.id !== conversation.id));
+    } catch {
+      if (mine === seq.current) setStale((old) => [...old.filter((c) => c.id !== conversation.id), conversation]);
+    }
   };
-  return { ...state, reload, again: () => read(false) };
+  return { ...state, stale, reload, again: read };
 }
 
 // Failed wins over negative feedback, so each message waiting is counted once.
@@ -183,7 +197,7 @@ function TriageForm({ space, message, classes, onDone }) {
   </form>`;
 }
 
-function MessageDetail({ space, title, message, classes, readOnly, onDone }) {
+function MessageDetail({ space, title, message, classes, readOnly, refused, retry, onDone }) {
   return html`<${Card} data-test="detail" data-detail=${message.id}>
     <div class="detail-head"><span class="note">${title} · ${when(message.created)}</span><h2>${message.question}</h2></div>
     <div><h3>What happened</h3>
@@ -194,6 +208,7 @@ function MessageDetail({ space, title, message, classes, readOnly, onDone }) {
     ${message.sql ? html`<${CodeBlock} text=${message.sql} />` : null}
     <div><h3>What to do with it</h3>
       ${readOnly ? html`<p class="note">This portal is read-only.</p>`
+        : refused ? html`<${ErrorState} error=${refused} retry=${retry} />`
         : classes && readOnly === false ? html`<${TriageForm} key=${message.key} space=${space} message=${message} classes=${classes} onDone=${onDone} />`
           : html`<p class="note">Reading the classes…</p>`}</div><//>`;
 }
@@ -206,8 +221,24 @@ function Conversations({ space, title }) {
   const [picked, setPicked] = useState("");
   if (data.loading) return html`<${Loading} />`;
   if (!data.data) return html`<${ErrorState} error=${data.error} retry=${data.again} />`;
-  const { rows: all, conversations, failed } = data.data;
+  const { rows: all, conversations, failed, cut, more, refusal } = data.data;
   if (!conversations) return html`<${Empty} text="No conversations in this space." />`;
+  if (failed === conversations) {
+    return html`<${StateView} tone="error" role="alert" data-test="unread" kicker="Not read"
+      title=${`None of the ${plural(conversations, "conversation")} could be read`} text=${refusal.message}
+      actions=${html`<button type="button" class="btn" onClick=${data.again}>Read again</button>`} />`;
+  }
+  const partial = failed > 0 || cut || more;
+  // A count of zero over part of the messages says nothing, so it is left out.
+  const count = (keep) => { const n = all.filter(keep).length; return partial ? (n ? atLeast(n, true) : undefined) : n; };
+  const unread = [
+    failed ? `${plural(failed, "conversation")} could not be read.` : "",
+    cut ? "Some conversations hold more messages than were read." : "",
+    more ? "The space has more conversations." : "",
+  ].filter(Boolean).join(" ");
+  // What a refused read leaves the form waiting for; asking again reads both.
+  const refused = known.error || portal.error;
+  const retry = () => { known.reload(); portal.reload(); };
   const rows = all.filter(FILTERS.find(([id]) => id === filter)[2]);
   // The chosen message stays on screen after its triage takes it out of the filter.
   const message = all.find((m) => m.key === picked) || rows[0];
@@ -218,14 +249,19 @@ function Conversations({ space, title }) {
   ];
   return html`
     <${Chips} label="Filter messages" data-test="filter" value=${filter} onPick=${(id) => { setFilter(id); setPicked(""); }}
-      options=${FILTERS.map(([id, text, keep]) => [id, text, all.filter(keep).length])} />
+      options=${FILTERS.map(([id, text, keep]) => [id, text, count(keep)])} />
+    ${data.stale.length ? html`<div class="notice" role="alert" data-test="stale">
+      <span>The triage was saved, but the list could not be read again: what it shows is out of date.</span>
+      <button type="button" class="btn btn-small" data-test="stale-retry" onClick=${() => data.stale.forEach(data.reload)}>Read again</button></div>` : null}
+    ${failed ? html`<div class="notice" data-test="partial"><span>${plural(failed, "conversation")} could not be read; the counts are partial.</span>
+      <button type="button" class="btn btn-small" onClick=${data.again}>Read again</button></div>` : null}
     <${Split} label="Selected message" detail=${message ? html`<${MessageDetail} space=${space} title=${title} message=${message}
-        classes=${known.data && known.data.classes} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} onDone=${() => { setPicked(message.key); data.reload(message.conversation); }} />` : null}>
+        classes=${known.data && known.data.classes} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} refused=${refused} retry=${retry} onDone=${() => { setPicked(message.key); data.reload(message.conversation); }} />` : null}>
       <${Card} flush>
         <${Table} data-test="messages" caption="Messages" columns=${columns} rows=${rows} rowKey=${(m) => m.key}
-          selected=${message && message.key} onPick=${setPicked} empty="No message matches this filter."
+          selected=${message && message.key} onPick=${setPicked} empty=${partial ? "No message read matches this filter." : "No message matches this filter."}
           rowProps=${(m) => ({ "data-test": "message", "data-id": m.id, "data-needs": m.needs_triage ? "yes" : "no" })}
-          foot=${`Messages of ${plural(conversations, "recent conversation")} of this space; times in UTC.${failed ? ` ${plural(failed, "conversation")} could not be read.` : ""}`} />
+          foot=${`Messages of ${plural(conversations - failed, "recent conversation")} of this space; times in UTC.${unread ? ` ${unread}` : ""}`} />
       <//>
     <//>`;
 }
@@ -242,7 +278,7 @@ export default function Genie({ panel, view, tick }) {
   const open = (id) => { setChosen(id); location.hash = "#/genie/conversations"; };
   return html`<div class="genie stack" data-test="genie">
     <${PageHead} panel=${panel} view=${view} lead=${triage
-      ? "Questions Genie failed to answer or that got negative feedback, one space at a time. Each is captured as a spec, kept in the backlog or discarded."
+      ? `Questions Genie failed to answer or that got negative feedback, one space at a time. Each is captured as a spec, kept in the backlog or discarded.${spaces.data && spaces.data.more ? " The workspace has more spaces than the list offers." : ""}`
       : "The Genie spaces of the workspace, what each answers from and how far its triage has gone."}
       actions=${triage
         ? space ? html`<label class="field">Space <select data-test="space-select" onChange=${(e) => setChosen(e.target.value)}>
@@ -250,6 +286,6 @@ export default function Genie({ panel, view, tick }) {
         : null} />
     <${ResourceView} resource=${spaces} isEmpty=${(d) => d.spaces.length === 0} empty="No Genie spaces in this workspace.">${() => (triage
       ? html`<${Conversations} key=${space.id} space=${space.id} title=${space.title || space.id} />`
-      : html`<${ResourceView} resource=${log}>${(d) => html`<${Spaces} spaces=${list} triaged=${latestOf(d.rows)} pick=${open} />`}<//>`)}<//>
+      : html`<${ResourceView} resource=${log}>${(d) => html`<${Spaces} spaces=${list} more=${spaces.data.more} triaged=${latestOf(d.rows)} pick=${open} />`}<//>`)}<//>
   </div>`;
 }

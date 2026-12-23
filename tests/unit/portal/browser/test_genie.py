@@ -22,6 +22,8 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
+    from playwright.sync_api import Route
+
     from tests.fixtures.portal_browser import Page
 
 
@@ -84,3 +86,62 @@ def test_a_message_waits_until_it_is_triaged(page: Page, genie_portal: GenieHarn
     expect(page.page.locator("[data-test=triaged]")).to_contain_text("join → fix", use_inner_text=True)
     assert genie_portal.work.captured[0][0] == "Genie fix: margin?"
     assert not page.console
+
+
+@pytest.mark.parametrize("path", ["classes", "panels"])
+def test_a_refused_read_the_form_needs_is_shown_with_a_way_to_try_again(page: Page, path: str) -> None:
+    page.sign_in("#/genie")
+    page.page.wait_for_selector("[data-test=open-conversations]")
+    pattern = "**/api/panels/genie/classes" if path == "classes" else "**/api/panels"
+    page.page.route(pattern, lambda route: route.fulfill(status=503, json={"error": "source down"}))
+    page.page.click("[data-test=open-conversations]")
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    page.page.unroute(pattern)
+    detail.locator("[data-test=error] button").click()
+    expect(detail.locator("[data-test=triage-form]")).to_be_visible()
+
+
+def test_a_failed_read_after_a_triage_says_the_list_is_out_of_date(page: Page) -> None:
+    page.sign_in("#/genie/conversations")
+    page.page.wait_for_selector("[data-test=triage-form]")
+    pattern = "**/api/panels/genie/messages?*"
+    page.page.route(pattern, lambda route: route.fulfill(status=503, json={"error": "source down"}))
+    page.page.select_option("[data-test=triage-class]", "join")
+    page.page.click("[data-test=triage-save]")
+    expect(page.page.locator("[data-test=stale]")).to_contain_text("saved", use_inner_text=True)
+    page.page.unroute(pattern)
+    page.page.click("[data-test=stale-retry]")
+    expect(page.page.locator("[data-test=stale]")).to_have_count(0)
+    expect(page.page.locator("[data-test=message]")).to_have_count(1)
+
+
+def _two_conversations(route: Route) -> None:
+    rows = [{"id": "c1", "title": "Q1", "created": "1"}, {"id": "c2", "title": "Q2", "created": "2"}]
+    route.fulfill(json={"conversations": rows, "more": False})
+
+
+def test_counts_over_part_of_the_conversations_say_so_and_none_read_means_no_count(page: Page) -> None:
+    page.sign_in("#/genie")
+    page.page.wait_for_selector("[data-test=open-conversations]")
+    page.page.route("**/api/panels/genie/conversations?*", _two_conversations)
+    refusal = {"status": 503, "json": {"error": "source down"}}
+    page.page.route("**/api/panels/genie/messages?*conversation=c2", lambda route: route.fulfill(**refusal))
+    page.page.click("[data-test=open-conversations]")
+    filters = page.page.locator("[data-test=filter] button")
+    expect(filters).to_have_text(
+        ["To triage · at least 2", "Failed · at least 1", "Negative feedback · at least 1", "Triaged",
+         "All messages · at least 3"], use_inner_text=True,
+    )  # fmt: skip
+    page.page.route("**/api/panels/genie/messages?*", lambda route: route.fulfill(**refusal))
+    page.page.goto(f"{page.portal.url}/#/genie")
+    page.page.click("[data-test=open-conversations]")
+    expect(page.page.locator("[data-test=unread]")).to_contain_text("None of the 2", use_inner_text=True)
+    expect(page.page.locator("[data-test=filter]")).to_have_count(0)
+
+
+def test_a_listing_with_more_pages_reads_as_a_floor(page: Page) -> None:
+    space = {"id": "s1", "title": "Sales", "description": "", "sources": ["c.s.orders"]}
+    page.page.route("**/api/panels/genie/spaces", lambda r: r.fulfill(json={"spaces": [space], "more": True}))
+    page.sign_in("#/genie")
+    expect(page.page.locator("[data-test=figures]")).to_contain_text("at least 1", use_inner_text=True)

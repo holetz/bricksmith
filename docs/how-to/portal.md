@@ -148,7 +148,9 @@ The **Genie** panel (AI section) reads the workspace's Genie spaces through the 
 `[portal] profile` (or, as a Databricks App, the caller's own token). *Genie spaces* is one table of the spaces with a
 side detail (description, sources and triage counts). *Conversations* lists the messages of the recent conversations of
 one chosen space, filtered by what waits for triage, with the question, the answer, the SQL, any failure, the user's
-feedback and the triage form in the side detail. It reads the space's conversations and then each one's messages.
+feedback and the triage form in the side detail. It reads the space's conversations and then each one's messages. One
+page of each Genie listing is read: where there are more, or a conversation cannot be read, the figures say *at least*
+or are left out.
 
 A message that failed or got negative feedback waits for a **triage**: pick one class (source-field, grain-measure,
 filter-value, join, business-logic, ground-truth, conflicting-instructions, missing-data or out-of-scope) and a decision.

@@ -96,3 +96,18 @@ def test_parse_class_takes_the_first_closed_set_word() -> None:
     assert parse_class("I think this is a filter-value issue, not a join") == "filter-value"
     assert parse_class("no idea") is None
     assert Message.parse({"id": "x", "content": "q"}).rating == "none"
+
+
+def test_a_listing_with_a_next_page_token_says_there_is_more() -> None:
+    class Paged(FakeGenie):
+        def list_spaces(self) -> Obj:
+            return Obj(spaces=super().list_spaces().spaces, next_page_token="page-2")  # noqa: S106 - a page cursor
+
+        def list_conversation_messages(self, **kw: object) -> Obj:
+            return Obj(messages=super().list_conversation_messages(**kw).messages, next_page_token="page-2")  # noqa: S106 - a page cursor
+
+    paged, whole = SdkGenie(Obj(genie=Paged())), SdkGenie(Obj(genie=FakeGenie()))
+    assert paged.spaces().more
+    assert paged.messages("s1", "c1").more
+    assert not whole.spaces().more
+    assert not whole.messages("s1", "c1").more
