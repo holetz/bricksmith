@@ -34,6 +34,16 @@ def _ctx(identity: str = "ana@example.com") -> PortalContext:
     return PortalContext(Path(), cast("Any", None), identity=identity)
 
 
+class Clock:
+    """A clock that moves only when a test sets ``now``: no cache bucket ends between two collects by itself."""
+
+    def __init__(self) -> None:
+        self.now = 0.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
 class Counted(Panel):
     """A panel that counts its summaries and answers the identity it was asked for."""
 
@@ -74,7 +84,7 @@ def test_every_panel_runs_at_the_same_time() -> None:
 def test_a_slow_panel_is_pending_within_the_deadline_and_cached_once_it_answers() -> None:
     gate = threading.Event()
     slow, fast = Gated("slow", gate), Counted("fast", "attention")
-    summaries = Summaries(Registry([slow, fast]), wait_for=settle(1))
+    summaries = Summaries(Registry([slow, fast]), clock=Clock(), wait_for=settle(1))
     found = summaries.collect(_ctx(), 0.2)
     assert found["slow"] == {
         "state": "unknown", "waiting": 0, "text": PENDING_TEXT, "source": "fake", "reason": "", "pending": True,
@@ -93,7 +103,7 @@ def test_a_slow_panel_is_pending_within_the_deadline_and_cached_once_it_answers(
 def test_two_requests_during_a_cold_load_share_one_computation() -> None:
     gate = threading.Event()
     slow = Gated("slow", gate)
-    summaries = Summaries(Registry([slow]), wait_for=settle(1))
+    summaries = Summaries(Registry([slow]), clock=Clock(), wait_for=settle(1))
     assert summaries.collect(_ctx(), 0.05)["slow"]["pending"]
     assert summaries.collect(_ctx(), 0.05)["slow"]["pending"]
     gate.set()
@@ -104,18 +114,10 @@ def test_two_requests_during_a_cold_load_share_one_computation() -> None:
 
 def test_each_identity_has_its_own_summary() -> None:
     panel = Counted("queue")
-    summaries = Summaries(Registry([panel]))
+    summaries = Summaries(Registry([panel]), clock=Clock())
     assert summaries.collect(_ctx("ana@example.com"), HANG)["queue"]["text"] == "ana@example.com #1"
     assert summaries.collect(_ctx("bo@example.com"), HANG)["queue"]["text"] == "bo@example.com #2"
     assert summaries.collect(_ctx("ana@example.com"), HANG)["queue"]["text"] == "ana@example.com #1"
-
-
-class Clock:
-    def __init__(self) -> None:
-        self.now = 0.0
-
-    def __call__(self) -> float:
-        return self.now
 
 
 def test_an_aged_summary_is_served_stale_and_refreshed_in_the_background() -> None:
@@ -160,7 +162,7 @@ def test_the_aggregate_takes_the_heaviest_state_and_the_waiting_count() -> None:
 def test_warm_fills_the_cache_without_waiting_and_forget_drops_a_panel() -> None:
     gate = threading.Event()
     slow = Gated("slow", gate)
-    summaries = Summaries(Registry([slow, Counted("fast")]))
+    summaries = Summaries(Registry([slow, Counted("fast")]), clock=Clock())
     summaries.warm(_ctx())  # returns although the slow panel is gated: a blocking warm would hang the test
     gate.set()
     assert summaries.collect(_ctx(), HANG)["slow"]["state"] == "ok"
