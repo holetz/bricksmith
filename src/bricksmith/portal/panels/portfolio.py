@@ -385,6 +385,9 @@ class Portfolio(Panel):
             bar["state"] = _bar_state(bar, stages.get(bar["id"]), kinds)
         for group in groups:
             group["target"] = targets.get(group["id"])
+        # An epic without dates of its own is on the calendar through its specs, so it is not listed as undated.
+        grouped = {g["id"] for g in groups if g["bars"]}
+        undated = [u for u in undated if u["id"] not in grouped]
         return {
             "bars": bars,
             "edges": [{"from": d, "to": b["id"]} for b in bars for d in b["depends_on"] if d in bar_ids],

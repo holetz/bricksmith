@@ -178,6 +178,12 @@ def test_an_epic_with_nothing_blocked_or_slipping_is_on_track_only_when_it_has_d
     assert portal_portfolio_ctx.project
 
 
+def test_an_epic_drawn_through_its_specs_is_not_listed_as_undated(portal_portfolio_ctx: PortalContext) -> None:
+    nodes = (*NODES, ScheduleNode("10", title="Portal epic"))
+    data = panel_over(FakeWork(nodes=nodes)).gantt(portal_portfolio_ctx, {})
+    assert [u["id"] for u in data["undated"]] == ["15", "16"]
+
+
 def test_gantt_narrows_by_epic_and_tag_and_validates_zoom(portal_portfolio_ctx: PortalContext) -> None:
     panel = panel_over(FakeWork())
     assert {b["id"] for b in panel.gantt(portal_portfolio_ctx, {"epic": "#10"})["bars"]} == {"11", "12", "13"}

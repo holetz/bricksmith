@@ -68,47 +68,67 @@ def portfolio_portal(tmp_path: Path) -> Iterator[PortfolioHarness]:
     started.stop()
 
 
-def test_the_portfolio_shows_wave_progress_stage_mix_and_members_at_risk(page: Page) -> None:
+def test_the_portfolio_counts_specs_and_a_row_opens_its_waves_and_risk(page: Page) -> None:
     page.sign_in("#/portfolio")
     page.page.wait_for_selector("[data-test=portfolio-view] [data-epic='10']")
+    figures = page.page.locator("[data-test=pf-figures]")
+    expect(figures).to_contain_text("1 of 4", use_inner_text=True)
+    expect(figures).to_contain_text("1 blocked · 1 slipping", use_inner_text=True)
     row = page.page.locator("[data-epic='10']")
+    expect(row.locator("[data-test=epic-progress]")).to_have_text("1/4 done · 1 blocked", use_inner_text=True)
+    expect(row.locator("[data-test=epic-health]")).to_have_attribute("data-health", "slipping")
+    expect(row.locator("[data-test=epic-health]")).to_contain_text(
+        "1 spec slipping, up to 4 days; 1 blocked", use_inner_text=True
+    )
+    expect(row.locator("[data-test=epic-dates]")).to_have_text("2026-01-05 to 2026-03-01", use_inner_text=True)
+    expect(row.locator("[data-wave]")).to_have_count(0)
+    row.locator("button[aria-expanded]").click()
     expect(row.locator("[data-wave='1']")).to_contain_text("Screens", use_inner_text=True)
     expect(row.locator("[data-wave='1'] [data-test=wave-numbers]")).to_have_text(
         "0/2 done · ■ 1 blocked", use_inner_text=True
     )
     expect(row.locator("[data-wave='2'] [data-test=wave-numbers]")).to_have_text("1/2 done", use_inner_text=True)
-    expect(row.locator("[data-wave='1'] [role=progressbar]")).to_have_attribute("aria-valuenow", "0")
+    expect(row.locator("[data-wave='1'] [role=img]")).to_have_attribute("aria-label", "1 in progress, 1 blocked")
     expect(row.locator("[data-test=stage-mix]")).to_contain_text("executing 1", use_inner_text=True)
     risk = row.locator("[data-risk='S2']").inner_text()
     assert risk == "S2 Spec view: blocked on S1; slipping 4 days"
-    expect(row.locator("[data-test=epic-dates]")).to_have_text("2026-01-05 to 2026-03-01", use_inner_text=True)
     expect(page.page.locator("[data-epic='20']")).to_contain_text("could not be read", use_inner_text=True)
     expect(page.page.locator("[data-test=view-cli]")).to_have_text(re.compile(r"^cq specs"), use_inner_text=True)
     page.shot("portfolio")
     assert page.console == []
 
 
-def test_the_tag_filter_narrows_the_epics(page: Page) -> None:
+def test_the_name_health_and_tag_filters_narrow_the_epics(page: Page) -> None:
     page.sign_in("#/portfolio")
     page.page.wait_for_selector("[data-epic='20']")
+    shown = page.page.locator("[data-test=pf-shown]")
+    page.page.fill("[data-test=filter-name]", "portal")
+    expect(shown).to_have_text("1 of 2 epics", use_inner_text=True)
+    page.page.fill("[data-test=filter-name]", "")
+    page.page.click("[data-test=filter-health] [data-value=unreadable]")
+    expect(page.page.locator("[data-epic='10']")).to_have_count(0)
+    page.page.click("[data-test=filter-health] [data-value='']")
     page.page.select_option("[data-test=filter-tag]", "ui")
     expect(page.page.locator("[data-epic='20']")).to_have_count(0)
-    expect(page.page.locator("[data-epic='10'] [data-wave='1'] [data-test=wave-numbers]")).to_have_text(
-        "0/1 done · ■ 1 blocked", use_inner_text=True
+    expect(page.page.locator("[data-epic='10'] [data-test=epic-progress]")).to_have_text(
+        "0/1 done · 1 blocked", use_inner_text=True
     )
     assert page.console == []
 
 
-def test_the_gantt_draws_bars_edges_the_critical_path_today_and_the_undated(page: Page) -> None:
+def test_the_gantt_groups_bars_by_epic_with_state_words_edges_today_and_the_undated(page: Page) -> None:
     page.sign_in("#/portfolio/gantt")
     page.page.wait_for_selector("[data-test=gantt] [data-bar]")
     bars = page.page.locator("[data-test=gantt] [data-bar]")
     assert [b.get_attribute("data-bar") for b in bars.all()] == ["11", "12", "13"]
+    assert [b.get_attribute("data-state") for b in bars.all()] == ["building", "blocked", "open"]
     expect(page.page.locator("[data-bar='11']")).to_have_attribute("data-critical", "yes")
     expect(page.page.locator("[data-bar='12']")).to_have_attribute("data-critical", "no")
     expect(page.page.locator("[data-bar='13']")).to_have_attribute("data-milestone", "yes")
-    assert "◆ critical" in (page.page.locator("[data-bar='11']").text_content() or "")
+    assert "In progress ◆ critical" in (page.page.locator("[data-bar='11']").text_content() or "")
     assert "◆ critical" not in (page.page.locator("[data-bar='12']").text_content() or "")
+    expect(page.page.locator("[data-group-bar='10']")).to_contain_text("25% done")
+    expect(page.page.locator("[data-group='10']")).to_contain_text("4 specs · 1 done", use_inner_text=True)
     edges = [e.get_attribute("data-edge") for e in page.page.locator("[data-test=gantt] [data-edge]").all()]
     assert edges == ["11->12", "12->13"]
     assert (
@@ -121,6 +141,8 @@ def test_the_gantt_draws_bars_edges_the_critical_path_today_and_the_undated(page
     undated = [u.get_attribute("data-undated") for u in page.page.locator("[data-test=undated] [data-undated]").all()]
     assert undated == ["15", "16"]
     page.shot("gantt")
+    page.page.click("[data-group='10'] button")
+    expect(bars).to_have_count(0)
     assert page.console == []
 
 
@@ -128,7 +150,7 @@ def test_the_zoom_changes_the_scale_and_the_epic_narrows_the_bars(page: Page) ->
     page.sign_in("#/portfolio/gantt")
     page.page.wait_for_selector("[data-test=gantt] [data-bar]")
     weekly = page.page.locator("[data-test=gantt]").get_attribute("width")
-    page.page.click("[data-zoom=month]")
+    page.page.click("[data-test=gantt-zoom] [data-value=month]")
     page.page.wait_for_selector("[data-test=gantt][data-zoom=month]")
     monthly = page.page.locator("[data-test=gantt]").get_attribute("width")
     assert float(monthly or 0) < float(weekly or 0)
