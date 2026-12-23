@@ -50,8 +50,3 @@ or overrides for this piece; never restate the doctrine.
 Give the piece, the sections read with their paths, the target's delta, and the minting flow that
 creates one (`/quenching-components <flow>`). **Done when:** the report names the piece, its
 sources and the next flow, and no file was written.
-
-## Invariants
-
-- Never write or edit a file: this flow only reads.
-- Never copy a doctrine's text; cite the path and section.

@@ -3,6 +3,7 @@
 Moved verbatim out of the pre-refactor specs script."""
 from __future__ import annotations
 
+import datetime
 import hashlib
 import json
 import os
@@ -12,8 +13,8 @@ import time
 
 from quenching.common.cache import cache_path
 from quenching.common.git import COMMAND_TIMEOUT_S, _git
-from quenching.common.remote import github_slug, normalize_remote
-from quenching.common.config import CONFIG_FILE, find_repo_root
+from quenching.common.remote import github_slug, is_github, normalize_remote, remote_host, without_credentials
+from quenching.common.config import config_name_for, find_repo_root
 from quenching.common.io import read_text, write_text
 from quenching.common.leak import guard_store_write
 from quenching.specs.backends.azure import azure_predecessor_ids
@@ -232,8 +233,8 @@ def _gh_said(stdout: str, stderr: str) -> str:
     except (json.JSONDecodeError, TypeError, ValueError):
         detail = ""
     if detail and detail.lower() not in head.lower():
-        return f"{head} — {detail}" if head else detail
-    return head or "gh failed without saying why"
+        head = f"{head} — {detail}" if head else detail
+    return without_credentials(head) or "gh failed without saying why"
 
 
 def gh_refusal(action: str, code: int, stdout: str, stderr: str, attempts: int = 1) -> dict:
@@ -335,7 +336,22 @@ def empty_listing_refusal(action: str, pages, open_issues: int | None = None) ->
     }
 
 
-def short_listing_refusal(action: str, pages, open_issues: int | None) -> dict | None:
+def _closed_recently(issue: dict, now: float) -> bool:
+    """A closed non-PR issue whose `closed_at` lies within `GH_CACHE_TTL_S` of `now`."""
+    if issue.get("state") != "closed":
+        return False
+    stamp = issue.get("closed_at")
+    if not isinstance(stamp, str):
+        return False
+    try:
+        closed = datetime.datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return False
+    return 0 <= now - closed <= GH_CACHE_TTL_S
+
+
+def short_listing_refusal(action: str, pages, open_issues: int | None,
+                          now: float | None = None) -> dict | None:
     """The exit-2 refusal for a full listing that holds FEWER open issues than the repository
     reports open — proof of truncation, where zero specs is only suspicion.
 
@@ -350,6 +366,14 @@ def short_listing_refusal(action: str, pages, open_issues: int | None) -> dict |
                if isinstance(issue, dict) and "pull_request" not in issue
                and issue.get("state") == "open")
     if seen >= open_issues:
+        return None
+    # The counter lags a close by minutes while the REST listing already shows the issue
+    # closed: issues closed within the cache window explain that much of the shortfall.
+    now = time.time() if now is None else now
+    recent = sum(1 for page in pages for issue in (page or [])
+                 if isinstance(issue, dict) and "pull_request" not in issue
+                 and _closed_recently(issue, now))
+    if seen + recent >= open_issues:
         return None
     return {
         "code": "sp-gh-short-listing", "exit": 2, "action": action, "observed": seen,
@@ -470,6 +494,11 @@ def resolve_github_repo(cwd: str) -> tuple[str, int | None, dict]:
     of zero specs be told apart from a repository that has no issues at all; the `--jq` this
     call used to carry is gone because two fields need the object, not one scalar.
 
+    An `origin` whose host is not GitHub itself (an SSH alias, a GitHub Enterprise) needs one
+    proof: `gh repo view` follows it to its real host, while every `gh api` after it goes to the
+    default one. So the store and the cards resolve only when `gh` says the repository is on
+    github.com, and the cache is skipped there, because an entry does not say it was proven.
+
     Never guesses a repository it cannot name. A wrong answer here does not fail — it
     silently reads and writes somebody else's issues."""
     declared, refusal = store.declared_store(cwd)
@@ -478,13 +507,15 @@ def resolve_github_repo(cwd: str) -> tuple[str, int | None, dict]:
     if "github" in declared:
         return declared["github"]["repository"], None, {}
     remote = _git(cwd, "remote", "get-url", "origin").strip()
+    shown = without_credentials(remote)
     normalized_remote = normalize_github_remote(remote)
-    cached = github_cache_read(normalized_remote)
+    unproven = bool(remote) and not is_github(remote)
+    cached = {} if unproven else github_cache_read(normalized_remote)
     if cached:
         return cached["repo"], cached.get("openIssues"), {}
 
     code, out, err, attempts = _gh_result(
-        _gh_run(cwd, "repo", "view", "--json", "nameWithOwner,issues"))
+        _gh_run(cwd, "repo", "view", "--json", "nameWithOwner,issues" + (",url" if unproven else "")))
     if code == 0 and out.strip():
         try:
             parsed = json.loads(out)
@@ -495,6 +526,15 @@ def resolve_github_repo(cwd: str) -> tuple[str, int | None, dict]:
         # way gh fails to answer — the repository name is what has to survive.
         view = parsed if isinstance(parsed, dict) else {}
         name = str(view.get("nameWithOwner") or "").strip()
+        real_host = remote_host(str(view.get("url") or "")) if unproven else ""
+        if name and unproven and real_host != "github.com":
+            return "", None, {
+                "code": "sp-gh-host-unsupported", "exit": 2, "remote": shown,
+                "host": real_host,
+                "message": f"specs and cards are kept on github.com, and `gh` says origin "
+                           f"({shown}) is on {real_host or 'an unnamed host'}; declare "
+                           "`specs.store.github.repository` to keep them in a github.com "
+                           "repository. Nothing was sent to GitHub"}
         if name:
             issues = view.get("issues")
             open_issues = issues.get("totalCount") if isinstance(issues, dict) else None
@@ -511,12 +551,13 @@ def resolve_github_repo(cwd: str) -> tuple[str, int | None, dict]:
         github_cache_write(normalized_remote, name, None)
         return name, None, {}
     return "", None, {
-        "code": "sp-gh-repo-unresolved", "exit": 2, "remote": url or None,
+        "code": "sp-gh-repo-unresolved", "exit": 2, "remote": shown or None,
         "gh": _gh_said(out, err),
         "message": f"backend 'github' could not tell which repository holds the specs — "
                    f"`gh repo view` failed ({_gh_said(out, err)}) and origin "
-                   f"({url or 'absent'}) is not a github.com remote; add one, or pick the "
-                   f"repository with `gh repo set-default`",
+                   f"({shown or 'absent'}) is not a github.com remote; add one, or pick the "
+                   f"repository with `gh repo set-default`"
+                   + (" or with `specs.store.github.repository`" if unproven else ""),
     }
 
 
@@ -624,7 +665,7 @@ class GitHubBackend(SpecBackend):
                  milestones: dict[str, int] | None = None) -> None:
         self.repo = repo
         # `{milestone id: milestone number}` of `specs.milestones[].handles.github` (spec 753):
-        # a spec's `milestone:` that maps here rides every write's PATCH. Affirmation only — an
+        # a spec's declared milestone that maps here rides every write's PATCH. Affirmation only — an
         # unmapped or absent key sends nothing, so a milestone set on the issue by hand stays.
         self.milestones = milestones or {}
         self.cwd = cwd
@@ -641,6 +682,8 @@ class GitHubBackend(SpecBackend):
         # issue title, and the issue's own labels as of this listing — what the label
         # reconciliation in `_store` diffs against, so it costs no call of its own
         self._rows: list[tuple[dict, int, str, int, str, dict, list[str], str | None]] | None = None
+        # Set when a short listing was refused: a long-lived process reopens the backend.
+        self._forget_on_reset = False
         # `spec:` labels already confirmed correctly colored THIS process — so a repo
         # this tool has been reconciling against for a while pays no repeat GET+PATCH for
         # a label it fixed on an earlier write in the same command.
@@ -713,8 +756,20 @@ class GitHubBackend(SpecBackend):
             raise BackendRefusal(refusal)
         short = short_listing_refusal(action, pages, self.open_issues)
         if short:
-            # The count may be the stale half: forget it so the re-run reads a fresh one.
+            # The count may be the stale half (an issue closed since it was read): read it
+            # again ONCE and refuse only if the listing is still below the new number.
+            fresh = self._reread_open_issues()
+            if fresh is not None and fresh != self.open_issues:
+                self.open_issues = fresh
+                github_cache_write(
+                    normalize_github_remote(_git(self.cwd, "remote", "get-url", "origin").strip()),
+                    self.repo, fresh)
+                short = short_listing_refusal(action, pages, fresh)
+        if short:
+            # Still short: drop the cached count on disk and mark this backend so a long-lived
+            # server reopens it (fresh count) on the retry the remedy recommends.
             github_cache_forget(_git(self.cwd, "remote", "get-url", "origin").strip())
+            self._forget_on_reset = True
             raise BackendRefusal(short)
         rows: list[tuple[dict, int, str, int, str, dict, list[str], str | None]] = []
         for page in pages:
@@ -744,6 +799,20 @@ class GitHubBackend(SpecBackend):
 
     def _invalidate(self) -> None:
         self._rows = None
+
+    def _reread_open_issues(self) -> int | None:
+        """The repository's open-issue count read afresh, or `None` when `gh` cannot say."""
+        code, out, _err, _attempts = _gh_result(
+            _gh_run(self.cwd, "repo", "view", self.repo, "--json", "issues"))
+        if code != 0 or not out.strip():
+            return None
+        try:
+            parsed = json.loads(out)
+        except json.JSONDecodeError:
+            return None
+        issues = parsed.get("issues") if isinstance(parsed, dict) else None
+        count = issues.get("totalCount") if isinstance(issues, dict) else None
+        return count if isinstance(count, int) and not isinstance(count, bool) else None
 
     def _issue_labels(self, issue: dict) -> list[str]:
         """Every label name on `issue`, RAW — the `spec:` rendering included. Only the write
@@ -1077,7 +1146,7 @@ class GitHubBackend(SpecBackend):
             # backend only without breaking the other (§Design), so the create proceeds
             # untyped and only says why.
             print(f"note: workItemType '{type_key}' has no `github` name declared in "
-                  f"{CONFIG_FILE} — no type applied to this issue", file=sys.stderr)
+                  f"{config_name_for(self.cwd)} — no type applied to this issue", file=sys.stderr)
         self._sync_parts(number, chunks)
         # A new issue is blocked by nothing yet: every wanted dependency is an add.
         wanted = azure_predecessor_ids(fresh["frontmatter"], number)

@@ -1,6 +1,7 @@
 """Flow metrics and the probabilistic forecast over the store's own history — throughput, the
 Monte Carlo of "when" and "how many", the forecast against a due date, the service level
-expectation (SLE), the aging of the work in progress and the capacity of an iteration.
+expectation (SLE) and the aging of the work in progress. The capacity of an iteration left with
+the iterations (spec 2613).
 
 No hours anywhere: the unit is the item (a spec) and the day (UTC). A **departure** is a spec
 archived with `outcome: done`, dated by its last `archive` event in the activity feed (spec 755)
@@ -17,8 +18,8 @@ from __future__ import annotations
 import datetime as _dt
 import random
 
-from quenching.specs import iterations as _iterations
 from quenching.specs.iterations import _day
+from quenching.specs.schema import is_done
 
 FLOW = {"minSamples": 10, "historyDays": 90, "cycleStart": "commitment", "slePercentile": 85,
         "trials": 2000}
@@ -170,7 +171,7 @@ def departures(archived: list[dict], evs: dict[str, list[dict]], cfg: dict,
     rows, counts = [], {"abandoned": 0, "undated": 0}
     for info in archived:
         fm = info.get("frontmatter") or {}
-        if str(fm.get("outcome", "")).strip() != "done":
+        if not is_done(fm):
             counts["abandoned"] += 1
             continue
         mine = evs.get(str(info["id"]), [])
@@ -380,62 +381,110 @@ def aging(open_infos: list[dict], evs: dict[str, list[dict]], sle_block: dict, p
     return rows
 
 
-# -- the capacity of an iteration ------------------------------------------------- #
-def iteration_history(rows: list[dict], iterations: list[dict], team: str | None,
-                      day: str) -> list[dict]:
-    """The past iterations of `team` (None: the shared ones), oldest first, each with the
-    departures inside its window: `{id, start, end, days, done, jobSize}`."""
-    out = []
-    for it in sorted(iterations, key=lambda i: i.get("start") or ""):
-        if it.get("team") != team or _iterations.iteration_state(it, day) != "past":
+# -- the lead time to production ------------------------------------------------- #
+def _stretch(start: str | None, end: str | None) -> int | None:
+    """The days from `start` to `end`, or None when an end is missing or they are reversed."""
+    if not start or not end or start > end:
+        return None
+    return days_between(start, end)
+
+
+def production(archived: list[dict], evs: dict[str, list[dict]], policy: dict, day: str) -> dict:
+    """Where the specs done in the integration branch stand against production, the release
+    branch (spec 2594): the `leadTime` from capture to the `released` record with its three
+    stretches (capture → approval, approval → archive, archive → released), and the `awaiting`
+    list — done, archived after the first `released` stamp known and not stamped — each with the
+    days it has waited for the promote. A done spec archived before that first stamp is only
+    counted (`unreleased`): the promote carried no per-spec record then, and the old backlog never
+    reads as a pile waiting. Below `minSamples` the lead time carries no number."""
+    since = add_days(day, -(policy["historyDays"] - 1))
+    done_rows = []
+    for info in archived:
+        fm = info.get("frontmatter") or {}
+        if not is_done(fm):
             continue
-        inside = [r for r in rows if it["start"] <= r["day"] <= it["end"]]
-        out.append({"id": it["id"], "start": it["start"], "end": it["end"],
-                    "days": days_between(it["start"], it["end"]) + 1, "done": len(inside),
-                    "jobSize": sum(r["jobSize"] for r in inside)})
-    return out
+        mine = evs.get(str(info["id"]), [])
+        departed, _ = departure_of(info, mine)
+        if not departed:
+            continue
+        captured = _day(info.get("date") or fm.get("date"))
+        approved, _ = cycle_start(info, mine, "commitment")
+        done_rows.append({"id": info["id"], "title": fm.get("title", ""), "captured": captured,
+                          "approved": approved, "departed": departed,
+                          "released": _record_day(fm, "released")})
+    released = [r for r in done_rows if r["released"] and since <= r["released"] <= day]
+    first = min((r["released"] for r in done_rows if r["released"]), default=None)
+    waiting = [r for r in done_rows if not r["released"] and first and r["departed"] > first]
+    leads = [v for r in released if (v := _stretch(r["captured"], r["released"])) is not None]
+    block = {"status": "ok", "count": len(leads), "minSamples": policy["minSamples"]} \
+        if len(leads) >= policy["minSamples"] else \
+        {"status": INSUFFICIENT, "samples": len(leads), "minSamples": policy["minSamples"]}
+    if block["status"] == "ok":
+        stretches = {"toApproval": ("captured", "approved"), "build": ("approved", "departed"),
+                     "promoteWait": ("departed", "released")}
+        block["percentiles"] = {str(p): percentile(leads, p) for p in PERCENTILES}
+        block["segments"] = {}
+        for name, (a, b) in stretches.items():
+            vals = [v for r in released if (v := _stretch(r[a], r[b])) is not None]
+            block["segments"][name] = {"count": len(vals),
+                                       "percentiles": {str(p): percentile(vals, p)
+                                                       for p in PERCENTILES} if vals else None}
+    specs = sorted(({"id": r["id"], "title": r["title"], "departed": r["departed"],
+                     "waitDays": days_between(r["departed"], day)} for r in waiting),
+                   key=lambda r: (-r["waitDays"], str(r["id"])))
+    return {"leadTime": block, "firstReleased": first,
+            "unreleased": sum(1 for r in done_rows if not r["released"]) - len(waiting),
+            "awaiting": {"count": len(specs), "maxWaitDays": specs[0]["waitDays"] if specs else 0,
+                         "specs": specs}}
 
 
-def verdict_of(probability: float) -> str:
-    return "fits" if probability >= ON_TRACK else "tight" if probability >= AT_RISK else "over"
+# -- the age on the integration branch and the release cadence (spec 2700) ---------- #
+def _over_age(waiting: list[dict], infos: list[dict], max_age: int, day: str) -> dict:
+    """The `awaiting` rows older than `max_age` days, less the ones decided `revert` and the ones
+    a `defer` still covers (through its `until`, that day included); each carries its decision."""
+    decisions = {str(i["id"]): (i.get("frontmatter") or {}).get("integrationDecision")
+                 for i in infos}
+    rows = []
+    for row in waiting:
+        if row["waitDays"] <= max_age:
+            continue
+        rec = decisions.get(str(row["id"]))
+        rec = rec if isinstance(rec, dict) else {}
+        decision, until = rec.get("decision"), _day(rec.get("until"))
+        if decision == "revert" or (decision == "defer" and until and until >= day):
+            continue
+        rows.append({**row, "decision": decision, "decided": _day(rec.get("date"))})
+    return {"maxAgeDays": max_age, "count": len(rows), "specs": rows}
 
 
-def capacity(it: dict, team: str | None, planned: list[dict], hist: dict, past: list[dict],
-             day: str, *, seed=None, trials: int) -> dict:
-    """The load check of one iteration: what is planned (count and relative `jobSize`), what
-    the team delivered per past iteration, and the probability the open part fits the days
-    left (all of them for a future iteration). `planned` rows carry `{id, title, open,
-    jobSize, jobSizeVia}`."""
-    state = _iterations.iteration_state(it, day)
-    open_rows = [p for p in planned if p["open"]]
-    load = {"count": len(planned), "open": len(open_rows), "done": len(planned) - len(open_rows),
-            "jobSize": sum(p["jobSize"] for p in planned),
-            "openJobSize": sum(p["jobSize"] for p in open_rows)}
-    per_iteration = {"count": len(past)}
-    if past:
-        per_iteration["done"] = {str(p): percentile([h["done"] for h in past], p)
-                                 for p in PERCENTILES}
-        per_iteration["jobSize"] = {str(p): percentile([h["jobSize"] for h in past], p)
-                                    for p in PERCENTILES}
-    out = {"iteration": it["id"], "name": it.get("name"), "team": team, "start": it["start"],
-           "end": it["end"], "state": state, "load": load, "planned": planned,
-           "history": past, "perIteration": per_iteration}
-    if state == "past":
-        return {**out, "verdict": "past"}
-    first = it["start"] if state == "future" else day
-    days = days_between(first, it["end"]) + (1 if state == "future" else 0)
-    if hist["status"] != "ok":
-        return {**out, "days": days, "verdict": INSUFFICIENT,
-                "forecast": _insufficient(hist)}
-    counts = simulate_howmany(hist["samples"], days, trials, _rng(seed))
-    fits = round(sum(1 for c in counts if c >= load["open"]) / trials, 3)
-    out.update(days=days, verdict=verdict_of(fits), probabilityFits=fits,
-               forecast={"status": "ok", "days": days, "trials": trials, "seed": seed,
-                         "percentiles": {str(p): percentile(counts, 100 - p)
-                                         for p in PERCENTILES}})
-    if len(past) >= 3:
-        typical = per_iteration["jobSize"]["50"]
-        out["sizeVerdict"] = "fits" if load["openJobSize"] <= typical else "over"
+def _release_dates(cadence: dict, infos: list[dict], day: str) -> dict:
+    """`{nextRelease, releaseDue}` of the dates `anchor + k·days`: the first one from `day` on,
+    and whether the last one up to `day` is later than the newest `released` of the store."""
+    past = days_between(cadence["anchor"], day)
+    if past < 0:
+        return {"nextRelease": cadence["anchor"], "releaseDue": False}
+    last = add_days(day, -(past % cadence["days"]))
+    newest = max((d for i in infos if (d := _record_day(i.get("frontmatter") or {}, "released"))),
+                 default=None)
+    return {"nextRelease": last if last == day else add_days(last, cadence["days"]),
+            "releaseDue": newest is None or last > newest}
+
+
+def integration_alert(calendar: dict, archived: list[dict], store: dict, policy: dict,
+                      day: str) -> dict:
+    """What `specs.release` adds to `production`: `overAge` over the `archived` in scope when
+    `maxAgeDays` is declared, `nextRelease` and `releaseDue` over the whole store when `cadence`
+    is. Empty when neither is, so nothing changes for a target that declares none. The first
+    `released` that starts the count is the store's, never the scope's: a team or a person with
+    nothing released yet still has specs waiting."""
+    out: dict = {}
+    if calendar["maxAgeDays"] is not None:
+        scope = {str(i["id"]) for i in archived}
+        block = production(store["archived"], store["events"], policy, day)
+        waiting = [r for r in block["awaiting"]["specs"] if str(r["id"]) in scope]
+        out["overAge"] = _over_age(waiting, archived, calendar["maxAgeDays"], day)
+    if calendar["cadence"] is not None:
+        out.update(_release_dates(calendar["cadence"], store["archived"], day))
     return out
 
 

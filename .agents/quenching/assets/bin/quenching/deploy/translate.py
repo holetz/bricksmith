@@ -391,9 +391,20 @@ def _task_grant(names: list[str]) -> str | dict[str, str]:
     return {"*": "deny", **dict.fromkeys(allowed, "allow")}
 
 
+def opencode_model(value: str, models: dict[str, str] | None) -> str | None:
+    """The host id (`providerID/modelID`) `shared.opencodeModels` maps a source band to, or None
+    when the agent declares no band, `inherit`, or the map does not name it."""
+    band = scalar_value(value)
+    if not band or band == "inherit" or not models:
+        return None
+    return models.get(band)
+
+
 def opencode_agent_document(raw: str, name: str, narrow: bool = False,
-                            mount: frozenset[str] | None = None) -> str:
-    """An OpenCode subagent: `mode: subagent`, deny-first permissions and the translated body."""
+                            mount: frozenset[str] | None = None,
+                            models: dict[str, str] | None = None) -> str:
+    """An OpenCode subagent: `mode: subagent`, deny-first permissions and the translated body.
+    A band the `models` map resolves becomes `model:`, so the worker never inherits the caller's."""
     fields, body = split_frontmatter(raw)
     description = scalar_value(fields.get("description", ""))
     if not description:
@@ -405,6 +416,9 @@ def opencode_agent_document(raw: str, name: str, narrow: bool = False,
         granted["task"] = task
     out = ["---", f"description: {json.dumps(transform_platform(description), ensure_ascii=False)}",
            "mode: subagent"]
+    host = opencode_model(fields.get("model", ""), models)
+    if host:
+        out.append(f"model: {json.dumps(host)}")
     if granted:
         out.append("permission:")
         for key, value in granted.items():
@@ -441,7 +455,10 @@ COPILOT_DROPPED = {"Skill"}
 
 
 def copilot_tools(value: str, narrow: bool = False, mount: frozenset[str] | None = None) -> list[str]:
-    """The source grant as Copilot tool names, never wider than the Claude grant it mirrors.
+    """The source grant as Copilot tool names, never wider than the Claude grant it mirrors, except
+    that a `Bash(<prefix>:*)` grant with no MCP cover becomes the whole `execute` (the client has
+    no scoped shell), warned at deploy as `copilot-unscoped-shell`. With `narrow`, a prefix the
+    registered server covers becomes MCP tools and no `execute`.
 
     The already-translated grant is the input: `mcp__quenching__<tool>` becomes
     `quenching/<tool>` and the server-wide `mcp__quenching` becomes `quenching/*`, so the mount and
@@ -512,16 +529,25 @@ def copilot_agent_document(raw: str, name: str, narrow: bool = False,
 SHELL_NOTE = "**Shell on this client.** `execute` is not scoped here: run only commands under "
 
 
+def copilot_unscoped_prefixes(value: str, narrow: bool = False,
+                              mount: frozenset[str] | None = None) -> list[str]:
+    """The `Bash(<prefix>:*)` prefixes that still reach the Copilot `execute`, which cannot scope
+    them: empty when the projection has no `execute`, or the source grants a bare `Bash` (the
+    client's `execute` already matches it)."""
+    names = _grant_names(transform_tools(value, enumerate_mcp=True, narrow=narrow, mount=mount))
+    if "Bash" in names:
+        return []
+    return list(dict.fromkeys(match.group(1).strip() for name in names
+                              if (match := SHELL_GRANT.match(name))))
+
+
 def _shell_note(value: str, narrow: bool, mount: frozenset[str] | None) -> str:
     """The `Bash(<prefix>:*)` grant `execute` cannot carry, kept as one line of text; empty for a
     bare `Bash`, which the client's `execute` already matches."""
-    names = _grant_names(transform_tools(value, enumerate_mcp=True, narrow=narrow, mount=mount))
-    if "Bash" in names:
-        return ""
-    prefixes = [match.group(1).strip() for name in names if (match := SHELL_GRANT.match(name))]
+    prefixes = copilot_unscoped_prefixes(value, narrow, mount)
     if not prefixes:
         return ""
-    return SHELL_NOTE + ", ".join(f"`{prefix}`" for prefix in dict.fromkeys(prefixes)) + ".\n\n"
+    return SHELL_NOTE + ", ".join(f"`{prefix}`" for prefix in prefixes) + ".\n\n"
 
 
 def agent_document(raw: str, name: str, narrow: bool = False,

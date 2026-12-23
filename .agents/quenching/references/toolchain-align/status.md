@@ -6,12 +6,11 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Bash(python3:*)
 
 **Input**: `$ARGUMENTS` (an optional target repository root; omit to use the current repository).
 
-This command is the read-only view of the toolchain front. The common front contract is in
+The read-only view of the toolchain front. The common front contract is in
 [front-align/mold.md](.agents/quenching/references/front-align/mold.md), and the
 finding-to-owner map is in
 [toolchain-align/bands.md](.agents/quenching/references/toolchain-align/bands.md).
-It reports capability and evidence without repairing a manifest, lock, pin, tool configuration or
-target policy.
+It reports capability and evidence.
 
 Resolve `cq` per
 [tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
@@ -22,9 +21,8 @@ toolchain_read(verb="status", root="$TARGET_ROOT")
 ```
 
 Branch on the JSON and exit code: `0` is a clean report, `1` carries findings, and `2` is a
-refusal. On exit `2`, preserve the refusal and every missing or invalid declaration exactly; never
-guess a root, ecosystem, lock requirement, language version or tool owner. On `0` or `1`, use the
-returned payload as the complete read model and do not invoke a write-capable command.
+refusal. On exit `2`, preserve the refusal and every missing or invalid declaration exactly. On `0` or `1`, the
+returned payload is the complete read model.
 
 ## Workflow
 
@@ -44,7 +42,7 @@ Report one compact table:
 | Applicability | target root, `applicable`/`not-applicable`, signal and recognized artifacts |
 | Manifests | path, ecosystem, parse state, runtime/build declarations and dependency names |
 | Locks | path, parse state, lock format/version and package/dependency count |
-| Language pins | path, parse state and declared value; absent remains absent |
+| Language pins | path, parse state and declared value; an absent pin reads as absent |
 | Tool configuration | manifest path, configuration kind and declared keys |
 | Mechanical | `tc-lock-stale`, `tc-config-duplicate`, `tc-generated-stale` counts and evidence |
 | Structural | `tc-runtime-drift`, `tc-tool-unpinned`, `tc-build-backend-missing`, `tc-key-unarbitered` counts and evidence |
@@ -63,13 +61,11 @@ disposition, and absent policy remains unmeasured.
 
 State that this command wrote nothing. For mechanical or bounded structural residue, name
 `/quenching-align toolchain` as the closing command. For a target-owned build decision, retain the
-evidence and name the owner action from `toolchain-align/bands.md`; status never runs it.
+evidence and name the owner action from `toolchain-align/bands.md`.
 
 **Done when:** the report states its read-only boundary and observed exit code.
 
 ## Invariants
 
-- Read only: no lock regeneration, dependency upgrade, pin selection, manifest edit or configuration migration.
-- Applicability, absent artifacts and refusal remain explicit states.
+- Applicability, absent artifacts and refusal stay explicit states.
 - Findings retain their stable `tc-*` code, severity, evidence and disposition band.
-- The target's build policy is never inferred from the presence or absence of one artifact.

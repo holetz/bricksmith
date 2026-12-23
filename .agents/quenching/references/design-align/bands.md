@@ -2,22 +2,20 @@
 
 <!-- rules -->
 
-This file owns design's finding codes and closures. The common disposition axis is defined in
+Design's finding codes and closures. The common disposition axis is defined in
 [`front-align/mold.md`](.agents/quenching/references/front-align/mold.md) §Disposition bands.
 
 ## Mechanical findings
 
 `design-generated-missing` is mechanical only after the source arbitration gate is settled and the
 DTCG source remains the winner. The bounded closure is `design_write(verb="build")`; the align then runs
-`design_read(verb="doctor")`. A missing projection must not overwrite an external `DESIGN.md` before
+`design_read(verb="doctor")`. A missing projection overwrites an external `DESIGN.md` only after
 the owner chooses `build` or `import`.
 
 ## Structural findings
 
-There are **none** in the current design contract. Correcting a token, product fact, visual value,
-asset declaration, contrast policy, non-web scope or source winner changes a design decision or its
-meaning. Until a bounded repair is evidenced, those findings stay judgement instead of being
-forced into this band.
+There are none: correcting a token, product fact, visual value, asset declaration, contrast
+policy, non-web scope or source winner changes a design decision, so those findings stay judgement.
 
 ## Judgement findings
 
@@ -35,9 +33,8 @@ The following design findings require the owner command named in the table:
 | `design-contrast-policy`, `design-contrast-unmeasurable`, `design-contrast-failure` | contrast policy, pair, measured ratio and required level | the owner's reviewed token or policy change, then `design_read(verb="doctor")` |
 | `design-nonweb-scope`, `design-nonweb-literal` | non-web adapter path, literal and declared scope | the owner's reviewed adapter or scope declaration |
 
-The align may report `design-align-blocker` or `design-refusal` as a refusal state, not as a
-finding to auto-close. It does not invent product truth, select a source winner, install an
-optional detector, or run a target's screen-review command.
+`design-align-blocker` and `design-refusal` are refusal states reported as such; product truth, the
+source winner, the optional detector and the target's screen-review command stay with the owner.
 
 ## The complete mapping
 
@@ -49,9 +46,4 @@ Every current design finding has one disposition:
 | Structural | none |
 | Judgement | every other `design-*` finding listed above |
 
-<!-- rationale -->
 
-The empty structural band is deliberate. The design front's deterministic work is projection
-generation once an owner has chosen the source; all other repairs change what the design means or
-which artifact is authoritative. The band map keeps that boundary visible instead of granting the
-align authority over taste.

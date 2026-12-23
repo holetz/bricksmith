@@ -12,13 +12,13 @@ import json
 import re
 from pathlib import Path
 
-from quenching.common import leak_patterns
+from quenching.common import leak_patterns, workref
 
 VERSION = 1
 PATH = ".agents/quenching/assets/hooks/rules.json"
 CONFIGS = (".claude/quenching.json", ".agents/quenching.json")
 GIT_KEYS = ("subjectPatterns", "branchPattern", "protectBranches", "integrationBranch",
-            "releaseBranch", "worktreeGuard")
+            "releaseBranch", "worktreeGuard", "testRequired", "promotion")
 
 # What the hook bodies carried as module constants.
 CONSTANTS = {
@@ -29,6 +29,8 @@ CONSTANTS = {
     "optOuts": ["QUENCHING_ALLOW_AGENT_COAUTHOR", "QUENCHING_ALLOW_CLAUDE_COAUTHOR"],
     # A branch whose commit subject must carry its own name as prefix.
     "planBranch": r"plan/\d+-.+",
+    # A branch a spec's work may live on, the semantic commit types included.
+    "workBranch": workref.BRANCH,
     "subjectLimit": 72,
     "storeBranch": "quenching",
     "releaseExempt": "QUENCHING_RELEASE",
@@ -60,7 +62,10 @@ EDITS = {
     "haiku": _expression(re.compile(r"""\bmodel["']?[ \t]*[:=][ \t]*["'`]?(?:claude-)?haiku""", re.I)),
     "leak": {"patterns": {label: _expression(pattern, "u")
                           for label, pattern in leak_patterns.GENERIC_PATTERNS.items()},
-             "exempt": _expression(leak_patterns.EXEMPT_PATH)},
+             "exempt": _expression(leak_patterns.EXEMPT_PATH),
+             "sample": _expression(leak_patterns.SAMPLE_MARK),
+             "note": _expression(leak_patterns.SAMPLE_NOTE),
+             "edge": _expression(leak_patterns.VALUE_EDGE)},
 }
 
 

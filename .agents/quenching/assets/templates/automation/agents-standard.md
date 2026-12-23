@@ -7,7 +7,7 @@ tags: [automation, agents, delegation]
 generated: { by: human:<author>, at: <ISO 8601 UTC — e.g. 2026-07-06T00:00:00Z> }
 audience: both
 authority: background   # born background; graduates to current once the surface follows it
-source: <who agreed the rule — e.g. skill-agent-new first run, team decision>
+source: <who agreed the rule — e.g. /quenching-components agent-new first run, team decision>
 maintainer: <owner>
 ---
 
@@ -15,7 +15,7 @@ maintainer: <owner>
 
 A **subagent** is a delegation: work runs in a fresh context and only its result returns.
 One definition per file at `.claude/agents/<name>.md`, minted by `/quenching-components agent-new` under
-one plan → one OK, inventoried (report-only) by `/quenching-components align`.
+one plan → one OK, inventoried (report-only) by `/quenching-align components`.
 
 ## When work is a subagent — and when it is not
 

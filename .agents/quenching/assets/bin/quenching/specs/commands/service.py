@@ -20,6 +20,7 @@ from quenching.specs import iterations
 from quenching.specs.parse import derive_info
 from quenching.specs.parse.fields import (scalar_break, set_frontmatter_key,
                                           strip_frontmatter_keys)
+from quenching.specs.milestone_scope import load_scope
 from quenching.specs.service import (CLASSES, TIERS, rank_key, rank_reason, spec_service,
                                      tier_of)
 
@@ -61,7 +62,7 @@ def cmd_service_field(args, root: str, out: Emitter) -> int:
         return _refuse(args, out, "sp-scope-conflict", "give a value or --clear — one of them")
 
     if args.value is None and not clear:
-        service = spec_service(info, cfg)
+        service = spec_service(info, cfg, scope=load_scope(backend, cfg))
         out.emit(args.json, {"ok": True, "id": info["id"], key: current, "service": service},
                  f"{info['id']} — {key}: {_shown(key, current, service)}")
         return 0
@@ -92,7 +93,8 @@ def cmd_service_field(args, root: str, out: Emitter) -> int:
     text = set_frontmatter_key(info["text"], key, stored)
     backend.write_spec(info, text)
     obj = {"ok": True, "id": info["id"], key: stored, "previous": current}
-    after = spec_service({**info, "frontmatter": {**info["frontmatter"], key: stored}}, cfg)
+    after = spec_service({**info, "frontmatter": {**info["frontmatter"], key: stored}}, cfg,
+                         scope=load_scope(backend, cfg))
     missing_due = stored == "fixed-date" and not after["due"]
     if missing_due:
         obj["dueMissing"] = True
@@ -105,9 +107,9 @@ def cmd_service_field(args, root: str, out: Emitter) -> int:
 
 
 def _rank_row(position: int, s: dict, info: dict, service: dict, policy: dict, cfg: dict,
-              root: str) -> dict:
+              root: str, reach=None) -> dict:
     fm = info["frontmatter"]
-    plan = plan_row(info)
+    plan = plan_row(info, cfg, reach)
     return {"rank": position, "tier": tier_of(service, policy),
             "reason": rank_reason(service, policy),
             "id": s["id"], "title": fm.get("title", "") or s.get("title", ""),
@@ -147,12 +149,13 @@ def cmd_rank(args, root: str, out: Emitter) -> int:
     day = iterations.today()
     specs = backend.list_specs("plans")
     batch = backend.read_specs([s["id"] for s in specs])
+    reach = load_scope(backend, cfg, pflt.get("milestone"))
     ranked = []
     for s in specs:
         info = batch.get(str(s["id"])) or derive_info(s, "")
-        if (flt or pflt) and not _matches(info, cfg, flt, pflt):
+        if (flt or pflt) and not _matches(info, cfg, flt, pflt, reach):
             continue
-        service = spec_service(info, cfg, day)
+        service = spec_service(info, cfg, day, reach)
         if wanted and service["classOfService"] != wanted:
             continue
         key = rank_key(service, policy, info["frontmatter"].get("priority"), info["date"],
@@ -160,7 +163,7 @@ def cmd_rank(args, root: str, out: Emitter) -> int:
         ranked.append((key, s, info, service))
     ranked.sort(key=lambda r: r[0])
     kept = ranked if limit is None else ranked[:limit]
-    rows = [_rank_row(n, s, info, service, policy, cfg, root)
+    rows = [_rank_row(n, s, info, service, policy, cfg, root, reach)
             for n, (_, s, info, service) in enumerate(kept, 1)]
     obj = {"ok": True, "day": day, "policy": policy, "count": len(ranked),
            **({"returned": len(rows)} if limit is not None else {}),

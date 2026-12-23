@@ -13,7 +13,7 @@ from __future__ import annotations
 import os
 import re
 
-from quenching.common.config import CONFIG_FILE, _load_user_layer, repository_document
+from quenching.common.config import _load_user_layer, config_name, repository_document
 from quenching.specs.backends.base import BackendRefusal
 
 STORE_KEYS = {"azure": ("organization", "project"), "github": ("repository",)}
@@ -31,12 +31,13 @@ def _refusal(code: str, message: str, **extra) -> dict:
     return {"code": code, "exit": 2, "message": message, **extra}
 
 
-def _repository_specs(cwd: str) -> dict:
-    """The repository file's `specs` block, read raw: the merged envelope no longer knows which
-    layer a key came from, and that is exactly what a secret check needs to know."""
-    obj, _info, _refusal = repository_document(cwd)
+def _repository_specs(cwd: str) -> tuple[dict, str]:
+    """The repository file's `specs` block, read raw, and that file's name: the merged envelope
+    no longer knows which layer a key came from, and that is exactly what a secret check needs
+    to know."""
+    obj, info, _refusal = repository_document(cwd)
     block = obj.get("specs") if isinstance(obj, dict) else None
-    return block if isinstance(block, dict) else {}
+    return block if isinstance(block, dict) else {}, config_name(info["path"])
 
 
 def _secret_paths(value, prefix: str):
@@ -51,11 +52,11 @@ def _secret_paths(value, prefix: str):
 def declared_store(cwd: str) -> tuple[dict, dict]:
     """`({"azure": {organization, project}, "github": {repository}}, refusal)`: only the
     tools the repository declares are present, and nothing declared is `({}, {})`."""
-    specs = _repository_specs(cwd)
+    specs, name = _repository_specs(cwd)
     if "credential" in specs:
         return {}, _refusal(
             "sp-store-secret",
-            f"{CONFIG_FILE} declares `specs.credential`; a credential source belongs to the "
+            f"{name} declares `specs.credential`; a credential source belongs to the "
             "user layer (~/.config/quenching/config.json), never to the repository. No spec "
             "was read or written", key="specs.credential")
     raw = specs.get("store")
@@ -63,12 +64,12 @@ def declared_store(cwd: str) -> tuple[dict, dict]:
         return {}, {}
     if not isinstance(raw, dict):
         return {}, _refusal("sp-store-invalid",
-                            f"{CONFIG_FILE} `specs.store` must be an object. No spec was read "
+                            f"{name} `specs.store` must be an object. No spec was read "
                             "or written")
     for path in _secret_paths(raw, "specs.store"):
         return {}, _refusal(
             "sp-store-secret",
-            f"{CONFIG_FILE} declares `{path}`, whose name says it carries a secret; the "
+            f"{name} declares `{path}`, whose name says it carries a secret; the "
             "repository states only where the store is, and the credential is resolved from "
             "the user layer. No spec was read or written", key=path)
     out: dict = {}
@@ -76,14 +77,14 @@ def declared_store(cwd: str) -> tuple[dict, dict]:
         if tool not in STORE_KEYS or not isinstance(block, dict):
             return {}, _refusal(
                 "sp-store-unknown-key",
-                f"{CONFIG_FILE} `specs.store.{tool}` is not recognised; the tools are "
+                f"{name} `specs.store.{tool}` is not recognised; the tools are "
                 f"{', '.join(STORE_KEYS)}, each an object. No spec was read or written",
                 key=f"specs.store.{tool}")
         for key in block:
             if key not in STORE_KEYS[tool]:
                 return {}, _refusal(
                     "sp-store-unknown-key",
-                    f"{CONFIG_FILE} `specs.store.{tool}.{key}` is not recognised; the keys "
+                    f"{name} `specs.store.{tool}.{key}` is not recognised; the keys "
                     f"are {', '.join(STORE_KEYS[tool])}. No spec was read or written",
                     key=f"specs.store.{tool}.{key}")
         values = {}
@@ -92,7 +93,7 @@ def declared_store(cwd: str) -> tuple[dict, dict]:
             if not isinstance(value, str) or not value.strip():
                 return {}, _refusal(
                     "sp-store-invalid",
-                    f"{CONFIG_FILE} `specs.store.{tool}.{key}` must be a non-empty string. "
+                    f"{name} `specs.store.{tool}.{key}` must be a non-empty string. "
                     "No spec was read or written", key=f"specs.store.{tool}.{key}")
             values[key] = value.strip()
         if tool == "azure":
@@ -102,13 +103,13 @@ def declared_store(cwd: str) -> tuple[dict, dict]:
             elif not re.match(r"^https://\S+$", org):
                 return {}, _refusal(
                     "sp-store-invalid",
-                    f"{CONFIG_FILE} `specs.store.azure.organization` must be an organisation "
+                    f"{name} `specs.store.azure.organization` must be an organisation "
                     "name or an https URL. No spec was read or written")
             values["organization"] = org
         elif not _REPO.match(values["repository"]):
             return {}, _refusal(
                 "sp-store-invalid",
-                f"{CONFIG_FILE} `specs.store.github.repository` must be `<owner>/<name>`. "
+                f"{name} `specs.store.github.repository` must be `<owner>/<name>`. "
                 "No spec was read or written")
         out[tool] = values
     return out, {}

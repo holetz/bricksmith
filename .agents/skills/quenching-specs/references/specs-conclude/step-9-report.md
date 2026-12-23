@@ -31,7 +31,7 @@ body blocks:
    items as compact `NOTE: needs-human: D1 …` lines, per
    [questions.md](.agents/quenching/references/specs-develop/questions.md) §The residual sheet.
 
-Print §The session-size line before the block — `components_read(verb="session_context")`, read once; exit 1 turns the `→` line into a recommendation to run that handoff **in a new session**, exit 0 and 2 leave it an offer.
+Print §The session-size line before the block — `components_read(verb="session_context", transcript=<session id>)`, read once; exit 1 turns the `→` line into a recommendation to run that handoff **in a new session**, exit 0 and 2 leave it an offer.
 
 Close on §The next-step block, its recommended line naming step 7's handoff — `/quenching-git pr-create`
 or `/quenching-git merge`, whichever was recommended, or `/quenching-specs develop <id>` when

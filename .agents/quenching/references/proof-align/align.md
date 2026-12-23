@@ -6,8 +6,8 @@ allowed-tools: Bash(cq:*), Bash(cq.cmd:*), Read, Grep, Glob, Bash(python3:*), As
 
 **Input**: `$ARGUMENTS` (an optional target repository root; omit to use the current repository).
 
-This command owns one convergence pass over a target's declared proof surface. It reads the
-static test inventory and gate, applies only mechanical and bounded structural repairs, and leaves
+One convergence pass over a target's declared proof surface: it reads the
+static test inventory and gate, applies mechanical and bounded structural repairs, and leaves
 layer taxonomy, measured-surface scope, CI installation, and operations coverage with the target
 owner. The disposition rules live in
 [proof-align/bands.md](.agents/quenching/references/proof-align/bands.md); the gate and
@@ -15,8 +15,7 @@ layer contracts live in
 [proof-align/gate-contract.md](.agents/quenching/references/proof-align/gate-contract.md)
 and [proof-align/layer-contract.md](.agents/quenching/references/proof-align/layer-contract.md).
 The common front contract lives in
-[front-align/mold.md](.agents/quenching/references/front-align/mold.md); these references
-keep the layer, fixture, measurement and gate evidence separate from the shared mold.
+[front-align/mold.md](.agents/quenching/references/front-align/mold.md).
 
 Set `TARGET_ROOT` to the supplied argument, or to `.` when the argument is omitted, and pass that
 same root to every `proof_*` call as `root`. Resolve `cq` per
@@ -33,10 +32,16 @@ Run the verifier before reading the proof tree:
 proof_read(verb="doctor", root="$TARGET_ROOT")
 ```
 
-When it exits `0` with no findings, report "proof conformant, nothing to align" and stop. Do not
-run `proof inventory`, ask for confirmation, or write anything. When it exits `2`, report the
-refusal exactly as returned — including a missing configured proof root — and stop. The align never
-invents a proof root, a layer, a floor, or a runner.
+When it exits `0` with no findings, report "proof conformant, nothing to align" and stop. The run
+reads no inventory, asks for no confirmation and writes nothing. When it exits `2`, report the
+refusal exactly as returned — including a missing configured proof root — and stop.
+
+When `omitted` names `findings`, the payload carries only the first page: read the rest before
+classifying, adding the number already read to `offset` until `omitted` is empty.
+
+```text
+proof_read(verb="doctor", detail="findings", offset=<findings already read>, root="$TARGET_ROOT")
+```
 
 **Done when:** the clean case or a refusal has stopped without an inventory, or a non-clean probe
 has authorized the inventory stage below.
@@ -50,9 +55,12 @@ proof_read(verb="inventory", root="$TARGET_ROOT")
 ```
 
 Read `proof-align/bands.md`, `proof-align/gate-contract.md`, `proof-align/layer-contract.md`, and
-the target structure reference as the contracts for classifying the returned evidence. Use the
-doctor payload as the finding source and the inventory payload as the test, fixture, layer, gate,
-CI, and measured-surface source; do not rediscover the tree with another walk.
+the target structure reference as the contracts for classifying the returned evidence. The
+doctor payload is the finding source and the inventory payload the test, fixture, layer, gate,
+CI, and measured-surface source. Test modules come
+counted in `testModulesByLayer`, and the findings name the paths. A list `omitted` names is not whole:
+only when a closure needs it, page it with `detail=<list>` and `offset=<items already read>` on the
+same call, until `omitted` is empty.
 
 **Done when:** the declared proof root, layers, test modules, fixtures, gate, CI definitions,
 measured roots, and finding evidence are in hand.
@@ -65,10 +73,9 @@ Build one plan grouped by the three bands in `bands.md`:
 | --- | --- | --- |
 | Mechanical | none in the current contract | report that no generated proof artifact is owned by this band |
 | Structural | `pf-unmarked`, `pf-stop-first`, `pf-loose-fixture`, `pf-fat-conftest`, `pf-no-floor`, and conditionally `pf-order-unproven` | make bounded gate or fixture-ownership edits; use `proof_write(verb="ratchet", raise_floor=true)` only when the measured surface is unchanged and an artifact exists |
-| Judgement | `pf-unlayered`, `pf-empty-layer`, `pf-unmeasured-surface`, `pf-no-ci`, `pf-untested-entrypoint`, `pf-cost-undeclared`, `pf-temp-shared`, `pf-scope-wide`, `pf-task-wide`, and conditional `pf-order-unproven` | report evidence and the command that closes it; never drive the change |
+| Judgement | `pf-unlayered`, `pf-empty-layer`, `pf-unmeasured-surface`, `pf-no-ci`, `pf-untested-entrypoint`, `pf-cost-undeclared`, `pf-temp-shared`, `pf-scope-wide`, `pf-task-wide`, and conditional `pf-order-unproven` | report evidence and the command that closes it |
 
-When no layers are declared, keep every unlayered test as judgement residue and do not infer a
-taxonomy or create placeholder directories. When `pf-unmeasured-surface` is open, defer every
+When no layers are declared, every unlayered test stays judgement residue. When `pf-unmeasured-surface` is open, defer every
 floor write in this pass, even when `pf-no-floor` is structural. When `pf-order-unproven` cannot
 be closed by a bounded non-blocking edit to an existing gate, report it as judgement.
 
@@ -101,15 +108,12 @@ Read the result by the codes in `findings`, not by the exit code alone:
   `pf-floor-invalid`): nothing was written.
 - Exit `1` with `pf-floor-regressed` or `pf-floor-unmeasured` in `findings` is blocked: nothing was
   written. In both cases the floor was not raised: report the code, the root and the message as
-  judgement or refusal residue per the gate contract, never call the floor raised, and never edit
-  the floor file or the measured roots to make it pass.
+  judgement or refusal residue per the gate contract.
 - Exit `1` with only `pf-no-floor` is the first raise: the floor file was written for the new roots
   (`ratchetPath` in the JSON). Report it as raised, naming that file and the roots, and leave the
   written file in the working tree for the plan's review.
 
-Never create a layer, choose a measured surface, install CI, classify an empty layer as required,
-arm or waive an operations entry point, or run a target test suite. If the floor is deferred, do
-not call the ratchet; state the reason in the report.
+Layers, measured surfaces, CI, empty-layer requirements and operations entry points stay with the owner, and no target test suite runs. If the floor is deferred, the ratchet is not called; state the reason in the report.
 
 After edits, run the same probe again:
 
@@ -117,8 +121,8 @@ After edits, run the same probe again:
 proof_read(verb="doctor", root="$TARGET_ROOT")
 ```
 
-Distinguish remaining judgement residue from a failed structural convergence. Do not loop an empty
-pass or broaden the plan.
+Read every page of its findings as in step 1. Distinguish remaining judgement residue from a failed
+structural convergence; an empty pass is not looped.
 
 **Done when:** authorized bounded changes are applied, no judgement command has run, no target
 suite has run, and the closing probe has been executed.
@@ -128,19 +132,13 @@ suite has run, and the closing probe has been executed.
 Report the target root, proof root, layer and test-module counts, measured roots, CI evidence,
 applied changes, floor deferral or ratchet result, and the closing probe. List every judgement
 finding with its evidence and the exact command from `bands.md` that closes it. State explicitly
-that the suite was not run. The run's account belongs in this report; do not append a log entry to
-the target.
+that the suite was not run. This report is the run's account.
 
 **Done when:** the report distinguishes applied closures from deferred decisions and names the
 next target-owned action for every judgement finding.
 
 ## Invariants
 
-- The verifier probe precedes every inventory and every confirmation.
-- A refusal never becomes an invented proof root, layer, floor, runner, or CI gate.
-- One plan and one routine confirmation cover safe bounded edits; code-coupled target changes keep
-  their own confirmation.
 - `pf-unmeasured-surface` defers `pf-no-floor`'s write in the same pass.
-- Judgement findings are report-only, and no subcommand runs the target suite.
+- No subcommand runs the target suite.
 - The closing verifier is the same `proof_read(verb="doctor")` program as the probe.
-- The proof align's report is the only run record; no sweep log is written.

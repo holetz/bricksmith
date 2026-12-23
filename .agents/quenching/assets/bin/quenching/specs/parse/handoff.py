@@ -7,7 +7,7 @@ from __future__ import annotations
 import re
 
 from quenching.specs.parse.sections import parse_sections
-from quenching.specs.parse.text import HEADING_RE, mask_comments
+from quenching.specs.parse.text import HEADING_RE, dedent_opening, mask_comments
 
 
 HANDOFF_HEADING_NUM_RE = re.compile(r"^(\d+)\.")
@@ -24,12 +24,17 @@ def parse_handoff(text: str) -> dict:
     numeral (malformed, or hand-edited) falls back to one past the highest section seen.
 
     No `### ` heading at all — today's flat format, or a spec not yet built — reads back as
-    a single global block and an empty `blocks` list, so nothing existing needs to migrate."""
+    a single global block and an empty `blocks` list, so nothing existing needs to migrate.
+    A `### N.` stored with indentation as the first line opens its block too: the writer puts it
+    at column 0, and a document written before that rule is read the same way."""
     sections = parse_sections(mask_comments(text))
     if "Handoff" not in sections:
         return {"global": "", "blocks": []}
     base = sections["Handoff"]["lineno"] + 1
-    lines = sections["Handoff"]["lines"]
+    lines = list(sections["Handoff"]["lines"])
+    first = next((i for i, line in enumerate(lines) if line.strip()), None)
+    if first is not None:
+        lines[first] = dedent_opening("Handoff", lines[first])
     global_lines: list[str] = []
     blocks: list[dict] = []
     cur: dict | None = None

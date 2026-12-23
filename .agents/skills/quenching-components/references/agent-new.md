@@ -37,8 +37,7 @@ formats.
   file, and the tail appear in ONE plan; a declined plan writes nothing.
 - **MERGE, never clobber.** An edit preserves the body and any hand-written content; only the
   gap being fixed changes. This skill never deletes an agent.
-- **An agent's description is always-on context.** The same two caps as a command's, counted
-  on the parsed value.
+- **An agent's description is always-on context**, under the same two caps as a command's, counted on the parsed value.
 
 Resolve `cq` per
 [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
@@ -105,10 +104,5 @@ the report states the description's parsed character count.
 
 ## Invariants
 
-- Never write before the single OK; a declined plan leaves the repo untouched.
-- Never delete an agent, and never clobber an existing body — MERGE.
-- Never leave `tools` unstated by accident — omitting it grants everything, and the plan
-  says so when that is the choice.
-- Never mint a verifier that edits; findings re-enter through the command that owns
-  authoring.
-- Never hand this command file `context: fork` — the plan gate is mid-flow.
+- State `tools` always: omitting it grants everything, and the plan says so when that is the choice.
+- A verifier never edits; findings re-enter through the command that owns authoring.

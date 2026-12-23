@@ -44,6 +44,8 @@ class Job:
     permissions: tuple[str, ...] = ()
     permission_grants: tuple[str, ...] = ()
     active: bool = True
+    # Directories an ``actions/download-artifact`` step fills: evidence, not part of the payload.
+    downloads: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
         return {

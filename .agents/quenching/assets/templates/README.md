@@ -31,13 +31,13 @@ the file itself does not.
 
 The **harness molds** (`harness/`) produce **exempt** files — `AGENTS.md` carries **no
 frontmatter and no `type`** (harness pointers, not OKF concepts — okf-spec strict-7; the validator
-skips them). `/quenching-components harness-align` applies them when it refactors a repo's harness files into thin
+skips them). `/quenching-align components` applies them when it refactors a repo's harness files into thin
 pointers over the bundle.
 
-The **automation molds** (`automation/`) are the `/quenching-components-*` family's —
+The **automation molds** (`automation/`) are the `/quenching-components` family's —
 `/quenching-components command-new`, `/quenching-components agent-new`,
 `/quenching-components hook-new` mint from the three artifact molds, and
-`/quenching-components align` maintains the registry and the three `*-standard.md` rules in the
+`/quenching-align components` maintains the registry and the three `*-standard.md` rules in the
 target's bundle. There is
 ONE command mold, not a skill-plus-wrapper pair: the host merged commands into skills, so a
 single `.agents/skills/<path>.md` carries both the description that routes to it and the body

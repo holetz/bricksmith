@@ -18,20 +18,15 @@ the homes and the insert procedure in
 
 ## Doctrine
 
-- **Zero writes, no exceptions.** No stamp or index regeneration.
+- **Read-only.** No stamp, no index regeneration, no write of any kind; name the command that fixes what looks wrong and stop.
 - **Report in the validator's vocabulary.** Every finding carries the code
   [conformance.md](.agents/quenching/references/knowledge-align/conformance.md) defines and the command that
-  closes it. Never invent a code, never soften one, and never report a finding the sweep would not
-  raise — the value is that the two agree.
-- **Density is reported, never coded as a finding.** Empty homes, thin homes, and a one-entry
-  glossary appear as a **table of figures with no code** (§5).
-- **Distinguish "would fix" from "would only report".** Split the output the way the sweeps split
-  it: what `/quenching-align knowledge` fixes on one OK, what its later stages then drive, and what
+  closes it, and only findings the sweep would also raise: the value is that the two agree.
+- **Density is a table of figures with no code** (§5): empty homes, thin homes and a one-entry
+  glossary are figures, and resource activity is a figure, never a verdict that a doc is wrong.
+- **Split the output the way the sweeps split it:** what `/quenching-align knowledge` fixes on one OK, what its later stages then drive, and what
   neither closes because it needs a human.
 - **Cheap by construction.** One `knowledge_read(verb="validate")`, one glob, and reads of the files the report names.
-- **Never judge, never rank, never infer.** An empty home is not a defect, an unlinked glossary
-  entry is a valid permanent state, and resource activity is a figure — never a verdict that a
-  doc is wrong.
 
 ## Workflow (one read, one report)
 
@@ -49,13 +44,15 @@ never on prose.
 
 ### 2. Collect (read-only)
 - `knowledge_read(verb="status")` — the status payload, a superset of validate: `findings`, `findingCodes`, `ok`, `controls`, `density`. It is the only source of the controls report (§4 item 6) and of every conformance finding.
-- `knowledge_read(verb="validate", activity=true)` — the resource-activity figure, per doc and
+- `knowledge_read(verb="validate", activity=true, top=5)` — the resource-activity figure, only its five widest intervals (`0d` never ranks; the whole feed is ~58 kB for a few lines), per doc and
   per `resource:` entry (CLI only; per [conformance.md](.agents/quenching/references/knowledge-align/conformance.md)
   §Resource activity it emits no finding and never runs in the hook path).
 - `Glob` `/docs/**/*.md` for the density counts (the payload's `density` is not used in its place), and read `/docs/index.md`, each home's `index.md`,
   and `/docs/glossary.md`.
-- `Glob` `~/.claude/projects/<cwd>/memory/*.md` and read the root `AGENTS.md` size (and a legacy root
-  `AGENTS.md`'s when it carries more than `@AGENTS.md`) —
+- `components_read(verb="session_memory")` for the undrained memory count (exit 2 `se-no-memory` is zero; exit 1
+  `se-memory-unconfirmed` is reported as a folder to confirm, never counted; `other`, when present, is a second folder judged the
+  same way by its own `code`) and read the root `AGENTS.md` size (and a legacy root
+  `CLAUDE.md`'s when it carries more than `@AGENTS.md`) —
   the two out-of-band stores whose content the cycle would pull in.
 - `Glob` `/docs/**/log.md` — a figure for §5, never a finding. If `$ARGUMENTS` names a home or
   path, restrict the density and named document reads to that scope while keeping the validator's
@@ -103,7 +100,7 @@ One report, in this order:
 
 Close with the single most useful next command for this repo's actual state, and nothing else.
 
-**A section with nothing in it is reported as empty, never omitted.**
+A section with nothing in it is reported as empty.
 **Done when:** all six sections are reported and no file has changed.
 
 ### 5. The density table — figures, not findings
@@ -124,19 +121,14 @@ table, and give **no row a finding code**:
 **A surviving `log.md` is a figure, not a defect.** The artifact is retired: no command or
 validator code touches it. Report where it is and that keeping or deleting it is the repo's call.
 
-**Never infer a target.** There is no correct number of concept docs, no minimum glossary size and
-no ratio to hit; a bundle with four docs may be complete.
+There is no target number of concept docs and no minimum glossary size; a bundle with four docs may be complete.
 
 **Done when:** the table is reported with every home present, zeros included, and no row carries a
 code.
 
-## Invariants to never violate
+## Invariants
 
-- Never write, anywhere, for any reason. Name the command that fixes what looks wrong and stop.
-- Never report a finding with a code the validator does not define, and never state a finding the
-  sweep would not raise.
-- Never give a density figure a finding code, and never present an empty home as a defect.
-- Never call a resource-activity interval a violation or fold it into the must-fix set.
-- Never report a bundle as conformant on a run where the checker could not be resolved.
-- Never fan out sub-agents, and never hand this command file `context: fork` when it is invoked as a
-  sweep's preview — the report has to land in the conversation where the OK will be given.
+- A resource-activity interval is reported as a figure, never folded into the must-fix set.
+- A run where the checker could not be resolved reports the bundle as unverified, never conformant.
+- Run the sweep in this session, without sub-agents: the report has to land in the conversation where
+  the OK will be given.

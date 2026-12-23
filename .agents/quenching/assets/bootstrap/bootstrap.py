@@ -7,9 +7,6 @@ Generated into `.quenching/bootstrap/` by `cq deploy`; run it by hand. Nothing h
                             manual, 2 error
     bootstrap.py --write    list every write outside the repository, back up each file it changes
                             into .quenching/bootstrap/backups/<date-time>/, then apply
-    --desktop               opt in to the quenching desktop app: download the installer of this
-                            deploy's version from its GitHub release, check its SHA-256, install
-                            it per user (Windows: NSIS; Linux: an AppImage in ~/.local/bin)
 
 Idempotent: a second `--write` with everything done writes nothing. A JSON file carrying comments
 is never rewritten; its item is `manual` and prints the exact snippet to paste.
@@ -17,7 +14,6 @@ is never rewritten; its item is `manual` and prints the exact snippet to paste.
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 import os
 import re
@@ -25,22 +21,22 @@ import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from pathlib import Path
 
 CONFIG = json.loads(r"""__CONFIG__""")
 
 DEPTH = 4
 MAX_REQUESTS = 100
+# The marketplace and the plugins this repository published before it retired them: the bootstrap
+# installs none of them, and `--cleanup-plugins` unregisters what is still there.
 MARKETPLACE = "quenching"
-MARKETPLACE_SOURCE = "holetz/quenching"
-CLAUDE_PLUGINS = ("quenching-hud", "quenching-cache")
+RETIRED_FOR_CLAUDE = ("quenching-hud", "quenching-vitrine", "quenching-cache")
+RETIRED_FOR_OPENCODE = ("integrations/opencode-vitrine", "integrations/opencode-cache",
+                        "integrations/opencode-quota")
 # GitHub.copilot is deprecated and folded into Copilot Chat; installing it drags an old
 # copilot-chat that a VS Code shipping the chat built in refuses to downgrade to.
 VSCODE_EXTENSIONS = ("GitHub.copilot-chat",)
 OPENCODE_NAMES = ("opencode.json", "opencode.jsonc", "config.json")
-VITRINE = "integrations/opencode-vitrine"
-DESKTOP_RELEASES = "https://github.com/holetz/quenching/releases/download"
 
 REPO = Path(__file__).resolve().parents[2]
 WINDOWS = os.name == "nt"
@@ -129,6 +125,17 @@ def read_document(path: Path):
 
 def dump(document) -> str:
     return json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+
+
+# __KEEP__
+
+
+def write_document(path: Path, document) -> None:
+    """`document` written to `path`; a file already there keeps every line that did not change."""
+    text = dump(document)
+    if path.is_file():
+        text = keep_json(path.read_bytes().decode("utf-8"), text)  # noqa: F821 - embedded above by the deploy
+    path.write_bytes(text.encode("utf-8"))
 
 
 def action(item: str, state: str, detail: str, writes=(), apply=None, snippet: str | None = None) -> dict:
@@ -312,9 +319,11 @@ def plan_python() -> list[dict]:
                    f"{PYTHON_ENV}, so this script neither proposes nor sets it")
         if python_runs(prefix):
             return [action("python", "ok", f"`{shown}` runs; {ignored}")]
+        config = next((name for name in (".claude/quenching.json", ".agents/quenching.json")
+                       if (REPO / name).is_file()), ".agents/quenching.json")
         return [action("python", "manual", f"`{shown}` does not run here (the MCP server fails to "
                        f"start); {ignored}: declare a one-word `shared.mcp.command` in "
-                       "`.agents/quenching.json` and redeploy, or install a Python that "
+                       f"`{config}` and redeploy, or install a Python that "
                        f"`{shown}` reaches")]
     current = _user_variable() if WINDOWS else None
     current = current if current is not None else os.environ.get(PYTHON_ENV)
@@ -350,7 +359,7 @@ def opencode_files() -> list[Path]:
 def _edit_json(path: Path, mutate) -> None:
     document, _strict, _error = read_document(path)
     mutate(document)
-    path.write_text(dump(document), encoding="utf-8", newline="\n")
+    write_document(path, document)
 
 
 def plan_opencode_depth() -> list[dict]:
@@ -379,42 +388,189 @@ def plan_opencode_depth() -> list[dict]:
                           "carries the depth")]
 
 
-def vitrine_dir(checkout: str | None) -> Path | None:
-    for base in (checkout, os.environ.get("QUENCHING_CHECKOUT"), str(REPO)):
-        if base and (Path(base) / VITRINE / "package.json").is_file():
-            return Path(base) / VITRINE
-    return None
-
-
-def plan_opencode_plugin(checkout: str | None) -> list[dict]:
-    package = vitrine_dir(checkout)
-    if package is None:
-        return [action("opencode-plugin", "manual", "no quenching checkout with "
-                       f"{VITRINE}; rerun with --quenching-checkout <path>")]
-    if not (package / "dist").is_dir():
-        return [action("opencode-plugin", "manual", f"{package} has no dist/; build it first",
-                       snippet=f"cd {package} && npm ci && npm run build")]
-    entry = str(package)
-    existing = opencode_files()
-    target = existing[0] if existing else Path(
-        os.environ.get("XDG_CONFIG_HOME") or str(home() / ".config")) / "opencode" / "opencode.json"
-    document, strict, error = (read_document(target) if existing else ({}, True, None))
-    if error or not isinstance(document, dict):
-        return [action("opencode-plugin", "manual", f"{target} could not be read ({error})")]
+def retired_opencode_entries(document: dict) -> list[str]:
+    """The `plugins` entries of an OpenCode config that name a retired plugin, by path suffix."""
     plugins = document.get("plugins")
-    if isinstance(plugins, list) and entry in plugins:
-        return [action("opencode-plugin", "ok", f"{target} lists the vitrine")]
+    if not isinstance(plugins, list):
+        return []
+    return [entry for entry in plugins if isinstance(entry, str)
+            and entry.replace("\\", "/").rstrip("/").endswith(RETIRED_FOR_OPENCODE)]
+
+
+def plan_opencode_cleanup() -> list[dict]:
+    out = []
+    for path in opencode_files():
+        document, strict, error = read_document(path)
+        if error or not isinstance(document, dict):
+            out.append(action("opencode-cleanup", "manual", f"{path} could not be read ({error})"))
+            continue
+        retired = retired_opencode_entries(document)
+        if not retired:
+            continue
+        if not strict:
+            out.append(action("opencode-cleanup", "manual", f"{path} carries comments, so it is not rewritten",
+                              snippet="remove from its \"plugins\" array:  " + ", ".join(f'"{e}"' for e in retired)))
+            continue
+
+        def apply(p=path) -> None:
+            def mutate(doc: dict) -> None:
+                gone = retired_opencode_entries(doc)
+                doc["plugins"] = [e for e in doc["plugins"] if e not in gone]
+            _edit_json(p, mutate)
+        out.append(action("opencode-cleanup", "todo", f"unlist {', '.join(retired)} from {path}", [path], apply))
+    return out
+
+
+# ---- access to the slots and the sibling stores ---------------------------------------------
+# The family names this machine's checkout, so its grants live in this user's files and never in
+# a versioned one. `family_patterns` and `family_rules` are copies of `access.patterns` and
+# `access.family_rules`; a conformance test ties them together.
+
+FILE_TOOLS = ("Read", "Edit", "Write")
+
+
+def primary_checkout() -> str | None:
+    """The primary checkout of this repository, from the git common dir (a slot resolves to it)."""
+    common = _run(["git", "-C", str(REPO), "rev-parse", "--path-format=absolute", "--git-common-dir"])
+    if not common:
+        return None
+    common = os.path.normpath(common)
+    return os.path.dirname(common) if os.path.basename(common) == ".git" else None
+
+
+def family_patterns(primary: str, home_dir: str | None) -> list[str]:
+    """The slots (`<parent>/<repo>-slot-*`) and the store (`<primary>.*`), `~/` under the home."""
+    path = os.path.abspath(primary).replace(os.sep, "/")
+    parent, name = path.rsplit("/", 1)
+    found = [f"{parent}/{name}-slot-*", f"{path}.*"]
+    if home_dir:
+        home_dir = os.path.normpath(home_dir).replace(os.sep, "/").rstrip("/")
+        found = ["~" + item[len(home_dir):] if item.startswith(home_dir + "/") else item
+                 for item in found]
+    return found
+
+
+def family_rules(primary: str, home_dir: str | None) -> list[str]:
+    """The Claude Code `Read/Edit/Write` rules for the family: `~/` stays, absolute takes `//`."""
+    return [f"{tool}({pattern if pattern.startswith('~/') else '//' + pattern.lstrip('/')}/**)"
+            for pattern in family_patterns(primary, home_dir) for tool in FILE_TOOLS]
+
+
+def _no_family(item: str) -> list[dict]:
+    return [action(item, "n/a", f"{REPO} is not a git checkout: no slot or store to grant")]
+
+
+def _write_new(path: Path, document) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    write_document(path, document)
+
+
+def plan_claude_access() -> list[dict]:
+    """The family's `permissions.allow` rules in the user's Claude Code settings."""
+    primary = primary_checkout()
+    if primary is None:
+        return _no_family("claude-access")
+    wanted = family_rules(primary, str(home()))
+    target = claude_dir() / "settings.json"
+    document, strict, error = read_document(target) if target.is_file() else ({}, True, None)
+    snippet = 'add to its "permissions"."allow" list:  ' + ", ".join(json.dumps(r) for r in wanted)
+    if error or not isinstance(document, dict):
+        return [action("claude-access", "manual", f"{target} could not be read ({error})",
+                       snippet=snippet)]
+    permissions = document.get("permissions", {})
+    allow = permissions.get("allow", []) if isinstance(permissions, dict) else None
+    if not isinstance(allow, list):
+        return [action("claude-access", "manual", f"{target} has a `permissions.allow` that is not "
+                       "a list, so it is not rewritten", snippet=snippet)]
+    missing = [rule for rule in wanted if rule not in allow]
+    if not missing:
+        return [action("claude-access", "ok", f"{target} allows the slots and the stores")]
     if not strict:
-        return [action("opencode-plugin", "manual", f"{target} carries comments, so it is not rewritten",
-                       snippet=f'add to its "plugins" array:  "{entry}"')]
+        return [action("claude-access", "manual", f"{target} carries comments, so it is not rewritten",
+                       snippet=snippet)]
 
     def apply() -> None:
-        target.parent.mkdir(parents=True, exist_ok=True)
         doc = read_document(target)[0] if target.is_file() else {}
-        listed = doc.get("plugins") if isinstance(doc.get("plugins"), list) else []
-        doc["plugins"] = [*listed, entry]
-        target.write_text(dump(doc), encoding="utf-8", newline="\n")
-    return [action("opencode-plugin", "todo", f"list the vitrine in {target}: {entry}", [target], apply)]
+        rules = doc.setdefault("permissions", {}).setdefault("allow", [])
+        rules.extend(rule for rule in wanted if rule not in rules)
+        _write_new(target, doc)
+    return [action("claude-access", "todo", f"allow the slots and the stores in {target}: "
+                   + ", ".join(missing), [target], apply)]
+
+
+def _opencode_allowed(document: dict) -> list[str]:
+    """The `external_directory` resources a config allows, V1 object and V2 rule list alike."""
+    found = []
+    permission = document.get("permission")
+    directories = permission.get("external_directory") if isinstance(permission, dict) else None
+    if isinstance(directories, dict):
+        found += [key for key, value in directories.items() if value == "allow"]
+    rules = document.get("permissions")
+    if isinstance(rules, list):
+        found += [rule.get("resource") for rule in rules if isinstance(rule, dict)
+                  and rule.get("action") == "external_directory" and rule.get("effect") == "allow"]
+    return found
+
+
+def _allow_directories(document: dict, patterns: list[str]) -> None:
+    """Add the patterns in the form the file already uses: the V2 `permissions` rule list when it
+    has one, else the V1 `permission.external_directory` object (OpenCode reads both)."""
+    rules = document.get("permissions")
+    if isinstance(rules, list):
+        rules.extend({"action": "external_directory", "resource": pattern, "effect": "allow"}
+                     for pattern in patterns)
+        return
+    directories = document.setdefault("permission", {}).setdefault("external_directory", {})
+    for pattern in patterns:
+        directories[pattern] = "allow"
+
+
+def _extendable(document: dict) -> bool:
+    """`_allow_directories` can extend this config without guessing at a shape it does not know."""
+    if "permissions" in document:
+        return isinstance(document["permissions"], list)
+    permission = document.get("permission")
+    if permission is None:
+        return True
+    return isinstance(permission, dict) and isinstance(permission.get("external_directory", {}), dict)
+
+
+def plan_opencode_access() -> list[dict]:
+    """The family's `external_directory` allows in the user's global OpenCode config."""
+    primary = primary_checkout()
+    if primary is None:
+        return _no_family("opencode-access")
+    wanted = family_patterns(primary, str(home()))
+    existing = opencode_files()
+    held: list[str] = []
+    for path in existing:
+        document = read_document(path)[0]
+        if isinstance(document, dict):
+            held += _opencode_allowed(document)
+    missing = [pattern for pattern in wanted if pattern not in held]
+    target = existing[0] if existing else Path(
+        os.environ.get("XDG_CONFIG_HOME") or str(home() / ".config")) / "opencode" / "opencode.json"
+    if not missing:
+        return [action("opencode-access", "ok", f"{target} allows the slots and the stores")]
+    document, strict, error = read_document(target) if target.is_file() else ({}, True, None)
+    snippet = 'add to its "permissions" list:  ' + ", ".join(json.dumps(
+        {"action": "external_directory", "resource": p, "effect": "allow"}) for p in missing)
+    if error or not isinstance(document, dict):
+        return [action("opencode-access", "manual", f"{target} could not be read ({error})",
+                       snippet=snippet)]
+    if not _extendable(document):
+        return [action("opencode-access", "manual", f"{target} holds a permission shape this script "
+                       "does not extend, so it is not rewritten", snippet=snippet)]
+    if not strict:
+        return [action("opencode-access", "manual", f"{target} carries comments, so it is not rewritten",
+                       snippet=snippet)]
+
+    def apply() -> None:
+        doc = read_document(target)[0] if target.is_file() else {}
+        _allow_directories(doc, [p for p in missing if p not in _opencode_allowed(doc)])
+        _write_new(target, doc)
+    return [action("opencode-access", "todo", f"allow the slots and the stores in {target}: "
+                   + ", ".join(missing), [target], apply)]
 
 
 # ---- Claude Code ----------------------------------------------------------------------------
@@ -435,15 +591,6 @@ def claude_installed() -> tuple[set[str], set[str]]:
     return plugins, markets
 
 
-def claude_commands(plugins: set[str], markets: set[str]) -> list[list[str]]:
-    commands = []
-    if MARKETPLACE not in markets:
-        commands.append(["claude", "plugin", "marketplace", "add", MARKETPLACE_SOURCE])
-    commands += [["claude", "plugin", "install", f"{name}@{MARKETPLACE}", "--scope", "user"]
-                 for name in CLAUDE_PLUGINS if f"{name}@{MARKETPLACE}" not in plugins]
-    return commands
-
-
 def run_all(commands: list[list[str]]) -> None:
     for command in commands:
         done = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace")
@@ -452,18 +599,22 @@ def run_all(commands: list[list[str]]) -> None:
                                f"{(done.stderr or done.stdout).strip()[-300:]}")
 
 
-def plan_claude_plugins() -> list[dict]:
-    plugins, markets = claude_installed()
-    commands = claude_commands(plugins, markets)
+def retired_claude_plugins() -> list[str]:
+    plugins, _markets = claude_installed()
+    return [f"{name}@{MARKETPLACE}" for name in RETIRED_FOR_CLAUDE if f"{name}@{MARKETPLACE}" in plugins]
+
+
+def plan_claude_cleanup() -> list[dict]:
+    commands = [["claude", "plugin", "uninstall", plugin_id, "--scope", "user"]
+                for plugin_id in retired_claude_plugins()]
     if not commands:
-        return [action("claude-plugins", "ok", "marketplace and plugins are installed")]
+        return []
     text = "; ".join(" ".join(c) for c in commands)
     if shutil.which("claude") is None:
-        return [action("claude-plugins", "manual", "`claude` is not on PATH; run: " + text)]
+        return [action("claude-cleanup", "manual", "`claude` is not on PATH; run: " + text)]
     root = claude_dir()
-    writes = [root / "plugins" / "known_marketplaces.json", root / "plugins" / "installed_plugins.json",
-              root / "settings.json"]
-    return [action("claude-plugins", "todo", "run: " + text, writes, lambda: run_all(commands))]
+    writes = [root / "plugins" / "installed_plugins.json", root / "settings.json"]
+    return [action("claude-cleanup", "todo", "run: " + text, writes, lambda: run_all(commands))]
 
 
 # ---- VS Code --------------------------------------------------------------------------------
@@ -532,7 +683,7 @@ def plan_vscode() -> list[dict]:
             doc = read_document(target)[0] if target.is_file() else {}
             doc["chat.agent.maxRequests"] = MAX_REQUESTS
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(dump(doc), encoding="utf-8", newline="\n")
+            write_document(target, doc)
         out.append(action("vscode-settings", "todo", f"set chat.agent.maxRequests to {MAX_REQUESTS} in {target}",
                           [target], apply))
     code = shutil.which("code")
@@ -560,81 +711,32 @@ def plan_vscode() -> list[dict]:
     return out
 
 
-# ---- desktop app (opt-in) -------------------------------------------------------------------
-
-def desktop_target() -> Path:
-    """Where the per-user install puts the app: the NSIS default, or the AppImage this script places."""
-    if WINDOWS:
-        local = os.environ.get("LOCALAPPDATA") or home() / "AppData" / "Local"
-        return Path(local) / "quenching" / "quenching-desktop.exe"
-    return home() / ".local" / "bin" / "quenching.AppImage"
-
-
-def desktop_asset(version: str) -> str:
-    return f"quenching_{version}_x64-setup.exe" if WINDOWS else f"quenching_{version}_amd64.AppImage"
-
-
-def _fetch(url: str) -> bytes:
-    with urllib.request.urlopen(url, timeout=120) as response:
-        return response.read()
-
-
-def _install_desktop(version: str, asset: str) -> None:
-    base = f"{os.environ.get('QUENCHING_DESKTOP_RELEASES', DESKTOP_RELEASES).rstrip('/')}/{version}"
-    listed = {}
-    for line in _fetch(f"{base}/SHA256SUMS").decode("utf-8").splitlines():
-        digest, _, name = line.partition("  ")
-        if name:
-            listed[name.strip()] = digest
-    if asset not in listed:
-        raise RuntimeError(f"the {version} release lists no {asset} in its SHA256SUMS")
-    data = _fetch(f"{base}/{asset}")
-    if hashlib.sha256(data).hexdigest() != listed[asset]:
-        raise RuntimeError(f"{asset} does not match its SHA-256; nothing was installed")
-    if WINDOWS:
-        installer = REPO / ".quenching" / "bootstrap" / "downloads" / asset
-        installer.parent.mkdir(parents=True, exist_ok=True)
-        installer.write_bytes(data)
-        subprocess.run([str(installer), "/S"], check=True)
-        return
-    target = desktop_target()
-    target.parent.mkdir(parents=True, exist_ok=True)
-    partial = target.with_name(target.name + ".part")
-    partial.write_bytes(data)
-    os.chmod(partial, 0o755)
-    os.replace(partial, target)
-
-
-def plan_desktop() -> list[dict]:
-    target = desktop_target()
-    if target.is_file():
-        return [action("desktop-app", "ok", f"{target} is installed")]
-    if not WINDOWS and shutil.which("quenching-desktop"):
-        return [action("desktop-app", "ok", "quenching-desktop is installed by the package manager")]
-    if not (WINDOWS or sys.platform.startswith("linux")):
-        return [action("desktop-app", "manual", "the desktop app is built for Linux and Windows only")]
-    version = CONFIG.get("version", "")
-    asset = desktop_asset(version)
-    how = "run it with /S (per user, no administrator)" if WINDOWS else f"place it at {target}"
-    return [action("desktop-app", "todo", f"download {asset} from the {version} release, check its "
-                   f"SHA-256 and {how}", [target], lambda: _install_desktop(version, asset))]
-
-
 # ---- driver ---------------------------------------------------------------------------------
 
-def build_plan(backup: Path, checkout: str | None = None, desktop: bool = False) -> list[dict]:
+def retired_plugins_found() -> bool:
+    """Whether a retired plugin is still registered, for the hint a run without the flag prints."""
+    harnesses = CONFIG.get("harnesses", [])
+    if "claude" in harnesses and retired_claude_plugins():
+        return True
+    if "opencode" in harnesses:
+        documents = [read_document(path)[0] for path in opencode_files()]
+        return any(retired_opencode_entries(d) for d in documents if isinstance(d, dict))
+    return False
+
+
+def build_plan(backup: Path, cleanup: bool = False) -> list[dict]:
     harnesses = CONFIG.get("harnesses", [])
     out = plan_launcher(backup)
     if "claude" in harnesses:
-        out += plan_python()
+        out += plan_python() + plan_claude_access()
     if "opencode" in harnesses:
-        out += plan_opencode_depth() + plan_opencode_plugin(checkout)
-    if "claude" in harnesses:
-        out += plan_claude_plugins()
+        out += plan_opencode_depth() + plan_opencode_access()
+        if cleanup:
+            out += plan_opencode_cleanup()
+    if "claude" in harnesses and cleanup:
+        out += plan_claude_cleanup()
     if CONFIG.get("vscode"):
         out += plan_vscode()
-    if desktop:
-        out += plan_desktop()
     return out
 
 
@@ -660,22 +762,20 @@ def main(argv: list[str]) -> int:
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--check", action="store_true", help="read-only report (default)")
     mode.add_argument("--write", action="store_true", help="list, back up and apply")
-    parser.add_argument("--quenching-checkout", default=None,
-                        help="a quenching checkout, for the OpenCode vitrine path")
-    parser.add_argument("--desktop", action="store_true",
-                        help="also install the quenching desktop app, per user (opt-in)")
+    parser.add_argument("--cleanup-plugins", action="store_true",
+                        help="also unregister the retired quenching plugins (opt-in)")
     args = parser.parse_args(argv)
     stamp = time.strftime("%Y%m%dT%H%M%S")
     backup = REPO / ".quenching" / "bootstrap" / "backups" / stamp
     try:
-        actions = build_plan(backup, args.quenching_checkout, args.desktop)
+        actions = build_plan(backup, args.cleanup_plugins)
     except OSError as exc:
         print(f"bootstrap: {exc}", file=sys.stderr)
         return 2
     print(f"quenching bootstrap {CONFIG.get('version', '')} — {REPO}")
     report(actions)
-    if not args.desktop:
-        print("  optional: the quenching desktop app (the portal in the tray); rerun with --desktop")
+    if not args.cleanup_plugins and retired_plugins_found():
+        print("  optional: unregister the retired quenching plugins; rerun with --cleanup-plugins")
     todo = [a for a in actions if a["state"] == "todo"]
     if not args.write:
         return 1 if any(a["state"] in ("todo", "manual") for a in actions) else 0
@@ -708,7 +808,7 @@ def main(argv: list[str]) -> int:
             print(f"  failed {item['item']}: {exc}", file=sys.stderr)
     if failed:
         return 2
-    remaining = [a for a in build_plan(backup, args.quenching_checkout, args.desktop) if a["state"] in ("todo", "manual")]
+    remaining = [a for a in build_plan(backup, args.cleanup_plugins) if a["state"] in ("todo", "manual")]
     return 1 if remaining else 0
 
 

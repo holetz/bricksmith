@@ -8,7 +8,7 @@ the end and report, never to refuse."""
 from __future__ import annotations
 
 import json
-from quenching.common.config import repository_document
+from quenching.common.config import config_name, repository_document
 from quenching.config.schema import unknown_leaves
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.azure import open_azure_backend
@@ -22,17 +22,20 @@ from quenching.specs.config import (BACKENDS, CONFIG_FILE, CONFIG_KEYS,
                                     UNPROVED_BACKENDS, azure_workitemtype_retirement,
                                     load_config)
 from quenching.specs.parse import derive_info
+from quenching.specs.selective import load_release_calendar
+from quenching.specs.milestone_scope import load_scope
 from quenching.specs.service import spec_service
-
-
-def _iteration_line(item: dict) -> str:
-    window = f", {item['start']}..{item['end']}" if item.get("start") and item.get("end") else ""
-    return f"{item['id']} ({item.get('team') or 'shared'}{window})"
 
 
 def _policy_line(policy: dict) -> str:
     return ", ".join(f"{cls} " + ", ".join(f"{k} {v}" for k, v in knobs.items())
                      for cls, knobs in policy.items())
+
+
+def _iterations_removed(message: str, remedy: str, **extra) -> dict:
+    """`sp-iterations-removed` (spec 2613): iterations left quenching, and what remains of them
+    is ignored, never refused."""
+    return _finding("sp-iterations-removed", "warn", message, remedy=remedy, **extra)
 
 
 def _service_findings(root: str, cfg: dict) -> list[dict]:
@@ -44,14 +47,18 @@ def _service_findings(root: str, cfg: dict) -> list[dict]:
     try:
         specs = backend.list_specs("plans")
         batch = backend.read_specs([s["id"] for s in specs])
+        reach = load_scope(backend, cfg)
     except BackendRefusal as refusal:
         return [_finding(refusal.err["code"], "warn", refusal.err["message"],
                          remedy="the open front could not be read, so no due date or class "
                                 "of service was checked")]
     policy = cfg["classesOfService"]
-    findings, expedite = [], []
+    findings, expedite, leftover = [], [], []
     for s in specs:
-        service = spec_service(batch.get(str(s["id"])) or derive_info(s, ""), cfg)
+        info = batch.get(str(s["id"])) or derive_info(s, "")
+        if (info.get("frontmatter") or {}).get("iteration") not in (None, ""):
+            leftover.append(s["id"])
+        service = spec_service(info, cfg, scope=reach)
         sid, cls, due = s["id"], service["classOfService"], service["due"]
         origin = f" (via milestone {service['dueMilestone']})" \
             if service["dueVia"] == "milestone" else ""
@@ -75,6 +82,11 @@ def _service_findings(root: str, cfg: dict) -> list[dict]:
                                      f"spec {sid} is fixed-date with no due", path=str(sid),
                                      remedy=f"`cq specs due {sid} <YYYY-MM-DD>`, or a milestone "
                                             f"with a due"))
+    if leftover:
+        findings.append(_iterations_removed(
+            f"{len(leftover)} open spec(s) still carry `iteration:`, which nothing reads since "
+            f"spec 2613: {', '.join(str(i) for i in leftover)}",
+            "delete the `iteration:` key from each (`cq specs` ignores it)", specs=leftover))
     limit = policy["expedite"]["wipLimit"]
     if len(expedite) > limit:
         findings.append(_finding("sp-expedite-wip-exceeded", "warn",
@@ -84,6 +96,46 @@ def _service_findings(root: str, cfg: dict) -> list[dict]:
                                  remedy="finish or reclassify one (`cq specs service <id> "
                                         "standard`), or raise "
                                         "`specs.classesOfService.expedite.wipLimit`"))
+    return findings
+
+
+def _integration_findings(root: str, cfg: dict) -> list[dict]:
+    """`sp-integration-over-age` (spec 2700): each spec past `specs.release.maxAgeDays` on the
+    integration branch without `released`. The store is read only when the key is declared."""
+    calendar, err = load_release_calendar(root)
+    if calendar is None:
+        # A config that does not parse is already `sp-config-unparseable`.
+        return [] if cfg["unparseable"] else [
+            _finding(err["code"], "warn", err["message"], path=CONFIG_FILE,
+                     remedy="fix the key: until then no age and no cadence is checked")]
+    if calendar["maxAgeDays"] is None:
+        return []
+    from quenching.specs import forecast as fc
+    from quenching.specs.iterations import today
+    backend, err = open_backend(root)
+    if err:
+        return []
+    try:
+        store = fc.read_store(backend)
+    except BackendRefusal as refusal:
+        return [_finding(refusal.err["code"], "warn", refusal.err["message"],
+                         remedy="the archive could not be read, so no age on the integration "
+                                "branch was checked")]
+    over = fc.integration_alert({**calendar, "cadence": None}, store["archived"], store,
+                                cfg["flow"], today())["overAge"]
+    findings = []
+    for row in over["specs"]:
+        sid = row["id"]
+        decided = f", decided `{row['decision']}`" if row["decision"] else ""
+        findings.append(_finding(
+            "sp-integration-over-age", "warn",
+            f"spec {sid} has been on the integration branch for {row['waitDays']}d without "
+            f"`released`, over the {over['maxAgeDays']}d of `specs.release.maxAgeDays`{decided}",
+            path=str(sid), waitDays=row["waitDays"], decision=row["decision"],
+            remedy=f"decide it: `cq specs record {sid} integrationDecision --set "
+                   f"decision=include` (the next release), `/quenching-git revert spec:{sid}` "
+                   f"(leaves the integration), or `--set decision=defer --set "
+                   f"until=<YYYY-MM-DD>`; already in production → stamp `released`"))
     return findings
 
 
@@ -109,8 +161,6 @@ def cmd_config(args, root: str, out: Emitter) -> int:
              "  areas: " + (", ".join(f"{a['id']} ({a.get('team') or 'no team'})"
                                       for a in cfg.get("areas", []))
                             if cfg.get("areas") else "(none declared)"),
-             "  iterations: " + (", ".join(_iteration_line(i) for i in cfg["iterations"])
-                                 if cfg.get("iterations") else "(none declared)"),
              "  milestones: " + (", ".join(m["id"] + (f" (due {m['due']})" if m.get("due") else "")
                                            for m in cfg["milestones"])
                                  if cfg.get("milestones") else "(none declared)"),
@@ -139,27 +189,28 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
     # exist so that silence cannot happen; neither is an error, because a workspace with a
     # malformed config is still a workspace and every other command still works.
     cfg = load_config(root)
+    name = config_name(cfg.get("path"))
     if cfg["unparseable"]:
         findings.append(_finding("sp-config-unparseable", "warn",
-                                 f"{CONFIG_FILE} is not valid JSON: {cfg['unparseable']}",
+                                 f"{name} is not valid JSON: {cfg['unparseable']}",
                                  path=CONFIG_FILE,
-                                 remedy=f"fix the JSON, or remove {CONFIG_FILE} — an absent "
+                                 remedy=f"fix the JSON, or remove {name} — an absent "
                                         f"config declares nothing and is not a finding"))
     for key in cfg["unknownKeys"]:
         findings.append(_finding("sp-config-unknown-key", "warn",
-                                 f"{CONFIG_FILE} declares `{key}`, which nothing reads",
+                                 f"{name} declares `{key}`, which nothing reads",
                                  path=CONFIG_FILE, key=key,
                                  remedy=f"the recognised key(s): {', '.join(CONFIG_KEYS)}"))
     document = repository_document(root)[0]
     for key in unknown_leaves(document) if isinstance(document, dict) else []:
         findings.append(_finding("sp-config-unknown-leaf", "warn",
-                                 f"{CONFIG_FILE} declares `{key}`, which nothing reads — "
+                                 f"{name} declares `{key}`, which nothing reads — "
                                  f"its default applies",
                                  path=CONFIG_FILE, key=key,
                                  remedy="compare it with the keys `cq config schema` lists, "
                                         "or remove it"))
     # The directory of people and teams (`quenching.specs.directory`) and the areas
-    # (`quenching.specs.areas`), the iterations and milestones (`quenching.specs.iterations`):
+    # (`quenching.specs.areas`), the milestones (`quenching.specs.iterations`):
     # the read kept what it could and named the rest; every issue is a `warn`, the remedy is an
     # edit of the file.
     for issue in (cfg.get("directoryIssues", []) + cfg.get("areaIssues", [])
@@ -168,10 +219,15 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
         extra = {k: v for k, v in issue.items() if k not in ("code", "message")}
         findings.append(_finding(issue["code"], "warn", issue["message"], path=CONFIG_FILE,
                                  remedy=f"fix `specs.{issue['key']}` in the store branch's "
-                                        f"quenching.json (or {CONFIG_FILE})", **extra))
+                                        f"quenching.json (or {name})", **extra))
+    if cfg.get("iterationsDeclared"):
+        findings.append(_iterations_removed(
+            f"{name} (or the store branch's quenching.json) declares `specs.iterations`, which "
+            f"nothing reads since spec 2613 — iterations (sprints) left quenching; milestones "
+            f"and `due` stay", "delete the `iterations` key", path=CONFIG_FILE, key="iterations"))
     if cfg["unknownBackend"]:
         findings.append(_finding("sp-config-unknown-backend", "warn",
-                                 f"{CONFIG_FILE} declares backend `{cfg['unknownBackend']}`, "
+                                 f"{name} declares backend `{cfg['unknownBackend']}`, "
                                  f"which is not supported and will be refused — no backend "
                                  f"is in effect",
                                  path=CONFIG_FILE, backend=cfg["unknownBackend"],
@@ -186,7 +242,7 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
     # already wrong in a real project. `doctor` is the middle the Open Decision asked for.
     if cfg["backend"] in UNPROVED_BACKENDS:
         findings.append(_finding("sp-backend-unproved", "warn",
-                                 f"{CONFIG_FILE} declares backend `{cfg['backend']}`, which "
+                                 f"{name} declares backend `{cfg['backend']}`, which "
                                  f"ships without ever having been run against a real target "
                                  f"— its writes are unproved",
                                  path=CONFIG_FILE, backend=cfg["backend"],
@@ -206,7 +262,7 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
                   "set `backend: git` as it says")
         if inferred:
             remedy = ("run `cq specs migrate --to git` to preview the move, then `--write`; "
-                      f"either way, declare `backend: git` in {CONFIG_FILE} so the store is "
+                      f"either way, declare `backend: git` in {name} so the store is "
                       "chosen, not inferred")
         findings.append(_finding("sp-backend-deprecated", "warn",
                                  f"backend `{cfg['backend']}`{origin} is deprecated: the spec "
@@ -222,9 +278,9 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
     if cfg["legacyPath"]:
         findings.append(_finding("sp-config-legacy-location", "warn",
                                  f"`/.specs/{LEGACY_CONFIG_FILE}` is still on disk and is no "
-                                 f"longer read — the plugin's config is {CONFIG_FILE}",
+                                 f"longer read — the plugin's config is {name}",
                                  path=f".specs/{LEGACY_CONFIG_FILE}",
-                                 remedy=f"move its keys into {CONFIG_FILE} and delete it; "
+                                 remedy=f"move its keys into {name} and delete it; "
                                         f"whatever it declares is doing nothing today"))
 
     # A slot is reused, so `acquire` runs the setup again over a tree that already holds what
@@ -237,7 +293,7 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
         if not setup_idempotent(find_repo_root(root) or root):
             findings.append(_finding(
                 "sp-config-setup-idempotence", "warn",
-                f"{CONFIG_FILE} declares `worktreeSetup`, which `cq git worktree acquire` runs "
+                f"{name} declares `worktreeSetup`, which `cq git worktree acquire` runs "
                 "on every acquire of a reused slot — it must be idempotent",
                 path=CONFIG_FILE, command=cfg["worktreeSetup"],
                 remedy="make the setup safe to run over a slot that already holds its "
@@ -288,7 +344,7 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
                                              path=str(row["id"]),
                                              tag=row["tag"],
                                              remedy="add the tag to `tagCatalog` in "
-                                                    f"{CONFIG_FILE}, or remove it from the "
+                                                    f"{name}, or remove it from the "
                                                     f"work item"))
                 elif row["kind"] == "dates":
                     findings.append(_finding("sp-az-dates-missing", "warn",
@@ -328,6 +384,7 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
                                              openIssues=gh.open_issues,
                                              remedy=GH_LISTING_SUSPECT_REMEDY))
     findings.extend(_service_findings(root, cfg))
+    findings.extend(_integration_findings(root, cfg))
     return _emit_doctor(args, root, findings)
 
 

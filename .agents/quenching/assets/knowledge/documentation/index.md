@@ -10,8 +10,7 @@ name its readers outside engineering look for. A bundle still on `explanation/` 
 
 **Boundary:** a page here is part of the **published site** for product users.
 Internal team understanding — mental models and learnings — belongs in the `concepts/` home. The
-root glossary remains canonical there and is copied into the bounded `site-source/` input by
-`.agents/quenching/bin/cq knowledge site-source`; readers reach its published route without a second editable source.
+root glossary stays canonical there, with no second editable copy.
 
 ## How to organize
 

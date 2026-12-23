@@ -29,18 +29,21 @@ DEFAULT_POLICY = {"mode": "enforce", "agents": "allow",
 AGENT_ENV = "QUENCHING_AGENT"
 AGENT_ENVS = ("CLAUDECODE", "AI_AGENT", "OPENCODE_SESSION_ID")
 RECORD_ACTIONS = {"priority": "prioritize", "costOfDelay": "prioritize", "approved": "approve"}
-SETTER_ACTIONS = {"service": "prioritize", "due": "prioritize", "iteration": "plan",
-                  "milestone": "plan", "team": "scope", "area": "scope", "owner": "scope",
+SETTER_ACTIONS = {"service": "prioritize", "due": "prioritize",
+                  "milestone": "plan", "milestone-set": "prioritize", "level": "plan",
+                  "team": "scope", "area": "scope", "owner": "scope",
                   "assignees": "assign"}
-PORTAL_ACTIONS = {"capture": "capture", "approve": "approve", "reorder": "prioritize"}
+PORTAL_ACTIONS = {"capture": "capture", "approve": "approve", "reorder": "prioritize",
+                  "rank": "prioritize", "note": "capture"}
 # The `cq specs` verbs that carry `--as-role`/`--reason`: every verb `action_of` can guard.
 OVERRIDE_VERBS = ("new", "record", *SETTER_ACTIONS)
 # What each action covers, as `roles` shows it.
-COVERS = {"capture": ["new", "portal capture"],
+COVERS = {"capture": ["new", "portal capture", "portal note"],
           "prioritize": ["record priority", "record costOfDelay", "service", "due",
-                         "portal reorder"],
+                         "milestone-set",
+                         "portal reorder", "portal rank"],
           "approve": ["record approved", "portal approve"],
-          "plan": ["iteration", "milestone"],
+          "plan": ["milestone", "level"],
           "scope": ["team", "area", "owner"],
           "assign": ["assignees"]}
 MAX_REASON = 200
@@ -110,9 +113,15 @@ def action_of(cmd: str | None, args) -> str | None:
     if cmd == "record":
         writes = getattr(args, "set", None) or getattr(args, "supersede", None)
         return RECORD_ACTIONS.get(getattr(args, "name", None)) if writes else None
+    if cmd == "milestone-set":
+        writes = getattr(args, "remove", False) or any(
+            getattr(args, k, None) is not None
+            for k in ("name", "due", "owner", "done_when", "delivered"))
+        return SETTER_ACTIONS[cmd] if writes else None
     if cmd in SETTER_ACTIONS:
         writes = getattr(args, "value", None) is not None or getattr(args, "clear", False) \
-            or getattr(args, "infer", False)
+            or getattr(args, "infer", False) or getattr(args, "add", None) \
+            or getattr(args, "remove", None)
         return SETTER_ACTIONS[cmd] if writes else None
     return None
 

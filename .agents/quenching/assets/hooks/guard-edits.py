@@ -6,10 +6,13 @@ It denies, with the reason:
 * a path under `.specs/` while the repository declares `backend: git`;
 * in a linked worktree that carries the primary-checkout marker `adopt-worktree` writes in its git
   dir, a path inside the primary checkout and outside the session's worktree;
+* in the primary checkout, a path edited by a session whose `session_id` is named by the lock of a
+  slot of this host (the session holds a slot, so its edits belong inside it);
 * `context: fork` introduced in a plugin skill source, outside `FORK_ALLOWED`;
 * a `haiku` model introduced in the import-memory sources;
 * content that introduces a match of a generic leak pattern (a provider token, a private key, a tax
-  id, hidden Unicode), outside test and fixture paths. The patterns are the leak scanner's, loaded
+  id, hidden Unicode); in test and fixture paths only a match marked as an example (`fake`, `dummy`,
+  `example`, `placeholder` in the value, or `leak-ok` on its line) is let through. The patterns are the leak scanner's, loaded
   by path from `leak_patterns.py` without importing the `cq` package; the reason names the label
   and never the text that matched.
 
@@ -30,6 +33,7 @@ import importlib.util
 import json
 import os
 import re
+import socket
 import sys
 
 EDIT_TOOLS = frozenset((
@@ -54,10 +58,14 @@ OLD_KEYS = ("old_string", "oldString", "old_str")
 NEW_KEYS = ("new_string", "newString", "new_str")
 FRAGMENT_KEYS = ("code", "newCode", "insert_text", *NEW_KEYS)
 PRIMARY_MARKER = "quenching-primary"
+LOCK_PREFIX = "quenching: "  # the slot lock `slots.py` writes: `quenching: <holder> · <session> · <host> · <date>`
+LOCK_SEP = " · "
 WRITE_TOOLS = frozenset(("Write", "create", "create_file", "createFile"))
+LEGACY_WORK_AREA = ".quenching"
 PRIMARY_REASON = ("quenching: this session works in a linked worktree and this path is in the "
-                  "primary checkout, outside it. Edit the same relative path inside the "
-                  "worktree; a deliberate write to the primary goes through `git -C`.")
+                  "primary checkout, outside it. Only the primary's work area (the folder "
+                  "`cq git workarea` returns) is writable from here; edit the same relative path "
+                  "inside the worktree; a deliberate write to the primary goes through `git -C`.")
 EPHEMERAL_WARNING = ("quenching: this file is written outside the project and outside the session "
                      "scratchpad. A file that can be remade belongs in the session scratchpad, "
                      "else in the declared durable-ignored area: see "
@@ -79,10 +87,11 @@ def _leak_patterns():
 
 def leak_reason(rel: str, before: str, after: str) -> str | None:
     patterns = _leak_patterns()
-    if patterns is None or patterns.exempt(rel):
+    if patterns is None:
         return None
-    held = set(patterns.scan_generic(before))
-    labels = [label for label in patterns.scan_generic(after) if label not in held]
+    scan = patterns.scan_unmarked if patterns.exempt(rel) else patterns.scan_generic
+    held = set(scan(before))
+    labels = [label for label in scan(after) if label not in held]
     if not labels:
         return None
     return (f"quenching: the text written to `{rel}` matches the leak gate ({', '.join(labels)}). "
@@ -256,13 +265,15 @@ def judge(path: str, change: dict) -> str | None:
         return None
     memory = rel == IMPORT_MEMORY[0] or rel.startswith(IMPORT_MEMORY[1])
     if memory and introduces(HAIKU, before, after):
-        return (f"quenching: `{rel}` must never downgrade classification or executor sub-agents "
-                "to `haiku`.")
+        return (f"quenching: `{rel}` pins an import-memory sub-agent to `haiku`. Remove the "
+                "`model:` pin: the sub-agent inherits the session model, because its self-check "
+                "authorizes deleting a memory.")
     if whole:
         before, after = _frontmatter(before), _frontmatter(after)
     if rel not in FORK_ALLOWED and introduces(FORK, before, after):
-        return (f"quenching: `{rel}` must not add `context: fork` beside a mid-flow gate; the "
-                "minimal building cycle is the only documented exception.")
+        return (f"quenching: `{rel}` adds `context: fork`, and a forked context cannot ask "
+                "the human. Keep the command in the session, and delegate the reading to a "
+                "sub-agent when isolation is the goal.")
     return None
 
 
@@ -301,12 +312,77 @@ def primary_of(session_root: str) -> str | None:
     return text.strip() or None if text is not None else None
 
 
+def holds_a_slot(root: str, session: str) -> bool:
+    """Whether `session` is named by the lock of a worktree of the primary checkout `root`, on this
+    host. A slot lock reason is `quenching: <holder> · <session> · <host> · <date>`; a pool lock
+    (`quenching: available`) and any other lock name no session."""
+    git_dir = os.path.join(root, ".git")
+    try:
+        names = os.listdir(os.path.join(git_dir, "worktrees"))
+    except OSError:
+        return False
+    host = socket.gethostname()
+    for name in names:
+        text = _read(os.path.join(git_dir, "worktrees", name, "locked"))
+        parts = text.strip().split(LOCK_SEP) if text else []
+        if (len(parts) >= 3 and parts[0].startswith(LOCK_PREFIX) and parts[1] == session
+                and parts[2] == host):
+            return True
+    return False
+
+
+def holder_in_primary(event: dict, path: str) -> bool:
+    """A session that holds a slot, editing a path of the primary checkout. The session is the
+    event's `session_id` (Claude and Copilot), never the environment; one listing of the primary's
+    `worktrees/` and one read per locked slot, and only when the path is in a primary checkout."""
+    session = event.get("session_id") or event.get("sessionId")
+    if not isinstance(session, str) or session in ("", "-"):
+        return False
+    root = root_of(path)
+    if root is None or not os.path.isdir(os.path.join(root, ".git")):
+        return False
+    return holds_a_slot(root, session) and not in_work_area(root, path)
+
+
 def escapes_to_primary(session_root: str | None, path: str) -> bool:
     primary = primary_of(session_root) if session_root else None
     if not primary:
         return False
     real, home, main = (os.path.realpath(item) for item in (path, session_root, primary))
-    return _inside(real, main) and not _inside(real, home)
+    return _inside(real, main) and not _inside(real, home) and not in_work_area(primary, path)
+
+
+def work_area(primary: str) -> str:
+    """The work area `cq git workarea` resolves for the primary checkout `primary`: the declared
+    `shared.workArea` (repo-relative, no `.` or `..`), else the legacy `.quenching/`. Read from
+    the configuration file, never by running `cq`; an unreadable file is the legacy area."""
+    relative = None
+    for name in CONFIGS:
+        path = os.path.join(primary, name)
+        if os.path.isfile(path):
+            try:
+                shared = (_json(path) or {}).get("shared")
+            except (ValueError, AttributeError):
+                shared = None
+            value = shared.get("workArea") if isinstance(shared, dict) else None
+            if isinstance(value, str) and value.strip():
+                candidate = os.path.normpath(value.strip().rstrip("/\\"))
+                if not (os.path.isabs(candidate) or candidate in (".", "..")
+                        or candidate.startswith(".." + os.sep)):
+                    relative = candidate
+            break
+    return os.path.join(primary, relative or LEGACY_WORK_AREA)
+
+
+def in_work_area(primary: str, path: str) -> bool:
+    """Whether the real path of `path` lies inside the real path of the primary's work area, and
+    not inside a checkout nested there: a link out of the area, or a `..`, leaves it."""
+    area = os.path.realpath(work_area(primary))
+    real = os.path.realpath(path)
+    if not _inside(real, area):
+        return False
+    nested = root_of(real)
+    return nested is None or not _inside(nested, area)
 
 
 def ephemeral(session_root: str | None, path: str) -> bool:
@@ -331,7 +407,8 @@ def decide(raw: str) -> dict:
     warn = False
     for path, change in changes_of(args):
         path = os.path.normpath(os.path.join(base, path))
-        reason = (PRIMARY_REASON if escapes_to_primary(session_root, path) else None) or judge(path, change)
+        held = escapes_to_primary(session_root, path) or holder_in_primary(event, path)
+        reason = (PRIMARY_REASON if held else None) or judge(path, change)
         if reason:
             return {"hookSpecificOutput": {"hookEventName": "PreToolUse",
                                            "permissionDecision": "deny",

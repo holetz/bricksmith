@@ -2,13 +2,16 @@
 the porcelain status, the staged paths, the stash entries and the remotes. One fixed argv, run with `audit.SAFE` under
 `audit._inert_env` — the repository's `filter.<x>` drivers blanked and the lazy fetch off — so a caller needs no `Bash(git …)` grant to read
 them. A REPORT only, exit 0 on any facts; a read that failed is an entry of `errors`
-(`complete: false`), never an empty list."""
+(`complete: false`), never an empty list. A path arrives as it is on disk, accents and spaces
+included; only one that is not UTF-8 keeps git's quoted form (`common.git.path_text`). A remote's URL
+arrives without the credential embedded in it."""
 from __future__ import annotations
 
 import os
 
 from quenching.common.output import emit, refuse
-from quenching.git.audit import _error, _inert_env, _lines, _run
+from quenching.common.remote import without_credentials
+from quenching.git.audit import _error, _inert_env, _lines, _names, _run, _status
 
 
 def cmd_state(args) -> int:
@@ -23,15 +26,15 @@ def cmd_state(args) -> int:
     remotes = {}
     for name in _lines(cwd, "remote", env=env, errors=errors):
         code, url = _run(cwd, "remote", "get-url", "--", name, env=env)
-        remotes[name] = url.strip() if code == 0 else None
+        remotes[name] = without_credentials(url.strip()) if code == 0 else None
         if code != 0:
             errors.append(_error(("remote", "get-url"), code, f"remote {name} url unreadable"))
     payload = {
         "ok": True,
         "root": top.strip(),
         "branch": "".join(_lines(cwd, "branch", "--show-current", env=env, errors=errors)) or None,
-        "status": _lines(cwd, "status", "--porcelain", "--untracked-files=normal", "--ignore-submodules=all", env=env, errors=errors),
-        "staged": _lines(cwd, "diff", "--cached", "--name-only", env=env, errors=errors),
+        "status": _status(cwd, env, errors),
+        "staged": _names(cwd, "diff", "--cached", "--name-only", "-z", env=env, errors=errors),
         "stash": _lines(cwd, "stash", "list", env=env, errors=errors),
         "remotes": remotes,
         "errors": errors,

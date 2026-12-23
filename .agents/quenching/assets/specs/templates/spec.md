@@ -178,7 +178,8 @@ verification: <VERIFICATION>
        - [ ] S2 Migration — spec: #2139 — after: S1
 
      A spec with at least one spec item is a COMPOSITE and needs no `workItemType: epic`.
-     `### N.` headings are waves: one wave is a feature, more than one is an epic. A
+     `### N.` headings are waves and take no part in the level: a composite is a feature, and
+     only `level: epic` declares an epic. A
      composite may be a member of another, and a spec may belong to several. Its items'
      state is derived from the members and never ticked here (`.agents/quenching/bin/cq specs link add|remove`).
 

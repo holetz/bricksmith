@@ -40,6 +40,8 @@ No persistent fetch configuration is changed. A missing `origin` emits `NO-REMOT
 ```bash
 git rebase <base or origin/base> --update-refs <branch from $ARGUMENTS, or the current branch>
 ```
+Exit 129 is git's usage error: a git older than 2.38 has no `--update-refs`, and nothing was rebased.
+Run the same command without it, and name in step 4 that the stacked refs were not carried along.
 **Stops on conflict** → report the conflicting files and git's own message, and name
 `/quenching-git conflict-resolve` as the flow that resolves it (`git rebase --abort` stays the
 human's own move). This flow never resolves a conflict itself, and never `--skip` a commit silently — a skipped

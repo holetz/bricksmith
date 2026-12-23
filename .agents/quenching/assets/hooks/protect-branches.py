@@ -4,7 +4,7 @@ Absent, nothing is judged.
 
 `pre-commit` refuses (exit 1) a commit on the integration branch, the release branch and the spec
 store branch `quenching`. `pre-push` refuses a ref line that updates (or deletes)
-`refs/heads/<integration>` or `refs/heads/<release>`; tags pass. `QUENCHING_RELEASE=1`, which
+`refs/heads/<integration>`, `refs/heads/<release>` or `refs/heads/<store>`; tags pass. `QUENCHING_RELEASE=1`, which
 `cq specs release` exports to its git commands, lets the release branch through, and no other.
 `cq` writes the store with `commit-tree` and `push --no-verify`, so its own writes reach no hook.
 
@@ -122,7 +122,12 @@ def judge(root: str, mode: str, lines: str) -> list[str]:
     for line in lines.splitlines():
         parts = line.split()
         if len(parts) == 4 and parts[2].startswith(HEADS):
-            why = refused(parts[2][len(HEADS):], integration, release, exempt)
+            branch = parts[2][len(HEADS):]
+            if branch == store:
+                found.append(f"{branch!r} is the spec store branch: only cq writes it "
+                             "(an update or a delete from git is refused)")
+                continue
+            why = refused(branch, integration, release, exempt)
             if why:
                 found.append(why)
     return found

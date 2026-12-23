@@ -4,8 +4,7 @@ The bundle-root glossary is the only editable vocabulary source. It used to be p
 into a published `reference/glossary.md` route AND into the Python-Markdown abbreviation
 definitions — because the glossary sat OUTSIDE `docs_dir` and could only reach the site as a copy.
 
-The glossary is staged as `glossary.md` in the bounded Zensical source and the route machine is
-gone. With it went the whole machine that existed to serve it: `HOMES`, the publication-map parser, and the
+The route machine is gone. With it went the whole machine that existed to serve it: `HOMES`, the publication-map parser, and the
 bundle-link -> published-route rewriting (`rewrite_link`, `_published_target`, `render_route` and
 their helpers). Links inside the bundle now resolve natively, so there is nothing left to rewrite.
 Removed rather than deprecated, per `standards/workflows/retiring-a-standard.md`.
@@ -14,7 +13,7 @@ The snippet survives because it is a genuine derivation, not a copy: `*[term]: d
 the `abbr` extension consumes. It is `.txt` because every `.md` under `docs_dir` is a page, and a
 term list is not one.
 
-Still no Zensical dependency, so the projection can be checked before the toolchain is installed.
+Stdlib only, so the projection can be checked with no toolchain installed.
 """
 from __future__ import annotations
 
@@ -29,6 +28,8 @@ GLOSSARY_REL = "glossary.md"
 # `assets/` is pruned from the OKF walk, and `.txt` keeps the generator from rendering the
 # 14k-word term list as a page of its own.
 DEFAULT_SNIPPET = "assets/glossary-abbreviations.txt"
+# The snippet the payload's skeleton ships: a target holding it never generated its own.
+SKELETON_SNIPPET = Path(__file__).resolve().parents[3] / "knowledge" / DEFAULT_SNIPPET
 BULLET_SPLIT = re.compile(r"^(?P<label>\[[^\]]*\]\([^)]*\)|\*\*.+?\*\*|.+?) — (?P<definition>.*)$")
 LINK_LABEL = re.compile(r"^\[(?P<label>.*)\]\((?P<link>[^)]+)\)$")
 # An abbr definition is plain text: a link inside one would be rendered as literal syntax
@@ -114,14 +115,22 @@ def parse_glossary(markdown: str) -> list[GlossaryEntry]:
 
 
 def source_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    """Digest of the source with CRLF read as LF, so a checkout's line ending is not a change."""
+    return hashlib.sha256(path.read_bytes().replace(b"\r\n", b"\n")).hexdigest()
 
 
 def _abbr_definition(definition: str) -> str:
     definition = MARKDOWN_LINK.sub(r"\1", definition)
     definition = re.sub(r"<[^>]+>", "", definition)
-    definition = re.sub(r"[`*_~]", "", definition)
-    return html.unescape(_flatten(definition))
+    # Code spans keep their content verbatim (a path like `quenching/agents/*.md` loses no `*`);
+    # emphasis markers are stripped only outside them.
+    parts = re.split(r"(`+)(.+?)\1", definition)
+    out: list[str] = []
+    for i in range(0, len(parts), 3):
+        out.append(re.sub(r"[`*_~]", "", parts[i]))
+        if i + 2 < len(parts):
+            out.append(parts[i + 2])
+    return html.unescape(_flatten("".join(out)))
 
 
 def _abbr_supported(term: str) -> bool:
@@ -177,16 +186,25 @@ def projection_findings(bundle: Path,
     """
     source, snippet = projection_paths(bundle, snippet_rel)
     payload: dict = {"source": str(source), "snippet": str(snippet), "findings": []}
-    if not source.is_file() or not source.read_text(encoding="utf-8").strip():
+    texts: dict[Path, str] = {}
+    for path in (source, snippet):
+        if not path.is_file():
+            continue
+        try:
+            texts[path] = path.read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            return payload, [{"severity": "error", "code": "unreadable",
+                              "message": "cannot read file", "path": str(path)}]
+    if not texts.get(source, "").strip():
         return payload, []
-    entries = parse_glossary(source.read_text(encoding="utf-8"))
+    entries = parse_glossary(texts[source])
     expected = render_abbreviations(source, entries)
     findings: list[dict] = []
     if not snippet.is_file():
         findings.append({"severity": "error", "code": "glossary-snippet-missing",
                          "message": "generated abbreviation snippet is absent",
                          "path": str(snippet)})
-    elif snippet.read_text(encoding="utf-8") != expected:
+    elif texts[snippet] != expected:
         findings.append({"severity": "error", "code": "glossary-snippet-stale",
                          "message": "abbreviation snippet differs from the canonical glossary",
                          "path": str(snippet)})

@@ -15,7 +15,7 @@ from pathlib import Path
 
 from quenching.common.output import FINDINGS, OK, refuse
 from quenching.session.model import bare_agent
-from quenching.session.transcript import resolve_project_dir, resolve_transcript
+from quenching.session.transcript import own_sessions, resolve_project_dirs, resolve_transcript
 
 UNKNOWN = "unknown"
 
@@ -28,9 +28,12 @@ def subagents_dir(arg: str | None) -> tuple[Path | None, str]:
             sub = p / "subagents"
             return (sub if sub.is_dir() else p), "explicit directory"
     if not arg:
-        project, _ = resolve_project_dir(Path.cwd().resolve())
-        if project is not None:
-            live = sorted(f.stem for f in project.glob("*.jsonl") if (f.with_suffix("") / "subagents").is_dir())
+        cwd = Path.cwd().resolve()
+        dirs, _ = resolve_project_dirs(cwd)
+        if dirs:
+            found = {f.stem: f for f in own_sessions(
+                dirs, cwd, lambda f: (f.with_suffix("") / "subagents").is_dir())}
+            live = sorted(found)
             if len(live) > 1:
                 return None, ("several sessions have subagents here, pass the session id of the one to "
                               "cost: " + ", ".join(live))
@@ -39,7 +42,7 @@ def subagents_dir(arg: str | None) -> tuple[Path | None, str]:
                 if current is not None and current.stem != live[0]:
                     return None, (f"the most recent session {current.stem} has no subagents yet; "
                                   f"pass the session id to cost another one: {live[0]}")
-                return project / live[0] / "subagents", "the only session with subagents in the project dir"
+                return found[live[0]].with_suffix("") / "subagents", "the only session with subagents in the project dir"
     path, how = resolve_transcript(arg, Path.cwd().resolve())
     if path is None:
         return None, how
@@ -323,7 +326,7 @@ def _copilot_asked(args) -> bool:
         return args.transcript in known
     if not copilot.wants_copilot(None, None):
         return False
-    return any(copilot.in_scope(row, Path.cwd().resolve()) for row in known.values())
+    return any(copilot.is_default(row, Path.cwd().resolve()) for row in known.values())
 
 
 def _copilot_rows(rows: list, agents: dict) -> tuple[list, list]:
@@ -471,12 +474,12 @@ def cmd_cost(args) -> int:
     descendants_of = getattr(args, "descendants_of", None)
     marker = getattr(args, "self_marker", None)
     if marker:
-        from quenching.session.commands.context import find_self  # context imports this module
+        from quenching.session.commands.context import find_self, refuse_self  # context imports this module
         found, code = find_self(Path(str(directory.parent) + ".jsonl"), marker, "cost", subagents_only=True)
         if found is None:
-            return refuse({"code": code, "message":
-                           f"no single subagent transcript under {directory} carries `session cost --self {marker}`"},
-                          args.json)
+            options = ([f"--since={args.since}"] if since else []) + (["--usd"] if getattr(args, "usd", False) else [])
+            return refuse_self(args, code, f"no single subagent transcript under {directory} carries the marker "
+                               f"`{marker}` in a `session cost` call", "cost", args.transcript, *options)
         descendants_of = _agent_id(found)
     out = aggregate(directory, descendants_of, getattr(args, "nested", False), since,
                     getattr(args, "latest_orchestrator", False))

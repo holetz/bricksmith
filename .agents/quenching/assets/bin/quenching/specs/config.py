@@ -8,15 +8,16 @@ from __future__ import annotations
 import os
 import sys
 
-from quenching.common.config import (CONFIG_FILE, LEGACY_CONFIG_FILE,
+from quenching.common.config import (CONFIG_FILE, LEGACY_CONFIG_FILE, config_name,
                                      detect_provider as _common_detect_provider,
                                      find_repo_root as _common_find_repo_root,
                                      infer_base_branch,
-                                     load_config as load_envelope, namespace, posix_path)
+                                     load_config as load_envelope, namespace, origin_remote,
+                                     posix_path)
 from quenching.common.git import _git
-from quenching.common.remote import remote_host as _remote_host
+from quenching.common.remote import declared_provider, host_provider, remote_host as _remote_host
 from quenching.specs.areas import read_areas
-from quenching.specs.iterations import read_iterations, read_milestones
+from quenching.specs.iterations import iterations_leftover, read_milestones
 from quenching.specs.forecast import read_flow
 from quenching.specs.roles import read_role_policy
 from quenching.specs.service import read_policy
@@ -77,7 +78,7 @@ def root_too_high_message(root: str) -> str:
 CONFIG_KEYS = ("backend", "worktreeSetup", "sharedPaths", "azureStates",
                "hooks", "profiles",
                "azurePlacement", "azureColumns", "subjects", "tagCatalog",
-               "workItemTypes", "people", "teams", "areas", "iterations", "milestones",
+               "workItemTypes", "people", "teams", "areas", "milestones",
                "classesOfService", "flow", "rolePolicy")
 BACKENDS = ("github", "azure-boards", "git")
 # The specs-axis keys the `git` store's branch `quenching.json` may declare. With `"backend":
@@ -85,8 +86,12 @@ BACKENDS = ("github", "azure-boards", "git")
 # what describes the code tree stays in `.agents/quenching.json`.
 BRANCH_CONFIG_KEYS = ("subjects", "tagCatalog", "workItemTypes", "azurePlacement",
                       "azureColumns", "azureStates", "artifactLanguage", "card", "cardAt",
-                      "people", "teams", "areas", "iterations", "milestones", "classesOfService",
+                      "people", "teams", "areas", "milestones", "classesOfService",
                       "flow", "rolePolicy")
+# Specs-axis keys quenching removed and no longer reads (spec 2613: `iterations`). Copied from the
+# store branch like the keys above so `doctor` can warn `sp-iterations-removed`; nothing else
+# reads them, and `unknown_leaves` leaves them to that warning.
+REMOVED_KEYS = ("iterations",)
 # `azurePlacement`'s recognised sub-keys. Only `areaPath` is required, and its absence is a
 # REFUSAL rather than a default — the same argument `azureStates` already carries, applied to
 # where a spec is born rather than what state it reads as. `open_azure_backend` is where that
@@ -169,12 +174,7 @@ def detect_provider(root: str) -> tuple[str | None, str | None]:
     if not remote:
         return _common_detect_provider(root)
     host = _remote_host(remote)
-    if host == "github.com" or host.endswith(".github.com"):
-        return "github", host
-    if (host == "dev.azure.com" or host.endswith(".dev.azure.com")
-            or host == "visualstudio.com" or host.endswith(".visualstudio.com")):
-        return "azure-boards", host
-    return None, host
+    return host_provider(host), host
 
 
 def _read_backend(out: dict, obj: dict, values: dict, root: str) -> None:
@@ -188,7 +188,7 @@ def _read_backend(out: dict, obj: dict, values: dict, root: str) -> None:
         from quenching.specs.backends.git import branch_config   # deferred: git imports parse
         out["backend"] = "git"
         branch_values = branch_config(root)
-        for key in BRANCH_CONFIG_KEYS:
+        for key in BRANCH_CONFIG_KEYS + REMOVED_KEYS:
             if key in branch_values:
                 values[key] = branch_values[key]
         value = values.get("artifactLanguage")
@@ -398,7 +398,7 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
            "azurePlacement": {}, "azureColumns": {}, "subjects": {}, "tagCatalog": {},
            "workItemTypes": {}, "people": [], "teams": [], "directoryIssues": [],
            "areas": [], "areaIssues": [],
-           "iterations": [], "milestones": [], "planIssues": [],
+           "iterationsDeclared": False, "milestones": [], "planIssues": [],
            "classesOfService": read_policy({})[0], "serviceIssues": [],
            "flow": read_flow({})[0], "flowIssues": [],
            "rolePolicy": read_role_policy({})[0], "roleIssues": [],
@@ -416,6 +416,12 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
         out["storeRefusal"] = refusal
     obj = raw
     _read_backend(out, obj, values, root)
+    if out["unknownProvider"] and out["backend"] == "git":
+        # The git store names no code host; a GitHub card is an issue of `origin`'s repository.
+        card = (out.get("card") or {}).get("provider")
+        out["provider"] = declared_provider(origin_remote(root), card if card == "github" else None)
+        if out["provider"]:
+            out["unknownProvider"] = None
     _read_scalars(out, values)
     _read_azure_states(out, values)
     _read_hooks(out, values)
@@ -426,9 +432,10 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
     _read_work_item_types(out, values)
     out["people"], out["teams"], out["directoryIssues"] = read_directory(values)
     out["areas"], out["areaIssues"] = read_areas(values, out["teams"])
-    out["iterations"], iteration_issues = read_iterations(values, out["teams"])
-    out["milestones"], milestone_issues = read_milestones(values, out["teams"])
-    out["planIssues"] = iteration_issues + milestone_issues
+    # Iterations left with spec 2613: a leftover list is read for nothing but `doctor`'s
+    # `sp-iterations-removed`, and every other command ignores it.
+    out["iterationsDeclared"] = iterations_leftover(values)
+    out["milestones"], out["planIssues"] = read_milestones(values, out["teams"])
     out["classesOfService"], out["serviceIssues"] = read_policy(values)
     out["flow"], out["flowIssues"] = read_flow(values)
     out["rolePolicy"], out["roleIssues"] = read_role_policy(values)
@@ -449,6 +456,7 @@ def resolve_subject(cfg: dict, key: str | None) -> tuple[dict | None, dict]:
     subjects at all is what makes an unresolved one — explicit or defaulted — a refusal
     instead: a spec born with no resolved subject fails the team's own checklist (no Parent),
     and `## Open Decisions` calls refusing the only honest end."""
+    name = config_name(cfg.get("path"))
     subjects = cfg.get("subjects") or {}
     if key is None and not subjects:
         return None, {}
@@ -456,14 +464,14 @@ def resolve_subject(cfg: dict, key: str | None) -> tuple[dict | None, dict]:
     if not resolved_key:
         return None, {
             "code": "sp-no-subject", "exit": 2,
-            "message": f"subjects are declared in {CONFIG_FILE} but none resolved — pass "
+            "message": f"subjects are declared in {name} but none resolved — pass "
                        f"`--subject <key>`, or declare `azurePlacement.defaultSubject`; "
                        f"declared: {', '.join(sorted(subjects))}",
         }
     if resolved_key not in subjects:
         return None, {
             "code": "sp-subject-unknown", "exit": 2, "subject": resolved_key,
-            "message": f"subject '{resolved_key}' is not declared in {CONFIG_FILE}'s "
+            "message": f"subject '{resolved_key}' is not declared in {name}'s "
                        f"`subjects` — declared: {', '.join(sorted(subjects))}",
         }
     return subjects[resolved_key], {}
@@ -495,13 +503,14 @@ def resolve_type_key(cfg: dict, key: str | None) -> tuple[str | None, dict]:
     have, declared or not. Omitted is never a refusal — a spec born with no `workItemType:`
     still resolves one at build time, through `resolve_work_item_type`'s own default/floor
     chain, so there is no `defaultSubject`-shaped fallback to ask for here."""
+    name = config_name(cfg.get("path"))
     types = cfg.get("workItemTypes") or {}
     if key is None:
         return None, {}
     if key not in types:
         return None, {
             "code": "sp-type-unknown", "exit": 2, "type": key,
-            "message": f"type '{key}' is not declared in {CONFIG_FILE}'s `workItemTypes`" + (
+            "message": f"type '{key}' is not declared in {name}'s `workItemTypes`" + (
                 f" — declared: {', '.join(sorted(types))}" if types
                 else " — nothing is declared there"),
         }
@@ -518,6 +527,7 @@ def azure_workitemtype_retirement(cfg: dict, frontmatter_type: str | None) -> di
     the old key changes nothing a create would write. Declared as the only entry that WOULD
     have answered, ignoring it changes the item a create writes, so this refuses instead of
     silently substituting `AZ_SPEC_TYPE` for what a human actually declared."""
+    name = config_name(cfg.get("path"))
     from quenching.specs.backends.azure import AZ_SPEC_TYPE   # deferred: see the module docstring
     old = (cfg.get("azurePlacement") or {}).get("workItemType")
     if not old:
@@ -530,13 +540,13 @@ def azure_workitemtype_retirement(cfg: dict, frontmatter_type: str | None) -> di
     if answered_by_catalog:
         return {
             "code": "sp-az-workitemtype-retired-unused", "severity": "warn", "exit": 0,
-            "message": f"{CONFIG_FILE}'s `azurePlacement.workItemType` ('{old}') is retired "
+            "message": f"{name}'s `azurePlacement.workItemType` ('{old}') is retired "
                        f"and unread — `workItemTypes` already resolves '{resolved}' for this "
                        f"create; dead configuration, changing nothing",
         }
     return {
         "code": "sp-az-workitemtype-only-answer", "severity": "error", "exit": 2,
-        "message": f"{CONFIG_FILE}'s `azurePlacement.workItemType` ('{old}') is retired and "
+        "message": f"{name}'s `azurePlacement.workItemType` ('{old}') is retired and "
                    f"was the only declared answer for this create's type — migrate it into "
                    f"a `workItemTypes` entry (`default: true`, or matching `--type`); "
                    f"writing '{AZ_SPEC_TYPE}' in its place would not be what was declared",

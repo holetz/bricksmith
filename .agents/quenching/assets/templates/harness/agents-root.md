@@ -1,6 +1,6 @@
 # AGENTS.md — <repo-name>
 
-<one line: what this repo is. The harness auto-loads this file on EVERY turn — it earns each line.>
+<one line: what this repo is. The harness auto-loads this file on every turn, so each line must earn its place.>
 
 ## Operating this repo
 
@@ -11,12 +11,12 @@ Commands, env vars, ports, and etiquette the agent needs on **every** task — k
 ```
 
 - <env var / port / local quirk needed every turn>
-- <agent etiquette: a permission, a tool rule, a "never do X" — harness-operational only>
+- <agent etiquette: a permission, a tool rule, a prohibition stated with the action to take instead — harness-operational only>
 
 ## Where knowledge lives
 
 Knowledge is **NOT** in this file — it lives in the OKF bundle at [/docs/](/docs/index.md).
-Point, never paraphrase; each bullet lists a home THAT EXISTS with its boundary one-liner.
+Point to the doc instead of paraphrasing it; each bullet lists a home that exists, with its boundary one-liner.
 
 **Resolving a term.** Hit an unfamiliar repo word, acronym, or codename? Look it up in the
 **glossary first** → [/docs/glossary.md](/docs/glossary.md): the A–Z lookup,
@@ -36,18 +36,18 @@ one entry per term with a link to its full doc when one exists. `grep -i '<term>
      every index.md uses), linked when a concept doc exists. To resolve a word: `grep -i
      '<term>' /docs/glossary.md` (or Ctrl-F it). A matching entry gives the local
      meaning and, when linked, its full concept doc; no entry means the term is not yet
-     defined — add it with the `quenching-knowledge-define` skill (one term), backfill many at once
-     with `quenching-knowledge-glossary-backfill`, or capture the concept with `quenching-knowledge-learn` (which
+     defined — add it with the `/quenching-knowledge define` skill (one term), backfill many at once
+     with `/quenching-knowledge glossary-backfill`, or capture the concept with `/quenching-knowledge learn` (which
      enters the term as its tail step). -->
 
 To **create / edit / move** knowledge (keeping the listing in sync), use the
-`quenching` skills: `quenching-knowledge-add` to add one, `quenching-knowledge-define` to add a glossary
-term, `quenching-knowledge-align` to migrate/normalize, `quenching-components-harness-align` to keep this file thin.
+`quenching` skills: `/quenching-knowledge add` to add one, `/quenching-knowledge define` to add a glossary
+term, `/quenching-align knowledge` to migrate/normalize, `/quenching-align components` to keep this file thin.
 
 ## Agent etiquette
 
 <Harness-operational rules only — how to behave in this repo, not what the domain is.
-Anything that is durable knowledge belongs in a /docs/ home above, cited here, never inlined.>
+Anything that is durable knowledge belongs in a /docs/ home above, cited here instead of inlined.>
 
 - **Every development request goes through a spec**, and the spec runs the flow as far as the
   request authorizes. A request that names a change — "implement X improvement", "fix Y" — is a
@@ -58,24 +58,23 @@ Anything that is durable knowledge belongs in a /docs/ home above, cited here, n
   word the run ends at the open PR, named for the human to decide. The approval a spec carries
   covers every step inside that scope — no later step asks the human again.
 - **A new skill joins its family's router** (`.agents/skills/<family>/SKILL.md`) when the family has
-  three or more model-invocable skills — never a loose entry, and never an edit to an agent that
-  came from the plugin (`.claude/agents/quenching-*.md`).
+  three or more model-invocable skills; an agent that came from the plugin (`.claude/agents/quenching-*.md`)
+  is changed in the plugin source, so its copy stays as deployed.
 
 <!-- Root harness pointer, auto-loaded by every supported harness on every turn. Keep it a thin pointer:
-     repo-wide operations + the /docs/ home map. Knowledge is MOVED into /docs/, never copied here.
+     repo-wide operations + the /docs/ home map. Knowledge is moved into /docs/ and cited from here.
      Installed/maintained by the quenching plugin; this file is a harness pointer, not an
      OKF concept. -->
 
-<!-- MOLD (quenching · root harness pointer — do NOT copy this note into the produced file):
+<!-- MOLD (quenching · root harness pointer — leave this note out of the produced file):
      Produces the repo-root AGENTS.md as a THIN, HONEST navigation pointer over the OKF bundle.
      • NO frontmatter, NO `type` — a harness file is EXEMPT from OKF (okf-spec §strict-7); the
-       validator skips it. Pointer honesty is verified by the `quenching-components-harness-align` skill, not the
-       validator: EVERY link here MUST resolve before the run ends.
-     • KEEP only what the agent needs on EVERY task (commands, env, etiquette). MOVE durable
-       knowledge into its /docs/ home (via the quenching-knowledge-add procedure) and leave a one-line
-       pointer that CITES the doc — never a paraphrase (a restated rule is drift, like a lying index).
-     • List ONLY homes that exist in this repo — drop the bullets for absent homes; do not invent
-       a home. Structure/links are canonical English; prose MAY follow the repo's language.
+       validator skips it. Pointer honesty is verified by the `/quenching-align components` skill, not the
+       validator: every link here resolves before the run ends.
+     • Keep only what the agent needs on every task (commands, env, etiquette). Move durable
+       knowledge into its /docs/ home (via the /quenching-knowledge add procedure) and leave a one-line
+       pointer that cites the doc; a restated rule drifts, like a lying index.
+     • List only homes that exist in this repo: drop the bullets for absent homes and invent none. Structure/links are canonical English; prose MAY follow the repo's language.
      • KEEP the "Resolving a term" pointer + the HOW-TO-FIND-A-TERM comment when the repo has a
        `glossary.md` — term resolution via the glossary is a habit worth one line every
        turn. Drop both only if the repo has no glossary.

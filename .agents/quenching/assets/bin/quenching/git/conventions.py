@@ -18,7 +18,7 @@ from __future__ import annotations
 import os
 
 from quenching.common.frontmatter import parse_frontmatter
-from quenching.common.config import load_config, namespace
+from quenching.common.config import config_name_for, load_config, namespace
 from quenching.common.io import read_text
 from quenching.common.output import emit
 
@@ -43,8 +43,13 @@ def load_git_conventions(root: str) -> dict:
                 conventions[key.strip()] = value.strip()
             else:
                 bad.append(key.strip())
+    git = namespace(envelope, "shared").get("git")
+    required = git.get("testRequired") if isinstance(git, dict) else None
+    patterns = git.get("subjectPatterns") if isinstance(git, dict) else None
     return {"config": conventions, "configUnknown": sorted(unknown),
-            "configBad": sorted(bad), "migrationRefusal": envelope.get("migrationRefusal")}
+            "configBad": sorted(bad), "migrationRefusal": envelope.get("migrationRefusal"),
+            "subjectPatterns": patterns,
+            "testRequired": required if isinstance(required, dict) else None}
 
 
 def _declared_docs(cwd: str) -> list[dict]:
@@ -70,18 +75,29 @@ def cmd_conventions(args) -> int:
     # provider probe behind that flag shells out to `git remote` to answer a question this verb
     # never asks.
     cfg = load_git_conventions(cwd)
+    if getattr(args, "audit", False):
+        from quenching.git.conventions_audit import run_audit
+        return run_audit(args, cfg["subjectPatterns"])
     governs = "target" if docs else "defaults"
     lines = []
     if cfg["config"]:
-        lines.append("declared in .agents/quenching.json:")
+        lines.append(f"declared in {config_name_for(cwd)}:")
         lines += [f"  gitConventions.{key}: {value}"
                   for key, value in sorted(cfg["config"].items())]
+    required = cfg["testRequired"]
+    if required:
+        mode = required.get("mode", "warn")
+        lines.append(f"shared.git.testRequired ({mode}): code {required.get('code')}, "
+                     f"tests {required.get('tests')}")
     if docs:
         lines.append("governs: the target's own conventions")
         lines += [f"  {d['path']} (authority: {d['authority'] or 'unstated'})" for d in docs]
     else:
         lines.append("governs: the plugin's defaults — nothing declared under " + STANDARDS_DIR)
-    emit(args.json, {"ok": True, "governs": governs, "declared": docs,
-                     "config": cfg["config"], "configUnknown": cfg["configUnknown"],
-                     "configBad": cfg["configBad"]}, "\n".join(lines))
+    payload = {"ok": True, "governs": governs, "declared": docs,
+               "config": cfg["config"], "configUnknown": cfg["configUnknown"],
+               "configBad": cfg["configBad"]}
+    if required:
+        payload["testRequired"] = required
+    emit(args.json, payload, "\n".join(lines))
     return 0

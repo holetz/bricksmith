@@ -7,6 +7,10 @@ the router plus the flow reference plus every cited `§` section, measured by th
 `cq components cost` uses. A measure above its budget, a skill name visible twice to one harness
 (the bridge projection of its `.agents/skills` source excepted, ADR 0022) and a citation that does not resolve are findings; the verb exits 1 on any of them.
 
+Layer `direcionamento` measures the text itself: the characters, direct prohibitions, sentences
+repeated across files and sentences a test pins literally, per file and in total. Its budget is
+the measured total of `chars` and `prohibitions`: above it is a finding.
+
 The budget is a non-regression ruler, not a cut target: `DEFAULT_BUDGET` carries the numbers of
 this repository, and `--budget FILE` carries a target's own, in the same shape.
 """
@@ -59,8 +63,35 @@ HARNESS_RULES: dict[str, dict[str, tuple[str, ...]]] = {
 #: margin so a rounding never trips the gate; a target passes its own through `--budget`.
 DEFAULT_BUDGET: dict[str, dict[str, int]] = {
     "prefix": {"claude": 7_000, "opencode": 7_000, "copilot": 7_000},
-    "flow": {"create": 15_000, "develop": 15_000, "execute": 15_000, "conclude": 15_000},
+    # execute is 15_050: the two-ids rule returned to tool-resolution.md (2381), from which 2363
+    # cut it only to fit 15_000.
+    "flow": {"create": 15_000, "develop": 15_000, "execute": 15_050, "conclude": 15_000},
+    # `agent` is the projected definition of each agent (what a spawn pays as system prompt) without
+    # its `tools:` line, a grant that grows with the target's `shared.mcp.mount`; keyed by the agent
+    # name without the `quenching-` prefix. The ceiling covers the largest projection across
+    # harnesses, measured at 8.5.0 plus a ~2% margin (2434).
+    "agent": {"spec-orchestrator": 6_650, "spec-runner": 4_600, "spec-verifier": 4_400,
+              "spec-reviewer": 1_150, "spec-scout": 500},
+    # `direcionamento` is the instruction text itself, measured on this repository on 2026-12-20
+    # after the 2588 sweep (2603): a non-regression ruler, raised only by a visible edit.
+    "direcionamento": {"chars": 1_075_489, "prohibitions": 862},
 }
+
+
+def directives_findings(payload: dict, budget: dict) -> list[dict]:
+    """The `direcionamento` totals against the budget: above `chars` or `prohibitions` is a finding."""
+    limit = budget.get("direcionamento") or {}
+    total = payload["total"]
+    out: list[dict] = []
+    for key, name in (("chars", "chars"), ("prohibitions", "prohibitions")):
+        ceiling = limit.get(key)
+        if ceiling is not None and total[key] > ceiling:
+            out.append(finding(
+                f"ct-bench-directives-{name}", "error",
+                f"direcionamento: {total[key]} {name}, budget {ceiling}",
+                value=total[key], budget=ceiling,
+                remedy="cut the instruction surface (/surface-tighten), or raise the budget with the reason"))
+    return out
 
 
 def tokens(chars: int) -> int:
@@ -175,6 +206,24 @@ def mcp_catalog_chars(only: str | None) -> int:
     return len(json.dumps(tools, ensure_ascii=False))
 
 
+def _agent_name(entry: Entry) -> str:
+    return entry.name.removeprefix("quenching-")
+
+
+def _agent_chars(text: str) -> int:
+    """The definition without the frontmatter's one-line `tools:` grant, which is not prompt text."""
+    return len(re.sub(r"\A(---\n(?:(?!---$).*\n)*?)tools: .*\n", r"\1", text, count=1, flags=re.M))
+
+
+def measure_agents(agents: list[Entry]) -> dict[str, int]:
+    """Tokens of each visible agent definition (the spawn's system prompt), its `tools:` grant aside."""
+    out: dict[str, int] = {}
+    for entry in agents:
+        if entry.path is not None:
+            out[_agent_name(entry)] = tokens(_agent_chars(entry.path.read_text(encoding="utf-8", errors="replace")))
+    return out
+
+
 def measure_harness(root: Path, harness: str) -> dict:
     rules = HARNESS_RULES[harness]
     instr, files = _read(root, rules["instructions"])
@@ -193,7 +242,8 @@ def measure_harness(root: Path, harness: str) -> dict:
              "mcp": tokens(mcp)}
     return {"harness": harness, "instructionFiles": files, "skillCount": len(skills_seen),
             "agentCount": len(agents_seen), "mcpRegistered": registered, "tokens": parts,
-            "total": sum(parts.values()), "duplicateSkills": skill_dupes}
+            "total": sum(parts.values()), "duplicateSkills": skill_dupes,
+            "agentTokens": measure_agents(agents_seen)}
 
 
 def _router_dir(root: Path) -> Path | None:
@@ -291,6 +341,14 @@ def measure(root: Path, harnesses: tuple[str, ...], budget: dict | None = None) 
                 f"{harness}: fixed prefix is {row['total']} tokens, budget {limit}",
                 harness=harness, tokens=row["total"], budget=limit,
                 remedy="cut the instructions, skills, agents or MCP catalog, or raise the budget with the reason"))
+        for name, size in row["agentTokens"].items():
+            ceiling = (budget.get("agent") or {}).get(name)
+            if ceiling is not None and size > ceiling:
+                findings.append(finding(
+                    "ct-bench-agent-over", "error",
+                    f"{harness}: agent {name} is {size} tokens, budget {ceiling}",
+                    harness=harness, agent=name, tokens=size, budget=ceiling,
+                    remedy="cut the agent definition (/surface-tighten), or raise the budget with the reason"))
         for name, folders in row["duplicateSkills"].items():
             findings.append(finding(
                 "ct-bench-skill-duplicate", "warning",
@@ -322,3 +380,75 @@ def load_budget(path: str | None) -> dict:
     if not path:
         return DEFAULT_BUDGET
     return load_budget_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+
+
+#: The instruction text, as the plugin's source keeps it and as a deploy installs it. The first
+#: layout whose `skills` folder exists is the one measured.
+TEXT_LAYOUTS: tuple[dict[str, str], ...] = (
+    {"skills": "quenching/skills", "references": "quenching/references", "agents": "quenching/agents"},
+    {"skills": ".agents/skills", "references": ".agents/quenching/references", "agents": ".claude/agents"},
+)
+TESTS_DIR = "quenching/tests"
+PROHIBITION_RE = re.compile(r"\b(?:never|do not|don't|must not|nunca)\b", re.I)
+SENTENCE_RE = re.compile(r"(?<=[.;:])\s+|\n+")
+STRING_RE = re.compile(r"""(["'])((?:(?!\1)[^\\\n]){25,})\1""")
+#: Shorter runs repeat by chance, or are names rather than sentences.
+REPEATED_WORDS, PINNED_WORDS = 9, 4
+
+
+def _sentences(text: str) -> set[str]:
+    found = (re.sub(r"\W+", " ", part.lower()).strip() for part in SENTENCE_RE.split(text))
+    return {sentence for sentence in found if len(sentence.split()) >= REPEATED_WORDS}
+
+
+def _pinned_literals(root: Path) -> dict[str, list[str]]:
+    """The prose-sized string literals of each test file, whitespace collapsed."""
+    out: dict[str, list[str]] = {}
+    for path in sorted((root / TESTS_DIR).rglob("*.py")):
+        literals = (" ".join(m.group(2).split()) for m in STRING_RE.finditer(path.read_text(encoding="utf-8")))
+        out[path.relative_to(root).as_posix()] = [x for x in literals if len(x.split()) >= PINNED_WORDS]
+    return out
+
+
+def measure_directives(root: Path) -> dict:
+    """Characters, prohibitions, repeated sentences and test-pinned sentences of the instruction text."""
+    layout = next((x for x in TEXT_LAYOUTS if (root / x["skills"]).is_dir()), None)
+    if layout is None:
+        raise FileNotFoundError(f"no instruction surface in {root}: {' or '.join(x['skills'] for x in TEXT_LAYOUTS)}")
+    texts: dict[str, str] = {}
+    folder_of: dict[str, str] = {}
+    for kind, folder in layout.items():
+        for path in sorted((root / folder).rglob("*.md")):
+            name = path.relative_to(root).as_posix()
+            texts[name], folder_of[name] = path.read_text(encoding="utf-8"), kind
+    where: dict[str, list[str]] = {}
+    for name, text in texts.items():
+        for sentence in _sentences(text):
+            where.setdefault(sentence, []).append(name)
+    repeated = {sentence: names for sentence, names in where.items() if len(names) > 1}
+    files = {name: {"chars": len(text), "prohibitions": len(PROHIBITION_RE.findall(text)), "repeated": 0, "pinned": 0}
+             for name, text in texts.items()}
+    for names in repeated.values():
+        for name in names:
+            files[name]["repeated"] += 1
+    flat = {name: " ".join(text.split()) for name, text in texts.items()}
+    pinned_by: dict[str, int] = {}
+    for test, literals in _pinned_literals(root).items():
+        for literal in literals:
+            holders = [name for name, text in flat.items() if literal in text]
+            for name in holders:
+                files[name]["pinned"] += 1
+            if holders:
+                pinned_by[test] = pinned_by.get(test, 0) + 1
+    folders = {kind: {"files": 0, "chars": 0, "prohibitions": 0} for kind in layout}
+    for name, row in files.items():
+        folder = folders[folder_of[name]]
+        folder["files"] += 1
+        folder["chars"] += row["chars"]
+        folder["prohibitions"] += row["prohibitions"]
+    total = {key: sum(row[key] for row in folders.values()) for key in ("files", "chars", "prohibitions")}
+    # A sentence counts once here however many files carry it; `repeatedChars` is what its copies cost.
+    total.update(repeated=len(repeated),
+                 repeatedChars=sum(len(s) * (len(names) - 1) for s, names in repeated.items()),
+                 pinned=sum(pinned_by.values()))
+    return {"total": total, "folders": folders, "files": files, "pinnedBy": pinned_by}

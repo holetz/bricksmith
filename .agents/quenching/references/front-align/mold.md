@@ -2,14 +2,9 @@
 
 <!-- rules -->
 
-This file is the executor-facing projection of the binding architecture standard at
-`docs/standards/architecture/front-mold.md`. The standard owns the contract; this reference gives
-front command authors the compact reader surface and must not add a second minimum or a different
-disposition rule.
-
-## Contents
-
-`components_read(verb="read", path=<this file>)` returns the heading index; `sections=["§X"]` addresses one.
+The executor-facing projection of the architecture standard at
+`docs/standards/architecture/front-mold.md`, which owns the contract; this file adds no second
+minimum and no different disposition rule.
 
 ## The common minimum
 
@@ -23,8 +18,7 @@ Every local front carries the same outer shape:
 | Status | read-only payload, missing/refused/not-applicable states, stable finding codes/bands and closing owner | authoritative evidence rows |
 | Translation | generated skills and references checked against their source | front-specific vocabulary |
 
-Do not turn this table into a generic runtime module or a second configuration schema. If a field is
-owned by only one front, it remains in that front's contract.
+A field owned by one front stays in that front's contract.
 
 ## Route and applicability floor
 
@@ -33,8 +27,8 @@ and explicit refusal for missing or invalid configuration. `doctor` verifies the
 `status` reads it without writing. Extra verbs are front-owned deltas and never weaken this floor.
 
 Applicability is named before inventory. No signal means not applicable, an explicit scope means
-skipped, and a present front with no findings is conformant. A refusal is reported as a refusal;
-never invent a root, router, layer or namespace to make the front applicable.
+skipped, and a present front with no findings is conformant. A refusal is reported as a refusal,
+and the front's root, router, layer and namespace come from the target's own declaration.
 
 ## Disposition bands
 
@@ -48,8 +42,7 @@ not the finding severity:
 | Judgement | human who owns target risk | report evidence and the closing command; do not edit automatically |
 
 A front with no mechanical finding says so explicitly. Codes, evidence, severity, disposition and
-closing command remain front-owned. A judgement command in a report is a hand-off, never an
-invocation by the align or status body.
+closing command remain front-owned. A judgement command in a report is a hand-off for the human to run.
 
 ## Domain deltas
 
@@ -67,5 +60,4 @@ The mold does not erase domain meaning:
 - security remains a read-only pillar over workflow permissions, secret-ignore coverage, advisory
   configuration and access ownership, with no converging tree and no exposed values.
 
-Read the binding architecture standard for the measured footprint, host decision and full delta
-contract. This projection is updated only when that host changes; it never becomes an independent source of truth.
+The architecture standard holds the measured footprint, host decision and full delta contract.

@@ -32,6 +32,29 @@ def split_lines(text: str, keepends: bool = False) -> list[str]:
     return out
 
 
+_OUTER_BLANK_RE = re.compile(r"\A(?:[^\S\n]*\n)+")
+
+
+# The first line each grammar reads at column 0: a `### ` section or a task line in `## Tasks`, the
+# `### N.` of a block in `## Handoff`.
+_OPENING_RES = {"Tasks": re.compile(r"###[^\S\n]|-\s\[[ xX!]\]\s"),
+                "Handoff": re.compile(r"###[^\S\n]+\d+\.")}
+
+
+def dedent_opening(heading: str, text: str) -> str:
+    """`text` with its first line at column 0 when that line is grammar in `heading`; any other
+    text as written, because its indentation is Markdown (spec 2572)."""
+    opening = _OPENING_RES.get(heading)
+    bare = text.lstrip()
+    return bare if opening and opening.match(bare) else text
+
+
+def section_text(heading: str, body: str) -> str:
+    """A section's text as it is stored, compared and printed: without the blank lines around it,
+    and with the first line's indentation unless `dedent_opening` reads that line as grammar."""
+    return dedent_opening(heading, _OUTER_BLANK_RE.sub("", body).rstrip())
+
+
 def strip_comments(text: str) -> str:
     return re.sub(r"<!--.*?-->", "", text, flags=re.DOTALL)
 

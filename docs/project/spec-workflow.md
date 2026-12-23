@@ -3,7 +3,7 @@ type: project
 title: "Specification workflow"
 description: "How specifications, epics, tasks and handoffs are kept on the quenching git branch."
 resource: ".agents/quenching.json"
-timestamp: "2026-10-14T13:52:10-03:00"
+timestamp: "2026-12-22T22:05:00-03:00"
 audience: both
 authority: current
 ---
@@ -101,7 +101,7 @@ record any change in the slice specification.
 
 ## Current writer limitation
 
-Last checked 2026-12-11 against CQ 8.2.2: the spec store is written with `commit-tree` and
+Last checked 2026-12-22 against CQ 10.0.0: the spec store is written with `commit-tree` and
 `push --no-verify` by design, behind a declared allowlist, so no repository hook runs on a store
 write; no process adapter is needed. Commits on a work branch go through `git_write(verb="commit")`,
 which never passes `--no-verify`, so the repository's hooks run. See

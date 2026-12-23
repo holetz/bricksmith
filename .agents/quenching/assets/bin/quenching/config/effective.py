@@ -26,7 +26,8 @@ from quenching.session.quotabar import DEFAULTS as QUOTA_BAR
 DEFAULT_BLOCKS = {("shared", "autonomy"): AUTONOMY_DEFAULTS,
                   ("shared", "worktreeSlots"): SLOTS, ("shared", "workHost"): WORK_HOST_DEFAULTS,
                   ("shared", "contextBudgets"): BUDGETS, ("shared", "cache"): CACHE_BAR,
-                  ("shared", "quota"): QUOTA_BAR, ("shared", "ci"): CI_DEFAULTS}
+                  ("shared", "quota"): QUOTA_BAR, ("shared", "ci"): CI_DEFAULTS,
+                  ("shared", "portal"): {"brand": {"logo": None, "name": None, "accent": None}}}
 
 
 def _read_repository(root: str) -> tuple[dict, dict]:

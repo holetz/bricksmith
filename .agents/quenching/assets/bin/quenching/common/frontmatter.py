@@ -167,6 +167,20 @@ def _split_list_comment(val: str) -> tuple[str, str]:
     return val, ""
 
 
+def _split_map_comment(val: str) -> tuple[str, str]:
+    """`_split_comment` for a value opening `{`: a ` #` opens a comment only after the map closed,
+    so `{subject: Merge #7, pr: 7}` is read whole. The map closes at the first `}` before a ` #`
+    that balances the braces; with none balanced, at the first such `}`. A map that never closes is
+    cut at its first ` #`, and the comment it reports is what names the misread."""
+    cuts = [i for i in range(1, len(val)) if val[i] == "#" and val[i - 1] in " \t"]
+    closed = [i for i in [*cuts, len(val)] if val[:i].rstrip().endswith("}")]
+    if not closed:
+        at = cuts[0] if cuts else len(val)
+    else:
+        at = next((i for i in closed if val.count("{", 0, i) == val.count("}", 0, i)), closed[0])
+    return (val[:at].rstrip(), val[at:]) if at < len(val) else (val, "")
+
+
 def _split_comment(val: str) -> tuple[str, str]:
     """Split a scalar into (value, comment).
 
@@ -179,6 +193,8 @@ def _split_comment(val: str) -> tuple[str, str]:
     verbatim and `frontmatter_anomalies` reports it rather than the parser guessing a boundary."""
     if val.startswith("["):
         return _split_list_comment(val)
+    if val.startswith("{"):
+        return _split_map_comment(val)
     start = _quote_end(val)
     if start is None:
         return val, ""
@@ -212,13 +228,25 @@ def _read_block_scalar(body: list[str], start: int, style: str) -> tuple[str, in
     return "".join(out).strip(), j
 
 
+def _skip_to_indented(body: list[str], start: int, indent: int | None = None) -> int:
+    """`start`, or the next indented line when only blank and comment lines stand before it: YAML
+    ends a block at the next unindented key, never at either. A `#` deeper than `indent` continues
+    the value above it and is not skipped."""
+    j = start
+    while j < len(body) and (not body[j].strip() or (
+            body[j].lstrip().startswith("#")
+            and (indent is None or len(body[j]) - len(body[j].lstrip()) <= indent))):
+        j += 1
+    return j if j < len(body) and body[j][:1] in (" ", "\t") else start
+
+
 def _read_block_list(body: list[str], start: int) -> tuple[list[str], int]:
     """The `- item` run beginning at `start`, and the index after it."""
     items: list[str] = []
-    j = start
+    j = _skip_to_indented(body, start)
     while j < len(body) and body[j][:1] in (" ", "\t") and body[j].lstrip().startswith("- "):
         items.append(_unquote(body[j].lstrip()[2:]))
-        j += 1
+        j = _skip_to_indented(body, j + 1)
     return items, j
 
 
@@ -227,17 +255,23 @@ def _read_block_record(body: list[str], start: int) -> tuple[dict, int]:
 
     Indent decides, exactly as YAML does: a line deeper than the record's own keys continues the
     value above it rather than starting a new one, which is what lets a spec's explicit-none reason
-    run past a single line."""
+    run past a single line.
+
+    Beneath a blank or comment line only a flat mapping is read: a nested one (`hooks:`) has never
+    been, and flattening it would hide it from `frontmatter_anomalies`."""
     rec: dict = {}
     last = None
     base_indent = None
-    j = start
+    j = _skip_to_indented(body, start)
+    gap = j != start
     while j < len(body) and body[j][:1] in (" ", "\t") and body[j].strip():
         indent = len(body[j]) - len(body[j].lstrip())
         cur = body[j].strip()
         if base_indent is None:
             base_indent = indent
         if indent > base_indent and last is not None:
+            if gap and not rec[last]:
+                return {}, start
             rec[last] = f"{rec[last]} {cur}".strip()
         elif indent == base_indent and ":" in cur:
             k2, _, v2 = cur.partition(":")
@@ -245,7 +279,7 @@ def _read_block_record(body: list[str], start: int) -> tuple[dict, int]:
             rec[last] = _unquote(v2)
         else:
             break
-        j += 1
+        j = _skip_to_indented(body, j + 1, base_indent)
     return rec, j
 
 

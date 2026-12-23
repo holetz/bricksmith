@@ -1,91 +1,62 @@
 # /quenching-specs conclude — step 7: Prove the gate green, then hand off
 
-**Doctrine of this step.** *An abandoned spec's branch is offered for deletion, never handed off
-toward a merge*: partial work on a branch nobody adopted is history, not a change; offer to keep it
-or delete it, default to keeping. This is the one branch-disposal decision that stays inline here
-rather than in `/quenching-git cleanup`; framed per
+**Doctrine of this step.** An abandoned spec's branch is offered for deletion and never handed off toward a merge: offer to keep or delete it, default keep. This is the one branch-disposal decision that stays inline here; framed per
 [specs-conclude/abandoned.md](.agents/quenching/references/specs-conclude/abandoned.md)
 §The branch-delete offer, informed rather than defensive.
 
-**Resuming.** The gate has no record — it is a verdict on the tree as it stands *now*: always re-run
-it; a green run from before the last commit proves nothing.
+**Resuming.** The gate is a verdict on the tree as it stands now: re-run it; a green run from before the last commit proves nothing.
 **Under `autonomous`.** Branch behind its base: the base merged in (`git merge --no-edit
-origin/<base>`, never a rebase), then the gate; a conflict only in the deployed surface or inside a
-generated zone is resolved by regenerating; any other conflict → `git merge --abort` and
+origin/<base>`, never a rebase), then the gate; a conflict only in the deployed surface, inside a
+generated zone or union-only in an OKF `index.md` listing is resolved mechanically (regenerated, or
+unioned); any other conflict → `git merge --abort` and
 `needs-human` with the paths. An inconclusive check → `needs-human`, the check named. The abandoned
 branch-delete offer → keep, recorded in the report. A red gate is `STATE: failed`, never a question
 — unless the red is a pre-existing error (below). For a `done` outcome this step opens the PR
 itself; for `abandoned` there is no handoff to make.
 
-Nothing after this point writes anything — the last commit this run makes is step 5's, and step 6
-writes only the spec store.
+After step 5 no authored content is committed: step 6 writes only the spec store, and this step's own writes are the base merge, a `[fix-preexistente]` commit and the PR.
 
 **First the gate: re-run whatever the repo's `## Validation` names — on the WORK BRANCH, before
-merging.** Run it from the checkout that carries the work (the worktree or branch this run is
-standing on), so what it grades is the change being proposed. **One full gate per spec:** under
-`autonomous` the branch takes the base (the merge below) BEFORE this run, so the gate runs once
-over the merged tree and never once before and once after; it runs again only after a
-`[fix-preexistente]` commit. `/quenching-specs execute` does not run the full gate at its end, so
-this is the spec's only full run; the reviewer and the verifier read its `GATE_EXIT` and the CI
-run instead of repeating it.
+merging.** Run it from the checkout that carries the work. **One full gate per spec:** under `autonomous` the branch takes the base (the merge below) before this run, so the gate runs once over the merged tree, and again only after a `[fix-preexistente]` commit. Execute does not run the full gate, so this is the spec's only full run; the reviewer and the verifier read its `GATE_EXIT` and the CI run.
 
-**A failing check stops the handoff.** Report which check failed and what it printed, leave the
-branch unmerged, and let the human fix it *on the branch* — then this command is re-run. Never hand
-off past a red check, and never repair one with a commit that isn't the fix itself.
+**A failing check stops the handoff.** Report which check failed and what it printed, leave the branch unmerged, and let the human fix it on the branch; then this command is re-run.
 
 **A red that is not this spec's has its own route**, per `/docs/standards/workflows/task-execution.md`
 §Pre-existing errors: reproduce it in the base worktree (`.quenching/red`, removed before returning).
-No reproduction → it is the branch's own and the paragraph above applies. Reproduced and contained (the
-four criteria together: cause diagnosed and reproduced on the base, few files without a contract change,
-an existing verification proves it, no human decision) → the fix itself is the one commit allowed
-here, declared as a `[fix-preexistente]` task (`files:` and `verify:`) so the verifier reads it as scope,
+No reproduction → it is the branch's own and the paragraph above applies. Reproduced and contained (the four criteria together: cause diagnosed and reproduced on the base, few files without a contract change, an existing verification proves it, no human decision) → the fix is the one commit allowed here, declared as a `[fix-preexistente]` task (`files:` and `verify:`) so the verifier reads it as scope,
 and the gate runs again. Otherwise capture it now with `specs_write(verb="create")` (`## Problem` plus
 cause, reproduction, files), record `promoted: <id>` in `## Discoveries`, and stop `STATE: failed` (under
 `autonomous`, `needs-human:` naming that spec): the red stays a FAIL, the PR names it and the merge
-waits for the captured spec. Never skip, `xfail`, suppress a test or edit a `verify:`. The sweep of
-step 6 keeps its own criteria; this route is for defects of the product, not of the automation.
+waits for the captured spec. Skipping, `xfail`, suppressing a test or editing a `verify:` is never the fix.
 
 **The gate grades the branch, so the branch must already carry the base.** If the base moved since
 the branch was cut, a green gate says nothing about the merged tree:
 
 ```bash
 if git remote get-url origin >/dev/null 2>&1; then
-  git fetch origin <base> && git rev-list --count plan/<id>-<handle>..origin/<base>
+  git fetch origin <base> && git rev-list --count <branch.work>..origin/<base>
 else
-  git rev-list --count plan/<id>-<handle>..<base>     # NO-REMOTE: the local base is the only one
+  git rev-list --count <branch.work>..<base>     # NO-REMOTE: the local base is the only one
 fi                                                     # commits on the base the branch does not have
 ```
 
-Count against `origin/<base>` wherever `origin` exists: the PR is opened against the remote, and a
-PR merged through `gh` moves no local ref, so the local `<base>` can read zero over a branch that
-lacks a merged dependency. A fetch error is reported and stops the handoff; it is never read as
-zero.
+Count against `origin/<base>` wherever `origin` exists: a PR merged through `gh` moves no local ref. A fetch error is reported and stops the handoff.
 
-Non-zero → **say so and stop before the gate**, naming the count. Bringing the branch up to date is
-a write, and it is the human's call which way — merging the base in, or `/quenching-git sync`'s own
-rebase, which carries the recorded task subjects through the rewrite. Never do it unasked, and
-never run the gate over a branch you know is behind.
+Non-zero → say so and stop before the gate, naming the count; bringing the branch up to date is the human's call (merging the base in, or `/quenching-git sync`'s rebase).
 
-**Under `autonomous` the answer is given, and it is the merge, taken before the gate.** A sibling spec merged mid-wave is
-the ordinary way to be behind, and a `needs-human` there is never relaunched. Run the count first;
-non-zero, run
-`git merge --no-edit origin/<base>` — a merge, never a rebase, so the task shas stay ancestors and
-the spec-verifier's check 7 accepts them — and only then the gate, once, over the merged tree. A conflict only in
+**Under `autonomous` the answer is the merge, taken before the gate.** Run the count first; non-zero, run `git merge --no-edit origin/<base>` (a merge, so the task shas stay ancestors and the spec-verifier's check 7 accepts them) and only then the gate, once, over the merged tree. A conflict only in
 the deployed surface (`.agents/quenching/**`, `.claude/skills/**`, `.agents/.quenching-deploy.json`)
 is mechanical: take the base's side (`git checkout-index --stage=3 -f -- <path>`, `git add <path>`), then
 **regenerate before concluding the merge** — `cq deploy --target . --write` — `git add` what it
 rewrote, and conclude the merge. A manifest taken from the base alone loses the branch's entries.
-The base's manifest does not own the generated files the branch created (a new
-`.github/agents/*.agent.md`, say), so the `--write` may refuse with `ct-deploy-unowned` and its
-`conflicts` list. Delete exactly the listed paths the branch added
+The `--write` may refuse with `ct-deploy-unowned` and a `conflicts` list when the branch created generated files the base's manifest does not own. Delete exactly the listed paths the branch added
 (`git diff --name-only --diff-filter=A origin/<base>...HEAD`) — the `--write` recreates them and the
 regenerated manifest owns them — then run the `--write` again. A listed path the branch did not add
 is authored text: `git merge --abort` and `needs-human` with the paths.
 Then `cq deploy --target . --check` exits 0.
 
 A conflict only inside a generated zone is mechanical too. The zones are those of
-`docs/standards/architecture/generated-listings.md` §Enumerated generated zones, each with its
-owner verb; the list is not repeated here. It holds only where every conflict marker of the file
+`docs/standards/architecture/generated-listings.md` §Enumerated generated zones, each with its owner verb. It holds only where every conflict marker of the file
 sits between the zone's delimiters (`…-start` / `…-end`): a marker outside them is a conflict
 in authored text. Resolve only the conflicting hunks, never the whole file, so what merged cleanly
 outside the zone survives: write the stages to scratch files (`git show :1:<path>`, `:2:`, `:3:`),
@@ -96,48 +67,59 @@ the README, and `git add` what they rewrote. Then the owner's `--check` and `cq 
 --check` exit 0. Any marker outside a zone, or a zone with no owner verb → `git merge --abort`
 and `needs-human` naming the paths.
 
-**An inconclusive result is not a green one.** A check that cannot tell "this failed" from "this
-could not be measured" has returned no verdict — say which it was, and ask (`autonomous`:
-`needs-human`), rather than merging on it. Where the repo keeps `/docs/standards/quality/surface-verification.md`, its §The five
+A union-only conflict in an OKF `index.md` listing is mechanical too (the listing is hand-written, per `knowledge-add/homes.md` §Updating `index.md`, with no owner verb). It holds only where every conflict hunk of the file is a run of listing
+lines (`* [<title>](<path>.md) — <description>` or `- [...](...)`), and each side, diffed against
+the base stage `:1:`, only added lines (`git diff --no-index --numstat`: zero deletions on both).
+Write the stages to scratch files as above, run `git merge-file --union <ours> <base> <theirs>`
+and copy the result over `<path>`; where the base run was sorted, keep it sorted by placing the
+added lines in order, never moving a line the merge did not touch. Then check that every relative
+link of the merged run resolves to an existing file in the merged tree, `git add <path>`, and
+conclude the merge. A changed or removed base line, a marker outside the listing run or a link that
+does not resolve → `git merge --abort` and `needs-human` naming the paths. A generated zone of
+`standards/index.md` keeps its owner-verb route above.
+
+**A spec whose `branch.base` is the primary takes the full gate.** Under `flow: integration`
+(`git_read(verb="base")`) with `branch.base` equal to `releaseBranch`, a hotfix, run the gate on its
+full scope, never the affected one, whatever scope `## Validation` names: the merge into the primary
+follows `shared.ci.enforce` and accepts only a `full` gate record. With the gate green and before
+the PR, read the target's preflight:
+
+```text
+git_read(verb="hotfix_checks", root="<worktree>")   # `checks[{run, matched}]`, `malformed`, `carriesIntegration`
+```
+
+Announce each `run` of `checks` with the paths that matched, and run it yourself, under this
+session's own permissions, before opening the PR: `cq` lists the commands and never executes them. A
+command that fails, or that this session may not run, stops the handoff like a failing check, the
+command named (`autonomous`: `needs-human`). `malformed` entries are reported. `carriesIntegration`
+other than `false` stops too: the PR would take the integration branch's commits to the primary.
+
+**An inconclusive result is not a green one.** A check that cannot tell "failed" from "could not be measured" has returned no verdict: say which it was and ask (`autonomous`: `needs-human`). Where the repo keeps `/docs/standards/quality/surface-verification.md`, its §The five
 preconditions a check must satisfy is where that distinction is defined for the command surface.
 
-**Run the scope the diff justifies.** A check with a `--only`-style selector gets the subset this
-branch can actually break, because a harness that spawns fresh agent sessions bills for every one.
-When the repo's `## Validation` names
-the scope, follow it; when it does not, run what it says and report the cost as a finding worth a
-selector.
+**Run the scope the diff justifies.** A check with a `--only`-style selector gets the subset this branch can break, because a harness that spawns agent sessions bills for each. Follow the scope `## Validation` names; when it names none, run what it says and report the cost as a finding worth a selector.
 
 The gate passed — the branch is reviewed, distilled, its `## Outcome` written, and proven. For a `done` outcome,
-read the complexity from the status payload already in hand. **Under `autonomous` the run opens the
-PR itself, whatever the complexity**, because publication cannot depend on an orchestrator that
-may never exist: the same verb the `low` path chains, with the word `autonomous` as the human's
-pre-answer to its confirmation.
+read the complexity from the status payload in hand. **Under `autonomous` the run opens the PR itself, whatever the complexity**: the same verb the `low` path chains, with `autonomous` as the human's pre-answer to its confirmation.
 
 ```text
 Skill("quenching-git", "pr-create <id> autonomous")
 ```
 
 `/quenching-git pr-create <id> autonomous` owns its own push, confirmation and `pr` record;
-report the url it stamps on `PR:`, and never a second handoff — `/quenching-git merge` is not
-invoked from here under any outcome. **Outside `autonomous`, `low` chains the provider handoff
+report the url it stamps on `PR:`; `/quenching-git merge` is not invoked from here. **Outside `autonomous`, `low` chains the provider handoff
 now:**
 
 ```text
 Skill("quenching-git", "pr-create <id>")
 ```
 
-Invoke it with the spec id; `/quenching-git pr-create` owns its own confirmation, push and PR
-record. Do not offer a second handoff or invoke `/quenching-git merge` on the low path.
 **For `medium`, `high` and `xhigh`, do not invoke it: name the handoff and stop:**
 
-Use the provider configuration already read in step 1 to name the next command: recommend
-`/quenching-git pr-create` when the configured provider supports the PR route, otherwise
-`/quenching-git merge`. The human picks, and neither is invoked from here. Name the branch and the
-base so the recommendation is copy-pasteable. Add one line: once the merge lands, `/quenching-specs conclude <id>` archives the spec and releases its worktree (step 8). For an `abandoned` outcome, skip this handoff and
+Use the provider configuration read in step 1 to name the next command: `/quenching-git pr-create` when the provider supports the PR route, otherwise `/quenching-git merge`. Name the branch and the base so the recommendation is copy-pasteable; the human picks. Add one line: once the merge lands, `/quenching-specs conclude <id>` archives the spec and releases its worktree (step 8). For an `abandoned` outcome, skip this handoff and
 follow the branch-disposal path below.
 
-For `abandoned`, there is nothing to hand off toward — do not remove any worktree; frame and make
-the branch-delete offer per
+For `abandoned`, do not remove any worktree; make the branch-delete offer per
 [specs-conclude/abandoned.md](.agents/quenching/references/specs-conclude/abandoned.md)
 §The branch-delete offer, informed rather than defensive, default **keep** (taken unasked under
 `autonomous`), and record the choice and fate in the report.

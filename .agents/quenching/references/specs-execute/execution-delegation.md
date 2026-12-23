@@ -3,7 +3,7 @@
 This file owns the bounded delegation, parallelism and knowledge-boundary rules used by the
 execution loop. The verify/commit mechanics and the handoff cadence live in focused siblings.
 
-## Declared versus emergent `knowledge/`
+## Declared versus emergent `/docs/`
 
 <!-- rules -->
 
@@ -29,21 +29,23 @@ It is captured **indiscriminately**. The lines are resolved by `/quenching-specs
 discoveries stage, and the doc an emergent finding deserves is written by
 `/quenching-specs conclude` at distillation.
 
-A task that writes into `knowledge/` is not delegated — §Delegating an executor.
+A task that writes into `/docs/` is not delegated — §Delegating an executor.
 
 ## Delegating an executor — permitted, and bounded
 
 <!-- rules -->
 
-A per-task executor sub-agent (`Task`) is **permitted** when both hold:
+An executor sub-agent (`Task`) is **permitted** for a task when both hold; it is spawned per file
+or per section of tasks, never per task (§The cost of delegating, and when it inverts):
 
 - the task declares `files:` — the sub-agent gets a bounded scope, not the whole repo;
-- the task writes nothing under `knowledge/`.
+- the task writes nothing under `/docs/`.
 
-Pin it to the session model, with one exception: **the `haiku` rung, per task.** When
+Pin it to the session model, with one exception: **the `haiku` rung is a model downgrade decided
+per task, inside the one sub-agent that owns the file or the section — not a spawn per task.** When
 `specs_read(verb="estimate", spec=<id>, task=<tid>)` reports `smallTierEligible: true` — an
 executable `verify:` whose tests sit outside the task's `files:` (`oracleProtected`), nothing under
-`/docs/` or `knowledge/`, and a projected context at or under 80k — the executor may be pinned to
+`/docs/` or `knowledge/`, and a projected context at or under 80k — that task may run on
 `haiku` for ONE attempt. A failed `verify:` returns the task to the session model, which corrects on
 the diff; a second failure goes to the human. The self-review (5d) reads the diff on the session
 model before the tick. `smallTierEligible: false`, or no estimate → the session model. Judgment
@@ -62,13 +64,10 @@ never touches the spec's bookkeeping.
 
 **Permitted is not free, and the account runs the other way more often than it looks.**
 
-- **Delegate by file, or by section of tasks — never task by task.** One sub-agent that owns six
-  tasks over one file reads it once; six sub-agents read it six times.
-- **Run the four-item self-review INSIDE the sub-agent**, and have it return a verdict. A
-  sub-agent that hands its diff back for review puts the diff into the long context, which is the
-  cost the delegation was for.
-- **Where the tasks are small and the shared file is large, keep the work.** Reading once and
-  re-reading from cache is the cheaper arm, and the loop is allowed to say so.
+The cost rule has one owner, `/docs/standards/automation/context-discipline.md` §What a delegated
+executor costs: **delegate by file or by section of tasks, never task by task**, run the
+self-review inside the sub-agent, and where the tasks are small and the shared file is large, keep
+the work. This section only points to it; the permission above is the part this file owns.
 
 The delegation is a `Task`, not `context: fork` — §Tooling asides.
 
@@ -81,7 +80,7 @@ Two tasks run concurrently **only** when all three hold:
 1. a `[P]` marker was set on both **at definition time** — never inferred while executing;
 2. their declared `files:` sets are **provably disjoint** (`.agents/quenching/bin/cq specs` checks this mechanically —
    see §The `[P]` check);
-3. neither writes into `knowledge/`.
+3. neither writes into `/docs/`.
 
 Serial is the default and needs no marker. Without proven file disjunction, parallel execution
 trades wall-clock for merge conflicts and loses on both.
@@ -91,10 +90,10 @@ trades wall-clock for merge conflicts and loses on both.
 <!-- rules -->
 
 ```text
-specs_read(verb="parallel", spec=<id>, spec="[--json]")
+specs_read(verb="parallel", spec=<id>)
 ```
 
 Reports each `[P]` group and whether it is `eligible`. Exit **0** when every marked group is
-eligible, **1** when any group overlaps or lacks `files:`. **Branch on that, never on judgment**:
-a group reported ineligible runs serially, and the reason is stated in the report rather than
-argued about.
+eligible, **1** when any group overlaps or lacks `files:`, or the id is unknown, **2** when no store
+answers. **Branch on that, never on judgment**: a group not reported eligible runs serially, and
+the report says why.

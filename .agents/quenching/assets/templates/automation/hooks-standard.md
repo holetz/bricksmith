@@ -7,7 +7,7 @@ tags: [automation, hooks, performance]
 generated: { by: human:<author>, at: <ISO 8601 UTC — e.g. 2026-07-06T00:00:00Z> }
 audience: both
 authority: background   # born background; graduates to current once the surface follows it
-source: <who agreed the rule — e.g. skill-hook-new first run, team decision>
+source: <who agreed the rule — e.g. /quenching-components hook-new first run, team decision>
 maintainer: <owner>
 ---
 
@@ -17,7 +17,7 @@ A hook charges **other people's operations**: it fires on events the command tha
 it does not own, so a session-wide hook taxes every iteration in the repo — including every
 one it never helps. This repo therefore installs every hook at the **narrowest scope that
 still catches what it exists to catch**, minted by `/quenching-components hook-new` under one plan → one
-OK, inventoried (report-only) by `/quenching-components align`.
+OK, inventoried (report-only) by `/quenching-align components`.
 
 ## The scope ladder — narrowest first
 

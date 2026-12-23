@@ -1,17 +1,17 @@
-"""A team's iterations and the store's milestones, and the plan of a spec: which iteration it is
-committed to and which milestone it delivers.
+"""The store's milestones, and the plan of a spec: which milestone it delivers.
 
-`specs.iterations` and `specs.milestones` are two lists in the branch store's `quenching.json` (or
-in `.agents/quenching.json`, like every specs-axis key). An iteration is `{id, name?, team?, start,
-end, handles?: {azure}}` — a sprint or a cadence, a team's or shared when `team` is absent; a
-milestone is `{id, name?, due?, team?, handles?: {github}}` — a fixed delivery date. Dates are
-`YYYY-MM-DD` days; no hours, no capacity (spec 754 owns the forecast).
+`specs.milestones` is a list in the branch store's `quenching.json` (or in `.agents/quenching.json`,
+like every specs-axis key). A milestone is `{id, name?, due?, team?, owner?, doneWhen?, delivered?,
+handles?: {github}}` — an agreed date, outside the story/feature/epic hierarchy. Dates are `YYYY-MM-DD` days; no hours.
 
-A spec references them by two frontmatter keys, `iteration` and `milestone`. Every state here is
-derived at read time against a given day (UTC by default): nothing is written back.
+Iterations (sprints) left quenching with spec 2613: a `specs.iterations` list or an `iteration:`
+frontmatter key that remains is ignored, never refused, and `cq specs doctor` warns
+`sp-iterations-removed` (`iterations_leftover`). A spec references milestones by its `milestones`
+list; the older single `milestone` key is read too (`declared_milestones`). Every state here is derived at read time against a given day (UTC by default):
+nothing is written back.
 
-`read_iterations`/`read_milestones` never refuse: what is malformed is dropped or kept and reported
-as an issue, and `cq specs doctor` decides what each is worth."""
+`read_milestones` never refuses: what is malformed is dropped or kept and reported as an issue,
+and `cq specs doctor` decides what each is worth."""
 from __future__ import annotations
 
 import datetime as _dt
@@ -75,40 +75,6 @@ def _entries(raw, key: str, kind: str, issues: list[dict], team_ids: set[str]) -
     return kept
 
 
-def read_iterations(values: dict, teams: list[dict]) -> tuple[list[dict], list[dict]]:
-    """`(iterations, issues)` from the merged specs-axis values and the directory's teams.
-
-    A date that is no `YYYY-MM-DD` day, or an `end` before its `start`, drops both dates (the
-    iteration reads `undated`); two iterations of the same team — or two shared ones — whose
-    windows cross are reported, since a team's current iteration must be one."""
-    issues: list[dict] = []
-    items = _entries(values.get("iterations"), "iterations", "iteration", issues,
-                     {t["id"] for t in teams})
-    for item in items:
-        start, end = _day(item.get("start")), _day(item.get("end"))
-        given = [k for k in ("start", "end") if item.get(k) not in (None, "")]
-        bad = [k for k in given if not _day(item.get(k))]
-        if bad or (start and end and end < start):
-            issues.append(_issue("sp-iteration-bad-dates", "iterations",
-                                 f"iteration `{item['id']}`: "
-                                 + (f"{', '.join(bad)} is no YYYY-MM-DD day" if bad
-                                    else f"end {end} is before start {start}"),
-                                 id=item["id"]))
-            start = end = None
-        item["start"], item["end"] = start, end
-    dated = [i for i in items if i["start"] and i["end"]]
-    for n, first in enumerate(dated):
-        for second in dated[n + 1:]:
-            if first["team"] == second["team"] and first["start"] <= second["end"] \
-                    and second["start"] <= first["end"]:
-                issues.append(_issue("sp-iteration-overlap", "iterations",
-                                     f"iterations `{first['id']}` and `{second['id']}` of "
-                                     f"{'team ' + first['team'] if first['team'] else 'no team'}"
-                                     f" overlap", ids=[first["id"], second["id"]],
-                                     team=first["team"]))
-    return items, issues
-
-
 def read_milestones(values: dict, teams: list[dict]) -> tuple[list[dict], list[dict]]:
     """`(milestones, issues)`; a `due` that is no `YYYY-MM-DD` day is dropped and reported."""
     issues: list[dict] = []
@@ -121,66 +87,78 @@ def read_milestones(values: dict, teams: list[dict]) -> tuple[list[dict], list[d
                                  f"milestone `{item['id']}`: due is no YYYY-MM-DD day",
                                  id=item["id"]))
         item["due"] = due
+        delivered = _day(item.get("delivered"))
+        if item.get("delivered") not in (None, "") and not delivered:
+            issues.append(_issue("sp-milestone-bad-date", "milestones",
+                                 f"milestone `{item['id']}`: delivered is no YYYY-MM-DD day",
+                                 id=item["id"]))
+        item["delivered"] = delivered
+        item["owner"] = _text(item.get("owner"))
+        item["doneWhen"] = done_when(item.get("doneWhen"))
     return items, issues
 
 
-def iteration_state(item: dict, day: str | None = None) -> str:
-    """`undated`, `future`, `current` (start..end, inclusive) or `past` on `day`."""
-    day = day or today()
-    if not item.get("start") or not item.get("end"):
-        return "undated"
-    if day < item["start"]:
-        return "future"
-    return "past" if day > item["end"] else "current"
+def done_when(raw) -> list[dict]:
+    """`doneWhen` as `{text, done}` rows: a plain string is an open one, `[x] text` a done one."""
+    rows = []
+    for entry in raw if isinstance(raw, list) else []:
+        if isinstance(entry, dict):
+            text, done = _text(entry.get("text")), entry.get("done") is True
+        else:
+            text, done = _text(entry), False
+            if text and text[:3].lower() == "[x]":
+                text, done = text[3:].strip() or None, True
+        if text:
+            rows.append({"text": text, "done": done})
+    return rows
 
 
 def milestone_state(item: dict, day: str | None = None) -> str:
-    """`undated`, `open` (until `due`, inclusive) or `past` on `day`."""
+    """`delivered` once it has a delivery day; else `undated`, `open` (until `due`, inclusive)
+    or `past` on `day`. Every milestone not delivered still charges its due."""
     day = day or today()
+    if item.get("delivered"):
+        return "delivered"
     if not item.get("due"):
         return "undated"
     return "past" if day > item["due"] else "open"
 
 
-def current_iterations(iterations: list[dict], day: str | None = None, *,
-                       team: str | None = None, any_team: bool = False) -> list[dict]:
-    """The iterations current on `day`: of `team` (None means the shared ones), or of every
-    team with `any_team`."""
-    return [i for i in iterations if iteration_state(i, day) == "current"
-            and (any_team or i.get("team") == team)]
+def declared_milestones(fm: dict) -> list[str]:
+    """The ids of `milestones` and the older `milestone`, in that order, without repeats."""
+    raw = fm.get("milestones")
+    values = raw if isinstance(raw, list) else str(raw or "").strip("[] ").split(",")
+    result = []
+    for value in [*values, fm.get("milestone")]:
+        ident = _text(str(value).strip().strip("'\"")) if value is not None else None
+        if ident and ident not in result:
+            result.append(ident)
+    return result
 
 
-def spec_plan(info: dict, cfg: dict, day: str | None = None) -> dict:
-    """The spec's plan: `{iteration, iterationStart, iterationEnd, iterationState,
-    iterationTeam, milestone, milestoneDue}`. A key naming nothing the config declares keeps
-    its id and leaves the rest null. `milestoneDue` is where a `due` (spec 758) may come from."""
-    fm = info.get("frontmatter") or {}
-    it_id, ms_id = _text(fm.get("iteration")), _text(fm.get("milestone"))
-    it = next((i for i in cfg.get("iterations") or [] if i["id"] == it_id), None)
-    ms = next((m for m in cfg.get("milestones") or [] if m["id"] == ms_id), None)
-    return {"iteration": it_id,
-            "iterationStart": it["start"] if it else None,
-            "iterationEnd": it["end"] if it else None,
-            "iterationState": iteration_state(it, day) if it else None,
-            "iterationTeam": it.get("team") if it else None,
-            "milestone": ms_id,
-            "milestoneDue": ms["due"] if ms else None}
+def nearest_milestone(ids, cfg: dict) -> dict | None:
+    """The not-delivered dated milestone among `ids` with the earliest due, or None."""
+    held = [m for m in cfg.get("milestones") or []
+            if m["id"] in ids and m.get("due") and not m.get("delivered")]
+    return min(held, key=lambda m: (m["due"], m["id"]), default=None)
 
 
-CURRENT = "@current"
+def spec_plan(info: dict, cfg: dict, day: str | None = None, scope=None) -> dict:
+    """The spec's plan: `{milestones, milestone, milestoneDue}`. `milestones` is what the spec
+    declares; `milestone` is the one that defines its due (with `scope`, a `ScopeIndex`, that may
+    be one it serves only through a feature, an epic or a dependency), else the first declared.
+    `day` is kept for the callers' signature; a milestone's due needs none."""
+    declared = declared_milestones(info.get("frontmatter") or {})
+    reach = scope.for_spec(info.get("id")) if scope else {}
+    nearest = nearest_milestone(set(declared) | set(reach), cfg)
+    return {"milestones": declared,
+            "milestone": nearest["id"] if nearest else (declared[0] if declared else None),
+            "milestoneDue": nearest["due"] if nearest else None}
 
 
-def plan_matches(plan: dict, *, iteration: str | None = None, milestone: str | None = None,
-                 current_ids: set[str] | frozenset = frozenset()) -> bool:
-    """The one filter rule `list` and the MCP share: `iteration` compares the stored id,
-    `@current` matches any id in `current_ids`; `milestone` compares the stored id."""
-    if iteration is not None:
-        if iteration == CURRENT:
-            if plan["iteration"] not in current_ids:
-                return False
-        elif plan["iteration"] != iteration:
-            return False
-    return milestone is None or plan["milestone"] == milestone
+def iterations_leftover(values: dict) -> bool:
+    """Whether the merged specs-axis values still declare `specs.iterations` (spec 2613)."""
+    return values.get("iterations") is not None
 
 
 def _handles(items: list[dict], provider: str) -> dict:
@@ -188,23 +166,17 @@ def _handles(items: list[dict], provider: str) -> dict:
             for i in items if isinstance(i.get("handles"), dict)}
 
 
-def azure_iteration_paths(iterations: list[dict]) -> dict[str, str]:
-    """`{iteration id: Azure iteration path}` for the iterations declaring `handles.azure`."""
-    return {k: v.strip() for k, v in _handles(iterations, "azure").items() if _text(v)}
-
-
 def github_milestone_numbers(milestones: list[dict]) -> dict[str, int]:
     """`{milestone id: GitHub milestone number}` for the milestones declaring a positive
-    integer `handles.github`; anything else maps to nothing rather than to a guess."""
-    return {k: v for k, v in _handles(milestones, "github").items()
+    integer `handles.github`; anything else maps to nothing rather than to a guess. The order is
+    the precedence `native_milestone` picks by: open before delivered, then the earliest due."""
+    ordered = sorted(milestones, key=lambda m: (bool(m.get("delivered")), m.get("due") or "9999"))
+    return {k: v for k, v in _handles(ordered, "github").items()
             if isinstance(v, int) and not isinstance(v, bool) and v > 0}
 
 
-def native_iteration_path(fm: dict, paths: dict[str, str]) -> str | None:
-    """The Azure iteration path the spec's `iteration` maps to, or None."""
-    return paths.get(_text(fm.get("iteration")) or "")
-
-
 def native_milestone(fm: dict, numbers: dict[str, int]) -> int | None:
-    """The GitHub milestone number the spec's `milestone` maps to, or None."""
-    return numbers.get(_text(fm.get("milestone")) or "")
+    """The provider takes one milestone per item: the number of the declared one that defines
+    the due, or None."""
+    declared = set(declared_milestones(fm))
+    return next((number for ident, number in numbers.items() if ident in declared), None)

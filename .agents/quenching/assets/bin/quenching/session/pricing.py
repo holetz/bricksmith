@@ -1,5 +1,4 @@
-"""The model price table quenching owns, read by `cq components session cost|cache --usd` and
-copied, generated, into the `quenching-cache` plugin (`integrations/claude-cache/hooks/prices.ts`).
+"""The model price table quenching owns, read by `cq components session cost|cache --usd`.
 
 `pricing.json` is the one source. It holds Anthropic list prices per million tokens for input and
 cache reads, keyed by exact `family-version` (`opus-5-5`), plus the multipliers every model shares:

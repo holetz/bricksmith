@@ -266,8 +266,8 @@ def _merge_mcpjson(doc: dict, wanted: bool, recorded: bool, out: Merged) -> None
 def _merge_permissions(doc: dict, wanted: list[str] | None, recorded: list[str],
                        out: Merged) -> None:
     """Append the access rules to `permissions.allow`, and take out only the ones a past deploy
-    wrote: the list is the user's, the deny/ask entries are never touched, and a rule already
-    there is theirs unless an earlier deploy recorded it."""
+    wrote and this one no longer wants: the list is the user's, the deny/ask entries are never
+    touched, and a rule already there is theirs unless an earlier deploy recorded it."""
     current = doc.get("permissions")
     if current is None:
         current = {}
@@ -286,6 +286,7 @@ def _merge_permissions(doc: dict, wanted: list[str] | None, recorded: list[str],
             else:
                 current.pop("allow", None)
     else:
+        allow = [rule for rule in allow if rule in wanted or rule not in recorded]
         for rule in wanted:
             if rule not in allow:
                 allow.append(rule)
@@ -294,6 +295,8 @@ def _merge_permissions(doc: dict, wanted: list[str] | None, recorded: list[str],
                 out.permissions.append(rule)
         if allow:
             current["allow"] = allow
+        else:
+            current.pop("allow", None)
     if current:
         doc["permissions"] = current
     else:

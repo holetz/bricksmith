@@ -8,7 +8,7 @@ import re
 
 from quenching.specs.parse.refs import member_key
 from quenching.specs.parse.sections import parse_sections
-from quenching.specs.parse.text import HEADING_RE, mask_comments
+from quenching.specs.parse.text import FENCE_RE, HEADING_RE, mask_comments
 
 
 # `- [ ]` / `- [x]` / `- [!]` — the third is a BLOCKED task, visible and human-legible,
@@ -23,8 +23,30 @@ AFTER_RE = re.compile(r"(?:^|\s)—\s*after\s*:\s*([^—]*?)\s*(?=—|$)", re.IG
 # Everything from the first reserved tail (`— spec:`, `— after:`, `— blocked:`,
 # `— descoped:`) on, which is metadata rather than the item's title.
 TAIL_RE = re.compile(r"\s—\s*(?:spec|after|blocked|descoped)\s*:.*$", re.IGNORECASE)
-CHECKBOX_LOOSE_RE = re.compile(r"^\s*-\s*\[.*?\]")   # looks like a checkbox (malformed detection)
+# `— files: a, b — verify: cmd` written on the checkbox line itself. A value runs to the next
+# reserved tail marker or the end of the line; an indented line of the same key wins.
+# ANY `— <key>:` ends a value (artifacts.md: "up to the next `— <key>:` marker"): the six reserved
+# keys in either case, or a lowercase word with hyphens.
+INLINE_META_RE = re.compile(
+    r"\s—\s*((?i:files|verify|spec|after|blocked|descoped)|[a-z][a-z-]*)\s*:\s*")
+# A list marker followed by a task box, in any spelling. A line that matches this and not
+# `CHECKBOX_RE` is a task no counter reads: another marker (`* [ ] x`), an empty or padded box
+# (`- [] x`, `- [  ] x`), a missing space (`-[ ] x`, `- [ ]x`) or a box with no title. The box
+# holds nothing but spaces and one state; `[x](u)` and `[x][ref]` are links, `*[x]*` is emphasis.
+TASK_BOX_RE = re.compile(
+    r"^\s*(?!\*\[[^\]]*\]\*)(?:[-*+]|\d{1,9}[.)])\s*\[\s*[xX!]?\s*\](?![(\[])")
+LIST_ITEM_RE = re.compile(r"(?P<marker>[-*+]|\d{1,9}[.)])(?P<gap>\s+|$)")
+# A fence at any indent, or opened on a list item's own line (`  - ```). A backtick fence carries
+# no backtick after the mark: that is inline code.
+ITEM_FENCE_RE = re.compile(
+    r"^\s*(?:(?:[-*+]|\d{1,9}[.)])\s+)*(?P<mark>`{3,}(?=[^`]*$)|~{3,})")
+MALFORMED_TASK_REMEDY = ("write each task as `- [ ] <id> <title>`: replace the list marker with `- `, "
+                         "put one space, `x` or `!` in the box and a space after it; an example goes "
+                         "in a closed fence, indented at least as far as the fence")
 TASK_ID_RE = re.compile(r"^(\d+(?:\.\d+)*)\b")
+# A composite's spec-item label (`S1`, `S2`…) written at the head of a TASK item. The label is
+# reserved for `— spec:` items; on a task it hides the id the commit subjects carry.
+SPEC_LABEL_RE = re.compile(r"^S\d+\b")
 TASK_META_KEYS = ("files", "pattern", "cwd", "verify", "constraint", "subject", "commit")
 TASK_META_RE = re.compile(rf"^\s+(-\s+)?({'|'.join(TASK_META_KEYS)})\s*:\s*(.+?)\s*$",
                           re.IGNORECASE)
@@ -55,6 +77,70 @@ PARALLEL_RE = re.compile(r"^\[P\](?:\s|$)")
 # the arrow is the whole payload; `->` is accepted for a keyboard without the arrow.
 DROPPED_RE = re.compile(r"\(\s*dropped\s*(?:→|->)\s*(\d+(?:\.\d+)*)\s*\)", re.IGNORECASE)
 BLOCKED_REASON_RE = re.compile(r"—\s*blocked\s*:\s*(.+?)\s*$", re.IGNORECASE)
+# The suffix `task --descope` writes: the task was closed out of scope, its reason in `## Outcome`.
+DESCOPED_RE = re.compile(r"—\s*descoped\s*:", re.IGNORECASE)
+
+
+FILES_QUOTES = "\"'`"
+_QUOTED_ENTRY_RE = re.compile(r"^([\"'`])(.*)\1(\s*\([^()]*\))?$")
+
+
+def _unquote(entry: str) -> str:
+    """`"a.py"`, `'a.py'` or `` `a.py` `` → `a.py`, the annotation kept: `"a.py" (new)` →
+    `a.py (new)`. Only a quote that wraps the whole path is removed."""
+    m = _QUOTED_ENTRY_RE.match(entry)
+    if not m:
+        return entry
+    return m.group(2).strip() + (" " + m.group(3).strip() if m.group(3) else "")
+
+
+def files_unreadable(entry: str) -> str | None:
+    """Why one parsed `files:` entry cannot be read as a path, or None.
+
+    What `_split_files` could not normalise is left here: a `[` or `]` without its pair (a
+    list bracket the line did not close) or a quote at either end. `app/[id].tsx` is
+    balanced and reads as a path."""
+    if entry.count("[") != entry.count("]"):
+        return "an unpaired `[` or `]`"
+    path = FILES_ANNOTATION_RE.sub("", entry)
+    if path[:1] in FILES_QUOTES or path[-1:] in FILES_QUOTES:
+        return "a stray quote"
+    return None
+
+
+def verify_pipe_masked(verify: str | None) -> str | None:
+    """Why a task's `verify:` hides its own exit behind a pipe, or None.
+
+    A pipeline returns the last stage's exit, so `make test | tail -1` is green over a red
+    suite (spec 750's commit 397b23e). A single `|` outside quotes and outside `||` is a
+    pipe; `pipefail` or `PIPESTATUS` anywhere in the command is the declared way to read the
+    exit that matters, and quoted alternations (`grep -E 'a|b'`) are not pipes. Static and
+    conservative on purpose: heredocs and `$(…)` are not parsed."""
+    if not verify:
+        return None
+    if "pipefail" in verify or "PIPESTATUS" in verify:
+        return None
+    quote = None
+    i = 0
+    while i < len(verify):
+        ch = verify[i]
+        if quote:
+            if ch == "\\" and quote == '"':
+                i += 1
+            elif ch == quote:
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "\\":
+            i += 1
+        elif ch == "|":
+            if verify[i + 1:i + 2] == "|":
+                i += 1
+            else:
+                return ("a pipe returns the last stage's exit, so the `verify:` can be green "
+                        "over a red command")
+        i += 1
+    return None
 
 
 def _split_files(val: str) -> list[str]:
@@ -62,7 +148,19 @@ def _split_files(val: str) -> list[str]:
     entry, so a comment like `a.md (descartável, revertido ao fim)` reads as ONE path
     instead of two invented ones the executor could not tell from real paths. Depth is
     tracked, never counted: an unbalanced `(` simply keeps the rest of the line one
-    entry. Stdlib-only."""
+    entry. Stdlib-only.
+
+    The list form `[a, b]` is read too: a value wrapped whole in `[` `]` loses them before
+    the split, and each entry loses the quotes that wrap it (`"a"`, `'a'`, `` `a` ``).
+    Without it the first path carried the `[` and the last the `]`. What still cannot be
+    read is reported by `files_unreadable`."""
+    val = val.strip()
+    if val.startswith("[") and val.endswith("]"):
+        val = val[1:-1]
+    return [_unquote(e) for e in _split_paren(val)]
+
+
+def _split_paren(val: str) -> list[str]:
     out: list[str] = []
     depth = 0
     start = 0
@@ -122,6 +220,27 @@ def is_operational(files: list[str]) -> bool:
     verifier's scope union — the one guard that makes the annotation safe — so the
     declaration is either the annotation alone or plain paths."""
     return len(files) == 1 and bool(operational_entries(files))
+
+
+def _inline_meta(body: str) -> dict[str, str]:
+    marks = list(INLINE_META_RE.finditer(body))
+    # What follows `— descoped:` / `— blocked:` is the REASON, written after approval by the task
+    # verbs: never contract, so a `files:`/`verify:` there (a forged or an already-saved one) is
+    # not read.
+    for n, m in enumerate(marks):
+        if m.group(1).lower() in ("blocked", "descoped"):
+            marks = marks[:n + 1]
+            break
+    found: dict[str, str] = {}
+    for n, m in enumerate(marks):
+        key = m.group(1).lower()
+        if key not in ("files", "verify") or key in found:
+            continue
+        end = marks[n + 1].start() if n + 1 < len(marks) else len(body)
+        val = body[m.end():end].strip()
+        if val:
+            found[key] = val
+    return found
 
 
 def parse_tasks(text: str) -> list[dict]:
@@ -212,6 +331,12 @@ def parse_tasks(text: str) -> list[dict]:
             # This arm is why the dispatch is exhaustive rather than an `else: verify = val`:
             # under the open form, a `constraint:` line following `verify:` overwrote it, and
             # the loop would have run that prose as the task's shell command.
+        if kind == "task":
+            inline = _inline_meta(body)
+            if "files" in inline and not files:
+                files = _split_files(inline["files"])
+            if "verify" in inline and verify is None:
+                verify = inline["verify"]
         operational = is_operational(files)
         dropped_m = DROPPED_RE.search(body)
         out.append({
@@ -241,6 +366,7 @@ def parse_tasks(text: str) -> list[dict]:
             "files": [] if operational else files,
             "operational": operational,
             "dropped": dropped_m.group(1) if dropped_m else None,
+            "descoped": bool(DESCOPED_RE.search(body)),
             "pattern": pattern,
             "cwd": cwd,
             "verify": verify,
@@ -273,8 +399,155 @@ def parse_tasks(text: str) -> list[dict]:
     return out
 
 
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _open_items(line: str, items: list[int]) -> list[int]:
+    """The content columns of the list items open after `line`, given those open before it. A
+    marker four columns or more inside its container is text, not an item."""
+    at = _indent(line)
+    items = [n for n in items if n <= at]
+    while (m := LIST_ITEM_RE.match(line, at)) and at - (items[-1] if items else 0) < 4:
+        gap = len(m.group("gap"))
+        at = m.end("marker") + (gap if 0 < gap < 5 and m.end() < len(line) else 1)
+        items.append(at)
+    return items
+
+
+def _fence_end(lines: list[str], at: int, items: list[int]) -> tuple[int, bool] | None:
+    """Where the fence opened at `lines[at]` stops: the index of the next line to read, and
+    whether the lines before it are an example. None when the line opens no fence. `items` holds
+    the content columns of the list items open above it.
+
+    Within three spaces `FENCE_RE` decides, the rule `parse_sections` holds. Deeper, or on a list
+    item's own line, a line indented less than the opening mark, other than a closing mark, makes
+    the fence hide nothing."""
+    if m := FENCE_RE.match(lines[at]):
+        mark = m.group(1)
+        if not ITEM_FENCE_RE.match(lines[at]):      # inline code
+            return at + 1, False
+        for i in range(at + 1, len(lines)):
+            m = FENCE_RE.match(lines[i])
+            if m and m.group(1)[0] == mark[0] and len(m.group(1)) >= len(mark):
+                return i + 1, True
+        return at + 1, False
+    m = ITEM_FENCE_RE.match(lines[at])
+    if not m:
+        return None
+    mark, opening = m.group("mark"), m.start("mark")
+    inner = _open_items(lines[at], items)
+    column = max((n for n in inner if n <= opening), default=0)
+    # Four columns or more inside its item, markdown reads the mark as text: the lines under it
+    # are text too, up to one that reaches an item still open deeper than the line.
+    is_text = opening - column > 3
+    start = _indent(lines[at])
+    deeper = min((n for n in items if n > start), default=None) if is_text else None
+    example = True
+    for i in range(at + 1, len(lines)):
+        line, indent = lines[i].strip(), _indent(lines[i])
+        if not line:
+            continue
+        if len(line) >= len(mark) and not line.strip(mark[0]):
+            if is_text or indent < column:
+                # A mark that markdown reads as a new opening is read again as one.
+                return i + (indent - column > 3), example
+            if indent - column <= 3:
+                return i + 1, example
+        if indent < opening or (deeper is not None and indent >= deeper):
+            example = False
+            if is_text:
+                return at + 1, False
+        if indent < column:
+            return i, False
+    return (at + 1 if is_text else len(lines)), False
+
+
+def _section_fenced(lines: list[str]) -> set[int]:
+    """The indexes `parse_sections` reads inside a fence: `FENCE_RE` marks alone, in order."""
+    out: set[int] = set()
+    fence: str | None = None
+    for i, line in enumerate(lines):
+        if m := FENCE_RE.match(line):
+            mark = m.group(1)
+            if fence is None:
+                fence = mark
+            elif mark[0] == fence[0] and len(mark) >= len(fence):
+                fence = None
+        elif fence is not None:
+            out.add(i)
+    return out
+
+
+def malformed_tasks(text: str) -> list[dict]:
+    """The `## Tasks` lines of a spec document that carry a task box the grammar does not
+    read, as `{line, text}` with a 1-based document line. `parse_tasks` skips every one, so
+    each reader that reports work as finished asks this first. A commented example is not a
+    task, nor one in a closed fence at any indent; a fence never closed hides nothing."""
+    tasks = parse_sections(mask_comments(text), compute_filled=False).get("Tasks")
+    if not tasks:
+        return []
+    lines, first = [ln.expandtabs(4) for ln in tasks["lines"]], tasks["lineno"] + 2
+    out: list[dict] = []
+    fenced = _section_fenced(lines)
+    items: list[int] = []
+    i = 0
+    while i < len(lines):
+        end, example = _fence_end(lines, i, items) or (i + 1, False)
+        # A fence within three spaces hides only what the section parser also reads as fenced.
+        hidden = fenced if FENCE_RE.match(lines[i]) else range(i, end)
+        out += [{"line": first + n, "text": tasks["lines"][n].strip()} for n in range(i, end)
+                if not (example and n in hidden)
+                and TASK_BOX_RE.match(lines[n]) and not CHECKBOX_RE.match(lines[n])]
+        if lines[i].strip():
+            items = _open_items(lines[i], items)
+        i = end
+    return out
+
+
+def malformed_tasks_error(info: dict, refused: str) -> dict | None:
+    """The refusal a verb answers with while `info` holds a malformed task, or None."""
+    bad = malformed_tasks(info["text"])
+    if not bad:
+        return None
+    named = "; ".join(f"line {t['line']}: `{t['text']}`" for t in bad)
+    return {"code": "sp-task-malformed", "exit": 2, "id": info.get("id"), "malformedTasks": bad,
+            "message": f"{refused} — {len(bad)} line(s) of ## Tasks carry a task box "
+                       f"not written as `- [ ] `, so they are not read as tasks ({named}); "
+                       f"{MALFORMED_TASK_REMEDY}"}
+
+
+def spec_label_tasks(tasks: list[dict]) -> list[dict]:
+    """The task items of a spec with NO member that are written as `S<n> …`: the shape reserved
+    for a composite's spec items. The parser reads the item as a task with no id, so `next`
+    returns no task and `task --check 1.1` refuses it. A spec with at least one `— spec:` item
+    is a composite and is not judged here."""
+    if any(t["kind"] == "link" for t in tasks):
+        return []
+    return [t for t in tasks if t["kind"] == "task" and t["id"] is None
+            and SPEC_LABEL_RE.match(t["text"])]
+
+
 def task_progress(tasks: list[dict]) -> tuple[int, int, int]:
     """(checked, blocked, total)."""
     return (sum(1 for t in tasks if t["checked"]),
             sum(1 for t in tasks if t["blocked"]),
             len(tasks))
+
+
+def spec_progress(info: dict) -> tuple[int, int, int]:
+    """`task_progress` of a whole spec: each malformed line counts in the total as not done, so no
+    reader of the count calls the spec complete over it."""
+    checked, blocked, total = task_progress(info.get("tasks") or [])
+    return checked, blocked, total + len(info.get("malformed") or [])
+
+
+def malformed_lines(info: dict) -> list[str]:
+    """One reason per malformed task line of an open spec, naming the line."""
+    return [f"sp-task-malformed: line {t['line']} `{t['text']}` is not read as a task"
+            for t in info.get("malformed") or []]
+
+
+def malformed_field(info: dict) -> dict:
+    """`{"malformedTasks": [...]}` for a payload, or `{}` when there is none to name."""
+    return {"malformedTasks": info["malformed"]} if info.get("malformed") else {}

@@ -11,16 +11,16 @@
 
   "frontmatter": {
     "required": ["title", "date"],
-    "optional": ["verification", "card", "priority", "refined", "approved", "branch", "pr", "reviewed", "merge", "buildCost", "run", "swept", "outcome", "workItemType", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "classOfService", "due", "costOfDelay"],
+    "optional": ["verification", "card", "priority", "refined", "approved", "branch", "pr", "reviewed", "merge", "buildCost", "run", "swept", "released", "testCost", "integrationDecision", "outcome", "workItemType", "level", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "milestones", "classOfService", "due", "costOfDelay"],
     "verification": ["per-task", "per-section", "end-of-plan"],
     "outcome": ["done", "abandoned"],
 
     "records": {
       "card": {
-        "fields": ["number"],
+        "fields": ["number", "provider"],
         "writtenBy": "create",
         "writeOnce": true,
-        "why": "the tracker card a git-store spec projects onto, when its number is not the spec id: the card is created first and its number is the id, but a number the store already holds (a legacy archived spec) cannot be the id, so the spec takes the counter's next free id and the card number is kept here. Absent, the card number is the spec id. No derivation recovers it: the tracker never wrote the spec id anywhere the store reads."
+        "why": "the tracker card a git-store spec projects onto, when its number is not the spec id: the card is created first and its number is the id, but a number the store already holds (a legacy archived spec) cannot be the id, so the spec takes the counter's next free id and the card number is kept here. Since the capture stamps it for every spec that creates a card, it also carries the `provider` that created the item: it is the proof `specs status` reads as `item` for `Closes #<n>` / `work_item`. Absent (a spec captured before this, or with the card off), the card number is the spec id and no item is claimed. No derivation recovers it: the tracker never wrote the spec id anywhere the store reads."
       },
       "priority": {
         "fields": ["level", "criticality", "complexity", "date"],
@@ -76,7 +76,7 @@
         "writtenBy": "git:merge",
         "writeOnce": true,
         "label": "spec:merged",
-        "why": "the strategy was a choice and the subject names the merge it produced. The subject is known BEFORE the merge, so the record is stamped on the work branch and the merge is the last action of `git:merge`'s own run — nothing is written to the base after it. Under `rebase` and `fast-forward` no merge commit exists, so the subject is an explicit none. A spec archived before this change carries `{strategy, commit}` and is read as-is, never backfilled: a recorded sha describes a commit that exists. `pr:` is optional and absent on every local merge; `gh pr merge --merge|--squash|--rebase` maps onto three of the four strategies, so `pr:` under `fast-forward` — which has no `gh` equivalent — is refused. `specs:conclude` never stamps this record; it stops before the merge and names `git:merge` in its own handoff."
+        "why": "the strategy was a choice and the subject names the merge it produced. It is stamped AFTER the merge is confirmed, in the spec store and never on the base: stamped earlier, a run that stops in between records a merge that never happened. `promote` and `reconcile` check it against the git and refuse one the git contradicts (`sp-not-merged`). Under `rebase` and `fast-forward` no merge commit exists, so the subject is an explicit none. A spec archived before this change carries `{strategy, commit}` and is read as-is, never backfilled: a recorded sha describes a commit that exists. `pr:` is optional and absent on every local merge; `gh pr merge --merge|--squash|--rebase` maps onto three of the four strategies, so `pr:` under `fast-forward` — which has no `gh` equivalent — is refused. `specs:conclude` never stamps this record; it stops before the merge and names `git:merge` in its own handoff."
       },
       "buildCost": {
         "fields": ["status", "date", "source", "measurements", "reason"],
@@ -99,6 +99,28 @@
         "writtenBy": "conclude",
         "writeOnce": false,
         "why": "the proof that conclude's step 6 sweep ran (spec 663): an autonomous conclude once left three automation defects as loose Discoveries and archived the spec, and nothing could see it. captured is the comma-separated ids of the specs the sweep created, or none; declined is how many candidates it turned down, each with its reason on a `declined:` line of ## Discoveries. `promote --to archive --outcome done` refuses `sp-unswept` (not waived by --force) a spec approved by orchestrator-forced on or after 2026-11-30 that carries no swept; an empty sweep is `captured=none`, `declined=0`."
+      },
+      "released": {
+        "fields": ["date", "version"],
+        "writtenBy": "git:promote",
+        "writeOnce": false,
+        "why": "the day the spec reached production, which is the release branch (spec 2594): `/quenching-git promote` stamps it on every spec the promote PR carried, once the PR merged. `cq specs flow` reads it for the lead time from capture to production and for the specs done in the integration branch and still awaiting the promote; nothing derived from it is stored. `version` is the release that carried it (spec 2613): `cq specs release <X.Y.Z>`, after the tag, writes it into every `released` that names none, idempotently and never over a version already written; the portal's delivery badge reads it. A target without `/release` keeps `released` without `version`."
+      },
+      "testCost": {
+        "fields": ["currency", "threshold", "estimated", "actual", "cuts", "verdict", "by", "date"],
+        "verdict": {"levels": ["pass", "stop", "unknown"]},
+        "by": {"levels": ["human", "human-in-context", "session"]},
+        "writtenBy": "git:release",
+        "writeOnce": false,
+        "why": "the summary of the test-cost gate on the spec that conducts a release (spec 2697): currency and threshold as declared in `specs.release.testCost`, the estimated total of the list the human approved, the actual total once known, how many tests were cut, the gate's verdict (`unknown` never passes) and who decided. It is rewritten because the actual cost arrives after the estimate. The per-test table (estimated, actual, cut, covers) is the `test-cost.json` artifact beside the spec, never a JSON string here. `cq specs test-cost` writes neither: `/quenching-git release` stamps both after the human's answer."
+      },
+      "integrationDecision": {
+        "fields": ["decision", "until", "by", "date"],
+        "decision": {"levels": ["include", "revert", "defer"]},
+        "by": {"levels": ["human", "human-in-context", "session"]},
+        "writtenBy": "po, or git:revert",
+        "writeOnce": false,
+        "why": "what a human decided about a spec that stayed on the integration branch past `specs.release.maxAgeDays` (spec 2700): `include` puts it in the next release and keeps it in the alert until `released`; `revert` takes it out of the alert, the revert itself being `/quenching-git revert spec:<id>`'s; `defer` silences the alert through `until`, after which it comes back. It is rewritten because a deferral expires and a decision changes; each write stays in the activity feed."
       },
       "costOfDelay": {
         "fields": ["business", "time", "risk", "size", "date"],

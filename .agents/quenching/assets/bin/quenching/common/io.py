@@ -4,8 +4,10 @@ through, and the read that treats an unreadable file as absence.
 Moved verbatim out of the pre-refactor specs script."""
 from __future__ import annotations
 
+import difflib
 import os
 import pathlib
+import re
 import tempfile
 
 
@@ -14,6 +16,31 @@ def read_text(path: str) -> str | None:
         return pathlib.Path(path).read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return None
+
+
+def keep_eol(path: str | pathlib.Path, text: str) -> str:
+    """`text` (LF) with the line endings the file at `path` has now; write it with `newline=""`.
+
+    An unchanged line keeps its own ending and a new one takes the predominant one, so an edit of
+    one line is a diff of one line. Only endings differ from `text`, never its content."""
+    try:
+        raw = pathlib.Path(path).read_bytes().decode("utf-8")
+    except OSError:
+        return text
+    if "\r\n" not in raw:
+        return text
+    if not re.search(r"(?<!\r)\n", raw):
+        return text.replace("\n", "\r\n")
+    from quenching.deploy.keep import eol_of   # local: the deploy package imports this module
+    old, new = raw.split("\n"), text.split("\n")
+    ends = [eol_of(raw)] * (len(new) - 1) + [""]
+    matcher = difflib.SequenceMatcher(None, [line.removesuffix("\r") for line in old], new,
+                                      autojunk=False)
+    for start, at, size in matcher.get_matching_blocks():
+        for step in range(size):
+            if start + step < len(old) - 1 and at + step < len(new) - 1:
+                ends[at + step] = "\r\n" if old[start + step].endswith("\r") else "\n"
+    return "".join(line + end for line, end in zip(new, ends))
 
 
 def write_text(path: str, text: str) -> None:

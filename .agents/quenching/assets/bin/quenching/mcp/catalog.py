@@ -28,6 +28,7 @@ import sys
 from importlib.machinery import SourceFileLoader
 from typing import NamedTuple
 
+from quenching.common.output import CliHelp
 from quenching.mcp import server
 from quenching.mcp.server import ToolArgs
 
@@ -55,6 +56,7 @@ class Row(NamedTuple):
     destructive: bool = False
     hidden: frozenset = frozenset()   # parser dests the tool never publishes
     open_world: bool = False          # a read row whose verb reads the remote: `openWorldHint`
+    source: str | None = None         # the dest the tool requires: the CLI's default is stdin
 
 
 def _rows(pillar: str, cls: str, *paths: str) -> dict[str, Row]:
@@ -64,23 +66,39 @@ def _rows(pillar: str, cls: str, *paths: str) -> dict[str, Row]:
 
 CATALOG: dict[str, Row] = {
     **_rows("components", "read", "read", "lint", "doctor", "session list", "session digest",
-            "session cost", "session cache", "session context", "session live"),
+            "session cost", "session cache", "session context", "session live", "session memory"),
     **_rows("components", "write", "registry reindex"),
     # Reads the target and builds its `ciclo` fixture in the temp area: nothing lands in the target.
     **_rows("components", "read", "bench"),
     **_rows("knowledge", "read", "validate", "status"),
-    **_rows("knowledge", "write", "site-source", "project", "nav", "listing"),
+    **_rows("knowledge", "write", "project", "listing"),
     **_rows("git", "read", "base", "state", "conventions", "history log", "history show",
             "history diff", "audit", "stale", "pr probe", "pr view", "pr checks"),
     # `--probe-claims` writes a ref to the remote: a read grant never reaches it.
     "git_preflight": Row("git", ("preflight",), "read", False, frozenset({"probe_claims"})),
-    **_rows("git", "write", "commit", "worktree link", "worktree add", "specs"),
+    **_rows("git", "write", "commit", "worktree link", "worktree add", "specs", "workarea"),
     **_rows("git", "external", "push", "pr create", "pr record"),
     # `spec` stamps the `merge` record once the PR merged, as the CLI's `--spec` does: the
     # record is not a gated decision (the approval already covers the close-out).
     "git_pr_merge": Row("git", ("pr", "merge"), "external", True),
     "git_worktree_retire": Row("git", ("worktree", "retire"), "write", True),
     "git_prune": Row("git", ("prune",), "external", True),
+    # The release notes (spec 2630): `draft --write` and `tag` write the checkout, `publish` the provider.
+    **_rows("git", "write", "release draft", "release tag"),
+    **_rows("git", "external", "release publish"),
+    # Where a release stands (spec 2701): it fetches the remote and reads the store.
+    "git_release_status": Row("git", ("release", "status"), "read", open_world=True),
+    # The selective promotion (spec 2696): the inventory reads the fetched refs, nothing remote.
+    **_rows("git", "read", "inventory"),
+    # A hotfix's preflight commands, listed for the agent; the primary brought back by PR (spec 2699).
+    **_rows("git", "read", "hotfix-checks"),
+    **_rows("git", "external", "back-merge"),
+    # Cuts and fills the promotion branch in the checkout; the push stays `git_external`'s.
+    **_rows("git", "write", "promotion-branch"),
+    # The release window (spec 2698) is a ref of the `origin`: opening and closing it are pushes.
+    **_rows("git", "external", "window open", "window close"),
+    "git_window_show": Row("git", ("window", "show"), "read", open_world=True),
+    "git_window_check": Row("git", ("window", "check"), "read", open_world=True),
     **_rows("config", "read", "show", "check", "host"),
     **_rows("config", "write", "init"),
     **_rows("ops", "read", "doctor", "status"),
@@ -106,19 +124,23 @@ CATALOG: dict[str, Row] = {
     # Who answers for a spec and where it sits (spec 752).
     **_rows("specs", "write", "team", "area", "owner", "assignees"),
     **_rows("specs", "read", "areas"),
-    # Which iteration a spec is committed to and which milestone it delivers (spec 753).
-    **_rows("specs", "write", "iteration", "milestone"),
-    **_rows("specs", "read", "iterations", "milestones"),
+    # Which milestone a spec delivers (spec 753); iterations left with spec 2613.
+    **_rows("specs", "write", "milestone", "milestone-set"),
+    # The declared epic (spec 2756).
+    **_rows("specs", "write", "level"),
+    **_rows("specs", "read", "milestones"),
     # The class of service and the committed due date (spec 758).
     **_rows("specs", "write", "service", "due"),
     **_rows("specs", "read", "rank"),
     # Flow metrics and the probabilistic forecast over the store's history (spec 754).
-    **_rows("specs", "read", "flow", "forecast", "capacity"),
+    **_rows("specs", "read", "flow", "forecast"),
     # The chat context: one bounded snapshot over the reads above (spec 757).
     **_rows("specs", "read", "context"),
     # `--out` would write a file from a read tool: the artifact comes back in the payload.
     "specs_artifact_read": Row("specs", ("artifact", "read"), "read", hidden=frozenset({"out"})),
-    **_rows("specs", "write", "reconcile", "tags", "verification", "artifact write"),
+    **_rows("specs", "write", "reconcile", "tags", "verification"),
+    # A call has no stdin: without its source the verb would store an empty text.
+    "specs_artifact_write": Row("specs", ("artifact", "write"), "write", source="from_path"),
     # `--push` would publish from a write tool: publishing stays `specs_push`'s.
     "specs_handoff_write": Row("specs", ("handoff", "write"), "write",
                                hidden=frozenset({"push"})),
@@ -135,7 +157,8 @@ CATALOG: dict[str, Row] = {
     **_rows("ops", "read", "inventory"),
     **_rows("proof", "read", "inventory"),
     **_rows("design", "write", "align", "genre new"),
-    **_rows("security", "read", "leak"),
+    # `--pre-push` reads the commits from stdin: a call has none, and the scan of nothing is clean.
+    "security_leak": Row("security", ("leak",), "read", hidden=frozenset({"pre_push"})),
     # The verbs `references/**` cites beyond the skill and agent bodies.
     **_rows("specs", "read", "doctor", "schedule"),
     **_rows("specs", "write", "title", "depends"),
@@ -145,6 +168,9 @@ CATALOG: dict[str, Row] = {
     "specs_claim_list": Row("specs", ("claim", "list"), "read", open_world=True),
     **_rows("specs", "external", "claim acquire", "claim renew"),
     "specs_claim_release": Row("specs", ("claim", "release"), "external", True),
+    # The test-cost gate (spec 2697) runs the target's estimator, which may reach its cluster;
+    # it writes nothing, the record and the artifact are the release flow's.
+    **_rows("specs", "external", "test-cost"),
 }
 
 
@@ -185,6 +211,7 @@ class Verb(NamedTuple):
     fixed: dict[str, str]        # positional dest -> the value the verb path fills in
     help: str
     hidden: frozenset = frozenset()
+    source: str | None = None
 
 
 def _subparsers(parser: argparse.ArgumentParser):
@@ -215,7 +242,8 @@ def resolve(row: Row, parser: argparse.ArgumentParser | None = None) -> Verb:
     for dest, word in fixed.items():
         own = _own_help(next(a for a in parser._actions if a.dest == dest), word)
         help_text = own or help_text
-    return Verb(parser, fixed, help_text or parser.description or "", row.hidden)
+    return Verb(parser, fixed, help_text or parser.description or "", row.hidden,
+                row.source)
 
 
 # A sub-verb of a shared parser documents itself in the help text: the positional's help names each
@@ -245,11 +273,14 @@ def _declares(parser: argparse.ArgumentParser, flag: str) -> bool:
 
 
 def _arguments(verb: Verb) -> list[argparse.Action]:
+    # The positional `spec_id` is the CLI's alias of `--spec` (one id, two shapes); the tool
+    # publishes `spec` alone, so a schema never carries the same argument twice.
+    alias = {"spec_id"} if _declares(verb.parser, "--spec") else set()
     return [a for a in verb.parser._actions
             if not isinstance(a, (argparse._HelpAction, argparse._VersionAction,
                                   argparse._SubParsersAction))
             and a.dest not in SERVER_OWNED and a.dest not in verb.fixed
-            and a.dest not in verb.hidden and _serves(a, verb.fixed)]
+            and a.dest not in verb.hidden and a.dest not in alias and _serves(a, verb.fixed)]
 
 
 def _scalar(action: argparse.Action) -> dict:
@@ -285,7 +316,7 @@ def _property(action: argparse.Action, fixed: dict[str, str] | None = None) -> d
         elif action.dest in SPEC_ID_DESTS and item["type"] == "string":
             item = {"type": ["string", "integer"]}
         prop = {"type": "array", "items": item} if _many(action) else item
-    if action.help and action.help is not argparse.SUPPRESS:
+    if action.help and action.help is not argparse.SUPPRESS and not isinstance(action.help, CliHelp):
         text = (action.help % {"default": action.default}
                 if "%(default)" in action.help else action.help)
         clauses = _clauses(text) if action.option_strings and fixed else []
@@ -307,7 +338,7 @@ def schema(verb: Verb) -> dict:
     out = {"type": "object",
            "properties": {**{a.dest: _property(a, verb.fixed) for a in actions}, "root": server.ROOT},
            "additionalProperties": False}
-    required = [a.dest for a in actions if _required(a)]
+    required = [a.dest for a in actions if _required(a) or a.dest == verb.source]
     if required:
         out["required"] = required
     return out
@@ -432,6 +463,39 @@ def _check(action: argparse.Action, value):
             raise ToolArgs(f"`{action.dest}` cannot start with `-`")
 
 
+_INTEGER_TEXT = re.compile(r"-?[0-9]+")
+_NUMBER_TEXT = re.compile(r"-?[0-9]+(\.[0-9]+)?")
+
+
+def _coerce(action: argparse.Action, value):
+    """A client that hands a numeric argument over as decimal text (`"5"`) is read as the number
+    the schema declares; anything else is left for `_check` to refuse."""
+    prop = _property(action)
+    item = prop.get("items", prop)
+
+    def one(text):
+        if not isinstance(text, str):
+            return text
+        if item["type"] == "integer" and _INTEGER_TEXT.fullmatch(text):
+            return int(text)
+        if item["type"] == "number" and _NUMBER_TEXT.fullmatch(text):
+            return float(text) if "." in text else int(text)
+        return text
+
+    if prop["type"] == "array" and isinstance(value, list):
+        return [one(v) for v in value]
+    return one(value)
+
+
+def _no_file(source, root: str) -> bool:
+    """Whether `source` names no file: absent, `-`, or a device or pipe such as `/dev/stdin`, which
+    is the server's own protocol stream. A path that does not exist is the verb's to refuse."""
+    if source in (None, "", "-"):
+        return True
+    path = os.path.join(root, source) if isinstance(source, str) else ""
+    return os.path.exists(path) and not os.path.isfile(path)
+
+
 def argv(row: Row, args: dict, root: str) -> tuple[list[str], bool]:
     """`(cq argv, answers in JSON)` for one call. Raises `ToolArgs` on any argument the schema
     does not admit; nothing in `args` is passed through unchecked."""
@@ -441,7 +505,19 @@ def argv(row: Row, args: dict, root: str) -> tuple[list[str], bool]:
     actions = {a.dest: a for a in _arguments(verb)}
     unknown = sorted(set(args) - set(actions))
     if unknown:
-        raise ToolArgs(f"unknown argument(s): {', '.join(unknown)}")
+        hint = ""
+        if row.path == ("leak",) and "pre_push" in unknown:
+            from quenching.security import PRE_PUSH_BY_CLI   # a module a deploy may leave out
+            hint = f"; {PRE_PUSH_BY_CLI}"
+        free = [dest for dest in actions if dest not in args and dest not in ("spec", "root")]
+        lost_spec = "spec" in actions and "spec" not in args and _required(actions["spec"])
+        if (not hint and not lost_spec and len(unknown) == 1 and len(free) == 1
+                and _property(actions[free[0]])["type"] != "boolean"):
+            hint = f"; did you mean `{free[0]}`?"
+        raise ToolArgs(f"unknown argument(s): {', '.join(unknown)}{hint}")
+    if row.source and _no_file(args.get(row.source), root):
+        raise ToolArgs(f"`{row.source}` is required: a tool call has no stdin, so write the text to "
+                       "a regular file and pass its path")
     by_cwd = row.pillar in ROOT_BY_CWD
     head = ["--root", root] if router().PILLARS[row.pillar].takes_root and not by_cwd else []
     out = [*head, row.pillar, *row.path]
@@ -455,7 +531,7 @@ def argv(row: Row, args: dict, root: str) -> tuple[list[str], bool]:
             elif _required(action):
                 raise ToolArgs(f"`{dest}` is required")
             continue
-        value = args[dest]
+        value = _coerce(action, args[dest])
         _check(action, value)
         if action.dest in SPEC_ID_DESTS and isinstance(value, int):
             value = str(value)

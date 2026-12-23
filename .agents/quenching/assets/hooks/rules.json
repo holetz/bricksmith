@@ -9,7 +9,8 @@
     "planBranch": "plan/\\d+-.+",
     "releaseExempt": "QUENCHING_RELEASE",
     "storeBranch": "quenching",
-    "subjectLimit": 72
+    "subjectLimit": 72,
+    "workBranch": "(?:plan|feat|fix|hotfix|refactor|perf|docs|test|ci|build|chore|style|revert)/(?!\\d{4}-\\d{2}-\\d{2})\\d+-.+"
   },
   "edits": {
     "configs": [
@@ -32,9 +33,17 @@
       "quenching/skills/quenching-knowledge/references/knowledge-import-memory/"
     ],
     "leak": {
+      "edge": {
+        "flags": "",
+        "source": "[\\s\\\"'`=,:;?&/@()\\[\\]{}<>]"
+      },
       "exempt": {
         "flags": "",
         "source": "(?:^|/)(?:tests?|fixtures?|testdata)/"
+      },
+      "note": {
+        "flags": "",
+        "source": "\\bleak-ok\\b"
       },
       "patterns": {
         "anthropic-api-key": {
@@ -89,6 +98,10 @@
           "flags": "u",
           "source": "\\bxox[abposr]-[A-Za-z0-9-]{10,}"
         }
+      },
+      "sample": {
+        "flags": "i",
+        "source": "fake|dummy|example|placeholder"
       }
     },
     "skillSources": "quenching/skills/",
@@ -111,7 +124,15 @@
       ".opencode/agents/quenching-spec-reviewer.md",
       ".opencode/agents/quenching-spec-runner.md",
       ".opencode/agents/quenching-spec-scout.md",
-      ".opencode/agents/quenching-spec-verifier.md"
+      ".opencode/agents/quenching-spec-verifier.md",
+      ".opencode/plugins/quenching-guard/README.md",
+      ".opencode/plugins/quenching-guard/package.json",
+      ".opencode/plugins/quenching-guard/src/guard.ts",
+      ".opencode/plugins/quenching-guard/src/index.ts",
+      ".opencode/plugins/quenching-guard/src/judge.ts",
+      ".opencode/plugins/quenching-guard/src/probe.ts",
+      ".opencode/plugins/quenching-guard/src/rules.ts",
+      ".opencode/plugins/quenching-guard/src/shell.ts"
     ],
     "prefixes": [
       ".agents/quenching/",

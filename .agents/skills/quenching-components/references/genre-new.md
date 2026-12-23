@@ -81,8 +81,5 @@ unverified PDF capability.
 
 ## Invariants
 
-- One invocation mints one genre.
-- Genre fields never redeclare tokens.
 - One genre may target many media; PDF is a Typst compilation, not a second template authority.
 - Never overwrite a collision and never claim PDF verification without compiling it.
-- Never hand this command `context: fork`; its plan gate is mid-flow.

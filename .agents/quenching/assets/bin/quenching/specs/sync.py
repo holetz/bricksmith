@@ -222,6 +222,16 @@ class SyncedBackend(SpecBackend):
             raise AttributeError(attr)
         return getattr(self._inner, attr)
 
+    @property
+    def parent_id(self) -> int | None:
+        """`cmd_new` sets the parent on the backend it holds. `__getattr__` covers reads only, so
+        the write needs its own way to the adapter, which is the one that links it."""
+        return self._inner.parent_id
+
+    @parent_id.setter
+    def parent_id(self, value: int | None) -> None:
+        self._inner.parent_id = value
+
     # -- keeping the cache in step ------------------------------------------ #
     def _fetch(self, ids: list[int], revs: dict[int, int]) -> list[int]:
         """Refetch `ids` through the adapter; the ids that are not specs come back."""
@@ -282,6 +292,10 @@ class SyncedBackend(SpecBackend):
         rows = [dict(e["descriptor"]) for e in self.cache.entries()
                 if phase is None or e["descriptor"].get("phase") == phase]
         return sorted(rows, key=lambda r: (PHASES.index(r["phase"]), r["id"]))
+
+    def relist(self) -> None:
+        """The revisions compared now, whatever the period says: only what moved is refetched."""
+        self.reconcile()
 
     def read_spec(self, spec_id: str | int) -> tuple[dict | None, dict]:
         try:

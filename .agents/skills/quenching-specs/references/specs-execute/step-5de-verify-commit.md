@@ -22,12 +22,12 @@ e. **Then verify, stage, commit and confirm the spec task as ONE chained operati
    The subject is the one the declared-directive layer's table and
    [commit.md](.agents/quenching/references/git/commit.md) §Commit messages
    §The subject is the anchor name, resolved from what 5d already loaded — never reload
-   `/quenching-git commit` per task. Execute stages only the task's declared files, commits that
-   index with `git_write(verb="commit", root=<worktree>)`, which never stages, amends or skips hooks, only after
-   the shell half exited 0, then sends the subject and sha it reports to `specs_write(verb="task")`:
+   `/quenching-git commit` per task. Execute stages only the task's declared files and commits that
+   index only after the shell half exited 0:
 
    ```bash
    cd <worktree> \
+     && set -o pipefail \
      && <the task's verify:> \
      && git add <the task's declared files>
    ```
@@ -38,10 +38,10 @@ e. **Then verify, stage, commit and confirm the spec task as ONE chained operati
    ```
 
    **The `verify:` runs with no pipe, or under `set -o pipefail`:** the exit that gates the chain is
-   the command's own, never a `tail` or `head` stage's; shorten the output when reading it.
+   the command's own, never a `tail` or `head` stage's; shorten the output when reading it. A
+   declared pipe without `pipefail` is `sp-verify-pipe-masked`.
 
-   **The ordering remains explicit:** verify precedes staging, staging precedes the
-   commit, and the spec tick follows the commit. Any failure stops the operation. A commit that
+   Any failure stops the operation. A commit that
    already succeeded is preserved when the spec write fails; report its sha and retry
    `specs_write(verb="task", action="check")` without rebuilding or amending it. Run `verify:` only
    when the spec's declared policy says this task is a gate ([execution.md](.agents/quenching/references/specs-execute/execution.md)
@@ -54,3 +54,6 @@ e. **Then verify, stage, commit and confirm the spec task as ONE chained operati
    `reason: absent` (no reservation was taken in step 2) → go on; exit 2 → report it and go on.
    `reason: not-holder` → another machine took the lease: **stop** with `held-by: <holder>`, the
    commit already made kept.
+
+   **A `verify:` that regenerates files to inspect** (evidence images): run it once, inspect,
+   `git add` without rerunning, then `specs_write(verb="discover", spec=<id>, text="decision: <task> staged from the passing verify run — <what was inspected>")`.

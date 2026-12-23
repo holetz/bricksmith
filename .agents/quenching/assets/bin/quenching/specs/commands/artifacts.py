@@ -50,6 +50,8 @@ def _spec(args) -> str | int | None:
 def _body(args, out: Emitter) -> tuple[str | None, int]:
     """The text to store, read from `--from <path>` or from stdin, decoded strictly.
 
+    An empty stdin is a missing source, never a request to blank the artifact.
+
     A body that is not UTF-8 is refused HERE, before the backend hashes anything: `_texts`
     would fail later with a traceback, and a traceback is never the answer to a bad input."""
     source = getattr(args, "from_path", None)
@@ -64,6 +66,11 @@ def _body(args, out: Emitter) -> tuple[str | None, int]:
     else:
         raw = getattr(sys.stdin, "buffer", None)
         raw = raw.read() if raw is not None else sys.stdin.read().encode("utf-8")
+        if not raw:
+            return None, out.emit_err(args.json, {
+                "code": "sp-artifact-empty", "exit": 2,
+                "message": "stdin is empty, so nothing was written; pipe the text in or pass "
+                           "`--from <path>` (an empty file there is stored as it is)"})
     try:
         return raw.decode("utf-8"), 0
     except UnicodeDecodeError as exc:

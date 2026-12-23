@@ -13,11 +13,12 @@ import shlex
 import sys
 
 from quenching.common.front import resolve_root
-from quenching.common.config import (CONFIG_FILE, LOCAL_CONFIG_FILE, config_path, posix_path,
+from quenching.common.config import (LOCAL_CONFIG_FILE, config_name, config_name_for, config_path,
                                       DEFAULT_PROVIDER, PROVIDER_ENV, active_provider,
-                                      find_repo_root, local_config_path, repository_document)
-from quenching.common.git import _git
-from quenching.common.io import write_text
+                                      find_repo_root, local_config_path, posix_path,
+                                      repository_document)
+from quenching.common.git import _git, real_git_path
+from quenching.common.io import keep_eol, write_text
 from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse
 from quenching.common.version import VERSION
 from quenching.config.effective import effective
@@ -46,9 +47,6 @@ def _render(payload: dict) -> str:
 
 
 def cmd_show(args) -> int:
-    if not args.effective:
-        print("cq config show: --effective is required", file=sys.stderr)
-        return 3
     payload = {"ok": True, **effective(resolve_root(args.root))}
     emit(args.json, payload, _render(payload))
     return 0
@@ -84,7 +82,8 @@ def _file_only(verb: str, args) -> int | None:
         return None
     return refuse({
         "code": "cq-config-provider-not-file", "provider": provider.name,
-        "message": f"cq config {verb} works on {CONFIG_FILE}, and {PROVIDER_ENV}={provider.name} is active",
+        "message": f"cq config {verb} works on {config_name_for(resolve_root(args.root))}, and "
+                   f"{PROVIDER_ENV}={provider.name} is active",
         "remedy": f"unset {PROVIDER_ENV} to use the file, or change the configuration through {provider.name}",
     }, args.json)
 
@@ -115,7 +114,7 @@ def cmd_init(args) -> int:
     if os.path.isfile(path):
         return refuse({
             "code": "cq-config-present", "config": path,
-            "message": f"{CONFIG_FILE} already exists; init will not overwrite it",
+            "message": f"{config_name(path)} already exists; init will not overwrite it",
             "remedy": "run `cq config check` to list the seeded keys it lacks, and add them by hand",
         }, args.json)
     document = seed_document(root)
@@ -139,14 +138,14 @@ def cmd_check(args) -> int:
     if not os.path.isfile(path):
         return refuse({
             "code": "cq-config-absent", "config": path,
-            "message": f"{CONFIG_FILE} does not exist",
+            "message": f"{config_name(path)} does not exist",
             "remedy": "run `cq config init --write` to seed it",
         }, args.json)
     document = read_repository(root)
     if document is None:
         return refuse({
             "code": "cq-config-unparseable", "config": path,
-            "message": f"{CONFIG_FILE} is not a JSON object",
+            "message": f"{config_name(path)} is not a JSON object",
             "remedy": "fix the file by hand; check reads only a valid object",
         }, args.json)
     missing = missing_keys(document, root)
@@ -163,10 +162,10 @@ def cmd_check(args) -> int:
 
 def _exclude_local(repo: str) -> str | None:
     """Add the local layer to `.git/info/exclude` once; the path written, or None outside git."""
-    common = _git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = _git(repo, "rev-parse", "--git-common-dir").strip()
     if not common:
         return None
-    path = os.path.join(common, "info", "exclude")
+    path = os.path.join(real_git_path(repo, common), "info", "exclude")
     line = "/" + LOCAL_CONFIG_FILE.replace(os.sep, "/")
     try:
         with open(path, encoding="utf-8") as fh:
@@ -242,7 +241,8 @@ def cmd_set(args) -> int:
     excluded = None
     if changed and not dry_run:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_text(path, json.dumps(document, indent=2, ensure_ascii=False) + "\n")
+        text = json.dumps(document, indent=2, ensure_ascii=False) + "\n"
+        write_text(path, keep_eol(path, text))
         if args.layer == "local":
             excluded = _exclude_local(repo)
     payload = {"ok": True, "key": args.key, "layer": args.layer, "path": posix_path(path),

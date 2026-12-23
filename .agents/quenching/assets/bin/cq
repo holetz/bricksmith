@@ -79,7 +79,7 @@ def _read(path: str) -> str | None:
         return None
 
 
-from quenching.common.output import CQArgumentParser, USAGE
+from quenching.common.output import CQArgumentParser, USAGE, shell_line
 from quenching.common.version import VERSION
 from quenching.common.doctor import run as run_doctor
 from quenching.common.lent import lend
@@ -130,10 +130,7 @@ PILLARS: dict[str, Pillar] = {
         "the configuration layers, read-only — the effective value of every key and its source"),
     "portal": Pillar(
         "quenching.portal", False,
-        "the project registry and the central portal over it — add, remove, list, serve"),
-    "app": Pillar(
-        "quenching.app", False,
-        "the quenching-desktop app — open it on a project"),
+        "the project portal over the current project's specs — serve"),
     "mcp": Pillar(
         "quenching.mcp.cli", True,
         "the quenching MCP server over stdio — the catalogued verbs as tools, the references as resources"),
@@ -143,10 +140,8 @@ PILLARS: dict[str, Pillar] = {
 # What a pillar borrows from another, keyed by borrower: (capability, lender package, module).
 # `cq` lends only what an enabled module carries, so the borrower never imports the lender.
 LOANS: dict[str, tuple[tuple[str, str, str], ...]] = {
-    "specs": (("specs.portal.sessions", "session", "quenching.session.portal"),),
-    "portal": (("portal.specs", "specs", "quenching.specs.portal"),
-               ("portal.worktrees", "session", "quenching.session.worktrees"),
-               ("specs.portal.sessions", "session", "quenching.session.portal")),
+    "specs": (("portal.store", "specs", "quenching.specs.store_loan"),),   # `specs serve` is `portal serve`
+    "portal": (("portal.store", "specs", "quenching.specs.store_loan"),),
 }
 
 
@@ -194,8 +189,35 @@ def present(package: str) -> bool:
     return package_root(package) is not None
 
 
+def _enable_command(module: str) -> str:
+    """How a target gains `module` and keeps the ones it has. This copy carries no other module's
+    source, so the deploy runs from a checkout only the person can name."""
+    target = os.path.dirname(os.path.dirname(os.path.dirname(ASSETS)))
+    try:
+        manifest = json.loads(_read(os.path.join(target, ".agents", ".quenching-deploy.json")) or "{}")
+    except ValueError:
+        manifest = {}
+    modules = [*(manifest.get("modules") or ["core"]), module]
+    return shell_line(["python3", "<quenching checkout>/quenching/assets/bin/cq", "deploy",
+                       "--target", target, "--modules", ",".join(map(str, modules)), "--write"])
+
+
 def absent_note(name: str) -> str:
     return "" if present(name) else f" (module {module_owners().get(name, '?')} is not enabled)"
+
+
+def installed_modules(root: str | None) -> list[str] | None:
+    """The modules a target's deploy manifest lists, from the file beside an installed root
+    (`<target>/.agents/quenching` -> `<target>/.agents/.quenching-deploy.json`); None when the
+    root has no manifest beside it (the source) or the manifest is unreadable or lists none."""
+    if not root:
+        return None
+    try:
+        manifest = json.loads(_read(os.path.join(os.path.dirname(root), ".quenching-deploy.json")) or "")
+    except ValueError:
+        return None
+    modules = manifest.get("modules") if isinstance(manifest, dict) else None
+    return [str(m) for m in modules] if isinstance(modules, list) and modules else None
 
 
 def run_modules(argv: list[str]) -> int:
@@ -214,6 +236,9 @@ def run_modules(argv: list[str]) -> int:
         if found and entry["root"] is None:
             entry["root"] = found  # the plugin root whose commands/ a conductor reads
     for entry in modules.values():
+        installed = installed_modules(entry["root"])
+        if installed is not None and entry["name"] not in installed:
+            entry["enabled"] = False  # a mirrored package is not an installed module
         if not entry["enabled"]:
             entry["root"] = None
     rows = list(modules.values())
@@ -264,7 +289,7 @@ def build_doctor_parser() -> argparse.ArgumentParser:
                    help="target repository root (default: current directory)")
     p.add_argument("--json", action="store_true", help="machine-readable output")
     p.add_argument("--setup", action="store_true",
-                   help="preview a minimal .claude/quenching.json from detected provider/fronts")
+                   help="preview a minimal .agents/quenching.json from detected provider/fronts")
     p.add_argument("--write", action="store_true",
                    help="confirm writing the setup preview (requires --setup)")
     p.add_argument("--antivirus", action="store_true",
@@ -351,8 +376,9 @@ def main(argv: list[str]) -> int:
             parser.error(f"{args.pillar} declares no --root")
         rest = ["--root", args.root] + rest
     if not present(args.pillar):
-        print(f"cq: {args.pillar} belongs to module {module_owners().get(args.pillar, '?')}, "
-              "which is not enabled; add it with `cq deploy --modules`", file=sys.stderr)
+        owner = module_owners().get(args.pillar, "?")
+        print(f"cq: {args.pillar} belongs to module {owner}, which is not enabled; add it with:\n  "
+              f"{_enable_command(owner)}", file=sys.stderr)
         return 2
     refused = _provider_refusal()
     if refused is not None:

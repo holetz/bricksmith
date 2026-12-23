@@ -26,13 +26,12 @@ generate list). The **agent-facing pointer** for this home is [AGENTS.md](AGENTS
 * [data-modeling/](data-modeling/index.md) — grain, key, joins, catalog/schema choice
 * [ci-cd/](ci-cd/index.md) — build/deploy, "code defines YAML", manifest generation
 * [workflows/](workflows/index.md) — job/task/schema framework, job parameters
-* [mlops/](mlops/index.md) — model lifecycle, lineage, regulatory interface
 * [quality/](quality/index.md) — data quality, drift/stability, model monitoring
 * [platform/](platform/index.md) — deploy targets, permissions/governance, external services
 
 ## Current docs
 
-<!-- BEGIN GENERATED: rebuilt from disk by `quenching-knowledge-align`/`quenching-knowledge-add` — DO NOT edit by hand.
+<!-- BEGIN GENERATED: rebuilt from disk by `/quenching-align knowledge`/`/quenching-knowledge add` — DO NOT edit by hand.
      Scans standards/**/*.md, reads title/description/generated.at (or legacy timestamp)/type, grouped by subject subfolder.
      Row model per subfolder:
        ### code/

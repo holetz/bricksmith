@@ -12,14 +12,12 @@ Creates ONE spec: `/quenching-specs develop` fills its sections, `/quenching-spe
 it, and `/quenching-specs conclude` closes it out under the same identity.
 
 **One file per step.** Each step below keeps its `**Done when:**` here; how to run it lives in the
-step's own file, which a run loads when that step runs and not before. The references a step
-cites (the spec layout and gates, the tool surface, the report mold, tool resolution) are cited
-by that step's file, never here.
+step's own file, loaded when that step runs.
 
 ## The one rule: effort proportional to input
 
-This command has two inputs of wildly different richness, and exactly one behaviour: **write down
-what you were given, and nothing more.**
+This command has two inputs of different richness and one behaviour: **write down
+what you were given.**
 
 
 | Input                   | What gets written                        |
@@ -51,7 +49,7 @@ Run it from [step 3](.agents/skills/quenching-specs/references/specs-create/step
 
 **Done when:** the plan's parts are classified, or the sentence path skipped this.
 
-### 4. Resolve a subject, a type, tags and `complexity` — decide, never ask
+### 4. Resolve a subject, a type, tags and `complexity` — decide
 
 Run it from [step 4](.agents/skills/quenching-specs/references/specs-create/step-4-metadata.md), read whole.
 
@@ -73,20 +71,17 @@ Run it from [step 6](.agents/skills/quenching-specs/references/specs-create/step
 **Done when:** the screen has been shown and the human's answer — a correction, a direction, or
 both — has been fully honoured.
 
-## Invariants to never violate
+## Invariants
 
-- Never interrogate — no scope, task, design, or policy questions on either path.
-- Never write a heading the input did not support.
-- Never invent content a source plan lacks.
-- **Never carry a plan's merge obligations into `## Tasks`.** On the plan-source path a native plan's
-  "Etapas" routinely end in a version bump, a changelog entry or *update the docs*; none of them
-  converts, because what the release *is* is unknowable until the last task lands.
-  `/quenching-specs conclude` owns them, along with the `/docs/` the work *reveals* and the cycle's
+- No interrogation: scope, task, design and policy questions wait for develop.
+- A heading is written when the input supported it, with content the source carries.
+- **A plan's merge obligations stay out of `## Tasks`.** On the plan-source path a native plan's
+  "Etapas" routinely end in a version bump, a changelog entry or *update the docs*; what the release *is*
+  is unknowable until the last task lands, so `/quenching-specs conclude` owns them, along with the `/docs/` the work *reveals* and the cycle's
   own closing actions. A standard the plan declares the spec will write still becomes a checkbox.
-- Never accept a generated title or a `titleize` fallback when the input lacks a descriptive title.
-- **Never ask for a metadata field before the spec exists.** Subject, type, tags and `complexity`
-  are resolved and written in step 5; the human is asked only after, on the closing screen.
-- **Never invoke `/quenching-specs develop` without the human having chosen a direction** on the
-  closing screen — a correction alone, with no direction named, ends the run at option B.
-- **Never print the closing screen without naming what was presumed and why** — every subject,
+- A descriptive title comes from the input; a generated title or a `titleize` fallback is replaced by asking.
+- **Subject, type, tags and `complexity` are resolved and written in step 5**; the human is asked after the spec exists, on the closing screen.
+- **`/quenching-specs develop` runs after the human chose a direction** on the
+  closing screen; a correction alone, with no direction named, ends the run at option B.
+- **The closing screen names what was presumed and why**: every subject,
   type, tag and `complexity` level carries its reason.

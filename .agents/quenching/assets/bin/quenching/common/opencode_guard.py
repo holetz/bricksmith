@@ -2,7 +2,7 @@
 
 OpenCode does not run the hooks of `.claude/settings.json`: only the plugin refuses there, and it is
 not always installed. This reads the project and the global OpenCode configuration and plugin
-directories and names the guards a session without it lacks. Report only: nothing here installs the plugin or writes a file.
+directories and names the guards a session without it lacks. Report only: nothing here writes a file; `cq deploy` installs the plugin under `.opencode/plugins/`.
 """
 from __future__ import annotations
 
@@ -74,6 +74,18 @@ def _shipped(root: str, value: str) -> bool:
     """Whether `value` resolves, from the working tree root, to the shipped githooks directory."""
     path = os.path.join(root, os.path.expanduser(value))
     return os.path.realpath(path) == os.path.realpath(os.path.join(root, GITHOOKS))
+
+
+def _unique(paths: list[str]) -> list[str]:
+    """`paths` without a repeat of the same real file or directory, first occurrence kept: an
+    `OPENCODE_CONFIG` or `OPENCODE_CONFIG_DIR` that names the default location is one source."""
+    seen, kept = set(), []
+    for path in paths:
+        real = os.path.realpath(path)
+        if real not in seen:
+            seen.add(real)
+            kept.append(path)
+    return kept
 
 
 def _plugin_dirs(root: str, env: dict) -> list[str]:
@@ -156,7 +168,7 @@ def _configured(entry: str, config_dir: str) -> bool:
 
 def guard_report(root: str, env: dict | None = None, *,
                  harnesses: list[str] | None = None) -> dict | None:
-    """`{installed, source, checked, unreadable, missing, githooks, hooksPath, shipped}` when the `opencode` harness is
+    """`{installed, source, sources, duplicates, checked, unreadable, missing, githooks, hooksPath, shipped}` when the `opencode` harness is
     deployed (`harnesses`, else the deploy manifest); `None` anywhere else."""
     if harnesses is None:
         harnesses = (read_manifest(root) or {}).get("harnesses") or []
@@ -166,7 +178,8 @@ def guard_report(root: str, env: dict | None = None, *,
     env = os.environ if env is None else env
     paths = [os.path.join(root, rel) for rel in PROJECT_FILES]
     paths += global_config_paths(env)
-    checked, unreadable, source = [], [], None
+    paths = _unique(paths)
+    checked, unreadable, sources = [], [], []
     for path in paths:
         if not os.path.isfile(path):
             continue
@@ -178,20 +191,23 @@ def guard_report(root: str, env: dict | None = None, *,
             unreadable.append(path)
             continue
         config_dir = os.path.dirname(path)
-        if source is None and any(_configured(e, config_dir) for e in _entries(document)):
-            source = path
-    for plugin_dir in _plugin_dirs(root, env):
+        entry = next((e for e in _entries(document) if _configured(e, config_dir)), None)
+        if entry is not None:
+            sources.append({"path": path, "entry": entry})
+    for plugin_dir in _unique(_plugin_dirs(root, env)):
         try:
             names = sorted(os.listdir(plugin_dir))
         except OSError:
             continue
         checked.append(plugin_dir)
-        match = next((name for name in names if _loaded(plugin_dir, name)), None)
-        if source is None and match is not None:
-            source = os.path.join(plugin_dir, match)
+        for name in names:
+            if _loaded(plugin_dir, name):
+                sources.append({"path": os.path.join(plugin_dir, name), "entry": name})
+    source = sources[0]["path"] if sources else None
     installed = source is not None
     githooks, hooks_path = _hooks_path(root)
-    return {"installed": installed, "source": source, "checked": checked,
+    return {"installed": installed, "source": source, "sources": sources,
+            "duplicates": sources[1:], "checked": checked,
             "unreadable": unreadable, "missing": [] if installed else list(MISSING),
             "githooks": githooks, "hooksPath": hooks_path,
             "shipped": None if hooks_path is None else _shipped(root, hooks_path)}
@@ -211,7 +227,17 @@ def _hooks_text(report: dict) -> str:
         # Set but holding no executable shipped hook: report it, never tell to overwrite it.
         return (f"the githooks are inactive too: core.hooksPath {report['hooksPath']} holds no "
                 f"executable shipped hook ({', '.join(HOOKS)}); its hooks must call {GITHOOKS}")
-    return f"the githooks are inactive too: git config core.hooksPath {GITHOOKS}"
+    return (f"the githooks are inactive too: git config core.hooksPath {GITHOOKS} "
+            "(or `.agents/quenching/bin/cq git hooks --write`)")
+
+
+def _duplicate_text(report: dict) -> str:
+    """`opencode-guard-duplicate` with every source that loads the guard and the entry to remove
+    from all but the first (nothing is removed here: the user's own configuration is theirs)."""
+    extras = "; ".join(f"{d['path']} (entry `{d['entry']}`)" for d in report["duplicates"])
+    return (f"opencode-guard-duplicate: the guard loads from {len(report['sources'])} sources, "
+            f"so each shell, edit and worktree_create is judged twice; keep {report['source']} "
+            f"and remove {extras}")
 
 
 def guard_line(report: dict | None) -> str | None:
@@ -219,7 +245,10 @@ def guard_line(report: dict | None) -> str | None:
     if report is None:
         return None
     if report["installed"]:
-        return f"opencode: quenching-guard configured in {report['source']}"
+        line = f"opencode: quenching-guard configured in {report['source']}"
+        if report.get("duplicates"):
+            line += f" — {_duplicate_text(report)}"
+        return line
     where = ", ".join(report["checked"]) or "no OpenCode configuration file"
     unreadable = (f" ({len(report['unreadable'])} unreadable)" if report["unreadable"] else "")
     return (f"opencode: quenching-guard not found in {where}{unreadable} — an OpenCode session "
@@ -229,8 +258,11 @@ def guard_line(report: dict | None) -> str | None:
 
 def deploy_warning(report: dict | None) -> list[str]:
     """The one-line `cq deploy` warning when the plugin is not configured."""
+    if report is not None and report.get("duplicates"):
+        return [f"opencode: {_duplicate_text(report)}"]
     if report is None or report["installed"]:
         return []
-    return ["opencode: the quenching-guard plugin is not in the OpenCode configuration; without it "
+    return ["opencode: the quenching-guard plugin is not in the OpenCode configuration or plugin "
+            "folder (`cq deploy --write` installs it under `.opencode/plugins/`); without it "
             "an OpenCode session refuses no shell, edit or worktree_create guard — "
             "`cq doctor` lists them"]

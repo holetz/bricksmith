@@ -6,6 +6,7 @@ from __future__ import annotations
 from quenching.common.leak import guard_store_write
 from quenching.specs.backends.base import (BackendRefusal, SpecBackend, artifact_owner,
                                            check_artifact)
+from quenching.specs.parse.epics import presentation_level
 from quenching.specs.parse import PHASES, derive_info, derive_labels, resolve_one
 
 
@@ -51,6 +52,7 @@ class MemoryBackend(SpecBackend):
                     "records": derive_labels(info),
                     "epic": info["frontmatter"].get("epic"),
                     "workItemType": info["frontmatter"].get("workItemType"),
+                    "level": presentation_level(info),
                 })
             rows.append(descriptor)
         return sorted(rows, key=lambda r: (PHASES.index(r["phase"]), r["id"]))

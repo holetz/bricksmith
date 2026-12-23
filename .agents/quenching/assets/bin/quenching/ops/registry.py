@@ -6,6 +6,7 @@ import json
 import re
 from pathlib import Path
 
+from quenching.common.io import keep_eol
 from quenching.ops.model import EntryPoint, Inventory
 
 
@@ -97,5 +98,5 @@ def write_registry(path: Path, inventory: Inventory) -> bool:
     if updated == document:
         return False
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(updated, encoding="utf-8")
+    path.write_text(keep_eol(path, updated), encoding="utf-8", newline="")
     return True

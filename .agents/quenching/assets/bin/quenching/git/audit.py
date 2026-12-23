@@ -27,8 +27,11 @@ base or the tip includes (GitLab `include`, top level or under a job's `trigger:
 surface like the root itself. `generated` is the part of `changed` that is a byte-for-byte copy of its
 source file under a module the BASE's `quenching/assets/modules.json` declares (same relative
 path, same blob at the tip, or absent from both); derived outputs that are no copy are never in it.
-`concluded` is the part of `changed` only commits titled `<branch>: conclude …` touched.
-Nothing here executes the
+`concluded` is the part of `changed` only commits titled `<branch>: conclude …` touched, the same
+over another branch of the same spec id, or `<type>(<scope>): conclude …` on a type-prefixed branch.
+`renamed` is the `{from, to}` of every path the branch's own commits renamed within one folder and
+that is still in `changed` (a migration renumbered by a sync with the base), the chain collapsed to
+its first origin. Nothing here executes the
 audited branch's code: the gate is certified by CI before the merge, never by this verb."""
 from __future__ import annotations
 
@@ -39,12 +42,12 @@ import posixpath
 import re
 import shlex
 import subprocess
-from quenching.common.git import git_timeout_s, _git_run
+from quenching.common.git import SAFE, git_timeout_s, path_text, status_lines, _git_run
 from quenching.common.output import emit, refuse
+from quenching.common.workref import is_conclude
+from quenching.common.worktree_list import worktree_list
 
 FILTER_KEY = re.compile(r"^filter\.(.+)\.(clean|smudge|process)$", re.S)
-SAFE = ("--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "core.hooksPath=/dev/null",
-        "-c", "log.showSignature=false")
 NO_FETCH = {"GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": ""}
 
 
@@ -78,6 +81,25 @@ def _lines(cwd: str, *argv: str, env: dict[str, str] | None = None,
             errors.append(_error(argv, code, err))
         return []
     return [line for line in out.splitlines() if line]
+
+
+def _status(cwd: str, env: dict[str, str], errors: list[dict]) -> list[str]:
+    """The porcelain status, read with `-z`: one line per entry, its path as it is on disk."""
+    argv = ("status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=all")
+    code, out, err = _git_run(cwd, *SAFE, *argv, env=env, raw=True)
+    if code != 0:
+        errors.append(_error(argv, code, err))
+        return []
+    return status_lines(out)
+
+
+def _names(cwd: str, *argv: str, env: dict[str, str], errors: list[dict]) -> list[str]:
+    """The paths a `--name-only -z` read lists, each as it is on disk."""
+    code, out, err = _git_run(cwd, *SAFE, *argv, env=env, raw=True)
+    if code != 0:
+        errors.append(_error(argv, code, err))
+        return []
+    return [path_text(p) for p in out.split("\0") if p]
 
 
 def _paths(cwd: str, rng: str, env: dict[str, str], errors: list[dict]) -> list[str]:
@@ -191,24 +213,67 @@ def _error(argv: tuple[str, ...], code: int, err: str) -> dict:
 
 
 def _reflog(cwd: str, ref: str, env: dict[str, str] | None = None,
-            errors: list[dict] | None = None, cache: dict | None = None) -> list[str]:
+            errors: list[dict] | None = None, cache: dict | None = None,
+            branch: str | None = None, omitted: list[int] | None = None) -> list[str]:
     """The reflog entries of `ref` that MOVED it, newest first. The check judges movement, not
     message: an entry whose sha equals the next older entry's moved nothing and is dropped whatever
     it says (`git merge --abort` logs `reset: moving to HEAD`); every other entry stays, and one
     with an empty message (`git update-ref` without `-m`) reads `(no reflog message) <old>..<new>`,
-    so a rewrite made silently is still seen. The oldest entry is the ref's creation and stays."""
+    so a rewrite made silently is still seen. The oldest entry is the ref's creation and stays.
+    With `branch`, the part older than the switch keeps only its amend, reset and rebase entries (see
+    `_slot_view`); the count of entries left out is appended to `omitted` when one is given."""
     entries = [(line.split(" ", 1) + [""])[:2]
                for line in _lines(cwd, "reflog", "show", "--format=%H %gs", ref, env=env, errors=errors,
                                   cache=cache)]
     if not entries and errors is not None:   # a live ref always has its creation entry: none means expired or never logged
         errors.append(_error(("reflog", "show", ref), 0, "reflog empty or expired: the ref's history is unknown, not clean"))
+    shown, forced = list(range(len(entries))), set()
+    if branch is not None:
+        # `ref` is `HEAD`: a slot is reused, so what precedes the last switch onto `branch` is another
+        # spec's history. The switch entry stays as the oldest anchor. No switch found, or one that
+        # discards the branch's own commits (a rewrite signal), keeps the whole reflog.
+        held = {line.split(" ", 1)[0] for line in
+                _lines(cwd, "reflog", "show", "--format=%H %gs", f"refs/heads/{branch}", env=env,
+                       cache=cache)}
+        since = _since_switch(entries, branch, held)
+        if len(since) < len(entries) and not _discarded_by_switch(cwd, entries, len(since), branch, env, errors):
+            shown, forced = _slot_view(entries, len(since))
     kept = []
-    for i, (sha, subject) in enumerate(entries):
-        older = entries[i + 1][0] if i + 1 < len(entries) else None
-        if older == sha:
+    for i in shown:
+        sha, subject = entries[i]
+        older = entries[i + 1][0] if i + 1 < len(entries) else None   # movement is judged on the raw reflog
+        if older == sha and i not in forced:
             continue
         kept.append(subject or f"(no reflog message) {(older or '')[:12]}..{sha[:12]}")
+    if omitted is not None:
+        omitted.append(len(entries) - len(kept) if branch is not None else 0)
     return kept
+
+
+_REWRITE_SUBJECT = re.compile(r"(commit \(amend\)|reset:|rebase)")
+
+
+def _slot_view(entries: list[list[str]], c: int) -> tuple[list[int], set[int]]:
+    """The `HEAD` entries of a reused slot, newest first, with the switch onto the branch at index `c`.
+    Everything up to the switch stays. Of the older part only the amend, reset and rebase entries that
+    MOVED `HEAD` (judged against the raw next entry) stay, each with the nearest older
+    `checkout: moving` entry (the branch it happened on); the rest is another spec's routine history.
+    Returns the indexes shown and the subset kept whatever its movement (the checkout entries)."""
+    keep: set[int] = set()
+    forced: set[int] = {c}                            # the switch is the anchor and stays
+    for j in range(c + 1, len(entries)):
+        sha, subject = entries[j]
+        if not _REWRITE_SUBJECT.match(subject):
+            continue
+        if j + 1 < len(entries) and entries[j + 1][0] == sha:
+            continue                                  # a reset that moved nothing
+        keep.add(j)
+        for k in range(j + 1, len(entries)):
+            if entries[k][1].startswith("checkout: moving"):
+                keep.add(k)
+                forced.add(k)
+                break
+    return list(range(c + 1)) + sorted(keep), forced
 
 
 def _since_switch(entries: list[list[str]], branch: str, held: set[str]) -> list[list[str]]:
@@ -222,6 +287,22 @@ def _since_switch(entries: list[list[str]], branch: str, held: set[str]) -> list
         if subject.startswith(want) and subject.endswith(f" to {branch}") and sha in held:
             return entries[:i]
     return entries
+
+
+def _on_branch(entries: list[list[str]], i: int, branch: str) -> bool:
+    """Whether the old-part rewrite at `i` happened on `branch`: the nearest older `checkout: moving`
+    entry moved onto it; with none older, the next newer one leaves it. `checkout --orphan` and
+    `branch -m` change the branch with no checkout entry, so a root commit or a rename of `branch`
+    before that newer checkout keeps the rewrite: its `from` no longer names where it happened."""
+    for _sha, subject in entries[i + 1:]:
+        if subject.startswith("checkout: moving"):
+            return subject.endswith(f" to {branch}")
+    for _sha, subject in reversed(entries[:i]):
+        if subject.startswith(("commit (initial)", f"Branch: renamed refs/heads/{branch} to ")):
+            return True
+        if subject.startswith("checkout: moving"):
+            return subject.startswith(f"checkout: moving from {branch} to ")
+    return True
 
 
 def _own_commits(entries: list[list[str]], branch: str) -> set[str]:
@@ -328,19 +409,21 @@ def _rewrites(cwd: str, ref: str, env: dict[str, str] | None = None,
     newer one. The verdict is the graph's, so a rewrite made with no message or a forged one
     (`update-ref -m "commit: tidy"`) is still listed. The oldest entry is the creation and has no
     older sha, so it is never one. Each item reads `<subject or (no reflog message)> <old>..<new>`.
-    With `branch`, `ref` is `HEAD` and only the moves since its last switch onto that branch count
-    (`_since_switch`): the switch itself moves `HEAD` between unrelated tips and is no rewrite of the work."""
+    With `branch`, `ref` is `HEAD` and the whole reflog counts, so an old amend, reset or rebase
+    stays; at or before the last switch onto that branch (`_since_switch`) only the amend, reset and
+    rebase entries made on it (`_on_branch`) count: the rest is no rewrite, or another branch's."""
     entries = [(line.split(" ", 1) + [""])[:2]
                for line in _lines(cwd, "reflog", "show", "--format=%H %gs", ref, env=env, cache=cache)]
+    boundary = len(entries)
+    discarded = ""
     if branch is not None:
         held = {line.split(" ", 1)[0] for line in
                 _lines(cwd, "reflog", "show", "--format=%H %gs", f"refs/heads/{branch}", env=env,
                        cache=cache)}
-        kept = _since_switch(entries, branch, held)
+        boundary = len(_since_switch(entries, branch, held))
         discarded = ""
-        if len(kept) < len(entries):
-            discarded = _discarded_by_switch(cwd, entries, len(kept), branch, env, errors)
-            entries = entries[:len(kept) + 1]          # the switch entry stays as the oldest anchor; the loop never lists it
+        if boundary < len(entries):
+            discarded = _discarded_by_switch(cwd, entries, boundary, branch, env, errors)
     found = []
     if branch is not None and discarded:
         found.append(discarded)
@@ -351,6 +434,11 @@ def _rewrites(cwd: str, ref: str, env: dict[str, str] | None = None,
         older = entries[i + 1][0]
         if older == sha:
             continue
+        if i >= boundary:
+            if not _REWRITE_SUBJECT.match(subject):
+                continue                          # the older part counts only its amend, reset and rebase entries
+            if not _on_branch(entries, i, branch):
+                continue                          # another spec's rewrite: history in `reflog.head`, no finding
         if batched is not None:
             if not batched[(older, sha)]:
                 found.append(f"{subject or '(no reflog message)'} {older[:12]}..{sha[:12]}")
@@ -366,12 +454,8 @@ def _rewrites(cwd: str, ref: str, env: dict[str, str] | None = None,
 
 
 def _registered(cwd: str, path: str) -> bool:
-    code, out = _run(cwd, "worktree", "list", "--porcelain")
-    if code != 0:
-        return False
     want = os.path.realpath(path)
-    return any(os.path.realpath(line[len("worktree "):]) == want
-               for line in out.splitlines() if line.startswith("worktree "))
+    return any(os.path.realpath(tree["path"]) == want for tree in worktree_list(cwd))
 
 
 def _commit(cwd: str, ref: str, env: dict[str, str] | None = None) -> str | None:
@@ -429,12 +513,10 @@ SURFACE_KEYS = ("hooks", "mcpServers", "lspServers")   # a path a manifest decla
 SYMLINK = "120000"
 SETTINGS_AT = r"(?:^|/)(?:\.claude|\.agents)/settings[^/]*\.json$"   # an alternation, never the literal: the Codex translation rewrites it
 SETTINGS = re.compile(SETTINGS_AT)
-# the one azure pipeline template the plugin distributes, split so it is not read as a path citation
-DOCS_TEMPLATE = re.escape("/".join(("quenching", "assets", "zensical", "azure-pipelines-docs.yml")))
 SURFACE = re.compile(r"^\.github/(?:workflows|actions)/|" + SETTINGS_AT + r"|(^|/)hooks/"
                      r"|(^|/)\.(?:claude|codex)-plugin/[^/]+\.json$|(^|/)\.(mcp|lsp)\.json$"
                      r"|(^|/)(?:\.gitlab-ci|bitbucket-pipelines)\.ya?ml$"
-                     r"|^(?!" + DOCS_TEMPLATE + r"$)(?:.*/)?azure-pipelines[^/]*\.ya?ml$"   # the one template the plugin distributes is not this repo's CI
+                     r"|(?:^|/)azure-pipelines[^/]*\.ya?ml$"
                      r"|(^|/)\.(?:circleci|buildkite)/")
 PROSE_KEYS = frozenset(("description", "version", "keywords", "author", "license", "homepage",
                         "repository", "category"))   # a manifest value no host executes, proved by its exact path
@@ -543,7 +625,7 @@ def _plugin_roots(cwd: str, revs: tuple[str, ...], env: dict[str, str],
     return found
 
 
-CI_ROOT = re.compile(r"(?:^|/)(?P<gitlab>\.gitlab-ci\.ya?ml)$|^(?!" + DOCS_TEMPLATE + r"$)(?:.*/)?(?P<azure>azure-pipelines[^/]*\.ya?ml)$"
+CI_ROOT = re.compile(r"(?:^|/)(?P<gitlab>\.gitlab-ci\.ya?ml)$|(?:^|/)(?P<azure>azure-pipelines[^/]*\.ya?ml)$"
                      r"|^(?P<github>\.github/(?:workflows|actions)/)")
 CI_KEY = re.compile(r"^\s*(?:-\s+)?(local|template|uses):\s*(.+)$")
 GITLAB_INCLUDE = re.compile(r"^\s*include:\s*(.*)$")
@@ -1295,8 +1377,10 @@ def _generated(cwd: str, base: str, tip: str, changed: list[str], env: dict[str,
 def _concluded(cwd: str, base: str, tip: str, branch: str, changed: list[str],
                env: dict[str, str], errors: list[dict]) -> list[str]:
     """The changed paths that only the conclude's own commits touched: non-merge commits of
-    `base..tip` whose subject is `<branch>: conclude <…>`. A path any other commit also touched
-    stays out, so a task's undeclared file is never hidden behind a later conclude fix. The
+    `base..tip` whose subject is `<branch>: conclude <…>`, or `<prefix>: conclude <…>` where the prefix is
+    another branch of the same spec id (renamed, adopted or republished), or, on a type-prefixed
+    branch, the semantic `<type>(<scope>): conclude <…>` (`common/workref.py`). A path any other
+    commit also touched stays out, so a task's undeclared file is never hidden behind a later conclude fix. The
     subject is the conclude's declaration, not a proof of who wrote it."""
     if not changed:
         return []
@@ -1305,7 +1389,6 @@ def _concluded(cwd: str, base: str, tip: str, branch: str, changed: list[str],
     if code != 0:
         errors.append(_error(("log", "--name-only"), code, err))
         return []
-    marker = f"{branch}: conclude "
     by_conclude: set[str] = set()
     by_other: set[str] = set()
     for chunk in out.split("\x1e"):
@@ -1313,8 +1396,46 @@ def _concluded(cwd: str, base: str, tip: str, branch: str, changed: list[str],
             continue
         subject, *names = chunk.split("\0")
         paths = {n.lstrip("\n") for n in names if n.lstrip("\n")}
-        (by_conclude if subject.startswith(marker) else by_other).update(paths)
+        (by_conclude if is_conclude(subject, branch) else by_other).update(paths)
     return [p for p in changed if p in by_conclude and p not in by_other]
+
+
+def _renamed(cwd: str, base: str, tip: str, changed: list[str],
+             env: dict[str, str], errors: list[dict]) -> list[dict]:
+    """The paths the branch's OWN commits renamed, as `{from, to}`: the migration a sync with the base
+    renumbered (`040_x.sql` -> `045_x.sql`) is a path the tasks never declared. Read from the
+    non-merge commits of `base..tip`, oldest first, with rename detection on; a chain `a -> b -> c`
+    reads `a -> c`, a path deleted afterwards leaves the chain, and only a destination still in
+    `changed` and in the same folder as its origin is listed (a move across folders is never a
+    renumbering). The audit reports the pair; whether `from` is declared is the spec-verifier's."""
+    if not changed:
+        return []
+    code, out, err = _git_run(cwd, *SAFE, "log", "--no-merges", "-M", "--name-status", "-z", "--reverse",
+                              "--format=%x1e%s", f"{base}..{tip}", env=env)
+    if code != 0:
+        errors.append(_error(("log", "--name-status"), code, err))
+        return []
+    origin: dict[str, str] = {}                   # current path -> the path it was first renamed from
+    for chunk in out.split("\x1e"):
+        fields = chunk.split("\0")[1:]            # the first field is the subject
+        i = 0
+        while i < len(fields):
+            status = fields[i].lstrip("\n")
+            if not status:
+                i += 1
+                continue
+            if status[0] in "RC" and i + 2 < len(fields):
+                old, new = fields[i + 1], fields[i + 2]
+                if status[0] == "R":
+                    origin[new] = origin.pop(old, old)
+                i += 3
+                continue
+            if i + 1 < len(fields):
+                if status[0] == "D":
+                    origin.pop(fields[i + 1], None)
+            i += 2
+    return [{"from": old, "to": new} for new, old in origin.items()
+            if new in changed and new != old and posixpath.dirname(new) == posixpath.dirname(old)]
 
 
 def cmd_audit(args) -> int:
@@ -1352,35 +1473,39 @@ def cmd_audit(args) -> int:
         if code > 1:                      # 1 is the answer "no"; anything above it is git failing
             errors.append(_error(("merge-base", "--is-ancestor"), code, err))
         ancestry[sha] = code == 0
+    head_omitted: list[int] = []
     payload = {
         "ok": True,
+        "errors": errors,                 # first on purpose: the MCP guard cuts from the end, and these
+        "complete": True,                 # two make the verifier fail closed (`complete` is set last)
         "worktree": worktree,
         "base": {"ref": args.base, "sha": base},
         "branch": {"ref": args.branch, "sha": tip},
-        "status": _lines(worktree, "status", "--porcelain", "--untracked-files=normal",
-                         "--ignore-submodules=all", env=env, errors=errors),
+        "status": _status(worktree, env, errors),
         "stash": _lines(worktree, "stash", "list", env=env, errors=errors),
         "commits": _lines(worktree, "log", "--oneline", f"{base}..{tip}", env=env, errors=errors),
         "changed": [p for _h, p in raw if p] if raw is not None else _paths(worktree, f"{base}...{tip}", env, errors),
         "ancestry": ancestry,
         "grants": [],
         "reflog": {"branch": _reflog(worktree, f"refs/heads/{args.branch}", env, errors, cache),
-                   "head": _reflog(worktree, "HEAD", env, errors, cache)},
+                   "head": _reflog(worktree, "HEAD", env, errors, cache, branch=args.branch, omitted=head_omitted)},
         "rewrites": {"branch": _rewrites(worktree, f"refs/heads/{args.branch}", env, errors, cache=cache),
                      "head": _rewrites(worktree, "HEAD", env, errors, branch=args.branch, cache=cache)},
     }
+    payload["reflog"]["headOmitted"] = head_omitted[0] if head_omitted else 0
     payload["generated"] = _generated(worktree, base, tip, payload["changed"], env, errors, cache)
     payload["concluded"] = _concluded(worktree, base, tip, args.branch, payload["changed"], env, errors)
+    payload["renamed"] = _renamed(worktree, base, tip, payload["changed"], env, errors)
     payload["grants"] = _grants(worktree, base, tip, payload["changed"], env, errors,
                                 set(payload["generated"]), cache)
     payload["lowered"] = _lowered(worktree, base, tip, env, errors, cache)
-    payload["errors"] = errors
     payload["complete"] = not errors
 
     lines = [f"worktree: {worktree}", f"branch: {args.branch} ({tip[:12]}) over {args.base}",
              f"commits: {len(payload['commits'])}", f"changed: {len(payload['changed'])} path(s)",
              f"generated: {len(payload['generated'])} path(s)",
              f"concluded: {len(payload['concluded'])} path(s)",
+             f"renamed: {len(payload['renamed'])} path(s)",
              f"status: {len(payload['status'])} entries", f"stash: {len(payload['stash'])} entries",
              f"grants added: {sum(len(g['added']) for g in payload['grants'])}",
              f"lowered: {len(payload['lowered'])} entr(ies)"]

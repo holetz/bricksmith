@@ -76,6 +76,9 @@ _DEFAULT_VENDORED = re.compile(r"(^|/)(node_modules|vendor|bower_components)/|\.
 _ATTRIBUTES = ("linguist-vendored", "linguist-generated", "linguist-documentation", "linguist-detectable")
 _MEDIA = re.compile(r"!\[[^\]]*\]\(([^)]*)\)|<(img|video|picture)\b([^>]*)>", re.IGNORECASE)
 _BADGE = re.compile(r"shields\.io|badge", re.IGNORECASE)
+_MERMAID = re.compile(r"^[ \t]*(`{3,}|~{3,})[ \t]*mermaid\b", re.IGNORECASE | re.MULTILINE)
+# The deployed path, as every reference citation is written.
+GUIDE = ".agents/quenching/references/opensource-align/readme-story.md"
 
 
 def _git(root: str, argv: list[str], data: str | None = None) -> str | None:
@@ -169,9 +172,28 @@ def _readme_media(root: str, paths: list[str]) -> dict[str, Any] | None:
     if any(not _BADGE.search(match.group(0)) for match in _MEDIA.finditer(text)):
         return None
     return {"code": "os-readme-media-missing", "severity": "info", "path": readmes[0],
-            "owner": "knowledge", "command": "/quenching-align knowledge",
+            "owner": "knowledge", "command": "/quenching-align knowledge", "guide": GUIDE,
             "action": ("ask the owner for a screenshot or GIF of the interface made with synthetic data, "
                        "store it under .design/assets/ and reference it from the README")}
+
+
+def _readme_visual(root: str, paths: list[str]) -> dict[str, Any] | None:
+    """A README with no non-badge image, video, picture or Mermaid block, in a tree with no interface."""
+    if any(os.path.splitext(path)[1].lower() in _UI_SUFFIXES for path in paths):
+        return None
+    readmes = sorted(path for path in paths if "/" not in path and path.upper().startswith("README"))
+    if not readmes:
+        return None
+    try:
+        text = Path(root, readmes[0]).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if _MERMAID.search(text) or any(not _BADGE.search(match.group(0)) for match in _MEDIA.finditer(text)):
+        return None
+    return {"code": "os-readme-visual-missing", "severity": "info", "path": readmes[0],
+            "owner": "knowledge", "command": "/quenching-align knowledge", "guide": GUIDE,
+            "action": ("hand the owner the README story guide: tell the story in its order and add a "
+                       "diagram of the main flow (a mermaid block) or an image that shows what the project does")}
 
 
 def showcase_advisories(root: str) -> list[dict[str, Any]]:
@@ -179,7 +201,8 @@ def showcase_advisories(root: str) -> list[dict[str, Any]]:
     paths = _tracked(root)
     if not paths:
         return []
-    return [row for row in (_readme_media(root, paths), _language_skew(root, paths)) if row]
+    return [row for row in (_readme_media(root, paths), _readme_visual(root, paths),
+                            _language_skew(root, paths)) if row]
 
 
 def load_sources(directory: Path = TEMPLATES) -> dict[str, Any]:

@@ -56,9 +56,8 @@ surfaced as a choice, and never assumed to be the answer because it was the only
    by repository, and the question is already cheap.
    - **Accepted** → the new spec is minted, and its ID threads into the rest of `conclude` exactly
      as a marked one would.
-   - **Declined** → `conclude` runs **headless**: the branch review, the emergent `/docs/`, and the
-     distillation still happen, but there is no spec file — `## Outcome` has nowhere to land, so the
-     run's report carries that summary instead.
+   - **Declined** → `conclude` does not run: with no spec file `## Outcome` has nowhere to land.
+     Record it with `specs_write(verb="discover")` and fall back to `specs_read(verb="list")`.
 
 ## Invariants
 
@@ -69,4 +68,4 @@ surfaced as a choice, and never assumed to be the answer because it was the only
 - Never write the marking from here — reading it is this file's whole job; writing it is
   [isolation.md](.agents/quenching/references/git/isolation.md) §Marking the branch with
   the specs it built, owned by `/quenching-specs execute`.
-- The headless path never fabricates a spec file just to have something to conclude.
+- Never fabricate a spec file just to have something to conclude.

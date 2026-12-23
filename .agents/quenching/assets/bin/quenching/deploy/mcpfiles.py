@@ -11,9 +11,11 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 
 from quenching.common import access
 from quenching.common.jsonc import jsonc_loads
+from quenching.common.output import shell_line
 
 NAME = "quenching"
 CLAUDE = ".mcp.json"
@@ -36,6 +38,10 @@ _PROBE = "import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)"
 WORKTREE_TOOL = "worktree_create"
 SUBAGENT_DEPTH = 4
 _TABLE = re.compile(r"^\s*\[+\s*([^\]]*?)\s*\]+\s*(#.*)?$")
+# Keys an earlier deploy wrote into the entry and this one no longer does: dropped on the next
+# write. Every other key of the entry is the user's and survives (`enabled` is only defaulted).
+RETIRED: dict[str, tuple[str, ...]] = {CLAUDE: (), CODEX: (), OPENCODE: ()}
+_KEY = re.compile(r"""^\s*(?:"([^"]*)"|'([^']*)'|([A-Za-z0-9_-]+))\s*=""")
 
 
 def _runs(prefix: tuple[str, ...]) -> bool:
@@ -81,18 +87,20 @@ def _store_alias(prefix: list[str] | tuple[str, ...]) -> bool:
     return bool(found) and "windowsapps" in found.replace("\\", "/").lower().split("/")
 
 
-def unrunnable_warning(prefix: list[str] | tuple[str, ...]) -> str | None:
+def unrunnable_warning(prefix: list[str] | tuple[str, ...],
+                       config: str = ".agents/quenching.json") -> str | None:
     """A warning when `prefix`, kept from the declaration or the last deploy, does not run here.
 
     The prefix stays as it is (two machines never flap); the warning names the first of
-    `CANDIDATES` that runs here and the two ways out. A `uv`/`uvx` prefix is `direct_prefix`'s."""
+    `CANDIDATES` that runs here and the two ways out; `config` is the file the target
+    is read from. A `uv`/`uvx` prefix is `direct_prefix`'s."""
     if not prefix or _through_uv(prefix) or runs_here(prefix):
         return None
-    shown = " ".join(prefix)
+    shown = shell_line(prefix)
     why = (f"`{shown}` does not run on this machine"
            + (" (it resolves to the Microsoft Store alias in WindowsApps)" if _store_alias(prefix) else ""))
     working = next((c for c in CANDIDATES if tuple(c) != tuple(prefix) and runs_here(c)), None)
-    found = (f"; `{' '.join(working)}` does" if working
+    found = (f"; `{shell_line(working)}` does" if working
              else f"; none of {', '.join('`' + ' '.join(c) + '`' for c in CANDIDATES)} runs either")
     example = json.dumps(list(working)) if working else '["<path to python>"]'
     return (f"{why}{found}, so the MCP server and the hooks it calls fail to start; the deploy "
@@ -100,7 +108,7 @@ def unrunnable_warning(prefix: list[str] | tuple[str, ...]) -> str | None:
             f"absolute path of a Python that runs (the `.mcp.json` server reads it; "
             f"`.quenching/bootstrap/bootstrap.py --write` finds one and sets it), declare "
             f"`shared.mcp.command` (e.g. {example}) in the repository config "
-            f"`.agents/quenching.json`, or put a real `{prefix[0]}` on the PATH (on Windows: turn "
+            f"`{config}`, or put a real `{prefix[0]}` on the PATH (on Windows: turn "
             f"off its App execution alias under Settings > Apps > Advanced app settings)")
 
 
@@ -123,9 +131,9 @@ def direct_prefix(prefix: list[str], recorded: list[str] | None = None) -> tuple
         chosen = list(recorded)
     else:
         chosen = next((list(c) for c in CANDIDATES if runs_here(c)), list(FALLBACK))
-    return chosen, (f"`{' '.join(prefix)}` runs through uv, which resolves the project on every "
+    return chosen, (f"`{shell_line(prefix)}` runs through uv, which resolves the project on every "
                     f"call and exits 2 on failure, blocking every shell call; the hooks and the MCP "
-                    f"server run `{' '.join(chosen)}` directly")
+                    f"server run `{shell_line(chosen)}` directly")
 
 
 def _load(text: str | None, section: str) -> dict | None:
@@ -296,13 +304,23 @@ def _opencode_strip(document: dict, extras: dict) -> None:
 
 
 def _json_merge(text: str | None, section: str, entry: dict, schema: bool,
-                extras: dict | None = None) -> str | None:
+                extras: dict | None = None, rel: str = CLAUDE, defaults: tuple[str, ...] = ()) -> str | None:
+    """The entry's own keys are written over the user's entry, the rest of it is kept: a key in
+    `defaults` is only set when absent, so what the user turned off stays off."""
     document = _load(text, section)
     if document is None:
         return None
     if schema:
         document.setdefault("$schema", "https://opencode.ai/config.json")
-    document.setdefault(section, {})[NAME] = entry
+    servers = document.setdefault(section, {})
+    held = servers.get(NAME)
+    merged_entry = held if isinstance(held, dict) else {}
+    for key, value in entry.items():
+        if key not in defaults or key not in merged_entry:
+            merged_entry[key] = value
+    for key in RETIRED.get(rel, ()):
+        merged_entry.pop(key, None)
+    servers[NAME] = merged_entry
     if extras and not _opencode_extras(document, extras):
         return None
     return _dump(document)
@@ -334,27 +352,18 @@ def opencode_strip(text: str | None, extras: dict) -> str | None:
     return _dump(document)
 
 
-def external_patterns(primary: str, home: str | None) -> list[str]:
-    """The `external_directory` patterns of the primary checkout's siblings: the slots
-    (`<parent>/<repo>-slot-*`) and the store (`<primary>.*`), `~/` when under `home`. One
-    derivation, in `common.access`, shared by every client's declaration and by the doctor."""
-    return access.patterns(primary, home)
-
-
-GLOBAL_NAMES = ("opencode.json", "opencode.jsonc", "config.json")
+GLOBAL_NAMES = access.OPENCODE_GLOBAL_NAMES
 
 
 def global_config_paths(env: dict) -> list[str]:
     """Where OpenCode looks for the user's config: `OPENCODE_CONFIG`, then
     `$XDG_CONFIG_HOME/opencode/` (default `~/.config/opencode/`)."""
-    paths = [env["OPENCODE_CONFIG"]] if env.get("OPENCODE_CONFIG") else []
-    home = env.get("XDG_CONFIG_HOME") or os.path.join(os.path.expanduser("~"), ".config")
-    return [*paths, *(os.path.join(home, "opencode", name) for name in GLOBAL_NAMES)]
+    return access.opencode_global_paths(env)
 
 
-def global_experimental(env: dict) -> tuple[dict[str, list[str]], list[str]]:
-    """`({path: experimental keys}, unreadable paths)` across the user's config files."""
-    found: dict[str, list[str]] = {}
+def _global_blocks(env: dict) -> tuple[dict[str, dict], list[str]]:
+    """`({path: experimental block}, unreadable paths)` across the user's config files."""
+    found: dict[str, dict] = {}
     unreadable: list[str] = []
     for path in global_config_paths(env):
         if not os.path.isfile(path):
@@ -367,8 +376,21 @@ def global_experimental(env: dict) -> tuple[dict[str, list[str]], list[str]]:
             continue
         experimental = document.get("experimental") if isinstance(document, dict) else None
         if isinstance(experimental, dict) and experimental:
-            found[path] = sorted(experimental)
+            found[path] = experimental
     return found, unreadable
+
+
+def global_experimental(env: dict) -> tuple[dict[str, list[str]], list[str]]:
+    """`({path: experimental keys}, unreadable paths)` across the user's config files."""
+    found, unreadable = _global_blocks(env)
+    return {path: sorted(block) for path, block in found.items()}, unreadable
+
+
+def low_global_depths(env: dict) -> dict[str, object]:
+    """The `subagent_depth` of each global `experimental` block where it is missing (None) or below
+    what the deploy needs: the files the user still has to edit."""
+    return {path: block.get("subagent_depth") for path, block in _global_blocks(env)[0].items()
+            if _depth_wanted(block.get("subagent_depth"), SUBAGENT_DEPTH)}
 
 
 def hidden_by_depth(text: str | None, env: dict) -> tuple[dict[str, list[str]], list[str]]:
@@ -382,6 +404,11 @@ def hidden_by_depth(text: str | None, env: dict) -> tuple[dict[str, list[str]], 
     hidden = {path: [key for key in keys if key not in have and key != "subagent_depth"]
               for path, keys in found.items()}
     return {path: keys for path, keys in hidden.items() if keys}, unreadable
+
+
+def _lines(text: str | None) -> list[str]:
+    """The lines as TOML breaks them: `str.splitlines` would also cut a comment at U+2028 or U+0085."""
+    return text.removesuffix("\n").split("\n") if text else []
 
 
 def _block_ends(lines: list[str]) -> tuple[int, int] | None:
@@ -414,25 +441,148 @@ def _toml_string(value: str) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def toml_merge(text: str | None, argv: list[str]) -> str:
-    """`text` with the `[mcp_servers.quenching]` table written in place, or appended."""
-    block = [f"[mcp_servers.{NAME}]", f"command = {_toml_string(argv[0])}",
-             "args = [" + ", ".join(_toml_string(part) for part in argv[1:]) + "]"]
-    lines = (text or "").splitlines()
+def _value_end(lines: list[str], index: int) -> int:
+    """The line after the value that starts at `index`: a multi-line array or inline table runs
+    until its brackets close (strings and comments do not count)."""
+    depth = 0
+    for at in range(index, len(lines)):
+        quote = ""
+        for char in lines[at].split("=", 1)[1] if at == index else lines[at]:
+            if quote:
+                quote = "" if char == quote else quote
+            elif char in "\"'":
+                quote = char
+            elif char == "#":
+                break
+            elif char in "[{":
+                depth += 1
+            elif char in "]}":
+                depth -= 1
+        if depth <= 0:
+            return at + 1
+    return len(lines)
+
+
+def _trailing_comment(line: str) -> str:
+    """The comment that ends `line` with the blank run before it, or "" (a `#` inside a string is not one)."""
+    quote = ""
+    escaped = False
+    for at, char in enumerate(line):
+        if quote:
+            if escaped:
+                escaped = False
+            elif char == "\\" and quote == '"':
+                escaped = True
+            elif char == quote:
+                quote = ""
+        elif char in "\"'":
+            quote = char
+        elif char == "#":
+            return line[len(line[:at].rstrip()):]
+    return ""
+
+
+def _entry_of(text: str) -> dict | None:
+    try:
+        entry = tomllib.loads(text).get("mcp_servers", {}).get(NAME)
+    except tomllib.TOMLDecodeError:
+        return None
+    return entry if isinstance(entry, dict) else {}
+
+
+def _toml_ok(text: str | None) -> bool:
+    try:
+        tomllib.loads(text or "")
+    except tomllib.TOMLDecodeError:
+        return False
+    return True
+
+
+def _root_header(lines: list[str], start: int, end: int) -> int | None:
+    for index in range(start, end):
+        match = _TABLE.match(lines[index])
+        if match and not lines[index].lstrip().startswith("[["):
+            if match.group(1).replace('"', "").replace("'", "").replace(" ", "") == f"mcp_servers.{NAME}":
+                return index
+    return None
+
+
+def _write_keys(lines: list[str], header: int, stop: int, owned: dict[str, str],
+                values: dict[str, object]) -> list[str]:
+    """The table body `lines[header+1:stop]` with each owned key set to its wanted value, a key
+    that already parses to it left as written, a retired key dropped and every other line kept."""
+    body = lines[header + 1:stop]
+    out: list[str] = []
+    seen: set[str] = set()
+    index = 0
+    while index < len(body):
+        match = _KEY.match(body[index])
+        key = next((g for g in match.groups() if g is not None), None) if match else None
+        if key not in owned and key not in RETIRED[CODEX]:
+            out.append(body[index])
+            index += 1
+            continue
+        last = _value_end(body, index)
+        if key in owned and key not in seen:
+            seen.add(key)
+            held = _entry_of("\n".join(["[mcp_servers.quenching]", *body[index:last]])) or {}
+            out.extend(body[index:last] if held.get(key) == values[key]
+                       else [owned[key] + _trailing_comment(body[last - 1])])
+        index = last
+    missing = [owned[key] for key in owned if key not in seen]
+    return [*missing, *out]
+
+
+def toml_merge(text: str | None, argv: list[str]) -> str | None:
+    """`text` with `command` and `args` of `[mcp_servers.quenching]` written in place, or the table
+    appended; every other key, subtable, comment and server stays. None when the file does not
+    parse, or when the quenching entry is spelled in a form this merge cannot edit in place."""
+    if not _toml_ok(text):
+        return None
+    owned = {"command": f"command = {_toml_string(argv[0])}",
+             "args": "args = [" + ", ".join(_toml_string(part) for part in argv[1:]) + "]"}
+    values = {"command": argv[0], "args": list(argv[1:])}
+    lines = _lines(text)
     span = _block_ends(lines)
     if span is None:
         kept = lines
         if kept and kept[-1].strip():
             kept = [*kept, ""]
-        return "\n".join([*kept, *block]) + "\n"
-    start, end = span
-    tail = lines[end:]
-    spacer = [""] if tail and tail[0].strip() else []
-    return "\n".join([*lines[:start], *block, *spacer, *tail]) + "\n"
+        result = "\n".join([*kept, f"[mcp_servers.{NAME}]", *owned.values()]) + "\n"
+    else:
+        start, end = span
+        header = _root_header(lines, start, end)
+        if header is None:
+            lines = [*lines[:start], f"[mcp_servers.{NAME}]", *lines[start:]]
+            end += 1
+            header = start
+        stop = next((i for i in range(header + 1, end) if _TABLE.match(lines[i])), end)
+        body = _write_keys(lines, header, stop, owned, values)
+        lines = [*lines[:header + 1], *body, *lines[stop:]]
+        result = "\n".join(lines) + "\n"
+    entry = _entry_of(result)
+    if entry is None or entry.get("command") != values["command"] or entry.get("args") != values["args"]:
+        return None
+    return result
 
 
-def toml_remove(text: str | None) -> str:
-    lines = (text or "").splitlines()
+def unmerged_warning(rel: str, text: str | None) -> str:
+    """Why `merged` returned None for `rel`: a valid `.codex/config.toml` is only a form this merge
+    cannot edit, and the table the user must edit is named; anything else is not a file it can read."""
+    if rel == CODEX and _toml_ok(text):
+        return (f"{rel} is valid TOML, but its {NAME} entry is an inline table or dotted keys, a form this "
+                f"deploy cannot edit in place; the file was not touched — write it as a "
+                f"[mcp_servers.{NAME}] table with the `command` and `args` the deploy plans")
+    if rel == CODEX:
+        return f"{rel} is not valid TOML; its MCP entry was not touched — fix the file and rerun the deploy"
+    return (f"{rel} is not a file this deploy can merge (JSON object or valid TOML); its MCP entry was "
+            "not touched — add the quenching server by hand")
+
+
+def toml_remove(text: str | None) -> str | None:
+    if not _toml_ok(text):
+        return None
+    lines = _lines(text)
     span = _block_ends(lines)
     if span is not None:
         lines = [*lines[:span[0]], *lines[span[1]:]]
@@ -462,10 +612,13 @@ def merged(rel: str, text: str | None, argv: list[str], extras: dict | None = No
     if rel == CODEX:
         return toml_merge(text, argv)
     if rel == OPENCODE:
-        entry = {"type": "local", "command": list(argv), "enabled": True}
-        return _json_merge(text, "mcp", entry, schema=True, extras=extras)
+        # `legacy` opens on `initialize`, which `cq mcp` serves: under `auto` OpenCode 2.2 probes
+        # the 2026-07-28 revision first, and a late answer fails the connection outright.
+        entry = {"type": "local", "command": list(argv), "enabled": True, "protocol": "legacy"}
+        return _json_merge(text, "mcp", entry, schema=True, extras=extras, rel=rel,
+                           defaults=("enabled",))
     return _json_merge(text, "mcpServers", {"type": "stdio", "command": claude_command(argv),
-                                            "args": list(argv[1:])}, False)
+                                            "args": list(argv[1:])}, False, rel=rel)
 
 
 def removed(rel: str, text: str | None, extras: dict | None = None) -> str | None:

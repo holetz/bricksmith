@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from quenching.session.commands.cost import parse_instant
+from quenching.session.worktrees import same_repository
 
 HOME_ENV = "QUENCHING_COPILOT_HOME"
 STORE = "session-store.db"
@@ -134,6 +135,12 @@ def in_scope(row: dict, directory: Path) -> bool:
     return isinstance(root, str) and bool(root) and Path(root) == directory
 
 
+def is_default(row: dict, cwd: Path) -> bool:
+    """Whether a session may be picked unasked from `cwd`: in scope, and not of another repository."""
+    root = row.get("gitRoot")
+    return in_scope(row, cwd) and (bool(root) and Path(root) == cwd or same_repository(row["cwd"], cwd))
+
+
 def resolve(root: Path, arg: str | None, cwd: Path) -> tuple[str, str]:
     """(session id, how it was found): the named session, or the most recent one for this cwd."""
     known = sessions(root)
@@ -141,7 +148,7 @@ def resolve(root: Path, arg: str | None, cwd: Path) -> tuple[str, str]:
         if arg not in known:
             raise CopilotError("se-no-transcript", f"no Copilot session {arg} in {store(root)}")
         return arg, "Copilot session id"
-    inside = {sid: row for sid, row in known.items() if in_scope(row, cwd)}
+    inside = {sid: row for sid, row in known.items() if is_default(row, cwd)}
     if not inside:
         raise CopilotError("se-no-transcript", f"no Copilot session for {cwd} in {store(root)}")
     floor = datetime.min.replace(tzinfo=timezone.utc)

@@ -10,8 +10,10 @@ import json
 import os
 from typing import Protocol
 
-from quenching.common.git import _git, remember_remote_url
-from quenching.common.remote import remote_host as _remote_host
+from quenching.common.git import _git, remember_remote_url, remembered_remote_url
+from quenching.common.remote import (alias_provider, azure_undetected, declared_provider, host_provider,
+                                     remote_host as _remote_host)
+from quenching.common.output import shell_line
 from quenching.common.io import read_text, write_text
 from quenching.common.paths import native_path
 
@@ -78,6 +80,18 @@ def config_path(repo_root: str) -> str:
     the home, which is also where a writer creates one."""
     legacy = os.path.join(repo_root, CLAUDE_CONFIG_FILE)
     return legacy if os.path.isfile(legacy) else os.path.join(repo_root, CONFIG_FILE)
+
+
+def config_name(path: str | None) -> str:
+    """The name a message gives the configuration file at `path`: the legacy one when it is that file.
+    A provider other than `file` may answer with no path; the home is the name then."""
+    legacy = (posix_path(path) or "").endswith(posix_path(CLAUDE_CONFIG_FILE))
+    return CLAUDE_CONFIG_FILE if legacy else CONFIG_FILE
+
+
+def config_name_for(root: str) -> str:
+    """`config_name` of the file the repository holding `root` is read from."""
+    return config_name(config_path(find_repo_root(root)))
 
 
 def shadowed_config_path(repo_root: str) -> str | None:
@@ -153,7 +167,8 @@ def active_provider() -> tuple[ConfigProvider | None, dict | None]:
         "registered": sorted(_PROVIDERS),
         "message": f"{PROVIDER_ENV}={name} names no configuration provider; "
                    f"registered: {', '.join(sorted(_PROVIDERS))}",
-        "remedy": f"unset {PROVIDER_ENV} to read {CONFIG_FILE}, or name a registered provider",
+        "remedy": f"unset {PROVIDER_ENV} to read {CONFIG_FILE} (or {CLAUDE_CONFIG_FILE}, which wins "
+                  "while it exists), or name a registered provider",
     }
 
 
@@ -217,12 +232,52 @@ def detect_provider(root: str) -> tuple[str | None, str | None]:
         return None, None
     remember_remote_url(repo, "origin", remote)
     host = _remote_host(remote)
-    if host == "github.com" or host.endswith(".github.com"):
-        return "github", host
-    if (host == "dev.azure.com" or host.endswith(".dev.azure.com")
-            or host == "visualstudio.com" or host.endswith(".visualstudio.com")):
-        return "azure-boards", host
-    return None, host
+    return host_provider(host), host
+
+
+def origin_remote(root: str) -> str:
+    """The `origin` URL of the repository holding `root`, or an empty string."""
+    repo = find_repo_root(root)
+    return (remembered_remote_url(repo, "origin")
+            or _git(repo, "remote", "get-url", "origin").strip())
+
+
+def declared_backend(root: str) -> object:
+    """The root `backend` as the repository declares it, or None."""
+    return (repository_document(root)[0] or {}).get("backend")
+
+
+def declared_alias_provider(root: str) -> str | None:
+    """The provider `backend` declares for an `origin` whose host is an SSH alias, or None."""
+    return declared_provider(origin_remote(root), declared_backend(root))
+
+
+def alias_remedy(root: str, backend: object = None) -> str:
+    """The key that resolves an unrecognized SSH host of `origin`; empty when it is not one."""
+    shape = alias_provider(origin_remote(root))
+    if shape is None:
+        return ""
+    name = config_name_for(root)
+    if backend != "git":
+        return f'if the host of origin is an SSH alias, declare `"backend": "{shape}"` in {name}'
+    if shape == "github":
+        return ("if the host of origin is an SSH alias, declare "
+                f'`"specs": {{"card": {{"provider": "github"}}}}` in {name}')
+    return "if the host of origin is an SSH alias, use `ssh.dev.azure.com` as its host"
+
+
+def azure_detect(root: str) -> list[str]:
+    """`--detect=true`, or the organization read from an `origin` whose host `az` does not
+    recognize, where it would answer from the machine's default organization."""
+    found = azure_undetected(origin_remote(root))
+    return ["--detect=false", f"--organization={found[0]}"] if found else ["--detect=true"]
+
+
+def azure_repository(root: str) -> list[str]:
+    """`azure_detect` for the verbs that also take a project and a repository."""
+    found = azure_undetected(origin_remote(root))
+    return azure_detect(root) + ([f"--project={found[1]}", f"--repository={found[2]}"]
+                                 if found else [])
 
 
 class GitFlowRefusal(Exception):
@@ -246,6 +301,68 @@ def declared_flow(cfg: dict) -> tuple[str | None, str | None]:
         return value.strip() if isinstance(value, str) and value.strip() else None
 
     return pick("integrationBranch"), pick("releaseBranch")
+
+
+PROMOTIONS = ("merge", "selective")
+
+
+def _git_block(cfg: dict) -> dict:
+    shared = cfg.get("shared") if isinstance(cfg, dict) else None
+    block = shared.get("git") if isinstance(shared, dict) else None
+    return block if isinstance(block, dict) else {}
+
+
+def declared_promotion(cfg: dict) -> str:
+    """`shared.git.promotion`: `selective` only when declared so; anything else is `merge`."""
+    value = _git_block(cfg).get("promotion")
+    return "selective" if isinstance(value, str) and value.strip() == "selective" else "merge"
+
+
+def declared_generated(cfg: dict) -> tuple[list[str], str | None]:
+    """`(shared.git.generated globs, shared.git.regenerate command or None)`."""
+    block = _git_block(cfg)
+    globs = block.get("generated")
+    globs = [g.strip() for g in globs if isinstance(g, str) and g.strip()] \
+        if isinstance(globs, list) else []
+    command = block.get("regenerate")
+    return globs, (command.strip() if isinstance(command, str) and command.strip() else None)
+
+
+def declared_hotfix_preflight(cfg: dict) -> tuple[list[dict], list[str]]:
+    """`shared.git.hotfix.preflight` as `([{paths, run}], malformed)`: an entry that cannot judge
+    is named in `malformed`, never dropped in silence."""
+    key = "shared.git.hotfix"
+    block = _git_block(cfg).get("hotfix")
+    if block is None:
+        return [], []
+    listed = block.get("preflight", []) if isinstance(block, dict) else None
+    if not isinstance(listed, list):
+        return [], [f"{key} is not an object with a `preflight` list"]
+    entries, malformed = [], []
+    for index, item in enumerate(listed):
+        paths = item.get("paths") if isinstance(item, dict) else None
+        run = item.get("run") if isinstance(item, dict) else None
+        if (isinstance(paths, list) and paths and all(isinstance(g, str) and g.strip() for g in paths)
+                and isinstance(run, str) and run.strip()):
+            entries.append({"paths": [g.strip() for g in paths], "run": run.strip()})
+        else:
+            malformed.append(f"{key}.preflight[{index}] needs `paths` (globs) and `run` (a command)")
+    return entries, malformed
+
+
+def resolve_promotion(cfg: dict, flow: dict) -> str:
+    """The promotion mode under the resolved `flow`; `selective` under trunk raises
+    `GitFlowRefusal` (`git-promotion-needs-integration`)."""
+    promotion = declared_promotion(cfg)
+    if promotion == "selective" and flow.get("flow") != "integration":
+        raise GitFlowRefusal({
+            "code": "git-promotion-needs-integration", "exit": 2,
+            "base": flow.get("base"), "releaseBranch": flow.get("releaseBranch"),
+            "message": "shared.git.promotion is `selective`, which needs the integration flow; "
+                       "shared.git.integrationBranch is not declared",
+            "remedy": "declare shared.git.integrationBranch, or drop shared.git.promotion "
+                      "(the trunk flow has nothing to promote)"})
+    return promotion
 
 
 def _branch_chain(origin_head: str | None, init_default: str | None) -> str:
@@ -279,9 +396,11 @@ def resolve_flow(cfg: dict, origin_head: str | None, init_default: str | None,
             "code": "git-flow-branch-missing", "exit": 2, "base": integration,
             "releaseBranch": primary,
             "message": f"shared.git.integrationBranch is `{integration}`, which origin does not carry",
-            "remedy": f"create it from the primary (`git push origin "
-                      f"origin/{primary}:refs/heads/{integration}`) or `git fetch origin` "
-                      f"when it already exists"})
+            "remedy": "create it from the primary (`"
+                      + shell_line(["git", "push", "origin",
+                                    f"origin/{primary}:refs/heads/{integration}"])
+                      + "`) or `git fetch origin` "
+                      "when it already exists"})
     return {"flow": "integration", "base": integration, "releaseBranch": primary}
 
 
@@ -312,9 +431,9 @@ def _migration_refusal(path: str, obj: dict, legacy_keys: list[str]) -> dict | N
         "shape": shape,
         "keys": legacy_keys,
         "destinations": destinations,
-        "message": f"{CONFIG_FILE} uses {shape} legacy configuration: {moved}; "
+        "message": f"{config_name(path)} uses {shape} legacy configuration: {moved}; "
                    "the front refuses to read unscoped declarations",
-        "remedy": f"move every listed key into its destination namespace in {CONFIG_FILE}; "
+        "remedy": f"move every listed key into its destination namespace in {config_name(path)}; "
                   "do not mix flat and namespaced declarations",
     }
 
@@ -479,6 +598,10 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
         return out
 
     out["data"] = obj
+    if out["unknownProvider"]:
+        out["provider"] = declared_provider(origin_remote(root), obj.get("backend"))
+        if out["provider"]:
+            out["unknownProvider"] = None
     for name in NAMESPACES:
         value = obj.get(name)
         if isinstance(value, dict):
@@ -595,12 +718,13 @@ def prepare_minimal_config(root: str) -> tuple[dict | None, dict]:
     repo = os.path.abspath(find_repo_root(root))
     path = config_path(repo)
     if os.path.isfile(path):
+        name = config_name(path)
         return None, {
             "code": "cq-config-present",
             "exit": 2,
             "config": path,
-            "message": f"{CONFIG_FILE} already exists; setup will not overwrite it",
-            "remedy": f"use the existing {CONFIG_FILE}, or edit it explicitly before rerunning doctor",
+            "message": f"{name} already exists; setup will not overwrite it",
+            "remedy": f"use the existing {name}, or edit it explicitly before rerunning doctor",
         }
     backend, host = detect_provider(repo)
     if not backend:
@@ -610,7 +734,8 @@ def prepare_minimal_config(root: str) -> tuple[dict | None, dict]:
             "config": path,
             "provider": host,
             "message": "first-use setup could not detect a GitHub or Azure DevOps provider",
-            "remedy": "configure an origin remote for GitHub or Azure DevOps, then rerun `cq doctor --setup`",
+            "remedy": alias_remedy(repo) or "configure an origin remote for GitHub or Azure DevOps, "
+                                            "then run the same command again",
         }
     profile = detect_profile(repo, backend)
     document = {

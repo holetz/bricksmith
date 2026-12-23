@@ -13,8 +13,7 @@ source only through the explicit import choice below.
 The common front contract is in
 [front-align/mold.md](.agents/quenching/references/front-align/mold.md); this command
 keeps the design delta in
-[design-align/bands.md](.agents/quenching/references/design-align/bands.md). The mold
-does not choose a DTCG source winner or turn visual policy into an automatic repair.
+[design-align/bands.md](.agents/quenching/references/design-align/bands.md).
 
 Resolve `cq` per
 [tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
@@ -49,12 +48,11 @@ For absent product truth, ask for the smallest confirmed set that establishes `P
 `Product Purpose` and `Positioning`; offer the remaining product-schema 1 headings only when they
 are material. Write no answer yet. For an external `DESIGN.md`, ask one arbitration question:
 **import** means its portable five groups win and unmentioned rich DTCG tokens remain; **build**
-means `tokens.json` wins and overwrites the proposal. Never automate this taste decision.
+means `tokens.json` wins and overwrites the proposal. The human decides this taste question.
 
 On a first install with no visual decision, present the starter pack's actual thesis, palette,
 typeface, radii and canonical primitives. The human may accept it, name changes, or route first to
-Impeccable's `document` interview. Optional means optional: never install Impeccable or make its
-absence a blocker.
+Impeccable's `document` interview. Impeccable stays optional: its absence blocks nothing.
 
 **Done when:** product facts, initial visual source and any import/build arbitration are explicit.
 
@@ -94,9 +92,8 @@ design_write(verb="build")
 ```
 
 This emits root `PRODUCT.md`, `DESIGN.md`, `MEDIUM.md`, `.impeccable/design.json` schema 2 and
-`/.design/build/{tokens.css,tokens.typ,tokens.py,brand-api.md}`. The root artifacts remain at the
-root because Impeccable's context and detector discovery agree there. Never replace one with a
-pointer.
+`/.design/build/{tokens.css,tokens.typ,tokens.py,brand-api.md}`. The root artifacts stay at the
+root, where Impeccable's context and detector discovery agree, and each is a complete projection.
 
 **Done when:** build exits 0 and reports every path it changed.
 
@@ -108,7 +105,7 @@ projection defects through the owner that reported them, then rebuild. Maximum f
 with no changed bytes and residual findings is residue, not a reason to spin.
 
 The doctor owns byte identity, orphan assets and non-web literal drift. Impeccable owns web color,
-font, radius, size and UI-quality drift. Report a missing optional detector as skipped, never green.
+font, radius, size and UI-quality drift. Report a missing optional detector as skipped.
 
 **Done when:** build check and doctor exit 0, OKF has no errors, the optional detector ran or is
 reported skipped, and another build writes zero files.
@@ -126,9 +123,6 @@ to revise a section or add a missed component pattern.
 ## Invariants
 
 - `/.design/tokens.json` is the only hand-written primitive declaration.
-- Generated artifacts are complete projections, never pointers and never second authorities.
-- Import/build arbitration is always human; a generated notice never makes the choice.
-- `DESIGN.md` emits only colors, typography, rounded, spacing and eight-property components.
-- `.impeccable/design.json` extends the frontmatter; it never duplicates primitive arrays.
-- Impeccable is an optional consumer, not a declared dependency.
-- Never hand this command `context: fork`; its confirmation and arbitration are mid-flow.
+- Import/build arbitration is human; a generated notice does not make the choice.
+- `DESIGN.md` emits colors, typography, rounded, spacing and eight-property components.
+- `.impeccable/design.json` extends the frontmatter without duplicating primitive arrays.

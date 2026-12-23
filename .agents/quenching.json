@@ -1,11 +1,6 @@
 {
   "backend": "git",
   "specs": {
-    "chat": {
-      "budgetUsd": 0.5,
-      "model": "sonnet",
-      "timeoutSeconds": 300
-    },
     "estimate": {
       "writeOnly": []
     }
@@ -17,7 +12,8 @@
       "maxWorkers": 3,
       "merge": "policy",
       "runAloneUpTo": "low",
-      "claimMinutes": 45
+      "claimMinutes": 45,
+      "executeVia": "runner"
     },
     "contextBudgets": {
       "conductor": 150000,

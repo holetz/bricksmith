@@ -32,9 +32,11 @@ def cmd_activity(args, root: str, out: Emitter) -> int:
     head = f"activity since {obj['since'] or 'the start'}" + \
         (f" until {obj['until']}" if obj["until"] else "") + f" ({obj['count']})"
     lines = [head] + [_line(e) for e in obj["events"]]
+    if obj["omitted"]:
+        lines.insert(1, f"  ({obj['hint']})")
     if obj["skipped"]:
         lines.append(f"  ({obj['skipped']} stored line(s) were not events and were skipped)")
-    print("\n".join(lines) if obj["events"] else f"{head}\n  no activity recorded")
+    print("\n".join(lines) if obj["events"] or obj["omitted"] else f"{head}\n  no activity recorded")
     return 0
 
 

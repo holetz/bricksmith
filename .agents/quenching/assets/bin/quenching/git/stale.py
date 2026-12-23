@@ -10,15 +10,17 @@ import json
 import os
 import subprocess
 
-from quenching.common.config import detect_provider, load_config
-from quenching.common.git import _git, _git_run
+from quenching.common.config import (azure_repository, declared_alias_provider, detect_provider,
+                                     load_config)
+from quenching.common.git import _git, _git_run, real_git_path
 from quenching.common.output import emit
-from quenching.common.paths import native_path
+from quenching.common.remote import without_credentials
 from quenching.common.tools import spawn_argv
 from quenching.git.audit import _reflog
 from quenching.git.base import branch_flow
 from quenching.git.ignored import classify, declared_regenerable, ignored_entries
 from quenching.git.slots import harness_kind, has_own_work, is_outside_pool, migrate_hint
+from quenching.common.worktree_list import worktree_list
 from quenching.session.worktrees import worktree_branch as _worktree_branch
 from quenching.session.worktrees import worktree_gitdir as _worktree_gitdir
 
@@ -126,30 +128,16 @@ def _merged_remote_branches(cwd: str, base: str, protected: set[str],
 
 
 def _orphan_worktrees(cwd: str) -> list[dict]:
-    out = _git(cwd, "worktree", "list", "--porcelain")
-    orphans = []
-    path = branch = None
-    for line in out.splitlines() + [""]:
-        if line.startswith("worktree "):
-            path = native_path(line[len("worktree "):])
-        elif line.startswith("branch "):
-            branch = line[len("branch "):].removeprefix("refs/heads/")
-        elif not line and path is not None:
-            if not os.path.isdir(path):
-                orphans.append({"path": path, "branch": branch})
-            path = branch = None
-    return orphans
+    return [{"path": tree["path"], "branch": tree["branch"]} for tree in worktree_list(cwd)
+            if not os.path.isdir(tree["path"])]
 
 
 def _unregistered_worktrees(cwd: str) -> list[dict]:
-    common = _git(cwd, "rev-parse", "--path-format=absolute", "--git-common-dir").strip()
+    common = _git(cwd, "rev-parse", "--git-common-dir").strip()
     if not common:
         return []
-    common = os.path.realpath(common)
-    registered = set()
-    for line in _git(cwd, "worktree", "list", "--porcelain").splitlines():
-        if line.startswith("worktree "):
-            registered.add(os.path.realpath(line[len("worktree "):]))
+    common = real_git_path(cwd, common)
+    registered = {os.path.realpath(tree["path"]) for tree in worktree_list(cwd)}
 
     siblings = os.path.dirname(os.path.dirname(common))
     found = []
@@ -196,21 +184,19 @@ def _directory_size(path: str) -> int | None:
 
 
 def _checked_out_branches(cwd: str) -> set[str]:
-    out = _git(cwd, "worktree", "list", "--porcelain")
-    return {line[len("branch "):].removeprefix("refs/heads/")
-            for line in out.splitlines() if line.startswith("branch ")}
+    return {tree["branch"] for tree in worktree_list(cwd) if tree["branch"]}
 
 
 def _open_pr_heads(cwd: str) -> set[str] | None:
     """Head branches of open PRs, or None when the lookup is unavailable (no `gh`/`az`, no
     host). An Azure DevOps origin is read with `az repos pr list`, any other with `gh`."""
     try:
-        provider = detect_provider(cwd)[0]
+        provider = detect_provider(cwd)[0] or declared_alias_provider(cwd)
     except Exception:  # an unreadable origin keeps the GitHub route
         provider = None
     if provider == "azure-boards":
-        argv = ["az", "repos", "pr", "list", "--status=active", "--top=500", "--detect=true",
-                "--output=json"]
+        argv = ["az", "repos", "pr", "list", "--status=active", "--top=500",
+                *azure_repository(cwd), "--output=json"]
         key = "sourceRefName"
     else:
         argv = ["gh", "pr", "list", "--state", "open", "--limit", "500", "--json", "headRefName"]
@@ -239,31 +225,6 @@ def _tip_date(cwd: str, tip: str | None, cache: dict) -> str | None:
     return cache[tip]
 
 
-def _registered_worktrees(cwd: str) -> list[dict]:
-    """Registered worktrees with path, HEAD, branch (None when detached) and lock state."""
-    out = _git(cwd, "worktree", "list", "--porcelain")
-    rows, row = [], None
-    for line in out.splitlines() + [""]:
-        if line.startswith("worktree "):
-            row = {"path": native_path(line[len("worktree "):]), "head": None, "branch": None,
-                   "locked": False, "lockReason": None}
-        elif row is None:
-            continue
-        elif line.startswith("HEAD "):
-            row["head"] = line[len("HEAD "):]
-        elif line.startswith("branch "):
-            row["branch"] = line[len("branch "):].removeprefix("refs/heads/")
-        elif line == "locked":
-            row["locked"] = True
-        elif line.startswith("locked "):
-            row["locked"] = True
-            row["lockReason"] = line[len("locked "):]
-        elif not line:
-            rows.append(row)
-            row = None
-    return rows
-
-
 def _free_lock(reason: str | None) -> bool:
     """Whether a lock reason is the pool's own; a free slot is warm, not held."""
     from quenching.git import slots as slot_pool
@@ -273,7 +234,7 @@ def _free_lock(reason: str | None) -> bool:
 def _assess_worktrees(cwd: str, base: str, open_prs: set[str] | None) -> list[dict]:
     """Assess each linked worktree whose directory exists. `eligible` is eligibility for a
     guarded removal, never evidence of inactivity: the owner confirms that separately."""
-    registered = _registered_worktrees(cwd)
+    registered = worktree_list(cwd)
     primary = registered[0]["path"] if registered else cwd
     here = os.path.realpath(_git(cwd, "rev-parse", "--show-toplevel").strip() or cwd)
     rules = declared_regenerable(load_config(cwd))
@@ -286,7 +247,7 @@ def _assess_worktrees(cwd: str, base: str, open_prs: set[str] | None) -> list[di
         blockers = []
         if real == here:
             blockers.append("current-checkout")
-        if row["locked"] and not _free_lock(row.get("lockReason")):
+        if row["locked"] is not None and not _free_lock(row["locked"]):
             blockers.append("locked")
         if row["branch"] == base:
             blockers.append("base-branch")
@@ -328,6 +289,7 @@ def _assess_held_slots(cwd: str, base: str, remote: str) -> list[dict]:
     """Every held slot with the evidence that would let it go (`slots.reclaim_evidence`): the
     holder spec's phase is read in one batch from the spec backend."""
     from quenching.git import slots as slot_pool
+    from quenching.specs import claims
 
     held = [s for s in slot_pool.survey(cwd)["slots"]
             if s["state"] == "held" and os.path.isdir(s["path"])]
@@ -336,7 +298,13 @@ def _assess_held_slots(cwd: str, base: str, remote: str) -> list[dict]:
     rules = declared_regenerable(load_config(cwd))
     specs = [(s["holder"] or {}).get("spec") or "" for s in held]
     phases = slot_pool.spec_phases(cwd, sorted({i for i in specs if i.isdigit()}))
-    return [slot_pool.reclaim_evidence(cwd, s, remote, base, rules, phases.get(spec))
+    # The reservations are the ones `specs next` and `specs list` read: always `origin`, whatever
+    # `--remote` the cleanup was given (that remote selects the branches, not the leases).
+    snap = claims.snapshot(cwd)
+    claimed = frozenset(i for i in snap["leases"] if (claims.reading(snap, i) or {}).get("live"))
+    unreadable = frozenset(snap.get("unreadable", ()))
+    return [slot_pool.reclaim_evidence(cwd, s, remote, base, rules, phases.get(spec), claimed,
+                                       snap["available"] and spec not in unreadable)
             for s, spec in zip(held, specs)]
 
 
@@ -413,7 +381,7 @@ def _manifest(cwd: str, remote: str, report: dict, worktrees: list[dict],
     for r in reclaims:
         ok, path = r["eligible"], os.path.realpath(r["path"])
         entry = add("slot", path, "local", path, r["head"], "candidate" if ok else "preserved",
-                    ["archived-holder"] if ok else r["blockers"],
+                    ([_holder_reason(r)] if ok else r["blockers"]),
                     ["cq", "git", "worktree", "release", "--path", path, "--base",
                      report["base"], "--remote", remote] if ok else None,
                     ["cq", "git", "prune", "--slot", path, "--expect-tip", r["head"] or "",
@@ -424,6 +392,12 @@ def _manifest(cwd: str, remote: str, report: dict, worktrees: list[dict],
             ["directory-missing"], ["git", "worktree", "remove", "--", w["path"]],
             ["cq", "git", "prune", "--worktree", w["path"]], False)
     return entries
+
+
+def _holder_reason(r: dict) -> str:
+    """`archived-holder` only when the holder's spec is in `archive`; a parked spec whose slot has no
+    commit of its own is a candidate too, and the report must not call it archived."""
+    return "archived-holder" if r.get("phase") == "archive" else "parked-holder"
 
 
 def _groups(entries: list[dict]) -> list[dict]:
@@ -500,7 +474,7 @@ def stale_report(cwd: str, remote: str = "origin") -> dict:
     kept_branches = [{"branch": b, "reasons": sorted(r)} for b, r in sorted(kept.items())]
     remote_branches = _merged_remote_branches(cwd, base, protected, remote, chain,
                                               remote_base, remote_state)
-    report = {"ok": True, "base": base, "remote": remote, "remoteBase": remote_base,
+    report = {"ok": True, "base": base, "remote": without_credentials(remote), "remoteBase": remote_base,
               "remoteBaseState": remote_state, "staleBranches": branches,
               "keptBranches": kept_branches,
               "prLookup": "ok" if open_prs is not None else "unavailable",
@@ -518,6 +492,150 @@ def stale_report(cwd: str, remote: str = "origin") -> dict:
 # manifest and its groups. They run to tens of thousands of characters, and the result a reader
 # acts on (the stale and kept lists) sits in none of them.
 FULL_ONLY = ("worktrees", "heldSlots", "manifest", "groups")
+
+
+def _top_dirs(paths: list[str]) -> dict:
+    """The regenerable paths as a count and the top-level entries that hold them, most paths first."""
+    tops: dict[str, int] = {}
+    for p in paths:
+        norm = p.replace("\\", "/")
+        head = norm.strip("/").split("/", 1)[0]
+        top = head + "/" if "/" in norm.strip("/") or norm.endswith("/") else head
+        tops[top] = tops.get(top, 0) + 1
+    ordered = sorted(tops.items(), key=lambda kv: (-kv[1], kv[0]))
+    return {"count": len(paths), "top": [{"path": k, "count": v} for k, v in ordered]}
+
+
+# The `--full` emission must fit the MCP guard (`mcp/server.py` MAX_CHARS, 60 000, counted on compact JSON);
+# 50 000 leaves 10 000 of room for the repository's growth in branches and slots.
+COMPACT_BUDGET = 50_000
+# Only these rows may be cut: a worktree or slot row carries the blockers and the unrecognized
+# ignored paths, so it is never cut. Within them, preserved rows go before candidates.
+CUTTABLE_KINDS = ("remote-branch", "branch")
+# The three name lists fall after the preserved rows and before the candidate rows. The first two
+# repeat candidate rows still in the manifest; `keptBranches` goes last, the only names left of
+# the branches that stay.
+CUTTABLE_LISTS = ("staleBranches", "remoteBranches", "keptBranches")
+
+
+def _size(payload: dict) -> int:
+    """The characters the MCP counts: compact JSON, no spaces."""
+    return len(json.dumps(payload, ensure_ascii=False, separators=(",", ":")))
+
+
+def _slim_entry(e: dict) -> dict:
+    """One manifest row without the per-row repetition: the date provenance moves to the top level,
+    and an empty or default field is omitted (absent means None, False or empty)."""
+    row = {k: v for k, v in e.items() if k != "dateSource"}
+    if "ignored" in row:
+        ign = row["ignored"]
+        slim = {}
+        if ign["regenerable"]:
+            slim["regenerable"] = _top_dirs(ign["regenerable"])
+        if ign["unrecognized"]:
+            slim["unrecognized"] = _top_dirs(ign["unrecognized"])
+        if ign.get("workarea"):
+            slim["workarea"] = ign["workarea"]
+        row["ignored"] = slim
+    for key in ("harness", "outsidePool", "action"):
+        if not row.get(key):
+            row.pop(key, None)
+    return row
+
+
+def _shed(out: dict, rows: list[dict], at: list[int] | range, declare) -> None:
+    """Pop the rows of `rows` at the ascending positions `at`, last first, until `out` fits. Each
+    pass pops what covers the measured excess and measures again, because `declare` grows the
+    payload; it never pops a row that cutting one by one would have kept."""
+    at = list(at)
+    while at and (excess := _size(out) - COMPACT_BUDGET) > 0:
+        while at and excess > 0:
+            row = rows.pop(at.pop())
+            excess -= _size(row) + 1
+            declare(row)
+
+
+def _compact(report: dict) -> dict:
+    """The `--full` emission: the regenerable content grouped, `ignored` once on the manifest entry,
+    the date provenance once, and the whole under `COMPACT_BUDGET`. `stale_report` stays complete,
+    because `prune` decides on it. Over budget, the informative fields go first (each action's `argv`,
+    `heldSlots`, `worktrees`, `groups`), then the preserved branch rows from the end of the
+    manifest (`preservedCut` counts them by kind and by block reason), then the rows of
+    `CUTTABLE_LISTS` (`listsCut` counts them by list), and only then the candidate branch rows
+    (`candidatesCut` counts them by kind); `omitted`, `manifestMissing` and `manifestComplete` say what
+    is not there, so a cut manifest is never read as complete. The candidate branch row with
+    the shortest text always stays, so a repeated cleanup always advances. Worktree and slot rows,
+    `workarea` and blockers are never cut, and `unrecognized` is grouped like `regenerable`. `overBudget: true` means nothing else
+    may fall and the payload still passes the budget; the cuts above were made and are declared, and
+    the payload is reordered by `_act_first`."""
+    out = dict(report)
+    for key in ("worktrees", "heldSlots"):
+        out[key] = [{k: v for k, v in row.items() if k != "ignored"} for row in report[key]]
+    out["groups"] = [{k: v for k, v in g.items() if k != "dateSource"} for g in report["groups"]]
+    out["dateSource"] = DATE_SOURCE
+    out["manifest"] = [_slim_entry(e) for e in report["manifest"]]
+    out["manifestMissing"], out["manifestComplete"], omitted = 0, True, []
+    out["overBudget"] = False  # the key is part of the payload the budget measures
+    if _size(out) > COMPACT_BUDGET:
+        for e in out["manifest"]:
+            if e.get("action"):
+                e["action"] = {"cq": e["action"]["cq"]}
+        omitted.append("action.argv")
+    for key in ("heldSlots", "worktrees", "groups"):
+        if _size(out) > COMPACT_BUDGET:
+            out[key] = []
+            omitted.append(key)
+    out["omitted"] = omitted
+    rows = out["manifest"]
+    # Preserved branch rows fall first: cleanup only reports them, so their blockers are kept as a
+    # count per reason. A candidate falls only once no preserved row and no list is left.
+    # Each summary joins the payload at its first cut, so its own size counts.
+    cut = {"count": 0, "kinds": {}, "reasons": {}}
+    candidates_cut = {"count": 0, "kinds": {}}
+
+    def cuttable(status: str) -> list[int]:
+        return [i for i, e in enumerate(rows)
+                if e["kind"] in CUTTABLE_KINDS and e["status"] == status]
+
+    def declare(summary: dict, key: str, row: dict) -> None:
+        out["manifestMissing"] += 1
+        out["manifestComplete"] = False
+        out[key] = summary
+        summary["count"] += 1
+        summary["kinds"][row["kind"]] = summary["kinds"].get(row["kind"], 0) + 1
+
+    def preserved_out(row: dict) -> None:
+        declare(cut, "preservedCut", row)
+        for why in row["reasons"]:
+            cut["reasons"][why] = cut["reasons"].get(why, 0) + 1
+
+    def candidate_out(row: dict) -> None:
+        declare(candidates_cut, "candidatesCut", row)
+
+    _shed(out, rows, cuttable("preserved"), preserved_out)
+    for key in CUTTABLE_LISTS:
+        out[key] = list(report.get(key, ()))
+
+        def list_out(_row: dict, key: str = key) -> None:
+            lists = out.setdefault("listsCut", {})
+            lists[key] = lists.get(key, 0) + 1
+
+        _shed(out, out[key], range(len(out[key])), list_out)
+    candidates = cuttable("candidate")
+    # One candidate always stays, the one with the shortest row, so a cleanup always has a target.
+    spare = min(candidates, key=lambda i: _size(rows[i]), default=None)
+    _shed(out, rows, [i for i in candidates if i != spare], candidate_out)
+    out["overBudget"] = _size(out) > COMPACT_BUDGET
+    return _act_first(out) if out["overBudget"] else out
+
+
+def _act_first(out: dict) -> dict:
+    """The same payload with what a reader acts on ahead of what cannot be cut: the counts and flags,
+    then the manifest with its candidates first (branches before the rest), then the two worktree
+    lists. The MCP guard keeps only the head of an over-long answer."""
+    out["manifest"].sort(key=lambda e: (e["status"] != "candidate", e["kind"] not in CUTTABLE_KINDS))
+    last = ("manifest", "orphanWorktrees", UNREGISTERED_WORKTREES_KEY)
+    return {**{k: v for k, v in out.items() if k not in last}, **{k: out[k] for k in last if k in out}}
 
 
 def _lean(report: dict) -> dict:
@@ -562,7 +680,9 @@ def cmd_stale(args) -> int:
         for classification in ("regenerable", "unrecognized"):
             paths = w["ignored"][classification]
             if paths:
-                lines.append(f"    ignored.{classification}: {', '.join(paths)}")
+                grouped = _top_dirs(paths)
+                tops = ", ".join(f"{t['path']} ({t['count']})" for t in grouped["top"])
+                lines.append(f"    ignored.{classification}: {grouped['count']} paths: {tops}")
     held = report["heldSlots"]
     lines.append("held slots:" if held else "held slots: none")
     for r in held:
@@ -576,6 +696,6 @@ def cmd_stale(args) -> int:
         size = f"{w['size']} bytes" if w["size"] is not None else "size unavailable"
         lines.append(f"  {w['path']} ({branch}, {size})")
 
-    emit(args.json, report if getattr(args, "full", False) else _lean(report),
+    emit(args.json, _compact(report) if getattr(args, "full", False) else _lean(report),
          "\n".join(lines))
     return 0

@@ -1,12 +1,12 @@
 ---
 name: quenching-git
-description: "Run one git flow: branch, commit, merge, sync, conflict-resolve, pr-create, pr-review, pr-status, commit-incremental, push, revert, cleanup, promote. \"abrir um PR\", \"commit this\". Not for: specs → /quenching-specs."
-argument-hint: "[branch|commit|commit-incremental|merge|sync|conflict-resolve|push|revert|cleanup|promote|pr-create|pr-review|pr-status] [input]"
-allowed-tools: Bash(.agents/quenching/bin/cq deploy:*), Bash(.agents/quenching/bin/cq modules:*), Bash(.agents/quenching/bin/cq mcp:*), Bash(.agents/quenching/bin/cq specs assignee:*), Bash(.agents/quenching/bin/cq specs start:*), Bash(.agents/quenching/bin/cq specs target:*), Bash(.agents/quenching/bin/cq specs end:*), Bash(.agents/quenching/bin/cq specs scrub:*), Bash(.agents/quenching/bin/cq specs find:*), Bash(.agents/quenching/bin/cq specs delegate:*), Bash(.agents/quenching/bin/cq specs release:*), Bash(.agents/quenching/bin/cq specs migrate:*), Bash(.agents/quenching/bin/cq specs export:*), Bash(.agents/quenching/bin/cq specs mcp:*), Bash(.agents/quenching/bin/cq specs sync:*), Bash(.agents/quenching/bin/cq specs serve:*), Bash(.agents/quenching/bin/cq knowledge doctor:*), Bash(.agents/quenching/bin/cq components cost:*), Bash(.agents/quenching/bin/cq delivery inventory:*), Bash(.agents/quenching/bin/cq git worktree workspace:*), Bash(.agents/quenching/bin/cq git worktree adopt:*), Bash(.agents/quenching/bin/cq git identity:*), Bash(.agents/quenching/bin/cq config export:*), Bash(.agents/quenching/bin/cq config unset:*), Bash(.agents/quenching/bin/cq portal:*), Bash(.agents/quenching/bin/cq app:*), Bash(.agents/quenching/bin/cq.cmd deploy:*), Bash(.agents/quenching/bin/cq.cmd modules:*), Bash(.agents/quenching/bin/cq.cmd mcp:*), Bash(.agents/quenching/bin/cq.cmd specs assignee:*), Bash(.agents/quenching/bin/cq.cmd specs start:*), Bash(.agents/quenching/bin/cq.cmd specs target:*), Bash(.agents/quenching/bin/cq.cmd specs end:*), Bash(.agents/quenching/bin/cq.cmd specs scrub:*), Bash(.agents/quenching/bin/cq.cmd specs find:*), Bash(.agents/quenching/bin/cq.cmd specs delegate:*), Bash(.agents/quenching/bin/cq.cmd specs release:*), Bash(.agents/quenching/bin/cq.cmd specs migrate:*), Bash(.agents/quenching/bin/cq.cmd specs export:*), Bash(.agents/quenching/bin/cq.cmd specs mcp:*), Bash(.agents/quenching/bin/cq.cmd specs sync:*), Bash(.agents/quenching/bin/cq.cmd specs serve:*), Bash(.agents/quenching/bin/cq.cmd knowledge doctor:*), Bash(.agents/quenching/bin/cq.cmd components cost:*), Bash(.agents/quenching/bin/cq.cmd delivery inventory:*), Bash(.agents/quenching/bin/cq.cmd git worktree workspace:*), Bash(.agents/quenching/bin/cq.cmd git worktree adopt:*), Bash(.agents/quenching/bin/cq.cmd git identity:*), Bash(.agents/quenching/bin/cq.cmd config export:*), Bash(.agents/quenching/bin/cq.cmd config unset:*), Bash(.agents/quenching/bin/cq.cmd portal:*), Bash(.agents/quenching/bin/cq.cmd app:*), Bash(git status:*), Bash(git diff:*), Bash(git ls-files:*), Bash(git add:*), Bash(git commit:*), Bash(git log:*), Bash(git worktree:*), Bash(git merge:*), Bash(git rebase:*), Bash(git branch:*), Bash(git remote:*), Bash(git rev-parse:*), Bash(git rev-list:*), Bash(git reflog:*), Bash(git ls-remote:*), Bash(git push:*), Bash(git merge-base:*), Bash(git show:*), Bash(git revert:*), Bash(git fetch:*), Bash(git for-each-ref:*), Bash(gh repo view:*), Bash(gh pr view:*), Bash(gh api graphql:*), Bash(az repos pr:*), Bash(az devops invoke:*), Bash(az rest:*), Bash(python3:*), Read, Edit, AskUserQuestion, Skill, mcp__quenching
+description: "Run one git flow: branch, commit, merge, sync, conflict-resolve, pr-create, pr-review, pr-status, commit-incremental, push, revert, cleanup, promote, release. \"abrir um PR\", \"commit this\". Not for: specs → /quenching-specs."
+argument-hint: "[branch|commit|commit-incremental|merge|sync|conflict-resolve|push|revert|cleanup|promote|release|pr-create|pr-review|pr-status] [input]"
+allowed-tools: Bash(.agents/quenching/bin/cq deploy:*), Bash(.agents/quenching/bin/cq modules:*), Bash(.agents/quenching/bin/cq mcp:*), Bash(.agents/quenching/bin/cq specs assignee:*), Bash(.agents/quenching/bin/cq specs start:*), Bash(.agents/quenching/bin/cq specs target:*), Bash(.agents/quenching/bin/cq specs end:*), Bash(.agents/quenching/bin/cq specs scrub:*), Bash(.agents/quenching/bin/cq specs find:*), Bash(.agents/quenching/bin/cq specs delegate:*), Bash(.agents/quenching/bin/cq specs release:*), Bash(.agents/quenching/bin/cq specs migrate:*), Bash(.agents/quenching/bin/cq specs export:*), Bash(.agents/quenching/bin/cq specs mcp:*), Bash(.agents/quenching/bin/cq specs sync:*), Bash(.agents/quenching/bin/cq specs serve:*), Bash(.agents/quenching/bin/cq knowledge doctor:*), Bash(.agents/quenching/bin/cq components cost:*), Bash(.agents/quenching/bin/cq delivery inventory:*), Bash(.agents/quenching/bin/cq git worktree workspace:*), Bash(.agents/quenching/bin/cq git worktree adopt:*), Bash(.agents/quenching/bin/cq git identity:*), Bash(.agents/quenching/bin/cq git hooks:*), Bash(.agents/quenching/bin/cq config export:*), Bash(.agents/quenching/bin/cq config unset:*), Bash(.agents/quenching/bin/cq portal:*), Bash(.agents/quenching/bin/cq.cmd deploy:*), Bash(.agents/quenching/bin/cq.cmd modules:*), Bash(.agents/quenching/bin/cq.cmd mcp:*), Bash(.agents/quenching/bin/cq.cmd specs assignee:*), Bash(.agents/quenching/bin/cq.cmd specs start:*), Bash(.agents/quenching/bin/cq.cmd specs target:*), Bash(.agents/quenching/bin/cq.cmd specs end:*), Bash(.agents/quenching/bin/cq.cmd specs scrub:*), Bash(.agents/quenching/bin/cq.cmd specs find:*), Bash(.agents/quenching/bin/cq.cmd specs delegate:*), Bash(.agents/quenching/bin/cq.cmd specs release:*), Bash(.agents/quenching/bin/cq.cmd specs migrate:*), Bash(.agents/quenching/bin/cq.cmd specs export:*), Bash(.agents/quenching/bin/cq.cmd specs mcp:*), Bash(.agents/quenching/bin/cq.cmd specs sync:*), Bash(.agents/quenching/bin/cq.cmd specs serve:*), Bash(.agents/quenching/bin/cq.cmd knowledge doctor:*), Bash(.agents/quenching/bin/cq.cmd components cost:*), Bash(.agents/quenching/bin/cq.cmd delivery inventory:*), Bash(.agents/quenching/bin/cq.cmd git worktree workspace:*), Bash(.agents/quenching/bin/cq.cmd git worktree adopt:*), Bash(.agents/quenching/bin/cq.cmd git identity:*), Bash(.agents/quenching/bin/cq.cmd git hooks:*), Bash(.agents/quenching/bin/cq.cmd config export:*), Bash(.agents/quenching/bin/cq.cmd config unset:*), Bash(.agents/quenching/bin/cq.cmd portal:*), Bash, Read, Edit, Write, AskUserQuestion, Skill, mcp__quenching
 ---
 <!-- generated from .agents/skills/quenching-git/SKILL.md by cq components bridge; edit the source -->
 
-<!-- generated by cq deploy 8.2.2; edit the source, not this file -->
+<!-- generated by cq deploy 10.0.0; edit the source, not this file -->
 
 # /quenching-git — one entry point for the git flows
 
@@ -20,12 +20,14 @@ flow's text is read only when the flow runs.
 
 **Grant.** The router grants the union of its flows' `allowed-tools`, each declared in the flow's own reference, so a routed flow gets the permission it needs; it widens no single flow beyond that union.
 
+**Why `Bash` is unrestricted here.** `release` runs the commands the target declares for its tests and its window, and `Write` is for the executor of those tests; neither can be enumerated in advance. Every other flow stays within the `allowed-tools` of its own reference.
+
 ## Resolving the tool
 
 The flows cite each verb as the `quenching` MCP tool they call — `components_read(verb="read", path=…,
 sections=[…])` is the section reader every `§X` citation resolves through —
 per [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
-§Resolving the tool; branch on the payload and the exit code it carries (0 ok · 1 findings ·
+§Resolving the tool; §Where a body still writes the CLI; §The fallback: a session with no server; branch on the payload and the exit code it carries (0 ok · 1 findings ·
 2 refusal), never on prose. A `cq …` left in a flow is a verb with no tool or a line marked
 `cli: <reason>`; with no server, every call takes that section's fallback, and the report names it.
 
@@ -33,7 +35,7 @@ per [align/tool-resolution.md](.agents/quenching/references/align/tool-resolutio
 
 The phrases that route to each flow, the map the description no longer carries:
 
-branch: "criar um worktree", "cut a worktree"; commit: "commitar o que está staged", "commit this"; merge: "mergear essa branch", "merge the branch"; sync: "atualizar essa branch com a main", "sync with main"; conflict-resolve: "resolver o conflito do merge", "resolve the merge conflict"; pr-create: "abrir um PR", "open a PR"; pr-review: "resolver os comentários do PR", "address the review threads"; pr-status: "como está o PR", "check the PR checks"; commit-incremental (only when named): "commits coesos do que mudou", "split into commits"; push (only when named): "enviar essa branch", "push the branch"; revert (only when named): "reverter o commit", "revert that commit"; cleanup (only when named): "limpar as branches mescladas", "clean up merged branches"; promote (only when named): "promover a develop para a main", "promote develop to main".
+branch: "criar um worktree", "cut a worktree"; commit: "commitar o que está staged", "commit this"; merge: "mergear essa branch", "merge the branch"; sync: "atualizar essa branch com a main", "sync with main"; conflict-resolve: "resolver o conflito do merge", "resolve the merge conflict"; pr-create: "abrir um PR", "open a PR"; pr-review: "resolver os comentários do PR", "address the review threads"; pr-status: "como está o PR", "check the PR checks"; commit-incremental (only when named): "commits coesos do que mudou", "split into commits"; push (only when named): "enviar essa branch", "push the branch"; revert (only when named): "reverter o commit", "revert that commit"; cleanup (only when named): "limpar as branches mescladas", "clean up merged branches"; promote (only when named): "promover a develop para a main", "promote develop to main"; release (only when named): "publicar uma release", "fazer o release", "publish a release", "resume the release".
 
 ## Workflow
 
@@ -55,22 +57,24 @@ returns `STATE: blocked` with `NOTE: needs-human:` carrying it.
 | `push` | [references/push.md](.agents/skills/quenching-git/references/push.md) | the request names `push`: publishing a branch without a PR |
 | `revert` | [references/revert.md](.agents/skills/quenching-git/references/revert.md) | the request names `revert`: undoing one known commit into a new commit |
 | `cleanup` | [references/cleanup.md](.agents/skills/quenching-git/references/cleanup.md) | the request names `cleanup`: pruning merged or gone branches and orphan worktrees |
-| `promote` | [references/promote.md](.agents/skills/quenching-git/references/promote.md) | the request names `promote`: carrying the integration branch to the primary by PR, with the back-merge |
+| `promote` | [references/promote.md](.agents/skills/quenching-git/references/promote.md) | the request names `promote`: the promote stage alone, the integration branch or the chosen specs to the primary by PR, with the back-merge |
+| `release` | [references/release.md](.agents/skills/quenching-git/references/release.md) | the request names `release`: the whole release, by the stages the configuration turns on (select, test, promote, publish, return), started or resumed |
 | `pr-status` | [references/pr-status.md](.agents/skills/quenching-git/references/pr-status.md) | a read-only read of a PR's checks, reviews and mergeability |
 
-**`push`, `revert`, `cleanup` and `promote` run only on an explicit mention.** The human's request must name the flow; a request picked by stage or by description never chooses one of them, because each publishes, rewrites the record or deletes refs.
+**`push`, `revert`, `cleanup`, `promote` and `release` run only on an explicit mention.** The human's request must name the flow; a request picked by stage or by description never chooses one of them, because each publishes, rewrites the record or deletes refs. A flow already running whose reference names `/quenching-git push` as its own step (`pr-review`) may call it; `push`'s own confirmation still applies.
 
 **Done when:** exactly one flow is chosen, with its input.
 
 ### 2. Load the flow and follow it
-Run `components_read(verb="read")` on the chosen flow's reference from the table above, with its
-`.agents/skills/quenching-git/references/` path. Read the flow whole, once, and follow it from its own `## Workflow` with the input from step 1:
+Read the chosen flow's reference from the table above whole, once, with the client's file reader (`Read`)
+on its `.agents/skills/quenching-git/references/` path — `components_read(verb="read")` without `sections` returns only
+the heading index — and follow it from its own `## Workflow` with the input from step 1:
 its steps, `Done when:` lines and invariants bind this run exactly as they bound the standalone
 command. A `/quenching-git <flow>` the flow names as the next step is this router called with that flow, and a conductor reaches the same flow by calling this skill with the flow name and the input.
 **Done when:** the flow ran to its own `Done when:`, or stopped on its own stop condition.
 
 ## Invariants
 
-- Never run two flows in one invocation; the flow's own next-step block names the following one.
-- Never edit what a flow's reference says: a flow's behavior changes in its reference, never here.
-- Never choose `push`, `revert`, `cleanup` or `promote` unless the human's request names the flow.
+- One flow per invocation; the flow's own next-step block names the following one.
+- A flow's behavior changes in its reference.
+- `push`, `revert`, `cleanup`, `promote` and `release` run when the human's request names the flow, or, for `push` only, the running flow's reference calls it.

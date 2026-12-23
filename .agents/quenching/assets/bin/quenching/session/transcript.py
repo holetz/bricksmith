@@ -3,17 +3,14 @@
 Moved verbatim out of the pre-refactor session script."""
 from __future__ import annotations
 
+import json
 import os
+from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-# Claude Code encodes a project's cwd by replacing \ / : . with '-'. chr(92) IS the
-# backslash, spelled this way so no quoting layer can eat the escape. Same rule as
-# /quenching-knowledge import-memory uses to find `memory/` — one encoding, not two.
-PUNCT = set(chr(92) + "/:.")
+from quenching.common.paths import claude_project_name, claude_project_names
 
-
-def encode_cwd(path) -> str:
-    return "".join("-" if c in PUNCT else c for c in str(path))
+encode_cwd = claude_project_name
 
 
 def projects_root() -> Path:
@@ -24,35 +21,117 @@ def projects_root() -> Path:
     return Path.home() / ".claude" / "projects"
 
 
-def resolve_project_dir(cwd: Path) -> tuple[Path | None, str]:
-    """The transcript directory for `cwd`, nearest ancestor first.
+NAME_IT = "pass the session id to read another session"
 
-    A git worktree or a subdirectory has no directory of its own, and falls back to the
-    checkout it was cut from — the same nearest-first walk /quenching-knowledge import-memory does.
+
+def repository_dirs(cwd: Path) -> list[Path]:
+    """`cwd` and its parents up to the checkout's root, then the main checkout when it contains this
+    worktree. Outside a repository, `cwd` alone: nothing above it is known to be the same project."""
+    from quenching.session.worktrees import _common_dir, _main_path  # circular at module level
+    dirs: list[Path] = []
+    for p in (cwd, *cwd.parents):
+        dirs.append(p)
+        if os.path.lexists(p / ".git"):
+            common = _common_dir(os.fspath(p))
+            main = _main_path(common, os.fspath(p)) if common else None
+            return [*dirs, Path(main)] if main and Path(main) in p.parents else dirs
+    return [cwd]
+
+
+def started_in(transcript: Path) -> str | None:
+    """The first `cwd` a transcript records: where its session started, whatever it entered later."""
+    try:
+        with transcript.open(encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                if '"cwd"' not in line:
+                    continue
+                try:
+                    where = json.loads(line).get("cwd")
+                except (ValueError, AttributeError):
+                    continue
+                if isinstance(where, str) and where:
+                    return where
+    except OSError:
+        pass
+    return None
+
+
+def ran_here(transcript: Path, cwd: Path) -> bool:
+    """Whether a transcript is of `cwd`'s repository. The folder name does not say: `a.b`, `a_b`
+    and `a/b` share one. A transcript that records no directory is not confirmed."""
+    from quenching.session.worktrees import same_repository  # circular at module level
+    where = started_in(transcript)
+    return where is not None and same_repository(where, cwd)
+
+
+def newest(files: Iterable[Path]) -> Path | None:
+    """The most recent of the files that exist; on a tie, the first."""
+    return max((f for f in files if f.is_file()), key=lambda f: f.stat().st_mtime, default=None)
+
+
+def own_sessions(projects: list[Path], cwd: Path, keep=lambda f: True) -> Iterator[Path]:
+    """The sessions in `projects` that ran in `cwd`'s repository, newest first. An id recorded in
+    two folders comes once, from the most recent copy that is of this repository and passes `keep`."""
+    files = [f for project in projects for f in project.glob("*.jsonl")]
+    seen = set()
+    for f in sorted(files, key=lambda f: f.stat().st_mtime, reverse=True):
+        if f.name not in seen and keep(f) and ran_here(f, cwd):
+            seen.add(f.name)
+            yield f
+
+
+def project_dirs(root: Path):
+    """`folders(path)`: the existing folders of `path` under `root`, the current spelling first."""
+    # .lower(): a Windows drive letter's case is not stable (c:\ vs C:\); the rest is exact.
+    # An exact name wins, so two projects that differ only in case never hide each other.
+    dirs = [d for d in root.glob("*") if d.is_dir()]
+    have = {d.name.lower(): d for d in dirs} | {d.name: d for d in dirs}
+
+    def folders(path) -> list[Path]:
+        hits: dict[str, Path] = {}   # by real path: one spelling may be a link to the other
+        for name in claude_project_names(path):
+            hit = have.get(name) or have.get(name.lower())
+            if hit:
+                hits.setdefault(os.path.realpath(hit), hit)
+        return list(hits.values())
+    return folders
+
+
+def resolve_project_dirs(cwd: Path, beyond: bool = False) -> tuple[list[Path], str]:
+    """The transcript directories of `cwd`, nearest first, never above its repository: one, or two
+    when both spellings of the same directory exist. The caller still tests each session.
+
+    A subdirectory has no directory of its own and falls back to its checkout, and a worktree inside
+    the main checkout to that one. A directory above the repository holds other conversations, so
+    only `beyond` (a session already named by its id) walks there. Without it, a directory counts
+    only when it holds a session of this repository (`own_sessions`).
     """
     root = projects_root()
     if not root.is_dir():
-        return None, f"no transcript root at {root}"
-    # .lower(): a Windows drive letter's case is not stable (c:\ vs C:\); the rest is exact.
-    have = {d.name.lower(): d for d in root.glob("*") if d.is_dir()}
-    for p in (cwd, *cwd.parents):
-        hit = have.get(encode_cwd(p).lower())
-        if hit is not None:
-            return hit, "exact" if p == cwd else f"ancestor {p}"
-    return None, f"no transcript directory for {encode_cwd(cwd)}"
+        return [], f"no transcript root at {root}"
+    folders = project_dirs(root)
+    unconfirmed: list[Path] = []
+    for p in (cwd, *cwd.parents) if beyond else repository_dirs(cwd):
+        hits = folders(p)
+        if hits and (beyond or next(own_sessions(hits, cwd), None) is not None):
+            return hits, "exact" if p == cwd else f"ancestor {p}"
+        unconfirmed = unconfirmed or hits
+    if unconfirmed:
+        where = " or ".join(map(str, unconfirmed))
+        return [], f"no transcript in {where} is confirmed as of {cwd}'s repository; {NAME_IT}"
+    return [], f"no transcript directory for {cwd} inside its repository; {NAME_IT}"
 
 
 def resolve_transcript(arg: str | None, cwd: Path) -> tuple[Path | None, str]:
-    """An explicit path, a bare session id, or the most recent session for `cwd`."""
+    """An explicit path, a bare session id, or the most recent session of `cwd`'s repository."""
     if arg:
         p = Path(arg).expanduser()
         if p.is_file():
             return p, "explicit path"
-        d, how = resolve_project_dir(cwd)
-        if d is not None:
-            byid = d / f"{arg}.jsonl"
-            if byid.is_file():
-                return byid, f"session id in {how} project dir"
+        dirs, how = resolve_project_dirs(cwd, beyond=True)
+        byid = newest(d / f"{arg}.jsonl" for d in dirs)
+        if byid is not None:
+            return byid, f"session id in {how} project dir"
         # A sibling worktree has no project dir of its own and no ancestor that is the checkout's,
         # so a session id is also looked up across every project dir: ids are unique.
         root = projects_root()
@@ -62,10 +141,7 @@ def resolve_transcript(arg: str | None, cwd: Path) -> tuple[Path | None, str]:
         if len(hits) > 1:
             return None, f"session id {arg} is ambiguous across project dirs"
         return None, f"no transcript at {arg}"
-    d, how = resolve_project_dir(cwd)
-    if d is None:
+    dirs, how = resolve_project_dirs(cwd)
+    if not dirs:
         return None, how
-    files = sorted(d.glob("*.jsonl"), key=lambda f: f.stat().st_mtime, reverse=True)
-    if not files:
-        return None, f"no transcript files in {d}"
-    return files[0], f"most recent in {how} project dir"
+    return next(own_sessions(dirs, cwd)), f"most recent in {how} project dir"

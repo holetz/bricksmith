@@ -7,7 +7,7 @@ tags: [automation, commands]
 generated: { by: human:<author>, at: <ISO 8601 UTC — e.g. 2026-07-06T00:00:00Z> }
 audience: both
 authority: current
-source: <who established the surface — e.g. quenching-components-align first run>
+source: <who established the surface — e.g. /quenching-align components first run>
 maintainer: <owner>
 ---
 
@@ -41,11 +41,11 @@ them is overwritten by the next run, not merged.
 
      Two rules the tool cannot enforce, owned by
      `.agents/quenching/references/components-command-new/taxonomy.md` §registry: the zone lists
-     ONLY the repo's own surface — plugin-contributed commands (/quenching-specs-*, marketplace plugins)
+     ONLY the repo's own surface — plugin-contributed commands (/quenching-specs, marketplace plugins)
      may be pointed at from the curated prose, never listed inside the markers — and the
      markers must exist before a reindex, which refuses a doc without them (`sk-no-zone`)
      rather than placing a table at a guessed anchor in prose a human wrote.
 
-     `/quenching-components command-new` (OKF tail) and `/quenching-components align` (verify step) are the two commands that invoke
+     `/quenching-components command-new` (OKF tail) and `/quenching-align components` (verify step) are the two commands that invoke
      the reindex; each ends its run on a second one reporting `changed: false`.
      STAMP = MERGE, never clobber the curated prose. -->

@@ -4,7 +4,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from quenching.common.config import CONFIG_FILE, config_path, load_config
+from quenching.common.config import config_name, config_path, load_config
 
 
 def load_delivery_config(root: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -20,7 +20,7 @@ def load_delivery_config(root: str) -> tuple[dict[str, Any], dict[str, Any]]:
             "code": "delivery-config-invalid",
             "exit": 2,
             "config": str(path),
-            "message": f"{CONFIG_FILE} is not valid JSON: {envelope['unparseable']}",
+            "message": f"{config_name(str(path))} is not valid JSON: {envelope['unparseable']}",
         }
     if envelope["migrationRefusal"]:
         return {}, envelope["migrationRefusal"]
@@ -31,7 +31,7 @@ def load_delivery_config(root: str) -> tuple[dict[str, Any], dict[str, Any]]:
             "code": "delivery-config-invalid",
             "exit": 2,
             "config": str(path),
-            "message": f"{CONFIG_FILE} namespace `delivery` must be an object",
+            "message": f"{config_name(str(path))} namespace `delivery` must be an object",
         }
     declaration = envelope["delivery"]
     if not isinstance(declaration, dict):
@@ -39,7 +39,7 @@ def load_delivery_config(root: str) -> tuple[dict[str, Any], dict[str, Any]]:
             "code": "delivery-config-invalid",
             "exit": 2,
             "config": str(path),
-            "message": f"{CONFIG_FILE} namespace `delivery` must be an object",
+            "message": f"{config_name(str(path))} namespace `delivery` must be an object",
         }
     return {"path": str(path), "declaration": declaration}, {}
 

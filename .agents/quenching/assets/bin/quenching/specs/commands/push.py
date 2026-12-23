@@ -44,10 +44,12 @@ def sync_store(root: str) -> dict:
             **result}
 
 
-def card_failures(backend) -> list[dict]:
+def card_failures(backend, before: dict | None = None) -> list[dict]:
     """The cards the backend's last sync could not update (`sp-card-failed` entries); [] for a
-    backend with no sync or when every card followed."""
-    return list(((getattr(backend, "last_sync", None) or {}).get("cardFailures")) or [])
+    backend with no sync or when every card followed. `before` is the `last_sync` a command that may
+    not sync saw when it started: that sync belongs to an earlier command, so it is not reported."""
+    sync = getattr(backend, "last_sync", None)
+    return [] if sync is None or sync is before else list(sync.get("cardFailures") or [])
 
 
 def card_warnings(failures: list[dict]) -> str:

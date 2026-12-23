@@ -43,7 +43,7 @@ Molds live at
 
 Resolve `.agents/quenching/bin/cq components` per
 [align/tool-resolution.md](.agents/quenching/references/align/tool-resolution.md)
-§Resolving the tool §Write the resolved path literally on every invocation; branch on the
+§Resolving the tool §Citing a verb in a body §Write the resolved path literally on every invocation; branch on the
 **exit code** (0 ok · 1 findings · 2 refusal) and the `--json`, never on prose. Findings carry
 `sk-*` codes: an `error` is fixed, a `warn` is reported with its code.
 
@@ -71,8 +71,7 @@ Apply the classification test ([components-command-new/taxonomy.md](.agents/quen
   convention): `Glob` `.agents/skills/<categoria>-*/` and infer **nest** (a real-folder subpath
   already folded into the name) or **replace** (`<categoria>-<verb>` alone) from what is already there.
   Nothing there yet, or the two shapes are mixed → ask the human once — the first command minted
-  under that answer becomes the convention for every later command of the same category in this
-  repo, with nothing else recorded.
+  under that answer becomes the convention for every later command of the same category in this repo.
 
 For an **edit**, re-derive category, axis and (if both apply) the nest-vs-replace read, and diff
 them against the current path; a difference is a rename (step 3).
@@ -85,7 +84,7 @@ No category: domain-bound → `<folder>-<subfolder>-<verb>`; generic → `<verb-
 bound folder, or the convention reads **replace** → `<categoria>-<verb>`. Category, bound folder,
 convention reads **nest** → `<categoria>-<subfolder>-<verb>`. The file is
 `.agents/skills/<name>/SKILL.md`, its frontmatter `name:` equals `<name>` (OpenCode requires the
-match), and the invocation is `/<name>`. There is no second name to derive. `Glob`
+match), and the invocation is `/<name>`. `Glob`
 `.agents/skills/*/SKILL.md` for collisions — an existing path is a MERGE target (edit), never
 silently overwritten. A target still on the legacy `.claude/commands/` layout is
 `/quenching-align components`'s to migrate first; never mint into it. Shared procedure lives in
@@ -121,9 +120,8 @@ Fill `automation/command.md` per
 [components-command-new/doctrine.md](.agents/quenching/references/components-command-new/doctrine.md): description front-loads the leading
 concept, one verbatim trigger per branch in the second sentence, `Not for:` boundary;
 steps end in checkable **Done when** criteria; every line passes the no-op test;
-prescriptions positive; body well under 500 lines; the description within the 1,536-char cap.
-The description is the **only** always-on text there is — its triggers and its boundary are what
-route a spoken request here. For an edit, apply the doctrine to the diff — cure the named failure mode
+prescriptions positive; body under the size cap and the description under the metadata cap (`lint` reports both by code).
+For an edit, apply the doctrine to the diff — cure the named failure mode
 (sediment, sprawl, negation, …), keep the rest. List the old description's quoted triggers first;
 each survives the draft, or is reported with the `/quenching-components command-eval <command>`
 that decides its retirement — a quoted trigger is never cut for length.
@@ -151,7 +149,9 @@ planned content and `bridge --write` exited 0.
 
 ### 8. OKF tail (bundle present)
 Create `/docs/project/automation.md` from `automation/registry.md` first if it is
-absent (it was in the plan). Then regenerate the zone:
+absent (it was in the plan) — unless the target's only registry is at the older path of
+[taxonomy.md](.agents/quenching/references/components-command-new/taxonomy.md) §The registry and its
+GENERATED zone: that one stays where it is, and nothing is created. Then regenerate the zone:
 ```text
 components_write(verb="registry_reindex")
 ```
@@ -189,11 +189,6 @@ with its eval command, and every remaining `warn` is named in the report with it
 
 ## Invariants
 
-- Never write before the single OK; a declined plan leaves the repo untouched.
-- Never delete a command, and never clobber an existing body — MERGE.
 - Never path a generic command under a folder; never mint a directory-scoped surface
   (accepted variation when found, never generated — taxonomy.md §Placement).
-- Never write under `.claude/skills/` by hand — it is the bridge's generated copy; edit the
-  `.agents/skills/<name>/` source and rerun `bridge --write`.
-- Never write a nested skill folder: `<name>` is one segment.
-- Never hand this command file `context: fork` — the plan gate is mid-flow.
+- `<name>` is one segment: a nested skill folder is never written.

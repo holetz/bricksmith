@@ -10,11 +10,16 @@ from quenching.common.front import build_parser as build_front_parser, resolve_r
 from quenching.common.output import emit, refuse
 from quenching.common.version import VERSION
 from quenching.controls.evaluate import owner_controls, summary_line
-from quenching.proof.doctor import doctor as run_doctor, inspect_proof
+from quenching.proof.doctor import (DETAILS, detail_page, doctor as run_doctor, inspect_proof,
+                                    report)
 from quenching.proof.inventory import build_inventory
 from quenching.proof.config import load_proof_config
 from quenching.proof.readme import readme_digest, readme_path, render_readme_document, write_readme
 from quenching.proof.ratchet import evaluate
+
+
+# The list `--offset` pages when `--detail` names none.
+PAGED_ALONE = {"inventory": "testModules", "doctor": "findings"}
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -27,6 +32,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--version", action="store_true", help="print the proof pillar version")
     sub = next(action for action in parser._actions
                if isinstance(action, argparse._SubParsersAction))
+    for verb, default in PAGED_ALONE.items():
+        details = [name for name in DETAILS if verb == "doctor" or name != "findings"]
+        sub.choices[verb].add_argument("--detail", choices=details,
+                                       help="list to page; replaces the report")
+        sub.choices[verb].add_argument("--offset", type=int, default=0, metavar="N",
+                                       help=f"items read; alone, it pages `{default}`")
     readme = sub.add_parser("readme", help="write or check the generated proof README")
     mode = readme.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="update the generated block")
@@ -61,6 +72,24 @@ def _human_doctor(payload: dict) -> str:
     if not payload["findings"]:
         lines.append("  OK — no findings; the suite was not run.")
     return "\n".join(lines)
+
+
+def _human_detail(payload: dict, verb: str, name: str) -> str:
+    lines = [f"proof {verb} — {name} from {payload['offset']} ({len(payload[name])} shown)"]
+    lines += [f"  {json.dumps(item, ensure_ascii=False)}" for item in payload[name]]
+    if payload["omitted"]:
+        lines.append(f"  {payload['omitted'][name]} {payload['hint']}")
+    return "\n".join(lines)
+
+
+def _emit_report(args: argparse.Namespace, payload: dict, human: str) -> None:
+    """The bounded report of `args.cmd`, or the one page `--detail`/`--offset` ask for."""
+    if args.detail or args.offset:
+        name = args.detail or PAGED_ALONE[args.cmd]
+        page = detail_page(payload, name, args.offset)
+        emit(args.json, page, _human_detail(page, args.cmd, name))
+    else:
+        emit(args.json, report(payload), human)
 
 
 def _human_ratchet(payload: dict) -> str:
@@ -137,6 +166,9 @@ def main(argv: list[str]) -> int:
     if not args.cmd:
         return refuse({"code": "pf-no-command", "message":
                        "choose `inventory`, `doctor`, `ratchet`, or `status`"}, as_json)
+    if args.cmd in PAGED_ALONE and args.offset < 0:
+        return refuse({"code": "pf-offset-negative",
+                       "message": "`--offset` counts items already read: 0 or more"}, as_json)
     root = _root(args.root)
     if args.cmd == "inventory":
         payload, err = build_inventory(root)
@@ -144,14 +176,14 @@ def main(argv: list[str]) -> int:
             return refuse(err, as_json)
         assert payload is not None
         data = payload.as_dict()
-        emit(as_json, data, _human_inventory(data))
+        _emit_report(args, data, _human_inventory(data))
         return 0
     if args.cmd == "doctor":
         payload, err, code = run_doctor(root)
         if err:
             return refuse(err, as_json)
         assert payload is not None
-        emit(as_json, payload, _human_doctor(payload))
+        _emit_report(args, payload, _human_doctor(payload))
         return code
     if args.cmd == "readme":
         inventory, err = build_inventory(root)

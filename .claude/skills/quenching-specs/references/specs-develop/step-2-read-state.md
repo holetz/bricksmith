@@ -1,15 +1,11 @@
 ### 2. Read the spec's STATE — not its body
-```text
-specs_read(verb="status", spec=<id>)   # stage, section states, ready map, records, tasks, gate, path
-```
-**This is the same call as step 1** — the batching note of step 1. The id either came in
-the input or was inferred, and the payload answers both steps at once.
+Take from the step 1 payload:
 
-**The payload also carries the depth on record and the gap.** `records.priority.complexity` is the depth
-last recorded; absent, or no `priority` record at all, reads as `high`
-([spec-driven.md](.agents/quenching/references/specs-develop/spec-driven.md) §The scale). So does
-`ready: {ok, missing, malformed}`, which is the list compose owes.
+- the derived stage, the section states, the records and the gate;
+- `ready: {ok, missing, malformed}`, the list compose owes;
+- `records.priority.complexity`, the depth last recorded; absent reads as `high`
+  ([spec-driven.md](.agents/quenching/references/specs-develop/spec-driven.md) §The scale).
 
-That is the whole of this step. **No section body is pulled here.**
-**Done when:** the spec's stage, section states, ready map, records, gate, backend URL and recorded depth
+Section bodies load in step 3b, once the pass is known.
+**Done when:** the stage, section states, ready map, records, gate, backend URL and recorded depth
 are in hand.

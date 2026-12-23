@@ -20,6 +20,7 @@ import os
 
 from quenching.common.git import _git, _git_run
 from quenching.common.output import FINDINGS, OK, emit, refuse
+from quenching.common.remote import without_credentials
 from quenching.git.audit import SAFE
 from quenching.git.push import remote_ok
 from quenching.git.stale import entry_id, stale_report
@@ -55,14 +56,15 @@ def _release_slot(args, report: dict) -> int:
         return refuse({"code": "git-prune-id-mismatch",
                        "message": f"{args.id} does not identify the slot {args.slot}"}, args.json)
     return slots.release(argparse.Namespace(json=args.json, path=entry["ref"], branch=None,
-                                            base=report["base"], remote=args.remote))
+                                            base=report["base"], remote=args.remote,
+                                            spec=entry.get("spec")))
 
 
 def cmd_prune(args) -> int:
     cwd = os.getcwd()
     if args.remote_branch is not None and not remote_ok(cwd, args.remote):
         return refuse({"code": "git-prune-remote-unknown",
-                       "message": f"not a configured remote: {args.remote}"}, args.json)
+                       "message": f"not a configured remote: {without_credentials(args.remote)}"}, args.json)
     report = stale_report(cwd, args.remote)
     if getattr(args, "slot", None) is not None:
         return _release_slot(args, report)
@@ -147,7 +149,7 @@ def cmd_prune(args) -> int:
                 emit(args.json, payload, f"pruned {kind} {target} (already gone on the remote)")
                 return OK
     if code != 0:
-        reason = "\n".join(x for x in (out.strip(), err.strip()) if x)
+        reason = "\n".join(x for x in (without_credentials(out).strip(), err.strip()) if x)
         payload["message"] = reason
         emit(args.json, payload, f"{kind} {target} refused: {reason}")
         return FINDINGS

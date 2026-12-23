@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from quenching.common.config import CONFIG_FILE, find_repo_root, load_config, namespace
+from quenching.common.config import CONFIG_FILE, config_name, find_repo_root, load_config, namespace
 
 
 OPS_CONFIG_KEYS = ("opsRoot", "router")
@@ -53,7 +53,7 @@ def load_ops_config(root: str) -> tuple[dict | None, dict]:
             "exit": 2,
             "config": CONFIG_FILE,
             "missing": missing,
-            "message": f"{CONFIG_FILE} must declare both `opsRoot` and `router`; "
+            "message": f"{config_name(cfg['path'])} must declare both `opsRoot` and `router`; "
                        f"missing {missing_text} — the ops front refuses to guess its "
                        "operations tree or canonical router",
         }

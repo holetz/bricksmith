@@ -3,7 +3,8 @@ repository declares in `shared.git.subjectPatterns`, as the deploy resolved them
 (which also carries this body's constants). Absent, nothing is judged.
 
 Refuses (exit 1) a subject matching none of the patterns, a `plan/` subject naming another branch
-than the `plan/<id>-<handle>` one checked out, and a message carrying an AI coding agent's
+than the `plan/<id>-<handle>` one checked out (unless the message carries the `cherry-pick -x`
+trailer, `(cherry picked from commit <40 hex>)`: a selective promotion's copy), and a message carrying an AI coding agent's
 co-authorship (the `attribution` of `deny-claude-coauthor.py`, with its opt-outs). A subject above
 72 characters is only warned. A pattern that does not compile or a malformed value is warned and
 skips the pattern check; any error of the hook itself lets the commit through.
@@ -17,6 +18,8 @@ import re
 import sys
 
 KEY = "shared.git.subjectPatterns"
+# The `cherry-pick -x` trailer: a copy keeps its own spec's subject on a promotion branch.
+CHERRY_PICKED = re.compile(r"^\(cherry picked from commit [0-9a-f]{40}\)$", re.MULTILINE)
 
 
 def warn(text: str) -> None:
@@ -97,7 +100,9 @@ def judge(root: str, message: str) -> list[str]:
     if patterns is not None and not any(p.search(subject) for p in patterns):
         found.append(f"the subject matches none of {KEY}: {subject!r}")
     branch = current_branch(root)
-    if branch and re.fullmatch(constants["planBranch"], branch) and subject.startswith("plan/"):
+    copied = CHERRY_PICKED.search("\n".join(lines)) is not None
+    if branch and re.fullmatch(constants["planBranch"], branch) and subject.startswith("plan/") \
+            and not copied:
         prefix = subject.partition(":")[0]
         if prefix != branch:
             found.append(f"the subject is prefixed {prefix!r} on branch {branch!r}")
