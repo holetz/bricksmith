@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import Link, Panel, Summary
+from bricksmith.portal.panel import Link, Panel, Partial, Summary
 from bricksmith.portal.work.health import (
     BUILDING,
     blocked,
@@ -296,11 +296,11 @@ class Portfolio(Panel):
         unreadable = sum(1 for r in rows if r["error"])
         if tagged is not None:
             rows = [r for r in rows if not r["error"]]  # nobody knows whether it has the tag: counted, not listed
-        return {
+        return (Partial if unreadable else dict)({
             "rows": rows, "figures": _figures(rows, unreadable, seen), "tags": tags, "filters": {"tag": tag},
             "dates_unread": schedule.unread,
             "cli": f"{CQ} status <epic> --json",
-        }  # fmt: skip
+        })  # fmt: skip
 
     def gantt(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the dated bars, the edges between them, the critical path and the specs without dates."""
@@ -350,7 +350,7 @@ class Portfolio(Panel):
         # An epic without dates of its own is on the calendar through its specs, so it is not listed as undated.
         grouped = {g["id"] for g in groups if g["bars"]}
         undated = [u for u in undated if u["id"] not in grouped]
-        return {
+        return (Partial if unreadable else dict)({
             "bars": bars,
             "edges": [{"from": d, "to": b["id"]} for b in bars for d in b["depends_on"] if d in bar_ids],
             "critical_path": list(schedule.critical_path), "undated": undated,
@@ -360,7 +360,7 @@ class Portfolio(Panel):
             "filters": {"epic": epic_id, "tag": tag}, "reason": _empty_reason(schedule, bars),
             "dates_unread": schedule.unread,
             "cli": f"{CQ} schedule --all --json",
-        }  # fmt: skip
+        })  # fmt: skip
 
 
 PANEL = Portfolio()

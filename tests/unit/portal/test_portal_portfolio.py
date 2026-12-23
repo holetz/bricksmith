@@ -10,7 +10,7 @@ from typing import TYPE_CHECKING, Any, cast
 import pytest
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panel import Partial, PortalContext, check
 from bricksmith.portal.panels.portfolio import PANEL, Portfolio
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.work import (
@@ -341,6 +341,10 @@ def test_an_epic_that_could_not_be_read_leaves_the_portfolio_unknown(portal_port
     assert (late.state, late.text) == ("attention", "2 epics · at least 1 past target · 1 could not be read")
     tagged = panel_over(Calm(calm, broken=True)).portfolio(portal_portfolio_ctx, {"tag": "ui"})
     assert ([r["id"] for r in tagged["rows"]], tagged["figures"]["unreadable"]) == (["10"], 1)
+    for work, partial in ((Calm(calm, broken=True), True), (Calm(calm), False)):  # the cache keeps only a whole answer
+        panel = panel_over(work)
+        answers = (panel.portfolio(portal_portfolio_ctx, {}), panel.gantt(portal_portfolio_ctx, {}))
+        assert [isinstance(a, Partial) for a in answers] == [partial, partial]
 
 
 def test_summary_counts_members_at_risk(portal_portfolio_ctx: PortalContext) -> None:
