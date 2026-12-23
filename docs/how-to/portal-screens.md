@@ -114,7 +114,8 @@ Buttons are plain elements: `class="btn"`, with `primary` for the one main actio
 action of a side detail, `btn-small` inside rows and `wide` for the full width.
 
 Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago*, `plural(n, "run")` counts, and
-`SECTION_TITLES` and `ICONS` hold the names. `useResource` and `api` load data ([Project portal](portal.md#add-a-panel)).
+`SECTION_TITLES` and `ICONS` hold the names. `useResource` and `api` load data ([Project portal](portal.md#add-a-panel)). A read
+(`GET`) that gets no answer at all is asked once more after 200 ms; a write is sent once.
 
 ## States
 

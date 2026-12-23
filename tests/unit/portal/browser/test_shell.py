@@ -5,9 +5,12 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING
 
+import pytest
 from playwright.sync_api import expect
 
 if TYPE_CHECKING:
+    from playwright.sync_api import Route
+
     from tests.fixtures.portal_browser import Page
 
 
@@ -116,3 +119,50 @@ def test_a_lost_server_shows_the_offline_state(page: Page) -> None:
     page.page.wait_for_selector("[data-test=offline]")
     expect(page.page.locator("[data-test=freshness]")).to_contain_text("Offline")
     expect(page.page.locator("[data-test=screen]")).to_have_count(1)  # the last data stays on screen
+
+
+def _drop_first(page: Page, pattern: str) -> list[str]:
+    """Cut the connection of the first request matching ``pattern``; return the list every match is added to."""
+    seen: list[str] = []
+
+    def answer(route: Route) -> None:
+        seen.append(route.request.method)
+        if len(seen) == 1:
+            route.abort("connectionreset")
+        else:
+            route.continue_()
+
+    page.page.route(pattern, answer)
+    return seen
+
+
+def test_a_read_that_got_no_answer_is_asked_once_more(page: Page) -> None:
+    seen = _drop_first(page, "**/api/panels")
+    page.sign_in("#/queue")
+    page.page.wait_for_selector("[data-test=queue]")
+    assert len(seen) >= 2
+
+
+def test_a_write_that_got_no_answer_is_sent_once(page: Page) -> None:
+    page.sign_in("#/queue")
+    seen = _drop_first(page, "**/api/panels/queue/act")
+    offline = page.page.evaluate(
+        """async () => {
+          const { api } = await import("/static/js/kit.js");
+          try { await api("/api/panels/queue/act", { method: "POST", body: {} }); return false; }
+          catch (error) { return error.offline; }
+        }"""
+    )
+    assert offline is True
+    assert seen == ["POST"]
+
+
+def test_a_screen_that_never_shows_says_what_the_page_did(page: Page) -> None:
+    page.page.set_default_timeout(3000)
+    page.page.route("**/api/panels", lambda route: route.abort("connectionreset"))
+    with pytest.raises(AssertionError) as failure:
+        page.sign_in("#/queue")
+    said = str(failure.value)
+    assert "/api/panels" in said
+    assert "ERR_CONNECTION_RESET" in said
+    assert "The portal server cannot be reached" in said

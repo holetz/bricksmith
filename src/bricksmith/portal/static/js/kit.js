@@ -37,11 +37,25 @@ export class ApiError extends Error {
   }
 }
 
+// A read that got no answer at all (the connection was cut, the network changed) is asked once more: nobody would
+// repeat it before the next refresh. A write is never sent twice, because the first one may have reached the server.
+const RETRY_MS = 200;
+
+async function send(path, init) {
+  try {
+    return await fetch(path, init);
+  } catch (error) {
+    if (init.method !== "GET") throw error;
+    await new Promise((done) => { setTimeout(done, RETRY_MS); });
+    return fetch(path, init);
+  }
+}
+
 // GET (or POST with a JSON body) one API path; a refusal throws its message, an unreachable server throws offline.
 export async function api(path, { method = "GET", body } = {}) {
   let reply;
   try {
-    reply = await fetch(path, {
+    reply = await send(path, {
       method,
       credentials: "same-origin",
       headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
