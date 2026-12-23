@@ -182,9 +182,9 @@ def test_detail_refuses_a_model_outside_the_scopes_or_missing() -> None:
 @pytest.mark.parametrize(
     ("states", "state", "text"),
     [
-        (None, "ok", "2 models, 4 versions: monitoring not configured or not read"),
-        ({"churn": "ok"}, "ok", "0 red, 0 yellow, 1 with no judged monitoring state"),
-        ({"churn": "unknown"}, "unknown", "0 red, 0 yellow, 2 with no judged monitoring state"),
+        (None, "ok", "2 models, 4 versions: monitoring not configured"),
+        ({"churn": "ok"}, "ok", ": 1 with no judged monitoring state"),
+        ({"churn": "unknown"}, "unknown", ": 2 with no judged monitoring state"),
         ({"churn": "attention"}, "attention", "1 yellow"),
         ({"churn": "attention", "ltv": "critical"}, "critical", "1 red, 1 yellow"),
     ],
@@ -194,6 +194,35 @@ def test_summary_follows_monitoring(states: dict[str, str] | None, state: str, t
     assert found.state == state
     assert text in found.text
     assert found.waiting == 0
+
+
+@pytest.mark.parametrize(
+    ("states", "state", "text"),
+    [
+        (None, "unknown", "only 1 models are listed, 3 versions: monitoring not configured"),
+        ({"churn": "ok"}, "unknown", "only 1 models are listed, 3 versions: no alert among them"),
+        ({"churn": "attention"}, "attention", "only 1 models are listed, 3 versions: at least 1 yellow"),
+        ({"churn": "critical"}, "critical", "only 1 models are listed, 3 versions: at least 1 red"),
+    ],
+)
+def test_a_cut_list_is_never_ok_and_keeps_a_known_alert(
+    monkeypatch: pytest.MonkeyPatch, states: dict[str, str] | None, state: str, text: str
+) -> None:
+    monkeypatch.setattr(models, "MAX_MODELS", 1)
+    found = panel(states).summary(context())
+    assert (found.state, found.text) == (state, text)
+
+
+def test_a_monitoring_read_that_fails_is_not_shown_as_not_configured(monkeypatch: pytest.MonkeyPatch) -> None:
+    def down(*_args: object) -> None:
+        msg = "timed out"
+        raise TimeoutError(msg)
+
+    monkeypatch.setattr("bricksmith.portal.monitoring.unavailable", lambda *_a, **_k: None)
+    monkeypatch.setattr("bricksmith.portal.monitoring.operations", down)
+    found = Models(StoreRegistry(ModelStore(fake_client())))  # type: ignore[arg-type]
+    assert found.summary(context()).state == "unknown"
+    assert {r["monitoring"] for r in found.list(context(), {})["models"]} == {"unknown"}
 
 
 def test_review_captures_a_spec_and_changes_nothing_in_the_registry() -> None:
