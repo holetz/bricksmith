@@ -30,12 +30,7 @@
   --chrome-line: var(--design-frame-line);
   --chrome-text: var(--design-frame-text);
   --chrome-muted: var(--design-frame-muted);
-  --accent-chrome: var(--design-frame-accent);
-  --on-accent-chrome: var(--design-frame-on-accent);
 
-  /* the accent: the main action and what waits for a person */
-  --primary: var(--design-colors-primary);
-  --on-primary: var(--design-colors-on-primary);
   --lift: 0 10px 30px rgb(0 0 0 / 25%);
 
   /* the content, by theme */
@@ -51,13 +46,8 @@
   --track: var(--design-content-track);
   --pressed: var(--design-content-pressed);
   --on-pressed: var(--design-content-on-pressed);
-  --accent: var(--design-content-accent-ink);
+  --accent: var(--accent-ink);
   --accent-text: var(--design-colors-on-primary);
-  --accent-ink: var(--design-content-accent-ink);
-  --accent-soft: var(--design-content-accent-soft);
-  --on-accent-soft: var(--design-content-on-accent-soft);
-  --accent-pale: var(--design-content-accent-pale);
-  --focus: var(--design-content-focus);
   --green-bg: var(--design-content-ok-soft);
   --green-fg: var(--design-content-on-ok-soft);
   --green: var(--design-content-ok);
@@ -93,13 +83,8 @@
   --track: var(--design-content-dark-track);
   --pressed: var(--design-content-dark-pressed);
   --on-pressed: var(--design-content-dark-on-pressed);
-  --accent: var(--design-content-dark-accent-ink);
+  --accent: var(--accent-ink);
   --accent-text: var(--design-frame-on-accent);
-  --accent-ink: var(--design-content-dark-accent-ink);
-  --accent-soft: var(--design-content-dark-accent-soft);
-  --on-accent-soft: var(--design-content-dark-on-accent-soft);
-  --accent-pale: var(--design-content-dark-accent-pale);
-  --focus: var(--design-content-dark-focus);
   --green-bg: var(--design-content-dark-ok-soft);
   --green-fg: var(--design-content-dark-on-ok-soft);
   --green: var(--design-content-dark-ok);
@@ -136,13 +121,8 @@
     --track: var(--design-content-dark-track);
     --pressed: var(--design-content-dark-pressed);
     --on-pressed: var(--design-content-dark-on-pressed);
-    --accent: var(--design-content-dark-accent-ink);
+    --accent: var(--accent-ink);
     --accent-text: var(--design-frame-on-accent);
-    --accent-ink: var(--design-content-dark-accent-ink);
-    --accent-soft: var(--design-content-dark-accent-soft);
-    --on-accent-soft: var(--design-content-dark-on-accent-soft);
-    --accent-pale: var(--design-content-dark-accent-pale);
-    --focus: var(--design-content-dark-focus);
     --green-bg: var(--design-content-dark-ok-soft);
     --green-fg: var(--design-content-dark-on-ok-soft);
     --green: var(--design-content-dark-ok);
@@ -162,6 +142,36 @@
     --series-4: #f08fc0;
     --series-5: #8fb8ff;
     --series-6: #f2c94c;
+  }
+}
+
+/* The accent: the main action and what waits for a person. On `html`, not `:root`: the portal scopes this sheet to one
+   element, where these rules match nothing, so its own accent and the one a project declares in [portal.brand] apply. */
+html {
+  --primary: var(--design-colors-primary);
+  --on-primary: var(--design-colors-on-primary);
+  --accent-chrome: var(--design-frame-accent);
+  --on-accent-chrome: var(--design-frame-on-accent);
+  --accent-ink: var(--design-content-accent-ink);
+  --accent-soft: var(--design-content-accent-soft);
+  --on-accent-soft: var(--design-content-on-accent-soft);
+  --accent-pale: var(--design-content-accent-pale);
+  --focus: var(--design-content-focus);
+}
+html[data-theme="dark"] {
+  --accent-ink: var(--design-content-dark-accent-ink);
+  --accent-soft: var(--design-content-dark-accent-soft);
+  --on-accent-soft: var(--design-content-dark-on-accent-soft);
+  --accent-pale: var(--design-content-dark-accent-pale);
+  --focus: var(--design-content-dark-focus);
+}
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme="light"]) {
+    --accent-ink: var(--design-content-dark-accent-ink);
+    --accent-soft: var(--design-content-dark-accent-soft);
+    --on-accent-soft: var(--design-content-dark-on-accent-soft);
+    --accent-pale: var(--design-content-dark-accent-pale);
+    --focus: var(--design-content-dark-focus);
   }
 }
 
@@ -245,7 +255,7 @@ button, input, select, textarea { font: inherit; color: inherit; }
 }
 .btn:hover { background: var(--surface-2); color: var(--text); }
 .btn.primary { padding: 0 16px; border-color: var(--primary); background: var(--primary); color: var(--on-primary); font-weight: 700; }
-.btn.primary:hover { filter: brightness(0.94); }
+html .btn.primary:hover { filter: brightness(0.94); } /* the portal has its own, which a light accent replaces */
 .btn.strong { border-color: var(--pressed); background: var(--pressed); color: var(--on-pressed); font-weight: 700; }
 .btn.small { min-height: 30px; padding: 0 10px; font-size: 12px; }
 .btn.quiet { border-color: var(--border); border-radius: var(--radius-sm); }

@@ -15,10 +15,12 @@ from playwright.sync_api import expect
 
 from bricksmith.app.access import Access
 from bricksmith.portal import monitoring
+from bricksmith.portal.brand import BrandConfig, derive
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session, link
+from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Harness, Probe
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import serve
@@ -27,7 +29,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
-    from tests.fixtures.portal_browser import Page
 
 TOKEN = "c" * 40
 TABLES = {"monitoring": {"scope": "main.mon", "settings_table": "main.mon.settings"}}
@@ -37,7 +38,9 @@ PSI = "orders|amount|psi|2026-01"
 class Monitoring:
     """The portal with the two monitoring panels, served on a free port over the fake operations."""
 
-    def __init__(self, root: Path, monkeypatch: pytest.MonkeyPatch, *, read_only: bool = False) -> None:
+    def __init__(
+        self, root: Path, monkeypatch: pytest.MonkeyPatch, *, read_only: bool = False, accent: str | None = None
+    ) -> None:
         """Put the fakes behind both monitors and build the app."""
         self.stability, self.model, self.settings = FakeStability(Probe(0.0)), FakeModel(Probe(0.0)), FakeSettings()
         ops = {"stability": self.stability, "model": self.model}
@@ -51,7 +54,9 @@ class Monitoring:
             self.port = probe.getsockname()[1]
         self.url = f"http://127.0.0.1:{self.port}"
         self.session = Session(TOKEN)
-        config = PortalConfig(profile="free", warehouse="wh1", refresh_seconds=30, tables=TABLES)
+        config = PortalConfig(
+            profile="free", warehouse="wh1", refresh_seconds=30, tables=TABLES, brand=BrandConfig(accent=accent)
+        )
         self.app = create_portal(
             registry, project=project, config=config, allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session,
             access=Access(local_author="ana@example.com"), read_only=read_only,
@@ -219,6 +224,33 @@ def test_a_control_looks_the_same_in_the_shell_and_in_the_standalone_page(page: 
         assert page.page.evaluate(LOOK, ".page") == shell
     finally:
         alone.stop()
+
+
+def test_the_accent_a_project_declares_reaches_the_monitoring_screens(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    browser: Any,  # noqa: ANN401
+) -> None:
+    accent = "#0f7b6c"
+    started = Monitoring(tmp_path, monkeypatch, accent=accent).start()
+    context = new_context(browser)
+    page = Page(context, started, tmp_path)  # pyright: ignore[reportArgumentType] - it needs only a url and a link
+    value_of = "(n) => getComputedStyle(document.querySelector('.mon')).getPropertyValue(n).trim()"
+    paint = "(e) => getComputedStyle(e).backgroundColor"
+    try:
+        page.sign_in("#/stability")
+        button = page.page.locator("[data-test=open-detail]")
+        expect(button).to_be_visible()
+        assert button.evaluate(paint) == "rgb(15, 123, 108)"
+        for theme, values in (("light", derive(accent)["root"]), ("dark", derive(accent)["dark"])):
+            page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+            expect(page.page.locator(".mon")).to_have_attribute("data-theme", theme)
+            assert {n: page.page.evaluate(value_of, n) for n in values} == values
+            assert page.page.evaluate(value_of, "--accent") == values["--accent-ink"]  # what the charts draw with
+            assert violations(page.page) == []
+    finally:
+        context.close()
+        started.stop()
 
 
 def test_read_only_refuses_the_decision_and_the_fake_sees_no_write(
