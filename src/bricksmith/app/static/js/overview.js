@@ -121,24 +121,26 @@ function Inspect({ row, column, isColumn, series, alerts, nav, pickColumn }) {
   const readings = isColumn ? worstBy(inScope, "metric").sort((a, b) => (b.point === lead) - (a.point === lead)) : [];
   const mine = (alerts.data || []).filter((a) => !isColumn || (a.column || "") === column);
   const name = isColumn ? column || "(table)" : row.name.split(".").pop();
+  // Every block has a key: the ones that come with the answers must not rebuild the buttons below them, which would drop
+  // the focus or the click a person already has there.
   return html`<aside class="split-side inspect" aria-label="Detail"><section class="card" data-test="inspect">
-    <div class="tight"><div class="tags"><span class="tag kind dark">${isColumn ? "Column" : "Dataset"}</span>
+    <div class="tight" key="head"><div class="tags"><span class="tag kind dark">${isColumn ? "Column" : "Dataset"}</span>
         <${Badge} value=${isColumn ? (lead ? lightOf(lead) : "no_rule") : row.status || "no_rule"} /></div>
       <h3>${name}</h3><p class="path">${isColumn ? `${row.name}.${name}` : row.name}</p></div>
-    ${isColumn ? null : html`<${Facts} items=${[["Period", row.period], ["Gate", row.gate && words(row.gate)], ["Domain", row.domain],
+    ${isColumn ? null : html`<${Facts} key="facts" items=${[["Period", row.period], ["Gate", row.gate && words(row.gate)], ["Domain", row.domain],
       ["Criticality", row.criticality && words(row.criticality)], ["Owner", row.owner], ["Last run", ago(row.last_run)]]} />`}
-    ${pending(series) || (latest.length ? html`<div>
+    ${pending(series) || (latest.length ? html`<div key="readings">
       <h4>${isColumn ? "Readings" : "Worst columns"} in period ${period}</h4>
       ${isColumn ? readings.map(({ key, point }) => html`<div class="reading"><code>${key}</code><span><${Value} value=${point.value} light=${lightOf(point)} /></span>
           <span class="subtle">${redRule(point)}</span></div>`)
         : worstBy(latest, "column").slice(0, 4).map(({ key, point }) => html`<div class="reading"><button type="button" class="btn link" onClick=${() => pickColumn(key)}>
           <code>${key || "(table)"}</code></button><span><${Value} value=${point.value} light=${lightOf(point)} /></span><span class="subtle">${point.metric}</span></div>`)}</div>` : null)}
-    ${lead ? html`<div class="tight"><h4>${label(lead.metric)}${isColumn || !lead.column ? "" : ` of ${lead.column}`}, last ${Math.min(6, sameSeries(points, lead).length)} periods</h4>
+    ${lead ? html`<div class="tight" key="bars"><h4>${label(lead.metric)}${isColumn || !lead.column ? "" : ` of ${lead.column}`}, last ${Math.min(6, sameSeries(points, lead).length)} periods</h4>
       <${MiniBars} series=${sameSeries(points, lead)} /></div>` : null}
-    <div class="tight"><h4>Open alerts${alerts.data ? ` · ${mine.length}` : ""}</h4>${pending(alerts)}
+    <div class="tight" key="alerts"><h4>Open alerts${alerts.data ? ` · ${mine.length}` : ""}</h4>${pending(alerts)}
       ${mine.slice(0, 3).map((a) => html`<div class="alert-line"><${Badge} value=${a.severity || "open"} square=${true} /><span>${a.message}</span></div>`)}
       ${mine.length > 3 ? html`<p class="subtle">and ${mine.length - 3} more in the queue</p>` : alerts.data && !mine.length ? html`<p class="subtle">None.</p>` : null}</div>
-    <div class="foot"><a class="btn primary" href=${nav.href(row.name)} data-test="open-detail">Open dataset</a>
+    <div class="foot" key="foot"><a class="btn primary" href=${nav.href(row.name)} data-test="open-detail">Open dataset</a>
       <a class="btn" href=${nav.href(row.name, "alerts")}>Triage alerts</a></div>
   </section></aside>`;
 }

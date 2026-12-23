@@ -236,12 +236,10 @@ def test_the_accent_a_project_declares_reaches_the_monitoring_screens(
     context = new_context(browser)
     page = Page(context, started, tmp_path)  # pyright: ignore[reportArgumentType] - it needs only a url and a link
     value_of = "(n) => getComputedStyle(document.querySelector('.mon')).getPropertyValue(n).trim()"
-    paint = "(e) => getComputedStyle(e).backgroundColor"
     try:
         page.sign_in("#/stability")
         button = page.page.locator("[data-test=open-detail]")
-        expect(button).to_be_visible()
-        assert button.evaluate(paint) == "rgb(15, 123, 108)"
+        expect(button).to_have_css("background-color", "rgb(15, 123, 108)")
         for theme, values in (("light", derive(accent)["root"]), ("dark", derive(accent)["dark"])):
             page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
             expect(page.page.locator(".mon")).to_have_attribute("data-theme", theme)

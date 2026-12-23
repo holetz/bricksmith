@@ -11,6 +11,8 @@ from playwright.sync_api import expect
 from tests.unit.app.browser.harness import wait_for
 
 if TYPE_CHECKING:
+    from playwright.sync_api import Page, Route
+
     from tests.fixtures.app_browser import Session
     from tests.unit.app.browser.harness import Harness
 
@@ -20,6 +22,12 @@ RULE = json.dumps({"id": "amount-psi", "metric": "psi", "column": "amount", "lim
 def _open(session: Session, harness: Harness, hash_: str = "") -> None:
     session.open(harness.url + hash_)
     session.page.wait_for_selector("[data-test=status-card], [data-test=detail]")
+
+
+def _pump(page: Page) -> bool:
+    """Let the page's events reach the test's callbacks."""
+    page.evaluate("1")
+    return True
 
 
 def _detail(session: Session, harness: Harness, tab: str, entity: str = "stability/orders") -> None:
@@ -51,15 +59,33 @@ def test_the_stability_overview_goes_from_the_figures_to_the_catalog_and_the_lis
     expect(side.locator(".value.red")).to_have_text("0.31")
     session.shot("overview-light")
     page.locator("[data-test=overview-list]").click()
+    expect(page.locator("[data-test=entities] tbody tr")).to_have_count(2)
     headers = page.locator("[data-test=entities] th").all_inner_texts()
     assert "Open alerts" in headers and "Last run" in headers and not any("_" in h for h in headers)
-    expect(page.locator("[data-test=entities] tbody tr")).to_have_count(2)
     page.locator("[data-test=state-filter] [data-value=red]").click()
     expect(page.locator("[data-test=entities] tbody tr")).to_have_count(1)
     session.shot("overview-list")
     page.locator("[data-test=entities] tbody tr").click()
     expect(page.locator("[data-test=detail-title]")).to_have_text("orders")
     assert session.console == []
+
+
+def test_a_button_of_the_side_card_keeps_the_focus_while_the_blocks_above_it_load(
+    session: Session, harness: Harness
+) -> None:
+    page = session.page
+    held: list[Route] = []
+    page.route("**/api/stability/series*", held.append)
+    _open(session, harness)
+    button = page.locator("[data-test=open-detail]")
+    button.focus()
+    expect(button).to_be_focused()
+    first = button.element_handle()
+    wait_for(lambda: _pump(page) and bool(held))
+    held[0].continue_()
+    expect(page.locator("[data-test=inspect] .reading").first).to_be_visible()
+    assert first.evaluate("(e) => e.isConnected"), "the page built the button again when the series arrived"
+    expect(button).to_be_focused()
 
 
 def test_the_catalog_nests_a_name_by_its_parts_and_a_group_takes_the_worst_light(
@@ -79,7 +105,7 @@ def test_the_catalog_nests_a_name_by_its_parts_and_a_group_takes_the_worst_light
     triage = page.locator("[data-test=triage-worst]")
     expect(triage).to_have_text("Triage 2 alerts in orders")  # of one dataset, not of the whole overview
     expect(triage).to_have_accessible_name("Triage 2 alerts in main.sales.orders")
-    assert triage.get_attribute("href") == "#/stability/main.sales.orders/alerts"
+    expect(triage).to_have_attribute("href", "#/stability/main.sales.orders/alerts")
     page.get_by_role("button", name="Collapse all").click()
     expect(page.locator("[data-test=status-card]")).to_have_count(0)
 
