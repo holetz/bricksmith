@@ -342,7 +342,7 @@ deadline = "2026-12-05"
 cause = "upstream file arrived late"     # optional; a late or overdue delivery without one is flagged
 ```
 
-Without a `milestones` file the screen lists the deadlines and marks each outcome as not measured.
+When no `milestones` file is declared, the screen lists the deadlines and marks each outcome as not measured.
 **Revisions** lists, per table and period, the first-published and the revised value with their versions, the
 deviation and the relative deviation. **Deliveries** lists each declared delivery as `on time`, `late`, `pending` or
 `overdue`, with the declaration date and author, the delay in days and the cause. A late or overdue delivery with no

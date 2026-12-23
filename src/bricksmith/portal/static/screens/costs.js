@@ -121,6 +121,13 @@ function Daily({ data }) {
       ]} /></details>`;
 }
 
+// What a job's failed runs cost. A capped list of failed runs holds only a part of them: the sum is a floor, and a job
+// with none in the list is not known to have had none.
+function failedCost(job, data) {
+  if (!job.wasted_dbus) return data.wasted_capped ? "not known" : "—";
+  return data.currency && data.wasted_capped ? `at least ${money(job.wasted_cost, data.currency)}` : money(job.wasted_cost, data.currency);
+}
+
 function TopConsumers({ data }) {
   if (!data.by_job.length) return html`<p class="note pad" data-test="no-jobs">No usage found for the project's jobs in this window.</p>`;
   return html`<${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
@@ -128,8 +135,7 @@ function TopConsumers({ data }) {
     { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
     { key: "cost", label: "Cost", num: true, render: (j) => money(j.cost, data.currency) },
     { key: "share", label: "Share", num: true, render: (j) => number(j.share_percent) + "%" },
-    { key: "wasted", label: "Failed runs' cost", num: true,
-      render: (j) => (j.wasted_dbus ? money(j.wasted_cost, data.currency) : "—") },
+    { key: "wasted", label: "Failed runs' cost", num: true, render: (j) => failedCost(j, data) },
   ]} />`;
 }
 
@@ -149,7 +155,8 @@ function Budget({ data }) {
   const limits = Object.entries(b.limits || {});
   // a money limit over unpriced usage would read as zero spent: it is named, never measured
   const measured = (name) => name === "dbus" || Boolean(data.currency);
-  const cell = (row, value) => (measured(row.name) ? value : "no list price");
+  const unread = data.month_billed ? "no list price" : "no usage billed";
+  const cell = (row, value) => (measured(row.name) ? value : unread);
   return html`<div data-test="budget" class="stack">
     ${limits.every(([name]) => measured(name)) ? html`<p><${BudgetState} state=${b.state} /></p>` : null}
     ${b.alerts.map((a) => html`<p class="alert" role="alert" data-test="budget-alert">${a}</p>`)}

@@ -99,6 +99,13 @@ def test_a_full_list_of_failed_runs_is_flagged_as_capped() -> None:
         assert cost.overview([11], days=30)["wasted_capped"] is capped
 
 
+def test_the_month_is_billed_only_when_it_has_usage_rows() -> None:
+    cost, _ = source()
+    assert cost.overview([11], days=30)["month_billed"] is True
+    cost, _ = source(daily=[row("2026-11-20", "11", "1", "1")])
+    assert cost.overview([11], days=30)["month_billed"] is False
+
+
 def test_the_window_trims_the_series_but_not_the_month() -> None:
     cost, fake = source()
     found = cost.overview([11], days=3)

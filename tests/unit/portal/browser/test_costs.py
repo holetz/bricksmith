@@ -186,6 +186,27 @@ def test_the_chart_takes_the_other_theme_without_reading_again(page: Page, costs
     assert page.console == []
 
 
+@pytest.mark.parametrize("capped", [False, True])
+def test_a_capped_list_of_failed_runs_never_reads_as_a_jobs_whole_cost(
+    page: Page, costs_served: Portal, *, capped: bool
+) -> None:
+    costs_served.sql.failed = [{**FAILED[0], "run_id": str(900 + n)} for n in range(50 if capped else 1)]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    cells = page.page.locator("[data-test=top-jobs] tbody td:last-child")
+    expect(cells).to_have_text(["at least 210.00 USD", "not known"] if capped else ["4.20 USD", "—"])
+    assert page.console == []
+
+
+def test_a_money_budget_without_any_usage_does_not_speak_of_a_price(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.daily, costs_served.sql.failed = [], []
+    page.sign_in("#/costs")
+    row = page.page.locator("[data-limit=cost]")
+    expect(row).to_contain_text("no usage billed")
+    expect(row).not_to_contain_text("no list price")
+    assert page.console == []
+
+
 @pytest.mark.parametrize("budget", [""])
 def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None:
     page.sign_in("#/costs")
