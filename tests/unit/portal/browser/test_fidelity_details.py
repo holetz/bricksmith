@@ -120,7 +120,10 @@ LEGEND = """
 DRAWN_BARS = """
 (host) => {
   const chart = window.echarts.getInstanceByDom(host), canvas = host.querySelector("canvas");
-  const scale = canvas.width / host.clientWidth, context = canvas.getContext("2d");
+  // read from a copy: reading the chart's own canvas makes the browser log a warning about its speed
+  const copy = Object.assign(document.createElement("canvas"), { width: canvas.width, height: canvas.height });
+  const scale = canvas.width / host.clientWidth, context = copy.getContext("2d", { willReadFrequently: true });
+  context.drawImage(canvas, 0, 0);
   return Object.fromEntries(chart.getOption().series[1].data.map(([row, from, to, , state]) => {
     const [x, y] = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [(from + to) / 2, row]);
     const [r, g, b] = context.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data;
@@ -200,6 +203,7 @@ def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(visitor: Pag
         assert set(legend) == {"planned", *states}
         drawn = page.locator("[data-test=timeline]").evaluate(DRAWN_BARS)
         assert drawn == {state: legend[state] for state in states}
+    assert visitor.console == []
 
 
 @THEMES
