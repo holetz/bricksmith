@@ -1,0 +1,20 @@
+/* The BI screen's own rules, linked by bi.js (the portal's content security policy allows no inline style). */
+.bi .col-name { width: 100%; min-width: 150px; }
+.bi .table th, .bi .table td { padding-left: 8px; padding-right: 8px; }
+.bi .table th:first-child, .bi .table td:first-child { padding-left: 16px; }
+.bi .table th:last-child, .bi .table td:last-child { padding-right: 16px; }
+.bi .table td:not(.col-name) { font-size: 12px; white-space: nowrap; }
+.bi .table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.bi .bars { display: block; }
+.bi .table-foot .legend { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.bi .legend svg { vertical-align: -1px; }
+.bi h3 { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.bi .detail-head { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.bi .detail-head h2 { font-size: 18px; line-height: 1.3; }
+.bi .sources, .bi .history { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.bi .sources li, .bi .history li {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: var(--radius-md);
+}
+.bi .sources .state, .bi .history .state { padding: 0; background: transparent; }
+.bi .sources .state-ok, .bi .history .state-ok { color: var(--ok-fg); }
+.bi .sources li .note, .bi .history li .ink-critical { flex-basis: 100%; }

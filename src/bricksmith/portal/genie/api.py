@@ -12,10 +12,21 @@ from bricksmith.errors import ConfigError
 from bricksmith.portal.genie.models import Conversation, Message, Space, pick
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from bricksmith.portal.genie.models import Message as MessageT
 
 DEFAULT_LIMIT = 25
 MAX_LIMIT = 200
+
+
+class Listing[T](list[T]):
+    """One page of a listing; ``more`` says the source holds rows this list does not."""
+
+    def __init__(self, rows: Iterable[T], *, more: bool) -> None:
+        """Keep the rows and whether there are others."""
+        super().__init__(rows)
+        self.more = more
 
 
 class GenieApi(Protocol):
@@ -54,7 +65,7 @@ class SdkGenie:
             return cls(import_extra("databricks.sdk", "portal").WorkspaceClient(host=host, token=token))
         return cls(Clients(ExecutionContext("portal", profile=profile)).workspace())
 
-    def spaces(self) -> list[Space]:
+    def spaces(self) -> Listing[Space]:
         """List spaces, each completed with its description and sources when the listing omits them."""
         found: list[Space] = []
         listing = self.client.genie.list_spaces()
@@ -64,15 +75,18 @@ class SdkGenie:
                 with contextlib.suppress(Exception):  # a space whose detail cannot be read still lists
                     space = Space.parse(self.client.genie.get_space(space.id))
             found.append(space)
-        return found
+        return Listing(found, more=bool(pick(listing, "next_page_token")))
 
-    def conversations(self, space: str, limit: int) -> list[Conversation]:
+    def conversations(self, space: str, limit: int) -> Listing[Conversation]:
         """List the most recent conversations (the SDK returns them newest first)."""
         listing = self.client.genie.list_conversations(space_id=space, include_all=True)
         rows = pick(listing, "conversations", default=()) or ()
-        return [Conversation.parse(r) for r in list(rows)[: max(1, min(limit, MAX_LIMIT))]]
+        rows, kept = list(rows), max(1, min(limit, MAX_LIMIT))
+        more = len(rows) > kept or bool(pick(listing, "next_page_token"))
+        return Listing((Conversation.parse(r) for r in rows[:kept]), more=more)
 
-    def messages(self, space: str, conversation: str) -> list[Message]:
+    def messages(self, space: str, conversation: str) -> Listing[Message]:
         """List a conversation's messages."""
         listing = self.client.genie.list_conversation_messages(space_id=space, conversation_id=conversation)
-        return [Message.parse(r) for r in pick(listing, "messages", default=()) or ()]
+        rows = pick(listing, "messages", default=()) or ()
+        return Listing((Message.parse(r) for r in rows), more=bool(pick(listing, "next_page_token")))

@@ -74,6 +74,8 @@ class Page:
         """Listen to the console and the page errors."""
         self.context, self.page, self.portal, self.shots = context, context.new_page(), portal, shots
         self.console: list[str] = []
+        self.failed: list[str] = []
+        self.page.on("requestfailed", lambda r: self.failed.append(f"{r.method} {r.url}: {r.failure}"))
         self.page.on(
             "console", lambda m: self.console.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None
         )
@@ -88,9 +90,19 @@ class Page:
         self.ready()
 
     def ready(self) -> None:
-        """Wait for the screen and for its own loading state to end (data, an error or an empty state shows)."""
-        self.page.wait_for_selector("[data-test=screen]")
-        playwright_sync.expect(self.page.locator(LOADING)).to_have_count(0)
+        """Wait for the screen and for its own loading state to end (data, an error or an empty state shows).
+
+        A screen that never gets there fails with what the page did: failed requests, console and visible text.
+        """
+        try:
+            self.page.wait_for_selector("[data-test=screen]")
+            playwright_sync.expect(self.page.locator(LOADING)).to_have_count(0)
+        except (playwright_sync.TimeoutError, AssertionError) as error:
+            msg = (
+                f"{error}\nfailed requests: {self.failed}\nconsole: {self.console}\n"
+                f"page text: {self.page.inner_text('body')[:2000]}"
+            )
+            raise AssertionError(msg) from error
 
     def expect_nav_states(self, states: dict[str, str]) -> None:
         """Assert the navigation's panels and each one's state word, waiting while a summary is still loading.

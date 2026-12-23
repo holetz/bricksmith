@@ -126,7 +126,7 @@ class StoreRegistry:
 
 def monitoring_states(rows: list[dict[str, Any]]) -> dict[str, str]:
     """Return the model-monitoring state word per model name (from :func:`bricksmith.portal.monitoring.entities`)."""
-    heavier = ("ok", "attention", "critical")
+    heavier = ("ok", "unknown", "attention", "critical")  # one unjudged version keeps the model from reading ok
     states: dict[str, str] = {}
     for row in rows:
         name, state = str(row.get("name") or ""), str(row.get("state") or "ok")

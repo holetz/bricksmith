@@ -79,8 +79,9 @@ def table_freshness(client: Any, name: str, now: datetime, stale_hours: float) -
     }
 
 
-def _state(tables: list[dict[str, Any]]) -> str:
+def _state(tables: list[dict[str, Any]], unresolved: list[str]) -> str:
     states = [t["state"] for t in tables] or ["unknown"]
+    states += ["unknown"] if unresolved else []  # a source nobody read is never fresh
     return max(states, key=_HEAVIEST.index)
 
 
@@ -109,7 +110,7 @@ def catalog(
             "path": item.path or "",
             "tables": fresh,
             "unresolved": unresolved,
-            "state": _state(fresh),
+            "state": _state(fresh, unresolved),
         })  # fmt: skip
     seen = {r["id"] for r in rows} | {r["name"] for r in rows}
     return {"dashboards": rows, "missing": [d for d in declared if d not in seen], "stale_hours": stale_hours}

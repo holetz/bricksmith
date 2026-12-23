@@ -38,18 +38,24 @@ accepted. Without a declaration the panel reports `unknown` and says what to dec
 
 ## Dashboards
 
-The *Dashboards* view lists each declared AI/BI (Lakeview) dashboard with its owner, last update and the **freshness of
-its source tables**: the `catalog.schema.table` names its dataset queries read, each with its last update and a word
-(`fresh`, `stale`, `unknown`). A table whose update time cannot be read is `unknown`, never `fresh`. Names that are not
-three-part (a view of the same schema, a table function) are listed as not read. A declared name the workspace does not
-have is listed as missing.
+The *Dashboards* view lists each declared AI/BI (Lakeview) dashboard in one table, with a name filter, the state of its
+source data, how many of its source tables are stale and its owner. The side detail of the chosen row shows the last
+edit and the **freshness of its source tables**: the `catalog.schema.table` names its dataset queries read, each with its
+last update and a word (`fresh`, `stale`, `unknown`). A table whose update time cannot be read is `unknown`, never
+`fresh`. Names that are not three-part (a view of the same schema, a table function) are listed as not read. A declared
+name the workspace does not have is listed as missing.
 
 ## Semantic models
 
-The *Semantic models* view shows each declared model's latest refresh status and its history. **Refresh now** asks the
-provider to refresh the model; it needs the `operator` role and is refused under `--read-only`. A refresh that is already
-running (HTTP 409 from Power BI) shows a warning, not an error. The service principal's secret is read only when a token
-is needed and never appears in a read, a summary or an error.
+The *Semantic models* view shows each declared model's latest refresh status, start and duration, its recent refreshes as
+small bars and, in the side detail, the history. **Refresh** asks the provider to refresh the model; it needs the
+`operator` role and a read-only portal does not offer it. A refresh that is already running (HTTP 409 from Power BI)
+shows a warning, not an error. The service principal's secret is read only when a token is needed and never appears in a
+read, a summary or an error.
+
+When a model's history cannot be read, the screen says how many, and the failed and running figures say *at least* or are
+left out. The same holds for stale figures when a source table cannot be read or named; such a dashboard is never
+*fresh*. A later read that fails keeps the last answer and says it may be out of date.
 
 ## In the summary and the inbox
 

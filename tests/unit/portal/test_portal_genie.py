@@ -61,6 +61,7 @@ def body(**over: object) -> dict[str, Any]:
 def test_the_panel_keeps_the_contract_and_is_registered() -> None:
     assert check(PANEL) is None
     assert PANEL.section == "ai"
+    assert [link.view for link in PANEL.links] == ["", "conversations"]
     assert "bricksmith.portal.panels.genie" in BUILTINS
     assert "genie" in [p.id for p in Registry.load(plugins=[]).panels]
     assert PANEL.screen is not None
@@ -97,6 +98,7 @@ def test_backlog_feeds_the_summary_and_the_inbox_and_history_is_kept(tmp_path: P
     summary = panel.summary(ctx)
     assert (summary.state, summary.waiting) == ("attention", 1)
     assert panel.inbox(ctx)[0].title == "Genie join: margin?"
+    assert panel.inbox(ctx)[0].href == "#/genie/conversations"
     panel.record(ctx, body(decision="discard"))
     assert panel.summary(ctx).waiting == 0
     assert [r["decision"] for r in reversed(panel.triage(ctx, {})["rows"])] == ["backlog", "discard"]

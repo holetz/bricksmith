@@ -114,7 +114,8 @@ Buttons are plain elements: `class="btn"`, with `primary` for the one main actio
 action of a side detail, `btn-small` inside rows and `wide` for the full width.
 
 Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago*, `plural(n, "run")` counts, and
-`SECTION_TITLES` and `ICONS` hold the names. `useResource` and `api` load data ([Project portal](portal.md#add-a-panel)).
+`SECTION_TITLES` and `ICONS` hold the names. `useResource` and `api` load data ([Project portal](portal.md#add-a-panel)). A read
+(`GET`) that gets no answer at all is asked once more after 200 ms; a write is sent once.
 
 ## States
 
@@ -126,6 +127,8 @@ Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago
 | `Empty` | `text`, `title`, `done`, `actions` | Nothing to show. `done` adds the check mark: the emptiness is good news |
 | `ErrorState` | `error`, `retry` | What failed and the remedy. An error with `status` 401, 403, 404, 409 or 503 gets its own title |
 | `Offline` | `retry` | The portal server cannot be reached |
+| `Behind` | `resources` | A later read failed and the earlier answer is still shown, with a button that reads again. |
+| `atLeast` | `n`, `partial` | A figure over part of the data: `at least n`, or `null` (leave it out) when `n` is none. |
 | `StateView` | `kicker`, `title`, `text`, `remedy`, `actions`, `strip`, `icon`, `tone` | The base of the others, for a state of the screen's own |
 
 Every state names the problem **and** the remedy. The States screen (`#/states`) shows them all.
