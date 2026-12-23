@@ -215,7 +215,8 @@ def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(visitor: Pag
         "(all) => all.map((r) => [r.dataset.state, getComputedStyle(r).fill])"
     )
     assert lanes
-    assert dict(lanes) == legend
+    assert {state for state, _ in lanes} == set(legend)
+    assert [colour for _, colour in lanes] == [legend[state] for state, _ in lanes]
     assert visitor.console == []
 
 
