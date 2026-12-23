@@ -50,6 +50,7 @@
 .gantt-name .note { font-size: 11px; }
 .gantt-name-tall { height: 52px; }
 .gantt-name-epic { height: 44px; padding-left: 8px; gap: 6px; background: var(--surface-2); }
+.gantt-name-epic.gantt-name-tall { height: 52px; }
 .gantt-name-epic a, .gantt-name-epic strong { font-weight: 700; }
 .portfolio .graph-scroll { flex: 1; min-width: 0; overflow-x: auto; }
 .gantt { display: block; }

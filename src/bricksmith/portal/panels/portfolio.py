@@ -142,7 +142,7 @@ class Portfolio(Panel):
     links = (Link("", "Portfolio", "portfolio"), Link("gantt", "Gantt", "gantt"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "portfolio.js"
     source = "quenching spec store"
-    cli = f"{CQ} schedule --json"
+    cli = f"{CQ} schedule --all --json"
 
     def __init__(self, source: WorkSource | None = None, today: Callable[[], date] | None = None) -> None:
         """Use ``source`` and ``today`` (tests), or the project's work source, opened on first use, and the clock."""
@@ -359,7 +359,7 @@ class Portfolio(Panel):
             "zoom": zoom, "epics": [{"id": e.id, "title": e.title} for e in opened],
             "filters": {"epic": epic_id, "tag": tag}, "reason": _empty_reason(schedule, bars),
             "dates_unread": schedule.unread,
-            "cli": f"{CQ} schedule --json",
+            "cli": f"{CQ} schedule --all --json",
         }  # fmt: skip
 
 

@@ -3,7 +3,7 @@
 // Every figure is counted from the reads; dates are read from the schedule, never invented.
 import {
   html, useState, useResource, ResourceView, PageHead, Card, CodeBlock, KpiRow, Kpi, FilterBar, SearchField, Select, Chips,
-  SegBar, Tag, Empty, plural, route, stylesheet,
+  SegBar, Tag, Empty, Behind, atLeast, plural, route, stylesheet,
 } from "/static/js/kit.js";
 import { GanttView } from "/static/screens/portfolio/gantt.js";
 
@@ -12,9 +12,10 @@ export const ownsHead = true;
 
 const BASE = "/api/panels/portfolio";
 const STATES = [["done", "ok", "done"], ["building", "accent", "in progress"], ["open", "pale", "not started"], ["blocked", "critical", "blocked"]];
-const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Slipping"], ["late", "Past target"], ["done", "Done"], ["undated", "No dates"],
-  ["empty", "No specs"], ["unreadable", "Unreadable"]];
+const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Slipping"], ["late", "Late"], ["done", "Done"], ["undated", "No dates"],
+  ["unread", "Not known"], ["empty", "No specs"], ["unreadable", "Unreadable"]];
 const partsOf = (counts) => STATES.map(([kind, tone, word]) => [tone, counts[kind], word]);
+const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const epicHref = (id) => route("tasks", "epic:" + id);
 
 export const query = (name, params) => {
@@ -27,13 +28,22 @@ export function Source({ cli }) {
     ${cli ? html`<${CodeBlock} text=${cli} data-test="view-cli" />` : null}</div>`;
 }
 
-function Figures({ figures: f, tag }) {
+// Why no verdict here rests on a date: the source of the specs reads none.
+function DatesUnread({ reason }) {
+  return reason ? html`<div class="notice" role="status" data-test="dates-unread">
+    <span>${capital(reason)}. No epic is judged by its dates here.</span></div>` : null;
+}
+
+// A count over the epics that were read, or without the dates, is a floor; a floor of none is a dash.
+function Figures({ figures: f, tag, noDates }) {
   const scope = tag ? `with the tag ${tag}` : "in the store";
+  const missing = f.unreadable ? `${f.unreadable} could not be read` : "";
   return html`<${KpiRow} data-test="pf-figures">
-    <${Kpi} label="Open epics" value=${f.epics} text=${f.unreadable ? `${f.unreadable} could not be read` : scope} />
-    <${Kpi} label="Specs done" value=${`${f.done} of ${f.total}`} text="specs listed by the open epics" />
-    <${Kpi} label="Specs at risk" value=${f.at_risk} tone=${f.at_risk ? "attention" : undefined}
-      text=${`${f.blocked} blocked · ${f.slipping} slipping`} /><//>`;
+    <${Kpi} label="Open epics" value=${atLeast(f.epics, tag && missing) ?? "—"} text=${missing || scope} />
+    <${Kpi} label="Specs done" value=${missing && !f.total ? "—" : `${f.done} of ${f.total}`}
+      text=${missing ? "in the epics that were read" : "specs listed by the open epics"} />
+    <${Kpi} label="Specs at risk" value=${atLeast(f.at_risk, missing || noDates) ?? "—"} tone=${f.at_risk ? "attention" : undefined}
+      text=${[`${f.blocked} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing].filter(Boolean).join(" · ")} /><//>`;
 }
 
 function Wave({ wave }) {
@@ -43,19 +53,19 @@ function Wave({ wave }) {
     <span class="num" data-test="wave-numbers">${wave.done}/${wave.total} done${wave.blocked ? ` · ■ ${wave.blocked} blocked` : ""}</span></li>`;
 }
 
-function Detail({ row }) {
+function Detail({ row, noDates }) {
   const mix = Object.entries(row.mix);
   return html`<div class="pf-detail">
     ${row.waves.length ? html`<ul class="pf-waves">${row.waves.map((w) => html`<${Wave} wave=${w} />`)}</ul>` : null}
     <p class="pf-mix" data-test="stage-mix"><span class="note">Stages</span>
       ${mix.length ? mix.map(([stage, n]) => html`<span class="chip">${stage} ${n}</span> `) : "No specs."}</p>
-    ${row.at_risk.length ? html`<div data-test="at-risk"><strong>■ At risk (${row.at_risk.length})</strong>
+    ${row.at_risk.length ? html`<div data-test="at-risk"><strong>■ At risk (${atLeast(row.at_risk.length, noDates)})</strong>
       <ul>${row.at_risk.map((m) => html`<li data-risk=${m.label}>${m.label} ${m.title}: ${m.reason}</li>`)}</ul></div>`
-      : html`<p class="note" data-test="at-risk-none">No spec at risk.</p>`}
+      : html`<p class="note" data-test="at-risk-none">${noDates ? "No spec is blocked. Whether one is slipping is not known." : "No spec at risk."}</p>`}
   </div>`;
 }
 
-function Epic({ row, open, toggle }) {
+function Epic({ row, open, toggle, noDates }) {
   const c = row.counts;
   return html`<tbody data-epic=${row.id}><tr class="pf-row">
     <td><div class="pf-epic">
@@ -68,11 +78,11 @@ function Epic({ row, open, toggle }) {
           ${row.owner ? html`<span>owner ${row.owner}</span>` : null}</span></span></div></td>
     <td>${row.error ? html`<span class="ink-critical" role="alert">This epic could not be read: ${row.error}</span>` : html`<div class="pf-progress">
       <${SegBar} parts=${partsOf(c)} /><span class="note" data-test="epic-progress">${c.done}/${c.total} done${c.blocked ? ` · ${c.blocked} blocked` : ""}</span></div>`}</td>
-    <td class="pf-dates"><span data-test="epic-dates">${row.dates ? html`<span class="num">${row.dates.start}</span> <span class="num">to ${row.dates.end}</span>` : "No dates"}</span>
+    <td class="pf-dates"><span data-test="epic-dates">${row.dates ? html`<span class="num">${row.dates.start}</span> <span class="num">to ${row.dates.end}</span>` : row.error || noDates ? "Not read" : "No dates"}</span>
       ${row.target ? html`<span class="sub">epic target ${row.target}</span>` : null}</td>
     <td data-test="epic-health" data-health=${row.health.key}><${Tag} tone=${row.health.tone}>${row.health.label}<//>
       <span class="sub">${row.health.reason}</span></td></tr>
-    ${open && !row.error ? html`<tr class="pf-open"><td colspan="4"><${Detail} row=${row} /></td></tr>` : null}</tbody>`;
+    ${open && !row.error ? html`<tr class="pf-open"><td colspan="4"><${Detail} row=${row} noDates=${noDates} /></td></tr>` : null}</tbody>`;
 }
 
 function Legend() {
@@ -98,9 +108,9 @@ function Epics({ data, tag, setTag }) {
     <table class="table pf-table"><caption class="sr-only">Open epics</caption>
       <colgroup><col /><col class="col-progress" /><col class="col-dates" /><col class="col-health" /></colgroup>
       <thead><tr>${["Epic", "Progress", "Dates", "Health"].map((h) => html`<th scope="col">${h}</th>`)}</tr></thead>
-      ${shown.map((row) => html`<${Epic} key=${row.id} row=${row} open=${open.includes(row.id)} toggle=${() => toggle(row.id)} />`)}
+      ${shown.map((row) => html`<${Epic} key=${row.id} row=${row} noDates=${data.dates_unread} open=${open.includes(row.id)} toggle=${() => toggle(row.id)} />`)}
     </table>
-    ${shown.length ? null : html`<${Empty} text="No epic matches these filters." />`}
+    ${shown.length ? null : html`<${Empty} text=${tag && data.figures.unreadable ? "No epic that was read matches these filters." : "No epic matches these filters."} />`}
     <${Legend} /><//>`;
 }
 
@@ -110,8 +120,10 @@ function PortfolioView({ panel, view, tick }) {
   return html`<div class="stack" data-test="portfolio-view">
     <${PageHead} panel=${panel} view=${view} lead="Every open epic with the state of its specs, its dates and what puts it at risk."
       actions=${html`<a class="btn" href=${route("portfolio", "gantt")}>Open the Gantt</a>`} />
-    <${ResourceView} resource=${res} isEmpty=${(d) => !d.rows.length && !d.filters.tag} empty="No open epic in this store.">${(d) => html`
-      <div class="stack"><${Figures} figures=${d.figures} tag=${d.filters.tag} />
+    <${Behind} resources=${[res]} />
+    <${ResourceView} resource=${res} isEmpty=${(d) => !d.rows.length && !d.filters.tag} empty=${res.error ? "There was no open epic at the last read that answered." : "No open epic in this store."}>${(d) => html`
+      <div class="stack"><${DatesUnread} reason=${d.dates_unread} />
+        <${Figures} figures=${d.figures} tag=${d.filters.tag} noDates=${d.dates_unread} />
         <${Epics} data=${d} tag=${tag} setTag=${setTag} /><${Source} cli=${d.cli} /></div>`}<//></div>`;
 }
 
