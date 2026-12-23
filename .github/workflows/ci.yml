@@ -82,15 +82,17 @@ jobs:
         run: python3 scripts/local_spark_check.py
 
   # The extras' own tests: the dependency groups the default sync leaves out (the `remote` group carries the heavy
-  # integrations), so the unit tests that import them run instead of skipping. The browser tests (Playwright is
+  # integrations), so the unit tests that import them run instead of skipping. Before them, scripts/extras_check.py
+  # imports each requirement of the extras and names the ones that fail: a lost integration fails the job even when no
+  # test skips for it. The script names the requirements this job does not install. The browser tests (Playwright is
   # installed by `checks`, which fails them without Chromium) and the local-Spark tests (`local-spark`) skip here. The
-  # budget leaves the missing-Chromium skips out and is a ceiling above the rest (32 measured), so a new silent skip of
-  # an integration trips it.
+  # skip budget is a second net that leaves the missing-Chromium skips out: the 32 skips measured on `main` (run
+  # 51416877079) plus 1.
   extras:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
-      EXTRAS_SKIP_BUDGET: "40"
+      EXTRAS_SKIP_BUDGET: "33"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -98,6 +100,8 @@ jobs:
           enable-cache: true
       - name: Sync the library with the integrations
         run: uv sync --locked --group remote
+      - name: Every integration of the extras imports
+        run: uv run python scripts/extras_check.py
       - name: Unit tests with the integrations installed
         # `shell: bash` makes GitHub run `bash -eo pipefail`; the unset default is `bash -e`, where `| tee` hides pytest's status.
         shell: bash
