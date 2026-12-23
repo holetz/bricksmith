@@ -456,6 +456,7 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 .filters label { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 700; }
 .capture-form, .note-form { display: flex; flex-direction: column; gap: 12px; }
 .capture-form label, .note-form label { display: flex; flex-direction: column; gap: 4px; font-size: 12px; font-weight: 700; }
+.note-form .btn { align-self: flex-start; }
 
 @media (max-width: 720px) {
   .nav-toggle { display: flex; }

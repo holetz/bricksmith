@@ -48,8 +48,8 @@
 .card-tags { display: flex; flex-wrap: wrap; gap: 4px; }
 .card-tags span, .card-note { padding: 2px 6px; border-radius: 3px; background: var(--sunken); color: var(--text); font-size: 10px; font-weight: 600; }
 .card-note { align-self: flex-start; background: var(--critical-bg); color: var(--critical-fg); font-weight: 700; }
-.card-foot { display: flex; gap: 8px; justify-content: space-between; }
-.card-foot > [title] { flex: none; }
+.task-card .card-foot { display: flex; gap: 8px; justify-content: space-between; }
+.task-card .card-foot > [title] { flex: none; }
 .card-who { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .card-who strong { color: var(--text); font-weight: 700; }
 .card-moves { position: absolute; right: 8px; bottom: 6px; display: flex; gap: 4px; }
@@ -118,7 +118,6 @@
 .spec-figures dl { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin: 0; }
 .spec-figures dt { font-size: 11px; font-weight: 700; color: var(--muted); }
 .spec-figures dd { margin: 0; font-size: 20px; font-weight: 800; line-height: 1.25; font-variant-numeric: tabular-nums; }
-.note-form .btn { align-self: flex-start; }
 
 /* ---- epics and one epic ---- */
 .strong-link { font-weight: 700; }
@@ -150,7 +149,7 @@
   border: 0; background: transparent; text-align: left; cursor: pointer;
 }
 .wave button:focus-visible, .member-pick:focus-visible { outline-offset: -2px; }
-.caret { font-size: 12px; font-weight: 700; color: var(--muted); text-align: center; }
+.tasks-epic .caret { font-size: 12px; font-weight: 700; color: var(--muted); text-align: center; }
 .wave-name { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .wave-name strong { font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .wave-name span, .kicker-quiet { font-size: 11px; font-weight: 700; color: var(--muted); }

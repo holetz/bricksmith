@@ -99,3 +99,26 @@ def test_no_rule_and_no_property_is_left_that_nothing_uses() -> None:
 def test_the_sweep_sees_a_dead_rule_and_a_dead_property() -> None:
     sheet = ":root { --old: 1px; --kept: 2px; --promised: 3px } .gone { top: var(--kept) } .tone-ok { top: 0 }"
     assert unused([sheet], 'const c = "tone-" + tone;', "`--promised`") == [".gone", "--old"]
+
+
+def test_a_screen_s_rules_reach_no_other_screen() -> None:
+    # The sheets of the screens already opened stay loaded, so a rule for a class that another sheet styles too would
+    # make a screen look different by the way a person came to it.
+    def selectors(path: Path) -> list[str]:
+        css = re.sub(r"/\*.*?\*/", "", path.read_text(encoding="utf-8"), flags=re.DOTALL)
+        found = [
+            part.strip() for block in re.findall(r"([^{}]+)\{", css) if "@" not in block for part in block.split(",")
+        ]
+        return [part for part in found if not part.startswith(".screen[data-panel=")]
+
+    sheets = {p: selectors(p) for p in [*(STATIC / "screens").rglob("*.css"), STATIC / "portal.css", APP / "app.css"]}
+    styled = {p: set(re.findall(r"\.([a-zA-Z][\w-]*)", " ".join(found))) for p, found in sheets.items()}
+    leaks = [
+        f"{path.name}: {selector}"
+        for path, found in sheets.items()
+        if path.parent.name != "static"
+        for selector in found
+        if (first := re.match(r"\.([a-zA-Z][\w-]*)", selector))
+        and any(first[1] in names for other, names in styled.items() if other != path)
+    ]
+    assert leaks == []
