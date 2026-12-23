@@ -77,9 +77,9 @@ function Spaces({ spaces, triaged, pick }) {
 function useMessages(space) {
   const [state, setState] = useState({ data: null, error: null, loading: true });
   const seq = useRef(0);
-  const read = async (quiet) => {
+  const read = async () => {
     const mine = ++seq.current;
-    if (!quiet) setState({ data: null, error: null, loading: true });
+    setState({ data: null, error: null, loading: true });
     try {
       const { conversations } = await api(`${BASE}/conversations?${q({ space })}`);
       const found = new Array(conversations.length);
@@ -101,11 +101,21 @@ function useMessages(space) {
       await Promise.all(Array.from({ length: AT_ONCE }, work));
       if (mine === seq.current) setState({ data: { rows: found.flat(), conversations: conversations.length, failed }, error: null, loading: false });
     } catch (error) {
-      if (mine === seq.current) setState((old) => ({ data: quiet ? old.data : null, error, loading: false }));
+      if (mine === seq.current) setState({ data: null, error, loading: false });
     }
   };
-  useEffect(() => { read(false); return () => { seq.current += 1; }; }, [space]);
-  return { ...state, reload: () => read(true) };
+  useEffect(() => { read(); return () => { seq.current += 1; }; }, [space]);
+  // After a triage only its conversation is read again; a failed read keeps what is shown.
+  const reload = async (conversation) => {
+    const mine = seq.current;
+    try {
+      const { messages } = await api(`${BASE}/messages?${q({ space, conversation: conversation.id })}`);
+      const fresh = new Map(messages.map((m) => [m.id, m]));
+      if (mine === seq.current) setState((old) => ({ ...old, data: { ...old.data, rows: old.data.rows.map((row) => (
+        row.conversation.id === conversation.id && fresh.has(row.id) ? { ...row, ...fresh.get(row.id) } : row)) } }));
+    } catch { /* the triage is saved; the row updates on the next read */ }
+  };
+  return { ...state, reload, again: () => read(false) };
 }
 
 // Failed wins over negative feedback, so each message waiting is counted once.
@@ -184,7 +194,7 @@ function MessageDetail({ space, title, message, classes, readOnly, onDone }) {
     ${message.sql ? html`<${CodeBlock} text=${message.sql} />` : null}
     <div><h3>What to do with it</h3>
       ${readOnly ? html`<p class="note">This portal is read-only.</p>`
-        : classes ? html`<${TriageForm} key=${message.key} space=${space} message=${message} classes=${classes} onDone=${onDone} />`
+        : classes && readOnly === false ? html`<${TriageForm} key=${message.key} space=${space} message=${message} classes=${classes} onDone=${onDone} />`
           : html`<p class="note">Reading the classes…</p>`}</div><//>`;
 }
 
@@ -195,7 +205,7 @@ function Conversations({ space, title }) {
   const [filter, setFilter] = useState("waiting");
   const [picked, setPicked] = useState("");
   if (data.loading) return html`<${Loading} />`;
-  if (!data.data) return html`<${ErrorState} error=${data.error} retry=${data.reload} />`;
+  if (!data.data) return html`<${ErrorState} error=${data.error} retry=${data.again} />`;
   const { rows: all, conversations, failed } = data.data;
   if (!conversations) return html`<${Empty} text="No conversations in this space." />`;
   const rows = all.filter(FILTERS.find(([id]) => id === filter)[2]);
@@ -210,7 +220,7 @@ function Conversations({ space, title }) {
     <${Chips} label="Filter messages" data-test="filter" value=${filter} onPick=${(id) => { setFilter(id); setPicked(""); }}
       options=${FILTERS.map(([id, text, keep]) => [id, text, all.filter(keep).length])} />
     <${Split} label="Selected message" detail=${message ? html`<${MessageDetail} space=${space} title=${title} message=${message}
-        classes=${known.data && known.data.classes} readOnly=${Boolean(portal.data && portal.data.read_only)} onDone=${() => { setPicked(message.key); data.reload(); }} />` : null}>
+        classes=${known.data && known.data.classes} readOnly=${portal.data ? Boolean(portal.data.read_only) : null} onDone=${() => { setPicked(message.key); data.reload(message.conversation); }} />` : null}>
       <${Card} flush>
         <${Table} data-test="messages" caption="Messages" columns=${columns} rows=${rows} rowKey=${(m) => m.key}
           selected=${message && message.key} onPick=${setPicked} empty="No message matches this filter."
