@@ -133,7 +133,7 @@ def test_spec_detail_reads_status_and_show(fake_cq: FakeCq, tmp_path: Path) -> N
     assert detail.record_values == {"approved": {"by": "human"}}
 
 
-def test_spec_detail_leaves_bodies_out_when_the_section_read_fails(fake_cq: FakeCq, tmp_path: Path) -> None:
+def test_spec_detail_names_the_sections_it_could_not_read(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply(
         "status 7",
         {
@@ -146,6 +146,7 @@ def test_spec_detail_leaves_bodies_out_when_the_section_read_fails(fake_cq: Fake
     fake_cq.reply("section 7 Problem", {"ok": False, "code": "sp-usage"}, code=2)
     detail = source(fake_cq, tmp_path).spec("7")
     assert detail.bodies == {}
+    assert detail.unread == {"Problem": "sp-usage"}  # the absent section was never asked for
     assert (detail.summary.complexity, detail.summary.assignee, detail.summary.claim) == ("low", "bo", "ci-host")
 
 
@@ -275,6 +276,22 @@ def test_schedule_and_activity(fake_cq: FakeCq, tmp_path: Path) -> None:
     ev = src.activity()[0]
     assert (ev.spec, ev.kind, ev.fields) == ("7", "record", ("branch",))
     assert "--contract" not in fake_cq.calls()[0]["argv"]  # schedule has no envelope flag
+
+
+def _node(spec_id: str, **more: object) -> dict[str, object]:
+    return {"id": spec_id, "title": f"Spec {spec_id}", "phase": "plans", "dependsOn": [], "slipDays": 0, **more}
+
+
+def test_the_schedule_holds_every_open_spec_and_the_path_of_the_linked_ones(fake_cq: FakeCq, tmp_path: Path) -> None:
+    linked = [_node("1", phase="archive", end="2026-01-09"), _node("2", target="2026-02-01", dependsOn=["1"])]
+    alone = [_node("3", target="2026-05-01"), _node("4"), _node("5", phase="archive", target="2026-09-01")]
+    fake_cq.reply("schedule", {"ok": True, "criticalPath": ["1", "2"], "nodes": linked})
+    fake_cq.reply("schedule --all", {"ok": True, "criticalPath": ["5"], "nodes": [*linked, *alone]})
+    found = source(fake_cq, tmp_path).schedule()
+    assert [n.id for n in found.nodes] == ["1", "2", "3", "4"]  # an archived spec only where an open one needs it
+    assert found.critical_path == ("1", "2")
+    assert [n.id for n in found.nodes if n.critical] == ["1", "2"]
+    assert found.unread == ""
 
 
 def test_unknown_envelope_version_is_refused(fake_cq: FakeCq, tmp_path: Path) -> None:
