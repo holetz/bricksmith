@@ -216,12 +216,22 @@
     "rules": [
       {
         "name": "The One Accent Rule",
-        "body": "One block gets one accent role; a second accent must encode meaning rather",
+        "body": "The product has one accent. On a screen it marks the main action, the place you are in and what",
         "section": "colors"
       },
       {
         "name": "The Frame Rule",
         "body": "In an application the frame (top bar and navigation, the `frame` group) is graphite in both themes,",
+        "section": "colors"
+      },
+      {
+        "name": "The Source Rule",
+        "body": "Every colour of a screen comes from `.design/tokens.json`. A sheet, a page or a module that writes a",
+        "section": "colors"
+      },
+      {
+        "name": "The Legend Rule",
+        "body": "A bar, a segment or a dot has the colour its legend shows, in both themes, and its state is also a",
         "section": "colors"
       }
     ],
