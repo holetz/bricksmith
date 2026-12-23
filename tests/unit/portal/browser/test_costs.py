@@ -160,12 +160,29 @@ def test_the_window_and_the_read_again_button_ask_the_warehouse_again(page: Page
     expect(page.page.locator("[data-test=cache]")).to_have_text(re.compile(r"^Cached "), use_inner_text=True)
     before = len(costs_served.sql.calls)
     assert before == 4
-    page.page.select_option("[data-test=window]", "7")
+    page.page.click("[data-test=window] [data-value='7']")
     expect(page.page.locator("[data-test=daily-table] tbody tr")).to_have_count(2)
     assert len(costs_served.sql.calls) == before + 4
     page.page.click("[data-test=read-again]")
     expect(page.page.locator("[data-test=statements]")).to_have_text("12")
     expect(page.page.locator("[data-test=cache]")).to_have_text(re.compile(r"^Read just now"), use_inner_text=True)
+    assert page.console == []
+
+
+def test_the_chart_takes_the_other_theme_without_reading_again(page: Page, costs_served: Portal) -> None:
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=daily-chart] canvas")
+    canvas = page.page.locator("[data-test=daily-chart] canvas")
+    before, calls = canvas.screenshot(), len(costs_served.sql.calls)
+    page.page.click("[data-test=theme]")
+    expect(page.page.locator("html")).to_have_attribute("data-theme", re.compile("dark|light"))
+    page.page.wait_for_function(
+        "() => { const c = window.echarts.getInstanceByDom(document.querySelector('[data-test=daily-chart]'));"
+        " return c.getOption().xAxis[0].axisLabel.color"
+        " === getComputedStyle(document.documentElement).getPropertyValue('--muted').trim(); }"
+    )
+    assert canvas.screenshot() != before
+    assert len(costs_served.sql.calls) == calls
     assert page.console == []
 
 

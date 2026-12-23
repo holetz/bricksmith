@@ -91,6 +91,14 @@ def test_the_overview_adds_spend_per_day_per_job_and_the_wasted_runs() -> None:
     assert found["priced"] is True
 
 
+def test_a_full_list_of_failed_runs_is_flagged_as_capped() -> None:
+    one = {**FAILED[0], "run_id": "1"}
+    full = [{**one, "run_id": str(n)} for n in range(50)]
+    for failed, capped in ((full, True), (full[:-1], False)):
+        cost = CostSource(FakeSql(DAILY, failed), warehouse="wh1", budgets=Budgets(), now=lambda: NOW)  # type: ignore[arg-type]
+        assert cost.overview([11], days=30)["wasted_capped"] is capped
+
+
 def test_the_window_trims_the_series_but_not_the_month() -> None:
     cost, fake = source()
     found = cost.overview([11], days=3)

@@ -182,6 +182,7 @@ class CostSource:
                 "wasted_cost": _round(wasted_cost),
                 "wasted_percent": _round(wasted_cost / spent_cost * 100) if spent_cost else 0.0,
             },
+            "wasted_capped": len(failed) >= _WASTED,
             "daily": [
                 {"day": d, "dbus": _round(v[0]), "cost": _round(v[1])}
                 for d, v in sorted(daily.items())
@@ -227,6 +228,7 @@ def _empty() -> dict[str, Any]:
             "wasted_cost": 0.0,
             "wasted_percent": 0.0,
         },
+        "wasted_capped": False,
         "daily": [],
         "by_job": [],
         "wasted": [],

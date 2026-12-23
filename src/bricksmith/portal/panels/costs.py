@@ -152,7 +152,8 @@ class Costs(Panel):
             return Summary("attention", 1, f"{budget['alerts'][0]} ({spent})", self.source)
         declared = "within budget" if budget["state"] == "ok" else "no budget declared"
         failed = totals["failed_runs"]
-        wasted = f" · {failed} failed runs wasted {_amount(totals['wasted_cost'], found)}" if failed else ""
+        many = f"at least {failed}" if found["wasted_capped"] else str(failed)
+        wasted = f" · {many} failed runs wasted {_amount(totals['wasted_cost'], found)}" if failed else ""
         return Summary("ok", 0, f"{spent} in the last {found['days']} days, {declared}{wasted}", self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
