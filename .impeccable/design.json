@@ -109,6 +109,16 @@
         "name": "ambient-low",
         "value": "0px 4px 24px 0px rgb(0 0 0 / 0.12)",
         "purpose": "Diffuse separation for floating surfaces."
+      },
+      {
+        "name": "lift",
+        "value": "0px 14px 36px 0px rgb(0 0 0 / 0.28)",
+        "purpose": "Menus, dialogs and drawers over the page."
+      },
+      {
+        "name": "float",
+        "value": "0px 6px 18px 0px rgb(0 0 0 / 0.3)",
+        "purpose": "The round button that floats over every screen."
       }
     ],
     "motion": [

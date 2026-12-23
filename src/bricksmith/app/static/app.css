@@ -1,6 +1,6 @@
 /* The monitoring workspace's stylesheet, for `bricksmith app` and, scoped to one element, for the portal's two monitoring
    screens. Every value comes from tokens.css, the design build's projection of .design/tokens.json, so both read the
-   same; only the chart series keep a palette of their own, chosen to stay apart for colour-blind readers.
+   same; the chart series are a palette of their own there, chosen to stay apart for colour-blind readers.
    No inline style, no build step and no font file (decision 0028). */
 
 :root {
@@ -31,7 +31,7 @@
   --chrome-text: var(--design-frame-text);
   --chrome-muted: var(--design-frame-muted);
 
-  --lift: 0 10px 30px rgb(0 0 0 / 25%);
+  --lift: var(--design-shadows-lift);
 
   /* the content, by theme */
   --bg: var(--design-content-background);
@@ -61,12 +61,12 @@
   --on-light: var(--design-frame-background);
   --on-red: var(--design-colors-on-primary);
   --decide: var(--design-content-pressed);
-  --series-1: #0072b2;
-  --series-2: #d55e00;
-  --series-3: #009e73;
-  --series-4: #cc79a7;
-  --series-5: #56b4e9;
-  --series-6: #8a6d00;
+  --series-1: var(--design-chart-series-1);
+  --series-2: var(--design-chart-series-2);
+  --series-3: var(--design-chart-series-3);
+  --series-4: var(--design-chart-series-4);
+  --series-5: var(--design-chart-series-5);
+  --series-6: var(--design-chart-series-6);
 }
 
 :root[data-theme="dark"] {
@@ -98,12 +98,12 @@
   --on-light: var(--design-frame-background);
   --on-red: var(--design-colors-on-primary);
   --decide: var(--design-frame-background);
-  --series-1: #56b4e9;
-  --series-2: #ff9d4a;
-  --series-3: #3fd0a0;
-  --series-4: #f08fc0;
-  --series-5: #8fb8ff;
-  --series-6: #f2c94c;
+  --series-1: var(--design-chart-dark-series-1);
+  --series-2: var(--design-chart-dark-series-2);
+  --series-3: var(--design-chart-dark-series-3);
+  --series-4: var(--design-chart-dark-series-4);
+  --series-5: var(--design-chart-dark-series-5);
+  --series-6: var(--design-chart-dark-series-6);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -136,12 +136,12 @@
     --on-light: var(--design-frame-background);
     --on-red: var(--design-colors-on-primary);
     --decide: var(--design-frame-background);
-    --series-1: #56b4e9;
-    --series-2: #ff9d4a;
-    --series-3: #3fd0a0;
-    --series-4: #f08fc0;
-    --series-5: #8fb8ff;
-    --series-6: #f2c94c;
+    --series-1: var(--design-chart-dark-series-1);
+    --series-2: var(--design-chart-dark-series-2);
+    --series-3: var(--design-chart-dark-series-3);
+    --series-4: var(--design-chart-dark-series-4);
+    --series-5: var(--design-chart-dark-series-5);
+    --series-6: var(--design-chart-dark-series-6);
   }
 }
 
@@ -520,7 +520,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--control); border-radius: var(--r
 }
 .choice input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--accent-chrome); background: var(--accent-chrome); color: var(--on-accent-chrome); font-weight: 700; }
-.overlay { position: fixed; inset: 0; z-index: 85; display: grid; place-items: center; background: rgb(0 0 0 / 45%); }
+.overlay { position: fixed; inset: 0; z-index: 85; display: grid; place-items: center; background: var(--design-frame-scrim); }
 .dialog { display: block; width: min(520px, 92vw); max-height: 76vh; padding: 18px 20px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--lift); }
 .dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .dialog th { padding: 5px 16px 5px 0; text-align: left; white-space: nowrap; }

@@ -4,15 +4,16 @@
   display: flex; flex-direction: column; gap: 14px; margin: 0 -32px; padding: 36px 32px; background: var(--chrome-active); color: var(--chrome-ink);
 }
 .help-band h1 { font-size: 30px; }
+/* the field is light in both themes: it sits on the graphite band */
 .help-search {
   display: flex; align-items: center; gap: 10px; max-width: 720px; height: 48px; padding: 0 16px; border-radius: 10px;
-  background: #ffffff; color: #525252;
+  background: var(--design-content-card); color: var(--design-content-muted);
 }
 .help-search:focus-within { outline: 2px solid var(--accent-chrome); outline-offset: 2px; }
 .help-search input[type="search"] {
-  flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: #272525; font-size: 14px;
+  flex: 1; min-width: 0; padding: 0; border: 0; outline: none; background: transparent; color: var(--design-content-text); font-size: 14px;
 }
-.help-search input[type="search"]::placeholder { color: #6b6b6b; }
+.help-search input[type="search"]::placeholder { color: var(--design-content-muted); }
 .help .topics { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
 .help .topic {
   display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; padding: 16px; border: 1px solid var(--border);

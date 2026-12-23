@@ -1,13 +1,13 @@
 /* The assistant: the round button on every screen and the panel it opens; the provider is always in its header. */
 .assistant-fab {
   position: fixed; right: 20px; bottom: 20px; z-index: 60; display: flex; align-items: center; justify-content: center; width: 56px; height: 56px;
-  padding: 0; border: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); box-shadow: 0 6px 18px rgb(39 37 37 / 30%); cursor: pointer;
+  padding: 0; border: 0; border-radius: 50%; background: var(--primary); color: var(--on-primary); box-shadow: var(--design-shadows-float); cursor: pointer;
 }
 .assistant-fab:hover { filter: brightness(0.94); }
 .assistant {
   position: fixed; right: 20px; bottom: 88px; z-index: 60; display: flex; flex-direction: column; width: min(400px, calc(100vw - 40px));
   height: 620px; max-height: calc(100vh - 110px); overflow: hidden; border: 1px solid var(--border); border-radius: 14px;
-  background: var(--surface); box-shadow: 0 12px 32px rgb(39 37 37 / 22%);
+  background: var(--surface); box-shadow: var(--lift);
 }
 .assistant-head { display: flex; flex: none; align-items: center; gap: 10px; padding: 12px 14px; background: var(--chrome); color: var(--chrome-ink); }
 .assistant-mark {
@@ -42,7 +42,7 @@
   display: flex; flex: 1; flex-direction: column; gap: 12px; min-height: 8rem; margin: 0; padding: 14px; overflow-y: auto; list-style: none;
 }
 .assistant-msg { flex: none; max-width: 92%; padding: 10px 12px; border-radius: 12px 12px 12px 2px; background: var(--sunken); line-height: 1.5; }
-.assistant-user { align-self: flex-end; max-width: 85%; padding: 9px 12px; border-radius: 12px 12px 2px 12px; background: var(--chrome); color: #ffffff; }
+.assistant-user { align-self: flex-end; max-width: 85%; padding: 9px 12px; border-radius: 12px 12px 2px 12px; background: var(--chrome); color: var(--chrome-ink); }
 .assistant-assistant { align-self: flex-start; }
 .assistant-text { white-space: pre-wrap; overflow-wrap: anywhere; }
 .assistant-status { flex: none; padding: 0 14px 6px; font-size: 11px; }
