@@ -131,14 +131,19 @@ DRAWN_BARS = """
   }));
 }
 """
-#: The line of a series that is drawn in another colour than the mark its legend takes.
+#: The line of a series that is drawn in another colour than the mark its legend takes. Both are read as the chart
+#: resolved them, so a series that sets one of the two, or none, is compared by the palette colour it got for the other.
 LINES = """
 () => [...document.querySelectorAll(".screen [_echarts_instance_]")].flatMap((host) => {
   const chart = window.echarts.getInstanceByDom(host), option = chart.getOption();
   const named = new Set((option.legend || []).flatMap((l) => l.data.map((d) => d.name || d)));
   const missing = [...named].filter((name) => !option.series.some((s) => s.name === name));
-  return missing.concat(option.series.filter((s) => named.has(s.name) && s.lineStyle && s.lineStyle.color && s.itemStyle
-    && s.itemStyle.color && s.lineStyle.color !== s.itemStyle.color).map((s) => s.name));
+  const apart = chart.getModel().getSeries().filter((s) => named.has(s.name) && s.subType === "line").filter((s) => {
+    const data = s.getData(), mark = data.getVisual("style")[data.getVisual("drawType")];
+    if (!mark) return true;
+    return s.get(["lineStyle", "opacity"]) !== 0 && (s.get(["lineStyle", "color"]) || mark) !== mark;
+  });
+  return missing.concat(apart.map((s) => s.name));
 })
 """
 
@@ -219,9 +224,20 @@ def test_monitoring_lights_take_the_colours_of_their_legend(visitor: Page, theme
     )
     assert {word for word, _ in dots} == set(legend)
     assert all(colour == legend[word] for word, colour in dots), (dots, legend)
-    bars = page.locator(".mon .figure rect.red").evaluate_all("(all) => all.map((r) => getComputedStyle(r).fill)")
-    assert bars
-    assert set(bars) == {legend["critical"]}
+    words, seen = {"red": "critical", "yellow": "attention", "green": "up to date"}, set()
+    for column in ("amount", "country"):  # one ends in a critical period, the other in one that asks for attention
+        page.locator("[data-test=inspect] .reading button", has_text=column).click()
+        expect(page.locator("[data-test=inspect] h3")).to_have_text(column)
+        bars = page.locator("[data-test=inspect] .figure rect").evaluate_all(
+            "(all) => all.map((r) => [r.getAttribute('class'), getComputedStyle(r).fill])"
+        )
+        assert bars
+        assert all(colour == legend[words[light]] for light, colour in bars), (bars, legend)
+        seen |= {light for light, _ in bars}
+        go(visitor, "help", "")
+        go(visitor, "stability", "")
+        dress(visitor, theme)
+    assert seen == set(words)
 
 
 @THEMES

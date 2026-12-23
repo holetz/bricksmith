@@ -367,13 +367,14 @@ INK = """
 """
 
 #: The blocks of a screen (cards, figures, tables, boards) reach both edges of the page. Blocks laid out together (a
-#: grid, a list with its detail) count as one, so a last row that is not full is no finding.
+#: grid, a list with its detail) count as one, so a last row that is not full is no finding. The edges are the content
+#: panel's own, less its 32 px of side padding, and never the screen's: a screen that is narrower itself is a finding.
 WIDTH = """
 () => {
   const out = [];
   const screen = document.querySelector(".screen");
-  const style = getComputedStyle(screen), box = screen.getBoundingClientRect();
-  const left = box.left + parseFloat(style.paddingLeft), right = box.right - parseFloat(style.paddingRight);
+  const content = document.querySelector(".content"), start = content.getBoundingClientRect().left + content.clientLeft;
+  const left = start + 32, right = start + content.clientWidth - 32;
   const blocks = "section, .card, .kpi, .decision, .state-view, .columns, .detail-head, .page-head, .tabs, .notice, .groups, .code-block, table";
   const groups = new Map();
   for (const el of screen.querySelectorAll(blocks)) {
@@ -398,7 +399,9 @@ WIDTH = """
 """
 
 #: Two buttons side by side, or one over the other after a wrap, keep the kit's 8 px. The compact controls that draw
-#: their buttons joined or closer (segments, chips, tabs, the menu of setting groups, a card's rank arrows) are one control each, not neighbours.
+#: their buttons joined or closer (segments, chips, tabs) are one control each, not neighbours. Two more are one control
+#: with a gap of its own, held here to that gap: the menu of setting groups is a list whose rows stand 2 px apart, and the
+#: two rank arrows of a board card share its last line, 4 px apart.
 GAPS = """
 () => {
   const out = [];
@@ -406,6 +409,15 @@ GAPS = """
   const buttons = [...document.querySelectorAll(".screen .btn, .screen button")].filter((b) => b.getClientRects().length
     && getComputedStyle(b).visibility !== "hidden" && !b.closest(".segmented, .chips, .tabs, .groups, .card-moves")
     && (b.classList.contains("btn") || getComputedStyle(b).borderTopStyle !== "none"));
+  for (const [control, gap] of [[".groups", 2], [".card-moves", 4]]) {
+    for (const box of document.querySelectorAll(`.screen ${control}`)) {
+      const parts = [...box.querySelectorAll("button")].map((b) => [b, b.getBoundingClientRect()]).filter(([, r]) => r.width);
+      parts.slice(1).forEach(([b, at], i) => {
+        const before = parts[i][1], apart = Math.max(at.left - before.right, at.top - before.bottom);
+        if (Math.abs(apart - gap) > 0.5) out.push(`"${name(parts[i][0])}" and "${name(b)}" of ${control} are ${apart.toFixed(1)} px apart, not ${gap}`);
+      });
+    }
+  }
   buttons.forEach((one, i) => {
     const a = one.getBoundingClientRect();
     for (const other of buttons.slice(i + 1)) {

@@ -3,7 +3,7 @@
 The check is one JavaScript function (:data:`CHECK`) returning violations as text: a missing document language, not one
 ``main`` landmark, not one ``h1`` per screen, duplicate ids, controls and links without an accessible name, images
 without text alternatives, ``aria-labelledby``/``aria-describedby``/``aria-activedescendant`` pointing at nothing, and
-text below the WCAG AA contrast ratio. It covers the rules the portal's design promises; it is not the axe-core library.
+text below 4.5:1, large text included (a disabled control is the one exception, as in WCAG). It covers the rules the portal's design promises; it is not the axe-core library.
 """
 
 # ruff: noqa: E501 - the embedded JavaScript keeps its own line lengths
@@ -106,9 +106,8 @@ CHECK = """
     const fg = over(rgba(style.color).map((v, i) => (i === 3 ? v * (parseFloat(style.opacity) || 1) : v)), bg);
     const [hi, lo] = [lum(fg), lum(bg)].sort((x, y) => y - x);
     const ratio = (hi + 0.05) / (lo + 0.05);
-    const size = parseFloat(style.fontSize);
-    const large = size >= 24 || (size >= 18.66 && parseInt(style.fontWeight, 10) >= 700);
-    if (ratio < (large ? 3 : 4.5)) out.push(`low contrast ${ratio.toFixed(2)} on ${label(el)}: "${node.nodeValue.trim().slice(0, 30)}"`);
+    // one limit for every size: the portal's design asks more of large text than the 3:1 of WCAG AA
+    if (ratio < 4.5) out.push(`low contrast ${ratio.toFixed(2)} on ${label(el)}: "${node.nodeValue.trim().slice(0, 30)}"`);
   }
   return out;
 }

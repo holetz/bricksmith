@@ -236,7 +236,7 @@ session, a table filtered by state and harness, and the chosen session with its 
 
 Shortcuts other than `Ctrl K` are ignored while you type in a field. Opening a screen moves focus to the content and
 announces it to screen readers. Every state carries its word and symbol, never colour alone. The browser suite runs an
-accessibility check (names, labels, landmarks, headings, duplicate ids and WCAG AA contrast) over every built-in screen
+accessibility check (names, labels, landmarks, headings, duplicate ids and a contrast of 4.5:1 for text of any size) over every built-in screen
 in both themes.
 
 ### What every screen keeps
