@@ -248,6 +248,7 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 
 /* ---- controls ---- */
 button, input, select, textarea { font: inherit; color: inherit; }
+::placeholder { color: var(--muted); opacity: 1; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--control);
   border-radius: var(--radius-md); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none;

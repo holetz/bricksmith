@@ -1,0 +1,367 @@
+"""Every built-in panel filled with invented data under long names, and the layout checks its screens are held to.
+
+The harness serves the real portal over the fakes the panels' own tests use, with the display names stretched to
+:data:`TITLE` characters at the source, so nothing is rewritten in the browser. :data:`ROUTES` holds each address a
+person reaches: every navigation entry, and the views that open from it. The checks run inside the page and return what
+they found as text; an empty list is a pass.
+"""
+
+# ruff: noqa: E501 - the embedded JavaScript keeps its own line lengths
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import socket
+import threading
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import TYPE_CHECKING, Any, cast
+
+import uvicorn
+
+from bricksmith.app.access import Access
+from bricksmith.mlops.store import ModelStore
+from bricksmith.portal import jobsource, monitoring
+from bricksmith.portal.bi.semantic import Model
+from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.models import StoreRegistry
+from bricksmith.portal.panels.bi import BI
+from bricksmith.portal.panels.costs import Costs
+from bricksmith.portal.panels.genie import Genie
+from bricksmith.portal.panels.jobs import Jobs
+from bricksmith.portal.panels.models import Models
+from bricksmith.portal.panels.portfolio import Portfolio
+from bricksmith.portal.panels.quality import Quality
+from bricksmith.portal.panels.runs import TRACES, Runs
+from bricksmith.portal.panels.tasks import Tasks
+from bricksmith.portal.registry import BUILTINS, Registry
+from bricksmith.portal.server import create_portal
+from bricksmith.portal.session import Session
+from bricksmith.portal.work import Epic, Schedule, SpecDetail, SpecSummary, WorkError
+from tests.unit.app.browser.harness import FakeModel, FakeSettings, FakeStability, Probe
+from tests.unit.portal.browser.harness import TOKEN, Harness, Point
+from tests.unit.portal.browser.test_costs import NOW as COSTS_NOW
+from tests.unit.portal.browser.test_quality import ENTRY, REVISIONS
+from tests.unit.portal.browser.test_quality import TABLE as QUALITY
+from tests.unit.portal.browser.test_sessions import SeedSessions
+from tests.unit.portal.test_portal_bi import SEMANTIC, FakeProvider
+from tests.unit.portal.test_portal_bi_dashboards import Fake as FakeWorkspace
+from tests.unit.portal.test_portal_costs import DAILY, FAILED, FakeSql
+from tests.unit.portal.test_portal_costs_panel import _job as cost_job
+from tests.unit.portal.test_portal_genie import FakeApi
+from tests.unit.portal.test_portal_genie import FakeWork as Captures
+from tests.unit.portal.test_portal_jobsource import NOW as JOBS_NOW
+from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
+from tests.unit.portal.test_portal_models import CHURN, SCOPE, FakeClient, fake_client
+from tests.unit.portal.test_portal_portfolio import NODES
+from tests.unit.portal.test_portal_runs import START, TRACE, write_log
+from tests.unit.portal.test_portal_tasks import FakeWork
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+#: How long a title is, and the project's name (its directory): the lengths the epic promises to hold.
+TITLE, PROJECT = 120, "seed-bank-germination-registry"
+_WORDS = "with the drying room log and the viability counts of every accession kept in the northern vault since spring"
+
+
+def stretch(name: str, *, glue: str = " ") -> str:
+    """Return ``name`` followed by filler words up to :data:`TITLE` characters; ``glue`` joins an identifier's."""
+    long = f"{name} {_WORDS} {_WORDS}".replace(" ", glue)[:TITLE]
+    return long if long[-1].isalnum() else long[:-1] + "x"
+
+
+LONG_DATASET = stretch("seed_lots", glue="_")
+LONG_MODEL = f"{SCOPE}.{stretch('vigour', glue='_')}"
+
+#: The routes of each panel: the navigation's own entries and the views a person opens from them.
+ROUTES: dict[str, tuple[str, ...]] = {
+    "home": ("",),
+    "portfolio": ("", "gantt"),
+    "tasks": ("", "new", "spec:11", "spec:12", "epics", "epic:10", "decide"),
+    "sessions": ("",),
+    "stability": (
+        "", *(f"orders~{tab}" for tab in ("series", "alerts", "runs", "marks", "settings")), f"{LONG_DATASET}~series",
+    ),
+    "quality": ("",),
+    "jobs": ("",),
+    "runs": ("",),
+    "costs": ("",),
+    "bi": ("", "models"),
+    "genie": ("", "conversations"),
+    "models": ("",),
+    "model-monitoring": ("", *(f"churn~{tab}" for tab in ("series", "alerts", "runs", "settings", "replay"))),
+    "help": ("",),
+    "settings": ("",),
+    "states": ("",),
+    "about": ("",),
+}  # fmt: skip
+
+
+def address(panel: str, view: str) -> str:
+    """Return the hash route of one view."""
+    return f"#/{panel}/{view}" if view else f"#/{panel}"
+
+
+def _long(row: SpecSummary) -> SpecSummary:
+    return replace(row, title=stretch(row.title))
+
+
+class LongWork(FakeWork):
+    """The tasks' work source under long titles, with the portfolio's schedule over the same specs."""
+
+    def __init__(self) -> None:
+        """Stretch every title and give the epic a tag, an owner and an unreadable neighbour."""
+        super().__init__()
+        self.rows = [_long(r) for r in self.rows]
+        self.rows.append(SpecSummary("20", stretch("Herbarium labels"), stage="designed", is_epic=True, rank=7))
+
+    def epic(self, spec_id: str) -> Epic:
+        """Return the epic with long members and waves; the second one cannot be read."""
+        if spec_id == "20":
+            code = "sp-broken"
+            raise WorkError(code, "cannot read this epic")
+        found = super().epic(spec_id)
+        members = tuple(replace(m, title=stretch(m.title)) for m in found.members)
+        return replace(found, groups=tuple(stretch(g) for g in found.groups), members=members)
+
+    def spec(self, spec_id: str) -> SpecDetail:
+        """Return the spec with a long task."""
+        found = super().spec(spec_id)
+        return replace(found, tasks=tuple(replace(t, text=stretch(t.text)) for t in found.tasks))
+
+    def schedule(self) -> Schedule:
+        """Return every state of a bar, one of them late."""
+        nodes = tuple(replace(n, title=stretch(n.title)) for n in NODES)
+        return Schedule(nodes=nodes, critical_path=("11", "13"))
+
+
+class LongStability(FakeStability):
+    """The stability monitor with one dataset under a long name and one long alert."""
+
+    def __init__(self) -> None:
+        """Add the dataset and the alert."""
+        super().__init__(Probe(0.0))
+        self._status.append({**self._status[1], "dataset": LONG_DATASET, "status": "yellow", "yellow": 1})
+        self.add_alert("orders", "orders|country|psi|long", column="country", metric="psi", message=stretch("country"))
+
+
+class LongApi(FakeApi):
+    """The Genie API with long names, questions and answers."""
+
+    def spaces(self) -> list[Any]:
+        """One space."""
+        return [replace(s, title=stretch(s.title), description=stretch("Counts")) for s in super().spaces()]
+
+    def conversations(self, space: str, limit: int) -> list[Any]:
+        """One conversation."""
+        return [replace(c, title=stretch(c.title)) for c in super().conversations(space, limit)]
+
+    def messages(self, space: str, conversation: str) -> list[Any]:
+        """Three messages, the questions long."""
+        return [replace(m, question=stretch(m.question)) for m in super().messages(space, conversation)]
+
+
+class LongSql(FakeSql):
+    """The billing tables with long job names."""
+
+    def run(self, statement: str, params: dict[str, object] | None = None) -> list[dict[str, Any]]:
+        """Answer as the fake does, the names stretched."""
+        rows = super().run(statement, params)
+        return [{**r, "name": stretch(r["name"], glue="_")} if "name" in r else r for r in rows]
+
+
+class LongSessions(SeedSessions):
+    """The invented sessions under long titles."""
+
+    def reads(self) -> dict[str, Any]:
+        """One read, ``list``."""
+        found = super().reads()["list"]
+
+        def longer(ctx: object, query: Any) -> dict[str, Any]:  # noqa: ANN401
+            data = found(ctx, query)
+            return {**data, "sessions": [{**s, "title": stretch(s["title"])} for s in data["sessions"]]}
+
+        return {"list": longer}
+
+
+def _jobs() -> Jobs:
+    fake = FakeJobs()
+    for job in fake.jobs:
+        job.settings.name = stretch(job.settings.name)
+    return Jobs(lambda _profile: SimpleNamespace(jobs=fake), sdk=True)
+
+
+def _costs() -> Costs:
+    jobs = [cost_job(11, stretch("load_orders", glue="_")), cost_job(22, stretch("build_marts", glue="_"))]
+    sql = LongSql(DAILY, FAILED)
+    return Costs(
+        lambda _profile: SimpleNamespace(jobs=SimpleNamespace(list=lambda **_k: jobs)), sdk=True,
+        now=lambda: COSTS_NOW, runner=lambda _c, _w: sql,
+    )  # fmt: skip
+
+
+def _bi() -> BI:
+    workspace = FakeWorkspace()
+    workspace.dashboards["d1"].display_name = stretch("Sales")
+    now = datetime.now(UTC)
+    workspace.updated = {
+        "main.sales.orders": int((now - timedelta(hours=2)).timestamp() * 1000),
+        "main.sales.items": int((now - timedelta(hours=50)).timestamp() * 1000),
+    }
+    provider = FakeProvider()
+    provider.models = lambda: [Model("m1", stretch("Sales")), Model("m2", stretch("Costs"))]  # type: ignore[method-assign]
+    return BI(lambda _ctx: workspace, lambda _ctx, _settings: provider)
+
+
+def _models(work: Any) -> Models:  # noqa: ANN401 - a work source
+    client: FakeClient = fake_client()
+    client.add(LONG_MODEL, 2, {"champion": 1})
+    states = {CHURN.rsplit(".", 1)[-1]: "attention"}
+    return Models(StoreRegistry(ModelStore(cast("Any", client))), lambda _ctx: states, lambda _ctx: work)
+
+
+def _write_project(project: Path) -> dict[str, Any]:
+    """Write the files the panels read and return the quality table over them."""
+    project.mkdir()
+    (project / "docs").mkdir()
+    (project / "docs" / "sla.md").write_text("sla")
+    (project / "databricks.yml").write_text("bundle:\n  name: demo\n", encoding="utf-8")
+    (project / "bricksmith.toml").write_text(
+        '[portal]\nprofile = "free"\n\n[ops.budgets]\nmax_monthly_cost = 30\n', encoding="utf-8"
+    )
+    ref, table = stretch("sales_fresh", glue="_"), stretch("sales", glue="_")
+    ledger = [{"ref": ref, "status": "fail", "at": "2026-12-04"}]
+    (project / "ledger.json").write_text(json.dumps(ledger))
+    revisions = [{**r, "table": table if r["table"] == "sales" else r["table"]} for r in REVISIONS]
+    (project / "revisions.json").write_text(json.dumps(revisions))
+    (project / "milestones.json").write_text(json.dumps([ENTRY]))
+    write_log(project)
+    log = next(p for p in project.rglob("*.jsonl"))
+    log.write_text(log.read_text(encoding="utf-8").replace('"clean"', json.dumps(stretch("clean", glue="_"))), "utf-8")
+    (project / TRACES).mkdir(parents=True, exist_ok=True)
+    (project / TRACES / "q7.json").write_text(json.dumps(TRACE), encoding="utf-8")
+    evidence = [{**e, "ref": ref} if e["ref"] == "sales_fresh" else e for e in QUALITY["evidence"]]
+    return {**QUALITY, "evidence": evidence}
+
+
+class Everything(Harness):
+    """The portal over every built-in panel, each one with data; ``patch`` puts the fake monitors behind two of them."""
+
+    def __init__(self, root: Path, patch: pytest.MonkeyPatch, *, refresh_seconds: int = 600) -> None:
+        """Write the project, build the panels and the app, bound to a free port."""
+        self.stability, self.model = LongStability(), FakeModel(Probe(0.0))
+        self.settings = FakeSettings()
+        ops = {"stability": self.stability, "model": self.model}
+        patch.setattr(monitoring, "build_ops", lambda *_a: ops)
+        patch.setattr(monitoring, "build_settings", lambda *_a: self.settings)
+        real = jobsource.JobsSource.__init__
+        patch.setattr(
+            jobsource.JobsSource, "__init__", lambda source, *a, **k: real(source, *a, **{"now": lambda: JOBS_NOW, **k})
+        )
+        self.shots = root
+        project = root / PROJECT
+        quality = _write_project(project)
+        self.work = LongWork()
+        work = cast("Any", self.work)
+        filled = {
+            "tasks": Tasks(work), "portfolio": Portfolio(work), "jobs": _jobs(),
+            "runs": Runs(now=lambda: START + timedelta(hours=3)), "costs": _costs(), "bi": _bi(),
+            "genie": Genie(api=LongApi(), work=Captures()), "models": _models(work), "sessions": LongSessions(),
+            "quality": Quality(lambda _ctx: work, lambda: dt.date(2026, 12, 5)),
+        }  # fmt: skip
+        untouched = tuple(name for name in BUILTINS if name.rsplit(".", 1)[-1] not in filled)
+        self.registry = Registry.load(builtins=untouched, plugins=[Point(panel) for panel in filled.values()])
+        with socket.socket() as probe:
+            probe.bind(("127.0.0.1", 0))
+            self.port = probe.getsockname()[1]
+        self.url = f"http://127.0.0.1:{self.port}"
+        self.session = Session(TOKEN)
+        tables = {
+            "quality": quality, "models": {"scopes": [SCOPE]},
+            "monitoring": {"scope": "main.mon", "settings_table": "main.mon.settings"},
+            "genie": {"triage_path": str(root / "triage.jsonl")},
+            "bi": {"dashboards": ["d1"], "stale_hours": 24, "semantic": SEMANTIC},
+        }  # fmt: skip
+        self.app = create_portal(
+            self.registry, project=project, allowed_hosts=(f"127.0.0.1:{self.port}",), session=self.session,
+            config=PortalConfig(profile="free", warehouse="wh1", refresh_seconds=refresh_seconds, tables=tables),
+            access=Access(local_author="ana@example.com"),
+        )  # fmt: skip
+        self.server = uvicorn.Server(uvicorn.Config(self.app, host="127.0.0.1", port=self.port, log_level="error"))
+        self._thread = threading.Thread(target=self.server.run, daemon=True)
+
+
+#: What the page may not do on any route: grow sideways, keep its scroll or change the height of its top bar.
+LAYOUT = """
+() => {
+  const out = [];
+  const root = document.documentElement, content = document.querySelector(".content");
+  if (root.scrollWidth > innerWidth) out.push(`the page is ${root.scrollWidth} px wide in a window of ${innerWidth}`);
+  if (content.scrollWidth > content.clientWidth) out.push(`the content is ${content.scrollWidth - content.clientWidth} px too wide`);
+  if (scrollY !== 0) out.push(`the page is scrolled by ${scrollY}`);
+  if (content.scrollTop !== 0) out.push(`the content kept its scroll of ${content.scrollTop}`);
+  const bar = document.querySelector(".top").getBoundingClientRect();
+  if (bar.height !== 48 || bar.top !== 0) out.push(`the top bar is ${bar.height} px high at ${bar.top}`);
+  return out;
+}
+"""
+
+#: The text the shared accessibility check does not read: SVG labels over the shape drawn under them, what a field holds
+#: and its placeholder. A label is measured at its two ends and its middle, over the last filled shape there.
+INK = """
+() => {
+  const out = [];
+  const canvas = document.createElement("canvas").getContext("2d", { willReadFrequently: true });
+  const rgba = (css) => {
+    canvas.clearRect(0, 0, 1, 1); canvas.fillStyle = "#000"; canvas.fillStyle = css; canvas.fillRect(0, 0, 1, 1);
+    const d = canvas.getImageData(0, 0, 1, 1).data; return [d[0], d[1], d[2], d[3] / 255];
+  };
+  const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3])).concat(1);
+  const behind = (el) => {
+    const stack = [];
+    for (let n = el; n; n = n.parentElement) stack.push(rgba(getComputedStyle(n).backgroundColor));
+    return stack.reverse().reduce((under, layer) => over(layer, under), [255, 255, 255, 1]);
+  };
+  const light = (c) => {
+    const [r, g, b] = c.map((v) => { const s = v / 255; return s <= 0.04045 ? s / 12.92 : ((s + 0.055) / 1.055) ** 2.4; });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  };
+  const say = (what, ink, under) => {
+    const [hi, lo] = [light(over(ink, under)), light(under)].sort((a, b) => b - a);
+    const ratio = (hi + 0.05) / (lo + 0.05);
+    if (ratio < 4.5) out.push(`${what} reads at ${ratio.toFixed(2)}`);
+  };
+  const seen = (el) => el.getClientRects().length && getComputedStyle(el).visibility !== "hidden";
+  const off = (el) => el.closest("[disabled], [aria-disabled=true]");
+  for (const svg of document.querySelectorAll("svg")) {
+    if (!seen(svg)) continue;
+    const drawn = [...svg.querySelectorAll("rect, circle, path, polygon, text")].filter((e) => !e.closest("defs"));
+    drawn.forEach((text, at) => {
+      if (text.tagName !== "text" || !text.textContent.trim()) return;
+      const box = text.getBoundingClientRect();
+      for (const x of [box.left + 1, (box.left + box.right) / 2, box.right - 1]) {
+        let under = behind(svg);
+        for (const shape of drawn.slice(0, at)) {
+          const style = getComputedStyle(shape), b = shape.getBoundingClientRect();
+          if (shape.tagName === "text" || style.fill === "none" || style.display === "none") continue;
+          const y = (box.top + box.bottom) / 2;
+          if (b.left <= x && x <= b.right && b.top <= y && y <= b.bottom) under = over(rgba(style.fill), under);
+        }
+        say(`the label "${text.textContent.trim().slice(0, 30)}"`, rgba(getComputedStyle(text).fill), under);
+      }
+    });
+  }
+  for (const field of document.querySelectorAll("input:not([type=checkbox]):not([type=radio]), select, textarea")) {
+    if (!seen(field) || off(field)) continue;
+    const name = field.getAttribute("aria-label") || field.dataset.test || field.name || field.tagName;
+    say(`what "${name}" holds`, rgba(getComputedStyle(field).color), behind(field));
+    if (field.placeholder) say(`the placeholder of "${name}"`, rgba(getComputedStyle(field, "::placeholder").color), behind(field));
+  }
+  return [...new Set(out)];
+}
+"""
