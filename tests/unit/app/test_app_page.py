@@ -92,7 +92,7 @@ def test_the_page_covers_the_overview_the_detail_and_every_write() -> None:
 
 def test_the_stylesheet_is_a_design_system_with_two_themes() -> None:
     css = STATIC.joinpath("app.css").read_text(encoding="utf-8")
-    for token in ("--bg", "--surface", "--text", "--space-3", "--radius", "--green", "--yellow", "--red"):
+    for token in ("--bg", "--surface", "--text", "--radius", "--green", "--yellow", "--red"):
         assert token + ":" in css
     assert ':root[data-theme="dark"]' in css and "prefers-color-scheme: dark" in css and "prefers-reduced-motion" in css
     for part in (".app-header", ".badge", ".card", ".tabs", ".skeleton", "position: sticky"):
@@ -105,8 +105,7 @@ def test_the_tokens_are_the_design_build_and_the_stylesheet_names_no_colour_of_i
         "copy .design/build/tokens.css to src/bricksmith/app/static/tokens.css after `cq design build`"
     )
     css = STATIC.joinpath("app.css").read_text(encoding="utf-8")
-    colours = [line.strip() for line in css.splitlines() if re.search(r"#[0-9a-fA-F]{3,8}\b", line)]
-    assert colours and all(line.startswith("--series-") for line in colours), colours
+    assert re.findall(r"#[0-9a-fA-F]{3,8}\b|\brgba?\(", css) == []
     named = set(re.findall(r"var\((--design-[\w-]+)\)", css))
     assert named <= set(re.findall(r"(--design-[\w-]+):", built))
     page = STATIC.joinpath("index.html").read_text(encoding="utf-8")

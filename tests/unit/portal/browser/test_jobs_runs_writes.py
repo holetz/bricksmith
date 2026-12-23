@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -42,6 +43,11 @@ def jobs_runs_writes_portal(jobs_runs_writes_served: Portal) -> Portal:
     return jobs_runs_writes_served
 
 
+def said(message: str) -> re.Pattern[str]:
+    """Return the whole text of a notice: its own "Done", exactly ``message`` and the button that closes it."""
+    return re.compile(rf"^\s*Done\s+{re.escape(message)}\s*\u00d7\s*$")
+
+
 def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, jobs_runs_writes_served: Portal) -> None:
     page.sign_in("#/jobs")
     page.page.wait_for_selector("[data-test=jobs-table]")
@@ -58,7 +64,7 @@ def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, jobs_runs
     assert jobs_runs_writes_served.fake.started == []
     page.page.locator("[data-test=detail] [data-test=run-now]").click()
     page.page.locator("[data-test=confirm-go]").click()
-    expect(page.page.locator("[data-test=outcome]")).to_contain_text("Run 99 of job 1 started.")
+    expect(page.page.locator("[data-test=outcome]")).to_have_text(said("Run 99 of job 1 started."), use_inner_text=True)
     assert jobs_runs_writes_served.fake.started == [("run-now", 1)]
     page.page.locator("[data-test=run-selected]").click()  # the head action asks the same question
     expect(page.page.locator("[data-test=confirm-cancel]")).to_be_focused()  # the dialog is listening
@@ -71,14 +77,18 @@ def test_run_now_asks_with_the_command_then_starts_the_run(page: Page, jobs_runs
 
 def test_repair_asks_with_the_repair_command_then_starts_it(page: Page, jobs_runs_writes_served: Portal) -> None:
     page.sign_in("#/jobs")
-    page.page.locator("[data-test=runs] [data-test=repair]").first.click()
+    repair = page.page.locator("[data-test=runs] [data-test=repair]")
+    expect(repair).to_have_count(1)
+    repair.click()
     expect(page.page.locator("[data-test=confirm] h2")).to_have_text(
         "Repair run 11 of Daily load?", use_inner_text=True
     )
     command = page.page.locator("[data-test=confirm-command]").inner_text()
     assert command == "databricks jobs repair-run 11 --rerun-all-failed-tasks --profile free"
     page.page.locator("[data-test=confirm-go]").click()
-    expect(page.page.locator("[data-test=outcome]")).to_contain_text("Repair 7 of run 11 started.")
+    expect(page.page.locator("[data-test=outcome]")).to_have_text(
+        said("Repair 7 of run 11 started."), use_inner_text=True
+    )
     assert jobs_runs_writes_served.fake.started == [("repair", 11)]
     assert page.console == []
 

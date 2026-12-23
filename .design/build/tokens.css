@@ -35,6 +35,8 @@
   --design-strokes-control: 1px;
   --design-strokes-rule: 2px;
   --design-shadows-ambient-low: 0px 4px 24px 0px rgb(0 0 0 / 0.12);
+  --design-shadows-lift: 0px 14px 36px 0px rgb(0 0 0 / 0.28);
+  --design-shadows-float: 0px 6px 18px 0px rgb(0 0 0 / 0.3);
   --design-motion-standard: 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms;
   --design-breakpoints-sm: 640px;
   --design-breakpoints-lg: 1024px;
@@ -48,6 +50,10 @@
   --design-frame-count: #4A4846;
   --design-frame-accent: #7AA2FF;
   --design-frame-on-accent: #272525;
+  --design-frame-ink: #FFFFFF;
+  --design-frame-band: #40403E;
+  --design-frame-band-muted: #D9D9D9;
+  --design-frame-scrim: rgb(0 0 0 / 0.45);
   --design-content-background: #F2F2F2;
   --design-content-card: #FFFFFF;
   --design-content-card-head: #F7F7F7;
@@ -98,6 +104,18 @@
   --design-content-dark-ok: #6DB356;
   --design-content-dark-attention: #D9A420;
   --design-content-dark-critical: #E05555;
+  --design-chart-series-1: #0072B2;
+  --design-chart-series-2: #D55E00;
+  --design-chart-series-3: #009E73;
+  --design-chart-series-4: #CC79A7;
+  --design-chart-series-5: #56B4E9;
+  --design-chart-series-6: #8A6D00;
+  --design-chart-dark-series-1: #56B4E9;
+  --design-chart-dark-series-2: #FF9D4A;
+  --design-chart-dark-series-3: #3FD0A0;
+  --design-chart-dark-series-4: #F08FC0;
+  --design-chart-dark-series-5: #8FB8FF;
+  --design-chart-dark-series-6: #F2C94C;
   --design-frame-size-bar: 48px;
   --design-frame-size-side: 212px;
   --design-frame-size-gap: 8px;

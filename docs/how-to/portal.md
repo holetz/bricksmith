@@ -236,8 +236,26 @@ session, a table filtered by state and harness, and the chosen session with its 
 
 Shortcuts other than `Ctrl K` are ignored while you type in a field. Opening a screen moves focus to the content and
 announces it to screen readers. Every state carries its word and symbol, never colour alone. The browser suite runs an
-accessibility check (names, labels, landmarks, headings, duplicate ids and WCAG AA contrast) over every built-in screen
-in both themes.
+accessibility check (names, labels, landmarks, headings, duplicate ids and a contrast of 4.5:1 for text of any size) over every built-in screen
+in both themes. **Skip to content** is measured while it has the focus. Disabled controls and text only a screen reader
+gets are left out; `tests/unit/portal/browser/a11y.py` lists every exception with its reason.
+
+### What every screen keeps
+
+`tests/unit/portal/browser/test_fidelity.py` opens every route of every built-in panel, filled with invented data under
+120-character names and a 30-character project name, in both themes at 980 px and 1440 px. On each one:
+
+- the page never grows wider than the window, the top bar stays 48 px high and a new screen opens at its top;
+- every text reads at 4.5:1 or better, the labels of a drawing and the placeholder of a field included;
+- the blocks use the whole width, neighbouring buttons keep 8 px, and the assistant button covers no control at the end
+  of the page;
+- a long name leaves the columns beside it in view.
+
+`test_fidelity_details.py`, beside it, holds what happens while you work: data that arrives and a refresh that ends take
+no control away and never move the focus, and every bar, segment and dot has the colour of its legend.
+
+A new built-in panel fails the suite until `fidelity.py` gives it data and lists its routes. The rules behind these
+checks are in the [brand standard](../standards/design/brand.md).
 
 ## Jobs and Runs
 

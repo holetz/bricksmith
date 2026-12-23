@@ -3,7 +3,6 @@
 .portfolio { padding-bottom: 32px; }
 .portfolio .card-flush > .filter-bar { padding: 14px 16px; border-bottom: 1px solid var(--line); }
 .portfolio .filter-bar .note { font-weight: 400; }
-.portfolio .pf-source .code-block { max-width: 560px; }
 
 /* ---- the table of epics ---- */
 .pf-table { table-layout: fixed; }

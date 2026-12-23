@@ -109,6 +109,16 @@
         "name": "ambient-low",
         "value": "0px 4px 24px 0px rgb(0 0 0 / 0.12)",
         "purpose": "Diffuse separation for floating surfaces."
+      },
+      {
+        "name": "lift",
+        "value": "0px 14px 36px 0px rgb(0 0 0 / 0.28)",
+        "purpose": "Menus, dialogs and drawers over the page."
+      },
+      {
+        "name": "float",
+        "value": "0px 6px 18px 0px rgb(0 0 0 / 0.3)",
+        "purpose": "The round button that floats over every screen."
       }
     ],
     "motion": [
@@ -206,12 +216,22 @@
     "rules": [
       {
         "name": "The One Accent Rule",
-        "body": "One block gets one accent role; a second accent must encode meaning rather",
+        "body": "The product has one accent. On a screen it marks the main action, the place you are in and what",
         "section": "colors"
       },
       {
         "name": "The Frame Rule",
         "body": "In an application the frame (top bar and navigation, the `frame` group) is graphite in both themes,",
+        "section": "colors"
+      },
+      {
+        "name": "The Source Rule",
+        "body": "Every colour of a screen comes from `.design/tokens.json`. A sheet, a page or a module that writes a",
+        "section": "colors"
+      },
+      {
+        "name": "The Legend Rule",
+        "body": "A bar, a segment or a dot has the colour its legend shows, in both themes, and its state is also a",
         "section": "colors"
       }
     ],

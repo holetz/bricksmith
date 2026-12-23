@@ -1,18 +1,12 @@
 /* The monitoring workspace's stylesheet, for `bricksmith app` and, scoped to one element, for the portal's two monitoring
    screens. Every value comes from tokens.css, the design build's projection of .design/tokens.json, so both read the
-   same; only the chart series keep a palette of their own, chosen to stay apart for colour-blind readers.
+   same; the chart series are a palette of their own there, chosen to stay apart for colour-blind readers.
    No inline style, no build step and no font file (decision 0028). */
 
 :root {
   color-scheme: light;
   --font: "Montserrat", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
   --mono: ui-monospace, "SFMono-Regular", Menlo, Consolas, "DejaVu Sans Mono", monospace;
-  --space-1: 4px;
-  --space-2: 8px;
-  --space-3: 12px;
-  --space-4: 16px;
-  --space-5: 24px;
-  --space-6: 32px;
   --radius: var(--design-rounded-lg);
   --radius-md: var(--design-rounded-md);
   --radius-sm: 6px;
@@ -31,7 +25,7 @@
   --chrome-text: var(--design-frame-text);
   --chrome-muted: var(--design-frame-muted);
 
-  --lift: 0 10px 30px rgb(0 0 0 / 25%);
+  --lift: var(--design-shadows-lift);
 
   /* the content, by theme */
   --bg: var(--design-content-background);
@@ -61,12 +55,12 @@
   --on-light: var(--design-frame-background);
   --on-red: var(--design-colors-on-primary);
   --decide: var(--design-content-pressed);
-  --series-1: #0072b2;
-  --series-2: #d55e00;
-  --series-3: #009e73;
-  --series-4: #cc79a7;
-  --series-5: #56b4e9;
-  --series-6: #8a6d00;
+  --series-1: var(--design-chart-series-1);
+  --series-2: var(--design-chart-series-2);
+  --series-3: var(--design-chart-series-3);
+  --series-4: var(--design-chart-series-4);
+  --series-5: var(--design-chart-series-5);
+  --series-6: var(--design-chart-series-6);
 }
 
 :root[data-theme="dark"] {
@@ -98,12 +92,12 @@
   --on-light: var(--design-frame-background);
   --on-red: var(--design-colors-on-primary);
   --decide: var(--design-frame-background);
-  --series-1: #56b4e9;
-  --series-2: #ff9d4a;
-  --series-3: #3fd0a0;
-  --series-4: #f08fc0;
-  --series-5: #8fb8ff;
-  --series-6: #f2c94c;
+  --series-1: var(--design-chart-dark-series-1);
+  --series-2: var(--design-chart-dark-series-2);
+  --series-3: var(--design-chart-dark-series-3);
+  --series-4: var(--design-chart-dark-series-4);
+  --series-5: var(--design-chart-dark-series-5);
+  --series-6: var(--design-chart-dark-series-6);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -136,12 +130,12 @@
     --on-light: var(--design-frame-background);
     --on-red: var(--design-colors-on-primary);
     --decide: var(--design-frame-background);
-    --series-1: #56b4e9;
-    --series-2: #ff9d4a;
-    --series-3: #3fd0a0;
-    --series-4: #f08fc0;
-    --series-5: #8fb8ff;
-    --series-6: #f2c94c;
+    --series-1: var(--design-chart-dark-series-1);
+    --series-2: var(--design-chart-dark-series-2);
+    --series-3: var(--design-chart-dark-series-3);
+    --series-4: var(--design-chart-dark-series-4);
+    --series-5: var(--design-chart-dark-series-5);
+    --series-6: var(--design-chart-dark-series-6);
   }
 }
 
@@ -155,14 +149,12 @@ html {
   --accent-ink: var(--design-content-accent-ink);
   --accent-soft: var(--design-content-accent-soft);
   --on-accent-soft: var(--design-content-on-accent-soft);
-  --accent-pale: var(--design-content-accent-pale);
   --focus: var(--design-content-focus);
 }
 html[data-theme="dark"] {
   --accent-ink: var(--design-content-dark-accent-ink);
   --accent-soft: var(--design-content-dark-accent-soft);
   --on-accent-soft: var(--design-content-dark-on-accent-soft);
-  --accent-pale: var(--design-content-dark-accent-pale);
   --focus: var(--design-content-dark-focus);
 }
 @media (prefers-color-scheme: dark) {
@@ -170,7 +162,6 @@ html[data-theme="dark"] {
     --accent-ink: var(--design-content-dark-accent-ink);
     --accent-soft: var(--design-content-dark-accent-soft);
     --on-accent-soft: var(--design-content-dark-on-accent-soft);
-    --accent-pale: var(--design-content-dark-accent-pale);
     --focus: var(--design-content-dark-focus);
   }
 }
@@ -248,6 +239,7 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 
 /* ---- controls ---- */
 button, input, select, textarea { font: inherit; color: inherit; }
+::placeholder { color: var(--muted); opacity: 1; }
 .btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--control);
   border-radius: var(--radius-md); background: var(--surface); color: var(--text); font-size: 13px; font-weight: 600; text-decoration: none;
@@ -417,7 +409,7 @@ tr.pick:hover td { background: var(--surface-2); }
 .node .name { min-width: 0; font-weight: 500; }
 .node .group { font-weight: 700; }
 .node code { font-size: 12px; }
-.node .why { margin-left: auto; padding-left: 8px; font-size: 11px; font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
+.node .why { flex: none; margin-left: auto; padding-left: 8px; font-size: 11px; font-weight: 700; color: var(--muted); text-align: right; font-variant-numeric: tabular-nums; }
 .node .why.red { color: var(--red-fg); }
 .node .why.yellow { color: var(--yellow-fg); }
 .node .why.quiet { font-weight: 400; }
@@ -432,8 +424,9 @@ tr.pick:hover td { background: var(--surface-2); }
 .inspect h3 { font-size: 17px; overflow-wrap: anywhere; }
 .inspect .path { font-size: 11px; color: var(--muted); overflow-wrap: anywhere; }
 .inspect .foot { display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
-.tags { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.tags { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .reading { display: grid; grid-template-columns: minmax(0, 1fr) 70px 110px; gap: 8px; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); font-size: 12px; }
+.reading > .btn.link { justify-content: flex-start; }
 .reading > .subtle { font-size: 11px; }
 .reading > span:nth-child(2) { justify-self: start; }
 .alert-line { display: flex; gap: 8px; align-items: flex-start; font-size: 12px; line-height: 1.4; }
@@ -520,7 +513,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--control); border-radius: var(--r
 }
 .choice input[type="radio"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
 .choice:has(input:checked) { border-color: var(--accent-chrome); background: var(--accent-chrome); color: var(--on-accent-chrome); font-weight: 700; }
-.overlay { position: fixed; inset: 0; z-index: 85; display: grid; place-items: center; background: rgb(0 0 0 / 45%); }
+.overlay { position: fixed; inset: 0; z-index: 85; display: grid; place-items: center; background: var(--design-frame-scrim); }
 .dialog { display: block; width: min(520px, 92vw); max-height: 76vh; padding: 18px 20px; overflow-y: auto; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: var(--lift); }
 .dialog header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; }
 .dialog th { padding: 5px 16px 5px 0; text-align: left; white-space: nowrap; }

@@ -94,6 +94,7 @@ Every component accepts extra attributes (`data-test`, `id`) and passes them to 
 | `StateBadge` | `state` | One of the five portal states with its symbol. No extra attributes |
 | `Progress` | `done`, `total`, `tone`, `label`, `unit` | A thin bar with `3/7`. No extra attributes |
 | `SegBar` | `parts: [[tone, count, word]]`, `height` | One bar split by proportion. No extra attributes |
+| `Legend` | `lead`, `items: [[fill, word]]` | What each colour of a bar means, drawn with the bars' own classes: `fill-` and a bar's tone, or `fill-outline` |
 | `FilterBar` | children, `end` | The row of controls above a list; `end` goes to the right |
 | `SearchField` | `label`, `value`, `onInput(text)`, `placeholder` | A search box |
 | `Select` | `label`, `value`, `options: [[value, text]]`, `all`, `onPick(value)` | A labelled choice; `all` names the empty one |
@@ -153,7 +154,7 @@ Use the names of `portal.css`, never a literal colour, so both themes work:
   `--on-accent-soft` (a selection). It marks the main action and what waits for a person, nothing else.
 - States: `--ok-bg` with `--ok-fg` (and `attention`, `critical`), and `--fill-ok`, `--fill-attention`,
   `--fill-critical` for bars and dots
-- Spacing and shape: `--space-xs` to `--space-xl`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-full`
+- Spacing and shape: `--space-xs`, `--space-sm`, `--space-md`, `--space-lg`, `--space-xl`, `--radius-sm`, `--radius-md`, `--radius-lg`, `--radius-full`
 
 The values come from `.design/tokens.json` ([brand](../standards/design/brand.md)). To change one, edit that file, run
 `cq design build` and copy `.design/build/tokens.css` to `src/bricksmith/portal/static/tokens.css`;

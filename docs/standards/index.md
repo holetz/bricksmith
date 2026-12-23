@@ -18,7 +18,7 @@ lives in [vision/](../vision/index.md).
 
 | Doc | Covers |
 | --- | --- |
-| [brand.md](design/brand.md) | The visual north star, token roles, component vocabulary, and brand commitments projected into DESIGN.md |
+| [brand.md](design/brand.md) | The visual north star, token roles, the frame, density and single-accent rules of the screens, and the brand commitments projected into DESIGN.md |
 | [production.md](design/production.md) | The gate for producing a branded artifact from one token source across web, Typst, and PDF |
 
 ### data-modeling/

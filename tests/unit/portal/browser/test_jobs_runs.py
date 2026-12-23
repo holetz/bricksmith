@@ -169,6 +169,21 @@ def test_the_jobs_screen_shows_jobs_runs_schedules_failures_source_and_cli(page:
     assert page.console == []
 
 
+def test_one_failed_run_is_one_entry_wherever_it_is_listed(page: Page) -> None:
+    page.sign_in()
+    for listing in ("queue", "failures"):
+        entries = page.page.locator(f"[data-test={listing}] [data-item]", has_text="Daily load failed")
+        expect(entries).to_have_count(1)
+        expect(entries).to_have_attribute("data-item", "run-11")
+    page.page.goto(f"{page.portal.url}/#/jobs")
+    runs = page.page.locator("[data-test=detail] [data-test=runs]")
+    expect(runs.locator("[data-run]")).to_have_count(2)
+    expect(runs.locator("[data-run-state=failed]")).to_have_count(1)
+    expect(runs.locator("[data-run='11'] [data-run-state=failed]")).to_have_count(1)
+    expect(runs.locator("[data-test=diagnose]")).to_have_count(1)
+    assert page.console == []
+
+
 def test_a_run_with_no_duration_is_a_mark_that_is_not_a_bar(page: Page, jobs_runs_served: Portal) -> None:
     newest = jobs_runs_served.fake.runs[2][0]
     newest.end_time = 0  # a run still going has no end, so no duration

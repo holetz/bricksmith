@@ -44,8 +44,8 @@ it) and pauses while the tab is hidden, a read cut by the network is asked once 
 and the theme follows your system with a toggle.
 
 Colours, sizes and corners come from the project's design tokens: `static/tokens.css` is a copy of
-`.design/build/tokens.css`, and `app.css` names only those values, except the chart series, which keep a palette chosen
-to stay apart for colour-blind readers. The project portal reads the same two files, so a screen looks the same in both.
+`.design/build/tokens.css`, and `app.css` names only those values. The chart series are a palette of their own there
+(`chart` and `chart-dark`), chosen to stay apart for colour-blind readers. The project portal reads the same two files, so a screen looks the same in both.
 A light is always a word on a colour: **Critical**, **Attention** and **Up to date**.
 
 ### The charts

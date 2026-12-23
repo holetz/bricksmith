@@ -54,6 +54,63 @@ def test_the_open_palette_passes_the_check(screen: Page) -> None:
     assert violations(screen.page) == []
 
 
+#: What the shell's skip link is called in a finding.
+LINK = 'a.skip-link: "Skip to content"'
+
+
+def sheet(screen: Page, css: str) -> None:
+    """Put ``css`` over the page's own sheets, through the CSSOM the portal's content security policy allows."""
+    screen.page.evaluate(
+        "(css) => { const s = new CSSStyleSheet(); s.replaceSync(css); document.adoptedStyleSheets = css ? [s] : []; }",
+        css,
+    )
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_the_skip_link_is_measured_while_it_has_the_focus(screen: Page, theme: str) -> None:
+    screen.page.evaluate("(t) => localStorage.setItem('portal-theme', t)", theme)
+    screen.page.reload()
+    screen.ready()
+    expect(screen.page.locator("html")).to_have_attribute("data-theme", theme)
+    link = f":root[data-theme={theme}] .skip-link"
+    assert violations(screen.page) == []
+    sheet(screen, f"{link}:focus {{ color: #777; background: #888; }}")
+    assert violations(screen.page) == [f"low contrast 1.26 on the focused {LINK}"]
+    sheet(screen, f"{link}:focus {{ color: #777; background: #fff; }}")  # 4.48, just under the limit
+    assert violations(screen.page) == [f"low contrast 4.48 on the focused {LINK}"]
+    sheet(screen, f"{link}:not(:focus) {{ color: #777; background: #888; }}")  # nobody sees it there
+    assert violations(screen.page) == []
+    sheet(screen, f"{link}:focus {{ top: -4rem; }}")
+    assert violations(screen.page) == ["a.skip-link is out of sight with the focus on it"]
+    sheet(screen, ".skip-link { display: none; }")
+    assert violations(screen.page) == ["the keyboard does not reach a.skip-link"]
+    sheet(screen, "")
+    assert violations(screen.page) == []
+
+
+def test_the_check_gives_the_focus_back(screen: Page) -> None:
+    screen.page.focus("[data-test=theme]")
+    assert violations(screen.page) == []
+    expect(screen.page.locator("[data-test=theme]")).to_be_focused()
+
+
+def test_the_contrast_check_leaves_out_only_what_it_says(screen: Page) -> None:
+    screen.page.set_content(
+        "<html lang=en><body><main><h1>Title</h1><button disabled>off</button><p aria-disabled=true>off too</p>"
+        "<p class=sr-only id=clipped>clipped</p><p class=sr-only id=drawn>drawn</p><p hidden>hidden</p>"
+        "<p id=plain>plain</p><p aria-hidden=true id=mark>mark</p></main></body></html>"
+    )
+    sheet(
+        screen,
+        "body * { color: #bbb; background: #fff; } h1 { color: #000; }"
+        " #clipped { position: absolute; width: 1px; height: 1px; overflow: hidden; }",
+    )
+    assert violations(screen.page) == [
+        'low contrast 1.92 on p#drawn.sr-only: "drawn"', 'low contrast 1.92 on p#plain: "plain"',
+        'low contrast 1.92 on p#mark: "mark"',
+    ]  # fmt: skip
+
+
 def test_the_check_finds_what_it_claims_to(screen: Page) -> None:
     screen.page.set_content(
         "<html><body><button></button><img src=x><input id=a><input id=a>"

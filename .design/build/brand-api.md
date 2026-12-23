@@ -27,6 +27,8 @@
 | `strokes.control` | `dimension` | `1px` | Default control border. |
 | `strokes.rule` | `dimension` | `2px` | Editorial accent rule. |
 | `shadows.ambient-low` | `shadow` | `0px 4px 24px 0px rgb(0 0 0 / 0.12)` | Diffuse separation for floating surfaces. |
+| `shadows.lift` | `shadow` | `0px 14px 36px 0px rgb(0 0 0 / 0.28)` | Menus, dialogs and drawers over the page. |
+| `shadows.float` | `shadow` | `0px 6px 18px 0px rgb(0 0 0 / 0.3)` | The round button that floats over every screen. |
 | `motion.standard` | `transition` | `200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms` | Default state transition without bounce. |
 | `breakpoints.sm` | `dimension` | `640px` |  |
 | `breakpoints.lg` | `dimension` | `1024px` |  |
@@ -40,6 +42,10 @@
 | `frame.count` | `color` | `#4A4846` |  |
 | `frame.accent` | `color` | `#7AA2FF` | The accent on graphite: the active icon and what waits for a person. |
 | `frame.on-accent` | `color` | `#272525` |  |
+| `frame.ink` | `color` | `#FFFFFF` | Names, the active item and headings on graphite. |
+| `frame.band` | `color` | `#40403E` | A band one step lighter than the frame, inside the content panel. |
+| `frame.band-muted` | `color` | `#D9D9D9` |  |
+| `frame.scrim` | `color` | `rgb(0 0 0 / 0.45)` | What a dialog lays over the page. |
 | `content.background` | `color` | `#F2F2F2` |  |
 | `content.card` | `color` | `#FFFFFF` |  |
 | `content.card-head` | `color` | `#F7F7F7` |  |
@@ -90,6 +96,18 @@
 | `content-dark.ok` | `color` | `#6DB356` |  |
 | `content-dark.attention` | `color` | `#D9A420` |  |
 | `content-dark.critical` | `color` | `#E05555` |  |
+| `chart.series-1` | `color` | `#0072B2` |  |
+| `chart.series-2` | `color` | `#D55E00` |  |
+| `chart.series-3` | `color` | `#009E73` |  |
+| `chart.series-4` | `color` | `#CC79A7` |  |
+| `chart.series-5` | `color` | `#56B4E9` |  |
+| `chart.series-6` | `color` | `#8A6D00` |  |
+| `chart-dark.series-1` | `color` | `#56B4E9` |  |
+| `chart-dark.series-2` | `color` | `#FF9D4A` |  |
+| `chart-dark.series-3` | `color` | `#3FD0A0` |  |
+| `chart-dark.series-4` | `color` | `#F08FC0` |  |
+| `chart-dark.series-5` | `color` | `#8FB8FF` |  |
+| `chart-dark.series-6` | `color` | `#F2C94C` |  |
 | `frame-size.bar` | `dimension` | `48px` | Height of the top bar. |
 | `frame-size.side` | `dimension` | `212px` | Width of the side navigation. |
 | `frame-size.gap` | `dimension` | `8px` | Margin of the content panel. |
