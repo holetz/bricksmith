@@ -3,7 +3,7 @@
 // A figure appears only when a read backs it: without usage, a price or a job, the screen says so instead of a zero.
 import {
   html, useState, useRef, useEffect, stylesheet, useResource, ResourceView, PageHead, Card, KpiRow, Kpi, Table, Tag,
-  Facts, Segmented, CodeBlock, Empty, plural,
+  Facts, Segmented, CodeBlock, Empty, Behind, plural,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/costs.css");
@@ -29,8 +29,15 @@ const floor = (cut, figure) => (cut ? html`<span class="floor">at least</span> $
 // usage with no list price, or in another currency, is in no money figure
 const moneyCut = (data) => !data.priced || Object.keys(data.other_currencies || {}).length > 0;
 // A share is shown only when both of its sides are whole: no cut list of failed runs, no usage left out of the money.
-const wholeSides = (data) => !data.wasted_capped && !moneyCut(data) && data.wasted.every((w) => !w.dbus || w.currency === data.currency);
+const wholeSides = (data) => !data.wasted_capped && !moneyCut(data) && data.wasted.every((w) => !w.dbus || w.price === "full");
 const jobsRead = (data) => `only ${data.cap} jobs are read and the project has more`;
+
+const inline = (cut, figure) => (cut ? `at least ${figure}` : figure); // a floor inside a sentence
+// A money cell, by what the server says its usage priced (`price`: full, part or none): the one rule of the screen.
+function cell(cost, price, currencies, currency, cut = false, mark = floor) {
+  if (price === "none") return currencies.length ? `priced in ${currencies.join(", ")}` : "no list price";
+  return mark(cut || price === "part", money(cost, currency));
+}
 
 export function BudgetState({ state }) {
   const [tone, symbol, word] = BUDGET[state] || BUDGET.none;
@@ -70,7 +77,7 @@ function dailyOption(data) {
     xAxis: axis({ type: "category", data: data.daily.map((d) => d.day.slice(5)) }),
     yAxis: valueAxis(priced ? data.currency : "DBU"),
     series: [{ name: priced ? "List-price cost" : "DBU", type: "bar", itemStyle: { color: css("--primary") },
-      data: data.daily.map((d) => (priced ? d.cost : d.dbus)) }],
+      data: data.daily.map((d) => (priced ? (d.price === "none" ? null : d.cost) : d.dbus)) }],
   };
 }
 
@@ -100,13 +107,13 @@ function Figures({ data }) {
   const read = data.capped ? `${window_}; ${data.cap} jobs read` : window_;
   const failedCut = data.capped || data.wasted_capped;
   const unbilled = data.wasted.filter((w) => !w.dbus).length;
-  const spentMoney = floor(failedCut || moneyCut(data), amount(t.wasted_cost, data.currency));
+  const spentMoney = floor(failedCut || moneyCut(data) || t.wasted_price === "part", amount(t.wasted_cost, data.currency));
   // the list holds no failed run priced in this currency: a sum of zero would be no figure, so its DBU are shown
-  const pricedRuns = Boolean(data.currency) && data.wasted.some((w) => w.dbus && w.currency === data.currency);
+  const pricedRuns = t.wasted_price !== "none";
   const spentDbu = `${failedCut ? "at least " : ""}${number(t.wasted_dbus)} DBU`;
   return html`<${KpiRow} data-test="kpis">
     ${billed ? html`<${Kpi} label="Usage" value=${html`<span data-test="kpi-dbus">${floor(data.capped, number(t.dbus))}</span>`} unit="DBU" text=${read} />
-      <${Kpi} label="Cost at list price" value=${html`<span data-test="kpi-cost">${floor(data.currency && (data.capped || moneyCut(data)), amount(t.cost, data.currency))}</span>`} text=${read} />` : null}
+      <${Kpi} label="Cost at list price" value=${html`<span data-test="kpi-cost">${t.price === "none" ? cell(t.cost, t.price, t.currencies, data.currency) : floor(data.capped || moneyCut(data), amount(t.cost, data.currency))}</span>`} text=${read} />` : null}
     <${Kpi} label="Failed runs" tone=${t.failed_runs ? "critical" : undefined}
       value=${html`<span data-test="kpi-failed">${floor(failedCut, t.failed_runs)}</span>`}
       text=${data.wasted_capped ? `${read}; only the latest ${t.failed_runs} are read` : read} />
@@ -135,7 +142,7 @@ function Daily({ data }) {
       <${Table} data-test="daily-table" rows=${data.daily} rowKey=${(d) => d.day} columns=${[
         { key: "day", label: "Day" },
         { key: "dbus", label: "DBU", num: true, render: (d) => number(d.dbus) },
-        { key: "cost", label: "Cost", num: true, render: (d) => money(d.cost, data.currency) },
+        { key: "cost", label: "Cost", num: true, render: (d) => cell(d.cost, d.price, d.currencies, data.currency) },
       ]} /></details>`;
 }
 
@@ -148,14 +155,7 @@ function failedCost(job, data) {
     if (data.wasted_capped) return runs.length ? "none billed among those read" : "not known";
     return runs.length ? "not billed" : "—";
   }
-  if (!billed.some((w) => w.currency === data.currency && data.currency)) return "no list price";
-  return floor(data.wasted_capped || billed.some((w) => w.currency !== data.currency), money(job.wasted_cost, data.currency));
-}
-
-// A job with no usage priced in the shown currency has no cost to show, not a cost of zero.
-function jobCost(job, data) {
-  if (!data.currency || job.currencies.includes(data.currency)) return money(job.cost, data.currency);
-  return job.currencies.length ? `priced in ${job.currencies.join(", ")}` : "no list price";
+  return cell(job.wasted_cost, job.wasted_price, job.wasted_currencies, data.currency, data.wasted_capped);
 }
 
 function TopConsumers({ data }) {
@@ -163,7 +163,7 @@ function TopConsumers({ data }) {
   return html`<${Table} data-test="top-jobs" rows=${data.by_job} rowKey=${(j) => j.job_id} rowProps=${(j) => ({ "data-job": j.job_id })} columns=${[
     { key: "name", label: "Job", render: (j) => html`<strong>${j.name}</strong><span class="sub">${j.job_id}</span>` },
     { key: "dbus", label: "DBU", num: true, render: (j) => number(j.dbus) },
-    { key: "cost", label: "Cost", num: true, render: (j) => jobCost(j, data) },
+    { key: "cost", label: "Cost", num: true, render: (j) => cell(j.cost, j.price, j.currencies, data.currency) },
     ...(wholeSides(data) ? [{ key: "share", label: data.capped ? "Share of jobs read" : "Share", num: true, render: (j) => number(j.share_percent) + "%" }] : []),
     { key: "wasted", label: "Failed runs' cost", num: true, render: (j) => failedCost(j, data) },
   ]} />`;
@@ -176,11 +176,7 @@ function Wasted({ data }) {
     { key: "started", label: "Started", render: (w) => w.started.slice(0, 16).replace("T", " ") },
     { key: "result", label: "Result", render: (w) => html`<${Tag} tone="critical"><span aria-hidden="true">✕</span> ${w.result.toLowerCase().replace("_", " ")}<//>` },
     { key: "dbus", label: "DBU", num: true, render: (w) => (w.dbus ? number(w.dbus) : "not billed") },
-    { key: "cost", label: "Cost", num: true, render: (w) => {
-      if (!w.dbus) return "not billed";
-      if (!w.currency) return "no list price";
-      return w.currency === data.currency ? money(w.cost, data.currency) : `priced in ${w.currency}`;
-    } },
+    { key: "cost", label: "Cost", num: true, render: (w) => (w.dbus ? cell(w.cost, w.price, w.currencies, data.currency) : "not billed") },
   ]} />`;
 }
 
@@ -188,9 +184,11 @@ function Budget({ data }) {
   const b = data.budget;
   const limits = Object.entries(b.limits || {});
   // a money limit over unpriced usage would read as zero spent: it is named, never measured
-  const measured = (name) => name === "dbus" || Boolean(data.currency);
-  const unread = data.month_billed ? "no list price" : "no usage billed";
-  const cut = (name) => data.capped || (name === "cost" && b.limits[name].state === "partial");
+  const measured = (name) => name === "dbus" || data.money_measured;
+  const unpriced = data.currency ? `no list price in ${data.currency}` : "no list price";
+  const unread = data.month_billed ? unpriced : "no usage billed";
+  // a limit already over or forecast to be keeps its state, so the month says for itself what is left out
+  const cut = (name) => data.capped || (name === "cost" && data.month_price === "part");
   const atLeast = (row, value) => (measured(row.name) ? floor(cut(row.name), value) : unread);
   const why = data.capped ? jobsRead(data) : "some usage this month is not in the money";
   return html`<div data-test="budget" class="stack">
@@ -215,10 +213,12 @@ function Budget({ data }) {
 function Reads({ data }) {
   const r = data.portal_reads;
   const billed = r.warehouse_dbus > 0;
+  const others = Object.entries(r.warehouse_other || {});
   return html`<div data-test="reads" class="stack">
     <p>This portal issued <strong data-test="statements">${r.statements}</strong> statements on warehouse <code>${r.warehouse}</code> so far.
       ${billed ? html` The warehouse itself spent <strong data-test="warehouse-dbus">${number(r.warehouse_dbus)} DBU</strong>
-        ${` (${money(r.warehouse_cost, r.warehouse_currency)})`} in this window.` : data.jobs ? " No usage of the warehouse is billed in this window yet." : null}</p>
+        ${" ("}${cell(r.warehouse_cost, r.warehouse_price, [], r.warehouse_currency, false, inline)}${others.length ? `; also ${others.map(([c, v]) => money(v, c)).join(", ")}, never added` : ""}${")"} in this window.
+        ${r.warehouse_unpriced_dbus ? ` ${number(r.warehouse_unpriced_dbus)} DBU have no list price and are not in the money.` : ""}` : data.jobs ? " No usage of the warehouse is billed in this window yet." : null}</p>
     ${data.statements.length ? html`<p class="note">${r.note}</p>
       <details><summary>The SQL this screen runs (values travel as named parameters)</summary>
         ${data.statements.map((s) => html`<h3>${s.name}</h3><${CodeBlock} text=${s.sql} />`)}</details>` : null}
@@ -260,7 +260,8 @@ export default function CostsScreen({ panel, view, tick }) {
     <${PageHead} panel=${panel} view=${view} lead="DBU spend and list-price cost of the project's jobs, from the billing system tables."
       actions=${html`<${Segmented} label="Window" options=${WINDOWS} value=${days} onPick=${setDays} data-test="window" />
         <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(Date.now())}>Read again</button>`} />
-    ${data ? html`<p class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</p>` : null}
+    <${Behind} resources=${[overview]} />
+    ${data && !overview.error ? html`<p class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</p>` : null}
     <${ResourceView} resource=${overview}>${(found) => html`<${CostsView} data=${found} />`}<//>
   </div>`;
 }
