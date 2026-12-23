@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from bricksmith.errors import ValidationError
+from bricksmith.monitor.stability.sql import SqlRunner
 from bricksmith.runner.queue import FAILED, OUTSIDE, PENDING, QUEUE, SUCCEEDED, SUSPECT, SUSPECT_RECLAIMS, QueueRow
 from bricksmith.runner.queue_delta import COLUMNS, DeltaQueueStore
 
@@ -192,3 +194,35 @@ def test_insert_writes_the_revision_of_each_row() -> None:
     [(statement, params)] = sql.calls
     assert "revision: STRING" in statement
     assert '"revision": "abc123"' in str(params["rows"])
+
+
+class TwoChunks:
+    """A warehouse whose finished statement keeps its second row in a second chunk."""
+
+    def __init__(self, columns: Sequence[str], rows: Sequence[Sequence[str | None]]) -> None:
+        self.columns, self.rows = columns, rows
+
+    def execute_statement(self, **_: object) -> SimpleNamespace:
+        return SimpleNamespace(
+            statement_id="s1",
+            status=SimpleNamespace(state="SUCCEEDED"),
+            manifest=SimpleNamespace(schema=SimpleNamespace(columns=[SimpleNamespace(name=c) for c in self.columns])),
+            result=SimpleNamespace(data_array=[self.rows[0]], next_chunk_index=1),
+        )
+
+    def get_statement_result_chunk_n(self, statement_id: str, chunk_index: int) -> SimpleNamespace:
+        assert statement_id == "s1"
+        return SimpleNamespace(data_array=[self.rows[chunk_index]], next_chunk_index=None)
+
+    def runner(self) -> SqlRunner:
+        return SqlRunner(SimpleNamespace(statement_execution=self), "wh1", parameter=lambda n, v: (n, v))
+
+
+def test_a_task_in_the_second_chunk_of_the_result_is_in_the_queue() -> None:
+    names = ("run_id", "task_id", "position", "priority", "depends_on", "plan_fingerprint", "state")
+    names += ("owner", "token", "lease_until", "claims", "result", "updated")
+    rows = [["run-1", f"main.flow.{t}", str(n), "0", "[]", "fp", PENDING, *[None] * 6] for n, t in enumerate("ab")]
+
+    found = DeltaQueueStore(TwoChunks(names, rows).runner(), TABLE).rows("run-1")
+
+    assert [row.task_id for row in found] == ["main.flow.a", "main.flow.b"]
