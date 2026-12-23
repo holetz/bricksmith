@@ -1,28 +1,79 @@
 /* The portfolio and Gantt views' own rules (the content security policy allows no inline style). */
-.portfolio .tabs { margin-bottom: var(--space-md); }
-.portfolio .notice { margin-bottom: var(--space-md); }
-.portfolio .board-bar { display: flex; align-items: flex-end; gap: var(--space-md); flex-wrap: wrap; margin-bottom: var(--space-md); }
-.portfolio .view-cli { margin-top: var(--space-md); }
-.portfolio .graph-scroll { overflow-x: auto; margin: var(--space-sm) 0; }
-.portfolio .members { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.portfolio .members th, .portfolio .members td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); }
-.portfolio .members tr.blocked td { background: var(--critical-bg); color: var(--critical-fg); }
-.portfolio .pf-rows { list-style: none; padding: 0; display: flex; flex-direction: column; gap: var(--space-md); }
-.portfolio .pf-row { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-md); padding: var(--space-md); }
-.portfolio .pf-waves { list-style: none; padding: 0; margin: var(--space-sm) 0; display: flex; flex-direction: column; gap: var(--space-xs); }
-.portfolio .pf-wave { display: grid; grid-template-columns: 200px 1fr 180px; gap: var(--space-sm); align-items: center; font-size: var(--text-sm); }
-.portfolio .pf-bar { display: flex; height: 10px; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius-full); overflow: hidden; }
-.portfolio .pf-done { background: var(--ok-fg); }
-.portfolio .pf-blocked { background: var(--critical-fg); }
-.portfolio .gantt text { fill: var(--text); font: 12px var(--font); }
-.portfolio .gantt .tick line { stroke: var(--border); }
-.portfolio .gantt .tick text { fill: var(--muted); }
-.portfolio .gantt .bar-fill { fill: var(--primary); }
-.portfolio .gantt .bar-milestone { fill: var(--running-fg); }
-.portfolio .gantt .bar.critical .bar-fill, .portfolio .gantt .bar.critical .bar-milestone { stroke: var(--critical-fg); stroke-width: 3; }
-.portfolio .gantt .bar.critical .bar-label { font-weight: 700; }
-.portfolio .gantt .bar-slip { fill: var(--critical-fg); }
-.portfolio .gantt .edge { fill: none; stroke: var(--muted); stroke-width: 1.5; }
-.portfolio .gantt .edge-head { fill: var(--muted); }
-.portfolio .gantt .today line { stroke: var(--critical-fg); stroke-width: 2; stroke-dasharray: 5 3; }
-.portfolio .gantt .today text { fill: var(--critical-fg); font-weight: 600; }
+/* room under the last block, so the floating assistant button rests on nothing at the end of the scroll */
+.portfolio { padding-bottom: 32px; }
+.portfolio .card-flush > .filter-bar { padding: 14px 16px; border-bottom: 1px solid var(--line); }
+.portfolio .filter-bar .note { font-weight: 400; }
+.portfolio .pf-source .code-block { max-width: 560px; }
+
+/* ---- the table of epics ---- */
+.pf-table { table-layout: fixed; }
+.pf-table .col-progress { width: 22%; }
+.pf-table .col-dates { width: 15%; }
+.pf-table .col-health { width: 24%; }
+.pf-table .pf-row > td { font-size: 12px; }
+.pf-table tbody tr.pf-open td, .pf-table tbody tr.pf-open:hover td { padding: 12px 16px 14px 68px; background: var(--surface-2); }
+.pf-epic { display: grid; grid-template-columns: 24px 20px minmax(0, 1fr); gap: 6px; align-items: start; }
+.pf-caret {
+  width: 24px; height: 24px; padding: 0; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted);
+  font-size: 12px; font-weight: 700; cursor: pointer;
+}
+.pf-caret:hover:not(:disabled) { background: var(--track); }
+.pf-caret:disabled { opacity: 0.4; cursor: default; }
+.pf-rank { padding-top: 4px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.pf-name { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pf-epic .pf-name a { font-size: 13px; font-weight: 700; text-decoration: none; }
+.pf-meta { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; font-size: 11px; color: var(--muted); }
+.pf-progress { display: flex; flex-direction: column; gap: 4px; }
+.pf-dates .num { display: inline-block; }
+.pf-detail { display: flex; flex-direction: column; gap: 10px; font-size: 12px; }
+.pf-detail ul { margin: 4px 0 0; padding: 0; list-style: none; }
+.pf-detail ul.pf-waves { display: flex; flex-direction: column; gap: 6px; margin: 0; }
+.pf-wave { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 2fr) 150px; gap: 12px; align-items: center; }
+.pf-mix { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.pf-legend { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 10px 16px; border-top: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+.pf-legend span { display: inline-flex; gap: 5px; align-items: center; }
+.swatch { flex: none; display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
+.swatch-done { background: var(--fill-ok); }
+.swatch-building { background: var(--primary); }
+.swatch-open { background: var(--accent-pale); }
+.swatch-blocked { background: var(--fill-critical); }
+.swatch-epic-done, .swatch-epic-rest { width: 22px; height: 8px; }
+.swatch-epic-done { background: var(--primary); }
+.swatch-target { width: 8px; height: 8px; background: var(--text); transform: rotate(45deg); }
+
+/* ---- the Gantt: the row heights here are the ones gantt.js draws (SIZE) ---- */
+.gantt-frame { display: flex; min-width: 0; }
+.gantt-names { flex: 0 0 clamp(220px, 34%, 340px); min-width: 0; padding-bottom: 8px; border-right: 1px solid var(--line); }
+.gantt-names-head { box-sizing: border-box; display: flex; align-items: flex-end; height: 54px; padding: 0 16px 8px; border-bottom: 1px solid var(--line); background: var(--surface-2); font-size: 11px; font-weight: 700; color: var(--muted); }
+.gantt-name { box-sizing: border-box; display: flex; gap: 8px; align-items: center; height: 38px; padding: 0 10px 0 38px; overflow: hidden; border-bottom: 1px solid var(--line); line-height: 1.3; }
+.gantt-name .pf-name { flex: 1; gap: 0; }
+.gantt-name a, .gantt-name strong { overflow: hidden; font-size: 12px; text-decoration: none; text-overflow: ellipsis; white-space: nowrap; }
+.gantt-name .note { font-size: 11px; }
+.gantt-name-tall { height: 52px; }
+.gantt-name-epic { height: 44px; padding-left: 8px; gap: 6px; background: var(--surface-2); }
+.gantt-name-epic a, .gantt-name-epic strong { font-weight: 700; }
+.portfolio .graph-scroll { flex: 1; min-width: 0; overflow-x: auto; }
+.gantt { display: block; }
+.gantt text { fill: var(--text); font: 700 11px var(--font); }
+.gantt .head-band, .gantt .epic-band { fill: var(--surface-2); }
+.gantt .rule, .gantt .tick line { stroke: var(--line); }
+.gantt .tick text { fill: var(--muted); font-weight: 600; }
+.gantt .tick-month text { fill: var(--text); font-weight: 700; }
+/* a bar takes the same fill as the swatch of its state; the word inside takes the ink that reads on that fill */
+.gantt .state-done .bar-shape { fill: var(--fill-ok); }
+.gantt .state-done .bar-inside { fill: var(--chrome); }
+.gantt .state-building .bar-shape { fill: var(--primary); }
+.gantt .state-building .bar-inside { fill: var(--on-primary); }
+.gantt .state-blocked .bar-shape { fill: var(--fill-critical); }
+.gantt .state-open .bar-shape { fill: var(--accent-pale); }
+.gantt .critical .bar-shape, .gantt .epic-bar.critical .epic-track { stroke: var(--text); stroke-width: 2.5; }
+.gantt .epic-track, .swatch-epic-rest { fill: var(--design-content-pressed); background: var(--design-content-pressed); }
+:root[data-theme="dark"] .gantt .epic-track, :root[data-theme="dark"] .swatch-epic-rest { fill: var(--design-content-dark-track); background: var(--design-content-dark-track); }
+.gantt .epic-done { fill: var(--primary); }
+.gantt .target { fill: var(--text); stroke: var(--surface); stroke-width: 1.5; }
+.gantt .edge { fill: none; stroke: var(--control); stroke-width: 1.5; }
+.gantt .edge-head { fill: var(--control); }
+.gantt .today line { stroke: var(--primary); stroke-width: 2; }
+.gantt .today text { fill: var(--accent-ink); }
+.portfolio .kpi-text { overflow-wrap: anywhere; }
+.pf-undated { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-size: 12px; }
