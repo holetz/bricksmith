@@ -6,17 +6,17 @@
     "colorMeta": {
       "primary": {
         "role": "primary",
-        "displayName": "Deep teal",
-        "canonical": "oklch(49% 0.09 185)",
+        "displayName": "Working blue",
+        "canonical": "oklch(49% 0.21 264)",
         "tonalRamp": [
-          "#042F2E",
-          "#134E4A",
-          "#115E59",
-          "#0F766E",
-          "#0D9488",
-          "#14B8A6",
-          "#5EEAD4",
-          "#CCFBF1"
+          "#0F2357",
+          "#1A3C96",
+          "#1F49B6",
+          "#2456D6",
+          "#5078E0",
+          "#7AA2FF",
+          "#B0C2F0",
+          "#D8E1F8"
         ]
       },
       "on-primary": {
@@ -34,59 +34,59 @@
         ]
       },
       "secondary": {
-        "canonical": "#CCFBEF",
+        "canonical": "#D8E1F8",
         "displayName": "Secondary",
         "tonalRamp": [
-          "#3D4B48",
-          "#667E78",
-          "#8FB0A7",
-          "#B8E2D7",
-          "#D1FBF1",
-          "#DBFCF4",
-          "#E6FDF7",
-          "#FAFFFD"
+          "#41444A",
+          "#6C707C",
+          "#979EAE",
+          "#C2CADF",
+          "#DCE4F9",
+          "#E4EAFA",
+          "#ECF0FC",
+          "#FBFCFE"
         ]
       },
       "on-secondary": {
-        "canonical": "#042F2E",
+        "canonical": "#1F49B6",
         "displayName": "On Secondary",
         "tonalRamp": [
-          "#010E0E",
-          "#021817",
-          "#032120",
-          "#042A29",
-          "#1D4443",
-          "#4F6D6D",
-          "#829796",
-          "#E6EAEA"
+          "#091637",
+          "#10245B",
+          "#16337F",
+          "#1C42A4",
+          "#355BBD",
+          "#6280CC",
+          "#8FA4DA",
+          "#E9EDF8"
         ]
       },
       "surface": {
-        "canonical": "#FAFAF9",
+        "canonical": "#FFFFFF",
         "displayName": "Surface",
         "tonalRamp": [
-          "#4B4B4B",
-          "#7D7D7C",
-          "#AFAFAE",
-          "#E1E1E0",
-          "#FAFAFA",
-          "#FCFCFB",
-          "#FCFCFC",
-          "#FEFEFE"
+          "#4C4C4C",
+          "#808080",
+          "#B2B2B2",
+          "#E6E6E6",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF",
+          "#FFFFFF"
         ]
       },
       "on-surface": {
-        "canonical": "#1C1917",
+        "canonical": "#272525",
         "displayName": "On Surface",
         "tonalRamp": [
-          "#080807",
-          "#0E0C0C",
-          "#141210",
-          "#191615",
-          "#33302E",
-          "#605E5D",
-          "#8E8C8B",
-          "#E8E8E8"
+          "#0C0B0B",
+          "#141212",
+          "#1B1A1A",
+          "#232121",
+          "#3D3B3B",
+          "#686666",
+          "#939292",
+          "#E9E9E9"
         ]
       }
     },
@@ -136,7 +136,7 @@
       "refersTo": "button-primary",
       "description": "The single high-salience action.",
       "html": "<button class=\"ds-button\">Continue</button>",
-      "css": ".ds-button { background: #0F766E; color: #FFFFFF; font: inherit; font-weight: 600; padding: 8px 24px; border: 0; border-radius: 4px; cursor: pointer; transition: 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms; } .ds-button:hover { background: #CCFBEF; color: #042F2E; } .ds-button:active { transform: translateY(1px); } .ds-button:focus-visible { outline: 1px solid #0F766E; outline-offset: 4px; }"
+      "css": ".ds-button { background: #2456D6; color: #FFFFFF; font: inherit; font-weight: 600; padding: 8px 24px; border: 0; border-radius: 4px; cursor: pointer; transition: 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms; } .ds-button:hover { background: #D8E1F8; color: #1F49B6; } .ds-button:active { transform: translateY(1px); } .ds-button:focus-visible { outline: 1px solid #2456D6; outline-offset: 4px; }"
     },
     {
       "name": "Input",
@@ -144,7 +144,7 @@
       "refersTo": "input",
       "description": "A quiet text field with an explicit label.",
       "html": "<label class=\"ds-field\">Name<input value=\"Ada\"></label>",
-      "css": ".ds-field { display: grid; gap: 4px; color: #1C1917; } .ds-field input { padding: 8px 16px; background: #FAFAF9; color: inherit; border: 1px solid currentColor; border-radius: 4px; transition: border-color 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms; } .ds-field input:hover { border-color: #0F766E; } .ds-field input:focus-visible { outline: 1px solid #0F766E; outline-offset: 4px; }"
+      "css": ".ds-field { display: grid; gap: 4px; color: #272525; } .ds-field input { padding: 8px 16px; background: #FFFFFF; color: inherit; border: 1px solid currentColor; border-radius: 4px; transition: border-color 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms; } .ds-field input:hover { border-color: #2456D6; } .ds-field input:focus-visible { outline: 1px solid #2456D6; outline-offset: 4px; }"
     },
     {
       "name": "Navigation",
@@ -152,7 +152,7 @@
       "refersTo": "navigation",
       "description": "A compact landmark with one active destination.",
       "html": "<nav class=\"ds-nav\" aria-label=\"Primary\"><a aria-current=\"page\" href=\"#\">Overview</a><a href=\"#\">Evidence</a></nav>",
-      "css": ".ds-nav { display: flex; gap: 24px; padding: 16px 24px; background: #FAFAF9; } .ds-nav a { color: #1C1917; transition: color 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms; } .ds-nav a:hover, .ds-nav [aria-current] { color: #0F766E; } .ds-nav a:focus-visible { outline: 1px solid #0F766E; outline-offset: 4px; }"
+      "css": ".ds-nav { display: flex; gap: 24px; padding: 16px 24px; background: #FFFFFF; } .ds-nav a { color: #272525; transition: color 200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms; } .ds-nav a:hover, .ds-nav [aria-current] { color: #2456D6; } .ds-nav a:focus-visible { outline: 1px solid #2456D6; outline-offset: 4px; }"
     },
     {
       "name": "Chip",
@@ -160,7 +160,7 @@
       "refersTo": "chip",
       "description": "Short categorical metadata, never a primary action.",
       "html": "<span class=\"ds-chip\">Verified</span>",
-      "css": ".ds-chip { display: inline-flex; padding: 4px 8px; color: #042F2E; background: #CCFBEF; border-radius: 999px; font-weight: 600; }"
+      "css": ".ds-chip { display: inline-flex; padding: 4px 8px; color: #1F49B6; background: #D8E1F8; border-radius: 999px; font-weight: 600; }"
     },
     {
       "name": "Card",
@@ -168,7 +168,7 @@
       "refersTo": "card",
       "description": "A grouped unit with restrained depth.",
       "html": "<article class=\"ds-card\"><h3>Finding</h3><p>Evidence and consequence stay together.</p></article>",
-      "css": ".ds-card { padding: 24px; color: #1C1917; background: #FAFAF9; border-radius: 8px; box-shadow: 0px 4px 24px 0px rgb(0 0 0 / 0.12); }"
+      "css": ".ds-card { padding: 24px; color: #272525; background: #FFFFFF; border-radius: 8px; box-shadow: 0px 4px 24px 0px rgb(0 0 0 / 0.12); }"
     },
     {
       "name": "Eyebrow",
@@ -176,7 +176,7 @@
       "refersTo": "eyebrow",
       "description": "Editorial pre-heading for context, not decoration.",
       "html": "<p class=\"ds-eyebrow\">Section 01</p>",
-      "css": ".ds-eyebrow { margin: 0 0 8px; color: #0F766E; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }"
+      "css": ".ds-eyebrow { margin: 0 0 8px; color: #2456D6; font-size: 12px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }"
     },
     {
       "name": "Rule",
@@ -184,7 +184,7 @@
       "refersTo": "rule",
       "description": "A single structural thread between editorial blocks.",
       "html": "<hr class=\"ds-rule\">",
-      "css": ".ds-rule { width: 100%; border: 0; border-top: 2px solid #0F766E; }"
+      "css": ".ds-rule { width: 100%; border: 0; border-top: 2px solid #2456D6; }"
     },
     {
       "name": "Frame",
@@ -192,7 +192,7 @@
       "refersTo": "frame",
       "description": "The bounded editorial canvas used by documents and decks.",
       "html": "<section class=\"ds-frame\"><p>Deliberate content.</p></section>",
-      "css": ".ds-frame { max-width: 72rem; margin-inline: auto; padding: 48px 24px; color: #1C1917; background: #FAFAF9; }"
+      "css": ".ds-frame { max-width: 72rem; margin-inline: auto; padding: 48px 24px; color: #272525; background: #FFFFFF; }"
     }
   ],
   "narrative": {

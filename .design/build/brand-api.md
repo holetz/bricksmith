@@ -4,18 +4,19 @@
 
 | Token | Type | Portable value | Description |
 | --- | --- | --- | --- |
-| `colors.primary` | `color` | `#0F766E` | The single accent for primary action and emphasis. |
+| `colors.primary` | `color` | `#2456D6` | The single accent for primary action and emphasis. |
 | `colors.on-primary` | `color` | `#FFFFFF` | Foreground on the primary accent. |
-| `colors.secondary` | `color` | `#CCFBEF` | A quiet support surface for tags and secondary emphasis. |
-| `colors.on-secondary` | `color` | `#042F2E` | Foreground on secondary surfaces. |
-| `colors.surface` | `color` | `#FAFAF9` | The primary page and component surface. |
-| `colors.on-surface` | `color` | `#1C1917` | The primary readable ink. |
+| `colors.secondary` | `color` | `#D8E1F8` | A quiet support surface for tags and secondary emphasis. |
+| `colors.on-secondary` | `color` | `#1F49B6` | Foreground on secondary surfaces. |
+| `colors.surface` | `color` | `#FFFFFF` | The primary page and component surface. |
+| `colors.on-surface` | `color` | `#272525` | The primary readable ink. |
 | `typography.display` | `typography` | `{"fontFamily":"Montserrat","fontSize":{"value":48,"unit":"px"},"fontWeight":700,"letterSpacing":{"value":-1,"unit":"px"},"lineHeight":1.1}` | Editorial display voice for high-salience titles. |
 | `typography.body` | `typography` | `{"fontFamily":"Montserrat","fontSize":{"value":16,"unit":"px"},"fontWeight":400,"letterSpacing":{"value":0,"unit":"px"},"lineHeight":1.6}` | Readable body copy across media. |
 | `typography.label` | `typography` | `{"fontFamily":"Montserrat","fontSize":{"value":12,"unit":"px"},"fontWeight":600,"letterSpacing":{"value":1,"unit":"px"},"lineHeight":1.2}` | Compact labels, buttons, and navigation. |
 | `rounded.sm` | `dimension` | `4px` | Controls and compact surfaces. |
 | `rounded.md` | `dimension` | `8px` | Cards and larger surfaces. |
 | `rounded.full` | `dimension` | `999px` | Pills and circular affordances. |
+| `rounded.lg` | `dimension` | `12px` | Cards and tables of the application. |
 | `spacing.xs` | `dimension` | `4px` |  |
 | `spacing.sm` | `dimension` | `8px` |  |
 | `spacing.md` | `dimension` | `16px` |  |
@@ -29,3 +30,74 @@
 | `motion.standard` | `transition` | `200ms cubic-bezier(0.4, 0, 0.2, 1) 0ms` | Default state transition without bounce. |
 | `breakpoints.sm` | `dimension` | `640px` |  |
 | `breakpoints.lg` | `dimension` | `1024px` |  |
+| `frame.background` | `color` | `#272525` | Top bar and side navigation. |
+| `frame.active` | `color` | `#3D3B38` |  |
+| `frame.field` | `color` | `#33312F` |  |
+| `frame.line` | `color` | `#5A5A57` |  |
+| `frame.text` | `color` | `#E6E6E6` |  |
+| `frame.muted` | `color` | `#BFBFBF` |  |
+| `frame.faint` | `color` | `#A6A6A6` |  |
+| `frame.count` | `color` | `#4A4846` |  |
+| `frame.accent` | `color` | `#7AA2FF` | The accent on graphite: the active icon and what waits for a person. |
+| `frame.on-accent` | `color` | `#272525` |  |
+| `content.background` | `color` | `#F2F2F2` |  |
+| `content.card` | `color` | `#FFFFFF` |  |
+| `content.card-head` | `color` | `#F7F7F7` |  |
+| `content.border` | `color` | `#D9D9D9` |  |
+| `content.line` | `color` | `#E7E6E6` |  |
+| `content.control` | `color` | `#808080` |  |
+| `content.text` | `color` | `#272525` |  |
+| `content.muted` | `color` | `#525252` |  |
+| `content.track` | `color` | `#E7E6E6` |  |
+| `content.pressed` | `color` | `#40403E` |  |
+| `content.on-pressed` | `color` | `#FFFFFF` |  |
+| `content.accent-ink` | `color` | `#2456D6` |  |
+| `content.accent-soft` | `color` | `#D8E1F8` |  |
+| `content.on-accent-soft` | `color` | `#1F49B6` |  |
+| `content.accent-pale` | `color` | `#B0C2F0` |  |
+| `content.focus` | `color` | `#2456D6` |  |
+| `content.ok-soft` | `color` | `#E3F0DE` |  |
+| `content.on-ok-soft` | `color` | `#2F5D22` |  |
+| `content.attention-soft` | `color` | `#FDF1D0` |  |
+| `content.on-attention-soft` | `color` | `#6B4E00` |  |
+| `content.critical-soft` | `color` | `#F6D6D6` |  |
+| `content.on-critical-soft` | `color` | `#8A0000` |  |
+| `content.ok` | `color` | `#6DB356` |  |
+| `content.attention` | `color` | `#D9A420` |  |
+| `content.critical` | `color` | `#C00000` |  |
+| `content-dark.background` | `color` | `#333333` |  |
+| `content-dark.card` | `color` | `#3D3D3D` |  |
+| `content-dark.card-head` | `color` | `#454545` |  |
+| `content-dark.border` | `color` | `#5A5A5A` |  |
+| `content-dark.line` | `color` | `#525252` |  |
+| `content-dark.control` | `color` | `#8F8F8F` |  |
+| `content-dark.text` | `color` | `#FFFFFF` |  |
+| `content-dark.muted` | `color` | `#D9D9D9` |  |
+| `content-dark.track` | `color` | `#5A5A5A` |  |
+| `content-dark.pressed` | `color` | `#E6E6E6` |  |
+| `content-dark.on-pressed` | `color` | `#272525` |  |
+| `content-dark.accent-ink` | `color` | `#9DB8FF` |  |
+| `content-dark.accent-soft` | `color` | `#374363` |  |
+| `content-dark.on-accent-soft` | `color` | `#B4C6F3` |  |
+| `content-dark.accent-pale` | `color` | `#4D66A3` |  |
+| `content-dark.focus` | `color` | `#9DB8FF` |  |
+| `content-dark.ok-soft` | `color` | `#2F4A27` |  |
+| `content-dark.on-ok-soft` | `color` | `#CDEAC2` |  |
+| `content-dark.attention-soft` | `color` | `#574411` |  |
+| `content-dark.on-attention-soft` | `color` | `#FBE6AB` |  |
+| `content-dark.critical-soft` | `color` | `#5F2222` |  |
+| `content-dark.on-critical-soft` | `color` | `#FFD3D3` |  |
+| `content-dark.ok` | `color` | `#6DB356` |  |
+| `content-dark.attention` | `color` | `#D9A420` |  |
+| `content-dark.critical` | `color` | `#E05555` |  |
+| `frame-size.bar` | `dimension` | `48px` | Height of the top bar. |
+| `frame-size.side` | `dimension` | `212px` | Width of the side navigation. |
+| `frame-size.gap` | `dimension` | `8px` | Margin of the content panel. |
+| `frame-size.radius` | `dimension` | `10px` | Corner of the content panel. |
+| `text-size.tag` | `dimension` | `11px` |  |
+| `text-size.support` | `dimension` | `12px` |  |
+| `text-size.body` | `dimension` | `13px` |  |
+| `text-size.lead` | `dimension` | `14px` |  |
+| `text-size.section` | `dimension` | `16px` |  |
+| `text-size.figure` | `dimension` | `26px` |  |
+| `text-size.title` | `dimension` | `28px` |  |

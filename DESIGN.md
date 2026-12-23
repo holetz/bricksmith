@@ -5,12 +5,12 @@ version: "alpha"
 name: "Project Design System"
 description: "A restrained, accessible system whose exact values have one source."
 colors:
-  primary: "#0F766E"
+  primary: "#2456D6"
   on-primary: "#FFFFFF"
-  secondary: "#CCFBEF"
-  on-secondary: "#042F2E"
-  surface: "#FAFAF9"
-  on-surface: "#1C1917"
+  secondary: "#D8E1F8"
+  on-secondary: "#1F49B6"
+  surface: "#FFFFFF"
+  on-surface: "#272525"
 typography:
   display:
     fontFamily: "Montserrat"
@@ -34,6 +34,7 @@ rounded:
   sm: "4px"
   md: "8px"
   full: "999px"
+  lg: "12px"
 spacing:
   xs: "4px"
   sm: "8px"
