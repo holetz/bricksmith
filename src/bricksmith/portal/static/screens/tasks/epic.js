@@ -103,7 +103,7 @@ function EpicGraph({ epic, waves }) {
   waves.forEach((wave, col) => wave.members.forEach((m, row) => {
     place[m.label] = { x: col * (NODE.w + NODE.gx) + 8, y: NODE.top + row * (NODE.h + NODE.gy) };
   }));
-  const width = waves.length * (NODE.w + NODE.gx) - NODE.gx + 16;
+  const width = waves.length * (NODE.w + NODE.gx) - NODE.gx + 44; // room for an edge that bends past the last wave
   const height = NODE.top + Math.max(1, ...waves.map((w) => w.members.length)) * (NODE.h + NODE.gy);
   return html`<div class="scroll-x"><svg class="epic-graph" data-test="epic-graph" viewBox=${`0 0 ${width} ${height}`} width=${width} height=${height}
       role="img" aria-label=${`Dependency graph of epic ${epic.id}`}>
@@ -114,8 +114,9 @@ function EpicGraph({ epic, waves }) {
       const a = place[e.from], b = place[e.to];
       const x1 = a.x + NODE.w, y1 = a.y + NODE.h / 2, x2 = b.x, y2 = b.y + NODE.h / 2;
       const mid = (x1 + x2) / 2;
-      return html`<path class="edge" data-edge=${`${e.from}->${e.to}`} marker-end="url(#arrow)"
-        d=${`M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 2},${y2}`} />`;
+      // Within one wave the edge bends round the right side, or the nodes would cover it.
+      const d = a.x === b.x ? `M${x1},${y1} C${x1 + 40},${y1} ${x1 + 40},${y2} ${x1 + 2},${y2}` : `M${x1},${y1} C${mid},${y1} ${mid},${y2} ${x2 - 2},${y2}`;
+      return html`<path class="edge" data-edge=${`${e.from}->${e.to}`} marker-end="url(#arrow)" d=${d} />`;
     })}
     ${epic.members.map((m) => {
       const p = place[m.label];
