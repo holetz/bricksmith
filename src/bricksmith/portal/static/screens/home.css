@@ -1,13 +1,41 @@
 /* The home screen's own rules, linked by home.js (the portal's content security policy allows no inline style). */
-.home section + section { margin-top: var(--space-md); }
-.home h2 { font-size: var(--text-md, 1.1rem); margin: 0 0 var(--space-sm); }
-.home .home-cards { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-sm); grid-template-columns: repeat(auto-fill, minmax(16rem, 1fr)); }
-.home .home-card { border: 1px solid var(--border); border-radius: 6px; padding: var(--space-sm); display: flex; flex-direction: column; gap: var(--space-xs); }
-.home .home-card a.title { font-weight: 600; color: var(--text); text-decoration: none; }
-.home .home-card .line, .home .home-card .source, .home .note { color: var(--muted); font-size: var(--text-sm); }
-.home .filters { margin-bottom: var(--space-sm); }
-.home .queue, .home .failures { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: var(--space-xs); }
-.home .queue li, .home .failures li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); border-bottom: 1px solid var(--border); padding: var(--space-xs) 0; }
-.home .queue .title, .home .failures .title { flex: 1; min-width: 12rem; color: var(--text); }
-.home .queue .panel-tag { color: var(--muted); font-size: var(--text-sm); }
-.home .action-error { color: var(--critical-fg); font-size: var(--text-sm); }
+.home { display: flex; flex-direction: column; gap: 22px; min-width: 0; }
+.home .page-head { margin-top: 6px; }
+.home .segmented { gap: 2px; padding: 3px; }
+.home .segmented button { min-height: 28px; padding: 0 12px; border-radius: 6px; }
+
+/* key figures: label, figure, explanation and source, stacked */
+.home .kpi-row { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 14px; }
+.home .kpi { gap: 6px; padding: 16px; }
+.home .kpi-label { font-weight: 700; }
+.home .kpi-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; min-height: 38px; }
+.home .kpi-value { display: inline-flex; align-items: center; min-height: 38px; font-size: 30px; }
+.home .kpi-value .state { font-size: 11px; line-height: 1.45; }
+.home .kpi-unit { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 600; }
+
+/* the queue beside the failures */
+.home .split { gap: 18px; }
+.home .split-side { flex-basis: 340px; }
+.home .split-side > .card { gap: 12px; padding: 16px 20px; }
+.home h2 { font-size: 17px; }
+.home .card-flush > .card-head { align-items: center; padding: 12px 20px; }
+.home .card-head .note { margin-left: auto; }
+.home .card-head .end { margin-left: 0; }
+.home .card-head select { min-height: 30px; font-size: 12px; }
+.home .queue, .home .failures { list-style: none; margin: 0; padding: 0; }
+.home .queue li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 14px; padding: 13px 20px; border-bottom: 1px solid var(--line); }
+.home .queue li:last-child { border-bottom: 0; }
+.home .queue .tag { flex: none; justify-content: center; width: 92px; padding: 3px 8px; overflow: hidden; text-overflow: ellipsis; }
+.home .row-text { display: flex; flex: 1; flex-direction: column; gap: 2px; min-width: 0; }
+.home .queue .row-text { flex-basis: 12rem; }
+.home .title { color: var(--text); font-weight: 600; text-decoration: none; }
+.home .title:hover { text-decoration: underline; }
+.home .queue .title { font-size: 14px; }
+.home .context, .home .age, .home .at { color: var(--muted); font-size: 12px; }
+.home .age { white-space: nowrap; }
+.home .act { border-color: var(--primary); font-weight: 700; }
+.home .action-error { flex-basis: 100%; color: var(--critical-fg); font-size: var(--text-sm); }
+.home .failures { display: flex; flex-direction: column; gap: 12px; }
+.home .failures li { display: flex; gap: 12px; line-height: 1.4; }
+.home .failures .at { flex: none; width: 44px; font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.home .failures .dot { width: 10px; height: 10px; margin-top: 4px; }
