@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from bricksmith.portal.panel import PortalContext, Read
 
 TABLE = "sessions"
+#: The name a person knows each source by.
+NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
 _KEYS = ("claude_home", "opencode_db", "opencode_url", "active_seconds")
 
 
@@ -66,13 +68,17 @@ class Sessions(Panel):
         return None
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Report ``running`` while a session is active, else ``ok``."""
+        """Report ``running`` while a session is active, else ``unknown`` when something was not read, else ``ok``."""
         scanned = read_all(ctx)
         found = scanned.sessions
         active = sum(1 for s in found if s.state == "active")
-        text = f"{active} active of {len(found)} sessions"
+        text = f"{active} active of {'the ' if scanned.unread else ''}{len(found)} sessions"
+        text += " read" if scanned.unread else ""
+        text = "no session read" if scanned.partial and not found else text
+        text += "".join(f" · {NAMES.get(u.source, u.source)} could not be read" for u in scanned.unread)
         text += f" · {scanned.skipped} unreadable skipped" if scanned.skipped else ""
-        return Summary("running" if active else "ok", text=text, source=self.source)
+        state = "running" if active else "unknown" if scanned.partial else "ok"
+        return Summary(state, text=text, source=self.source)
 
     def reads(self) -> Mapping[str, Read]:
         """One read, ``list``."""
@@ -80,13 +86,16 @@ class Sessions(Panel):
 
     @staticmethod
     def list(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
-        """Return the sessions, the count per state and how many unreadable sources were skipped."""
+        """Return the sessions, the count per state, the sources not read and how many entries were skipped."""
         found = read_all(ctx)
         counts = {state: sum(1 for s in found.sessions if s.state == state) for state in ("active", "idle", "ended")}
         return {
             "sessions": [s.payload() for s in found.sessions],
             "counts": counts,
             "skipped": found.skipped,
+            "unread": [
+                {"source": u.source, "title": NAMES.get(u.source, u.source), "reason": u.reason} for u in found.unread
+            ],
             "roots": [str(r) for r in roots(ctx.project)],
         }
 

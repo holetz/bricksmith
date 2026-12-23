@@ -12,8 +12,12 @@
 .home .kpi-value { display: inline-flex; align-items: center; min-height: 38px; font-size: 30px; }
 .home .kpi-value .state { font-size: 11px; line-height: 1.45; }
 .home .kpi-unit { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-size: 13px; font-weight: 600; }
+.home .others { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; margin-top: 12px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.home .others strong { color: var(--text); }
+.home .others a { color: var(--text); }
 
 /* the queue beside the failures */
+.home .card-flush > .notice { margin: 12px 20px; }
 .home .split { gap: 18px; }
 .home .split-side { flex-basis: 340px; }
 .home .split-side > .card { gap: 12px; padding: 16px 20px; }

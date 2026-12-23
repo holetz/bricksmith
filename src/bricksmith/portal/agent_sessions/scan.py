@@ -39,13 +39,13 @@ def under(directory: str, root_list: Sequence[Path]) -> bool:
 
 
 def scan(sources: Iterable[Source], root_list: Sequence[Path]) -> Scan:
-    """Read every present source; a source that raises counts as one skipped; newest activity first."""
+    """Read every present source; a source that raises is named as unread; newest activity first."""
     result = Scan()
     for source in sources:
         try:
             if source.exists():
                 result.extend(source.read(root_list))
-        except Exception:  # noqa: BLE001 - one source failing never hides the other
-            result.skipped += 1
+        except Exception as error:  # noqa: BLE001 - one source failing never hides the other
+            result.failed(source.name, error)
     result.sessions.sort(key=lambda s: (-s.last_activity, s.id))
     return result

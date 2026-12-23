@@ -62,16 +62,24 @@ class Claude:
         """Return whether the home has a ``projects`` directory."""
         return (self.home / "projects").is_dir()
 
-    def _live(self) -> dict[str, str]:
+    def _files(self, folder: Path, suffix: str, result: Scan) -> list[Path]:
+        """Return the folder's files by name; one that is not there has none, one that cannot be listed is unread."""
+        try:
+            return sorted(f for f in folder.iterdir() if f.suffix == suffix)
+        except (FileNotFoundError, NotADirectoryError):
+            return []
+        except OSError as error:
+            result.failed(self.name, error)
+            return []
+
+    def _live(self, result: Scan) -> dict[str, str]:
         """Return the live sessions' ids with their status, for processes still running."""
         live: dict[str, str] = {}
-        folder = self.home / "sessions"
-        if not folder.is_dir():
-            return live
-        for file in folder.glob("*.json"):
+        for file in self._files(self.home / "sessions", ".json", result):
             try:
                 data = json.loads(file.read_text(encoding="utf-8"))
             except (OSError, ValueError):
+                result.skipped += 1  # a session it names would read as ended
                 continue
             if isinstance(data, dict) and isinstance(data.get("sessionId"), str) and _alive(data.get("pid")):
                 live[data["sessionId"]] = str(data.get("status", ""))
@@ -79,12 +87,10 @@ class Claude:
 
     def read(self, roots: Sequence[Path]) -> Scan:
         """Return the sessions of every root's transcript directory, whose ``cwd`` is under a root."""
-        result, live = Scan(), self._live()
+        result = Scan()
+        live = self._live(result)
         for root in roots:
-            folder = self.home / "projects" / encode(root)
-            if not folder.is_dir():
-                continue
-            for file in sorted(folder.glob("*.jsonl")):
+            for file in self._files(self.home / "projects" / encode(root), ".jsonl", result):
                 session = self._session(file, roots, live, result)
                 if session is not None:
                     result.sessions.append(session)
