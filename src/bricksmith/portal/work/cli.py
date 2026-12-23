@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from bricksmith.portal.reasons import one_line
 from bricksmith.portal.work.models import (
     ActivityEvent,
     Epic,
@@ -22,17 +23,19 @@ from bricksmith.portal.work.models import (
     SpecDetail,
     SpecSummary,
     Task,
-    WaitingItem,
     WriteResult,
     as_str,
     claim_of,
     complexity_of,
     first_person,
     tags_of,
+    waiting_in,
 )
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping, Sequence
+
+    from bricksmith.portal.work.models import WaitingItem
 
 from bricksmith.portal.work.source import WorkConflictError, WorkError
 
@@ -229,29 +232,37 @@ class QuenchingCliSource:
         shown = self._read(["show", str(spec_id)], contract=False)
         ready = data.get("ready") or {}
         headings = [str(s["heading"]) for s in data.get("sections", []) if s.get("state") == "filled"]
+        bodies, unread = self._bodies(str(spec_id), headings)
         return SpecDetail(
             summary=summary,
             sections={s["heading"]: s["state"] for s in data.get("sections", [])},
             tasks=tuple(
-                Task(checked=str(t.get("state", " ")).strip().lower() == "x", text=str(t.get("text", "")))
+                Task(
+                    checked=str(t.get("state", " ")).strip().lower() == "x",
+                    text=str(t.get("text", "")),
+                    blocked=str(t.get("state", " ")).strip() == "!",
+                )
                 for t in shown.get("tasks", [])
             ),
             ready=bool(ready.get("ok")),
             missing=tuple(str(m) for m in ready.get("missing", [])),
             approved=bool(records.get("approved")),
-            bodies=self._bodies(str(spec_id), headings),
+            bodies=bodies,
             record_values={k: v for k, v in records.items() if v},
+            unread=unread,
         )
 
-    def _bodies(self, spec_id: str, headings: Sequence[str]) -> dict[str, str]:
-        """Read the filled sections' markdown in one call; a launcher that cannot answer leaves them out."""
+    def _bodies(self, spec_id: str, headings: Sequence[str]) -> tuple[dict[str, str], dict[str, str]]:
+        """Read the filled sections' markdown in one call; return it and the reason of each section left unread."""
         if not headings:
-            return {}
+            return {}, {}
+        reason = "the launcher did not answer this section"
         try:
             data = self._read(["section", spec_id, ",".join(headings)], contract=False)
-        except WorkError:
-            return {}
-        return {str(s["heading"]): str(s.get("body") or "").strip() for s in data.get("sections", [])}
+        except WorkError as error:
+            data, reason = {}, one_line(str(error))
+        bodies = {str(s["heading"]): str(s.get("body") or "").strip() for s in data.get("sections", [])}
+        return bodies, {h: reason for h in headings if not bodies.get(h)}
 
     def epics(self) -> list[SpecSummary]:
         """List the specs that compose others."""
@@ -297,9 +308,15 @@ class QuenchingCliSource:
         )
 
     def schedule(self) -> Schedule:
-        """Read the derived schedule."""
-        data = self._read(["schedule"], contract=False)
-        path = tuple(str(c) for c in data.get("criticalPath") or ())
+        """Read the dates of every open spec, and the critical path.
+
+        ``--all`` answers the specs without a dependency too, which the default leaves out. The path and the archived
+        specs still come from the default: over the whole store the path would follow work closed long ago.
+        """
+        linked = self._read(["schedule"], contract=False)
+        data = self._read(["schedule", "--all"], contract=False)
+        path = tuple(str(c) for c in linked.get("criticalPath") or ())
+        kept = {str(n.get("id")) for n in linked.get("nodes", [])}
         nodes = tuple(
             ScheduleNode(
                 id=str(n.get("id")),
@@ -313,20 +330,13 @@ class QuenchingCliSource:
                 slip_days=int(n.get("slipDays") or 0),
             )
             for n in data.get("nodes", [])
+            if str(n.get("phase") or "plans") != "archive" or str(n.get("id")) in kept
         )
         return Schedule(nodes=nodes, critical_path=path)
 
     def waiting(self) -> list[WaitingItem]:
         """List what needs a person."""
-        items: list[WaitingItem] = []
-        for s in self.specs():
-            if s.phase != "plans":
-                continue
-            if s.stage == "ready" and "spec:approved" not in s.records:
-                items.append(WaitingItem(s.id, "approval", "ready and not approved"))
-            elif s.stage == "blocked":
-                items.append(WaitingItem(s.id, "decision", "blocked and needs a decision"))
-        return items
+        return waiting_in(self.specs())
 
     def activity(self) -> list[ActivityEvent]:
         """Read recent store events."""

@@ -1,15 +1,18 @@
 // The epics of the tasks screen: the list, and one epic with its key figures, its waves as groups of one table, the
 // member in focus at the side and the graph of what waits on what.
 import {
-  html, useState, useRef, useLayoutEffect, useResource, ResourceView, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, plural, route,
+  html, useState, useRef, useLayoutEffect, useResource, ResourceView, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, Behind,
+  plural, route,
 } from "/static/js/kit.js";
 import { Markdown } from "./markdown.js";
-import { read, viewHref, StageTag, capital } from "./detail.js";
+import { read, viewHref, StageTag, NotRead, capital } from "./detail.js";
 
 export function EpicsView({ panel, tick }) {
   const epics = useResource(read("epics"), tick);
   return html`<${PageHead} panel=${panel} title="Epics" crumbs=${[{ text: "Board", href: viewHref("") }]} lead="Specs that list other specs as their members." />
-    <${ResourceView} resource=${epics} isEmpty=${(d) => !d.epics.length} empty="No epic in this store.">${(d) => html`<div class="stack" data-test="epics-view">
+    <${Behind} resources=${[epics]} />
+    <${ResourceView} resource=${epics} isEmpty=${(d) => !d.epics.length}
+      empty=${epics.error ? "There was no epic at the last read that answered." : "No epic in this store."}>${(d) => html`<div class="stack" data-test="epics-view">
       <${Card} flush><${Table} rows=${d.epics} rowKey=${(e) => e.id} caption="Epics" columns=${[
         { key: "title", label: "Epic", render: (e) => html`<a class="strong-link" href=${viewHref("epic:" + e.id)} data-epic=${e.id}>${e.title}</a>` },
         { key: "id", label: "Id", render: (e) => html`<code>${e.id}</code>` },
@@ -235,7 +238,11 @@ function EpicGraph({ epic, waves }) {
 const POINTS = 3; // the validation points shown; the rest is one line that counts them
 
 // What the epic is for, in the words of its own spec: the first paragraph of the proposal and the validation points.
-function Goal({ spec }) {
+function Goal({ resource }) {
+  const spec = resource.data;
+  if (!spec) return resource.error ? html`<${NotRead} what="The goal of this epic" reason=${resource.error.message} again=${resource.again} />` : null;
+  const unread = spec.sections.find((s) => ["Proposal", "Validation", "Problem"].includes(s.heading) && s.state === "unread");
+  if (unread) return html`<${NotRead} what="The goal of this epic" reason=${unread.reason} again=${resource.again} />`;
   const body = (heading) => (spec.sections.find((s) => s.heading === heading) || {}).body || "";
   const goal = (body("Proposal") || body("Problem")).trim().split(/\n\s*\n/)[0];
   const points = body("Validation").split("\n").filter((line) => line.startsWith("- "));
@@ -248,7 +255,7 @@ function Goal({ spec }) {
 // What the table marks as blocked, a wait on another spec included; the store's own count leaves those waits out.
 const blockedIn = (epic) => epic.members.filter((m) => kindOf(m) === "blocked").length;
 
-function Figures({ epic: e, waves }) {
+function Figures({ epic: e, waves, stale }) {
   const closed = waves.filter((w) => w.members.length && w.members.every((m) => m.done)).length;
   const waiting = e.members.filter((m) => m.waits);
   const { done, total, ready } = e.progress;
@@ -259,7 +266,7 @@ function Figures({ epic: e, waves }) {
     ${e.critical_path.length ? html`<${Kpi} label="Critical path" value=${plural(e.critical_path.length, "spec")} text=${e.critical_path.join(" → ")} />` : null}
     <div class=${"kpi" + (waiting.length ? " kpi-waits" : "")} data-test="epic-waits"><span class="kpi-label">Waiting for you</span>
       <span class="kpi-value">${plural(waiting.length, "decision")}</span>
-      <span class="kpi-text">${waiting.length ? waiting.map((m) => `#${m.spec} ${m.waits.kind}`).join(" · ") : "nothing waits"}</span></div><//>`;
+      <span class="kpi-text">${waiting.length ? waiting.map((m) => `#${m.spec} ${m.waits.kind}`).join(" · ") : stale ? "nothing waited at the last read that answered" : "nothing waits"}</span></div><//>`;
 }
 
 export function EpicView({ panel, id, tick }) {
@@ -275,15 +282,17 @@ export function EpicView({ panel, id, tick }) {
   const waves = wavesOf(e);
   const member = e.members.find((m) => m.label === picked) || e.members.find((m) => m.waits) || e.members.find((m) => !m.done) || e.members[0];
   return html`<div class="stack tasks-epic" data-test="epic-view">
-    <${PageHead} panel=${panel} title=${e.title} crumbs=${crumbs} lead=${`${plural(waves.length, "wave")} · ${plural(e.members.length, "spec")}`}
+    <${PageHead} panel=${panel} title=${e.title} crumbs=${crumbs} lead=${`${plural(waves.length, "wave")} · ${plural(e.members.length, "spec")} · ${e.health.reason}`}
       badges=${html`<span class="tag tag-kind tag-dark">EPIC · ${e.id}</span><${StageTag} stage=${e.stage} />
-        ${blockedIn(e) ? html`<${Tag} tone="attention">${blockedIn(e)} blocked<//>` : null}`}
+        <${Tag} tone=${e.health.tone} data-test="epic-health" data-health=${e.health.key}>${e.health.label}<//>
+        ${blockedIn(e) && e.health.key !== "blocked" ? html`<${Tag} tone="attention">${blockedIn(e)} blocked<//>` : null}`}
       actions=${html`${gantt ? html`<a class="btn" href=${route("portfolio", "gantt")}>Open the Gantt</a>` : null}
         <a class="btn" href=${viewHref("spec:" + e.id)}>Open the epic's spec</a>`} />
-    <${Figures} epic=${e} waves=${waves} />
+    <${Behind} resources=${[epic, spec]} />
+    <${Figures} epic=${e} waves=${waves} stale=${Boolean(epic.error)} />
     <${Split} label="Spec in focus" detail=${html`${member ? html`<${Focus} member=${member} epic=${e} gantt=${gantt} wave=${waves.find((w) => w.members.includes(member))} />` : null}
         <${CodeBlock} text=${e.cli} data-test="view-cli" />`}>
-      ${spec.data ? html`<${Goal} spec=${spec.data} />` : null}
+      <${Goal} resource=${spec} />
       <${Members} waves=${waves} focus=${member && member.label} setFocus=${setPicked} />
       <${Card} title="Dependencies" note="an arrow goes from a spec to what waits on it"><${EpicGraph} epic=${e} waves=${waves} /><//><//></div>`;
 }

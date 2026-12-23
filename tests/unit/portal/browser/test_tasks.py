@@ -6,6 +6,7 @@ import re
 import socket
 import threading
 from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -17,16 +18,27 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from bricksmith.portal.work.models import Epic, EpicMember, Progress
+from bricksmith.portal.work.models import Epic, EpicMember, Progress, SpecDetail
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
-from tests.unit.portal.test_portal_tasks import FakeWork
+from tests.unit.portal.test_portal_tasks import Dated, FakeWork
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
     from pathlib import Path
 
     from tests.fixtures.portal_browser import Page
+
+
+class Changing(Dated):
+    """The dated specs, with the sections ``lost`` unread until a test clears them."""
+
+    lost: tuple[str, ...] = ()
+
+    def spec(self, spec_id: str) -> SpecDetail:
+        found = super().spec(spec_id)
+        bodies = {h: b for h, b in found.bodies.items() if h not in self.lost}
+        return replace(found, bodies=bodies, unread=dict.fromkeys(self.lost, "launcher exceeded 30s"))
 
 
 class Point:
@@ -43,10 +55,10 @@ class TasksHarness(Harness):
     """The portal with only the tasks panel, over an in-memory work source."""
 
     def __init__(self, root: Path, *, read_only: bool = False) -> None:
-        self.work = FakeWork()
+        self.work = Changing()
         project = root / "demo-project"
         project.mkdir()
-        registry = Registry.load(builtins=(), plugins=[Point(Tasks(self.work))])  # type: ignore[arg-type]
+        registry = Registry.load(builtins=(), plugins=[Point(Tasks(self.work, today=lambda: date(2025, 3, 3)))])  # type: ignore[arg-type]
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -523,3 +535,82 @@ def test_every_view_passes_the_check_and_keeps_the_page_width(page: Page, view: 
         )
         assert over == [0, 0], width
     assert page.console == []
+
+
+@pytest.mark.parametrize(
+    ("view", "read", "there"),
+    [
+        ("board", "board", "[data-test=card]"),
+        ("spec%3A12", "spec", "[data-test=spec-title]"),
+        ("epics", "epics", "[data-epic='10']"),
+        ("epic%3A10", "epic", "[data-test=epic-waits]"),
+        ("decide", "decide", ".decide-item"),
+    ],
+)
+def test_a_refresh_that_fails_says_that_the_view_is_old(page: Page, view: str, read: str, there: str) -> None:
+    page.sign_in(f"#/tasks/{view}")
+    expect(page.page.locator(there).first).to_be_visible()
+    expect(page.page.locator("[data-test=behind]")).to_have_count(0)
+    url = re.compile(rf"/api/panels/tasks/{read}(\?|$)")
+    page.page.route(url, lambda r: r.fulfill(status=503, body='{"error": "no answer"}'))
+    page.page.click("[data-test=refresh]")
+    behind = page.page.locator("[data-test=behind]")
+    expect(behind).to_contain_text("may be out of date. no answer")
+    expect(page.page.locator(there).first).to_be_visible()  # what was read stays
+    page.shot(f"tasks-{read}-old")
+    page.page.unroute(url)
+    behind.locator("button").click()
+    expect(behind).to_have_count(0)
+
+
+def test_an_empty_queue_that_is_old_does_not_say_that_nothing_waits(page: Page) -> None:
+    work: Any = _work(page)
+    work.waiting = list
+    page.sign_in("#/tasks/decide")
+    main = page.page.locator("main")
+    expect(main).to_contain_text("Nothing waits for a decision.")
+    page.page.route("**/api/panels/tasks/decide", lambda r: r.fulfill(status=503, body='{"error": "no answer"}'))
+    page.page.click("[data-test=refresh]")
+    expect(main).to_contain_text("Nothing waited for a decision at the last read that answered.")
+    expect(main).not_to_contain_text("Nothing waits for a decision.")
+
+
+def test_a_section_that_could_not_be_read_says_so_in_its_place_and_is_read_again(page: Page) -> None:
+    work: Any = _work(page)
+    work.lost = ("Problem", "Discoveries")
+    page.sign_in("#/tasks/spec%3A12")
+    problem = page.page.locator("[data-heading=Problem]")
+    expect(problem).to_contain_text("This section could not be read. launcher exceeded 30s")
+    expect(problem).not_to_contain_text("Not written yet.")
+    expect(page.page.locator("[data-heading=Design] [data-test=markdown]")).to_be_visible()  # the rest stays
+    expect(page.page.locator(".spec-figures dd")).to_have_text(["1/2", re.compile(r"^\d+$"), "—", "—"])
+    page.shot("tasks-spec-unread")
+    for theme in ("light", "dark"):
+        page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+        assert violations(page.page) == [], theme
+    page.page.click("[role=tab][data-view=decisions]")
+    expect(page.page.locator("[data-test=decisions]")).to_contain_text("could not be read")
+    assert "None" not in page.page.locator("[role=tabpanel]").inner_text()
+    work.lost = ()
+    page.page.click("[data-test=decisions] button")
+    expect(page.page.locator("[data-test=discoveries] li")).to_have_text(["found a flaky read"])
+    page.page.click("[role=tab][data-view=overview]")
+    expect(problem.locator("[data-test=markdown]")).to_be_visible()
+    assert page.console == []
+
+
+def test_the_epic_view_says_the_verdict_and_what_it_could_not_read(page: Page) -> None:
+    work: Any = _work(page)
+    page.sign_in("#/tasks/epic%3A10")
+    health = page.page.locator("[data-test=epic-health]")
+    expect(health).to_have_attribute("data-health", "blocked")
+    expect(page.page.locator("main")).to_contain_text("1 of 3 specs blocked; the target 2025-02-28 has passed")
+    calm = replace(work.epic("10"), members=tuple(replace(m, waiting_on=()) for m in work.epic("10").members))
+    work.epic = lambda _id: calm
+    work.broken, work.lost = True, ("Problem",)
+    page.page.reload()
+    expect(health).to_have_attribute("data-health", "unread")
+    expect(page.page.locator("main")).to_contain_text("dates could not be read")
+    expect(page.page.locator("[data-test=not-read]")).to_contain_text("The goal of this epic could not be read.")
+    expect(page.page.locator("[data-test=epic-view]")).to_be_visible()
+    page.shot("tasks-epic-unread")

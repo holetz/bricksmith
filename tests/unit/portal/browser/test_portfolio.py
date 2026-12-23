@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import os
 import re
 import socket
 import threading
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -17,14 +19,15 @@ from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
-from bricksmith.portal.work import ScheduleNode
+from bricksmith.portal.work import GitStoreSource, ScheduleNode
 from tests.fixtures.portal_browser import Page, new_context
+from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.harness import TOKEN, Harness
-from tests.unit.portal.test_portal_portfolio import NODES, FakeWork
+from tests.unit.portal.test_portal_portfolio import NODES, Calm, FakeWork, _garden
+from tests.unit.portal.work.test_health import GARDEN
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
-    from pathlib import Path
+    from collections.abc import Callable, Iterator
 
 
 class Point:
@@ -40,10 +43,11 @@ class Point:
 class PortfolioHarness(Harness):
     """The portal with only the portfolio panel, over an in-memory work source."""
 
-    def __init__(self, root: Path, work: FakeWork | None = None) -> None:
+    def __init__(self, root: Path, work: Any = None, today: date | None = None) -> None:  # noqa: ANN401
         project = root / "demo-project"
         project.mkdir()
-        registry = Registry.load(builtins=(), plugins=[Point(Portfolio(cast("Any", work or FakeWork())))])  # type: ignore[arg-type]
+        panel = Portfolio(cast("Any", work or FakeWork()), today=(lambda: today) if today else None)
+        registry = Registry.load(builtins=(), plugins=[Point(panel)])  # type: ignore[arg-type]
         with socket.socket() as probe:
             probe.bind(("127.0.0.1", 0))
             self.port = probe.getsockname()[1]
@@ -226,3 +230,115 @@ def test_bars_share_the_legend_colours_read_at_4_5_and_no_status_is_cut(browser:
     finally:
         context.close()
         portal.stop()
+
+
+@pytest.fixture
+def portfolio_over(browser: Any, tmp_path: Path) -> Iterator[Callable[..., Page]]:  # noqa: ANN401
+    """Open the portfolio over a work source on a given day."""
+    running: list[tuple[Any, Harness]] = []
+
+    def start(work: Any, today: date | None = None) -> Page:  # noqa: ANN401
+        portal, context = PortfolioHarness(tmp_path, work, today).start(), new_context(browser)
+        running.append((context, portal))
+        return Page(context, portal, Path(os.environ.get("BRICKSMITH_SHOTS") or tmp_path))
+
+    yield start
+    for context, portal in running:
+        context.close()
+        portal.stop()
+
+
+def _themes(page: Page) -> None:
+    for _ in range(2):
+        assert violations(page.page) == []
+        page.page.click("[data-test=theme]")
+
+
+def test_an_overdue_epic_reads_late_in_the_table_and_on_the_calendar(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Calm(_garden("2025-02-28", "2025-02-10", "2025-02-10", "2025-02-10")), date(2025, 3, 3))
+    page.sign_in("#/portfolio")
+    health = page.page.locator("[data-test=epic-health]")
+    expect(health).to_have_text("Past target the target 2025-02-28 has passed", use_inner_text=True)
+    expect(page.page.locator("[data-test=filter-health] [data-value=late]")).to_have_text("Late · 1")
+    page.shot("portfolio-late")
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    note = page.page.locator("[data-group='10'] .note")
+    expect(note).to_have_text("4 specs · 1 done · Past target")
+    expect(note).to_have_attribute("title", "the target 2025-02-28 has passed")
+    assert note.evaluate("(n) => n.scrollWidth <= n.clientWidth && n.closest('.gantt-name').scrollHeight <= 52")
+    page.shot("gantt-late")
+    _themes(page)
+    assert page.console == []
+
+
+def test_without_the_launcher_no_screen_speaks_of_dates_it_did_not_read(
+    portfolio_over: Callable[..., Page], tmp_path: Path
+) -> None:
+    from tests.fixtures.portal_work import make_store  # noqa: PLC0415 - the builder behind the fixture
+
+    (tmp_path / "store").mkdir()
+    store = make_store.__wrapped__(tmp_path / "store")(GARDEN)  # type: ignore[attr-defined]
+    page = portfolio_over(GitStoreSource(store))
+    page.sign_in("#/portfolio")
+    expect(page.page.locator("[data-test=dates-unread]")).to_contain_text("Dates are not read without the launcher.")
+    expect(page.page.locator("[data-test=epic-dates]")).to_have_text("Not read")
+    figures = page.page.locator("[data-test=pf-figures]")
+    expect(figures).to_contain_text("at least 1")
+    expect(figures).to_contain_text("1 blocked · slipping is not known")
+    expect(page.page.locator("[data-test=epic-health]")).to_contain_text("1 of 3 specs blocked")
+    assert not re.search(r"on track|no dates|0 slipping", page.page.locator("main").inner_text(), re.IGNORECASE)
+    page.shot("portfolio-no-launcher")
+    _themes(page)
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    expect(page.page.locator("[data-test=gantt-empty]")).to_contain_text("dates are not read without the launcher")
+    expect(page.page.locator("[data-test=undated]")).to_contain_text("Not known: dates are not read")
+    assert "Every open spec" not in page.page.locator("main").inner_text()
+    page.shot("gantt-no-launcher")
+    assert page.console == []
+
+
+def test_a_figure_over_the_epics_that_were_read_is_a_floor(portfolio_over: Callable[..., Page]) -> None:
+    calm = _garden("2026-03-31", "2026-02-10", "2026-02-10", "2026-02-10", "2026-02-10")
+    page = portfolio_over(Calm(calm, broken=True), date(2026, 1, 15))
+    page.sign_in("#/portfolio")
+    figures = page.page.locator("[data-test=pf-figures]")
+    expect(figures.locator(".kpi", has_text="Specs at risk").locator(".kpi-value")).to_have_text("—")
+    expect(figures.locator(".kpi", has_text="Specs done")).to_contain_text("in the epics that were read")
+    page.page.select_option("[data-test=filter-tag]", "ui")
+    expect(figures.locator(".kpi", has_text="Open epics")).to_contain_text("at least 1")
+    expect(figures).to_contain_text("1 could not be read")
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    blocked = page.page.locator("[data-test=gantt-figures] .kpi", has_text="Blocked specs")
+    expect(blocked).to_contain_text("not known while an epic could not be read")
+    assert page.console == []
+
+
+@pytest.mark.parametrize(("view", "read"), [("", "portfolio"), ("/gantt", "gantt")])
+def test_a_refresh_that_fails_says_that_the_figures_are_old(page: Page, view: str, read: str) -> None:
+    page.sign_in(f"#/portfolio{view}")
+    expect(page.page.locator("[data-test=pf-source]")).to_be_visible()
+    expect(page.page.locator("[data-test=behind]")).to_have_count(0)
+    page.page.route(f"**/api/panels/portfolio/{read}*", lambda r: r.fulfill(status=503, body='{"error": "no answer"}'))
+    page.page.click("[data-test=refresh]")
+    behind = page.page.locator("[data-test=behind]")
+    expect(behind).to_contain_text("may be out of date. no answer")
+    expect(page.page.locator("[data-test=pf-source]")).to_be_visible()  # what was read stays
+    page.shot(f"{read}-old")
+    page.page.unroute(f"**/api/panels/portfolio/{read}*")
+    behind.locator("button").click()
+    expect(behind).to_have_count(0)
+
+
+def test_the_calendar_holds_many_specs_without_a_date(portfolio_over: Callable[..., Page]) -> None:
+    loose = tuple(ScheduleNode(str(n), title=f"Label the seedlings of bed {n}") for n in range(100, 700))
+    page = portfolio_over(FakeWork(nodes=(*NODES, *loose)), date(2026, 1, 15))
+    page.sign_in("#/portfolio/gantt")
+    expect(page.page.locator("[data-test=undated] h2")).to_have_text("Without dates (602)")
+    shown = page.page.locator("[data-undated]:visible")
+    expect(shown).to_have_count(60)
+    page.page.click("[data-test=undated] summary")
+    expect(shown).to_have_count(602)
+    page.page.click("[data-test=undated] summary")
+    assert page.page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth")
+    page.shot("gantt-many-undated")
+    assert page.console == []

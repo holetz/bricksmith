@@ -15,16 +15,18 @@ from bricksmith.portal.work.models import (
     SpecDetail,
     SpecSummary,
     Task,
-    WaitingItem,
     WriteResult,
     complexity_of,
     first_person,
     tags_of,
+    waiting_in,
 )
 from bricksmith.portal.work.source import WorkError
 
 if TYPE_CHECKING:
     from pathlib import Path
+
+    from bricksmith.portal.work.models import WaitingItem
 
 DEFINITION_SECTIONS = (
     "Problem",
@@ -44,10 +46,14 @@ _COMMENT = re.compile(r"<!--.*?-->", re.DOTALL)
 _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _HEADING = re.compile(r"^## (.+?)\s*$")
 _GROUP = re.compile(r"^###\s+(\d+)\.\s*(.*?)\s*$")
-_CHECKBOX = re.compile(r"^- \[([ xX])\]\s+(.*)$")
+_CHECKBOX = re.compile(r"^- \[([ xX!])\]\s+(.*)$")
 _MEMBER = re.compile(r"^(?P<label>S\d+)\s+(?P<title>.*?)(?P<meta>(?:\s+—\s+(?:spec|after):\s*[^—]+)*)\s*$")
 _SPEC_REF = re.compile(r"spec:\s*#?(\d+)")
 _AFTER = re.compile(r"after:\s*([^—]+)")
+#: The box of a task or a member as a word.
+_BOX = {" ": "open", "!": "blocked", "x": "done", "X": "done"}
+#: Why the store branch answers no schedule: the launcher derives it.
+NO_DATES = "dates are not read without the launcher"
 
 
 def _scalar(text: str) -> Any:  # noqa: ANN401, PLR0911 - a YAML-subset scalar is any of str, int, bool, None
@@ -162,10 +168,7 @@ class GitStoreSource:
         ref = self._ref()
         out: dict[str, str] = {}
         for folder in ("specs", "specs/archive"):
-            try:
-                listing = self._git("ls-tree", "--name-only", ref, f"{folder}/")
-            except WorkError:
-                continue
+            listing = self._git("ls-tree", "--name-only", ref, f"{folder}/")  # empty for a folder that is not there
             for path in listing.split("\n"):
                 match = re.fullmatch(rf"{re.escape(folder)}/(\d+)\.md", path.strip())
                 if match:
@@ -187,18 +190,18 @@ class GitStoreSource:
         for line in sections.get("Tasks", "").split("\n"):
             match = _CHECKBOX.match(line)
             if match:
-                found.append(Task(checked=match.group(1) != " ", text=match.group(2).strip()))
+                box = _BOX[match.group(1)]
+                found.append(Task(checked=box == "done", text=match.group(2).strip(), blocked=box == "blocked"))
         return tuple(found)
 
     @staticmethod
     def _stage(front: dict[str, Any], sections: dict[str, str], tasks: tuple[Task, ...], *, archived: bool) -> str:
         if archived:
             return "archive"
-        approved = bool(front.get("approved"))
-        if tasks and all(t.checked for t in tasks) and approved:
-            return "built"
-        if approved:
-            return "approved"
+        if any(t.blocked and not _MEMBER.match(t.text) for t in tasks):
+            return "blocked"  # a member's box speaks of the member, not of the epic
+        if front.get("approved"):
+            return "built" if tasks and all(t.checked for t in tasks) else "approved"
         if all(_filled(sections.get(h, "")) for h in DEFINITION_SECTIONS):
             return "ready"
         if _filled(sections.get("Problem", "")) and len([h for h in sections if _filled(sections[h])]) <= 1:
@@ -253,7 +256,7 @@ class GitStoreSource:
                     title=item.group("title").strip(),
                     spec=ref.group(1) if ref else None,
                     group=group,
-                    status="done" if box.group(1) != " " else "open",
+                    status=_BOX[box.group(1)],
                     after=tuple(a.strip() for a in after.group(1).split(",") if a.strip()) if after else (),
                 )
             )
@@ -314,7 +317,7 @@ class GitStoreSource:
                 title=m.title,
                 spec=m.spec,
                 group=m.group,
-                status="done" if m.label in done else m.status,
+                status="done" if m.label in done else "blocked" if stages.get(m.spec or "") == "blocked" else m.status,
                 after=m.after,
                 waiting_on=tuple(a for a in m.after if a not in done),
                 stage=stages.get(m.spec) if m.spec else None,
@@ -331,21 +334,18 @@ class GitStoreSource:
             progress=Progress(
                 done=len(done),
                 total=len(resolved),
-                ready=sum(1 for m in resolved if m.status != "done" and not m.waiting_on),
+                blocked=sum(1 for m in resolved if m.status == "blocked"),
+                ready=sum(1 for m in resolved if m.status not in ("done", "blocked") and not m.waiting_on),
             ),
         )
 
     def schedule(self) -> Schedule:
-        """Return an empty schedule: the fallback derives no dates."""
-        return Schedule()
+        """Return no dates and say so: the launcher derives the schedule, and this source cannot."""
+        return Schedule(unread=NO_DATES)
 
     def waiting(self) -> list[WaitingItem]:
-        """List specs that are ready for definition but not yet approved."""
-        return [
-            WaitingItem(s.id, "approval", "ready and not approved")
-            for s in self.specs()
-            if s.phase == "plans" and s.stage == "ready"
-        ]
+        """List the specs ready and not approved, and those with a blocked task."""
+        return waiting_in(self.specs())
 
     def activity(self) -> list[ActivityEvent]:
         """Read the store branch's commit log as events."""

@@ -107,6 +107,10 @@ class PortalContext:
     token: str | None = field(default=None, repr=False)
 
 
+class Partial(dict[str, Any]):
+    """The answer of a read that misses a part its source did not give: shown, and never held by the read cache."""
+
+
 @dataclass(frozen=True)
 class Action:
     """One named write of a panel: what runs on the JSON body and the least role (``operator`` or ``approver``)."""

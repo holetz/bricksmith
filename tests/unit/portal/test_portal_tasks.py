@@ -4,15 +4,18 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import date
 from typing import TYPE_CHECKING, Any
 
 import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
+from bricksmith.app.cache import Key, ReadCache
 from bricksmith.app.guards import Refused
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panels.portfolio import Portfolio
 from bricksmith.portal.panels.tasks import PANEL, Tasks
 from bricksmith.portal.registry import BUILTINS, Registry
 from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
@@ -23,6 +26,7 @@ from bricksmith.portal.work import (
     GitStoreSource,
     Progress,
     Schedule,
+    ScheduleNode,
     SpecDetail,
     SpecSummary,
     Task,
@@ -444,3 +448,100 @@ def test_a_crafted_spec_id_is_refused_before_it_reaches_the_store(
 
 def test_plain_and_cross_repository_spec_ids_pass(tmp_path: Path, portal_tasks_panel: Tasks) -> None:
     assert portal_tasks_panel.spec(_ctx(tmp_path), {"id": "#12"})["id"] == "12"
+
+
+class Dated(FakeWork):
+    """The same specs with a schedule, which ``broken`` makes fail."""
+
+    nodes = (
+        ScheduleNode("10", target="2025-02-28"),
+        ScheduleNode("11", start="2025-01-02", end="2025-02-10"),
+        ScheduleNode("12", target="2025-02-10"),
+    )
+    broken = False
+
+    def schedule(self) -> Schedule:
+        if self.broken:
+            raise WorkError("work-timeout", "launcher exceeded 30s")
+        return Schedule(nodes=self.nodes)
+
+
+def test_the_epic_screen_gives_the_verdict_of_the_portfolio(tmp_path: Path) -> None:
+    source: Any = Dated()
+    ctx, after = _ctx(tmp_path), date(2025, 3, 3)
+    shown = Tasks(source, today=lambda: after).epic(ctx, {"id": "10"})["health"]
+    assert shown == Portfolio(source, today=lambda: after).portfolio(ctx, {})["rows"][0]["health"]
+    assert shown["reason"] == "1 of 3 specs blocked; the target 2025-02-28 has passed"
+
+
+def test_a_schedule_that_fails_takes_only_the_verdict_from_the_epic(tmp_path: Path) -> None:
+    source: Any = Dated()
+    source.broken = True
+    members = tuple(replace(m, waiting_on=()) for m in source.epic("10").members)
+    calm = replace(source.epic("10"), members=members)
+    source.epic = lambda _id: calm
+    epic = Tasks(source).epic(_ctx(tmp_path), {"id": "10"})
+    assert len(epic["members"]) == 3
+    assert (epic["health"]["key"], epic["health"]["reason"]) == (
+        "unread", "dates could not be read: work-timeout: launcher exceeded 30s",
+    )  # fmt: skip
+
+
+class Unanswered(Dated):
+    """A store whose sections fail until ``broken`` is cleared."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.broken, self.reads = True, 0
+
+    def spec(self, spec_id: str) -> SpecDetail:
+        self.reads += 1
+        found = super().spec(spec_id)
+        if not self.broken:
+            return found
+        return replace(found, bodies={}, unread=dict.fromkeys(("Problem", "Design", "Discoveries"), "work-timeout"))
+
+
+def _served(tmp_path: Path, panel: Tasks) -> TestClient:
+    class Point:
+        name = "tasks"
+
+        def load(self) -> Tasks:
+            return panel
+
+    app = create_portal(Registry.load(builtins=(), plugins=[Point()]), project=tmp_path, config=PortalConfig(),
+                        allowed_hosts=(HOST,), session=Session(TOKEN), cache=ReadCache())  # fmt: skip
+    return TestClient(app, base_url=f"http://{HOST}", headers=JSON)
+
+
+def test_a_section_that_could_not_be_read_is_said_and_never_cached(tmp_path: Path) -> None:
+    source: Any = Unanswered()
+    client = _served(tmp_path, Tasks(source))
+    url = "/api/panels/tasks/spec?id=11"
+    spec = client.get(url).json()
+    assert {s["heading"]: (s["state"], s.get("reason")) for s in spec["sections"]} == {
+        "Problem": ("unread", "work-timeout"), "Design": ("unread", "work-timeout"), "Risks": ("absent", None),
+    }  # fmt: skip
+    assert spec["discoveries_unread"] == "work-timeout"
+    source.broken = False
+    whole = client.get(url).json()  # the next read asks the source, without a press
+    assert (whole["sections"][0]["state"], whole["discoveries_unread"]) == ("filled", "")
+    assert client.get(url).json() == whole
+    assert source.reads == 2  # and a whole answer is kept
+
+
+def test_an_epic_whose_schedule_failed_is_not_cached(tmp_path: Path) -> None:
+    source: Any = Unanswered()
+    client = _served(tmp_path, Tasks(source, today=lambda: date(2025, 3, 3)))
+    url = "/api/panels/tasks/epic?id=10"
+    assert "passed" not in client.get(url).json()["health"]["reason"]
+    source.broken = False
+    assert client.get(url).json()["health"]["reason"].endswith("the target 2025-02-28 has passed")
+
+
+def test_a_refresh_in_the_background_drops_an_answer_it_may_not_keep() -> None:
+    cache, key = ReadCache(probe_seconds=0, spawn=lambda job: job()), Key("ana", "tasks", "spec")
+    whole = lambda value: value != "partial"  # noqa: E731 - the rule under test
+    assert cache.get(key, lambda: "v1", lambda: "old", whole) == ("old", "miss")
+    assert cache.get(key, lambda: "v2", lambda: "partial", whole) == ("old", "stale")
+    assert cache.get(key, lambda: "v2", lambda: "new", whole) == ("new", "miss")

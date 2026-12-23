@@ -8,26 +8,35 @@ placed on the calendar. The critical path and the slip are the schedule's, not d
 from __future__ import annotations
 
 import subprocess
-from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
-from bricksmith.portal.panel import Link, Panel, Summary
+from bricksmith.portal.panel import Link, Panel, Partial, Summary
+from bricksmith.portal.work.health import (
+    BUILDING,
+    blocked,
+    counts_of,
+    dates_of,
+    day,
+    epic_health,
+    kind_of,
+    past_target,
+    span,
+    specs_word,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Callable, Mapping
 
     from bricksmith.portal.panel import PortalContext, Read
-    from bricksmith.portal.work.models import Epic, EpicMember, ScheduleNode, SpecSummary
+    from bricksmith.portal.work.models import Epic, EpicMember, Schedule, ScheduleNode, SpecSummary
     from bricksmith.portal.work.source import WorkSource
 
 CQ = "cq specs"
 STORE_BRANCH = "quenching"
 ZOOMS = ("week", "month")
-BUILDING = ("approved", "executing")  # the stages the epic view of Tasks counts as in progress
-KINDS = ("done", "building", "open", "blocked")
 
 
 def _store_sha(project: Path) -> str:
@@ -54,101 +63,14 @@ def _refuse(error: Exception) -> NoReturn:
     raise error
 
 
-def _day(value: str | None) -> str | None:
-    """Return ``value`` when it is an ISO calendar date, else ``None`` (an unreadable date is no date)."""
-    if not value:
-        return None
-    try:
-        date.fromisoformat(str(value)[:10])
-    except ValueError:
-        return None
-    return str(value)[:10]
-
-
-@dataclass(frozen=True)
-class Span:
-    """The dated extent of one schedule node."""
-
-    start: str
-    end: str
-    milestone: bool
-
-
-def _span(node: ScheduleNode) -> Span | None:
-    """Return the bar of ``node`` from its own dates, or ``None`` when it has none."""
-    start, target, end = _day(node.start), _day(node.target), _day(node.end)
-    first, last = start or target or end, end or target or start
-    if first is None or last is None:
-        return None
-    first, last = min(first, last), max(first, last)
-    return Span(first, last, milestone=start is None and end is None)
-
-
-def _blocked(stage: str | None, waiting_on: tuple[str, ...]) -> bool:
-    return stage == "blocked" or bool(waiting_on)
-
-
-def _kind(member: EpicMember) -> str:
-    """Return one of ``KINDS``: a member counts once, done before blocked before in progress."""
-    if member.status == "done":
-        return "done"
-    if _blocked(member.stage, member.waiting_on):
-        return "blocked"
-    return "building" if member.stage in BUILDING else "open"
-
-
-def _counts(members: list[EpicMember]) -> dict[str, int]:
-    kinds = [_kind(m) for m in members]
-    return {**{k: kinds.count(k) for k in KINDS}, "total": len(members)}
-
-
 def _waves(epic: Epic, members: list[EpicMember]) -> list[dict[str, Any]]:
     """Return the state counts per wave, titled from the epic's groups."""
     waves = []
     for group in sorted({m.group for m in members if m.group is not None}):
         of = [m for m in members if m.group == group]
         title = epic.groups[group - 1] if 0 < group <= len(epic.groups) else f"Wave {group}"
-        waves.append({"wave": group, "title": title, **_counts(of)})
+        waves.append({"wave": group, "title": title, **counts_of(of)})
     return waves
-
-
-def _health(
-    counts: Mapping[str, int],
-    slipping: list[int],
-    dates: Mapping[str, str] | None,
-    target: str | None,
-    own_end: str | None = None,
-) -> dict[str, str]:
-    """Return the state of an epic in one word, its tone and the reason, from what the two reads say.
-
-    ``own_end`` is the epic's declared end: the schedule never derives it from the members, so it can be the later one.
-    """
-    total, blocked = counts["total"], counts["blocked"]
-    specs_end = dates["end"] if dates else ""
-    last = max(specs_end, own_end or "")
-    if not total:
-        key, tone, label, reason = "empty", "neutral", "No specs", "it lists no specs"
-    elif counts["done"] == total:
-        key, tone, label, reason = "done", "ok", "Done", "every spec is done"
-    elif slipping:
-        key, tone, label = "slipping", "critical", "Slipping"
-        reason = f"{_specs_word(len(slipping))} slipping, up to {max(slipping)} days"
-        reason += f"; {blocked} blocked" if blocked else ""
-    elif blocked:
-        key, tone, label = "blocked", "attention", "Blocked"
-        reason = f"{blocked} of {_specs_word(total)} blocked"
-    elif target and last > target:
-        key, tone, label = "late", "attention", "Past target"
-        reason = f"{'specs end' if last == specs_end else 'the epic ends'} {last}, after the target {target}"
-    elif dates is None:
-        key, tone, label, reason = "undated", "neutral", "No dates", "no spec has a date"
-    else:
-        key, tone, label, reason = "clear", "ok", "On track", "nothing blocked or slipping"
-    return {"key": key, "tone": tone, "label": label, "reason": reason}
-
-
-def _specs_word(n: int) -> str:
-    return f"{n} spec" if n == 1 else f"{n} specs"
 
 
 def _bar_state(bar: Mapping[str, Any], stage: str | None, kinds: Mapping[str, str]) -> str:
@@ -162,19 +84,22 @@ def _bar_state(bar: Mapping[str, Any], stage: str | None, kinds: Mapping[str, st
     return "building" if stage in BUILDING else "open"
 
 
-def _empty_reason(nodes: tuple[ScheduleNode, ...], bars: list[dict[str, Any]]) -> str | None:
+def _empty_reason(schedule: Schedule, bars: list[dict[str, Any]]) -> str | None:
     """Say why the calendar has nothing to draw, or ``None`` when it has bars."""
-    if not nodes:
-        return "this work source derives no schedule (the read-only store fallback has none)"
+    if schedule.unread:
+        return schedule.unread
+    if not schedule.nodes:
+        return "no open spec in this store"
     return None if bars else "no spec in this view has a start, target or end date"
 
 
-def _figures(rows: list[dict[str, Any]], members: Mapping[str, tuple[str, bool]]) -> dict[str, int]:
+def _figures(rows: list[dict[str, Any]], unreadable: int, members: Mapping[str, tuple[str, bool]]) -> dict[str, int]:
     """Count the open epics and their specs, each spec once however many epics list it."""
     kinds = [kind for kind, _ in members.values()]
     return {
         "epics": len(rows),
-        "unreadable": sum(1 for r in rows if r["error"]),
+        "unreadable": unreadable,
+        "past_target": sum(1 for r in rows if r["past_target"]),
         "total": len(members),
         "done": kinds.count("done"),
         "blocked": kinds.count("blocked"),
@@ -197,7 +122,7 @@ def _risk(members: list[EpicMember], slips: Mapping[str, int]) -> list[dict[str,
         if m.status == "done":
             continue
         reasons = []
-        if _blocked(m.stage, m.waiting_on):
+        if blocked(m):
             reasons.append(f"blocked on {', '.join(m.waiting_on)}" if m.waiting_on else "blocked")
         if m.spec and m.spec in slips:
             reasons.append(f"slipping {slips[m.spec]} days")
@@ -217,11 +142,12 @@ class Portfolio(Panel):
     links = (Link("", "Portfolio", "portfolio"), Link("gantt", "Gantt", "gantt"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "portfolio.js"
     source = "quenching spec store"
-    cli = f"{CQ} schedule --json"
+    cli = f"{CQ} schedule --all --json"
 
-    def __init__(self, source: WorkSource | None = None) -> None:
-        """Use ``source`` (tests), or open the project's own work source on first use."""
+    def __init__(self, source: WorkSource | None = None, today: Callable[[], date] | None = None) -> None:
+        """Use ``source`` and ``today`` (tests), or the project's work source, opened on first use, and the clock."""
         self._source = source
+        self._today = today or (lambda: datetime.now(UTC).date())
         self._opened: dict[Path, WorkSource] = {}
 
     def work(self, ctx: PortalContext) -> WorkSource:
@@ -261,46 +187,44 @@ class Portfolio(Panel):
         self,
         ctx: PortalContext,
         summary: SpecSummary,
-        nodes: Mapping[str, ScheduleNode],
+        schedule: Schedule,
         tagged: set[str] | None,
         seen: dict[str, tuple[str, bool]],
     ) -> dict[str, Any] | None:
         """Return one epic's row and add its members to ``seen`` as ``{spec: (kind, slipping)}``."""
+        own = dates_of(summary.id, (), schedule)
         head = {
             "id": summary.id, "title": summary.title, "rank": summary.rank, "owner": summary.assignee,
-            "tags": list(summary.tags), "target": _day(nodes[summary.id].target) if summary.id in nodes else None,
+            "tags": list(summary.tags), "target": own.target,
         }  # fmt: skip
         try:
             epic: Epic = self.work(ctx).epic(summary.id)
         except Exception as error:  # noqa: BLE001 - one unreadable epic is its own row, never the page's failure
-            if tagged is not None:
-                return None  # an epic that cannot be read cannot match a tag
             health = {"key": "unreadable", "tone": "critical", "label": "Unreadable", "reason": "it could not be read"}
             return {**head, "error": str(error), "waves": [], "mix": {}, "at_risk": [], "dates": None,
-                    "counts": _counts([]), "health": health}  # fmt: skip
+                    "counts": counts_of([]), "health": health, "past_target": False}  # fmt: skip
         members = [m for m in epic.members if tagged is None or (m.spec in tagged)]
         if tagged is not None and not members:
             return None
-        own_end = _day(nodes[summary.id].end) if summary.id in nodes else None
-        slips = {s: n.slip_days for s, n in nodes.items() if n.slip_days > 0}
-        own = [node for m in members if (node := nodes.get(m.spec or "")) is not None]
-        dated = [span for node in own if (span := _span(node)) is not None]
-        dates = {"start": min(s.start for s in dated), "end": max(s.end for s in dated)} if dated else None
-        slipping = []
+        slips = {n.id: n.slip_days for n in schedule.nodes if n.slip_days > 0}
         for m in members:
-            days = 0 if m.status == "done" else slips.get(m.spec or "", 0)
-            seen[m.spec or f"{summary.id}:{m.label}"] = (_kind(m), days > 0)
-            if days:
-                slipping.append(days)
-        counts = _counts(members)
+            seen[m.spec or f"{summary.id}:{m.label}"] = (kind_of(m), m.status != "done" and (m.spec or "") in slips)
+        counts, dates, today = counts_of(members), dates_of(summary.id, members, schedule), self._today()
         return {
             **head, "error": None, "waves": _waves(epic, members), "mix": _mix(members),
-            "at_risk": _risk(members, slips), "dates": dates, "counts": counts,
-            "health": _health(counts, slipping, dates, head["target"], own_end),
+            "at_risk": _risk(members, slips), "counts": counts,
+            "dates": {"start": dates.start, "end": dates.end} if dates.end else None,
+            "health": epic_health(summary.id, members, schedule, today),
+            "past_target": past_target(counts, dates, today),
         }  # fmt: skip
 
     def _groups(
-        self, ctx: PortalContext, epics: list[SpecSummary], tagged: set[str] | None, bars: Mapping[str, ScheduleNode]
+        self,
+        ctx: PortalContext,
+        epics: list[SpecSummary],
+        tagged: set[str] | None,
+        bars: Mapping[str, ScheduleNode],
+        schedule: Schedule,
     ) -> tuple[list[dict[str, Any]], dict[str, str], list[str]]:
         """Return the epics that have a bar, the state of each member and the ids of the epics that did not read."""
         groups, kinds, unreadable = [], {}, []
@@ -311,14 +235,15 @@ class Portfolio(Panel):
                 unreadable.append(summary.id)
                 continue
             members = [m for m in epic.members if tagged is None or (m.spec in tagged)]
-            kinds.update({m.spec: _kind(m) for m in members if m.spec})
+            kinds.update({m.spec: kind_of(m) for m in members if m.spec})
             shown = [m.spec for m in members if m.spec in bars]
             if not shown and summary.id not in bars:
                 continue
             node = bars.get(summary.id)
             groups.append({
                 "id": summary.id, "title": summary.title or epic.summary.title, "rank": summary.rank,
-                "bars": shown, "counts": _counts(members), "own": node is not None,
+                "bars": shown, "counts": counts_of(members), "own": node is not None,
+                "health": epic_health(summary.id, members, schedule, self._today()),
             })  # fmt: skip
         return groups, kinds, unreadable
 
@@ -330,14 +255,28 @@ class Portfolio(Panel):
     # -- summary ------------------------------------------------------------------------
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Count the epics, the specs at risk, the epics past their target and those that could not be read."""
+        """Count the epics, the specs at risk, the epics past their target and those that could not be read.
+
+        A late epic is ``attention`` like a spec at risk. With neither, an epic or a schedule that could not be read
+        leaves the state ``unknown``, and a count over what was read is a floor.
+        """
         found = self.portfolio(ctx, {})
-        figures, late = found["figures"], sum(r["health"]["key"] == "late" for r in found["rows"])
-        risk = figures["at_risk"]
-        text = f"{figures['epics']} epics · {_specs_word(risk)} at risk"
-        text += f" · {late} past target" if late else ""
-        text += f" · {figures['unreadable']} could not be read" if figures["unreadable"] else ""
-        return Summary("attention" if risk else "ok", risk, text, self.source)
+        figures, unread = found["figures"], found["dates_unread"]
+        risk, late, missing = figures["at_risk"], figures["past_target"], figures["unreadable"]
+        partial = bool(missing or unread)
+        floor = "at least " if partial else ""
+        parts = [
+            f"{figures['epics']} epics",
+            f"{floor}{specs_word(risk)} at risk" if risk or not partial else "",
+            f"{floor}{late} past target" if late else "",
+            f"{missing} could not be read" if missing else "",
+            unread,
+        ]
+        worse = risk or any(
+            r["health"]["key"] == "late" or (r["past_target"] and r["health"]["key"] != "done") for r in found["rows"]
+        )
+        state = "attention" if worse else "unknown" if partial else "ok"
+        return Summary(state, risk, " · ".join(p for p in parts if p), self.source)
 
     # -- reads --------------------------------------------------------------------------
 
@@ -347,17 +286,21 @@ class Portfolio(Panel):
         try:
             work = self.work(ctx)
             epics = self._open_epics(ctx)
-            nodes = {n.id: n for n in work.schedule().nodes}
+            schedule = work.schedule()
             tagged = self._tagged(ctx, tag)
             tags = sorted({t for s in work.specs() for t in s.tags})
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)
         seen: dict[str, tuple[str, bool]] = {}
-        rows = [r for e in epics if (r := self._row(ctx, e, nodes, tagged, seen)) is not None]
-        return {
-            "rows": rows, "figures": _figures(rows, seen), "tags": tags, "filters": {"tag": tag},
+        rows = [r for e in epics if (r := self._row(ctx, e, schedule, tagged, seen)) is not None]
+        unreadable = sum(1 for r in rows if r["error"])
+        if tagged is not None:
+            rows = [r for r in rows if not r["error"]]  # nobody knows whether it has the tag: counted, not listed
+        return (Partial if unreadable else dict)({
+            "rows": rows, "figures": _figures(rows, unreadable, seen), "tags": tags, "filters": {"tag": tag},
+            "dates_unread": schedule.unread,
             "cli": f"{CQ} status <epic> --json",
-        }  # fmt: skip
+        })  # fmt: skip
 
     def gantt(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the dated bars, the edges between them, the critical path and the specs without dates."""
@@ -384,21 +327,22 @@ class Portfolio(Panel):
         shown = {n.id for n in nodes}
         bars, undated = [], []
         for node in nodes:
-            span = _span(node)
-            if span is None:
+            extent = span(node)
+            if extent is None:
                 if node.phase == "plans":
                     undated.append({"id": node.id, "title": node.title})
                 continue
             bars.append({
-                "id": node.id, "title": node.title, "start": span.start, "end": span.end, "milestone": span.milestone,
+                "id": node.id, "title": node.title, "start": extent.start, "end": extent.end,
+                "milestone": extent.milestone,
                 "critical": node.critical, "slip_days": node.slip_days, "phase": node.phase,
                 "depends_on": [d for d in node.depends_on if d in shown],
             })  # fmt: skip
         bar_ids = {b["id"] for b in bars}
         drawn = {n.id: n for n in nodes if n.id in bar_ids}
         within = opened if chosen is None else [chosen.summary]
-        groups, kinds, unreadable = self._groups(ctx, within, tagged, drawn) if bars else ([], {}, [])
-        targets = {n.id: _day(n.target) for n in schedule.nodes}
+        groups, kinds, unreadable = self._groups(ctx, within, tagged, drawn, schedule) if bars else ([], {}, [])
+        targets = {n.id: day(n.target) for n in schedule.nodes}
         for bar in bars:
             bar["state"] = _bar_state(bar, stages.get(bar["id"]), kinds)
         for group in groups:
@@ -406,16 +350,17 @@ class Portfolio(Panel):
         # An epic without dates of its own is on the calendar through its specs, so it is not listed as undated.
         grouped = {g["id"] for g in groups if g["bars"]}
         undated = [u for u in undated if u["id"] not in grouped]
-        return {
+        return (Partial if unreadable else dict)({
             "bars": bars,
             "edges": [{"from": d, "to": b["id"]} for b in bars for d in b["depends_on"] if d in bar_ids],
             "critical_path": list(schedule.critical_path), "undated": undated,
             "groups": groups, "unreadable": unreadable,
-            "today": datetime.now(UTC).date().isoformat(),
+            "today": self._today().isoformat(),
             "zoom": zoom, "epics": [{"id": e.id, "title": e.title} for e in opened],
-            "filters": {"epic": epic_id, "tag": tag}, "reason": _empty_reason(schedule.nodes, bars),
-            "cli": f"{CQ} schedule --json",
-        }  # fmt: skip
+            "filters": {"epic": epic_id, "tag": tag}, "reason": _empty_reason(schedule, bars),
+            "dates_unread": schedule.unread,
+            "cli": f"{CQ} schedule --all --json",
+        })  # fmt: skip
 
 
 PANEL = Portfolio()

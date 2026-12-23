@@ -2,7 +2,7 @@
 // note form, the command line and the write helper. The epic and decide views live in epic.js and decide.js.
 import {
   html, useRef, useState, api, useResource, ResourceView, Breadcrumb, Card, Split, Facts, Table, Tabs, Tag, CodeBlock, DecisionStrip,
-  Dialog, Notice,
+  Dialog, Notice, Behind,
 } from "/static/js/kit.js";
 import { Markdown, inline, safeHref } from "./markdown.js";
 
@@ -120,33 +120,46 @@ function SpecHeader({ spec: s }) {
 const PREVIEW = 7; // the tasks the overview shows; the Tasks tab has them all
 
 function TaskRows({ tasks }) {
-  return html`<ul class="task-rows">${tasks.map((t) => html`<li><${Tag} kind tone=${t.checked ? "ok" : "neutral"}>${t.checked ? "Done" : "To do"}<//>
+  return html`<ul class="task-rows">${tasks.map((t) => html`<li><${Tag} kind tone=${t.checked ? "ok" : t.blocked ? "critical" : "neutral"}>${
+      t.checked ? "Done" : t.blocked ? "Blocked" : "To do"}<//>
     <span>${inline(t.text)}</span></li>`)}</ul>`;
 }
 
 const taskTitle = (s) => `Tasks (${s.tasks.filter((t) => t.checked).length}/${s.tasks.length})`;
 
-function Section({ section }) {
+// What stands where a text of the spec could not be read: never "not written", and a way to ask the store again.
+export function NotRead({ what, reason, again }) {
+  return html`<div class="notice notice-error" data-test="not-read"><span class="notice-text">${what} could not be read. ${reason}</span>
+    <button type="button" class="btn btn-small" onClick=${again}>Read again</button></div>`;
+}
+
+function Section({ section, again }) {
+  if (section.state === "unread") {
+    return html`<${Card} class="card spec-section" data-heading=${section.heading}><h2>${section.heading}</h2>
+      <${NotRead} what="This section" reason=${section.reason} again=${again} /><//>`;
+  }
   return html`<${Card} class="card spec-section" data-heading=${section.heading}><h2>${section.heading}</h2><${Markdown} text=${section.body} level=${3} /><//>`;
 }
 
-function Overview({ spec: s, open }) {
-  const written = s.sections.filter((x) => x.body && x.heading !== "Tasks");
-  const unwritten = s.sections.filter((x) => !x.body && !(x.heading === "Tasks" && s.tasks.length));
+function Overview({ spec: s, open, again }) {
+  const written = s.sections.filter((x) => (x.heading === "Tasks" ? x.state === "unread" && !s.tasks.length : x.body || x.state === "unread"));
+  const unwritten = s.sections.filter((x) => !x.body && x.state !== "unread" && !(x.heading === "Tasks" && s.tasks.length));
   const next = s.tasks.findIndex((t) => !t.checked);
   const from = Math.max(0, Math.min(next < 0 ? 0 : next - 1, s.tasks.length - PREVIEW));
   const [first, ...rest] = written;
-  return html`${first ? html`<${Section} section=${first} />` : null}
+  return html`${first ? html`<${Section} section=${first} again=${again} />` : null}
     ${s.tasks.length ? html`<${Card} title=${taskTitle(s)} actions=${s.tasks.length > PREVIEW ? html`<button type="button" class="btn btn-small"
       onClick=${() => open("tasks")}>See all</button>` : null}><${TaskRows} tasks=${s.tasks.slice(from, from + PREVIEW)} /><//>` : null}
-    ${rest.map((x) => html`<${Section} section=${x} key=${x.heading} />`)}
+    ${rest.map((x) => html`<${Section} section=${x} again=${again} key=${x.heading} />`)}
     ${unwritten.length ? html`<${Card} title="Still to write"><ul class="line-list">${unwritten.map((x) => html`<li data-heading=${x.heading}><strong>${x.heading}</strong> · ${
       x.state === "absent" ? "Not written yet." : "Empty."}</li>`)}</ul><//>` : null}`;
 }
 
-function TasksTab({ spec: s }) {
+function TasksTab({ spec: s, again }) {
   const source = s.sections.find((x) => x.heading === "Tasks");
+  if (source && source.state === "unread" && !s.tasks.length) return html`<${Section} section=${source} again=${again} />`;
   return html`<${Card} title=${taskTitle(s)} data-test="tasks-list">${s.tasks.length ? html`<${TaskRows} tasks=${s.tasks} />` : html`<p class="muted">No tasks yet.</p>`}<//>
+    ${source && source.state === "unread" ? html`<${NotRead} what="The text of this section" reason=${source.reason} again=${again} />` : null}
     ${source && source.body ? html`<details class="card"><summary>As the spec writes them</summary><${Markdown} text=${source.body} level=${3} /></details>` : null}`;
 }
 
@@ -154,11 +167,13 @@ function Lines({ lines, empty }) {
   return lines.length ? html`<ul class="line-list">${lines.map((d) => html`<li>${inline(d)}</li>`)}</ul>` : html`<p class="muted">${empty}</p>`;
 }
 
-function DecisionsTab({ spec: s }) {
-  const asked = s.sections.find((x) => x.heading === "Open Decisions" && x.body);
-  return html`<${Card} title="Decisions" data-test="decisions"><${Lines} lines=${s.decisions} empty="None recorded." /><//>
-    <${Card} title="Discoveries" data-test="discoveries"><${Lines} lines=${s.discoveries} empty="None." /><//>
-    ${asked ? html`<${Section} section=${asked} />` : null}`;
+function DecisionsTab({ spec: s, again }) {
+  const asked = s.sections.find((x) => x.heading === "Open Decisions" && (x.body || x.state === "unread"));
+  return html`${s.discoveries_unread ? html`<${Card} title="Decisions and discoveries" data-test="decisions">
+        <${NotRead} what="This section" reason=${s.discoveries_unread} again=${again} /><//>`
+      : html`<${Card} title="Decisions" data-test="decisions"><${Lines} lines=${s.decisions} empty="None recorded." /><//>
+        <${Card} title="Discoveries" data-test="discoveries"><${Lines} lines=${s.discoveries} empty="None." /><//>`}
+    ${asked ? html`<${Section} section=${asked} again=${again} />` : null}`;
 }
 
 const plain = (value) => (value && typeof value === "object" ? JSON.stringify(value) : String(value));
@@ -176,19 +191,20 @@ function RecordsTab({ spec: s }) {
 
 const LATEST = 5;
 
-function Side({ spec: s, open, done, field }) {
+function Side({ spec: s, open, done, field, again }) {
   const lines = [...s.discoveries.map((d) => ["Discovery", d]), ...s.decisions.map((d) => ["Decision", d])];
   return html`<${Card} title="Command line" actions=${s.claimed ? html`<${Tag} tone="accent">Agent active<//>` : null}>
       ${s.claimed ? html`<p class="note">claimed by ${s.claimed}</p>` : null}<${CodeBlock} text=${s.cli} data-test="view-cli" /><//>
     <${Card} title="Decisions and discoveries" actions=${lines.length > LATEST ? html`<button type="button" class="btn btn-small"
       onClick=${() => open("decisions")}>See all ${lines.length}</button>` : null}>
       ${lines.length ? html`<ul class="line-list">${lines.slice(0, LATEST).map(([kind, d]) => html`<li><strong>${kind}</strong> · ${inline(d)}</li>`)}</ul>`
-        : html`<p class="muted">None recorded.</p>`}<//>
+        : s.discoveries_unread ? html`<${NotRead} what="They" reason=${s.discoveries_unread} again=${again} />`
+          : html`<p class="muted">None recorded.</p>`}<//>
     <${Card} class="card spec-figures"><dl>
       <div><dt>Tasks done</dt><dd>${s.tasks.filter((t) => t.checked).length}/${s.tasks.length}</dd></div>
       <div><dt>Sections to write</dt><dd>${s.missing.length}</dd></div>
-      <div><dt>Decisions</dt><dd>${s.decisions.length}</dd></div>
-      <div><dt>Discoveries</dt><dd>${s.discoveries.length}</dd></div></dl><//>
+      <div><dt>Decisions</dt><dd>${s.discoveries_unread ? "—" : s.decisions.length}</dd></div>
+      <div><dt>Discoveries</dt><dd>${s.discoveries_unread ? "—" : s.discoveries.length}</dd></div></dl><//>
     ${s.writable ? html`<${Card} title="Add a note"><${NoteForm} spec=${s.id} onDone=${done} field=${field} /><//>` : null}`;
 }
 
@@ -218,13 +234,14 @@ export function SpecView({ id, tick }) {
   const Body = { overview: Overview, tasks: TasksTab, decisions: DecisionsTab, records: RecordsTab }[tab];
   return html`<${Breadcrumb} items=${crumbs} />
     <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
+    <${Behind} resources=${[spec]} />
     <${ResourceView} resource=${spec}>${() => html`<div class="stack tasks-spec" data-test="spec-view">
       <${SpecHeader} spec=${s} />
       <${Decision} spec=${s} approve=${() => setAsking(true)} note=${() => field.current && field.current.focus()} />
       <${Tabs} label="Spec" current=${tab} onPick=${setTab} tabs=${[
         { id: "overview", text: "Overview" }, { id: "tasks", text: "Tasks", count: s.tasks.length },
-        { id: "decisions", text: "Decisions", count: s.decisions.length }, { id: "records", text: "Records" }]} />
-      <${Split} label="About this spec" detail=${html`<${Side} spec=${s} open=${setTab} done=${done} field=${field} />`}>
-        <div class="stack" role="tabpanel" aria-label=${capital(tab)}><${Body} spec=${s} open=${setTab} /></div><//>
+        { id: "decisions", text: "Decisions", count: s.discoveries_unread ? undefined : s.decisions.length }, { id: "records", text: "Records" }]} />
+      <${Split} label="About this spec" detail=${html`<${Side} spec=${s} open=${setTab} done=${done} field=${field} again=${spec.again} />`}>
+        <div class="stack" role="tabpanel" aria-label=${capital(tab)}><${Body} spec=${s} open=${setTab} again=${spec.again} /></div><//>
       ${asking ? html`<${ConfirmApproval} spec=${s} onDone=${done} onClose=${() => setAsking(false)} />` : null}</div>`}<//>`;
 }
