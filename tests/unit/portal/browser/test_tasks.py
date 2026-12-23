@@ -160,6 +160,18 @@ def test_the_bar_at_the_foot_counts_and_filters_the_board(page: Page) -> None:
     assert page.console == []
 
 
+@pytest.mark.parametrize("width", [700, 980, 1440])
+def test_the_bar_at_the_foot_ends_before_the_assistant_button(page: Page, width: int) -> None:
+    page.sign_in("#/tasks")
+    page.page.wait_for_selector("[data-test=board-foot]")
+    page.page.set_viewport_size({"width": width, "height": 860})
+    bar = page.page.locator("[data-test=board-foot]").bounding_box()
+    button = page.page.locator(".assistant-fab").bounding_box()
+    assert bar["y"] < button["y"] + button["height"], "the bar and the button share the foot of the page"
+    assert bar["x"] + bar["width"] + 8 <= button["x"]
+    assert page.console == []
+
+
 def test_a_drag_asks_then_changes_rank_only(page: Page) -> None:
     page.sign_in("#/tasks")
     page.page.wait_for_selector("[data-test=card][data-id='13']")

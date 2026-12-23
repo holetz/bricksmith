@@ -59,9 +59,10 @@
   .task-card:hover .card-moves, .card-moves:focus-within { opacity: 1; }
 }
 .screen[data-panel="tasks"] > .screen-footer { order: 1; }
+/* the bar ends 80 px before the panel's edge: that corner belongs to the floating assistant button */
 .board-foot {
-  position: sticky; bottom: 0; z-index: 5; order: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 -32px -20px;
-  padding: 8px 92px 8px 24px; border-radius: 0 0 9px 9px; background: #40403e; color: #ffffff; font-size: 12px;
+  position: sticky; bottom: 0; z-index: 5; order: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin: 0 48px -20px -32px;
+  padding: 8px 16px 8px 24px; border-radius: 0 9px 0 9px; background: #40403e; color: #ffffff; font-size: 12px;
 }
 .board-foot button {
   padding: 6px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: #ffffff; font-weight: 500; cursor: pointer;
@@ -73,7 +74,7 @@
 .board-foot :focus-visible { outline-color: var(--accent-chrome); }
 .board-foot-end { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-left: auto; color: #d9d9d9; }
 .board-foot-end a { color: #ffffff; font-weight: 600; }
-@media (max-width: 720px) { .board-foot { margin-left: -16px; margin-right: -16px; } }
+@media (max-width: 720px) { .board-foot { margin-left: -16px; margin-right: 64px; } }
 
 /* ---- one spec ---- */
 .tasks .tag-dark { background: var(--chrome); color: var(--accent-chrome); border: 1px solid var(--chrome-line); }
