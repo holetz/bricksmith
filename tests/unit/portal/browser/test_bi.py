@@ -196,3 +196,27 @@ def test_a_later_read_that_fails_says_what_is_shown_is_behind(page: Page) -> Non
     page.page.unroute("**/api/panels/bi/semantic")
     behind.locator("button").click()
     expect(behind).to_have_count(0)
+
+
+@pytest.mark.parametrize(
+    ("view", "read", "empty", "text"),
+    [
+        ("#/bi", "catalog", {"reason": "", "dashboards": [], "missing": [], "stale_hours": 24}, "No dashboards"),
+        ("#/bi/models", "semantic", {"reason": "", "provider": "powerbi", "models": []}, "No semantic models"),
+    ],
+)
+def test_a_failed_or_empty_read_shows_no_figure(
+    page: Page, view: str, read: str, empty: dict[str, object], text: str
+) -> None:
+    pattern = f"**/api/panels/bi/{read}"
+    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in(view)
+    screen = page.page.locator("[data-test=bi]")
+    expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    expect(screen.locator("[data-test=figures]")).to_have_count(0)
+    expect(page.page.locator("[data-test=summary-text]")).to_have_count(0)
+    page.page.unroute(pattern)
+    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    screen.locator("[data-test=error] button").click()
+    expect(screen).to_contain_text(text, use_inner_text=True)
+    expect(screen.locator("[data-test=figures]")).to_have_count(0)

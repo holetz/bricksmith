@@ -172,3 +172,36 @@ def test_a_space_that_lists_no_source_makes_the_total_a_floor(page: Page) -> Non
     expect(page.page.locator("[data-test=figures]")).to_contain_text(
         "Source tables of these spaces\nat least 1", use_inner_text=True
     )
+
+
+@pytest.mark.parametrize(
+    ("view", "read", "empty", "text"),
+    [
+        ("#/genie", "spaces", {"spaces": [], "more": False}, "No Genie spaces in this workspace."),
+        ("#/genie", "spaces", {"spaces": [], "more": True}, "the workspace has more"),
+        ("#/genie/conversations", "conversations?*", {"conversations": [], "more": False}, "No conversations in"),
+        ("#/genie/conversations", "conversations?*", {"conversations": [], "more": True}, "the space has more"),
+    ],
+)
+def test_a_failed_or_empty_genie_read_shows_no_count(
+    page: Page, view: str, read: str, empty: dict[str, object], text: str
+) -> None:
+    pattern = f"**/api/panels/genie/{read}"
+    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in(view)
+    screen = page.page.locator("[data-test=genie]")
+    expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    expect(screen.locator("[data-test=figures], [data-test=filter]")).to_have_count(0)
+    page.page.unroute(pattern)
+    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    screen.locator("[data-test=error] button").click()
+    expect(screen).to_contain_text(text, use_inner_text=True)
+    expect(screen.locator("[data-test=figures], [data-test=filter]")).to_have_count(0)
+
+
+def test_a_failed_triage_log_read_shows_no_triage_count(page: Page) -> None:
+    page.page.route("**/api/panels/genie/triage", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in("#/genie")
+    screen = page.page.locator("[data-test=genie]")
+    expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    expect(screen.locator("[data-test=figures]")).to_have_count(0)

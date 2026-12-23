@@ -150,3 +150,30 @@ def test_a_refused_mode_read_is_shown_where_the_review_would_be(page: Page) -> N
     page.page.unroute("**/api/panels")
     detail.locator("[data-test=error] button").click()
     expect(detail.locator("[data-test=review-open]")).to_be_visible()
+
+
+@pytest.mark.parametrize(
+    ("truncated", "text"), [(False, "No registered models in the configured scopes."), (True, "No listed model")]
+)
+def test_a_failed_or_empty_listing_shows_no_count(page: Page, *, truncated: bool, text: str) -> None:
+    pattern = "**/api/panels/models/list"
+    page.page.route(pattern, lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in("#/models")
+    screen = page.page.locator("[data-test=models]")
+    expect(screen.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    expect(screen.locator("[data-test=figures]")).to_have_count(0)
+    empty = {"models": [], "truncated": truncated, "scopes": [SCOPE], "monitoring": False}
+    page.page.unroute(pattern)
+    page.page.route(pattern, lambda r: r.fulfill(json=empty))
+    screen.locator("[data-test=error] button").click()
+    expect(screen).to_contain_text(text, use_inner_text=True)
+    expect(screen.locator("[data-test=figures] .kpi")).to_have_count(0)
+
+
+def test_a_failed_detail_read_keeps_the_table_and_says_so(page: Page) -> None:
+    page.page.route("**/api/panels/models/detail?*", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in("#/models")
+    detail = page.page.locator("[data-test=detail]")
+    expect(detail.locator("[data-test=error]")).to_contain_text("source down", use_inner_text=True)
+    expect(detail.locator("[data-test=versions]")).to_have_count(0)
+    expect(page.page.locator("[data-test=model]")).to_have_count(2)
