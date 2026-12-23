@@ -15,3 +15,7 @@
 .jobs .run-command { font-size: 11px; color: var(--muted); }
 .jobs .diagnosis { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
 .jobs .diagnosis pre { max-height: 240px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jobs .split-side { container-type: inline-size; }
+/* full width in the side column; when the detail wraps below the table it keeps its own width, clear of the assistant */
+@container (max-width: 599px) { .jobs .run-now { width: 100%; } }
+.jobs .run-now { align-self: flex-start; }

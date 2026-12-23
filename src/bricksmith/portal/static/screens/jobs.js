@@ -34,6 +34,9 @@ const duration = (value) => {
   return `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`;
 };
 
+// A date and its time, each kept whole when the column is narrow.
+const Stamp = ({ text }) => (/^\d{4}-/.test(text) ? html`<span class="num">${text.slice(0, 10)}</span> <span class="num">${text.slice(11)}</span>` : text);
+
 const nextRun = (schedule) => {
   if (!schedule) return "no schedule";
   if (schedule.paused) return "paused";
@@ -131,7 +134,7 @@ function Detail({ job, failures, runNow, repair }) {
       ["Last trigger", (last && last.trigger.replaceAll("_", " ")) || "—"],
     ]} />
     <div><h3>Equivalent command</h3><${CodeBlock} text=${job.command} data-test="command" /></div>
-    ${runNow ? html`<button type="button" class="btn strong wide" data-test="run-now" onClick=${() => runNow(job)}>Run now</button>` : null}
+    ${runNow ? html`<button type="button" class="btn strong run-now" data-test="run-now" onClick=${() => runNow(job)}>Run now</button>` : null}
     <div><h3>${job.runs.length > 1 ? `Last ${job.runs.length} runs` : "Last run"}</h3>
       <${Runs} job=${job} failures=${failures} repair=${repair} key=${job.job_id} /></div><//>`;
 }
@@ -151,7 +154,7 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
     { key: "last", label: "Last run", render: (j) => html`<${RunState} state=${j.last_state} />` },
     { key: "runs", label: "Recent runs", render: (j) => html`<${Bars} runs=${j.runs} />` },
     { key: "duration", label: "Last duration", className: "num", render: (j) => duration(took(j.runs[0])) },
-    { key: "next", label: "Next run", render: (j) => html`<span data-test="next-run">${nextRun(j.schedule)}</span>` },
+    { key: "next", label: "Next run", render: (j) => html`<span data-test="next-run"><${Stamp} text=${nextRun(j.schedule)} /></span>` },
   ];
   if (!data.jobs.length) return html`<${Card}><p class="note" data-test="no-jobs">No job found for this bundle.</p><//>`;
   return html`

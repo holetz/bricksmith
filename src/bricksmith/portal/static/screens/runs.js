@@ -1,15 +1,25 @@
-// The "runs" screen: the run history, the chosen run's progress, a filterable task table and the plan-versus-actual
-// timeline (ECharts) with the critical path. Status is always a word and a symbol; the critical path is marked "◆" and
-// listed in text, so nothing depends on colour.
-import { html, useResource, ResourceView, useState, useEffect, useRef, stylesheet } from "/static/js/kit.js";
+// The "runs" screen: a run of the history, one key figure per task state, the plan-versus-actual timeline (ECharts)
+// with the critical path, and a filterable task table beside the chosen task's detail. Status is always a word and a
+// symbol; the critical path is marked "◆" and listed in text, so nothing depends on colour.
+import {
+  html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
+  Select, SearchField, DecisionStrip, plural, stylesheet,
+} from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
+
+export const ownsHead = true;
 
 const TONE = {
   succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"], blocked: ["attention", "⛔"],
   pending: ["unknown", "…"], skipped: ["unknown", "–"], "not-run": ["unknown", "○"],
 };
-const TASK_STATES = ["succeeded", "failed", "running", "blocked", "pending", "skipped", "not-run"];
+const TASK_STATES = ["pending", "running", "succeeded", "skipped", "failed", "blocked", "not-run"];
+const WORDS = {
+  pending: "Pending", running: "Running", succeeded: "Succeeded", skipped: "Skipped", failed: "Failed",
+  blocked: "Blocked", "not-run": "Not run",
+};
+const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };
 
 export function TaskState({ state }) {
   const [tone, symbol] = TONE[state] || ["unknown", "?"];
@@ -52,11 +62,11 @@ function timelineOption(run) {
   return {
     animation: false,
     textStyle: { fontFamily: css("--font") },
-    grid: { left: 140, right: 24, top: 36, bottom: 40 },
+    grid: { left: 140, right: 64, top: 36, bottom: 40 },
     legend: { data: ["Planned", "Actual"], top: 4, textStyle: { color: css("--text") } },
     tooltip: { formatter: (p) => `${p.seriesName} · ${p.value[3]}<br>${seconds(p.value[1])} → ${seconds(p.value[2])}` +
       (p.value[4] ? ` · ${p.value[4]}` : "") },
-    xAxis: { type: "value", name: "seconds from start", nameLocation: "middle", nameGap: 26, min: 0,
+    xAxis: { type: "value", name: "time from start", nameLocation: "middle", nameGap: 26, nameTextStyle: { color: css("--muted") }, min: 0,
       axisLabel: { color: css("--muted"), formatter: (v) => seconds(v) }, splitLine: { lineStyle: { color: css("--border") } } },
     yAxis: { type: "category", data: names, inverse: true, axisLabel: { color: css("--text") } },
     series: [
@@ -71,89 +81,139 @@ function timelineOption(run) {
 function Timeline({ run }) {
   const host = useRef(null);
   const chart = useRef(null);
+  const drawn = useRef(run);
+  drawn.current = run;
   useEffect(() => {
     if (!host.current || !window.echarts) return undefined;
     chart.current = window.echarts.init(host.current, null, { renderer: "canvas" });
     const observer = new ResizeObserver(() => chart.current && chart.current.resize());
     observer.observe(host.current);
-    return () => { observer.disconnect(); chart.current.dispose(); chart.current = null; };
+    // the chart's colours are read from the tokens when it is drawn, so a change of theme draws it again
+    const theme = new MutationObserver(() => chart.current && drawn.current && chart.current.setOption(timelineOption(drawn.current), true));
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => { theme.disconnect(); observer.disconnect(); chart.current.dispose(); chart.current = null; };
   }, []);
-  useEffect(() => { if (chart.current) chart.current.setOption(timelineOption(run), true); }, [run]);
-  const rows = Math.max(4, run.trace.tasks.length);
+  useEffect(() => {
+    if (!chart.current) return;
+    host.current.style.height = `${80 + Math.max(4, run.trace.tasks.length) * 28}px`;
+    chart.current.resize();
+    chart.current.setOption(timelineOption(run), true);
+  }, [run]);
   const label = `Timeline of run ${run.run_id}: ${run.trace.tasks.length} tasks, planned outlined and actual filled; ` +
     `critical path ${run.critical_path.join(" then ") || "none"}.`;
   if (!window.echarts) return html`<p class="note" data-test="no-chart">The chart library did not load; the table below has every task.</p>`;
-  return html`<div ref=${host} class="chart" data-test="timeline" role="img" aria-label=${label}
-    style=${`height: ${80 + rows * 28}px`}></div>`;
+  return html`<div ref=${host} class="chart" data-test="timeline" role="img" aria-label=${label}></div>`;
 }
 
-function Progress({ run }) {
+// How long a task ran, or has been running in a run that is still going.
+function ran(task, run) {
+  if (task.actual_start === null) return null;
+  if (task.actual_end !== null) return task.actual_end - task.actual_start;
+  return task.state === "running" && run.elapsed !== null ? Math.max(0, run.elapsed - task.actual_start) : null;
+}
+
+const delay = (task) => {
+  if (task.actual_start === null) return "—";
+  const late = task.actual_start - task.planned_start;
+  return `${late < 0 ? "−" : "+"}${seconds(Math.abs(late))}`;
+};
+
+function Summary({ run }) {
   const p = run.progress;
   const share = p.total ? Math.round((100 * p.done) / p.total) : 0;
-  return html`<div data-test="progress">
-    <p><strong data-test="done">${p.done}/${p.total}</strong> tasks done (${share}%) · <${TaskState} state=${run.state} />
-      ${run.elapsed !== null ? html` · <span data-test="elapsed">${run.state === "running" ? `${seconds(run.elapsed)} since start` : `took ${seconds(run.elapsed)}`}</span>` : null}</p>
-    <div class="bar" role="progressbar" aria-valuemin="0" aria-valuemax=${p.total} aria-valuenow=${p.done}
-      aria-label="Tasks done"><span style=${`width: ${share}%`}></span></div>
-    <p class="counts"><span data-test="failed">failed: ${p.failed}</span><span data-test="blocked">blocked: ${p.blocked}</span>
-      <span>running: ${p.running}</span><span>pending: ${p.pending}</span></p>
-    ${run.stuck.length ? html`<p data-test="stuck"><strong>Stuck:</strong> ${run.stuck.map((s) =>
-      `${s.task_id} (${seconds(s.running_seconds)}, expected ${seconds(s.expected_seconds)})`).join(", ")}</p>` : null}
-  </div>`;
+  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${p.done}/${p.total}</strong> tasks finished (${share}%)${
+    run.elapsed === null ? "" : html` · <span data-test="elapsed">${run.state === "running" ? `${seconds(run.elapsed)} since start` : `took ${seconds(run.elapsed)}`}</span>`}${" "}
+    · from ${run.origin} · started ${run.started ? run.started.replace("T", " ").replace(/(\.\d+)?\+00:00$/, " UTC") : "—"}</span>`;
 }
 
-function TaskTable({ run }) {
+function TaskDetail({ run, task }) {
+  const took = ran(task, run);
+  return html`<${Card} data-test="task-detail">
+    <div class="detail-head">${task.lane ? html`<span class="note">${task.lane}</span>` : null}<h2>${task.id}</h2><${TaskState} state=${task.state} /></div>
+    <${Facts} tiles items=${[
+      ["Planned start", `${seconds(task.planned_start)} after the run`],
+      ["Planned duration", seconds(task.planned_seconds)],
+      ["Actual start", task.actual_start === null ? "—" : `${seconds(task.actual_start)} after the run`],
+      ["Actual duration", took === null ? "—" : task.actual_end === null ? `${seconds(took)} so far` : seconds(took)],
+    ]} />
+    <${Facts} items=${[
+      ["Attempts", task.attempts],
+      ["Depends on", task.depends_on.join(", ") || "—"],
+      ["Blocks", (run.blocks[task.id] || []).join(", ") || "—", { "data-test": "blocks" }],
+    ]} />
+    ${task.error ? html`<div><h3>Error</h3><pre class="error-text" data-test="task-error">${task.error}</pre></div>` : null}<//>`;
+}
+
+function Tasks({ run }) {
   const [state, setState] = useState("");
   const [text, setText] = useState("");
+  const [picked, setPicked] = useState(null);
   const critical = new Set(run.critical_path);
-  const rows = run.trace.tasks.filter((t) => (!state || t.state === state)
+  const tasks = run.trace.tasks;
+  const rows = tasks.filter((t) => (!state || t.state === state)
     && (!text || (t.id + " " + t.lane).toLowerCase().includes(text.toLowerCase())));
-  return html`<div>
-    <div class="filters">
-      <label>State <select data-test="state-filter" value=${state} onChange=${(e) => setState(e.target.value)}>
-        <option value="">all</option>${TASK_STATES.map((s) => html`<option value=${s}>${s}</option>`)}</select></label>
-      <label>Task <input type="search" data-test="text-filter" placeholder="id or lane" value=${text}
-        onInput=${(e) => setText(e.target.value)} /></label>
-      <span class="note" data-test="shown">${rows.length} of ${run.trace.tasks.length} tasks</span>
-    </div>
-    <table data-test="tasks"><thead><tr><th>Task</th><th>Lane</th><th>State</th><th>Planned</th><th>Actual</th><th>Late</th><th>Attempts</th><th>Blocks</th><th>Error</th></tr></thead>
-      <tbody>${rows.map((t) => html`<tr data-task=${t.id}>
-        <td>${critical.has(t.id) ? html`<span title="on the critical path">◆ </span>` : null}${t.id}</td>
-        <td>${t.lane || "—"}</td><td><${TaskState} state=${t.state} /></td>
-        <td>${seconds(t.planned_start)} + ${seconds(t.planned_seconds)}</td>
-        <td>${t.actual_start === null ? "—" : `${seconds(t.actual_start)} → ${t.actual_end === null ? "now" : seconds(t.actual_end)}`}</td>
-        <td>${t.actual_start === null ? "—" : seconds(t.actual_start - t.planned_start)}</td>
-        <td>${t.attempts}</td><td>${(run.blocks[t.id] || []).join(", ") || "—"}</td><td>${t.error || "—"}</td>
-      </tr>`)}</tbody></table>
-  </div>`;
+  const stuck = new Set(run.stuck.map((s) => s.task_id));
+  // The chosen row, else the first that asks for attention: failed, stuck, running, then the first.
+  const task = rows.find((t) => t.id === picked) || rows.find((t) => t.state === "failed")
+    || rows.find((t) => stuck.has(t.id)) || rows.find((t) => t.state === "running") || rows[0];
+  const columns = [
+    { key: "id", label: "Task", className: "col-task", render: (t) => html`${critical.has(t.id)
+      ? html`<span title="on the critical path">◆ </span>` : null}${t.id}${t.lane ? html`<span class="sub" data-test="lane">${t.lane}</span>` : null}` },
+    { key: "state", label: "State", render: (t) => html`<${TaskState} state=${t.state} />` },
+    { key: "attempts", label: "Attempts", className: "num" },
+    { key: "duration", label: "Actual · planned", className: "num", render: (t) =>
+      `${seconds(ran(t, run))} · ${seconds(t.planned_seconds)}` },
+    { key: "late", label: "Start vs plan", className: "col-late", render: delay },
+  ];
+  return html`<${Split} label="Selected task" detail=${task ? html`<${TaskDetail} run=${run} task=${task} />` : null}>
+    <${Card} flush>
+      <div class="runs-bar">
+        <${Select} label="State" data-test="state-filter" value=${state} onPick=${setState} all="all"
+          options=${TASK_STATES.map((s) => [s, s])} />
+        <${SearchField} label="Task" placeholder="id or lane" data-test="text-filter" value=${text} onInput=${setText} />
+        <span class="note" data-test="shown">${rows.length} of ${plural(tasks.length, "task")}</span>
+      </div>
+      <${Table} data-test="tasks" caption="Tasks of the run" columns=${columns} rows=${rows} rowKey=${(t) => t.id}
+        selected=${task && task.id} onPick=${setPicked} empty="No task matches these filters."
+        rowProps=${(t) => ({ "data-task": t.id })} />
+    <//>
+  <//>`;
 }
 
-function RunDetail({ panel, runId, tick }) {
-  const path = `/api/panels/${encodeURIComponent(panel.id)}/run` + (runId ? `?run_id=${encodeURIComponent(runId)}` : "");
-  const run = useResource(path, tick);
-  return html`<${ResourceView} resource=${run}>${(data) => html`
-    <section class="card"><h2>Run <span data-test="run-id">${data.run_id}</span></h2>
-      <p class="note">From ${data.origin} · started ${data.started || "—"}</p><${Progress} run=${data} /></section>
-    <section class="card"><h2>Plan versus actual</h2>
-      <p data-test="critical-path"><strong>◆ Critical path:</strong> ${data.critical_path.join(" → ") || "none"}</p>
-      <${Timeline} run=${data} /></section>
-    <section class="card"><h2>Tasks</h2><${TaskTable} run=${data} /></section>`}<//>`;
+function RunDetail({ run }) {
+  const tasks = run.trace.tasks;
+  return html`
+    <${KpiRow} data-test="figures">${TASK_STATES.map((state) => {
+      const count = tasks.filter((t) => t.state === state).length;
+      return html`<${Kpi} key=${state} label=${WORDS[state]} value=${count} text=${count === 1 ? "task" : "tasks"}
+        tone=${count ? INK[state] : undefined} data-test=${`count-${state}`} />`;
+    })}<//>
+    ${run.stuck.length ? html`<${DecisionStrip} data-test="stuck" kicker="Stuck"
+      title=${`${plural(run.stuck.length, "running task")} past twice the planned duration`}
+      text=${run.stuck.map((s) => `${s.task_id}: ${seconds(s.running_seconds)} so far, planned ${seconds(s.expected_seconds)}`).join("; ")} />` : null}
+    <${Card} title="Plan versus actual" note=${html`<span data-test="critical-path">◆ Critical path: ${run.critical_path.join(" → ") || "none"}</span>`}>
+      <${Timeline} run=${run} /><//>
+    <${Tasks} run=${run} key=${run.run_id} />`;
 }
 
 export default function RunsScreen({ panel, view, tick }) {
-  const history = useResource(`/api/panels/${encodeURIComponent(panel.id)}/runs`, tick);
+  const base = `/api/panels/${encodeURIComponent(panel.id)}`;
+  const history = useResource(`${base}/runs`, tick);
   const [chosen, setChosen] = useState(view || "");
   useEffect(() => { setChosen(view || ""); }, [view]);
-  return html`<div class="runs" data-test="runs">
+  const recorded = Boolean(history.data && history.data.runs.length);
+  const run = useResource(recorded ? `${base}/run${chosen ? `?run_id=${encodeURIComponent(chosen)}` : ""}` : null, tick);
+  const data = recorded ? run.data : null;
+  const open = (id) => { location.hash = "#/" + panel.id + (id ? "/" + id : ""); };
+  return html`<div class="runs stack" data-test="runs">
+    <${PageHead} panel=${panel} view=${view} badges=${data ? html`<code data-test="run-id">${data.run_id}</code>` : null}
+      lead=${data ? html`<${Summary} run=${data} />` : ""}
+      actions=${recorded ? html`<${Select} label="Run" data-test="run-picker" value=${chosen} onPick=${open} all="latest"
+        options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${r.progress.done}/${r.progress.total} finished · ${r.origin}`])} />` : null} />
     <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length}
-      empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(data) => html`
-      <section class="card">
-        <label>Run <select data-test="run-picker" value=${chosen} onChange=${(e) => { location.hash = "#/" + panel.id + (e.target.value ? "/" + e.target.value : ""); }}>
-          <option value="">latest</option>
-          ${data.runs.map((r) => html`<option value=${r.run_id}>${r.run_id} · ${r.state} · ${r.progress.done}/${r.progress.total} · ${r.origin}</option>`)}
-        </select></label>
-        ${data.problems.length ? html`<ul data-test="problems">${data.problems.map((p) => html`<li>${p.file}: ${p.error}</li>`)}</ul>` : null}
-      </section>
-      ${data.runs.length ? html`<${RunDetail} panel=${panel} runId=${chosen} tick=${tick} />` : null}`}<//>
+      empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(found) => html`
+      ${found.problems.length ? html`<${Card} title="Trace files that did not load">
+        <ul data-test="problems">${found.problems.map((p) => html`<li>${p.file}: ${p.error}</li>`)}</ul><//>` : null}
+      ${found.runs.length ? html`<${ResourceView} resource=${run}>${(one) => html`<${RunDetail} run=${one} />`}<//>` : null}`}<//>
   </div>`;
 }
