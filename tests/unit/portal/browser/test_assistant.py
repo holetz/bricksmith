@@ -190,5 +190,5 @@ def test_a_cut_made_by_the_server_is_said_too(page: Page) -> None:
     page.page.evaluate("() => { document.querySelector('article.screen').textContent = '\"'.repeat(3990); }")
     ask(page, "hello")
     expect(page.page.locator("[data-test=assistant-cut]")).to_be_visible()
-    expect(page.page.locator("[data-test=assistant-usage]")).to_be_visible()
+    expect(page.page.locator(".assistant-assistant")).to_contain_text("You asked")
     assert "more characters not shown" in fake(page).calls[0]["messages"][-1].content
