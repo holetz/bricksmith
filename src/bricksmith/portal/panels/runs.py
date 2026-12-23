@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
 from bricksmith.ops.runlog import ABANDONED, DEFAULT_PATH, FAILED, RUNNING, RunRecord, TaskRecord, read_runs
-from bricksmith.ops.trace import SKIPPED, Trace, critical_path, load_trace, progress
+from bricksmith.ops.trace import SKIPPED, Trace, critical_path, load_trace, progress, remaining_path
 from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary
 from bricksmith.portal.runplan import MATCHED, UNLOOKED, UNREAD, Plans, RunPlan
 
@@ -367,7 +367,8 @@ class Runs(Panel):
         """Return ``?run_id=`` (default: the latest) with its trace, progress, critical path and stuck tasks.
 
         ``plan`` says whether the run's own plan is known. Unless it is, ``critical_path`` and every ``planned_start``
-        are ``None``, and ``depends_on`` holds only what the log recorded.
+        are ``None``, ``sizes`` is empty and ``depends_on`` holds only what the log recorded. ``remaining`` is what is
+        left of the path of a running run.
         """
         self.plans.asked(str(ctx.extras.get("press") or ""))
         entry = self._chosen(ctx, query)
@@ -384,6 +385,9 @@ class Runs(Panel):
             "elapsed": elapsed, "lanes": _lanes(entry, elapsed),
             "progress": entry.progress(), "unlogged": entry.unlogged, "plan": entry.plan.payload(),
             "critical_path": critical_path(entry.trace) if known else None,
+            "remaining": remaining_path(entry.trace, elapsed).to_dict()
+            if known and elapsed is not None and entry.state() == RUNNING else None,
+            "sizes": {tid: dict(size) for tid, size in entry.plan.sizes.items()},
             "stuck": self.stuck(entry), "trace": trace,
             "blocks": {tid: list(t.blocks) for tid, t in details.items() if t.blocks},
         }  # fmt: skip

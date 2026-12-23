@@ -263,3 +263,22 @@ def test_a_task_the_plan_skips_is_on_no_path(tmp_path: Path) -> None:
     assert run["critical_path"] == [SOAK, SPROUT, HARVEST]
     weigh = next(t for t in run["trace"]["tasks"] if t["id"] == WEIGH)
     assert (weigh["state"], weigh["planned_seconds"], weigh["depends_on"]) == ("skipped", 0.0, [])
+
+
+def test_a_known_plan_gives_sizes_origins_and_what_is_left(tmp_path: Path) -> None:
+    write_tasks(tmp_path, TASKS.replace("class Weigh(Task):\n", 'class Weigh(Task):\n    ops = {"weight": 0}\n\n'))
+    mark = plan_of(tmp_path).fingerprint
+    log_run(tmp_path, "g1", mark, FULL[:-3], start=START - timedelta(days=1))  # weigh never succeeded
+    log_run(tmp_path, "g2", mark, [began(0, SOAK)])
+    runs, ctx = panel_at(40), ctx_of(tmp_path)
+    before = runs.read_run(ctx, {"run_id": "g2"})
+    assert (before["remaining"], before["sizes"]) == (None, {})
+    runs.read_plan(ctx, {"run_id": "g2"})
+    run = runs.read_run(ctx, {"run_id": "g2"})
+    assert run["sizes"][SPROUT] == {"weight": 3, "worker_class": "large"}
+    assert run["sizes"][SOAK] == {"weight": 1, "worker_class": "default"}
+    assert run["sizes"][WEIGH] == {"weight": None, "worker_class": "default"}  # its declared weight is not valid
+    origins = {t["id"]: t["planned_from"] for t in run["trace"]["tasks"]}
+    assert (origins[SOAK], origins[WEIGH]) == ("history", "default")
+    assert run["remaining"]["seconds"] == 60.0 + 50.0 + 60.0  # soak, sprout, and harvest at the default
+    assert (run["remaining"]["tasks"], run["remaining"]["defaults"]) == ([SOAK, SPROUT, HARVEST], 1)

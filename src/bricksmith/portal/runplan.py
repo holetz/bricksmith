@@ -19,7 +19,7 @@ from dataclasses import dataclass, field, replace
 from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING
 
-from bricksmith.errors import PlanError
+from bricksmith.errors import PlanError, ValidationError
 from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     from pathlib import Path
 
     from bricksmith.ops.runlog import RunRecord
-    from bricksmith.plan.model import Plan
+    from bricksmith.plan.model import Plan, PlanEntry
 
 LOG = logging.getLogger("bricksmith.portal")
 #: The answers of a look: the run's own plan, none like it, a plan that could not be built, no fingerprint in the log.
@@ -51,6 +51,8 @@ class RunPlan:
     edges: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     #: The tasks the plan lists and does not run.
     skips: frozenset[str] = frozenset()
+    #: Each planned task's ``weight`` and ``worker_class``; ``None`` where the declared one is not valid.
+    sizes: Mapping[str, Mapping[str, int | str | None]] = field(default_factory=dict)
 
     @property
     def known(self) -> bool:
@@ -72,10 +74,23 @@ def _days(started: str) -> tuple[date, ...]:
     return tuple(dict.fromkeys((moment.astimezone().date(), moment.astimezone(UTC).date())))
 
 
+def _size(entry: PlanEntry) -> dict[str, int | str | None]:
+    from bricksmith.runner.schedule import weight_of  # noqa: PLC0415 - the runner loads only for a look
+    from bricksmith.runner.simulate import worker_class  # noqa: PLC0415
+
+    found: dict[str, int | str | None] = {"weight": None, "worker_class": None}
+    for name, read in (("weight", weight_of), ("worker_class", worker_class)):
+        try:
+            found[name] = read(entry)
+        except ValidationError as error:
+            LOG.warning("%s", error)
+    return found
+
+
 def _from_plan(plan: Plan) -> RunPlan:
     runs = {e.task_id for e in plan.to_run}
     edges = {e.task_id: tuple(e.depends_on) if e.task_id in runs else () for e in plan.entries}
-    return RunPlan(MATCHED, "", edges, frozenset(edges) - runs)
+    return RunPlan(MATCHED, "", edges, frozenset(edges) - runs, {e.task_id: _size(e) for e in plan.entries})
 
 
 def _candidates(project: Path, record: RunRecord, problems: list[str]) -> Iterator[Plan]:

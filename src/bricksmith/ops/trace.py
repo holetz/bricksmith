@@ -10,7 +10,9 @@ plan-versus-actual timeline::
 Offsets are seconds from the run start (``started``, ISO 8601), so lanes from different clocks line up; ``actual_*`` is
 ``null`` for a task that has not started or finished. :func:`load_trace` validates a file, :meth:`Trace.from_run`
 derives a trace from a run-log run (planned starts scheduled from dependencies and expected durations),
-:func:`critical_path` returns the longest planned chain and :func:`progress` counts the run's tasks.
+A task may also carry ``planned_from``, where its planned seconds come from (:data:`ORIGINS`). :func:`critical_path`
+returns the longest planned chain, :func:`remaining_path` what is left of it now, and :func:`progress` counts the run's
+tasks.
 """
 
 from __future__ import annotations
@@ -36,6 +38,10 @@ RAN = frozenset({"succeeded", "failed"})
 SKIPPED = "skipped"
 #: The expected duration of a task nobody has measured yet.
 DEFAULT_SECONDS = 60.0
+#: Where a planned duration comes from: an earlier success, this run's own time, the trace file, the default above, or
+#: the plan, which skips the task. Empty when nobody said.
+HISTORY, THIS_RUN, FILE, DEFAULT, SKIP = "history", "run", "file", "default", "skip"
+ORIGINS = (HISTORY, THIS_RUN, FILE, DEFAULT, SKIP)
 
 
 def _number(value: object, what: str, *, optional: bool = True) -> float | None:
@@ -61,6 +67,7 @@ class TraceTask:
     state: str = "pending"
     attempts: int = 0
     error: str = ""
+    planned_from: str = ""
 
     def __post_init__(self) -> None:
         """Refuse an unknown state, a negative interval and an end before the start."""
@@ -69,6 +76,9 @@ class TraceTask:
             raise ValidationError(msg)
         if self.state not in STATES:
             msg = f"trace: task {self.id} state must be one of {', '.join(STATES)}, not {self.state!r}"
+            raise ValidationError(msg)
+        if self.planned_from and self.planned_from not in ORIGINS:
+            msg = f"trace: task {self.id} planned_from must be one of {', '.join(ORIGINS)}, not {self.planned_from!r}"
             raise ValidationError(msg)
         _number(self.planned_start, f"task {self.id} planned_start", optional=False)
         _number(self.planned_seconds, f"task {self.id} planned_seconds", optional=False)
@@ -114,6 +124,7 @@ class TraceTask:
             state=str(data.get("state") or "pending"),
             attempts=attempts,
             error=str(data.get("error") or ""),
+            planned_from=str(data.get("planned_from", FILE if "planned_seconds" in data else DEFAULT)),
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -122,7 +133,7 @@ class TraceTask:
             "id": self.id, "lane": self.lane, "depends_on": list(self.depends_on),
             "planned_start": self.planned_start, "planned_seconds": self.planned_seconds,
             "actual_start": self.actual_start, "actual_end": self.actual_end, "state": self.state,
-            "attempts": self.attempts, "error": self.error,
+            "attempts": self.attempts, "error": self.error, "planned_from": self.planned_from,
         }  # fmt: skip
 
 
@@ -196,7 +207,8 @@ class Trace:
             tid: tuple(d for d in depends_on.get(tid, task.blocked_by) if d in run.tasks)
             for tid, task in run.tasks.items()
         }
-        durations = {tid: _planned(task, expected.get(tid)) for tid, task in run.tasks.items()}
+        planned = {tid: _planned(task, expected.get(tid)) for tid, task in run.tasks.items()}
+        durations = {tid: seconds for tid, (seconds, _) in planned.items()}
         starts = _schedule(edges, durations)
 
         def offset(when: str) -> float | None:
@@ -215,19 +227,22 @@ class Trace:
                 state=task.state if task.state in STATES else "pending",
                 attempts=task.attempts,
                 error=(task.error or {}).get("message", ""),
+                planned_from=planned[tid][1],
             )
             for tid, task in run.tasks.items()
         )
         return cls(run.run_id, tasks, started=run.started, source="bricksmith run log", state=run.state)
 
 
-def _planned(task: TaskRecord, expected: float | None) -> float:
-    """Return the planned seconds of a logged task; the zero the log gives a task that never ran measures nothing."""
+def _planned(task: TaskRecord, expected: float | None) -> tuple[float, str]:
+    """Return a logged task's planned seconds and their origin; the zero logged for a task that never ran is no time."""
     if task.state == SKIPPED:
-        return 0.0
+        return 0.0, SKIP
     if expected is not None:
-        return float(expected)
-    return float(task.seconds) if task.state in RAN and task.seconds is not None else DEFAULT_SECONDS
+        return float(expected), HISTORY
+    if task.state in RAN and task.seconds is not None:
+        return float(task.seconds), THIS_RUN
+    return DEFAULT_SECONDS, DEFAULT
 
 
 def _instant(when: str) -> datetime | None:
@@ -291,6 +306,68 @@ def critical_path(trace: Trace) -> list[str]:
     return [tid for tid in reversed(chain) if tid not in skipped]
 
 
+@dataclass(frozen=True)
+class Remaining:
+    """What is left of the critical path of a running run.
+
+    ``seconds`` sums the planned time still to run along ``tasks``, the longest chain of unfinished ones. It is a floor
+    (``at_least``) while ``overrun`` tasks run past their plan, which says nothing of when they end. ``defaults`` counts
+    the tasks of the chain nobody has measured, and ``stopped`` the pending ones a failure keeps from running.
+    """
+
+    seconds: float
+    tasks: tuple[str, ...] = ()
+    overrun: tuple[str, ...] = ()
+    defaults: int = 0
+    stopped: int = 0
+
+    @property
+    def at_least(self) -> bool:
+        """Whether more is left than ``seconds`` says."""
+        return bool(self.overrun)
+
+    def to_dict(self) -> dict[str, Any]:
+        """Return the JSON form."""
+        return {
+            "seconds": self.seconds, "tasks": list(self.tasks), "overrun": list(self.overrun),
+            "at_least": self.at_least, "defaults": self.defaults, "stopped": self.stopped,
+        }  # fmt: skip
+
+
+def remaining_path(trace: Trace, now: float) -> Remaining:
+    """Return what is left of the trace's critical path ``now`` seconds after the run's start.
+
+    A finished task leaves nothing, a running one its plan less the time it has run, a pending one its whole plan. A
+    pending task behind one that failed, was blocked or did not run will not start, so it is left out and counted.
+    """
+    edges = {t.id: t.depends_on for t in trace.tasks}
+    tasks = {t.id: t for t in trace.tasks}
+    stopped = {t.id for t in trace.tasks if t.state in ("failed", "blocked", "not-run")}
+    held, overrun = 0, []
+    finish: dict[str, float] = {}
+    chain: dict[str, tuple[str, ...]] = {}
+    for node in _order(edges):
+        task = tasks[node]
+        left = task.planned_seconds if task.state == "pending" else 0.0
+        if task.state == "pending" and stopped.intersection(edges[node]):
+            stopped.add(node)
+            held += 1
+            left = 0.0
+        elif task.state == "running":
+            left = task.planned_seconds - (now - (task.actual_start if task.actual_start is not None else now))
+            if left <= 0:
+                overrun.append(node)
+        best = max(edges[node], key=lambda u: (finish[u], u), default=None)
+        finish[node] = max(0.0, left) + (finish[best] if best is not None else 0.0)
+        chain[node] = (*(chain[best] if best is not None else ()), *((node,) if left > 0 else ()))
+    last = max(finish, key=lambda n: (finish[n], n), default=None)
+    path = chain[last] if last is not None else ()
+    return Remaining(
+        finish[last] if last is not None else 0.0, path, tuple(overrun),
+        sum(tasks[t].planned_from == DEFAULT for t in path), held,
+    )  # fmt: skip
+
+
 def progress(trace: Trace) -> dict[str, int]:
     """Return ``total``, ``done`` (finished in any way) and the count of every state but ``succeeded``."""
     states = [t.state for t in trace.tasks]
@@ -313,5 +390,6 @@ def load_trace(path: Path | str) -> Trace:
 
 
 __all__ = [
-    "DEFAULT_SECONDS", "DONE", "STATES", "Trace", "TraceTask", "critical_path", "load_trace", "progress",
+    "DEFAULT", "DEFAULT_SECONDS", "DONE", "FILE", "HISTORY", "ORIGINS", "SKIP", "STATES", "THIS_RUN", "Remaining",
+    "Trace", "TraceTask", "critical_path", "load_trace", "progress", "remaining_path",
 ]  # fmt: skip

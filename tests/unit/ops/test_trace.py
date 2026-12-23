@@ -11,7 +11,7 @@ import pytest
 from bricksmith.errors import ValidationError
 from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, ListSink, RunEvents
 from bricksmith.ops.runlog import parse_runs
-from bricksmith.ops.trace import DEFAULT_SECONDS, Trace, TraceTask, critical_path, load_trace, progress
+from bricksmith.ops.trace import DEFAULT_SECONDS, Trace, TraceTask, critical_path, load_trace, progress, remaining_path
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -63,6 +63,7 @@ def test_a_trace_round_trips_and_answers_its_critical_path_and_progress(tmp_path
         ({"attempts": -2}, "whole number"),
         ({"id": ""}, "needs an id"),
         ({"planned_start": True}, "number of seconds"),
+        ({"planned_from": "a guess"}, "planned_from must be one of"),
     ],
 )
 def test_validation_refuses_bad_tasks(change: dict[str, Any], message: str) -> None:
@@ -105,6 +106,7 @@ def test_a_trace_derives_from_a_run_log_run() -> None:
     assert report is not None
     assert (load.planned_start, load.planned_seconds, load.actual_start, load.actual_end) == (0, 15, 0, 20)
     assert load.lane == "c.s"
+    assert (load.planned_from, clean.planned_from, report.planned_from) == ("history", "run", "default")
     assert (clean.planned_start, clean.planned_seconds, clean.actual_start, clean.actual_end) == (15, 9, 21, 30)
     assert (clean.state, clean.error) == ("failed", "bad")
     assert report.depends_on == ("clean",)
@@ -121,8 +123,41 @@ def test_a_task_that_never_ran_measures_nothing_and_a_skipped_one_takes_no_time(
     events.emit(TASK_FINISHED, task_id="a", state="blocked", seconds=0.0)  # the runner logs 0.0 for these
     events.emit(TASK_FINISHED, task_id="b", state="skipped", seconds=0.0)
     trace = Trace.from_run(parse_runs(e.to_json_line() for e in sink.events).runs[0], expected={"b": 900.0})
-    assert [(t.id, t.planned_seconds) for t in trace.tasks] == [("a", DEFAULT_SECONDS), ("b", 0.0)]
+    planned = [(t.id, t.planned_seconds, t.planned_from) for t in trace.tasks]
+    assert planned == [("a", DEFAULT_SECONDS, "default"), ("b", 0.0, "skip")]
     assert critical_path(trace) == ["a"]
     chain = {"run_id": "r", "tasks": [_task("x"), _task("y", ("x",), 90, state="skipped"), _task("z", ("y",))]}
     assert critical_path(Trace.from_dict(chain)) == ["x", "z"]
     assert critical_path(Trace.from_dict({"run_id": "r", "tasks": [_task("y", state="skipped")]})) == []
+
+
+def test_a_file_says_which_durations_it_gives() -> None:
+    trace = Trace.from_dict({"run_id": "r", "tasks": [_task("x"), {"id": "y"}]})
+    assert [(t.planned_seconds, t.planned_from) for t in trace.tasks] == [(10.0, "file"), (60.0, "default")]
+    assert TraceTask("z").planned_from == ""
+    assert Trace.from_dict(Trace("r", (TraceTask("z"),)).to_dict()).tasks[0].planned_from == ""
+
+
+def _left(*tasks: dict[str, Any], now: float) -> dict[str, Any]:
+    return remaining_path(Trace.from_dict({"run_id": "r", "tasks": list(tasks)}), now).to_dict()
+
+
+def test_what_is_left_of_the_path_counts_only_the_time_still_to_run() -> None:
+    a = _task("a", seconds=10, state="succeeded", actual_start=0, actual_end=12)
+    b = _task("b", ("a",), 50, state="running", actual_start=15)
+    c, d = _task("c", ("b",), 20), {"id": "d", "depends_on": ["a"]}
+    assert _left(a, b, c, d, now=35) == {
+        "seconds": 60.0, "tasks": ["d"], "overrun": [], "at_least": False, "defaults": 1, "stopped": 0,
+    }  # fmt: skip
+    longer = _left(a, b, {**c, "planned_seconds": 40}, d, now=35)
+    assert (longer["seconds"], longer["tasks"], longer["defaults"]) == (70.0, ["b", "c"], 0)
+    past = _left(a, b, c, now=100)
+    assert (past["seconds"], past["tasks"], past["overrun"], past["at_least"]) == (20.0, ["c"], ["b"], True)
+    assert _left(a, now=100)["seconds"] == 0.0
+
+
+def test_a_task_behind_a_failure_is_not_left_to_run() -> None:
+    failed = _task("a", seconds=10, state="failed", actual_start=0, actual_end=5)
+    found = _left(failed, _task("b", ("a",), 500), _task("c", ("b",), 500), _task("e", (), 30), now=5)
+    assert (found["seconds"], found["tasks"], found["stopped"]) == (30.0, ["e"], 2)
+    assert _left(now=5) == {"seconds": 0.0, "tasks": [], "overrun": [], "at_least": False, "defaults": 0, "stopped": 0}
