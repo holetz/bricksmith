@@ -235,7 +235,7 @@ def test_bars_share_the_legend_colours_read_at_4_5_and_no_status_is_cut(browser:
 @pytest.fixture
 def opened(browser: Any, tmp_path: Path) -> Iterator[Callable[..., Page]]:  # noqa: ANN401
     """Open the portfolio over a work source on a given day."""
-    running: list[tuple[Any, PortfolioHarness]] = []
+    running: list[tuple[Any, Harness]] = []
 
     def start(work: Any, today: date | None = None) -> Page:  # noqa: ANN401
         portal, context = PortfolioHarness(tmp_path, work, today).start(), new_context(browser)
