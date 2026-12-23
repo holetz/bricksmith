@@ -76,6 +76,25 @@ def test_the_series_read_carries_what_its_limit_left_out(monkeypatch: pytest.Mon
         assert client.get(f"/api/{kind}/series?name={name}").json()["cut"] is None
 
 
+def test_the_marks_read_carries_what_its_limit_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, sql, _, _ = _client()
+    new = {"period": "2026-01", "mark": "excluded", "created_at": "2026-01-31"}
+    rows = [new, *({"period": f"p{n}", "mark": "excluded", "created_at": "2025-12-01"} for n in range(5000))]
+    monkeypatch.setattr(sql, "run", lambda *_a: rows)
+    assert client.get("/api/stability/marks").json() == {
+        "marks": [new], "cut": {"since": "2026-01-31", "partial": False},
+    }  # fmt: skip
+    monkeypatch.setattr(sql, "run", lambda *_a: rows[:1])
+    assert client.get("/api/stability/marks").json() == {"marks": [new], "cut": None}
+
+
+def test_operations_with_only_the_list_of_marks_say_nothing_of_a_cut(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, _, _, _ = _client()
+    monkeypatch.setattr(Operations, "read_marks", None)
+    monkeypatch.setattr(Operations, "marks", lambda *_a: [{"period": "2026-01"}])
+    assert client.get("/api/stability/marks?name=orders").json() == {"marks": [{"period": "2026-01"}]}
+
+
 def test_the_overview_and_the_reads_of_both_monitors() -> None:
     client, sql, _, _ = _client()
     overview = client.get("/api/overview").json()["monitors"]

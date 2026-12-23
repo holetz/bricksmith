@@ -279,10 +279,18 @@ class Workspace:
             if not hasattr(ops, "replay"):
                 raise Refused(404, f"{kind} has no replay")
             return {name: ops.replay(entity or "", as_of=query.get("as_of") or "")}
-        if name == "marks" and not hasattr(ops, "marks"):
+        named = (entity,) if entity else ()
+        return self._marks(ops, kind, named) if name == "marks" else {name: getattr(ops, name)(*named)}
+
+    @staticmethod
+    def _marks(ops: Any, kind: str, named: tuple[str, ...]) -> dict[str, Any]:  # noqa: ANN401 - operations
+        """Serve the marks in force; ``cut`` is there only when the operations can tell what a limit left out."""
+        if not hasattr(ops, "marks"):
             raise Refused(404, f"{kind} has no marks")
-        fn = getattr(ops, name)
-        return {name: fn(entity) if entity else fn()}
+        if getattr(ops, "read_marks", None) is None:
+            return {"marks": ops.marks(*named)}
+        found = ops.read_marks(*named)
+        return {"marks": found.points, "cut": found.cut}
 
     def touched(self, kind: str, names: "Iterable[str]", reads: tuple[str, ...]) -> None:
         """Start the Lakebase sync; drop the cached reads a write of ``kind`` on ``names`` can change (any identity)."""
