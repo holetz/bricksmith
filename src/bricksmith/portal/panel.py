@@ -52,6 +52,8 @@ class Summary:
     text: str = ""
     source: str = ""
     reason: str = ""
+    #: The panel was asked and could not answer, so what waits in it is not known (``waiting`` is not a zero).
+    unread: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a state outside :data:`STATES` and a negative count."""
@@ -163,7 +165,7 @@ class Panel:
         return Summary("ok", source=self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:  # noqa: ARG002 - the context a subclass reads
-        """Return the items waiting for a person."""
+        """Return the items waiting for a person; raise when they cannot be read (an empty list says none waits)."""
         return []
 
     def reads(self) -> Mapping[str, Read]:

@@ -37,7 +37,7 @@ PENDING_TEXT = "the summary is still loading"
 
 def pending(panel: Panel) -> Summary:
     """Return the summary of a panel that has not answered yet: ``unknown`` with a line of text and no reason."""
-    return Summary("unknown", text=PENDING_TEXT, source=panel.source)
+    return Summary("unknown", text=PENDING_TEXT, source=panel.source, unread=True)
 
 
 def _thread(job: Callable[[], None]) -> None:

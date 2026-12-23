@@ -53,5 +53,5 @@ def test_home_is_ok_and_leads_the_navigation(tmp_path: Path) -> None:
 
 def test_the_queue_home_shows_is_sorted_by_severity_then_age(tmp_path: Path) -> None:
     registry = Registry([Home(), Alerts(), Runs()])
-    queue = registry.inbox(_ctx(tmp_path))
+    queue = registry.inbox(_ctx(tmp_path))["items"]
     assert [i["id"] for i in queue] == ["hot", "old", "new"]

@@ -162,8 +162,8 @@ class Portal:
         }
 
     def inbox(self, request: "Request") -> dict[str, Any]:
-        """Return every item waiting for a person."""
-        return {"items": self.registry.inbox(self.caller(request))}
+        """Return every item waiting for a person, and the panels whose items could not be read."""
+        return self.registry.inbox(self.caller(request))
 
     def read(self, request: "Request", panel_id: str, name: str) -> Any:  # noqa: ANN401 - the panel's JSON
         """Run one panel read (through the cache when one is on)."""
