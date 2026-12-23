@@ -203,6 +203,7 @@ class FakeStability(Fake):
              "segment": ""},
         ]  # fmt: skip
         super().__init__(probe, "dataset", status, alerts)
+        self.marks_cut: tuple[str, bool] = ("", False)
         self.marks_held: list[dict[str, Any]] = [
             {"mark_id": "m1", "dataset": "orders", "period": "2025-04", "mark": "accepted", "reason": "known promotion",
              "author": "seed@example.org", "valid_until": "", "segment": "", "column": "", "metric": ""},
@@ -219,6 +220,10 @@ class FakeStability(Fake):
         """Return the marks in force."""
         self.probe.read("marks")
         return [dict(m) for m in self.marks_held if not name or m["dataset"] == name]
+
+    def read_marks(self, name: str | None = None, as_of: str | None = None) -> SeriesRead:
+        """Return the marks in force, cut at ``self.marks_cut`` (``(since, partial)``) when a test sets it."""
+        return SeriesRead(self.marks(name, as_of), *self.marks_cut)
 
     def mark(self, *, unmark: bool = False, mark: str = "", **fields: str) -> dict[str, Any]:
         """Hold a mark, or drop the one of the selector."""

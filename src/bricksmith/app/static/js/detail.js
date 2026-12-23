@@ -1,8 +1,8 @@
 // The detail of one dataset or model: a header, tabs whose state lives in the URL hash, and every block loading in
 // parallel, each behind its own skeleton and error.
 import { html, useState } from "./lib.js";
-import { Badge, Crumbs, Facts, NOT_READ, Stale, ok, pending, useResource, useSeries } from "./ui.js";
-import { ago } from "./format.js";
+import { Badge, Crumbs, Facts, NOT_READ, Stale, ok, pending, useLimited, useResource, useSeries } from "./ui.js";
+import { ago, atLeast } from "./format.js";
 import { SeriesTab } from "./series.js";
 import { AlertsTab } from "./alerts.js";
 import { RunsTab } from "./runs.js";
@@ -50,7 +50,7 @@ export function Detail({ kind, name, tab, tick, policy, policyError, theme, nav,
   const alerts = useResource(base + "alerts" + query, tick, (r) => r.alerts);
   const actions = useResource(base + "actions" + query, tick, (r) => r.actions);
   const runs = useResource(base + "runs" + query, tick, (r) => r.runs);
-  const marks = useResource(kind === "stability" ? base + "marks" + query : "", tick, (r) => r.marks);
+  const marks = useLimited(kind === "stability" ? base + "marks" + query : "", tick, "marks");
   const settings = useResource("/api/settings?monitor=" + encodeURIComponent(kind) + "&name=" + encodeURIComponent(name),
     tick, (r) => r.settings);
   const [selected, setSelected] = useState(new Set());
@@ -66,7 +66,7 @@ export function Detail({ kind, name, tab, tick, policy, policyError, theme, nav,
   const tabs = ["series", "alerts", "runs", ...(kind === "stability" ? ["marks"] : []),
     ...(settings.status === 404 ? [] : ["settings"]), ...(kind === "model" ? ["replay"] : [])];
   const current = tabs.includes(tab) ? tab : "series";
-  const counted = (read, none) => (read.error ? ` (${NOT_READ})` : read.data && (read.data.length || none) ? ` (${read.data.length})` : "");
+  const counted = (read, none) => (read.error ? ` (${NOT_READ})` : read.data && (read.data.length || none) ? ` (${atLeast(read.data.length, Boolean(read.cut))})` : "");
   const count = { alerts: counted(alerts, true), marks: counted(marks, false) };
   const openAlerts = (next) => { setScope(next); go("alerts"); };
 

@@ -57,4 +57,16 @@ export function ruleOf(p, write = beside(p)) {
     .filter(Boolean).join(" · ");
 }
 export const redRule = (p, write = beside(p)) => (known(p.red_limit) ? `red ${p.direction === "both" ? "beyond" : falling(p) ? "below" : "above"} ${write(p.red_limit)}` : "no rule");
+// The scale the limits of a point judge on, in words; "" when they judge the measured value itself.
+const SCALES = {
+  relative: (p) => `relative change from ${words(p.limit_reference || "development").toLowerCase()}`,
+  control: () => "standard deviations from the baseline mean",
+};
+export function scaleOf(p) {
+  if (!p.limit_kind || p.limit_kind === "absolute" || ruleOf(p) === "no rule") return "";
+  return SCALES[p.limit_kind] ? SCALES[p.limit_kind](p) : words(p.limit_kind).toLowerCase();
+}
+// The point with the value its limits judged in place of the measured one, or null when that value was not stored: the
+// measured value and the limits are then on two scales and are not compared.
+export const judgedOf = (p) => (!scaleOf(p) ? p : measured(p.compared_value) ? { ...p, value: p.compared_value } : null);
 export const nameOf = (p) => label(p.metric || "value");

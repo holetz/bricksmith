@@ -1,6 +1,6 @@
 // The Marks tab (stability): the marks in force, a form to mark or unmark a period, and the reprocess job.
 import { html, useEffect, useRef } from "./lib.js";
-import { Block, Table, ok, useSubmit } from "./ui.js";
+import { Block, MarksCut, Table, ok, useSubmit } from "./ui.js";
 import { api } from "./api.js";
 import { label } from "./format.js";
 
@@ -36,7 +36,8 @@ export function MarksTab({ name, resource, reload, onError, aim }) {
   });
   const [redoSubmit, redoVersion] = useSubmit({ onError, send: (body) => api("/api/stability/reprocess", body), after: reload });
   return html`<div class="split" data-test="marks" ref=${root}><div class="split-main"><${Block} title="Period marks in force" flush=${true} resource=${resource}>
-    <${Table} columns=${COLUMNS} rows=${marks} testid="marks-table" empty=${ok(resource) ? "No mark in force." : "The marks could not be read."} heads=${{ period: "Period" }} cells=${{ period: (m) => html`<strong>${m.period}</strong>` }}
+    ${resource.cut ? html`<div class="card-foot"><${MarksCut} cut=${resource.cut} /></div>` : null}
+    <${Table} columns=${COLUMNS} rows=${marks} testid="marks-table" empty=${ok(resource) ? (resource.cut ? "No mark that was read is in force." : "No mark in force.") : "The marks could not be read."} heads=${{ period: "Period" }} cells=${{ period: (m) => html`<strong>${m.period}</strong>` }}
       trail=${(m) => html`<td>${m.segment || m.column || m.metric ? null : html`<button type="button" class="btn small quiet" onClick=${() => undo(m)}>Undo</button>`}</td>`} />
   </${Block}></div><aside class="split-side" aria-label="Mark or reprocess"><${Block} title="Mark a period">
     <form class="form" key=${markVersion} onSubmit=${markSubmit} data-test="mark-form">

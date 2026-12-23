@@ -849,7 +849,8 @@ bricksmith --profile free stability reprocess --job <job id> --periods 2026-01..
   older ones were left out. `actions` lists the actions on alerts, or with `--queue` the open
   alerts with their latest action.
 - `mark`, `unmark` and `action` with `--warehouse` append the same validated rows as their offline forms and write
-  them; without it they keep printing the `INSERT` or updating a `--state` file. `marks` lists the marks in force.
+  them; without it they keep printing the `INSERT` or updating a `--state` file. `marks` lists the marks in force
+  among the newest 5,000 rows, and says since when they were read when older ones were left out.
 - `reprocess --job` starts a run of the job with the job parameter `reprocess`; the job's runner task passes it on as
   the entrypoint option `--reprocess 2026-01..2026-03` (a list or ranges), which becomes `run_plan(reprocess=...)`.
   Without `--job` the command keeps its offline form.

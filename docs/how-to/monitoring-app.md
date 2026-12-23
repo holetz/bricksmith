@@ -53,6 +53,9 @@ A light is always a word on a colour: **Critical**, **Attention** and **Up to da
 - **Numbers.** An integer is exact. Any other value has 4 significant digits, or as many more as it takes to tell it apart
   from the limits beside it; the full value is in the tooltip when the text is shorter. A missing value is a dash, never 0,
   and has no bar.
+- **One scale.** The model overview shows a metric judged by a `relative` or `control` [limit](model-monitoring.md#limit-kinds)
+  on the scale of that limit, with the measured value under it. When no judged value was stored, it shows the measured
+  value and says which scale the limits are on, so the two are not compared.
 - **Light in words.** Only a green light reads "inside green"; a point with no rule or no data says so. Periods with
   neither are skipped when the page counts judged periods in a row outside green.
 - **Time.** A timestamp shows in your time zone; a calendar date, such as the day a setting takes effect, never moves.
@@ -65,9 +68,13 @@ A light is always a word on a colour: **Critical**, **Attention** and **Up to da
   names the first period it has, and a count that reaches it says "at least". A single period with more points than that
   keeps its worst ones, and the page says so. The API answers `{"series": [...], "cut": {"since", "partial"}}`, with `cut`
   null for a whole series.
+- **A long history of marks.** A read brings at most 5,000 rows of marks, the newest ones. When older ones were left out,
+  the page says since when marks were read, and their count says "at least", because an older mark may still be in force.
+  The API answers `{"marks": [...], "cut": {"since", "partial"}}`, where `since` is the time the oldest one was written.
 - **Your own operations.** An operations object you pass to the app needs `read_series(name, **filters)`, which returns a
   `bricksmith.monitor.operations.SeriesRead`. Without it the series route answers `501`, and the preview of a change says
-  that the series could not be read instead of counting no change.
+  that the series could not be read instead of counting no change. `read_marks(name)` is optional and returns the same
+  type: with only `marks`, the answer has no `cut`, so nothing says whether the list is whole.
 
 ### The charts
 
