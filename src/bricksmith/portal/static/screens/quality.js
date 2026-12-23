@@ -93,7 +93,8 @@ function Figures({ data }) {
     ${sure === null ? null : html`<${Kpi} label="Proven dimensions" value=${sure} unit=${`of ${total}`} tone=${done === total ? "ok" : undefined}
       text="every evidence passes" />`}
     ${gaps === null ? null : html`<${Kpi} label="Dimensions with a gap" value=${gaps} unit=${`of ${total}`} tone=${open ? "attention" : undefined}
-      text=${`${partial ? "at least " : ""}${plural(data.gaps.length, "evidence gap")} · ${plural(data.uncovered.length, "dimension")} without evidence`} />`}
+      text=${[partial && !data.gaps.length ? "" : `${partial ? "at least " : ""}${plural(data.gaps.length, "evidence gap")}`,
+        `${plural(data.uncovered.length, "dimension")} without evidence`].filter(Boolean).join(" · ")} />`}
     ${items.length ? html`<${Kpi} label="Deliveries late or overdue" value=${late} unit=${`of ${items.length}`}
       tone=${late ? "critical" : undefined} text=${`${uncaused} without a declared cause`} />` : null}
     ${periods.length && seen !== null ? html`<${Kpi} label="Table periods revised" value=${seen} unit=${`of ${periods.length}`}

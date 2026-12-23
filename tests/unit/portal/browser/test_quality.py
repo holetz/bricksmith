@@ -206,6 +206,7 @@ def test_a_ledger_that_cannot_be_parsed_is_not_an_empty_one(page: Page, quality_
     counts = page.page.locator("[data-test=counts]")
     expect(counts).not_to_contain_text("Proven dimensions")
     expect(counts).to_contain_text("at least 1")
+    expect(counts).not_to_contain_text("evidence gap")
     expect(page.page.locator("[data-test=evidence]").first).to_contain_text("not read")
     page.shot("quality-ledgers-unread")
 
