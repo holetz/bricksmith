@@ -75,23 +75,25 @@ waiting for a person, and its inbox lists them.
 | View | Route | What it shows |
 | --- | --- | --- |
 | New task | `#/tasks/new` | the board with the capture dialog open; the navigation's **New task** button opens it |
-| Board | `#/tasks` | open specs in columns by derived stage, in rank order; cards carry id, title, complexity, epic, assignee, tags and the blocked and claimed markers, each in words |
-| Spec | `#/tasks/spec:<id>` | the sections rendered as markdown, tasks with their checks, discoveries, decisions, records, branch and pull request links |
-| Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | the waves, each member's stage and progress, the `after` edges drawn, and blocked members marked |
-| Decide | `#/tasks/decide` | everything waiting on a person: approvals and decisions |
+| Board | `#/tasks` | open specs in columns by derived stage, in rank order. A card carries id, title, epic, tags, assignee and complexity; one that waits for a person is outlined and says **Decide**, and the blocked and agent markers are words too |
+| Spec | `#/tasks/spec:<id>` | a header with the facts and the stage track, then what waits for a decision, then four tabs: Overview (the written sections, the next tasks and what is still to write), Tasks, Decisions (with the discoveries) and Records |
+| Epics, Epic | `#/tasks/epics`, `#/tasks/epic:<id>` | key figures, the goal in the words of the epic's own spec, one table grouped by wave, the spec in focus at the side (what it depends on and what it unblocks) and the `after` edges drawn |
+| Decision queue | `#/tasks/decide` | everything waiting on a person: approvals and decisions |
 
-Every view shows the `cq specs …` command that answers the same question. The board filters by epic, tag and text.
+The board groups the same cards by stage, complexity, epic or person, and filters by epic, tag, person and text. The bar
+at its foot counts what waits, the active agents, the blocked and the executing specs; press a count to see only those.
+Its links open the epics and the decision queue. Every view shows the `cq specs …` command that answers the same question.
 
 Writes go through the store's own CLI verbs, and the store accepts or refuses them:
 
 - **Rank**: drag a card within its column, or use its ↑ and ↓ buttons, then confirm. This changes rank only, never
   the stage. If the board changed since you loaded it, the move is refused (409), the conflict is shown and the board
   reloads.
-- **New spec**: the capture dialog creates a spec that holds its title and problem.
+- **New task**: the capture dialog creates a spec that holds its title and problem.
 - **Note**: adds a discovery line to a spec.
 - **Approve**: available on a ready spec, and needs the `approver` role.
 
-Rank, new spec and note need `operator`. Under `--read-only`, for a viewer, or over the store branch, the write controls
+Rank, new task and note need `operator`. Under `--read-only`, for a viewer, or over the store branch, the write controls
 are hidden and the server refuses the writes. Writes stay pending in the store exactly as the CLI leaves them; the
 portal never pushes them.
 
@@ -198,10 +200,10 @@ shade where it is text. **Settings** shows the brand in effect.
 
 The **Support** section holds these screens, which need no workspace, and **About**.
 
-- **Help** lists every registered panel, project panels from the entry point group included, with what it shows, its
-  data source and the equivalent CLI command; the search box filters by any of those words. The keyboard shortcuts are
-  at the bottom of the page.
-- **Settings** reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
+- **Help** opens with a search band, then one card per navigation section, the keyboard shortcuts and a table of every
+  registered panel (project panels from the entry point group included) with its data source and the equivalent CLI
+  command. The search box filters that table by any of those words; a section card narrows it to the section.
+- **Settings** shows one group at a time, picked from a side list. It reads `bricksmith.toml` and edits the profile name, warehouse id, enabled panels, refresh interval,
   desktop notifications, the default AI provider and the default provider's model. **Preview change** shows the edit as
   a diff and writes nothing; **Save** (role approver, refused when the portal is read-only) validates the whole file the
   way the portal and `bricksmith ai` will load it and writes it atomically. Only the keys you changed are touched:
@@ -209,8 +211,13 @@ The **Support** section holds these screens, which need no workspace, and **Abou
   below 5, an unknown panel or provider) is refused with the reason and nothing is written. Only names are stored, never
   a credential, and provider definitions stay in the file. Saved settings apply the next time the portal starts; the
   screen says so while they differ from the running ones.
-- **States** is a gallery of the shared states (the five state words, loading, empty, error, offline and unavailable)
-  rendered by the same components every screen uses; the browser tests pin it.
+- **States** is a gallery of the shared states (the five state words, loading, empty, error, offline, refused and
+  unavailable), each naming the problem and the remedy, rendered by the same components every screen uses; the browser
+  tests pin it.
+- **About** lists the project the portal serves and the bricksmith and Python that run it.
+
+**Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
+session, a table filtered by state and harness, and the chosen session with its resume command. It only reads.
 
 ### Keyboard shortcuts
 

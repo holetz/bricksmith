@@ -1,7 +1,7 @@
 // The assistant drawer: a chat available on every screen. Nothing is sent to a provider until the user sends a
 // message; the provider in use is always shown in the header, the screen's context is attached only on send (and can be
 // switched off), and the answer streams over Server-Sent Events from POST /api/assistant/chat.
-import { html, useState, useEffect, useRef, useCallback, api, useResource, Loading, ErrorState } from "./kit.js";
+import { html, useState, useEffect, useRef, useCallback, api, useResource, Icon, Loading, ErrorState } from "./kit.js";
 
 const STORE = "portal-assistant";
 
@@ -59,14 +59,25 @@ function Settings({ info, settings, change }) {
     <label>Model
       <input type="text" data-test="assistant-model" placeholder=${chosen.model || "provider default"} value=${settings.model}
         onInput=${(e) => change({ model: e.target.value.trim() })} /></label>
-    <label class="check"><input type="checkbox" data-test="assistant-context" checked=${settings.context}
-      onChange=${(e) => change({ context: e.target.checked })} /> Attach this screen's context when I send</label>
   </details>`;
 }
 
+// What the next message would be about, and whether it goes along.
+function Screen({ panel, settings, change }) {
+  return html`<div class="assistant-screen">
+    ${panel ? html`<span><strong>On this screen · ${panel.title}</strong></span>` : null}
+    ${panel && panel.source ? html`<span>reads from <code>${panel.source}</code></span>` : null}
+    <label><input type="checkbox" data-test="assistant-context" checked=${settings.context}
+      onChange=${(e) => change({ context: e.target.checked })} /> Attach this screen's context when I send</label>
+  </div>`;
+}
+
+const SendArrow = () => html`<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"
+  stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6" /></svg>`;
+
 function Message({ message }) {
   return html`<li class=${"assistant-msg assistant-" + message.role} data-role=${message.role}>
-    <span class="assistant-who">${message.role === "user" ? "You" : "Assistant"}</span>
+    <span class="sr-only">${message.role === "user" ? "You" : "Assistant"}: </span>
     <div class="assistant-text">${message.text}</div></li>`;
 }
 
@@ -171,46 +182,50 @@ export function Assistant({ panel, view, close }) {
       <strong>No provider configured.</strong> ${info.data.hint}</div>`;
   } else {
     body = html`
-      <${Settings} info=${info.data} settings=${settings} change=${change} />
+      <${Screen} panel=${panel} settings=${settings} change=${change} />
       <div class="assistant-bar">
         <select aria-label="Conversation" data-test="assistant-history" value=${conversation}
           onChange=${(e) => open(e.target.value)}>
           <option value="" selected=${!conversation}>New conversation</option>
           ${past.map((c) => html`<option value=${c.id} selected=${c.id === conversation}>${c.title || c.id}</option>`)}
         </select>
-        <button type="button" class="btn" data-test="assistant-new" onClick=${reset}>New</button>
-        <button type="button" class="btn" data-test="assistant-clear" disabled=${!conversation}
+        <button type="button" class="btn btn-small" data-test="assistant-clear" disabled=${!conversation}
           onClick=${() => clear(false)}>Clear this</button>
-        <button type="button" class="btn" data-test="assistant-clear-all" disabled=${!past.length}
+        <button type="button" class="btn btn-small" data-test="assistant-clear-all" disabled=${!past.length}
           onClick=${() => clear(true)}>Clear all</button>
       </div>
+      <${Settings} info=${info.data} settings=${settings} change=${change} />
       <ol class="assistant-messages" data-test="assistant-messages" ref=${list} aria-live="polite">
         ${messages.length ? messages.map((m) => html`<${Message} message=${m} />`)
           : html`<li class="muted">Ask about what this screen shows. Nothing is sent until you press Send.</li>`}
       </ol>
-      ${reading ? html`<p class="muted" role="status" data-test="assistant-reading">Reading ${reading}…</p>` : null}
+      ${reading ? html`<p class="muted assistant-status" role="status" data-test="assistant-reading">Reading ${reading}…</p>` : null}
       ${failure ? html`<${ErrorState} error=${failure} />` : null}
-      <p class="muted assistant-usage" data-test="assistant-usage">
-        ${usage ? `${tokens} tokens in this conversation` + (usage.budget ? ` of ${usage.budget}` : "")
-          + (usage.last ? ` · last answer ${usage.last.input_tokens} in, ${usage.last.output_tokens} out (${usage.last.model})` : "")
-          : "No tokens used yet."}</p>
-      <div class="assistant-compose">
-        <textarea ref=${input} rows="3" aria-label="Message" data-test="assistant-input" value=${draft}
-          placeholder=${settings.context ? "Ask a question (this screen's context is attached)" : "Ask a question"}
-          onInput=${(e) => setDraft(e.target.value)} onKeyDown=${keys} disabled=${busy}></textarea>
-        ${busy ? html`<button type="button" class="btn" data-test="assistant-stop" onClick=${() => abort.current && abort.current.abort()}>Stop</button>`
-          : html`<button type="button" class="btn primary" data-test="assistant-send" onClick=${send}
-              disabled=${!draft.trim()}>Send</button>`}
+      <div class="assistant-foot">
+        <div class="assistant-compose">
+          <textarea ref=${input} rows="1" aria-label="Message" data-test="assistant-input" value=${draft}
+            placeholder=${settings.context ? "Ask about this screen" : "Ask a question"}
+            onInput=${(e) => setDraft(e.target.value)} onKeyDown=${keys} disabled=${busy}></textarea>
+          ${busy ? html`<button type="button" class="btn" data-test="assistant-stop" onClick=${() => abort.current && abort.current.abort()}>Stop</button>`
+            : html`<button type="button" class="btn primary" data-test="assistant-send" aria-label="Send" title="Send (Enter)" onClick=${send}
+                disabled=${!draft.trim()}><${SendArrow} /></button>`}
+        </div>
+        <p class="assistant-note" data-test="assistant-usage">
+          ${usage ? `${tokens} tokens in this conversation` + (usage.budget ? ` of ${usage.budget}` : "")
+            + (usage.last ? ` · last answer ${usage.last.input_tokens} in, ${usage.last.output_tokens} out (${usage.last.model})` : "")
+            : "No tokens used yet."}</p>
       </div>`;
   }
 
   return html`<aside id="assistant-drawer" class="assistant" role="complementary" aria-label="Assistant" data-test="assistant">
     <header class="assistant-head">
-      <h2>Assistant</h2>
-      <span class="muted" data-test="assistant-provider">${chosen ? `${chosen.name} · ${shownModel}` : info.loading ? "checking providers…" : "no provider"}</span>
-      <span class="spacer"></span>
-      <button type="button" class="btn" data-test="assistant-close" onClick=${close} aria-label="Close the assistant">Close</button>
+      <span class="assistant-mark" aria-hidden="true"><${Icon} name="chat" size=${16} width=${2.2} /></span>
+      <div class="assistant-name"><h2>Assistant</h2>
+        <span data-test="assistant-provider">${chosen ? `${chosen.name} · ${shownModel}` : info.loading ? "checking providers…" : "no provider"}</span></div>
+      ${chosen ? html`<button type="button" class="assistant-icon" data-test="assistant-new" onClick=${reset} aria-label="New conversation"
+        title="New conversation"><${Icon} name="plus" width=${2} /></button>` : null}
+      <button type="button" class="assistant-icon" data-test="assistant-close" onClick=${close} aria-label="Close the assistant"><${Icon} name="close" width=${2} /></button>
     </header>
-    ${body}
+    <div class="assistant-body">${body}</div>
   </aside>`;
 }

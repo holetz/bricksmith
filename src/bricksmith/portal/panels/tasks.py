@@ -172,6 +172,10 @@ class Tasks(Panel):
             for w in self.work(ctx).waiting()
         ]
 
+    def _waits(self, ctx: PortalContext) -> dict[str, dict[str, str]]:
+        """Return what waits for a person by spec id: the kind (``approval`` or ``decision``) and the reason."""
+        return {w.spec: {"kind": w.kind, "reason": w.reason} for w in self.work(ctx).waiting()}
+
     # -- summary and inbox --------------------------------------------------------------
 
     def summary(self, ctx: PortalContext) -> Summary:
@@ -223,9 +227,13 @@ class Tasks(Panel):
         if text:
             specs = [s for s in specs if text in s.title.lower() or text in (s.id, f"#{s.id}")]
         stages = list(STAGES) + sorted({s.stage or "unknown" for s in specs} - set(STAGES))
+        waits = self._waits(ctx)
         ordered = sorted(specs, key=lambda s: (s.rank is None, s.rank or 0, s.id))
         columns = [
-            {"stage": stage, "cards": [self._card(s, waiting_on) for s in ordered if (s.stage or "unknown") == stage]}
+            {
+                "stage": stage,
+                "cards": [self._card(s, waiting_on, waits) for s in ordered if (s.stage or "unknown") == stage],
+            }
             for stage in stages
         ]
         return {
@@ -241,13 +249,15 @@ class Tasks(Panel):
         }
 
     @staticmethod
-    def _card(spec: SpecSummary, waiting_on: Mapping[str, tuple[str, ...]]) -> dict[str, Any]:
+    def _card(
+        spec: SpecSummary, waiting_on: Mapping[str, tuple[str, ...]], waits: Mapping[str, dict[str, str]]
+    ) -> dict[str, Any]:
         after = list(waiting_on.get(spec.id, ()))
         return {
             "id": spec.id, "title": spec.title, "stage": spec.stage or "unknown", "rank": spec.rank,
             "complexity": spec.complexity, "epic": spec.epic, "assignee": spec.assignee, "tags": list(spec.tags),
             "claimed": spec.claim, "blocked": spec.stage == "blocked" or bool(after), "waiting_on": after,
-            "approved": "spec:approved" in spec.records,
+            "approved": "spec:approved" in spec.records, "waits": waits.get(spec.id),
         }  # fmt: skip
 
     def spec(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
@@ -255,6 +265,7 @@ class Tasks(Panel):
         spec_id = _spec_ref(query.get("id"))
         try:
             detail = self.work(ctx).spec(spec_id)
+            everything, waits = self._open(ctx), self._waits(ctx)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)
         order = [h for h in SECTIONS if h in detail.sections or h in detail.bodies]
@@ -263,11 +274,17 @@ class Tasks(Panel):
         records = dict(detail.record_values)
         branch, pr = _record(records, "branch"), _record(records, "pr")
         summary = detail.summary
+        row = next((s for s in everything if s.id == summary.id), summary)
+        ranked = sorted((s.rank, s.id) for s in everything if s.rank is not None and not s.is_epic)
+        place = next((i for i, (_, found_id) in enumerate(ranked, 1) if found_id == row.id), None)
         return {
             "id": summary.id, "title": summary.title, "stage": summary.stage, "phase": summary.phase,
             "complexity": summary.complexity, "assignee": summary.assignee, "claimed": summary.claim,
             "tags": list(summary.tags), "ready": detail.ready, "missing": list(detail.missing),
-            "approved": detail.approved,
+            "approved": detail.approved, "waits": waits.get(summary.id), "is_epic": row.is_epic,
+            "epic": {"id": row.epic, "title": next((s.title for s in everything if s.id == row.epic), "")}
+            if row.epic else None,
+            "place": {"at": place, "of": len(ranked)} if place else None,
             "sections": [
                 {"heading": h, "state": detail.sections.get(h, "filled"), "body": detail.bodies.get(h, "")}
                 for h in dict.fromkeys(order) if h != "Discoveries"
@@ -297,6 +314,7 @@ class Tasks(Panel):
         epic_id = _spec_ref(query.get("id"))
         try:
             found = self.work(ctx).epic(epic_id)
+            waits = self._waits(ctx)
         except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
             _refuse(error)
         members = [
@@ -311,6 +329,7 @@ class Tasks(Panel):
                 "waiting_on": list(m.waiting_on),
                 "blocked": m.stage == "blocked" or bool(m.waiting_on),
                 "done": m.status == "done",
+                "waits": waits.get(m.spec) if m.spec else None,
             }
             for m in found.members
         ]

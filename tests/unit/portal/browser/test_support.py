@@ -78,6 +78,9 @@ def test_help_lists_every_screen_with_its_command_and_filters_by_search(page: Pa
     keys = page.page.locator("[data-test=shortcuts] th[scope=row]").all_inner_texts()
     assert any("Ctrl K" in k for k in keys)
     assert any(k.strip() == "?" for k in keys)
+    page.page.click("[data-topic=support]")
+    expect(page.page.locator("[data-test=entries] li")).to_have_count(4)
+    page.page.click("[data-topic=support]")
     page.shot("help")
     assert page.console == []
 
@@ -88,7 +91,10 @@ def test_settings_previews_then_saves_a_validated_change(page: Page) -> None:
     page.page.wait_for_selector("[data-test=settings] form")
     expect(page.page.locator("[name=profile]")).to_have_value("free")
     expect(page.page.locator("[data-test=save]")).to_be_disabled()
+    page.shot("settings-connections")
     page.page.fill("[name=refresh_seconds]", "45")
+    expect(page.page.locator("[name=notifications]")).to_be_hidden()  # one group at a time
+    page.page.click("[data-pick=notifications]")
     page.page.uncheck("[name=notifications]")
     page.page.click("[data-test=preview]")
     page.page.wait_for_selector("[data-test=diff]")
@@ -106,7 +112,18 @@ def test_settings_previews_then_saves_a_validated_change(page: Page) -> None:
     assert "notifications = false" in written
     page.page.wait_for_selector("[data-test=restart]")
     page.shot("settings")
+    page.page.click("[data-pick=screens]")
+    page.shot("settings-screens")
     assert page.console == []
+
+
+def test_settings_opens_the_group_of_a_field_the_browser_refuses(page: Page) -> None:
+    page.sign_in("#/settings")
+    page.page.fill("[name=refresh_seconds]", "1")
+    page.page.click("[data-pick=screens]")
+    page.page.click("[data-test=save]")
+    expect(page.page.locator("[name=refresh_seconds]")).to_be_visible()
+    expect(page.page.locator("[data-pick=connections]")).to_have_attribute("aria-current", "true")
 
 
 def test_settings_refuses_an_invalid_value_and_writes_nothing(page: Page) -> None:
@@ -141,11 +158,20 @@ def test_the_states_gallery_shows_every_state_with_its_word(page: Page) -> None:
     page.page.wait_for_selector("[data-test=states]")
     words = [t.split()[-1] for t in page.page.locator("[data-sample=badges] [data-state]").all_inner_texts()]
     assert words == ["ok", "unknown", "running", "attention", "critical"]
+    expect(page.page.locator("[data-sample=forbidden]")).to_contain_text("403")
+    expect(page.page.locator("[data-sample=conflict]")).to_contain_text("409")
     for sample in ("loading", "empty", "error", "offline", "unavailable"):
         expect(page.page.locator(f"[data-sample={sample}]")).to_have_count(1)
     expect(page.page.locator("[data-sample=error] [role=alert] button")).to_have_text("Retry", use_inner_text=True)
     expect(page.page.locator("[data-sample=unavailable]")).to_contain_text("Unavailable", use_inner_text=True)
     page.shot("states")
+    assert page.console == []
+
+
+def test_about_names_the_project_and_the_runtime(page: Page) -> None:
+    page.sign_in("#/about")
+    expect(page.page.locator("[data-test=project]")).to_have_text("demo-project")
+    page.shot("about")
     assert page.console == []
 
 
