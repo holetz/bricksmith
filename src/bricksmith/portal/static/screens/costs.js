@@ -18,6 +18,8 @@ const WINDOWS = [[7, "7 days"], [30, "30 days"], [92, "92 days"]];
 
 const number = (v, digits = 1) => Number(v || 0).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits });
 export const money = (v, currency) => (currency ? `${number(v, 2)} ${currency}` : "no list price");
+// money as a key figure: the currency is set smaller, so the amount stays on one line in a narrow tile
+const amount = (v, currency) => (currency ? html`${number(v, 2)} <small>${currency}</small>` : "no list price");
 const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || undefined;
 const dbuName = (name, currency) => (name === "dbus" ? "DBU" : `Money (${currency || "list price"})`);
 
@@ -88,13 +90,13 @@ function Figures({ data }) {
   const window_ = `last ${plural(data.days, "day")}`;
   const atLeast = data.wasted_capped ? "at least " : "";
   return html`<${KpiRow} data-test="kpis">
-    ${billed ? html`<${Kpi} label="DBU used" value=${html`<span data-test="kpi-dbus">${number(t.dbus)}</span>`} unit="DBU" text=${window_} />
-      <${Kpi} label="Cost at list price" value=${html`<span data-test="kpi-cost">${money(t.cost, data.currency)}</span>`} text=${window_} />` : null}
+    ${billed ? html`<${Kpi} label="Usage" value=${html`<span data-test="kpi-dbus">${number(t.dbus)}</span>`} unit="DBU" text=${window_} />
+      <${Kpi} label="Cost at list price" value=${html`<span data-test="kpi-cost">${amount(t.cost, data.currency)}</span>`} text=${window_} />` : null}
     <${Kpi} label="Failed runs" tone=${t.failed_runs ? "critical" : undefined}
       value=${html`<span data-test="kpi-failed">${t.failed_runs}${data.wasted_capped ? "+" : ""}</span>`}
       text=${data.wasted_capped ? `${window_}; only the latest ${t.failed_runs} are read` : window_} />
     ${t.wasted_dbus ? html`<${Kpi} label="Spent by failed runs"
-      value=${html`<span data-test="kpi-wasted">${data.currency ? money(t.wasted_cost, data.currency) : `${number(t.wasted_dbus)} DBU`}</span>`}
+      value=${html`<span data-test="kpi-wasted">${data.currency ? amount(t.wasted_cost, data.currency) : html`${number(t.wasted_dbus)} <small>DBU</small>`}</span>`}
       text=${data.currency ? `${atLeast}${number(t.wasted_dbus)} DBU · ${number(t.wasted_percent)}% of the cost` : `${atLeast}this much, with no list price`} />` : null}
   <//>`;
 }
@@ -172,7 +174,7 @@ function Reads({ data }) {
   return html`<div data-test="reads" class="stack">
     <p>This portal issued <strong data-test="statements">${r.statements}</strong> statements on warehouse <code>${r.warehouse}</code> so far.
       ${billed ? html` The warehouse itself spent <strong data-test="warehouse-dbus">${number(r.warehouse_dbus)} DBU</strong>
-        (${money(r.warehouse_cost, r.warehouse_currency)}) in this window.` : data.jobs ? " No usage of the warehouse is billed in this window yet." : null}</p>
+        ${` (${money(r.warehouse_cost, r.warehouse_currency)})`} in this window.` : data.jobs ? " No usage of the warehouse is billed in this window yet." : null}</p>
     ${data.statements.length ? html`<p class="note">${r.note}</p>
       <details><summary>The SQL this screen runs (values travel as named parameters)</summary>
         ${data.statements.map((s) => html`<h3>${s.name}</h3><${CodeBlock} text=${s.sql} />`)}</details>` : null}
@@ -191,7 +193,7 @@ export function CostsView({ data }) {
       <${Notes} data=${data} />
       <${Card} title="Spend per day" note=${data.currency ? `list price in ${data.currency}` : "DBU"}><${Daily} data=${data} /><//>
       <${Card} flush title="Top consumers" note="up to 20 jobs, costliest first"><${TopConsumers} data=${data} /><//>
-      <${Card} flush title="Wasted runs" note=${data.wasted_capped ? `the latest ${data.wasted.length} failed runs` : "failed runs and what they burned"}><${Wasted} data=${data} /><//>
+      <${Card} flush title="Failed runs" note=${data.wasted_capped ? `the latest ${data.wasted.length} failed runs` : "failed runs and what they burned"}><${Wasted} data=${data} /><//>
       <${Card} title="Budget" note="current month"><${Budget} data=${data} /><//>`}
     <${Card} title="Cost of these reads"><${Reads} data=${data} /><//>
   </div>`;
