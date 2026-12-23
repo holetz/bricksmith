@@ -203,8 +203,9 @@ class Portal:
         if panel is None or name not in panel.reads():
             raise Refused(404, "not found")
         query = dict(request.query_params)
-        if self._asked_again(request, ctx.identity, panel_id):
-            ctx = replace(ctx, extras={**ctx.extras, "fresh": True})
+        fresh, press = self._asked_again(request, ctx.identity, panel_id), request.headers.get(READ_AGAIN, "")[:64]
+        if press:
+            ctx = replace(ctx, extras={**ctx.extras, "press": press, **({"fresh": True} if fresh else {})})
 
         def compute() -> Any:  # noqa: ANN401 - the panel's JSON
             try:

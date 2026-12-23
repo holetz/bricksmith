@@ -113,3 +113,16 @@ def test_a_trace_derives_from_a_run_log_run() -> None:
     assert (report.actual_start, report.state) == (None, "blocked")
     assert (trace.state, trace.source) == ("failed", "bricksmith run log")
     assert critical_path(trace) == ["load", "clean", "report"]
+
+
+def test_a_task_that_never_ran_measures_nothing_and_a_skipped_one_takes_no_time() -> None:
+    sink = ListSink()
+    events = RunEvents(sink, "fp", run_id="r1")
+    events.emit(TASK_FINISHED, task_id="a", state="blocked", seconds=0.0)  # the runner logs 0.0 for these
+    events.emit(TASK_FINISHED, task_id="b", state="skipped", seconds=0.0)
+    trace = Trace.from_run(parse_runs(e.to_json_line() for e in sink.events).runs[0], expected={"b": 900.0})
+    assert [(t.id, t.planned_seconds) for t in trace.tasks] == [("a", DEFAULT_SECONDS), ("b", 0.0)]
+    assert critical_path(trace) == ["a"]
+    chain = {"run_id": "r", "tasks": [_task("x"), _task("y", ("x",), 90, state="skipped"), _task("z", ("y",))]}
+    assert critical_path(Trace.from_dict(chain)) == ["x", "z"]
+    assert critical_path(Trace.from_dict({"run_id": "r", "tasks": [_task("y", state="skipped")]})) == []

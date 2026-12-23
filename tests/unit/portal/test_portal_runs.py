@@ -124,10 +124,10 @@ def test_a_run_has_its_trace_with_expected_durations_critical_path_and_blocks(po
     run = _at(0.5).read_run(_ctx(portal_runs_project), {"run_id": "r2"})
     tasks = {t["id"]: t for t in run["trace"]["tasks"]}
     assert (tasks["load"]["planned_seconds"], tasks["load"]["actual_end"]) == (100.0, 90.0)
-    assert (tasks["clean"]["planned_start"], tasks["clean"]["planned_seconds"]) == (0.0, 300.0)
+    assert (tasks["clean"]["planned_start"], tasks["clean"]["planned_seconds"]) == (None, 300.0)
     assert tasks["clean"]["error"] == "bad rows"
     assert tasks["report"]["depends_on"] == ["clean"]
-    assert run["critical_path"] == ["clean", "report"]
+    assert run["critical_path"] is None  # the project holds no plan with this run's fingerprint
     assert run["blocks"] == {"clean": ["report"]}
     assert (run["state"], run["origin"], run["stuck"]) == ("failed", "run log", [])
     assert run["finished"].startswith("2026-03-04T07:02:01")

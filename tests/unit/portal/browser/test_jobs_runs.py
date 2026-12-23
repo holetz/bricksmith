@@ -25,6 +25,18 @@ from bricksmith.portal.session import Session, link
 from tests.unit.portal.browser.harness import serve
 from tests.unit.portal.test_portal_jobsource import NOW, job, run
 from tests.unit.portal.test_portal_jobsource import Jobs as FakeJobs
+from tests.unit.portal.test_portal_runplan import (
+    FULL,
+    HARVEST,
+    SOAK,
+    SPROUT,
+    TASKS,
+    WEIGH,
+    began,
+    log_run,
+    plan_of,
+    write_tasks,
+)
 from tests.unit.portal.test_portal_runs import START, TRACE, write_log
 
 uvicorn = pytest.importorskip("uvicorn")
@@ -286,8 +298,11 @@ def test_the_runs_screen_draws_progress_timeline_and_critical_path(page: Page) -
     expect(page.page.locator("[data-test=done]")).to_have_text("1 of 2", use_inner_text=True)
     expect(page.page.locator("[data-test=stuck]")).to_contain_text("clean", use_inner_text=True)
     expect(page.page.locator("[data-test=timeline] canvas")).to_be_visible()
-    assert "critical path clean." in str(page.page.locator("[data-test=timeline]").get_attribute("aria-label"))
-    expect(page.page.locator("[data-test=critical-path]")).to_have_text("◆ Critical path: clean", use_inner_text=True)
+    expect(page.page.locator("[data-test=critical-path]")).to_contain_text(
+        "Critical path and planned starts not known: the local plan could not be built: no task was found"
+    )
+    label = str(page.page.locator("[data-test=timeline]").get_attribute("aria-label"))
+    assert "critical path not known." in label
     expect(page.page.locator("[data-test=source]")).to_have_text(
         re.compile(r"^\.bricksmith/runlog/events\.jsonl"), use_inner_text=True
     )
@@ -303,12 +318,9 @@ def test_a_failed_run_is_chosen_and_its_tasks_filter_by_state_and_text(page: Pag
     expect(page.page.locator("[data-test=run-id]")).to_have_text("r2")
     expect(page.page.locator("[data-test=count-failed] .kpi-value")).to_have_text("1")
     expect(page.page.locator("[data-test=count-blocked] .kpi-value")).to_have_text("1")
-    expect(page.page.locator("[data-test=critical-path]")).to_have_text(
-        "◆ Critical path: clean → report", use_inner_text=True
-    )
     tasks = page.page.locator("[data-test=tasks] tbody tr")
     expect(tasks).to_have_count(3)
-    expect(page.page.locator("[data-task=clean]")).to_contain_text("◆", use_inner_text=True)
+    expect(page.page.locator("[data-test=tasks]")).not_to_contain_text("◆")  # no plan proves the path of this run
     detail = page.page.locator("[data-test=task-detail]")  # the failed task is chosen first
     expect(detail.locator("h2")).to_have_text("clean")
     expect(detail.locator("[data-test=task-error]")).to_contain_text("bad rows", use_inner_text=True)
@@ -464,3 +476,58 @@ def test_a_very_long_task_name_keeps_its_critical_path_mark(page: Page, jobs_run
     assert mark == "◆"
     assert apart < 4
     page.shot(f"runs-long-name-{width}")
+
+
+def test_the_path_of_a_run_comes_from_the_plan_it_had(page: Page, jobs_runs_served: Portal) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    log_run(project, "g1", plan_of(project).fingerprint, FULL, start=START)
+    page.sign_in("#/runs/g1")
+    path = page.page.locator("[data-test=critical-path]")
+    expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")
+    expect(page.page.locator(f"[data-task='{WEIGH}']")).to_contain_text("◆")
+    expect(page.page.locator(f"[data-task='{SPROUT}']")).not_to_contain_text("◆")
+    page.page.locator(f"[data-task='{HARVEST}'] .row-pick").click()
+    detail = page.page.locator("[data-test=task-detail]")
+    expect(detail).to_contain_text("2m 30s after the run")
+    expect(detail.locator("[data-test=depends]")).to_have_text(SPROUT)
+    page.shot("runs-path-known")
+    assert page.console == []
+
+
+def test_a_run_whose_plan_changed_says_that_its_path_is_not_known(page: Page, jobs_runs_served: Portal) -> None:
+    project = jobs_runs_served.project
+    file = write_tasks(project)
+    mark = plan_of(project).fingerprint
+    log_run(project, "g1", mark, [began(0, SOAK)], start=START + timedelta(hours=2, minutes=59))
+    file.write_text(TASKS.replace('ctx.read("sprout")', 'ctx.read("weigh")'), encoding="utf-8")
+    page.sign_in("#/runs/g1")
+    path = page.page.locator("[data-test=critical-path]")
+    expect(path).to_contain_text("Critical path and planned starts not known: no plan of this project has this run's")
+    detail = page.page.locator("[data-test=task-detail]")
+    expect(detail).to_contain_text("Planned startnot known")
+    expect(detail.locator("[data-test=depends]")).to_have_text("not known")
+    expect(page.page.locator("[data-test=timeline-legend]")).to_contain_text("planned duration, from the actual start")
+    expect(page.page.locator("[data-test=count-pending] .kpi-value")).to_have_text("3")
+    expect(page.page.locator("[data-test=runs] .table-foot")).to_contain_text("The log does not name 3 tasks still to")
+    file.write_text(TASKS, encoding="utf-8")
+    page.page.click("[data-test=refresh]")  # a person asks again, and the files are the run's again
+    expect(path).to_contain_text(f"◆ Critical path: {SOAK} → {SPROUT} → {HARVEST}")
+    expect(page.page.locator("[data-test=tasks] tbody tr")).to_have_count(4)
+    assert page.console == []
+
+
+def test_a_plan_read_that_fails_is_said_and_the_run_stays(page: Page, jobs_runs_served: Portal) -> None:
+    project = jobs_runs_served.project
+    write_tasks(project)
+    log_run(project, "g1", plan_of(project).fingerprint, FULL, start=START)
+    page.page.route("**/api/panels/runs/plan*", lambda r: r.fulfill(status=503, json={"error": "source down"}))
+    page.sign_in("#/runs/g1")
+    path = page.page.locator("[data-test=critical-path]")
+    expect(path).to_have_text(
+        "Critical path and planned starts not known: the local plan could not be read (source down)"
+    )
+    expect(page.page.locator("[data-test=tasks] tbody tr")).to_have_count(4)
+    page.page.unroute("**/api/panels/runs/plan*")
+    page.page.click("[data-test=refresh]")
+    expect(path).to_have_text(f"◆ Critical path: {SOAK} → {WEIGH}")

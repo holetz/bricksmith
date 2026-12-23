@@ -41,13 +41,15 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 // The option of the timeline: one row per task, the planned interval outlined and the actual one filled.
 function timelineOption(run) {
   const tasks = run.trace.tasks;
-  const critical = new Set(run.critical_path);
+  const critical = new Set(run.critical_path || []);
   const names = tasks.map((t) => (critical.has(t.id) ? "◆ " : "") + t.id);
   const now = run.elapsed ?? 0;
   // the tokens behind FILL, which the canvas cannot read from a class
   const tone = { succeeded: css("--fill-ok"), failed: css("--fill-critical"), running: css("--primary"),
     blocked: css("--fill-attention") };
-  const planned = tasks.map((t, i) => [i, t.planned_start, t.planned_start + t.planned_seconds, t.id]);
+  // a plan that is not known has no starts: the outline then begins where the task did, and shows the length alone
+  const from = (t) => (run.critical_path ? t.planned_start : t.actual_start);
+  const planned = tasks.map((t, i) => [i, from(t), from(t) + t.planned_seconds, t.id]).filter((row) => row[1] !== null);
   const actual = tasks.filter((t) => t.actual_start !== null)
     .map((t) => [tasks.indexOf(t), t.actual_start, t.actual_end ?? Math.max(now, t.actual_start), t.id, t.state]);
   const bar = (inset, filled) => (params, api) => {
@@ -102,7 +104,7 @@ function Timeline({ run }) {
     chart.current.setOption(timelineOption(run), true);
   }, [run]);
   const label = `Timeline of run ${run.run_id}: ${run.trace.tasks.length} tasks, planned outlined and actual filled; ` +
-    `${run.trace.tasks.map((t) => `${t.id} ${t.state}`).join(", ")}; critical path ${run.critical_path.join(" then ") || "none"}.`;
+    `${run.trace.tasks.map((t) => `${t.id} ${t.state}`).join(", ")}; critical path ${run.critical_path ? run.critical_path.join(" then ") || "none" : "not known"}.`;
   if (!window.echarts) return html`<p class="note" data-test="no-chart">The chart library did not load; the table below has every task.</p>`;
   return html`<div ref=${host} class="chart" data-test="timeline" role="img" aria-label=${label}></div>`;
 }
@@ -115,18 +117,29 @@ function ran(task, run) {
 }
 
 const delay = (task) => {
-  if (task.actual_start === null) return "—";
+  if (task.actual_start === null || task.planned_start === null) return "—";
   const late = task.actual_start - task.planned_start;
   return `${late < 0 ? "−" : "+"}${seconds(Math.abs(late))}`;
 };
+
+// What the screen says of the critical path: the path, that its plan is being read, or why it is not known.
+function pathWords(run, looking) {
+  if (run.critical_path) return `◆ Critical path: ${run.critical_path.join(" → ") || "none"}`;
+  if (run.plan.state !== "unlooked") return `Critical path and planned starts not known: ${run.plan.reason}.`;
+  if (looking.error) return `Critical path and planned starts not known: the local plan could not be read (${looking.error.message})`;
+  return "Critical path: reading the local plan…";
+}
 
 // A task ran when it succeeded or failed; the others are named by their own state, never counted as run.
 const NOT_RUN_YET = ["running", "failed", "blocked", "pending", "skipped", "not-run"];
 const named = (states) => states.filter(([, n]) => n).map(([state, n]) => ` · ${n} ${state.replace("-", " ")}`).join("");
 
+// The tasks in one state; a running run's pending ones include those it announced and the log does not name yet.
+const countOf = (run, state) => run.trace.tasks.filter((t) => t.state === state).length + (state === "pending" ? run.unlogged : 0);
+
 function Summary({ run }) {
-  const count = (state) => run.trace.tasks.filter((t) => t.state === state).length;
-  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${count("succeeded") + count("failed")} of ${run.trace.tasks.length}</strong> tasks ran${named(NOT_RUN_YET.map((s) => [s, count(s)]))}${
+  const count = (state) => countOf(run, state);
+  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${count("succeeded") + count("failed")} of ${run.progress.total}</strong> tasks ran${named(NOT_RUN_YET.map((s) => [s, count(s)]))}${
     run.elapsed === null ? "" : html` · <span data-test="elapsed">${run.state === "running" ? `${seconds(run.elapsed)} since start` : `took ${seconds(run.elapsed)}`}</span>`}${" "}
     · from ${run.origin} · started ${run.started ? run.started.replace("T", " ").replace(/(\.\d+)?\+00:00$/, " UTC") : "—"}</span>`;
 }
@@ -136,14 +149,15 @@ function TaskDetail({ run, task }) {
   return html`<${Card} data-test="task-detail">
     <div class="detail-head">${task.lane ? html`<span class="note">${task.lane}</span>` : null}<h2>${task.id}</h2><${TaskState} state=${task.state} /></div>
     <${Facts} tiles items=${[
-      ["Planned start", `${seconds(task.planned_start)} after the run`],
+      ["Planned start", task.planned_start === null ? "not known" : `${seconds(task.planned_start)} after the run`],
       ["Planned duration", seconds(task.planned_seconds)],
       ["Actual start", task.actual_start === null ? "—" : `${seconds(task.actual_start)} after the run`],
       ["Actual duration", took === null ? "—" : task.actual_end === null ? `${seconds(took)} so far` : seconds(took)],
     ]} />
     <${Facts} items=${[
       ["Attempts", task.attempts],
-      ["Depends on", task.depends_on.join(", ") || "—"],
+      ["Depends on", run.critical_path ? task.depends_on.join(", ") || "—"
+        : task.depends_on.length ? `at least ${task.depends_on.join(", ")}` : "not known", { "data-test": "depends" }],
       ["Blocks", (run.blocks[task.id] || []).join(", ") || "—", { "data-test": "blocks" }],
     ]} />
     ${task.error ? html`<div><h3>Error</h3><pre class="error-text" data-test="task-error">${task.error}</pre></div>` : null}<//>`;
@@ -153,7 +167,7 @@ function Tasks({ run }) {
   const [state, setState] = useState("");
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(null);
-  const critical = new Set(run.critical_path);
+  const critical = new Set(run.critical_path || []);
   const tasks = run.trace.tasks;
   const rows = tasks.filter((t) => (!state || t.state === state)
     && (!text || (t.id + " " + t.lane).toLowerCase().includes(text.toLowerCase())));
@@ -182,28 +196,29 @@ function Tasks({ run }) {
       <${Table} data-test="tasks" caption="Tasks of the run" columns=${columns} rows=${rows} rowKey=${(t) => t.id}
         selected=${task && task.id} onPick=${setPicked} empty="No task matches these filters."
         foot=${run.origin === "run log"
-          ? "Planned duration: the task's last earlier success, else its duration in this run, else one minute."
+          ? `Planned duration: the task's last earlier success, else its duration in this run, else one minute.${
+            run.unlogged ? ` The log does not name ${plural(run.unlogged, "task")} still to start.` : ""}`
           : "Planned duration: the trace file's, else one minute."}
         rowProps=${(t) => ({ "data-task": t.id })} />
     <//>
   <//>`;
 }
 
-function RunDetail({ run }) {
+function RunDetail({ run, looking }) {
   const tasks = run.trace.tasks;
   const drawn = TASK_STATES.filter((state) => tasks.some((t) => t.state === state && t.actual_start !== null));
   return html`
     <${KpiRow} data-test="figures">${TASK_STATES.map((state) => {
-      const count = tasks.filter((t) => t.state === state).length;
+      const count = countOf(run, state);
       return html`<${Kpi} key=${state} label=${WORDS[state]} value=${count} text=${count === 1 ? "task" : "tasks"}
         tone=${count ? INK[state] : undefined} data-test=${`count-${state}`} />`;
     })}<//>
     ${run.stuck.length ? html`<${DecisionStrip} data-test="stuck" kicker="Stuck"
       title=${`${plural(run.stuck.length, "running task")} past twice the planned duration`}
       text=${run.stuck.map((s) => `${s.task_id}: ${seconds(s.running_seconds)} so far, planned ${seconds(s.expected_seconds)}`).join("; ")} />` : null}
-    <${Card} title="Plan versus actual" note=${html`<span data-test="critical-path">◆ Critical path: ${run.critical_path.join(" → ") || "none"}</span>`}>
+    <${Card} title="Plan versus actual" note=${html`<span data-test="critical-path">${pathWords(run, looking)}</span>`}>
       <${Timeline} run=${run} />
-      <${Legend} data-test="timeline-legend" items=${[["fill-outline", "planned"], ...drawn.map((state) => [FILL[state] || "fill-neutral", WORDS[state].toLowerCase()])]} /><//>
+      <${Legend} data-test="timeline-legend" items=${[["fill-outline", run.critical_path ? "planned" : "planned duration, from the actual start"], ...drawn.map((state) => [FILL[state] || "fill-neutral", WORDS[state].toLowerCase()])]} /><//>
     <${Tasks} run=${run} key=${run.run_id} />`;
 }
 
@@ -215,6 +230,9 @@ export default function RunsScreen({ panel, view, tick }) {
   const recorded = Boolean(history.data && history.data.runs.length);
   const run = useResource(recorded ? `${base}/run${chosen ? `?run_id=${encodeURIComponent(chosen)}` : ""}` : null, tick);
   const data = recorded ? run.data : null;
+  // The plan of a run is looked for once, by a read of its own; the periodic refresh asks for it only while that read failed.
+  const plan = useResource(data && data.plan.state === "unlooked" ? `${base}/plan?run_id=${encodeURIComponent(data.run_id)}` : null, tick);
+  useEffect(() => { if (plan.data) { run.reload(); history.reload(); } }, [plan.data]);
   const open = (id) => { location.hash = "#/" + panel.id + (id ? "/" + id : ""); };
   return html`<div class="runs stack" data-test="runs">
     <${PageHead} panel=${panel} view=${view} badges=${data ? html`<code data-test="run-id">${data.run_id}</code>` : null}
@@ -228,6 +246,6 @@ export default function RunsScreen({ panel, view, tick }) {
       ${found.problems.length ? html`<${Card} title="Trace files that did not load">
         <ul data-test="problems">${found.problems.map((p) => html`<li>${p.file}: ${p.error}</li>`)}</ul><//>` : null}
       ${found.skipped ? html`<p class="notice" role="status" data-test="skipped">${plural(found.skipped, "line")} of the run log could not be read, so a run may be missing or incomplete.</p>` : null}
-      ${found.runs.length ? html`<${ResourceView} resource=${run}>${(one) => html`<${RunDetail} run=${one} />`}<//>` : null}`}<//>
+      ${found.runs.length ? html`<${ResourceView} resource=${run}>${(one) => html`<${RunDetail} run=${one} looking=${plan} />`}<//>` : null}`}<//>
   </div>`;
 }

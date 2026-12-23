@@ -26,11 +26,14 @@ from bricksmith.errors import ValidationError
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
 
-    from bricksmith.ops.runlog import RunRecord
+    from bricksmith.ops.runlog import RunRecord, TaskRecord
 
 #: The states a trace task may carry.
 STATES = ("pending", "running", "succeeded", "failed", "blocked", "skipped", "not-run")
 DONE = frozenset({"succeeded", "failed", "blocked", "skipped", "not-run"})
+#: The states of a task that did its work, and the state of one the plan leaves out.
+RAN = frozenset({"succeeded", "failed"})
+SKIPPED = "skipped"
 #: The expected duration of a task nobody has measured yet.
 DEFAULT_SECONDS = 60.0
 
@@ -182,9 +185,10 @@ class Trace:
     ) -> Trace:
         """Derive a trace from a run-log run.
 
-        ``expected`` gives each task's expected seconds (missing: the measured duration, else :data:`DEFAULT_SECONDS`);
-        ``depends_on`` gives the plan's edges (missing: the ``blocked_by`` the log recorded). Planned starts are the
-        earliest the dependencies allow; actual offsets are measured from the run's start.
+        ``expected`` gives each task's expected seconds (missing: the measured duration of a task that ran, else
+        :data:`DEFAULT_SECONDS`; a skipped task takes none); ``depends_on`` gives the plan's edges (missing: the
+        ``blocked_by`` the log recorded). Planned starts are the earliest the dependencies allow; actual offsets are
+        measured from the run's start.
         """
         expected, depends_on = expected or {}, depends_on or {}
         origin = _instant(run.started)
@@ -192,10 +196,7 @@ class Trace:
             tid: tuple(d for d in depends_on.get(tid, task.blocked_by) if d in run.tasks)
             for tid, task in run.tasks.items()
         }
-        durations = {
-            tid: float(expected.get(tid, task.seconds if task.seconds is not None else DEFAULT_SECONDS))
-            for tid, task in run.tasks.items()
-        }
+        durations = {tid: _planned(task, expected.get(tid)) for tid, task in run.tasks.items()}
         starts = _schedule(edges, durations)
 
         def offset(when: str) -> float | None:
@@ -218,6 +219,15 @@ class Trace:
             for tid, task in run.tasks.items()
         )
         return cls(run.run_id, tasks, started=run.started, source="bricksmith run log", state=run.state)
+
+
+def _planned(task: TaskRecord, expected: float | None) -> float:
+    """Return the planned seconds of a logged task; the zero the log gives a task that never ran measures nothing."""
+    if task.state == SKIPPED:
+        return 0.0
+    if expected is not None:
+        return float(expected)
+    return float(task.seconds) if task.state in RAN and task.seconds is not None else DEFAULT_SECONDS
 
 
 def _instant(when: str) -> datetime | None:
@@ -257,11 +267,14 @@ def _schedule(edges: Mapping[str, Iterable[str]], durations: Mapping[str, float]
 
 
 def critical_path(trace: Trace) -> list[str]:
-    """Return the longest chain of planned work (by planned end), from its first task to its last."""
-    if not trace.tasks:
-        return []
+    """Return the longest chain of planned work (by planned end), from its first task to its last.
+
+    A skipped task does no work: it takes no time and is left out of the chain.
+    """
     edges = {t.id: t.depends_on for t in trace.tasks}
-    seconds = {t.id: t.planned_seconds for t in trace.tasks}
+    seconds = {t.id: 0.0 if t.state == SKIPPED else t.planned_seconds for t in trace.tasks}
+    if all(t.state == SKIPPED for t in trace.tasks):
+        return []
     finish: dict[str, float] = {}
     before: dict[str, str | None] = {}
     for node in _order(edges):
@@ -274,7 +287,8 @@ def critical_path(trace: Trace) -> list[str]:
     while last is not None:
         chain.append(last)
         last = before[last]
-    return chain[::-1]
+    skipped = {t.id for t in trace.tasks if t.state == SKIPPED}
+    return [tid for tid in reversed(chain) if tid not in skipped]
 
 
 def progress(trace: Trace) -> dict[str, int]:
