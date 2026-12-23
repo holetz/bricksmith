@@ -1,8 +1,10 @@
 // The "portfolio" screen: every epic as a row with progress per wave, the stage mix and the members at risk, and the
 // Gantt of the work source's schedule. Views: "portfolio" (default) and "gantt". Both are read-only.
 // Dates are read from the schedule, never invented: a spec without dates is listed apart.
-import { html, useState, useResource, ResourceView } from "/static/js/kit.js";
+import { html, useState, useResource, ResourceView, stylesheet } from "/static/js/kit.js";
 import { Gantt, GanttTable } from "/static/screens/portfolio/gantt.js";
+
+await stylesheet("/static/screens/portfolio.css");
 
 const BASE = "/api/panels/portfolio";
 const TABS = [["portfolio", "Portfolio"], ["gantt", "Gantt"]];

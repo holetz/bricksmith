@@ -7,6 +7,24 @@ import {
 
 export { html, render, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo };
 
+const sheets = new Map();
+
+// Load one stylesheet once and resolve when it applies, so a screen never draws unstyled. A screen module awaits it at
+// its top level: `await stylesheet("/static/screens/<id>.css")`. A sheet that fails to load never blocks the screen.
+export function stylesheet(href) {
+  if (!sheets.has(href)) {
+    sheets.set(href, new Promise((resolve) => {
+      const link = document.createElement("link");
+      link.rel = "stylesheet";
+      link.href = href;
+      link.addEventListener("load", resolve);
+      link.addEventListener("error", resolve);
+      document.head.appendChild(link);
+    }));
+  }
+  return sheets.get(href);
+}
+
 export const STATES = ["ok", "unknown", "running", "attention", "critical"];
 const SYMBOL = { ok: "✓", unknown: "?", running: "↻", attention: "!", critical: "✕" };
 

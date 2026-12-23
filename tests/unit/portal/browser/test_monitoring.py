@@ -92,7 +92,7 @@ def monitoring_portal(monitored: Monitoring) -> Monitoring:
 
 def test_both_panels_are_in_the_navigation_with_their_state_words(page: Page) -> None:
     page.sign_in()
-    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering", "data"], ignore_case=True)
+    expect(page.page.locator(".nav-group h2")).to_have_text(["engineering", "mlops"], ignore_case=True)
     page.expect_nav_states({"stability": "critical", "model-monitoring": "critical"})
     expect(page.page.locator("[data-panel=stability] .count")).to_have_text(
         "1", use_inner_text=True

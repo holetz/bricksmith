@@ -33,10 +33,10 @@ def test_the_link_signs_in_once_and_the_shell_loads_without_a_console_error(page
 
 def test_navigation_groups_panels_by_section_and_every_state_carries_its_word(page: Page) -> None:
     page.sign_in()
-    expect(page.page.locator(".nav-group h2")).to_have_text(["overview", "work", "data"], ignore_case=True)
+    expect(page.page.locator(".nav-group h2")).to_have_text(["work", "data", "support"], ignore_case=True)
     page.expect_nav_states({"about": "ok", "queue": "attention", "warehouse": "unknown"})
     expect(page.page.locator("[data-panel=queue] .count")).to_have_text("2")
-    expect(page.page.locator("[data-test=screen]")).to_have_attribute("data-panel", "about")
+    expect(page.page.locator("[data-test=screen]")).to_have_attribute("data-panel", "queue")
 
 
 def test_the_about_screen_shows_its_data_source_and_cli(page: Page) -> None:
@@ -83,6 +83,7 @@ def test_ctrl_k_opens_the_palette_that_filters_and_navigates_by_keyboard(page: P
     page.page.click("[data-test=open-palette]")
     palette.wait_for()
     page.page.keyboard.press("ArrowDown")
+    page.page.keyboard.press("ArrowUp")
     page.page.keyboard.press("Enter")
     page.page.wait_for_selector("[data-test=queue]")
     page.page.keyboard.press("Control+k")

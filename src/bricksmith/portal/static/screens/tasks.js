@@ -2,10 +2,12 @@
 // one epic and what waits for a decision. Views: "board" (default), "spec:<id>", "epics", "epic:<id>", "decide".
 // Helpers live under /static/screens/tasks/ (the screen itself is served at /screens/tasks.js, so imports are absolute).
 // A move changes rank only, after a confirm; a board that moved since it was loaded answers 409, shown and reloaded.
-import { html, useState, useResource, ResourceView } from "/static/js/kit.js";
+import { html, useState, useResource, ResourceView, stylesheet } from "/static/js/kit.js";
 import {
   read, write, viewHref, StageChip, Notice, toNotice, Dialog, Confirm, Command, SpecView, EpicsView, EpicView, DecideView,
 } from "/static/screens/tasks/detail.js";
+
+await stylesheet("/static/screens/tasks.css");
 
 const TABS = [["board", "Board"], ["epics", "Epics"], ["decide", "Decide"]];
 
