@@ -27,18 +27,76 @@ def _detail(session: Session, harness: Harness, tab: str, entity: str = "stabili
     expect(session.page.locator(f"[data-test=panel-{tab}]")).to_be_visible()
 
 
-def test_the_overview_shows_a_labelled_card_per_dataset_and_model_version(session: Session, harness: Harness) -> None:
+def test_the_stability_overview_goes_from_the_figures_to_the_catalog_and_the_list(
+    session: Session, harness: Harness
+) -> None:
+    page = session.page
     _open(session, harness)
-    cards = session.page.locator("[data-test=status-card]")
-    expect(cards).to_have_count(4)
+    figures = page.locator("[data-test=figures] .kpi")
+    assert [f.inner_text().split() for f in figures.all()][:4] == [
+        ["Datasets", "monitored", "2"], ["Critical", "1"], ["Attention", "0"], ["Up", "to", "date", "1"],
+    ]  # fmt: skip
+    cards = page.locator("[data-test=status-card]")
+    expect(cards).to_have_count(2)
     orders = cards.filter(has_text="orders")
-    expect(orders.locator(".badge")).to_have_text("▲Red")
-    expect(orders.locator(".badge")).to_have_attribute("data-status", "red")
-    expect(cards.filter(has_text="customers").locator(".badge")).to_have_text("●Green")
-    expect(cards.filter(has_text="v2")).to_have_count(1)
-    headers = session.page.locator("[data-test=entities] th").all_inner_texts()
-    assert "Open alerts" in headers and "Last run" in headers and not any("_" in h for h in headers)
+    expect(orders).to_have_attribute("data-status", "red")
+    expect(orders).to_contain_text("2 alerts")
+    expect(orders.locator(".dot")).to_have_text("Critical")  # the word behind the colour
+    expect(cards.filter(has_text="customers")).to_contain_text("Up to date")
+    side = page.locator("[data-test=inspect]")
+    expect(side).to_contain_text("orders")  # the worst dataset is the one picked
+    expect(side).to_contain_text("amount drifted")
+    page.locator("[data-test=column-node]").filter(has_text="amount").click()
+    expect(side).to_contain_text("orders.amount")
+    expect(side.locator(".value.red")).to_have_text("0.31")
     session.shot("overview-light")
+    page.locator("[data-test=overview-list]").click()
+    headers = page.locator("[data-test=entities] th").all_inner_texts()
+    assert "Open alerts" in headers and "Last run" in headers and not any("_" in h for h in headers)
+    expect(page.locator("[data-test=entities] tbody tr")).to_have_count(2)
+    page.locator("[data-test=state-filter] [data-value=red]").click()
+    expect(page.locator("[data-test=entities] tbody tr")).to_have_count(1)
+    session.shot("overview-list")
+    page.locator("[data-test=entities] tbody tr").click()
+    expect(page.locator("[data-test=detail-title]")).to_have_text("orders")
+    assert session.console == []
+
+
+def test_the_catalog_nests_a_name_by_its_parts_and_a_group_takes_the_worst_light(
+    session: Session, harness: Harness
+) -> None:
+    page = session.page
+    rows = [{**r, "dataset": f"main.{r['domain']}.{r['dataset']}"} for r in harness.stability.status()]
+    harness.stability.status = lambda: rows  # type: ignore[method-assign]
+    _open(session, harness)
+    tree = page.locator("[data-test=catalog]")
+    expect(tree.get_by_title("main", exact=True)).to_have_attribute("data-status", "red")
+    expect(tree.get_by_title("main", exact=True)).to_contain_text("1 crit. · 2 tables")
+    expect(tree.get_by_title("main.people", exact=True)).to_have_attribute("data-status", "green")
+    expect(page.locator("[data-test=status-card]")).to_have_count(1)  # only where there is a problem
+    tree.get_by_title("main.people", exact=True).click()
+    expect(page.locator("[data-test=status-card]")).to_have_count(2)
+    page.get_by_role("button", name="Collapse all").click()
+    expect(page.locator("[data-test=status-card]")).to_have_count(0)
+
+
+def test_the_model_overview_lists_the_metrics_and_alerts_of_the_chosen_version(
+    session: Session, harness: Harness
+) -> None:
+    page = session.page
+    _open(session, harness, "/#/model")
+    chips = page.locator("[data-test=status-card]")
+    expect(chips).to_have_count(2)
+    expect(chips.filter(has_text="v3")).to_have_attribute("aria-pressed", "true")  # the worst version comes first
+    metrics = page.locator("[data-test=metrics] tbody tr")
+    expect(metrics).to_have_count(2)
+    expect(metrics.first).to_contain_text("auc")
+    expect(metrics.first.locator(".badge")).to_have_text("Red")
+    expect(metrics.first).to_contain_text("green from 0.75 · red below 0.7")
+    expect(page.locator("[data-test=model-alerts]")).to_contain_text("auc fell below 0.70")
+    session.shot("model-overview")
+    chips.filter(has_text="v2").click()
+    expect(page.locator("[data-test=model-alerts]")).to_contain_text("No open alert in this version.")
     assert session.console == []
 
 
@@ -46,6 +104,7 @@ def test_a_card_opens_the_detail_tabs_follow_the_url_and_back_returns(session: S
     page = session.page
     _open(session, harness)
     page.locator("[data-test=status-card]").filter(has_text="orders").click()
+    page.locator("[data-test=open-detail]").click()
     expect(page.locator("[data-test=detail-title]")).to_have_text("orders")
     assert page.url.endswith("#/stability/orders")
     expect(page.locator("[data-test=chart] canvas")).to_be_visible()
@@ -59,7 +118,7 @@ def test_a_card_opens_the_detail_tabs_follow_the_url_and_back_returns(session: S
     page.go_back()
     expect(page.locator("[data-test=panel-series]")).to_be_visible()
     page.go_back()
-    expect(page.locator("[data-test=entities]")).to_be_visible()
+    expect(page.locator("[data-test=overview]")).to_be_visible()
     assert "#/" not in page.url
     assert session.console == []  # no console error and no CSP violation, ECharts included
 
@@ -85,13 +144,30 @@ def test_a_block_that_fails_shows_its_own_error_and_the_rest_still_render(sessio
     expect(session.page.locator("[data-test=marks] .block-error")).to_be_visible()
 
 
+def test_the_head_of_a_detail_states_its_facts_and_leads_to_the_forms(session: Session, harness: Harness) -> None:
+    page = session.page
+    _detail(session, harness, "series")
+    head = page.locator(".detail-head")
+    for text in ("Critical", "Criticality: high", "sales", "Gate: passed", "2026-01"):
+        expect(head).to_contain_text(text)
+    head.get_by_role("button", name="Reprocess periods").click()
+    expect(page.locator("[data-test=reprocess-form] [name=periods]")).to_be_focused()
+    head.get_by_role("button", name="Mark a period").click()
+    expect(page.locator("[data-test=mark-form] [name=period]")).to_be_focused()
+    page.locator("[data-test=marks-table]").get_by_role("button", name="Undo").click()
+    expect(page.locator("[data-test=mark-form] [name=period]")).to_have_value("2025-04")
+    expect(page.locator("[data-test=mark-form] [name=mark]")).to_have_value("unmark")
+    page.locator("[data-test=back]").click()
+    expect(page.locator("[data-test=overview]")).to_be_visible()
+
+
 def test_dark_theme_toggles_and_is_remembered(session: Session, harness: Harness) -> None:
     page = session.page
     _open(session, harness)
-    light = page.evaluate("getComputedStyle(document.body).backgroundColor")
+    light = page.evaluate("getComputedStyle(document.querySelector('.page')).backgroundColor")
     page.locator("[data-test=theme]").click()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
-    assert page.evaluate("getComputedStyle(document.body).backgroundColor") != light
+    assert page.evaluate("getComputedStyle(document.querySelector('.page')).backgroundColor") != light
     session.shot("overview-dark")
     page.reload()
     expect(page.locator("html")).to_have_attribute("data-theme", "dark")
@@ -145,7 +221,7 @@ def test_a_decision_posts_its_window_and_the_alert_turns_pending(session: Sessio
     ]  # fmt: skip
     assert wait_for(lambda: bool(harness.stability.decisions))  # the badge is optimistic: wait for the write
     assert harness.stability.decisions[0]["action"] == "risk_accepted"
-    form.locator("[name=action]").select_option("closed")
+    form.locator("[name=action][value=closed]").check()
     expect(form.locator("[name=valid_until]")).to_be_disabled()
     expect(form.locator("[name=resolution]")).to_be_visible()
     session.shot("alerts")
@@ -158,7 +234,7 @@ def test_ticked_alerts_get_one_bulk_decision(session: Session, harness: Harness)
     for box in page.locator("[data-test=alerts-table] input[type=checkbox]").all():
         box.check()
     form = page.locator("[data-test=action-bar]")
-    form.locator("[name=action]").select_option("snooze")
+    form.locator("[name=action][value=snooze]").check()
     expect(form.locator("[name=valid_until]")).to_have_value("2026-02-02")  # the policy's snooze default
     form.locator("[name=reason]").fill("batch")
     form.get_by_role("button", name="Save decision").click()
@@ -254,8 +330,9 @@ def test_the_author_cannot_approve_their_own_proposal(session: Session, harness:
 
 def test_a_model_replays_its_alerts_and_reruns_the_job(session: Session, harness: Harness) -> None:
     page = session.page
-    _open(session, harness)
+    _open(session, harness, "/#/model")
     page.locator("[data-test=status-card]").filter(has_text="v3").click()
+    page.locator("[data-test=open-detail]").click()
     expect(page.locator("[data-test=detail-title]")).to_have_text("churn")
     tabs = page.locator("[role=tab]").all_inner_texts()
     assert any(t.startswith("Alerts") for t in tabs) and "Replay" in tabs and "Marks" not in tabs

@@ -179,9 +179,10 @@ class FakeStability(Fake):
         """Two datasets: ``orders`` with two open alerts, ``customers`` healthy."""
         status = [
             {"dataset": "orders", "status": "red", "latest_period": "2026-01", "open_alerts": 2, "red": 2, "yellow": 1,
-             "last_run_at": "2026-01-31T06:09:00+00:00"},
+             "last_run_at": "2026-01-31T06:09:00+00:00", "domain": "sales", "criticality": "high", "gate": "passed"},
             {"dataset": "customers", "status": "green", "latest_period": "2026-01", "open_alerts": 0, "red": 0,
-             "yellow": 0, "last_run_at": "2026-01-31T06:11:00+00:00"},
+             "yellow": 0, "last_run_at": "2026-01-31T06:11:00+00:00", "domain": "people", "criticality": "low",
+             "gate": "passed"},
         ]  # fmt: skip
         alerts = [
             {"alert_id": "orders|amount|psi|2026-01", "dataset": "orders", "severity": "red", "state": "open",
