@@ -249,21 +249,27 @@ def _state_of(path: str) -> dict[str, Any]:
 
 def _marks(args: argparse.Namespace) -> int:
     as_of = args.as_of or datetime.now(UTC).date().isoformat()
+    cut, note = None, ""
     if args.warehouse:
-        found = _ops(args).marks(args.dataset, as_of)
+        read = _ops(args).read_marks(args.dataset, as_of)
+        found, cut = read.points, read.cut
+        if cut and read.partial:
+            note = f"; only a part of the ones written at {read.since}, and none older"
+        elif cut:
+            note = f"; the ones written before {read.since} were not read"
     elif args.state:
         found = effective_marks(_state_of(args.state).get(MARKS, []), as_of, args.dataset)
     else:
         msg = "marks needs --state (a file) or --warehouse with --scope (the workspace)"
         raise UsageError(msg)
-    lines = [f"{len(found)} mark(s) in force on {as_of}"]
+    lines = [f"{len(found)} mark(s) in force on {as_of}{note}"]
     for m in found:
         scope = ",".join(f"{c}={m[c]}" for c in ("segment", "column", "metric") if m[c])
         until = f" until {m['valid_until']}" if m.get("valid_until") else ""
         lines.append(
             f"  {m['dataset']} {m['period']} {m['mark']}{' [' + scope + ']' if scope else ''}{until}: {m['reason']}"
         )
-    emit(args, {"as_of": as_of, "marks": found}, "\n".join(lines))
+    emit(args, {"as_of": as_of, "marks": found, "cut": cut}, "\n".join(lines))
     return EXIT_OK
 
 

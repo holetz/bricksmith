@@ -19,11 +19,14 @@ from __future__ import annotations
 import argparse
 import copy
 import hashlib
+import logging
+import math
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.portal.panel import InboxItem, Summary
+from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -38,11 +41,13 @@ API_PATH = "/api/monitoring"
 KEYS = ("scope", "stability_prefix", "model_prefix", "serving", "settings_table", "job")
 SOURCE = {"stability": "stability monitoring tables", "model": "model monitoring tables"}
 ENTITY = {"stability": "dataset", "model": "model"}
+NAME = {"stability": "Stability", "model": "Model monitoring"}
 RED = ("red", "critical")
 YELLOW = ("yellow", "warning")
 GREEN = "green"  # the one light that says a rule judged the entity and found it well
 OPEN = ("", "open")
 _BAD = ("critical", "red")  # an alert of this severity waits for a person
+LOG = logging.getLogger("bricksmith.portal")
 
 
 class Misconfigured(RuntimeError):  # noqa: N818 - carries the reason the panels report as ``unknown``
@@ -149,10 +154,27 @@ def operations(ctx: PortalContext, kind: str) -> Operations:
     return monitors[kind]
 
 
+def _number(value: object) -> int | float | None:
+    """Return a count as a number (the warehouse answers it as text), or ``None`` when it is none."""
+    try:
+        found = float(str(value))
+    except ValueError:
+        return None
+    if not math.isfinite(found):
+        return None
+    return int(found) if found.is_integer() else found
+
+
+def _uncounted(row: Mapping[str, Any]) -> bool:
+    """Tell whether the row came with an errors count that is no number."""
+    return row.get("errors") is not None and _number(row["errors"]) is None
+
+
 def entities(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Return one row per dataset, or per model version (its latest period), with a ``state`` word for the portal.
 
-    Only a green light is ``ok``: no rule, no light and a word this code does not know are ``unknown``.
+    Only a green light is ``ok``: no rule, no light and a word this code does not know are ``unknown``, and so is a
+    green light beside an errors count that is no number.
     """
     if kind == "stability":
         shown = [
@@ -168,17 +190,20 @@ def entities(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         shown = [{"name": r.get("model"), "status": r.get("light"), "errors": r.get("errors")} for r in latest.values()]
     for row in shown:
         word = str(row["status"] or "").lower()
-        errors = row.get("errors")
-        failing = isinstance(errors, int | float) and errors > 0
-        judged = "ok" if word == GREEN else "unknown"
+        errors = _number(row.get("errors"))
+        if errors is not None:
+            row["errors"] = errors
+        failing = errors is not None and errors > 0
+        judged = "ok" if word == GREEN and not _uncounted(row) else "unknown"
         row["state"] = "critical" if word in RED else "attention" if word in YELLOW or failing else judged
     return shown
 
 
 def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
-    """Return what waits for a person: critical open alerts and limit proposals awaiting an approver."""
-    from bricksmith.monitor.settings import pending  # noqa: PLC0415 - kept off the import path of the root
+    """Return what waits for a person: critical open alerts and limit proposals awaiting an approver.
 
+    Proposals that cannot be read are one ``unread`` item with the reason, beside the alerts that were read.
+    """
     items: list[InboxItem] = []
     name = ENTITY[kind]
     for alert in operations(ctx, kind).alerts():
@@ -199,17 +224,27 @@ def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
                 "alert",
             )
         )
+    try:
+        items.extend(_proposals(ctx, kind, panel))
+    except Exception as error:  # a failed read removes only its own part (read-outcomes.md)
+        LOG.warning("panel %s: the limit proposals could not be read", panel, exc_info=error)
+        title = f"{NAME[kind]}: limit proposals could not be read: {short_reason(error)}"
+        items.append(InboxItem(panel, "unread:proposals", title, "unknown", f"#/{panel}", "", "unread"))
+    return items
+
+
+def _proposals(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
+    """Return the limit proposals awaiting an approver (none without a settings table)."""
+    from bricksmith.monitor.settings import pending  # noqa: PLC0415 - kept off the import path of the root
+
     table = build_settings(ctx.config, _need(ctx), ctx.token)
-    if table is not None:
-        for row in pending(table.rows(), kind):
-            entity, change = str(row.get("entity") or ""), str(row.get("change_id") or "")
-            title = f"{entity}: limit proposal {row.get('kind')} {row.get('key') or ''}".strip()
-            href = f"#/{panel}/{_view(entity, 'settings')}"
-            items.append(
-                InboxItem(
-                    panel, f"proposal:{change}", title, "attention", href, str(row.get("created_at") or ""), "proposal"
-                )
-            )
+    items: list[InboxItem] = []
+    for row in pending(table.rows(), kind) if table is not None else ():
+        entity, change = str(row.get("entity") or ""), str(row.get("change_id") or "")
+        title = f"{entity}: limit proposal {row.get('kind')} {row.get('key') or ''}".strip()
+        href = f"#/{panel}/{_view(entity, 'settings')}"
+        since = str(row.get("created_at") or "")
+        items.append(InboxItem(panel, f"proposal:{change}", title, "attention", href, since, "proposal"))
     return items
 
 
@@ -223,8 +258,9 @@ def _view(name: str, tab: str) -> str:
 def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     """Return the summary: critical on a red entity or a critical alert, attention on a yellow one or a proposal.
 
-    Else ``ok`` when some entity is green, and ``unknown`` when nothing was judged. The entities no rule judged are
-    counted in the text.
+    Else ``ok`` when some entity is green, and ``unknown`` when nothing was judged, the proposals could not be read or
+    an errors count is no number.
+    The entities no rule judged are counted in the text.
     """
     rows = entities(kind, operations(ctx, kind).status())
     items = waiting(ctx, kind, panel)
@@ -232,14 +268,18 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     yellow = sum(r["state"] == "attention" for r in rows)
     proposals = sum(i.kind == "proposal" for i in items)
     alerts = sum(i.kind == "alert" for i in items)
-    unjudged = sum(r["state"] == "unknown" for r in rows)
-    quiet = "ok" if any(r["state"] == "ok" for r in rows) else "unknown"
+    unread = any(i.kind == "unread" for i in items)
+    uncounted = sum(_uncounted(r) for r in rows)
+    unjudged = sum(r["state"] == "unknown" and str(r["status"] or "").lower() != GREEN for r in rows)
+    quiet = "ok" if any(r["state"] == "ok" for r in rows) and not unread and not uncounted else "unknown"
     state = "critical" if red or alerts else "attention" if yellow or proposals else quiet
     noun = "datasets" if kind == "stability" else "model versions"
     text = f"{len(rows)} {noun}: {red} red, {yellow} yellow"
     text += f", {unjudged} not judged by a rule" if unjudged else ""
+    text += f", {uncounted} with an errors count that is no number" if uncounted else ""
     text += f", {alerts} critical alert{'' if alerts == 1 else 's'}" if alerts else ""
     text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
+    text += ", limit proposals not read" if unread else ""
     return Summary(state, len(items), text, source)
 
 
