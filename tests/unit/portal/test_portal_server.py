@@ -273,9 +273,10 @@ def _with_slow(tmp_path: Path, portal_server_queue: Queue, slow: Slow) -> TestCl
         registry, project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN),
         access=Access(local_author="ana@example.com"),
     )  # fmt: skip
-    cast("Any", app).state.portal.summaries.wait_for = settle(
-        0 if slow.gate.is_set() else 1
-    )  # only a gated panel stays open
+    summaries = cast("Any", app).state.portal.summaries
+    summaries.wait_for = settle(0 if slow.gate.is_set() else 1)  # only a gated panel stays open
+    # A fixed clock: on the real one a cache bucket may end between two requests and add a background refresh.
+    summaries._clock = summaries.cache._clock = lambda: 0.0  # noqa: SLF001
     return TestClient(app, base_url=f"http://{HOST}")
 
 
