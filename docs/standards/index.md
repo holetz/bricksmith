@@ -20,6 +20,7 @@ lives in [vision/](../vision/index.md).
 | --- | --- |
 | [brand.md](design/brand.md) | The visual north star, token roles, the frame, density and single-accent rules of the screens, and the brand commitments projected into DESIGN.md |
 | [production.md](design/production.md) | The gate for producing a branded artifact from one token source across web, Typst, and PDF |
+| [read-outcomes.md](design/read-outcomes.md) | The four outcomes of a read (read, empty, partial, failed), what a screen may say for each, and where the words come from |
 
 ### data-modeling/
 

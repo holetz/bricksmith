@@ -11,6 +11,9 @@ bucket of ``ttl`` seconds: inside the bucket an entry is a hit; past it the entr
 the background; past ``stale_seconds`` it is computed again. Its single flight makes concurrent requests share one
 computation per panel and identity.
 
+A person's "Read again" (:meth:`Summaries.renew`) moves the caller's version too: what is held is shown at once, marked
+*pending* until the summary computed after the press lands, so the shell asks again instead of showing it as new.
+
 Pure: no web framework; the server wires it.
 """
 
@@ -37,7 +40,7 @@ PENDING_TEXT = "the summary is still loading"
 
 def pending(panel: Panel) -> Summary:
     """Return the summary of a panel that has not answered yet: ``unknown`` with a line of text and no reason."""
-    return Summary("unknown", text=PENDING_TEXT, source=panel.source)
+    return Summary("unknown", text=PENDING_TEXT, source=panel.source, unread=True)
 
 
 def _thread(job: Callable[[], None]) -> None:
@@ -66,6 +69,8 @@ class Summaries:
         """Bind the registry, how long a summary is fresh, how long it may be served stale, the clock and the wait."""
         self.registry, self.ttl, self.wait_for = registry, ttl, wait_for
         self._clock, self._spawn = clock, spawn
+        #: How many times each identity asked to read again; the cache holds each summary with the count it began at.
+        self._asked: dict[str, int] = {}
         self.cache = ReadCache(
             max_entries=max_entries, probe_seconds=0.0, max_age=stale_seconds, stale_seconds=stale_seconds,
             clock=clock, spawn=spawn,
@@ -74,17 +79,24 @@ class Summaries:
     def _bucket(self) -> int:
         return int(self._clock() // self.ttl)
 
-    def start(self, ctx: PortalContext) -> list[tuple[Panel, Future[Summary], tuple[bool, Any]]]:
-        """Start (or join) every panel's summary for ``ctx``; return each panel, its future and what was held before."""
+    def start(self, ctx: PortalContext) -> list[tuple[Panel, Future[Any], tuple[bool, Any]]]:
+        """Start (or join) every panel's summary for ``ctx``; return each panel, its future and what was held before.
+
+        The future's value and the held one are ``(asked, summary)``: how many times the caller had asked to read again
+        when the summary began.
+        """
         started = []
+        asked = self._asked.get(ctx.identity, 0)
         for panel in self.registry.panels:
             key = Key(ctx.identity, panel.id, READ)
             held = self.cache.peek(key)
-            future: Future[Summary] = Future()
+            future: Future[Any] = Future()
 
-            def run(panel: Panel = panel, key: Key = key, future: Future[Summary] = future) -> None:
+            def run(panel: Panel = panel, key: Key = key, future: Future[Any] = future) -> None:
                 try:
-                    value, _how = self.cache.get(key, self._bucket, lambda: self.registry.summary(panel, ctx))
+                    value, _how = self.cache.get(
+                        key, lambda: (self._bucket(), asked), lambda: (asked, self.registry.summary(panel, ctx))
+                    )
                 except BaseException as error:  # noqa: BLE001 - handed to the waiter, which reports the panel pending
                     future.set_exception(error)
                 else:
@@ -98,23 +110,26 @@ class Summaries:
         """Return each panel's summary payload by id, waiting at most ``wait_seconds`` for those not yet computed.
 
         A payload computed in time is the panel's summary; one that is not is the summary held before (stale), or
-        :func:`pending` with ``pending: true`` when nothing is held.
+        :func:`pending` with ``pending: true`` when nothing is held. After :meth:`renew`, a summary computed before the
+        press also carries ``pending: true``.
         """
+        asked = self._asked.get(ctx.identity, 0)
         started = self.start(ctx)
         self.wait_for([future for _, future, _ in started], wait_seconds)
         found: dict[str, dict[str, Any]] = {}
         for panel, future, (held, value) in started:
-            if future.done() and future.exception() is None:
-                found[panel.id] = future.result().payload()
-            elif held and isinstance(value, Summary):
-                found[panel.id] = value.payload()
-            else:
-                found[panel.id] = {**pending(panel).payload(), "pending": True}
+            answered = future.done() and future.exception() is None
+            began, summary = future.result() if answered else value if held else (-1, pending(panel))
+            found[panel.id] = {**summary.payload(), **({"pending": True} if began < asked else {})}
         return found
 
     def warm(self, ctx: PortalContext) -> None:
         """Start every panel's summary for ``ctx`` in the background and return at once."""
         self.start(ctx)
+
+    def renew(self, identity: str) -> None:
+        """Compute every summary of ``identity`` again at the next collect; the ones held are shown meanwhile."""
+        self._asked[identity] = self._asked.get(identity, 0) + 1
 
     def forget(self, panel_id: str) -> None:
         """Drop every identity's cached summary of ``panel_id`` (after a write that may change it)."""

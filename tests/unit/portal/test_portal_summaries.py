@@ -87,7 +87,8 @@ def test_a_slow_panel_is_pending_within_the_deadline_and_cached_once_it_answers(
     summaries = Summaries(Registry([slow, fast]), clock=Clock(), wait_for=settle(1))
     found = summaries.collect(_ctx(), 0.2)
     assert found["slow"] == {
-        "state": "unknown", "waiting": 0, "text": PENDING_TEXT, "source": "fake", "reason": "", "pending": True,
+        "state": "unknown", "waiting": 0, "text": PENDING_TEXT, "source": "fake", "reason": "", "unread": True,
+        "pending": True,
     }  # fmt: skip
     assert found["fast"]["state"] == "attention"
     assert "pending" not in found["fast"]

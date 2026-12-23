@@ -167,10 +167,19 @@ def test_the_context_is_attached_only_when_given_and_capped(tmp_path: Path) -> N
     env = Env(tmp_path, fake, Limits(context_chars=50))
     env.chat(message="hi")
     assert "Screen context" not in fake.calls[0]["messages"][-1].content
-    env.chat(message="hi", context={"text": "x" * 500})
+    _, events = env.chat(message="hi", context={"text": "x" * 500})
     last = fake.calls[1]["messages"][-1].content
     assert "more characters not shown" in last
     assert len(last) < 300
+    assert events[0][1]["context_cut"] is True  # the drawer says so
+
+
+def test_a_context_sent_whole_is_not_marked_as_cut(portal_assistant_env: Env) -> None:
+    _, events = portal_assistant_env.chat(message="hi", context={"text": "x" * 500})
+    assert events[0][1]["context_cut"] is False
+    sent = portal_assistant_env.fake.calls[0]["messages"]
+    assert "more characters not shown" not in sent[-1].content
+    assert "more characters not shown" in sent[0].content  # what the mark means, for the model
 
 
 def test_a_follow_up_replays_the_history_and_totals_the_tokens(tmp_path: Path) -> None:

@@ -1,0 +1,62 @@
+---
+type: standard
+title: Read outcomes
+description: The four outcomes of a read (read, empty, partial, failed), what a screen may say for each, and where the words come from
+resource: "src/bricksmith/portal/**"
+tags: [design, portal, states, errors]
+audience: both
+authority: current
+maintainer: project
+timestamp: "2026-12-23T15:00:00-03:00"
+---
+
+# Read outcomes
+
+A person decides from what a screen says. A wrong "all clear" is worse than no screen, so every figure, state word and
+empty message says what the read behind it proved, and no more.
+
+## The four outcomes
+
+| Outcome | What happened | What the screen says |
+| --- | --- | --- |
+| Read | the whole source answered | the figure or the state |
+| Empty | the whole source answered and holds nothing | "none", in the words of the thing: *No runs yet.* |
+| Partial | some of it answered: a source failed, a list was cut, a row was unreadable | what was read, that it is not all, and what is missing |
+| Failed | nothing answered | that it could not be read, and the reason |
+
+## Rules
+
+- **A failed or partial read never says "none", "all clear" or `ok`.** That holds for the figure, the state word, the
+  empty message, the count on a badge and the name a screen reader hears.
+- **What was read stays on screen.** One source that fails removes only its own part, and the screen names it.
+- **A partial count is a floor.** Write *at least 3*. A floor of zero proves nothing, so leave the figure out: a dash and
+  why.
+- **A partial read keeps a bad state it proved.** A failure that was read is `attention` or `critical` whatever else is
+  missing. With nothing bad in what was read, the state is `unknown`, or `running` when something runs.
+- **"Not set up" is not a failure.** A panel with no profile or no warehouse was never asked: it is `unknown` with what to
+  set, and it is not listed among the reads that failed.
+- **A text cut for a reader carries a mark of the cut**, whether the reader is a person or a model.
+- **"Read again" reads the source.** A press by a person goes past the cache; the periodic refresh may use it.
+
+## Where the words come from
+
+- A panel answers with an exception, never with an empty list, when it could not read. `Registry` turns the exception into
+  `Summary(unread=True)` and into the `unread` list of `/api/inbox`.
+- The reason is one line from `bricksmith.portal.reasons.short_reason`. The stack stays in the log.
+- A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
+  answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor
+  ([Portal screens](../../how-to/portal-screens.md#states)).
+
+## Before and after
+
+```js
+// before: a source that failed reads as no session
+isEmpty=${(d) => d.sessions.length === 0} empty="No agent sessions found for this project."
+```
+
+```js
+// after: empty only when every source answered
+isEmpty=${(d) => !d.sessions.length && !d.unread.length && !d.skipped} empty="No agent sessions found for this project."
+```
+
+A test proves each outcome a screen can reach: make the read empty, partial and failed, and assert on the words.

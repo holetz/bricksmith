@@ -52,6 +52,8 @@ class Summary:
     text: str = ""
     source: str = ""
     reason: str = ""
+    #: The panel was asked and could not answer, so what waits in it is not known (``waiting`` is not a zero).
+    unread: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a state outside :data:`STATES` and a negative count."""
@@ -99,6 +101,7 @@ class PortalContext:
     config: PortalConfig
     identity: str = ""
     role: str | None = None
+    #: ``read_only``: the portal refuses writes. ``fresh``: a person asked to read again, so skip the panel's own cache.
     extras: Mapping[str, Any] = field(default_factory=dict)
     #: The caller's own workspace token under a Databricks App (never shown, never logged); ``None`` locally.
     token: str | None = field(default=None, repr=False)
@@ -163,7 +166,7 @@ class Panel:
         return Summary("ok", source=self.source)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:  # noqa: ARG002 - the context a subclass reads
-        """Return the items waiting for a person."""
+        """Return the items waiting for a person; raise when they cannot be read (an empty list says none waits)."""
         return []
 
     def reads(self) -> Mapping[str, Read]:

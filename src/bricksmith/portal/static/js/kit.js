@@ -51,14 +51,30 @@ async function send(path, init) {
   }
 }
 
+// One press of "Read again". Its id goes with every read the press causes, so the server goes past its cache once for
+// each panel however many reads the screen makes; the periodic refresh carries none.
+let presses = 0;
+export const press = () => `${Date.now().toString(36)}-${++presses}-${Math.random().toString(36).slice(2, 10)}`;
+
+// The refresh a person asked for in the shell: its tick and its press.
+const asked = { tick: 0, id: "" };
+export function askAgain(tick) { asked.tick = tick; asked.id = press(); }
+
+// Read everything on the screen again, as the button at the foot of the navigation does.
+export const READ_AGAIN = "portal-read-again";
+export const readAgain = () => { window.dispatchEvent(new Event(READ_AGAIN)); };
+
 // GET (or POST with a JSON body) one API path; a refusal throws its message, an unreachable server throws offline.
-export async function api(path, { method = "GET", body } = {}) {
+// `again` is the press that asked for this read.
+export async function api(path, { method = "GET", body, again } = {}) {
   let reply;
   try {
     reply = await send(path, {
       method,
       credentials: "same-origin",
-      headers: body === undefined ? { accept: "application/json" } : { accept: "application/json", "content-type": "application/json" },
+      headers: {
+        accept: "application/json", ...(body === undefined ? {} : { "content-type": "application/json" }), ...(again ? { "x-read-again": again } : {}),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {
@@ -76,23 +92,29 @@ export async function api(path, { method = "GET", body } = {}) {
 }
 
 // One resource: loads when `path` changes, reloads silently when `tick` moves and keeps its data on screen meanwhile.
+// `reload` may be answered from the server's cache; `again` is a person's "Read again" and never is.
 export function useResource(path, tick) {
   const [state, setState] = useState({ data: null, error: null, loading: Boolean(path) });
   const seq = useRef(0);
-  const load = useCallback(async (silent) => {
+  const seen = useRef(tick);
+  const load = useCallback(async (silent, again) => {
     if (!path) return;
     const mine = ++seq.current;
     if (!silent) setState({ data: null, error: null, loading: true });
     try {
-      const data = await api(path);
+      const data = await api(path, { again });
       if (mine === seq.current) setState({ data, error: null, loading: false });
     } catch (error) {
       if (mine === seq.current) setState((old) => ({ data: silent ? old.data : null, error, loading: false }));
     }
   }, [path]);
   useEffect(() => { load(false); }, [path]);
-  useEffect(() => { if (tick) load(true); }, [tick]);
-  return { ...state, reload: () => load(true) };
+  useEffect(() => {
+    const moved = seen.current !== tick; // a screen opened after the press reads as usual
+    seen.current = tick;
+    if (tick) load(true, moved && tick === asked.tick ? asked.id : undefined);
+  }, [tick]);
+  return { ...state, reload: () => load(true), again: () => load(true, press()) };
 }
 
 // While the panel list holds a summary the server has not computed yet ("pending"), re-read it silently every
@@ -452,8 +474,8 @@ export function Offline({ retry }) {
 export function ResourceView({ resource, isEmpty, empty, children }) {
   if (resource.loading && !resource.data) return html`<${Loading} />`;
   if (resource.error && !resource.data) {
-    return resource.error.offline ? html`<${Offline} retry=${resource.reload} />`
-      : html`<${ErrorState} error=${resource.error} retry=${resource.reload} />`;
+    return resource.error.offline ? html`<${Offline} retry=${resource.again} />`
+      : html`<${ErrorState} error=${resource.error} retry=${resource.again} />`;
   }
   if (resource.data === null || (isEmpty && isEmpty(resource.data))) return html`<${Empty} text=${empty} />`;
   return typeof children === "function" ? children(resource.data) : children;
@@ -465,7 +487,17 @@ export function Behind({ resources }) {
   if (!failed.length) return null;
   return html`<div class="notice" role="alert" data-test="behind">
     <span>The last read failed, so what is shown may be out of date. ${failed[0].error.message}</span>
-    <button type="button" class="btn btn-small" onClick=${() => failed.forEach((r) => r.reload())}>Read again</button></div>`;
+    <button type="button" class="btn btn-small" onClick=${() => failed.forEach((r) => r.again())}>Read again</button></div>`;
+}
+
+// The sources that did not answer while others did: `items` is [{title, reason, href?}] and `what` their noun. What was
+// read stays on screen below it; nothing beside it may say "none".
+export function Unread({ items, what = "source", retry }) {
+  if (!items.length) return null;
+  return html`<div class="notice" role="status" data-test="unread">
+    <div class="notice-text"><strong>${plural(items.length, what)} could not be read. What is missing is not known.</strong>
+      <ul>${items.map((i) => html`<li key=${i.title}>${i.href ? html`<a href=${i.href}>${i.title}</a>` : html`<b>${i.title}</b>`}: ${i.reason}</li>`)}</ul></div>
+    ${retry ? html`<button type="button" class="btn btn-small" onClick=${retry}>Read again</button>` : null}</div>`;
 }
 
 // A figure over part of the data is a floor; a floor of none says nothing, so it is null.

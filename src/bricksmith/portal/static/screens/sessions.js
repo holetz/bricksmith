@@ -1,15 +1,15 @@
 // The "sessions" screen: Claude Code and OpenCode sessions of the project's checkout and worktrees (read-only): key
 // figures, the worktrees, a filtered table and the chosen session's detail. Copying a resume command is the only action.
 import {
-  html, useState, useResource, ResourceView, Card, Split, KpiRow, Kpi, Table, Tag, Segmented, Select, Facts, CodeBlock,
-  ago, plural, stylesheet,
+  html, useState, useResource, ResourceView, Behind, Unread, Empty, Card, Split, KpiRow, Kpi, Table, Tag, Segmented, Select, Facts,
+  CodeBlock, ago, atLeast, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/sessions.css");
 
 const WORDS = { active: "Active", idle: "Idle", ended: "Ended" };
 const TONES = { active: "accent", idle: "neutral", ended: "ok" };
-const HARNESS = { "claude-code": "Claude Code", opencode: "OpenCode" };
+const HARNESS = { claude: "Claude Code", "claude-code": "Claude Code", opencode: "OpenCode" };
 
 const harness = (s) => HARNESS[s.harness] || s.harness;
 const when = (epoch) => (epoch ? ago(epoch * 1000) : "—");
@@ -38,26 +38,29 @@ function Copy({ text }) {
   return html`<button type="button" class="btn" data-test="copy" title=${text} onClick=${copy}>${done ? "Copied" : "Copy resume"}</button>`;
 }
 
-function Figures({ data, roots, used }) {
+// With a source or a file left out every count is a floor, and a count of none is not known.
+const UNSURE = "not known: not everything was read";
+
+function Figures({ data, roots, used, partial }) {
   const tokens = total(data.sessions, "tokens");
   const cost = total(data.sessions, "cost");
   return html`<${KpiRow} data-test="figures">
-    <${Kpi} label="Active" value=${data.counts.active} text="writing or updated moments ago" />
-    <${Kpi} label="Idle" value=${data.counts.idle} text=${`${data.counts.ended} ended`} />
-    <${Kpi} label="Worktrees" value=${`${used} of ${roots.length}`} unit="in use" text="with at least one session" />
-    <${Kpi} label="Tokens" value=${tokens == null ? "—" : compact(tokens)} text="all listed sessions that report them" />
-    <${Kpi} label="Cost" value=${cost == null ? "—" : money(cost)} text="all listed sessions that report it" />
+    <${Kpi} label="Active" value=${atLeast(data.counts.active, partial) ?? "—"} text=${partial && !data.counts.active ? UNSURE : "writing or updated moments ago"} />
+    <${Kpi} label="Idle" value=${atLeast(data.counts.idle, partial) ?? "—"} text=${partial && !data.counts.idle ? UNSURE : partial && !data.counts.ended ? "" : `${atLeast(data.counts.ended, partial)} ended`} />
+    <${Kpi} label="Worktrees" value=${`${atLeast(used, partial) ?? "—"} of ${roots.length}`} unit="in use" text="with at least one session" />
+    <${Kpi} label="Tokens" value=${tokens == null ? "—" : atLeast(compact(tokens), data.skipped)} text="all listed sessions that report them" />
+    <${Kpi} label="Cost" value=${cost == null ? "—" : atLeast(money(cost), data.skipped)} text="all listed sessions that report it" />
   <//>`;
 }
 
 // One tile per worktree with its latest session; the sessions arrive newest first.
-function Worktrees({ sessions, roots, chosen, pick }) {
+function Worktrees({ sessions, roots, chosen, pick, partial }) {
   return html`<${Card} title="Worktrees" note="the checkout and its git worktrees, each with its latest session" data-test="worktrees">
     <ul class="trees">${roots.map((root) => {
       const last = sessions.find((s) => rootOf(s.directory, roots) === root);
       const body = html`<span class="tree-name"><code>${short(root, roots[0])}</code><span class=${"dot" + (last && last.state === "active" ? " dot-accent" : "")} aria-hidden="true"></span></span>
-        <strong>${last ? last.title : "No session"}</strong>
-        <span class="tree-sub">${last ? `${harness(last)} · ${WORDS[last.state].toLowerCase()}` : "free"}</span>`;
+        <strong>${last ? last.title : partial ? "No session read" : "No session"}</strong>
+        <span class="tree-sub">${last ? `${harness(last)} · ${WORDS[last.state].toLowerCase()}` : partial ? "may be in use" : "free"}</span>`;
       return html`<li key=${root}>${last ? html`<button type="button" class="tree" title=${root} aria-pressed=${chosen === last.id}
         onClick=${() => pick(last.id)}>${body}</button>` : html`<div class="tree" title=${root}>${body}</div>`}</li>`;
     })}</ul><//>`;
@@ -91,6 +94,8 @@ function Screen({ data }) {
   const [from, setFrom] = useState("");
   const [picked, setPicked] = useState("");
   const roots = data.roots || [];
+  const partial = Boolean(data.unread.length || data.skipped);
+  const count = (n) => atLeast(n, partial) ?? undefined;
   const used = roots.filter((r) => data.sessions.some((s) => rootOf(s.directory, roots) === r)).length;
   const sources = [...new Set(data.sessions.map((s) => s.harness))];
   const rows = data.sessions.filter((s) => (filter === "all" || s.state === filter) && (!from || s.harness === from));
@@ -109,20 +114,20 @@ function Screen({ data }) {
   ];
 
   return html`
-    <${Figures} data=${data} roots=${roots} used=${used} />
-    <${Worktrees} sessions=${data.sessions} roots=${roots} chosen=${chosen && chosen.id} pick=${pick} />
+    <${Figures} data=${data} roots=${roots} used=${used} partial=${partial} />
+    <${Worktrees} sessions=${data.sessions} roots=${roots} chosen=${chosen && chosen.id} pick=${pick} partial=${partial} />
     <${Split} label="Selected session" detail=${chosen ? html`<${Detail} session=${chosen} />` : null}>
       <${Card} flush>
         <div class="sessions-bar">
           <${Segmented} label="Status" data-test="filter" value=${filter} onPick=${setFilter} options=${[
-            ["all", "All", data.sessions.length], ["active", "Active", data.counts.active],
-            ["idle", "Idle", data.counts.idle], ["ended", "Ended", data.counts.ended]]} />
+            ["all", "All", count(data.sessions.length)], ["active", "Active", count(data.counts.active)],
+            ["idle", "Idle", count(data.counts.idle)], ["ended", "Ended", count(data.counts.ended)]]} />
           <${Select} label="Harness" data-test="harness" value=${from} onPick=${setFrom} all="All"
             options=${sources.map((h) => [h, HARNESS[h] || h])} />
-          <span class="end note" data-test="counts">${rows.length} of ${plural(data.sessions.length, "session")}${data.skipped ? ` · ${data.skipped} unreadable skipped` : ""}</span>
+          <span class="end note" data-test="counts">${rows.length} of ${plural(data.sessions.length, "session")}${data.unread.length ? " read" : ""}${data.skipped ? ` · ${data.skipped} unreadable skipped` : ""}</span>
         </div>
         <${Table} data-test="table" caption="Agent sessions" columns=${columns} rows=${rows} rowKey=${(s) => s.id}
-          selected=${chosen && chosen.id} onPick=${setPicked} empty="No session matches these filters."
+          selected=${chosen && chosen.id} onPick=${setPicked} empty=${partial ? "No session that was read matches these filters." : "No session matches these filters."}
           rowProps=${(s) => ({ "data-test": "session", "data-id": s.id, "data-state": s.state })} />
       <//>
     <//>`;
@@ -131,7 +136,10 @@ function Screen({ data }) {
 export default function Sessions({ panel, tick }) {
   const data = useResource(`/api/panels/${encodeURIComponent(panel.id)}/list`, tick);
   return html`<div class="sessions" data-test="sessions">
-    <${ResourceView} resource=${data} isEmpty=${(d) => d.sessions.length === 0} empty="No agent sessions found for this project.">${(d) =>
-      html`<${Screen} data=${d} />`}<//>
+    <${Behind} resources=${[data]} />
+    <${ResourceView} resource=${data} isEmpty=${(d) => !d.sessions.length && !d.unread.length && !d.skipped} empty="No agent sessions found for this project.">${(d) => html`
+      <${Unread} items=${d.unread} retry=${data.again} />
+      ${d.sessions.length ? html`<${Screen} data=${d} />`
+        : html`<${Empty} text=${`No session was read${d.skipped ? `: ${plural(d.skipped, "entry", "entries")} could not be read` : ""}.`} />`}`}<//>
   </div>`;
 }

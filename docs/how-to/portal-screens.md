@@ -3,7 +3,7 @@ type: how-to
 title: "Portal screens: frame, page and shared components"
 description: "How to build a portal screen with the shared kit: the frame around it, navigation links and icons, the page layout, every component with its props, the states, the tokens and the one stylesheet per screen."
 resource: "src/bricksmith/portal/static/**"
-timestamp: "2026-12-22T12:00:00-03:00"
+timestamp: "2026-12-23T17:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -23,8 +23,9 @@ theme and is the **only part that scrolls**: a screen never sets a page height, 
 - The navigation draws one group per section, in the order of `SECTIONS`. A person folds a group and the browser
   remembers it; the group of the open screen always stays open. A folded group shows the sum of what waits in it.
 - `Summary.waiting` is the number beside the panel's first link: accented when the state is `attention` or `critical`.
-- The bell counts what waits in every panel and lists the first items of the inbox.
-- The foot shows the CLI profile, the warehouse and the age of the last read; pressing it reads again.
+- The bell counts what waits in every panel and lists the first items of the inbox. While a panel could not be read, its
+  count ends with `+` (or is `?` when nothing else waits) and its menu names the panel.
+- The foot shows the CLI profile, the warehouse and the age of the last read; pressing it reads the sources again, past the cache.
   It stays at the bottom of the window: in a short window only the groups above it scroll.
 
 ## Place a panel in the navigation
@@ -116,7 +117,9 @@ action of a side detail, `btn-small` inside rows and `wide` for the full width.
 
 Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago*, `plural(n, "run")` counts, and
 `SECTION_TITLES` and `ICONS` hold the names. `useResource` and `api` load data ([Project portal](portal.md#add-a-panel)). A read
-(`GET`) that gets no answer at all is asked once more after 200 ms; a write is sent once.
+(`GET`) that gets no answer at all is asked once more after 200 ms; a write is sent once. A resource has two ways to load
+again: `reload()` may be answered from the server's cache, and `again()` reads the source; give `again` to a button a
+person presses. `readAgain()` reads the whole screen again, as the foot of the navigation does.
 
 ## States
 
@@ -128,9 +131,13 @@ Helpers: `route(panel, view)` builds a `#/` address, `ago(time)` says *3 min ago
 | `Empty` | `text`, `title`, `done`, `actions` | Nothing to show. `done` adds the check mark: the emptiness is good news |
 | `ErrorState` | `error`, `retry` | What failed and the remedy. An error with `status` 401, 403, 404, 409 or 503 gets its own title |
 | `Offline` | `retry` | The portal server cannot be reached |
+| `Unread` | `items`, `what`, `retry` | Some sources did not answer: names each (`title`, `reason`, `href`) above what was read. `what` is their noun |
 | `Behind` | `resources` | A later read failed and the earlier answer is still shown, with a button that reads again. |
 | `atLeast` | `n`, `partial` | A figure over part of the data: `at least n`, or `null` (leave it out) when `n` is none. |
 | `StateView` | `kicker`, `title`, `text`, `remedy`, `actions`, `strip`, `icon`, `tone` | The base of the others, for a state of the screen's own |
+
+`Empty` is for a read that answered in full; what each outcome may say is in
+[Read outcomes](../standards/design/read-outcomes.md).
 
 Every state names the problem **and** the remedy. The States screen (`#/states`) shows them all.
 
