@@ -102,3 +102,130 @@ def test_a_refresh_keeps_every_control_and_the_focus(walker: Page, panel: str, v
     assert page.evaluate(LOST) == []
     assert page.evaluate(focused)
     assert walker.console == []
+
+
+THEMES = pytest.mark.parametrize("theme", ["light", "dark"])
+
+#: The colour of each legend entry by its word: a swatch, a dot or a small bar, whatever the legend draws.
+LEGEND = """
+(legend) => Object.fromEntries([...legend.querySelectorAll(":scope > span")].flatMap((entry) => {
+  const mark = entry.querySelector(".swatch, .dot, rect");
+  if (!mark) return [];
+  const style = getComputedStyle(mark);
+  const word = entry.textContent.replace(/^Specs /, "").trim().toLowerCase();
+  return [[word, mark.tagName === "rect" ? style.fill : style.backgroundColor]];
+}))
+"""
+#: The colour in the middle of a run's bar on the chart's canvas, by the state of its task.
+DRAWN_BARS = """
+(host) => {
+  const chart = window.echarts.getInstanceByDom(host), canvas = host.querySelector("canvas");
+  const scale = canvas.width / host.clientWidth, context = canvas.getContext("2d");
+  return Object.fromEntries(chart.getOption().series[1].data.map(([row, from, to, , state]) => {
+    const [x, y] = chart.convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [(from + to) / 2, row]);
+    const [r, g, b] = context.getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data;
+    return [state, `rgb(${r}, ${g}, ${b})`];
+  }));
+}
+"""
+#: The line of a series that is drawn in another colour than the mark its legend takes.
+LINES = """
+() => [...document.querySelectorAll(".screen [_echarts_instance_]")].flatMap((host) => {
+  const chart = window.echarts.getInstanceByDom(host), option = chart.getOption();
+  const named = new Set((option.legend || []).flatMap((l) => l.data.map((d) => d.name || d)));
+  const missing = [...named].filter((name) => !option.series.some((s) => s.name === name));
+  return missing.concat(option.series.filter((s) => named.has(s.name) && s.lineStyle && s.lineStyle.color && s.itemStyle
+    && s.itemStyle.color && s.lineStyle.color !== s.itemStyle.color).map((s) => s.name));
+})
+"""
+
+
+def dress(walker: Page, theme: str) -> None:
+    """Change the theme the way the shell does, and let the charts draw again."""
+    walker.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+    walker.page.evaluate(DRAWN)
+
+
+@THEMES
+def test_portfolio_bars_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
+    page = walker.page
+    go(walker, "portfolio", "")
+    dress(walker, theme)
+    if page.locator(".pf-caret[aria-expanded=false]:enabled").count():
+        page.locator(".pf-caret[aria-expanded=false]:enabled").click()
+    legend = page.locator(".pf-legend").evaluate(LEGEND)
+    assert set(legend) == {"done", "in progress", "not started", "blocked"}
+    assert len(set(legend.values())) == 4
+    bars = page.locator(".portfolio .segbar").evaluate_all(
+        "(all) => all.map((b) => [b.getAttribute('aria-label'), [...b.children].map((r) => getComputedStyle(r).fill)])"
+    )
+    assert len(bars) == 3  # the epic and its two waves
+    for label, fills in bars:
+        words = [part.split(" ", 1)[1] for part in label.split(", ")]
+        assert fills == [legend[word] for word in words], label
+
+
+@THEMES
+def test_gantt_bars_and_row_marks_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
+    page = walker.page
+    go(walker, "portfolio", "gantt")
+    dress(walker, theme)
+    legend = page.locator(".pf-legend").evaluate(LEGEND)
+    rows = page.locator(".gantt-name:has(.swatch)").evaluate_all(
+        "(all) => all.map((r) => [r.querySelector('.note').textContent.split(' · ')[0].toLowerCase(),"
+        " getComputedStyle(r.querySelector('.swatch')).backgroundColor])"
+    )
+    assert {word for word, _ in rows} == {"in progress", "not started", "blocked"}
+    assert all(colour == legend[word] for word, colour in rows), (rows, legend)
+    for state, word in (("building", "in progress"), ("open", "not started")):
+        fill = page.locator(f".gantt .state-{state} .bar-shape").first.evaluate("(e) => getComputedStyle(e).fill")
+        assert fill == legend[word], state
+
+
+@THEMES
+def test_refresh_bars_and_run_bars_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
+    page = walker.page
+    go(walker, "bi", "models")
+    dress(walker, theme)
+    legend = page.locator("[data-test=legend]").evaluate(LEGEND)
+    bars = page.locator("svg.bars rect").evaluate_all(
+        "(all) => all.map((r) => [r.querySelector('title').textContent.split(',')[0], getComputedStyle(r).fill])"
+    )
+    assert {word for word, _ in bars} == {"completed", "failed"}
+    assert all(colour == legend[word] for word, colour in bars), (bars, legend)
+    for run, states in (("r2", {"succeeded", "failed"}), ("r3", {"succeeded", "running"})):
+        go(walker, "runs", run)
+        dress(walker, theme)
+        legend = page.locator("[data-test=timeline-legend]").evaluate(LEGEND)
+        assert set(legend) == {"planned", *states}
+        drawn = page.locator("[data-test=timeline]").evaluate(DRAWN_BARS)
+        assert drawn == {state: legend[state] for state in states}
+
+
+@THEMES
+def test_monitoring_lights_take_the_colours_of_their_legend(walker: Page, theme: str) -> None:
+    page = walker.page
+    go(walker, "stability", "")
+    dress(walker, theme)
+    legend = page.locator(".mon .card-foot:has(.key)").evaluate(LEGEND)
+    assert set(legend) == {"critical", "attention", "up to date"}
+    assert len(set(legend.values())) == 3
+    dots = page.locator("[data-test=catalog] .dot").evaluate_all(
+        "(all) => all.map((d) => [d.title.toLowerCase(), getComputedStyle(d).backgroundColor])"
+    )
+    assert {word for word, _ in dots} == set(legend)
+    assert all(colour == legend[word] for word, colour in dots), (dots, legend)
+    bars = page.locator(".mon .figure rect.red").evaluate_all("(all) => all.map((r) => getComputedStyle(r).fill)")
+    assert bars
+    assert set(bars) == {legend["critical"]}
+
+
+@THEMES
+@pytest.mark.parametrize(
+    ("panel", "view"), [("stability", "orders~series"), ("model-monitoring", "churn~series"), ("costs", "")]
+)
+def test_a_chart_line_takes_the_colour_of_its_legend(walker: Page, panel: str, view: str, theme: str) -> None:
+    go(walker, panel, view)
+    dress(walker, theme)
+    walker.page.wait_for_selector(".screen [_echarts_instance_] canvas")
+    assert walker.page.evaluate(LINES) == []
