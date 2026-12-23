@@ -299,7 +299,7 @@ def test_a_failed_run_in_another_currency_is_not_read_as_zero(page: Page, costs_
     page.sign_in("#/costs")
     page.page.wait_for_selector("[data-test=wasted]")
     expect(page.page.locator("[data-test=wasted] tbody td:last-child")).to_have_text(["priced in EUR"])
-    expect(page.page.locator("[data-test=top-jobs] tbody td:last-child")).to_have_text(["no list price", "—"])
+    expect(page.page.locator("[data-test=top-jobs] tbody td:last-child")).to_have_text(["priced in EUR", "—"])
     assert page.console == []
 
 
@@ -334,3 +334,50 @@ def test_a_press_at_a_second_visit_asks_for_a_read_no_cache_has_seen(page: Page)
         expect(page.page.locator("[data-test=read-again]")).to_have_count(0)
         page.page.evaluate("() => { location.hash = '#/costs'; }")
     assert asked[0] != asked[1]
+
+
+def _no_price(row: dict[str, object]) -> dict[str, object]:
+    return {**row, "currency": None, "cost": "0", "unpriced_dbus": row["dbus"]}
+
+
+def test_every_money_cell_says_what_it_leaves_out(page: Page, costs_served: Portal) -> None:
+    eur = {**DAILY[2], "currency": "EUR", "cost": "3"}
+    costs_served.sql.daily = [DAILY[0], _no_price(DAILY[1]), DAILY[2], eur, _no_price(DAILY[3])]
+    costs_served.sql.failed = [FAILED[0], {**FAILED[0], "currency": "EUR", "cost": "1", "dbus": "1"}]
+    costs_served.sql.warehouse = [
+        {"currency": "USD", "dbus": "2", "cost": "10", "unpriced_dbus": "0"},
+        {"currency": "BRL", "dbus": "5", "cost": "50", "unpriced_dbus": "0"},
+        {"currency": None, "dbus": "3", "cost": None, "unpriced_dbus": "3"},
+    ]
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=top-jobs]")
+    page.page.click("[data-test=costs] details summary >> nth=0")
+    expect(page.page.locator("[data-test=daily-table] tbody td:last-child")).to_have_text(
+        ["at least 7.00 USD", "at least 14.00 USD", "no list price"]
+    )
+    jobs = page.page.locator("[data-test=top-jobs] tbody tr")
+    expect(jobs.first.locator("td").nth(2)).to_have_text("at least 21.00 USD", use_inner_text=True)
+    expect(jobs.first.locator("td").last).to_have_text("at least 4.20 USD", use_inner_text=True)
+    expect(jobs.last.locator("td").nth(2)).to_have_text("no list price")
+    expect(page.page.locator("[data-test=wasted] tbody tr")).to_have_count(1)
+    expect(page.page.locator("[data-test=wasted] tbody td:last-child")).to_have_text(
+        ["at least 4.20 USD"], use_inner_text=True
+    )
+    spent = page.page.locator("[data-limit=cost] td.num")
+    expect(spent.nth(1)).to_have_text("at least 21.0", use_inner_text=True)
+    reads = page.page.locator("[data-test=reads]")
+    expect(reads).to_contain_text("at least 50.00 BRL; also 10.00 USD", use_inner_text=True)
+    expect(reads).to_contain_text("3.0 DBU have no list price")
+    expect(reads).not_to_contain_text("60.00")
+    page.shot("costs-mixed")
+    assert page.console == []
+
+
+def test_a_refresh_that_fails_says_the_figures_are_old(page: Page) -> None:
+    page.sign_in("#/costs")
+    page.page.wait_for_selector("[data-test=kpis]")
+    page.page.route("**/api/panels/costs/overview*", lambda route: route.fulfill(status=500, body="{}"))
+    page.page.click("[data-test=refresh]")
+    expect(page.page.locator("[data-test=behind]")).to_contain_text("may be out of date")
+    expect(page.page.locator("[data-test=cache]")).to_have_count(0)
+    expect(page.page.locator("[data-test=kpi-cost]")).to_have_text("37.80 USD", use_inner_text=True)

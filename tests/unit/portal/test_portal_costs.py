@@ -262,3 +262,74 @@ def test_each_job_names_the_currencies_its_usage_is_priced_in() -> None:
     )
     found = {j["job_id"]: j["currencies"] for j in cost.overview([11, 22, 33], days=30)["by_job"]}
     assert found == {"11": ["USD"], "22": ["USD", "EUR"], "33": []}
+
+
+def _failed(run: str, currency: str | None, dbus: str, cost: str) -> dict[str, Any]:
+    return {"job_id": "11", "run_id": run, "started": "2026-12-09 01:00:00", "result": "FAILED",
+            "currency": currency, "dbus": dbus, "cost": cost}  # fmt: skip
+
+
+def test_the_warehouse_cost_never_adds_two_currencies_and_counts_what_has_no_price() -> None:
+    cost, fake = source()
+    fake.warehouse = [
+        {"currency": "USD", "dbus": "2", "cost": "10", "unpriced_dbus": "0"},
+        {"currency": "BRL", "dbus": "5", "cost": "50", "unpriced_dbus": "0"},
+        {"currency": None, "dbus": "3", "cost": None, "unpriced_dbus": "3"},
+    ]
+    reads = cost.overview([11], days=30)["portal_reads"]
+    assert (reads["warehouse_cost"], reads["warehouse_currency"], reads["warehouse_price"]) == (50.0, "BRL", "part")
+    assert reads["warehouse_other"] == {"USD": 10.0}
+    assert reads["warehouse_unpriced_dbus"] == 3.0
+    assert reads["statements"] == 4
+
+
+def test_a_warehouse_without_a_price_is_not_a_cost_of_zero() -> None:
+    cost, fake = source()
+    fake.warehouse = [{"currency": None, "dbus": "3", "cost": None, "unpriced_dbus": "3"}]
+    reads = cost.overview([11], days=30)["portal_reads"]
+    assert reads["warehouse_price"] == "none"
+
+
+def test_a_failed_run_priced_in_two_currencies_is_one_run() -> None:
+    cost, fake = source([row("2026-12-09", "11", "20", "14"), row("2026-12-09", "11", "1", "1", "EUR")])
+    fake.failed = [_failed("900", "USD", "6", "4.2"), _failed("900", "EUR", "1", "1")]
+    found = cost.overview([11], days=30)
+    [run] = found["wasted"]
+    assert (run["dbus"], run["cost"], run["price"], run["currencies"]) == (7.0, 4.2, "part", ["USD", "EUR"])
+    assert found["totals"]["failed_runs"] == 1
+    assert found["totals"]["wasted_cost"] == 4.2
+
+
+def test_the_limit_of_failed_runs_counts_runs() -> None:
+    cost, fake = source()
+    fake.failed = [_failed(str(n), c, "1", "1") for n in range(30) for c in ("USD", "EUR")]
+    found = cost.overview([11], days=30)
+    assert (found["totals"]["failed_runs"], found["wasted_capped"]) == (30, False)
+    statement = wasted_sql(1)
+    assert statement.index("LIMIT 51") < statement.index("spend AS")
+    assert statement.count("LIMIT") == 1
+
+
+def test_each_day_and_job_says_how_much_of_its_usage_has_a_price() -> None:
+    cost, _ = source([
+        row("2026-12-07", "11", "4", "2"),
+        row("2026-12-08", "22", "8", "0", None, "8"),
+        row("2026-12-09", "33", "1", "1"),
+        row("2026-12-09", "33", "3", "0", None, "3"),
+        row("2026-12-10", "44", "1", "1", "EUR"),
+    ])  # fmt: skip
+    found = cost.overview([11, 22, 33, 44], days=30)
+    assert [d["price"] for d in found["daily"]] == ["full", "none", "part", "none"]
+    assert [d["currencies"] for d in found["daily"]] == [["USD"], [], ["USD"], ["EUR"]]
+    assert {j["job_id"]: j["price"] for j in found["by_job"]} == {
+        "11": "full",
+        "22": "none",
+        "33": "part",
+        "44": "none",
+    }
+
+
+def test_a_month_with_no_price_leaves_the_money_budget_unmeasured() -> None:
+    days = [row("2026-11-30", "11", "4", "2"), row("2026-12-09", "11", "8", "0", None, "8")]
+    cost, _ = source(days, Budgets(max_monthly_cost=30))
+    assert cost.overview([11], days=30)["money_measured"] is False

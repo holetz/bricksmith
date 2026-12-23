@@ -196,6 +196,37 @@ def test_a_money_limit_with_nothing_priced_is_not_measured(  # noqa: PLR0913, PL
         assert "within budget" not in summary.text.replace("DBU within budget", "")
 
 
+@pytest.mark.parametrize(
+    ("daily", "failed", "said"),
+    [
+        (UNPRICED, [], "54.0 DBU, no list price in the last 30 days"),
+        (
+            DAILY, [{**FAILED[0], "currency": "USD"}, {**FAILED[0], "currency": "EUR", "cost": "1", "dbus": "1"}],
+            "1 failed run wasted at least 4.20 USD",
+        ),
+    ],
+)  # fmt: skip
+def test_the_summary_words_what_the_money_leaves_out(  # noqa: PLR0913, PLR0917 - the case and the fixtures
+    portal_costs_panel_panel: Costs, portal_costs_panel_sql: FakeSql, portal_costs_panel_project: Path,
+    daily: list[dict[str, Any]], failed: list[dict[str, Any]], said: str,
+) -> None:  # fmt: skip
+    portal_costs_panel_sql.daily, portal_costs_panel_sql.failed = daily, failed
+    assert said in portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project)).text
+
+
+def test_a_month_with_no_price_is_not_a_money_budget_of_zero(
+    portal_costs_panel_panel: Costs, portal_costs_panel_sql: FakeSql, portal_costs_panel_project: Path
+) -> None:
+    portal_costs_panel_sql.daily = [
+        {**DAILY[4]},  # November, priced in USD
+        {**DAILY[2], "currency": None, "cost": "0", "unpriced_dbus": "20"},
+    ]
+    portal_costs_panel_sql.failed = []
+    _budget(portal_costs_panel_project, "max_monthly_cost = 30")
+    summary = portal_costs_panel_panel.summary(_ctx(portal_costs_panel_project))
+    assert (summary.state, "money limit not measured: no list price in USD" in summary.text) == ("unknown", True)
+
+
 def test_without_a_job_the_summary_says_nothing_was_read(
     portal_costs_panel_panel: Costs, portal_costs_panel_project: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
