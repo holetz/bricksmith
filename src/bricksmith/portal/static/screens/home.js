@@ -2,7 +2,7 @@
 // merge of every panel's inbox, one primary action per row) and the latest failures. Data is text, never markup.
 import {
   html, useResource, usePendingReload, useState, ResourceView, Breadcrumb, Card, Split, KpiRow, Kpi, StateBadge, Tag,
-  Segmented, Select, Empty, Loading, Behind, Unread, api, ago, atLeast, plural, route, stylesheet,
+  Segmented, Select, Empty, Loading, Behind, Unread, api, readAgain, ago, atLeast, plural, route, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/home.css");
@@ -116,7 +116,7 @@ function Queue({ titles, inbox, partial, readOnly, role }) {
     actions=${html`<${Select} label="Panel" data-test="filter-panel" value=${panel} onPick=${setPanel} all="All panels"
       options=${named.map((id) => [id, titles[id] || id])} />`}>
     <${Behind} resources=${[inbox]} />
-    <${Unread} items=${unread.map((u) => ({ ...u, href: route(u.panel) }))} what="panel" retry=${inbox.reload} />
+    <${Unread} items=${unread.map((u) => ({ ...u, href: route(u.panel) }))} what="panel" retry=${readAgain} />
     <${ResourceView} resource=${inbox} isEmpty=${(d) => !d.items.length && !partial} empty="Nothing waits for you.">${() => shown.length
       ? html`<ul class="queue">${shown.map((i) => html`<${Item} key=${i.panel + "/" + i.id} item=${i} titles=${titles} readOnly=${readOnly} done=${inbox.reload} />`)}</ul>`
       : html`<${Empty} text=${!items.length ? "No item was read." : partial ? "No item that was read matches the filters." : "No item matches the filters."} />`}<//>

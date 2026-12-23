@@ -3,7 +3,7 @@
 // screen loaded from "/screens/<id>.js" into the content panel, the only part of the page that scrolls.
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, SECTION_TITLES, route as link, activeLink, ago, plural,
-  useResource, usePendingReload, Icon, PageHead, Loading, Empty, ErrorState, Offline, StateView, StateBadge, ScreenFooter,
+  useResource, usePendingReload, askAgain, READ_AGAIN, Icon, PageHead, Loading, Empty, ErrorState, Offline, StateView, StateBadge, ScreenFooter,
 } from "./kit.js";
 import { Assistant } from "./assistant.js";
 
@@ -44,7 +44,8 @@ function useTheme() {
   return [theme, toggle];
 }
 
-// The periodic refresh, every `seconds`, paused while the tab is hidden.
+// The periodic refresh, every `seconds`, paused while the tab is hidden; and the refresh a person asks for, which every
+// read of the screen passes on so the server reads the sources again.
 function useTick(seconds) {
   const [tick, setTick] = useState(0);
   useEffect(() => {
@@ -53,7 +54,12 @@ function useTick(seconds) {
     document.addEventListener("visibilitychange", bump);
     return () => { clearInterval(timer); document.removeEventListener("visibilitychange", bump); };
   }, [seconds]);
-  return [tick, () => setTick((n) => n + 1)];
+  const refresh = () => { askAgain(tick + 1); setTick(tick + 1); };
+  useEffect(() => {
+    window.addEventListener(READ_AGAIN, refresh);
+    return () => window.removeEventListener(READ_AGAIN, refresh);
+  }, [tick]);
+  return [tick, refresh];
 }
 
 function useOnline() {
@@ -343,8 +349,8 @@ function App() {
   const alone = (body) => html`<div class="alone">${body}</div>`;
   if (!data) {
     main = alone(panels.loading ? html`<${Loading} text="Loading the portal…" />`
-      : offline ? html`<${Offline} retry=${panels.reload} />`
-      : html`<${ErrorState} error=${panels.error} retry=${panels.reload} />`);
+      : offline ? html`<${Offline} retry=${panels.again} />`
+      : html`<${ErrorState} error=${panels.error} retry=${panels.again} />`);
   } else if (!current) {
     main = alone(html`<${Empty} text="No panel is enabled for this project." />`);
   } else if (route.panel && route.panel !== current.id) {
@@ -372,7 +378,7 @@ function App() {
       ${data ? html`<${Nav} data=${data} current=${current} view=${route.view} open=${menu}
         status=${html`<${Fresh} at=${updated} offline=${offline} seconds=${seconds} refresh=${refresh} />`} />` : html`<div class="side"></div>`}
       <main class="content" id="main-content" tabindex="-1" ref=${mainRef}>
-        ${data && offline ? html`<div class="alone"><${Offline} retry=${panels.reload} /></div>` : null}
+        ${data && offline ? html`<div class="alone"><${Offline} retry=${refresh} /></div>` : null}
         ${main}
       </main>
     </div>
