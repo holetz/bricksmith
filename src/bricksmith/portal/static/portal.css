@@ -152,9 +152,14 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
   padding: 0 12px 0 16px; background: var(--chrome); color: var(--chrome-ink);
 }
 .top :focus-visible, .side :focus-visible { outline-color: var(--accent-chrome); outline-offset: 1px; }
-.brand { flex: 0 1 auto; min-width: 0; max-width: 240px; color: var(--chrome-ink); text-decoration: none; font-size: 14px; font-weight: 700; }
+.brand {
+  display: flex; flex: 0 1 auto; align-items: center; gap: 12px; min-width: 0; max-width: 340px; color: var(--chrome-ink);
+  text-decoration: none; font-size: 14px; font-weight: 700;
+}
 .brand:hover { color: var(--chrome-ink); }
-.brand span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-logo { flex: none; width: auto; max-width: 140px; height: 17px; object-fit: contain; }
+.brand-rule { flex: none; width: 1px; height: 20px; background: var(--chrome-line); }
+.brand-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-search { flex: 1; display: flex; justify-content: center; min-width: 0; padding: 0 16px; }
 .top-field {
   display: flex; align-items: center; gap: 10px; width: 100%; max-width: 440px; height: 32px; padding: 0 10px;
@@ -448,7 +453,9 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 
 @media (max-width: 720px) {
   .nav-toggle { display: flex; }
-  .brand { max-width: 120px; }
+  .brand { max-width: 160px; }
+  .brand-rule { display: none; }
+  .brand-logo ~ .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .top-search { padding: 0; }
   .top-field kbd { display: none; }
   .layout { flex-direction: column; }
