@@ -156,6 +156,16 @@ def complexity_of(row: Mapping[str, Any]) -> str | None:
     return as_str(priority.get("complexity")) if isinstance(priority, dict) else None
 
 
+def claim_of(row: Mapping[str, Any]) -> str | None:
+    """Return who holds the live claim of a row (a name, or a lease with ``label`` and ``holder``), or `None`."""
+    claim = row.get("claim")
+    if not isinstance(claim, dict):
+        return as_str(claim)
+    if not claim.get("live", True):
+        return None
+    return as_str(claim.get("label")) or str(claim.get("holder") or "unknown").partition(":")[0]
+
+
 def tags_of(row: Mapping[str, Any]) -> tuple[str, ...]:
     """Return the `tags` of a row as strings (a list or a comma-separated string)."""
     tags = row.get("tags")

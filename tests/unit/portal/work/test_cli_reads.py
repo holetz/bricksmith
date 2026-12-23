@@ -149,6 +149,22 @@ def test_spec_detail_leaves_bodies_out_when_the_section_read_fails(fake_cq: Fake
     assert (detail.summary.complexity, detail.summary.assignee, detail.summary.claim) == ("low", "bo", "ci-host")
 
 
+def test_a_lease_reads_as_its_holder_and_a_level_as_an_epic(fake_cq: FakeCq, tmp_path: Path) -> None:
+    lease = {"holder": "4f2a:ses_1", "label": None, "expires": "2026-01-01T00:00:00Z", "mine": True, "live": True}
+    row = {**LIST["specs"][1], "level": "story"}
+    rows = [
+        {**row, "id": 1, "claim": lease},
+        {**row, "id": 2, "claim": {**lease, "label": "ana"}},
+        {**row, "id": 3, "claim": {**lease, "live": False}},
+        {**row, "id": 4, "level": "epic"},
+    ]
+    fake_cq.reply("list --lean", {**LIST, "specs": rows})
+    fake_cq.reply("rank", RANK)
+    specs = source(fake_cq, tmp_path).specs()
+    assert [s.claim for s in specs] == ["4f2a", "ana", None, None]
+    assert [s.id for s in specs if s.is_epic] == ["4"]
+
+
 def test_list_rows_carry_complexity_from_the_ranking_and_people_and_tags_when_present(
     fake_cq: FakeCq, tmp_path: Path
 ) -> None:

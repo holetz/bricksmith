@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 import socket
 import threading
+from dataclasses import replace
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -16,6 +17,7 @@ from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
+from tests.unit.portal.browser.a11y import CHECK
 from tests.unit.portal.browser.harness import TOKEN, Harness
 from tests.unit.portal.test_portal_tasks import FakeWork
 
@@ -76,7 +78,7 @@ def _work(page: Page) -> FakeWork:
 
 
 def _cards(page: Page, stage: str) -> list[str]:
-    column = page.page.locator(f"[data-test=column][data-stage={stage}]")
+    column = page.page.locator(f"[data-test=column][data-stage='{stage}']")
     return [c.get_attribute("data-id") or "" for c in column.locator("[data-test=card]").all()]
 
 
@@ -88,11 +90,14 @@ def test_the_board_shows_stage_columns_cards_markers_and_its_command(page: Page)
     assert _cards(page, "ready") == ["12", "13"]
     card = page.page.locator("[data-test=card][data-id='11']")
     expect(card).to_contain_text("high", use_inner_text=True)
-    expect(card).to_contain_text("@ana", use_inner_text=True)
-    expect(card.locator("[data-test=claimed]")).to_have_text("◆ claimed by host-a", use_inner_text=True)
-    blocked = page.page.locator("[data-test=card][data-id='14'] [data-test=blocked]")
-    expect(blocked).to_have_text("■ blocked", use_inner_text=True)
-    expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs rank --json", use_inner_text=True)
+    expect(card).to_contain_text("Epic · Portal epic", use_inner_text=True)
+    expect(card).to_contain_text("ana · host-a", use_inner_text=True)
+    expect(card.locator("[data-test=claimed]")).to_have_text("Agent active", use_inner_text=True)
+    stuck = page.page.locator("[data-test=card][data-id='14']")
+    expect(stuck.locator("[data-test=blocked]")).to_have_text("Blocked", use_inner_text=True)
+    waits = page.page.locator("[data-test=card]:has([data-test=waits])")
+    assert [c.get_attribute("data-id") for c in waits.all()] == ["12", "14"]
+    expect(page.page.locator("[data-test=cli]")).to_have_text("cq specs rank --json", use_inner_text=True)
     expect(page.page.locator("[data-test=source]")).to_have_text("quenching spec store", use_inner_text=True)
     page.shot("tasks-board")
     assert page.console == []
@@ -103,8 +108,8 @@ def test_the_board_filters_by_epic_tag_and_text(page: Page) -> None:
     page.page.wait_for_selector("[data-test=card]")
     page.page.select_option("[data-test=filter-epic]", "10")
     page.page.wait_for_selector("[data-test=shown]:has-text('3 of 6')")
-    expect(page.page.locator("[data-test=card][data-id='13'] [data-test=blocked]")).to_contain_text(
-        "on S1", use_inner_text=True
+    expect(page.page.locator("[data-test=card][data-id='13'] [data-test=waiting-on]")).to_have_text(
+        "waits on S1", use_inner_text=True
     )
     page.page.select_option("[data-test=filter-epic]", "")
     page.page.wait_for_selector("[data-test=shown]:has-text('6 of 6')")
@@ -113,9 +118,57 @@ def test_the_board_filters_by_epic_tag_and_text(page: Page) -> None:
     page.page.select_option("[data-test=filter-tag]", "")
     page.page.wait_for_selector("[data-test=shown]:has-text('6 of 6')")
     page.page.fill("[data-test=filter-text]", "view")
-    page.page.press("[data-test=filter-text]", "Enter")
     page.page.wait_for_selector("[data-test=shown]:has-text('2 of 6')")
     assert _cards(page, "ready") == ["12", "13"]
+    page.page.fill("[data-test=filter-text]", "")
+    page.page.select_option("[data-test=filter-person]", "ana")
+    page.page.wait_for_selector("[data-test=shown]:has-text('1 of 6')")
+    assert page.console == []
+
+
+def test_the_board_groups_the_same_cards_by_another_word(page: Page) -> None:
+    page.sign_in("#/tasks")
+    page.page.click("[data-test=filters] [data-value=complexity]")
+    page.page.wait_for_selector("[data-test=column][data-stage=medium]")
+    heads = page.page.locator("[data-test=column] h2").all_inner_texts()
+    assert heads == ["Medium", "High", "Not set"]
+    assert _cards(page, "none") == ["13", "14", "16", "15"]  # rank order, the unranked last
+    page.page.click("[data-test=filters] [data-value=epic]")
+    page.page.wait_for_selector("[data-test=column][data-stage='10']")
+    assert page.page.locator("[data-test=column] h2").all_inner_texts() == ["Portal epic", "No epic"]
+    assert _cards(page, "10") == ["11", "12", "13"]
+    assert page.console == []
+
+
+def test_the_bar_at_the_foot_counts_and_filters_the_board(page: Page) -> None:
+    page.sign_in("#/tasks")
+    page.page.wait_for_selector("[data-test=card]")
+    bar = page.page.locator("[data-test=board-foot]")
+    assert bar.locator("button").all_inner_texts() == [
+        "2 decisions wait for you",
+        "1 active agent",
+        "1 blocked",
+        "1 executing",
+    ]
+    bar.locator("[data-count=waits]").click()
+    expect(page.page.locator("[data-test=filter-note]")).to_contain_text("2 cards", use_inner_text=True)
+    assert [c.get_attribute("data-id") for c in page.page.locator("[data-test=card]").all()] == ["12", "14"]
+    page.page.click("[data-test=filter-note] button")
+    expect(page.page.locator("[data-test=card]")).to_have_count(6)
+    bar.locator("a", has_text="Decision queue").click()
+    page.page.wait_for_selector(".decide-item")
+    assert page.console == []
+
+
+@pytest.mark.parametrize("width", [700, 980, 1440])
+def test_the_bar_at_the_foot_ends_before_the_assistant_button(page: Page, width: int) -> None:
+    page.sign_in("#/tasks")
+    page.page.wait_for_selector("[data-test=board-foot]")
+    page.page.set_viewport_size({"width": width, "height": 860})
+    bar = page.page.locator("[data-test=board-foot]").bounding_box()
+    button = page.page.locator(".assistant-fab").bounding_box()
+    assert bar["y"] < button["y"] + button["height"], "the bar and the button share the foot of the page"
+    assert bar["x"] + bar["width"] + 8 <= button["x"]
     assert page.console == []
 
 
@@ -169,7 +222,7 @@ def test_the_capture_dialog_writes_a_new_spec(page: Page) -> None:
 def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions(page: Page) -> None:
     page.sign_in("#/tasks/spec%3A12")
     page.page.wait_for_selector("[data-test=spec-title]")
-    expect(page.page.locator("[data-test=spec-title]")).to_have_text("#12 Spec view", use_inner_text=True)
+    expect(page.page.locator("[data-test=spec-title]")).to_have_text("Spec view", use_inner_text=True)
     problem = page.page.locator("[data-heading=Problem] [data-test=markdown]")
     expect(problem.locator("strong")).to_have_text("board", use_inner_text=True)
     assert problem.locator("li").all_inner_texts() == ["first point", "second point"]
@@ -187,7 +240,16 @@ def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions
     expect(design).to_contain_text("[ctl](", use_inner_text=True)
     expect(design).to_contain_text("[slash](", use_inner_text=True)
     assert page.page.locator("[data-heading=Risks]").inner_text().endswith("Not written yet.")
-    expect(page.page.locator("[data-test=tasks-list] h3")).to_have_text("Tasks (1/2)", use_inner_text=True)
+    expect(page.page.locator("[data-test=place]")).to_have_text("Priority 2 of 5", use_inner_text=True)
+    expect(page.page.locator("[data-test=stage-track] [aria-current=step]")).to_have_text(re.compile(r"^Ready\s*now$"))
+    page.shot("tasks-spec")
+    page.page.click("[role=tab][data-view=tasks]")
+    expect(page.page.locator("[data-test=tasks-list] h2")).to_have_text("Tasks (1/2)", use_inner_text=True)
+    assert page.page.locator("[data-test=tasks-list] li .tag").all_inner_texts() == ["Done", "To do"]
+    page.page.click("[role=tab][data-view=records]")
+    expect(page.page.locator("[role=tabpanel] table")).to_contain_text("approved", use_inner_text=True)
+    expect(page.page.locator("[data-test=records]")).to_contain_text('"by": "human"')
+    page.page.click("[role=tab][data-view=decisions]")
     assert page.page.locator("[data-test=discoveries] li").all_inner_texts() == ["found a flaky read"]
     assert page.page.locator("[data-test=decisions] li").all_inner_texts() == [
         "keep rank-only drags — the epic says so"
@@ -195,10 +257,10 @@ def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions
     expect(page.page.locator("[data-test=branch]")).to_have_text("plan/12-x", use_inner_text=True)
     expect(page.page.locator("[data-test=pr-link]")).to_have_attribute("href", "https://example.invalid/pull/7")
     expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs show 12 --json", use_inner_text=True)
-    page.shot("tasks-spec")
     page.page.click("[data-test=approve]")
     page.page.click("[data-test=confirm-yes]")
     page.page.wait_for_selector("[data-test=notice]:has-text('#12 approved')")
+    expect(page.page.locator("[data-test=decision-strip]")).to_have_count(0)  # nothing waits any more
     page.page.fill("[data-test=note-text]", "Checked with the team.")
     page.page.click("[data-test=note-save]")
     page.page.wait_for_selector("[data-test=notice]:has-text('Note added to #12')")
@@ -210,9 +272,10 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     page.sign_in("#/tasks/epics")
     page.page.click("[data-epic='10']")
     page.page.wait_for_selector("[data-test=epic-graph]")
-    expect(page.page.locator("[data-test=progress]")).to_have_text(
-        re.compile(r"^0/3 done · 1 blocked · 1 ready"), use_inner_text=True
-    )
+    figures = page.page.locator("[data-test=progress]")
+    expect(figures).to_contain_text("0 of 3", use_inner_text=True)
+    expect(figures).to_contain_text("1 blocked · 1 ready to start", use_inner_text=True)
+    expect(page.page.locator("[data-test=epic-waits]")).to_contain_text("1 decision", use_inner_text=True)
     edges = [e.get_attribute("data-edge") for e in page.page.locator("[data-test=epic-graph] .edge").all()]
     assert edges == ["S1->S3", "S2->S3"]
     assert [t.strip() for t in page.page.locator(".wave-title").all_text_contents()] == ["1. Screens", "2. Polish"]
@@ -220,12 +283,22 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     assert "blocked" in (blocked.get_attribute("class") or "")
     assert "■ blocked" in (blocked.text_content() or "")
     expect(page.page.locator("tr[data-member=S3] [data-test=member-state]")).to_have_text(
-        "■ blocked (waits on S1)", use_inner_text=True
+        "Blocked", use_inner_text=True
+    )
+    expect(page.page.locator("tr[data-member=S3] [data-test=member-waits]")).to_have_text(
+        "waits on S1", use_inner_text=True
     )
     expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs status 10 --json", use_inner_text=True)
+    detail = page.page.locator("[data-test=member-detail]")
+    expect(detail).to_contain_text("ready and not approved", use_inner_text=True)  # what waits for a person comes first
     page.shot("tasks-epic")
+    page.page.click("tr[data-member=S3] button")
+    expect(detail.locator("h2")).to_have_text("Epic view", use_inner_text=True)
+    assert detail.locator(".linked li code").all_inner_texts() == ["S1", "S2"]
+    page.page.click("[data-wave='2'] .wave button")
+    expect(page.page.locator("tr[data-member=S3]")).to_have_count(0)
     page.page.click("[data-test=epic-graph] [data-member=S1]")
-    page.page.wait_for_selector("[data-test=spec-title]:has-text('#11 Board screen')")
+    page.page.wait_for_selector("[data-test=spec-title]:has-text('Board screen')")
     assert page.console == []
 
 
@@ -262,4 +335,25 @@ def test_read_only_hides_every_write_control(page: Page) -> None:
     page.page.wait_for_selector(".decide-item")
     expect(page.page.locator("[data-test=decide-approve], [data-test=decide-note]")).to_have_count(0)
     assert _work(page).calls == []
+    assert page.console == []
+
+
+VIEWS = ("board", "spec%3A12", "spec%3A14", "epics", "epic%3A10", "decide")
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_every_view_passes_the_check_and_keeps_the_page_width(page: Page, view: str) -> None:
+    long = "Keep the board readable when a title is as long as the store accepts, with no break in sight " * 2
+    work = _work(page)
+    work.rows = [replace(row, title=long.strip()) if row.id in {"10", "12"} else row for row in work.rows]
+    page.sign_in(f"#/tasks/{view}")
+    for theme in ("light", "dark"):
+        page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+        assert page.page.evaluate(CHECK) == [], theme
+    for width in (980, 1440):
+        page.page.set_viewport_size({"width": width, "height": 860})
+        over = page.page.evaluate(
+            "['html', '.content'].map((s) => document.querySelector(s)).map((e) => e.scrollWidth - e.clientWidth)"
+        )
+        assert over == [0, 0], width
     assert page.console == []

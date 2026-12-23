@@ -25,6 +25,7 @@ from bricksmith.portal.work.models import (
     WaitingItem,
     WriteResult,
     as_str,
+    claim_of,
     complexity_of,
     first_person,
     tags_of,
@@ -185,17 +186,16 @@ class QuenchingCliSource:
     def _summary(row: Mapping[str, Any], ranks: Mapping[str, Mapping[str, Any]]) -> SpecSummary:
         spec_id = str(row["id"])
         ranked = ranks.get(spec_id, {})
-        claim = row.get("claim")
         return SpecSummary(
             id=spec_id,
             title=str(row.get("title", "")),
             phase=str(row.get("phase", "plans")),
             stage=as_str(ranked.get("stage") or row.get("stage")),
             epic=as_str(row.get("epic")),
-            is_epic=row.get("workItemType") == "epic",
+            is_epic="epic" in (row.get("workItemType"), row.get("level")),
             records=tuple(str(r) for r in row.get("records") or ()),
             rank=ranked.get("rank"),
-            claim=None if claim is None else str(claim),
+            claim=claim_of(row),
             complexity=complexity_of(ranked) or complexity_of(row),
             assignee=first_person(row) or first_person(ranked),
             tags=tags_of(row),
@@ -221,7 +221,7 @@ class QuenchingCliSource:
             phase=str(data.get("phase", "plans")),
             stage=as_str(data.get("stage")),
             records=tuple(k for k, v in records.items() if v),
-            claim=as_str(data.get("claim")),
+            claim=claim_of(data),
             complexity=complexity_of(records),
             assignee=first_person(data),
             tags=tags_of(data),
