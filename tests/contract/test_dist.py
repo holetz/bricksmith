@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 import tarfile
@@ -15,10 +16,14 @@ SCRIPT = Path(verify_dist.__file__)
 
 
 @pytest.mark.slow
-def test_built_artifacts_import_without_heavy_integrations() -> None:
-    result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, check=False)
+def test_built_artifacts_import_without_heavy_integrations(tmp_path: Path) -> None:
+    cache = tmp_path / "uv-cache"
+    env = {**os.environ, "UV_CACHE_DIR": str(cache), "UV_NO_CACHE": "0"}
+    result = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, check=False, env=env)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.count("modules imported") == 2
+    assert any(cache.iterdir()), "the run did not use the temporary cache, so it proves nothing"
+    assert [str(path.relative_to(cache)) for path in cache.rglob("*bricksmith*")] == []
 
 
 def _artifacts(tmp_path: Path, *, jar: bool) -> tuple[Path, Path]:

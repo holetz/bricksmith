@@ -3,7 +3,7 @@ type: tutorial
 title: "Python tooling"
 description: "How the project is installed and checked with uv, ruff, pyright and pytest, and how optional extras keep the library light."
 resource: "pyproject.toml, scripts/verify_repo.sh"
-timestamp: "2026-12-06T12:00:00-03:00"
+timestamp: "2026-12-23T12:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -50,6 +50,10 @@ The gate also requires Playwright's Chromium, because the offline browser tests 
 (`~/.cache/ms-playwright`, or `PLAYWRIGHT_BROWSERS_PATH`), never into the repository. Without it the gate stops at once
 and names that command. `BRICKSMITH_SKIP_BROWSER_TESTS=1 scripts/verify_repo.sh` is the explicit opt-out: the gate says
 the browser tests are opted out and they skip. A plain `uv run pytest` still skips them with the reason.
+
+The packaging tests install the built bricksmith artifacts without storing them in uv's cache. Copies left there by
+earlier runs of the gate are yours to remove, with `uv cache clean bricksmith`; no script deletes from your cache.
+The command removes every bricksmith entry and keeps the dependencies.
 
 ## Extras keep the import light
 
