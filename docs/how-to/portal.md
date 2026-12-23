@@ -145,9 +145,10 @@ line of its message, cut to 160 characters. The full text, with the traceback, s
 ## Triage Genie answers
 
 The **Genie** panel (AI section) reads the workspace's Genie spaces through the Databricks SDK with the explicit
-`[portal] profile` (or, as a Databricks App, the caller's own token). The screen drills from the spaces (description and
-sources) to their recent conversations and to the messages, showing the question, the answer, the SQL, any failure and
-the user's feedback.
+`[portal] profile` (or, as a Databricks App, the caller's own token). *Genie spaces* is one table of the spaces with a
+side detail (description, sources and triage counts). *Conversations* lists the messages of the recent conversations of
+one chosen space, filtered by what waits for triage, with the question, the answer, the SQL, any failure, the user's
+feedback and the triage form in the side detail. It reads the space's conversations and then each one's messages.
 
 A message that failed or got negative feedback waits for a **triage**: pick one class (source-field, grain-measure,
 filter-value, join, business-logic, ground-truth, conflicting-instructions, missing-data or out-of-scope) and a decision.
@@ -275,8 +276,8 @@ settles it. Lakebase acceleration stays with `bricksmith app`.
 ## Models panel
 
 The **Models** panel (section MLOps) lists the Unity Catalog registered models of the scopes you name, with each model's
-aliases, version count, latest version and its model-monitoring state (a word and a glyph, linking to the Model
-monitoring screen). Opening a model shows its versions (state `active` or `retired`, aliases, run) with the newest
+aliases, version count, latest version and its model-monitoring state (a word and a glyph), with key figures and, when
+monitoring is configured, a filter by state. The side detail of the chosen model shows its versions (state `active` or `retired`, aliases, run) with the newest
 review events and the alias history that [`bricksmith model`](models.md) records as registry tags. The screen is
 read-only over the registry: it never retrains, promotes or moves an alias. **Open review** captures a spec titled
 "Review model <name>" through the project's quenching launcher, and nothing else changes.
