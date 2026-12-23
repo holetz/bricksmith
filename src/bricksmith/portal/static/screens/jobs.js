@@ -3,7 +3,7 @@
 // Every run state is written as a word with a symbol; colour only repeats it.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, api, PageHead, Card, Split, Table, Chips, Facts,
-  CodeBlock, Dialog, Notice, plural, stylesheet,
+  CodeBlock, Dialog, Notice, Behind, atLeast, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/jobs.css");
@@ -12,7 +12,7 @@ export const ownsHead = true;
 
 const RUN = {
   succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"],
-  canceled: ["unknown", "⊘"], skipped: ["unknown", "–"], "never-run": ["unknown", "?"],
+  canceled: ["unknown", "⊘"], skipped: ["unknown", "–"], "no-run": ["unknown", "?"],
 };
 const BAR = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent" };
 
@@ -106,11 +106,12 @@ function Diagnosis({ runId }) {
   </div>`}<//>`;
 }
 
-function Runs({ job, failures, repair }) {
+// Every run of `runs` with its state; one that failed in the last day also has Diagnose and Repair.
+function Runs({ runs, failures, repair, ...rest }) {
   const [shown, show] = useState(null);
   const failed = new Map(failures.map((f) => [f.run_id, f]));
-  if (!job.runs.length) return html`<p class="note">This job has not run yet.</p>`;
-  return html`<ul class="runlist" data-test="runs">${job.runs.map((run) => {
+  if (!runs.length) return html`<p class="note" data-test="no-run">No run in the period the platform keeps.</p>`;
+  return html`<ul class="runlist" ...${rest}>${runs.map((run) => {
     const failure = failed.get(run.run_id);
     return html`<li key=${run.run_id} data-run=${run.run_id}>
       <div class="run-line"><${RunState} state=${run.state} />
@@ -130,6 +131,8 @@ function Runs({ job, failures, repair }) {
 function Detail({ job, failures, runNow, repair }) {
   const schedule = job.schedule;
   const last = job.runs[0];
+  const listed = new Set(job.runs.map((r) => r.run_id));
+  const older = failures.filter((f) => !listed.has(f.run_id));
   return html`<${Card} data-test="detail" data-detail=${job.job_id}>
     <div class="detail-head"><span class="note">job ${job.job_id}</span><h2>${job.name}</h2><${RunState} state=${job.last_state} /></div>
     <${Facts} tiles items=${[
@@ -141,7 +144,9 @@ function Detail({ job, failures, runNow, repair }) {
     <div><h3>Equivalent command</h3><${CodeBlock} text=${job.command} data-test="command" /></div>
     ${runNow ? html`<button type="button" class="btn strong run-now" data-test="run-now" onClick=${() => runNow(job)}>Run now</button>` : null}
     <div><h3>${job.runs.length > 1 ? `Last ${job.runs.length} runs` : "Last run"}</h3>
-      <${Runs} job=${job} failures=${failures} repair=${repair} key=${job.job_id} /></div><//>`;
+      <${Runs} runs=${job.runs} failures=${failures} repair=${repair} data-test="runs" key=${job.job_id} /></div>
+    ${older.length ? html`<div><h3>Also failed in the last 24 h</h3>
+      <${Runs} runs=${older} failures=${older} repair=${repair} data-test="older-failures" key=${job.job_id} /></div>` : null}<//>`;
 }
 
 const FILTERS = [
@@ -151,6 +156,16 @@ const FILTERS = [
   ["scheduled", "Scheduled", (job) => Boolean(job.schedule && !job.schedule.paused)],
   ["paused", "Paused", (job) => Boolean(job.schedule && job.schedule.paused)],
 ];
+
+// Why a failure of the last day may be missing from what was read.
+function Partial({ data }) {
+  if (!data.partial) return null;
+  const why = [
+    data.capped ? `only the first ${data.cap} jobs are listed` : "",
+    data.uncovered.length ? `more may have ended behind the newest ${data.runs_read} runs of ${data.uncovered.join(", ")}` : "",
+  ].filter(Boolean).join("; ");
+  return html`<p class="notice" role="status" data-test="partial">${`Not every run of the last 24 h was read: ${why}. A count is a floor, and a count of none is left out.`}</p>`;
+}
 
 function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
   const failing = new Set(data.failures.map((f) => f.job_id));
@@ -162,14 +177,18 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
     { key: "next", label: "Next run", render: (j) => html`<span data-test="next-run"><${Stamp} text=${nextRun(j.schedule)} /></span>` },
   ];
   if (!data.jobs.length) return html`<${Card}><p class="note" data-test="no-jobs">No job found for this bundle.</p><//>`;
+  const floor = (id) => (id === "failed" ? data.partial : data.capped);
+  const none = filter === "failed" && data.partial ? "No failure among the runs that were read."
+    : `No ${data.capped ? "listed " : ""}job matches this filter.`;
   return html`
+    <${Partial} data=${data} />
     <${Chips} label="Filter jobs" data-test="filter" value=${filter} onPick=${setFilter}
-      options=${FILTERS.map(([id, text, keep]) => [id, text, data.jobs.filter((j) => keep(j, failing)).length])} />
+      options=${FILTERS.map(([id, text, keep]) => [id, text, atLeast(data.jobs.filter((j) => keep(j, failing)).length, floor(id)) ?? undefined])} />
     <${Split} label="Selected job" detail=${job ? html`<${Detail} job=${job} runNow=${runNow} repair=${repair}
       failures=${data.failures.filter((f) => f.job_id === job.job_id)} />` : null}>
       <${Card} flush>
         <${Table} data-test="jobs-table" caption="Jobs" columns=${columns} rows=${rows} rowKey=${(j) => j.job_id}
-          selected=${job && job.job_id} onPick=${pick} empty="No job matches this filter."
+          selected=${job && job.job_id} onPick=${pick} empty=${none}
           rowProps=${(j) => ({ "data-job": j.job_id })}
           foot="Recent runs, oldest first: a bar's height is the duration, colour is the state, a ring is a run with no duration." />
       <//>
@@ -177,10 +196,9 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
 }
 
 function Lead({ data, readOnly }) {
-  return html`${plural(data.jobs.length, "job")}${data.bundle ? html` of bundle <strong data-test="bundle">${data.bundle}</strong>`
+  return html`${data.capped ? "The first " : ""}${plural(data.jobs.length, "job")}${data.bundle ? html` of bundle <strong data-test="bundle">${data.bundle}</strong>`
     : html` <span data-test="bundle">(no bundle name in databricks.yml: every job the profile sees)</span>`}, read from the
     Jobs API with profile <strong data-test="profile">${data.profile}</strong>.
-    ${data.capped ? html` <span data-test="capped">Showing the first ${data.cap} jobs.</span>` : null}
     ${readOnly ? " This portal is read-only." : " A write shows the equivalent command before it runs."}`;
 }
 
@@ -219,6 +237,7 @@ export default function JobsScreen({ panel, view, tick }) {
       actions=${runNow && job ? html`<button type="button" class="btn primary" data-test="run-selected" title=${`Run ${job.name}`}
         onClick=${() => runNow(job)}>Run selected job</button>` : null} />
     <${Notice} notice=${outcome} onClose=${() => setOutcome(null)} />
+    <${Behind} resources=${[jobs]} />
     <${ResourceView} resource=${jobs}>${(found) => html`<${Jobs} data=${found} filter=${filter} setFilter=${setFilter}
       job=${job} pick=${setPicked} rows=${rows} runNow=${runNow} repair=${repair} />`}<//>
     ${ask ? html`<${Confirm} ask=${ask} done=${done} key=${ask.path + JSON.stringify(ask.body)} />` : null}
