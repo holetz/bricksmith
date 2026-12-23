@@ -1,12 +1,25 @@
 /* The jobs screen's own rules, linked by jobs.js (the portal's content security policy allows no inline style). */
-.jobs table { width: 100%; border-collapse: collapse; font-size: var(--text-sm); }
-.jobs th, .jobs td { text-align: left; padding: var(--space-xs) var(--space-sm); border-bottom: 1px solid var(--border); vertical-align: top; }
-.jobs th { color: var(--muted); font-weight: 600; }
-.jobs .runs { display: flex; gap: var(--space-xs); flex-wrap: wrap; }
-.jobs code { font-family: var(--mono); font-size: var(--text-sm); word-break: break-all; }
-.jobs .note { color: var(--muted); font-size: var(--text-sm); }
-.jobs section + section { margin-top: var(--space-md); }
-.confirm { border: 2px solid var(--focus); margin-bottom: var(--space-md); }
-.confirm .buttons { display: flex; gap: var(--space-sm); }
-.confirm .error { color: var(--critical-fg); }
-.confirm code { font-family: var(--mono); word-break: break-all; }
+.jobs .table th, .jobs .table td { padding-left: 8px; padding-right: 8px; }
+.jobs .table th:first-child, .jobs .table td:first-child { padding-left: 16px; }
+.jobs .table th:last-child, .jobs .table td:last-child { padding-right: 16px; }
+.jobs .col-job { width: 100%; min-width: 130px; }
+.jobs .table td:not(.col-job) { font-size: 12px; }
+.jobs .table tbody tr.selected td:first-child { box-shadow: inset 3px 0 0 var(--primary); }
+.jobs .bars { display: block; }
+.jobs .bars circle { fill: none; stroke: var(--control); stroke-width: 1.5; }
+.jobs .bars circle.fill-ok { stroke: var(--fill-ok); }
+.jobs .bars circle.fill-critical { stroke: var(--fill-critical); }
+.jobs .bars circle.fill-accent { stroke: var(--primary); }
+.jobs h3 { margin-bottom: 6px; font-size: 12px; color: var(--muted); }
+.jobs .detail-head { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.jobs .detail-head h2 { font-size: 18px; line-height: 1.3; }
+.jobs .runlist { margin: 0; padding: 0; list-style: none; }
+.jobs .runlist li { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 0; border-top: 1px solid var(--line); }
+.jobs .run-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.jobs .run-command { font-size: 11px; color: var(--muted); }
+.jobs .diagnosis { display: flex; flex-direction: column; gap: 6px; width: 100%; min-width: 0; }
+.jobs .diagnosis pre { max-height: 240px; margin: 0; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.jobs .split-side { container-type: inline-size; }
+/* full width in the side column; when the detail wraps below the table it keeps its own width, clear of the assistant */
+@container (max-width: 599px) { .jobs .run-now { width: 100%; } }
+.jobs .run-now { align-self: flex-start; }
