@@ -76,7 +76,7 @@ def _work(page: Page) -> FakeWork:
 
 
 def _cards(page: Page, stage: str) -> list[str]:
-    column = page.page.locator(f"[data-test=column][data-stage={stage}]")
+    column = page.page.locator(f"[data-test=column][data-stage='{stage}']")
     return [c.get_attribute("data-id") or "" for c in column.locator("[data-test=card]").all()]
 
 
@@ -88,11 +88,14 @@ def test_the_board_shows_stage_columns_cards_markers_and_its_command(page: Page)
     assert _cards(page, "ready") == ["12", "13"]
     card = page.page.locator("[data-test=card][data-id='11']")
     expect(card).to_contain_text("high", use_inner_text=True)
-    expect(card).to_contain_text("@ana", use_inner_text=True)
-    expect(card.locator("[data-test=claimed]")).to_have_text("◆ claimed by host-a", use_inner_text=True)
-    blocked = page.page.locator("[data-test=card][data-id='14'] [data-test=blocked]")
-    expect(blocked).to_have_text("■ blocked", use_inner_text=True)
-    expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs rank --json", use_inner_text=True)
+    expect(card).to_contain_text("Epic · Portal epic", use_inner_text=True)
+    expect(card).to_contain_text("ana · host-a", use_inner_text=True)
+    expect(card.locator("[data-test=claimed]")).to_have_text("Agent active", use_inner_text=True)
+    stuck = page.page.locator("[data-test=card][data-id='14']")
+    expect(stuck.locator("[data-test=blocked]")).to_have_text("Blocked", use_inner_text=True)
+    waits = page.page.locator("[data-test=card]:has([data-test=waits])")
+    assert [c.get_attribute("data-id") for c in waits.all()] == ["12", "14"]
+    expect(page.page.locator("[data-test=cli]")).to_have_text("cq specs rank --json", use_inner_text=True)
     expect(page.page.locator("[data-test=source]")).to_have_text("quenching spec store", use_inner_text=True)
     page.shot("tasks-board")
     assert page.console == []
@@ -103,8 +106,8 @@ def test_the_board_filters_by_epic_tag_and_text(page: Page) -> None:
     page.page.wait_for_selector("[data-test=card]")
     page.page.select_option("[data-test=filter-epic]", "10")
     page.page.wait_for_selector("[data-test=shown]:has-text('3 of 6')")
-    expect(page.page.locator("[data-test=card][data-id='13'] [data-test=blocked]")).to_contain_text(
-        "on S1", use_inner_text=True
+    expect(page.page.locator("[data-test=card][data-id='13'] [data-test=waiting-on]")).to_have_text(
+        "waits on S1", use_inner_text=True
     )
     page.page.select_option("[data-test=filter-epic]", "")
     page.page.wait_for_selector("[data-test=shown]:has-text('6 of 6')")
@@ -113,9 +116,45 @@ def test_the_board_filters_by_epic_tag_and_text(page: Page) -> None:
     page.page.select_option("[data-test=filter-tag]", "")
     page.page.wait_for_selector("[data-test=shown]:has-text('6 of 6')")
     page.page.fill("[data-test=filter-text]", "view")
-    page.page.press("[data-test=filter-text]", "Enter")
     page.page.wait_for_selector("[data-test=shown]:has-text('2 of 6')")
     assert _cards(page, "ready") == ["12", "13"]
+    page.page.fill("[data-test=filter-text]", "")
+    page.page.select_option("[data-test=filter-person]", "ana")
+    page.page.wait_for_selector("[data-test=shown]:has-text('1 of 6')")
+    assert page.console == []
+
+
+def test_the_board_groups_the_same_cards_by_another_word(page: Page) -> None:
+    page.sign_in("#/tasks")
+    page.page.click("[data-test=filters] [data-value=complexity]")
+    page.page.wait_for_selector("[data-test=column][data-stage=medium]")
+    heads = page.page.locator("[data-test=column] h2").all_inner_texts()
+    assert heads == ["Medium", "High", "Not set"]
+    assert _cards(page, "none") == ["13", "14", "16", "15"]  # rank order, the unranked last
+    page.page.click("[data-test=filters] [data-value=epic]")
+    page.page.wait_for_selector("[data-test=column][data-stage='10']")
+    assert page.page.locator("[data-test=column] h2").all_inner_texts() == ["Portal epic", "No epic"]
+    assert _cards(page, "10") == ["11", "12", "13"]
+    assert page.console == []
+
+
+def test_the_bar_at_the_foot_counts_and_filters_the_board(page: Page) -> None:
+    page.sign_in("#/tasks")
+    page.page.wait_for_selector("[data-test=card]")
+    bar = page.page.locator("[data-test=board-foot]")
+    assert bar.locator("button").all_inner_texts() == [
+        "2 decisions wait for you",
+        "1 active agent",
+        "1 blocked",
+        "1 executing",
+    ]
+    bar.locator("[data-count=waits]").click()
+    expect(page.page.locator("[data-test=filter-note]")).to_contain_text("2 cards", use_inner_text=True)
+    assert [c.get_attribute("data-id") for c in page.page.locator("[data-test=card]").all()] == ["12", "14"]
+    page.page.click("[data-test=filter-note] button")
+    expect(page.page.locator("[data-test=card]")).to_have_count(6)
+    bar.locator("a", has_text="Decision queue").click()
+    page.page.wait_for_selector(".decide-item")
     assert page.console == []
 
 
