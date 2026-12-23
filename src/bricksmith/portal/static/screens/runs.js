@@ -11,7 +11,7 @@ await stylesheet("/static/screens/runs.css");
 export const ownsHead = true;
 
 const TONE = {
-  succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"], blocked: ["attention", "⛔"],
+  succeeded: ["ok", "✓"], failed: ["critical", "✕"], running: ["running", "↻"], blocked: ["attention", "■"],
   pending: ["unknown", "…"], skipped: ["unknown", "–"], "not-run": ["unknown", "○"],
 };
 const TASK_STATES = ["pending", "running", "succeeded", "skipped", "failed", "blocked", "not-run"];
@@ -42,8 +42,9 @@ function timelineOption(run) {
   const critical = new Set(run.critical_path);
   const names = tasks.map((t) => (critical.has(t.id) ? "◆ " : "") + t.id);
   const now = run.elapsed ?? 0;
-  const tone = { succeeded: css("--ok-fg"), failed: css("--critical-fg"), running: css("--running-fg"),
-    blocked: css("--attention-fg") };
+  // the fill tokens the jobs bars use
+  const tone = { succeeded: css("--fill-ok"), failed: css("--fill-critical"), running: css("--primary"),
+    blocked: css("--fill-attention") };
   const planned = tasks.map((t, i) => [i, t.planned_start, t.planned_start + t.planned_seconds, t.id]);
   const actual = tasks.filter((t) => t.actual_start !== null)
     .map((t) => [tasks.indexOf(t), t.actual_start, t.actual_end ?? Math.max(now, t.actual_start), t.id, t.state]);
@@ -55,7 +56,7 @@ function timelineOption(run) {
     const top = from[1] - height / 2 + height * inset;
     const shape = { x: from[0], y: top, width: Math.max(2, to[0] - from[0]), height: height * (1 - 2 * inset) };
     const state = filled ? api.value(4) : "";
-    const color = tone[state] || css("--muted");
+    const color = tone[state] || css("--control");
     return { type: "rect", shape, style: filled ? { fill: color, stroke: color }
       : { fill: "transparent", stroke: css("--text"), lineWidth: 1, lineDash: [4, 3] } };
   };
@@ -100,7 +101,7 @@ function Timeline({ run }) {
     chart.current.setOption(timelineOption(run), true);
   }, [run]);
   const label = `Timeline of run ${run.run_id}: ${run.trace.tasks.length} tasks, planned outlined and actual filled; ` +
-    `critical path ${run.critical_path.join(" then ") || "none"}.`;
+    `${run.trace.tasks.map((t) => `${t.id} ${t.state}`).join(", ")}; critical path ${run.critical_path.join(" then ") || "none"}.`;
   if (!window.echarts) return html`<p class="note" data-test="no-chart">The chart library did not load; the table below has every task.</p>`;
   return html`<div ref=${host} class="chart" data-test="timeline" role="img" aria-label=${label}></div>`;
 }
@@ -118,10 +119,13 @@ const delay = (task) => {
   return `${late < 0 ? "−" : "+"}${seconds(Math.abs(late))}`;
 };
 
+// A task ran when it succeeded or failed; the others are named by their own state, never counted as run.
+const NOT_RUN_YET = ["running", "failed", "blocked", "pending", "skipped", "not-run"];
+const named = (states) => states.filter(([, n]) => n).map(([state, n]) => ` · ${n} ${state.replace("-", " ")}`).join("");
+
 function Summary({ run }) {
-  const p = run.progress;
-  const share = p.total ? Math.round((100 * p.done) / p.total) : 0;
-  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${p.done}/${p.total}</strong> tasks finished (${share}%)${
+  const count = (state) => run.trace.tasks.filter((t) => t.state === state).length;
+  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${count("succeeded") + count("failed")} of ${run.trace.tasks.length}</strong> tasks ran${named(NOT_RUN_YET.map((s) => [s, count(s)]))}${
     run.elapsed === null ? "" : html` · <span data-test="elapsed">${run.state === "running" ? `${seconds(run.elapsed)} since start` : `took ${seconds(run.elapsed)}`}</span>`}${" "}
     · from ${run.origin} · started ${run.started ? run.started.replace("T", " ").replace(/(\.\d+)?\+00:00$/, " UTC") : "—"}</span>`;
 }
@@ -175,6 +179,9 @@ function Tasks({ run }) {
       </div>
       <${Table} data-test="tasks" caption="Tasks of the run" columns=${columns} rows=${rows} rowKey=${(t) => t.id}
         selected=${task && task.id} onPick=${setPicked} empty="No task matches these filters."
+        foot=${run.origin === "run log"
+          ? "Planned duration: the task's last earlier success, else its duration in this run, else one minute."
+          : "Planned duration: the trace file's, else one minute."}
         rowProps=${(t) => ({ "data-task": t.id })} />
     <//>
   <//>`;
@@ -209,7 +216,8 @@ export default function RunsScreen({ panel, view, tick }) {
     <${PageHead} panel=${panel} view=${view} badges=${data ? html`<code data-test="run-id">${data.run_id}</code>` : null}
       lead=${data ? html`<${Summary} run=${data} />` : ""}
       actions=${recorded ? html`<${Select} label="Run" data-test="run-picker" value=${chosen} onPick=${open} all="latest"
-        options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${r.progress.done}/${r.progress.total} finished · ${r.origin}`])} />` : null} />
+        options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${plural(r.progress.total, "task")}${named(
+          ["running", "failed", "blocked", "pending"].map((s) => [s, r.progress[s]]))} · ${r.origin}`])} />` : null} />
     <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length}
       empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(found) => html`
       ${found.problems.length ? html`<${Card} title="Trace files that did not load">

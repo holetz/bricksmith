@@ -44,6 +44,7 @@ const nextRun = (schedule) => {
 };
 
 // The recent runs as bars, oldest at the left: the height is the duration, the colour repeats the state its name says.
+// A run with no duration (still going, or no end recorded) is a ring off the baseline, so it cannot read as one.
 function Bars({ runs }) {
   if (!runs.length) return html`<span class="note">no run</span>`;
   const ordered = [...runs].reverse();
@@ -52,8 +53,12 @@ function Bars({ runs }) {
   return html`<svg class="bars" role="img" width=${ordered.length * 9} height="20"
     aria-label=${`${plural(ordered.length, "recent run")}, oldest first: ${ordered.map((r) => r.state).join(", ")}`}>
     ${ordered.map((r, i) => {
-      const height = took(r) === null ? 20 : Math.round(6 + (14 * took(r)) / longest);
-      return html`<rect key=${r.run_id} class=${BAR[r.state] || "fill-neutral"} x=${i * 9} y=${20 - height} width="6"
+      const tone = BAR[r.state] || "fill-neutral";
+      if (took(r) === null) {
+        return html`<circle key=${r.run_id} data-no-duration class=${tone} cx=${i * 9 + 3} cy="10" r="2.5"><title>${words(r)}, no duration</title></circle>`;
+      }
+      const height = Math.round(6 + (14 * took(r)) / longest);
+      return html`<rect key=${r.run_id} class=${tone} x=${i * 9} y=${20 - height} width="6"
         height=${height} rx="1"><title>${words(r)}</title></rect>`;
     })}</svg>`;
 }
@@ -166,7 +171,7 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
         <${Table} data-test="jobs-table" caption="Jobs" columns=${columns} rows=${rows} rowKey=${(j) => j.job_id}
           selected=${job && job.job_id} onPick=${pick} empty="No job matches this filter."
           rowProps=${(j) => ({ "data-job": j.job_id })}
-          foot="Bars are each job's recent runs, oldest first: height is the duration, colour is the state." />
+          foot="Recent runs, oldest first: a bar's height is the duration, colour is the state, a ring is a run with no duration." />
       <//>
     <//>`;
 }

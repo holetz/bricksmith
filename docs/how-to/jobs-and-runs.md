@@ -87,8 +87,8 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 
 `#/runs` shows the latest run, `#/runs/<run_id>` a chosen one:
 
-- **Head**: the run id, its state, the tasks finished of the total, the elapsed time, origin and start, and the run
-  picker.
+- **Head**: the run id, its state, the tasks that ran (succeeded or failed) of the total with the others by
+  state, the elapsed time, origin and start, and the run picker.
 - **Figures**: the number of tasks in each state. Stuck tasks are called out below them.
 - **Plan versus actual**: one row per task; the planned interval is drawn as a dashed outline and the actual one as a
   filled bar. Tasks on the critical path are marked `◆` on the axis and in the table, and the path is written out
@@ -96,8 +96,11 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 - **Tasks**: a table filtered by state and by task id or lane, with attempts, actual and planned duration and the start
   against the plan. The chosen task's side detail has its dependencies, the tasks it blocked and its error.
 
-For a run-log run, each task's expected duration is the one it took in the last earlier run where it succeeded (one
-minute when it never did). The summary is `attention` while a run failed in the last 24 hours or a task is **stuck**
+For a run-log run, each task's planned duration is the one it took in the last earlier run where it succeeded; with no
+such run, the one it took in this run; with neither, one minute. A trace file gives its own, or one minute when it gives
+none. The screen says which rule applies below the task table.
+
+The summary is `attention` while a run failed in the last 24 hours or a task is **stuck**
 — running for more than twice its expected duration and at least an hour — and each of those is an inbox item;
 `running` while the latest run runs; `ok` otherwise. The equivalent command is
 `bricksmith portal panels --panel runs --project <dir>`.
@@ -109,7 +112,7 @@ The Jobs panel needs the `portal` extra and one explicit profile (`[portal] prof
 path holds `/.bundle/<name>/`, the name read from `bundle.name` in `databricks.yml`; without a bundle name the screen
 lists every job the profile sees, at most 50, and says so.
 
-One table lists each job's last run, its five most recent runs as bars (height is the duration), the last duration and
+One table lists each job's last run, its five most recent runs as bars (height is the duration; a run with none is a ring), the last duration and
 the **next run**, computed from the Quartz cron expression (seconds, minutes, hours, day of month, month and day of week
 with `*`, `?`, lists, ranges and steps; an expression using `L`, `W` or `#` is reported as not evaluated rather than
 shown with a wrong time; a paused schedule has no next run). Chips filter it: all, failed in the last 24 hours,

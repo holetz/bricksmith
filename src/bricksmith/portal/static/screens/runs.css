@@ -2,6 +2,9 @@
 .runs .kpi-row { grid-template-columns: repeat(auto-fit, minmax(88px, 1fr)); gap: 8px; }
 .runs .kpi { padding: 10px 12px; }
 .runs .chart { width: 100%; min-height: 240px; }
+/* the run picker takes its longest option whole, up to the panel's width */
+.runs .page-actions, .runs .page-actions .field { max-width: 100%; min-width: 0; }
+.runs .page-actions select { max-width: 100%; min-width: 0; }
 .runs-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px 16px; border-bottom: 1px solid var(--line); }
 .runs .table th, .runs .table td { padding-left: 8px; padding-right: 8px; }
 .runs .table th:first-child, .runs .table td:first-child { padding-left: 16px; }

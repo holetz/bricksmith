@@ -168,11 +168,89 @@ def test_the_jobs_screen_shows_jobs_runs_schedules_failures_source_and_cli(page:
     assert page.console == []
 
 
+def test_a_run_with_no_duration_is_a_mark_that_is_not_a_bar(page: Page, jobs_runs_served: Portal) -> None:
+    newest = jobs_runs_served.fake.runs[2][0]
+    newest.end_time = 0  # a run still going has no end, so no duration
+    page.sign_in("#/jobs")
+    bars = page.page.locator("[data-job='2'] svg.bars")
+    expect(bars.locator("circle[data-no-duration]")).to_have_count(1)
+    expect(bars.locator("rect")).to_have_count(len(jobs_runs_served.fake.runs[2]) - 1)
+    expect(page.page.locator("[data-test=jobs] .table-foot")).to_contain_text("ring", use_inner_text=True)
+    assert page.console == []
+
+
+@pytest.mark.parametrize("width", [980, 1440])
+def test_the_closed_run_picker_shows_its_whole_label(page: Page, width: int) -> None:
+    page.page.set_viewport_size({"width": width, "height": 900})
+    page.sign_in("#/runs/q7")  # a trace file's run has the longest label
+    expect(page.page.locator("[data-test=run-picker]")).to_have_value("q7")
+    spare = page.page.locator("[data-test=run-picker]").evaluate(
+        """(select) => {
+          const style = getComputedStyle(select);
+          const pen = document.createElement("canvas").getContext("2d");
+          pen.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+          const arrow = 20;  // Chromium's drop-down arrow sits inside the content box
+          return select.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - arrow
+            - pen.measureText(select.options[select.selectedIndex].text).width;
+        }"""
+    )
+    assert spare >= 0
+
+
+def test_the_planned_duration_says_where_it_comes_from(page: Page) -> None:
+    page.sign_in("#/runs/r2")
+    foot = page.page.locator("[data-test=runs] .table-foot")
+    expect(foot).to_have_text(
+        "Planned duration: the task's last earlier success, else its duration in this run, else one minute.",
+        use_inner_text=True,
+    )
+    page.page.goto(f"{page.portal.url}/#/runs/q7")
+    expect(foot).to_have_text("Planned duration: the trace file's, else one minute.", use_inner_text=True)
+    assert page.console == []
+
+
+def test_blocked_tasks_are_not_counted_as_run(page: Page) -> None:
+    page.sign_in("#/runs/r2")
+    head = page.page.locator("[data-test=progress]")
+    expect(head).to_contain_text("2 of 3 tasks ran · 1 failed · 1 blocked", use_inner_text=True)
+    expect(head).not_to_contain_text("finished")
+    option = page.page.locator("[data-test=run-picker] option[value=r2]")
+    expect(option).to_have_text("r2 · failed · 3 tasks · 1 failed · 1 blocked · run log")
+    mark = page.page.locator("[data-test=tasks] [data-task-state=blocked] [aria-hidden]")
+    expect(mark).to_have_text("■")  # a plain glyph in the text colour, as the other screens mark blocked
+
+
+#: The colour at the middle of one actual bar against a token, both as the browser paints them.
+BAR_IS = """([at, row, token]) => {
+  const host = document.querySelector("[data-test=timeline]");
+  const [x, y] = window.echarts.getInstanceByDom(host).convertToPixel({ xAxisIndex: 0, yAxisIndex: 0 }, [at, row]);
+  const canvas = host.querySelector("canvas");
+  const scale = canvas.width / host.clientWidth;
+  const seen = canvas.getContext("2d").getImageData(Math.round(x * scale), Math.round(y * scale), 1, 1).data;
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.style.color = `var(${token})`;
+  const wanted = getComputedStyle(probe).color.match(/\\d+/g).map(Number);
+  probe.remove();
+  return wanted.slice(0, 3).every((value, i) => Math.abs(value - seen[i]) <= 2);
+}"""
+
+
+@pytest.mark.parametrize("theme", ["light", "dark"])
+def test_the_actual_bars_take_the_fill_tokens_and_say_their_state(page: Page, theme: str) -> None:
+    page.sign_in("#/runs/r2")
+    page.page.wait_for_selector("[data-test=timeline] canvas")
+    page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
+    page.page.wait_for_function(BAR_IS, arg=[45, 0, "--fill-ok"])
+    page.page.wait_for_function(BAR_IS, arg=[107, 1, "--fill-critical"])
+    label = str(page.page.locator("[data-test=timeline]").get_attribute("aria-label"))
+    assert "load succeeded, clean failed, report blocked" in label
+
+
 def test_the_runs_screen_draws_progress_timeline_and_critical_path(page: Page) -> None:
     page.sign_in("#/runs")
     page.page.wait_for_selector("[data-test=progress]")
     expect(page.page.locator("[data-test=run-id]")).to_have_text("r3", use_inner_text=True)
-    expect(page.page.locator("[data-test=done]")).to_have_text("1/2", use_inner_text=True)
+    expect(page.page.locator("[data-test=done]")).to_have_text("1 of 2", use_inner_text=True)
     expect(page.page.locator("[data-test=stuck]")).to_contain_text("clean", use_inner_text=True)
     expect(page.page.locator("[data-test=timeline] canvas")).to_be_visible()
     assert "critical path clean." in str(page.page.locator("[data-test=timeline]").get_attribute("aria-label"))
@@ -218,7 +296,7 @@ def test_a_failed_run_is_chosen_and_its_tasks_filter_by_state_and_text(page: Pag
 def test_a_trace_file_run_opens_by_route(page: Page) -> None:
     page.sign_in("#/runs/q7")
     expect(page.page.locator("[data-test=run-id]")).to_have_text("q7")
-    expect(page.page.locator("[data-test=done]")).to_have_text("2/2", use_inner_text=True)
+    expect(page.page.locator("[data-test=done]")).to_have_text("2 of 2", use_inner_text=True)
     expect(page.page.locator("[data-task=a] [data-test=lane]")).to_have_text("ingest", use_inner_text=True)
     expect(page.page.locator("[data-test=timeline] canvas")).to_be_visible()
     assert page.console == []
