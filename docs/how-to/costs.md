@@ -40,8 +40,8 @@ unless a limit is already over or forecast to be. A cut list of failed runs (mor
 runs' share of the cost and the top consumers' share column appear only when both sides are whole: the list of failed
 runs is not cut, and no usage is unpriced or in another currency. Runs with no billed usage read `not billed`. A job with
 no usage priced in the shown currency reads `no list price`, or the currency it is priced in, and never a cost of zero; the spend
-of failed runs is shown in DBU when none of them has a price. When the warehouse says a result
-is cut (truncated, or in more than one chunk), the panel shows no figure and says why: only one chunk is read.
+of failed runs is shown in DBU when none of them has a price. A result is read whole, in as many chunks as the
+warehouse splits it into; when it is truncated or a chunk cannot be read, the panel shows no figure and says why.
 
 Money is the **list price** (`system.billing.list_prices`) of each DBU, never an invoice. A usage row without a list
 price counts its DBU and is flagged as unpriced; a second currency is shown apart and never added. Billing lags a run
@@ -56,7 +56,9 @@ summary says that nothing was read.
 Every statement the screen issues is bounded to 120 seconds: past that the portal cancels it on the warehouse and the
 panel is `unknown` with `billing query timed out after 120 s (cancelled); narrow the window or try again`. Pick a
 shorter window, or read again once the warehouse is warm. In your own code, `SqlRunner(client, warehouse_id,
-timeout_seconds=120)` gives any statement the same bound; without `timeout_seconds` it is unbounded, as before.
+timeout_seconds=120)` gives any statement the same bound, the reading of its result included; without
+`timeout_seconds` it is unbounded, as before. `run` returns every row or raises, never a part: to read only some rows,
+write a `LIMIT` in your statement and say that the figure is a part.
 
 ## One join, one set of table names
 

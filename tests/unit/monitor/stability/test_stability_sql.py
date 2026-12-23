@@ -110,6 +110,84 @@ def test_a_statement_that_finishes_inside_the_timeout_returns_its_rows() -> None
     assert runner.run("SELECT 1") == [{"dataset": "orders", "period": "2025-04"}] and not api.cancelled
 
 
+class _Chunks(_Api):
+    """A finished statement whose result is ``chunks``; the chunk numbered ``broken`` cannot be read."""
+
+    def __init__(self, *chunks: list[list[str]], broken: int | None = None, **manifest: Any) -> None:  # noqa: ANN401
+        self.chunks, self.broken = chunks, broken
+        self.asked: list[tuple[str, int]] = []
+        first = _response("SUCCEEDED")
+        first.result = self._chunk(0)
+        counts = {"truncated": False, "total_chunk_count": len(chunks), "total_row_count": sum(map(len, chunks))}
+        first.manifest = SimpleNamespace(schema=first.manifest.schema, **{**counts, **manifest})
+        super().__init__(first)
+
+    def _chunk(self, index: int) -> SimpleNamespace:
+        following = index + 1 if index + 1 < len(self.chunks) else None
+        return SimpleNamespace(data_array=self.chunks[index], next_chunk_index=following)
+
+    def get_statement_result_chunk_n(self, statement_id: str, chunk_index: int) -> SimpleNamespace:
+        self.asked.append((statement_id, chunk_index))
+        if chunk_index == self.broken:
+            msg = "statement s1 was not found or does not exist"
+            raise LookupError(msg)
+        return self._chunk(chunk_index)
+
+
+def test_every_chunk_of_a_result_is_read_in_order() -> None:
+    api = _Chunks([["orders", "2025-01"], ["orders", "2025-02"]], [["orders", "2025-03"]], [["orders", "2025-04"]])
+    rows = _runner(api).run("SELECT 1")
+    assert [r["period"] for r in rows] == ["2025-01", "2025-02", "2025-03", "2025-04"]
+    assert all(r["dataset"] == "orders" for r in rows) and api.asked == [("s1", 1), ("s1", 2)]
+
+
+def test_a_result_of_one_chunk_or_none_asks_for_no_other() -> None:
+    one, empty = _Chunks([["orders", "2025-01"]]), _Chunks([])
+    assert len(_runner(one).run("SELECT 1")) == 1 and not one.asked
+    assert _runner(empty).run("SELECT 1") == [] and not empty.asked
+
+
+def test_a_truncated_result_is_refused_and_names_the_statement() -> None:
+    with pytest.raises(MonitorError, match="statement s1 returned more than one read holds"):
+        _runner(_Chunks([["orders", "2025-01"]], truncated=True)).run("SELECT 1")
+
+
+@pytest.mark.parametrize(
+    ("manifest", "said"), [({"total_chunk_count": 2}, "1 of 2 chunks"), ({"total_row_count": 5}, "1 of 5 rows")]
+)
+def test_a_result_shorter_than_its_manifest_is_refused(manifest: dict[str, int], said: str) -> None:
+    with pytest.raises(MonitorError, match=f"statement s1 returned {said}"):
+        _runner(_Chunks([["orders", "2025-01"]], **manifest)).run("SELECT 1")
+
+
+def test_a_chunk_that_names_itself_as_the_next_one_is_refused() -> None:
+    api = _Chunks([["orders", "2025-01"]], [["orders", "2025-02"]])
+    api.get_statement_result_chunk_n = lambda *_: SimpleNamespace(data_array=[], next_chunk_index=1)  # type: ignore[method-assign]
+    with pytest.raises(MonitorError, match="names chunk 1 after chunk 1"):
+        _runner(api).run("SELECT 1")
+
+
+def test_a_chunk_that_cannot_be_read_raises_without_the_words_callers_take_for_a_missing_table() -> None:
+    api = _Chunks([["orders", "2025-01"]], [["orders", "2025-02"]], [["orders", "2025-03"]], broken=2)
+    with pytest.raises(
+        MonitorError, match=r"statement s1: chunk 2 of its result could not be read \(LookupError\)"
+    ) as e:
+        _runner(api).run("SELECT 1")
+    assert isinstance(e.value.__cause__, LookupError)
+    assert "not found" not in str(e.value) and "does not exist" not in str(e.value)
+
+
+def test_the_timeout_also_bounds_the_reading_of_the_chunks() -> None:
+    api = _Chunks(*[[["orders", f"2025-0{n}"]] for n in range(1, 6)])
+    runner = SqlRunner(
+        SimpleNamespace(statement_execution=api), "wh1", parameter=lambda n, v: (n, v),
+        timeout_seconds=100, clock=_Clock(),
+    )  # fmt: skip
+    with pytest.raises(MonitorError, match=r"s1 timed out after 100 s and was cancelled"):
+        runner.run("SELECT 1")
+    assert api.asked == [("s1", 1), ("s1", 2)] and api.cancelled == ["s1"]
+
+
 def test_a_blank_warehouse_and_an_unsafe_parameter_name_are_refused() -> None:
     with pytest.raises(MonitorError, match="warehouse"):
         SqlRunner(object(), " ")
