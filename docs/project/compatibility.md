@@ -45,5 +45,6 @@ unit suite passes there, and no older release was tried. Lowering a floor needs 
   run's load).
 - `bricksmith doctor` check `DR009` compares each installed integration with the range its extra declares, read
   from the installed distribution's metadata. See [the doctor page](../how-to/doctor.md).
-- The CI `extras` job syncs `--group remote` and runs `tests/unit` with the integrations installed, under a skip
-  budget that leaves out the missing-Chromium skips. See [the worker gate](worker-gate.md).
+- The CI `extras` job syncs `--group remote`, imports each integration it installed from the extras
+  (`scripts/extras_check.py`) and runs `tests/unit` with them, under a skip budget that leaves out the
+  missing-Chromium skips. See [the worker gate](worker-gate.md).
