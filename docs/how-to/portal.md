@@ -280,10 +280,13 @@ gets are left out; `tests/unit/portal/browser/a11y.py` lists every exception wit
 - every text reads at 4.5:1 or better, the labels of a drawing and the placeholder of a field included;
 - the blocks use the whole width, neighbouring buttons keep 8 px, and the assistant button covers no control at the end
   of the page;
-- a long name leaves the columns beside it in view.
+- a long name leaves the columns beside it in view;
+- the text a chart draws reads at 4.5:1 too, measured from the colours given to the chart, and so does every group of
+  Settings.
 
 `test_fidelity_details.py`, beside it, holds what happens while you work: data that arrives and a refresh that ends take
-no control away and never move the focus, and every bar, segment and dot has the colour of its legend.
+no control away and never move the focus, and every bar, segment and dot has the colour of its legend. It also opens
+states no route does (the palette, dialogs, the assistant, the other views of a chart) and measures their text.
 
 A new built-in panel fails the suite until `fidelity.py` gives it data and lists its routes. The rules behind these
 checks are in the [brand standard](../standards/design/brand.md).
