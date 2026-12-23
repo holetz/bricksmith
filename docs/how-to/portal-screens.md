@@ -94,6 +94,7 @@ Every component accepts extra attributes (`data-test`, `id`) and passes them to 
 | `StateBadge` | `state` | One of the five portal states with its symbol. No extra attributes |
 | `Progress` | `done`, `total`, `tone`, `label`, `unit` | A thin bar with `3/7`. No extra attributes |
 | `SegBar` | `parts: [[tone, count, word]]`, `height` | One bar split by proportion. No extra attributes |
+| `Legend` | `lead`, `items: [[fill, word]]` | What each colour of a bar means, drawn with the bars' own classes: `fill-` and a bar's tone, or `fill-outline` |
 | `FilterBar` | children, `end` | The row of controls above a list; `end` goes to the right |
 | `SearchField` | `label`, `value`, `onInput(text)`, `placeholder` | A search box |
 | `Select` | `label`, `value`, `options: [[value, text]]`, `all`, `onPick(value)` | A labelled choice; `all` names the empty one |
