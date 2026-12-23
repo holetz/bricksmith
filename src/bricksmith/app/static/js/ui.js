@@ -97,11 +97,12 @@ export function useResource(path, tick, pick) {
   return { ...state, reload: () => load(true) };
 }
 
-// The series of one entity: its points and, in `cut`, where they start when older ones were left out.
-export function useSeries(path, tick) {
+// A read with a limit: the rows under `field` and, in `cut`, where they start when older ones were left out.
+export function useLimited(path, tick, field) {
   const read = useResource(path, tick);
-  return { ...read, data: read.data && read.data.series, cut: (read.data && read.data.cut) || null };
+  return { ...read, data: read.data && read.data[field], cut: (read.data && read.data.cut) || null };
 }
+export const useSeries = (path, tick) => useLimited(path, tick, "series");
 
 // A refresh reorders rows, and a browser drops the focus of an element that moves: give it back to the same element.
 export function useKeepFocus() {
@@ -129,6 +130,15 @@ export function CutNote({ cut }) {
   return html`<p class="hint" data-test="series-cut">${cut.partial
     ? `Period ${cut.since} has more readings than one read brings: only its worst ones are here, and no older period.`
     : `The series starts in ${cut.since}: older periods were left out.`}</p>`;
+}
+
+// Where the marks start when their history is longer than one read, in words: an older one may still be in force.
+export function MarksCut({ cut }) {
+  if (!cut) return null;
+  const since = html`<time datetime=${cut.since} title=${cut.since}>${show("created_at", cut.since)}</time>`;
+  return html`<p class="hint" data-test="marks-cut">${cut.partial
+    ? html`More marks were written on ${since} than one read brings: only a part of them is here, and no older one.`
+    : html`Only the marks written since ${since} were read: an older one may still be in force.`}</p>`;
 }
 
 // What a resource shows in place of its content: a skeleton while it loads, the server's message when it failed, or null.

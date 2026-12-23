@@ -9,6 +9,7 @@ columns of the dashboard view contract (``VIEW_COLUMNS``) or of a stability tabl
 from __future__ import annotations
 
 import re
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -116,10 +117,18 @@ class Operations:
         return self._read(self._t(kind), SERVING_COLUMNS[kind][:-3], where, tail)
 
     def marks(self, dataset: str | None = None, as_of: str | None = None) -> list[dict[str, Any]]:
-        """Return the marks in force on ``as_of`` (default today, UTC): latest per selector, unmarked ones dropped."""
+        """Return the marks in force on ``as_of`` (default today, UTC): latest per selector, unmarked ones dropped.
+
+        A history longer than one read keeps its newest rows; :meth:`read_marks` also says where it then starts.
+        """
+        return self.read_marks(dataset, as_of).points
+
+    def read_marks(self, dataset: str | None = None, as_of: str | None = None) -> SeriesRead:
+        """Return the marks in force among the newest rows, with their first ``created_at`` when older were left out."""
         where = {"dataset": dataset} if dataset else {}
-        rows = self._read(self._t(MARKS), MARK_COLUMNS, where, f" ORDER BY `created_at` LIMIT {_LIMIT}")
-        return effective_marks(rows, as_of or self._now()[:10], dataset)
+        newest = f" ORDER BY `created_at` DESC, `mark_id` DESC LIMIT {SERIES_LIMIT + 1}"
+        read = newest_periods(self._read(self._t(MARKS), MARK_COLUMNS, where, newest), "created_at")
+        return replace(read, points=effective_marks(read.points, as_of or self._now()[:10], dataset))
 
     def actions(self, dataset: str | None = None) -> list[dict[str, Any]]:
         """Return the action history, newest first."""

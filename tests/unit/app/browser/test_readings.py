@@ -145,6 +145,53 @@ def test_the_counts_of_a_partial_period_are_a_floor(session: Session, harness: H
     expect(session.page.locator("[data-test=series-cut]")).to_contain_text("only its worst ones are here")
 
 
+# ---- a history of marks that starts later --------------------------------------------------------------------------
+
+SINCE = "2025-04-02T12:00:00+00:00"
+MARK = {"dataset": "orders", "mark": "accepted", "reason": "known promotion", "author": "seed@example.org",
+        "valid_until": "", "segment": "", "column": "", "metric": ""}  # fmt: skip
+
+
+@pytest.mark.parametrize("path", ["stability/orders/marks", "stability/orders/series"])
+def test_marks_that_were_cut_say_since_when_they_were_read(session: Session, harness: Harness, path: str) -> None:
+    page = session.page
+    harness.stability.marks_held = [{**MARK, "mark_id": f"m{n}", "period": f"2025-{n:02d}"} for n in range(1, 7)]
+    harness.stability.marks_cut = (SINCE, False)
+    _open(session, harness, path)
+    note = page.locator("[data-test=marks-cut]")
+    expect(note).to_have_text(
+        re.compile(r"^Only the marks written since .*2025.* were read: an older one may still be in force\.$")
+    )
+    expect(note.locator("time")).to_have_attribute("title", SINCE)
+    expect(page.locator("#tab-marks")).to_have_text("Marks (at least 6)")
+    if path.endswith("series"):
+        expect(page.get_by_role("button", name="See the 6 that were read")).to_be_visible()
+    assert session.console == []
+
+
+@pytest.mark.parametrize("path", ["stability/orders/marks", "stability/orders/series"])
+def test_a_cut_read_with_no_mark_in_force_never_says_that_there_is_none(
+    session: Session, harness: Harness, path: str
+) -> None:
+    page = session.page
+    harness.stability.marks_held = []
+    harness.stability.marks_cut = (SINCE, True)
+    _open(session, harness, path)
+    expect(page.locator("[data-test=marks-cut]")).to_contain_text("only a part of them is here, and no older one.")
+    expect(page.get_by_text("No mark that was read is in force.")).to_be_visible()
+    expect(page.get_by_text("No mark in force.")).to_have_count(0)
+    expect(page.locator("#tab-marks")).to_have_text("Marks")
+
+
+@pytest.mark.parametrize("path", ["stability/orders/marks", "stability/orders/series"])
+def test_a_whole_read_of_the_marks_says_nothing_of_a_cut(session: Session, harness: Harness, path: str) -> None:
+    page = session.page
+    harness.stability.marks_held = []
+    _open(session, harness, path)
+    expect(page.get_by_text("No mark in force.")).to_be_visible()
+    expect(page.locator("[data-test=marks-cut]")).to_have_count(0)
+
+
 # ---- the light in words ----------------------------------------------------------------------------------------------
 
 
@@ -182,6 +229,57 @@ def test_a_run_that_reaches_the_start_of_a_cut_series_is_a_floor(
     harness.stability.cut = ("2025-12", False)
     _open(session, harness, "stability/orders/series")
     expect(session.page.locator("[data-test=latest-reading]")).to_contain_text("at least 2 judged periods in a row")
+
+
+# ---- the scale of the limits -----------------------------------------------------------------------------------------
+
+KS = {"model": "churn", "model_version": "3", "monitoring_period": "2026-01", "metric": "ks",
+      "family": "discrimination", "value": 0.32, "direction": "lower", "green_limit": -0.15, "red_limit": -0.3,
+      "light": "yellow", "limit_kind": "relative", "limit_reference": "development",
+      "compared_value": "-0.2"}  # fmt: skip
+CONTROL = {"metric": "gini", "limit_kind": "control", "limit_reference": "", "direction": "both", "green_limit": 2,
+           "red_limit": 3, "light": "red"}  # fmt: skip
+NOT_STORED = "the judged value was not stored"
+RULE_KS = "green from -0.15 · red below -0.3"
+
+
+@pytest.mark.parametrize(
+    ("fields", "value", "rule"),
+    [
+        ({}, "-0.2 relative change from development · measured 0.32", RULE_KS),
+        ({"limit_reference": "out_of_time"}, "-0.2 relative change from out of time · measured 0.32", RULE_KS),
+        (
+            {**CONTROL, "compared_value": 3.4},
+            "3.4 standard deviations from the baseline mean · measured 0.32",
+            "green within 2 · red beyond 3",
+        ),
+        # the judged value was not stored: an infinite distance, a missing baseline or a table older than the column
+        (
+            {**CONTROL, "compared_value": None},
+            "0.32 as measured",
+            f"green within 2 · red beyond 3 in standard deviations from the baseline mean; {NOT_STORED}",
+        ),
+        (
+            {"compared_value": None, "value": None, "light": "no_data"},
+            "—",
+            f"{RULE_KS} in relative change from development; {NOT_STORED}",
+        ),
+        ({"limit_kind": "absolute", "green_limit": 0.4, "red_limit": 0.3, "compared_value": 0.32}, "0.32",
+         "green from 0.4 · red below 0.3"),
+        ({"limit_kind": None, "green_limit": 0.4, "red_limit": 0.3, "compared_value": None}, "0.32",
+         "green from 0.4 · red below 0.3"),
+        ({"limit_kind": "", "green_limit": None, "red_limit": None, "light": "no_rule"}, "0.32", "no rule"),
+    ],
+)  # fmt: skip
+def test_the_model_overview_shows_a_metric_on_the_scale_of_its_limits(  # noqa: PLR0913, PLR0917 - a fixture and a case
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch, fields: dict[str, Any], value: str, rule: str
+) -> None:
+    _serve(harness.model, [{**KS, **fields}], monkeypatch)
+    _open(session, harness, "model")
+    cells = session.page.locator("[data-test=metrics] tbody tr td")
+    expect(cells.nth(1)).to_have_text(value, use_inner_text=True)
+    expect(cells.nth(4)).to_have_text(rule, use_inner_text=True)
+    assert session.console == []
 
 
 # ---- the numbers -----------------------------------------------------------------------------------------------------

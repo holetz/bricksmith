@@ -6,7 +6,7 @@ import {
   useResource, useSeries,
 } from "./ui.js";
 import { ago, atLeast, exact, figure, finite, label, plural, tone, words } from "./format.js";
-import { at, besides, latestPeriod, lightOf, rank, redRule, ruleOf, sameSeries, streak, worst, worstBy } from "./readings.js";
+import { at, besides, latestPeriod, judgedOf, lightOf, rank, redRule, ruleOf, sameSeries, scaleOf, streak, worst, worstBy } from "./readings.js";
 import { save, toCsv } from "./charts/core.js";
 import { stateOf } from "./queue.js";
 
@@ -224,6 +224,24 @@ function StabilityOverview({ rows, nav, tick }) {
 
 // ---- models --------------------------------------------------------------------------------------------------------
 
+// A metric's value on the scale of its limits, with the measured one under it; the measured one alone when the judged value
+// was not stored.
+function Judged({ point }) {
+  const scale = scaleOf(point);
+  const judged = judgedOf(point);
+  const raw = html`<span title=${exact(point.value)}>${figure(point.value)}</span>`;
+  if (!scale) return html`<td class="num"><${Figure} point=${point} /></td>`;
+  if (!judged) return html`<td class="num">${raw}${finite(point.value) ? html`<span class="sub">as measured</span>` : null}</td>`;
+  return html`<td class="num"><${Figure} point=${judged} /><span class="sub">${scale} · measured ${raw}</span></td>`;
+}
+
+// The limits of a metric; without the value they judged, they name their own scale.
+function Rule({ point }) {
+  const judged = judgedOf(point);
+  return html`<td class="muted" title=${ruleOf(point, String)}>${ruleOf(judged || point)}${judged ? null
+    : html`<span class="sub">in ${scaleOf(point)}; the judged value was not stored</span>`}</td>`;
+}
+
 function ModelOverview({ rows, nav, tick }) {
   useKeepFocus();
   const sorted = useMemo(() => [...rows].sort((a, b) => byWorst(a, b) || String(b.version).localeCompare(String(a.version), undefined, { numeric: true })), [rows]);
@@ -266,8 +284,8 @@ function ModelOverview({ rows, nav, tick }) {
         ${series.cut ? html`<div class="card-foot"><${CutNote} cut=${series.cut} /></div>` : null}
         <div class="table-wrap"><table data-test="metrics"><thead><tr><th>Metric</th><th>Value</th><th>Light</th><th title="Judged periods in a row that were not green">In a row</th><th>Rule</th></tr></thead>
           <tbody>${shown.map((p) => html`<tr key=${key(p)}><td><code><strong>${p.metric}</strong></code><span class="sub">${[p.family && label(p.family), p.column, p.segment].filter(Boolean).join(" · ") || "whole model"}</span></td>
-            <td class="num"><${Figure} point=${p} /></td><td><${Badge} value=${lightOf(p) || "no_rule"} text=${label(lightOf(p) || "no_rule")} /></td><td class="num">${inRow(p)}</td>
-            <td class="muted" title=${ruleOf(p, String)}>${ruleOf(p)}</td></tr>`)}</tbody></table></div>
+            <${Judged} point=${p} /><td><${Badge} value=${lightOf(p) || "no_rule"} text=${label(lightOf(p) || "no_rule")} /></td><td class="num">${inRow(p)}</td>
+            <${Rule} point=${p} /></tr>`)}</tbody></table></div>
         ${shown.length ? null : html`<p class="empty">${series.cut ? `No reading of this version since ${series.cut.since}, where the series read starts.` : "No metric was read for this version."}</p>`}
         <div class="card-foot">An alert opens after the project's persistence of yellow or red periods, and closes by itself after enough green ones.</div></${Block}></div>
       <aside class="split-side" aria-label="Open alerts"><${Block} title="Open alerts" resource=${alerts} testid="model-alerts"><div class="tight">
