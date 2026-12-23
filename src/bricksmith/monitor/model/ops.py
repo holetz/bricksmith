@@ -18,6 +18,7 @@ from bricksmith.monitor.model.actions import action_row
 from bricksmith.monitor.model.alerts import replay_alerts
 from bricksmith.monitor.model.serving import SERVING_COLUMNS
 from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, table_name
+from bricksmith.monitor.operations import SERIES_LIMIT, SeriesRead, newest_periods
 from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
 from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
 from bricksmith.monitor.stability.sql import write_row
@@ -100,16 +101,22 @@ class ModelOperations:
         return self._read(self._t("model_status"), _STATUS_COLUMNS, {}, order)
 
     def series(self, model: str, **filters: str) -> list[dict[str, Any]]:
-        """Return the stored results of a model's latest finished runs, optionally of one column, metric or segment."""
+        """Return the stored results of a model's latest finished runs, optionally of one column, metric or segment.
+
+        A series longer than one read keeps its newest periods; :meth:`read_series` also says where it then starts.
+        """
+        return self.read_series(model, **filters).points
+
+    def read_series(self, model: str, **filters: str) -> SeriesRead:
+        """Return the newest periods of a series in ascending order, with the first one when older were left out."""
         unknown = sorted(set(filters) - set(_SERIES_FILTERS))
         if unknown:
             msg = f"model monitoring series: unknown filter {', '.join(unknown)}; known: {', '.join(_SERIES_FILTERS)}"
             raise MonitorError(msg)
         where = {"model": _need(model, "model"), **{k: v for k, v in filters.items() if v is not None}}
-        return self._read(
-            self._t("latest"), tuple(SCHEMAS[RESULTS]), where,
-            f" ORDER BY `period_date`, `monitoring_period` LIMIT {_LIMIT}",
-        )  # fmt: skip
+        newest = f" ORDER BY `period_date` DESC, `monitoring_period` DESC, `light_rank` DESC LIMIT {SERIES_LIMIT + 1}"
+        rows = self._read(self._t("latest"), tuple(SCHEMAS[RESULTS]), where, newest)
+        return newest_periods(rows, "monitoring_period")
 
     def alerts(self, name: str | None = None, /) -> list[dict[str, Any]]:
         """Return the open alerts with their latest action (the queue), of one model or of all."""

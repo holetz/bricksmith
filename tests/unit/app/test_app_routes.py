@@ -64,6 +64,18 @@ def _client(
     return TestClient(app, base_url=f"http://{HOST}"), sql, jobs, tokens
 
 
+def test_the_series_read_carries_what_its_limit_left_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    client, sql, _, _ = _client()
+    for kind, name, period in (("stability", "orders", "period"), ("model", "churn", "monitoring_period")):
+        rows = [{period: "2026-01"}, *({period: "2025-12"} for _ in range(5000))]
+        monkeypatch.setattr(sql, "run", lambda *_a, found=rows: found)
+        assert client.get(f"/api/{kind}/series?name={name}").json() == {
+            "series": [{period: "2026-01"}], "cut": {"since": "2026-01", "partial": False},
+        }  # fmt: skip
+        monkeypatch.setattr(sql, "run", lambda *_a, found=rows[:2]: found)
+        assert client.get(f"/api/{kind}/series?name={name}").json()["cut"] is None
+
+
 def test_the_overview_and_the_reads_of_both_monitors() -> None:
     client, sql, _, _ = _client()
     overview = client.get("/api/overview").json()["monitors"]

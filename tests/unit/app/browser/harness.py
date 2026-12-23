@@ -17,6 +17,7 @@ import uvicorn
 
 from bricksmith.app.server import create_app
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
+from bricksmith.monitor.operations import SeriesRead
 from bricksmith.monitor.settings_ops import SettingsOperations
 
 if TYPE_CHECKING:
@@ -104,6 +105,7 @@ class Fake:
         self.decisions: list[dict[str, Any]] = []
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.version_counter = 0
+        self.cut: tuple[str, bool] = ("", False)
 
     def version(self) -> str:
         """Return a data version that changes with every write."""
@@ -160,6 +162,10 @@ class Fake:
     def series(self, name: str, **filters: str) -> list[dict[str, Any]]:
         """Return the series of ``name`` (overridden per monitor)."""
         raise NotImplementedError
+
+    def read_series(self, name: str, **filters: str) -> SeriesRead:
+        """Return the series, cut at ``self.cut`` (``(since, partial)``) when a test sets it."""
+        return SeriesRead(self.series(name, **filters), *self.cut)
 
     def decide(self, name: str, /, *, alert_id: str, action: str, reason: str, author: str, **extra: str) -> dict:
         """Record a decision as the real operations would store it."""

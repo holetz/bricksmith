@@ -9,10 +9,45 @@ either needs of a SQL runner (see :mod:`bricksmith.monitor.stability.sql`).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
+
+SERIES_LIMIT = 5000  # the most points one read of a series returns
+
+
+@dataclass(frozen=True)
+class SeriesRead:
+    """The points of a series in ascending period order, and what the read's limit left out of it.
+
+    ``since`` is empty when every point was read; otherwise it is the oldest period of ``points`` and older ones exist.
+    ``partial`` says that this one period alone passes the limit: ``points`` then holds only its worst readings.
+    """
+
+    points: list[dict[str, Any]]
+    since: str = ""
+    partial: bool = False
+
+    @property
+    def cut(self) -> dict[str, Any] | None:
+        """Return ``{"since", "partial"}`` for a surface to say, or ``None`` when the series is whole."""
+        return {"since": self.since, "partial": self.partial} if self.since else None
+
+
+def newest_periods(rows: list[dict[str, Any]], period: str) -> SeriesRead:
+    """Build the read from ``rows`` in descending period order, fetched with one row more than :data:`SERIES_LIMIT`.
+
+    The extra row tells a series of exactly the limit from a longer one. The oldest period of a cut read is dropped
+    when the limit split it, so every period returned is whole; the only period of a read is kept and marked partial.
+    """
+    if len(rows) <= SERIES_LIMIT:
+        return SeriesRead(rows[::-1])
+    kept, first_out = rows[:SERIES_LIMIT], rows[SERIES_LIMIT][period]
+    whole = [r for r in kept if r[period] != first_out]
+    points = (whole or kept)[::-1]
+    return SeriesRead(points, str(points[0][period]), partial=not whole)
 
 
 class Sql(Protocol):
@@ -50,4 +85,4 @@ class Operations(Protocol):
         ...
 
 
-__all__ = ["Operations", "Sql"]
+__all__ = ["SERIES_LIMIT", "Operations", "SeriesRead", "Sql", "newest_periods"]

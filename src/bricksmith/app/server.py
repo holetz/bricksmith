@@ -262,7 +262,8 @@ class Workspace:
             return {name: ops.status()}
         if name == "series":
             filters = {k: query[k] for k in _SERIES_FILTERS if query.get(k)}
-            return {name: ops.series(entity or "", **filters)}
+            found = ops.read_series(entity or "", **filters)
+            return {name: found.points, "cut": found.cut}
         if name == "runs":
             limit = query.get("limit", "20")
             if not limit.isdigit():

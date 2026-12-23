@@ -113,6 +113,19 @@ def test_approving_a_proposal_a_newer_change_superseded_is_a_conflict() -> None:
     assert stale.status_code == 409 and stale.json()["newer"]["change_id"] != old["change_id"]
 
 
+def test_the_preview_says_which_periods_it_judged_when_the_series_was_cut() -> None:
+    client, sql = _client()
+    point = {"dataset": DATASET, "metric": "psi", "column": "amount", "segment": "", "value": 0.07, "status": "green"}
+    newest = [{**point, "period": "2026-01"}]
+    sql.tables["main.mon.stability_series"] = newest
+    asked = _change(_rule(0.05, 0.1))
+    assert client.post("/api/settings/preview", json=asked, headers=_as("ana")).json()["cut"] is None
+    sql.tables["main.mon.stability_series"] = [*newest, *({**point, "period": "2025-12"} for _ in range(5000))]
+    assessed = client.post("/api/settings/preview", json=asked, headers=_as("ana")).json()
+    assert assessed["cut"] == {"since": "2026-01", "partial": False}
+    assert {c["period"] for c in assessed["preview"]["changes"]} == {"2026-01"}
+
+
 def test_a_tightening_change_applies_at_once_and_a_stale_seen_is_a_conflict() -> None:
     client, _sql = _client()
     first = client.post("/api/settings/propose", json=_change(_rule(0.1, 0.2)), headers=_as("ana")).json()["change"]

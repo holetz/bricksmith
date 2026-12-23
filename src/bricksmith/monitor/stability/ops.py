@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
 from bricksmith.monitor.errors import MonitorError
-from bricksmith.monitor.operations import Sql
+from bricksmith.monitor.operations import SERIES_LIMIT, SeriesRead, Sql, newest_periods
 from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
 from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
 from bricksmith.monitor.stability.marks import COLUMNS as MARK_COLUMNS
@@ -75,15 +75,21 @@ class Operations:
         return self._read(table, VIEW_COLUMNS["datasets"], {}, " ORDER BY `status_rank` DESC, `dataset`")
 
     def series(self, dataset: str, **filters: str) -> list[dict[str, Any]]:
-        """Return the points of a dataset's series with value, limits, trend band, light, mark and action."""
+        """Return the points of a dataset's series with value, limits, trend band, light, mark and action.
+
+        A series longer than one read keeps its newest periods; :meth:`read_series` also says where it then starts.
+        """
+        return self.read_series(dataset, **filters).points
+
+    def read_series(self, dataset: str, **filters: str) -> SeriesRead:
+        """Return the newest periods of a series in ascending order, with the first one when older were left out."""
         unknown = sorted(set(filters) - set(_SERIES_FILTERS))
         if unknown:
             msg = f"stability series: unknown filter {', '.join(unknown)}; known: {', '.join(_SERIES_FILTERS)}"
             raise MonitorError(msg)
         where = {"dataset": _need(dataset, "dataset"), **{k: v for k, v in filters.items() if v is not None}}
-        return self._read(
-            self._t("series"), VIEW_COLUMNS["series"], where, f" ORDER BY `period_date`, `period` LIMIT {_LIMIT}"
-        )
+        newest = f" ORDER BY `period_date` DESC, `period` DESC, `status_rank` DESC LIMIT {SERIES_LIMIT + 1}"
+        return newest_periods(self._read(self._t("series"), VIEW_COLUMNS["series"], where, newest), "period")
 
     def alerts(self, dataset: str | None = None) -> list[dict[str, Any]]:
         """Return the open alerts with their latest action (the queue)."""
