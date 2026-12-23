@@ -32,7 +32,7 @@ NAMED = [p for p in ROUTES if p not in {"help", "settings", "states", "about"}]
 
 
 @pytest.fixture(scope="module")
-def everything(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything]:
+def filled_portal(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything]:
     """One portal for the module: the checks only read."""
     with pytest.MonkeyPatch.context() as patch:
         started = Everything(tmp_path_factory.mktemp("everything"), patch)
@@ -42,10 +42,10 @@ def everything(tmp_path_factory: pytest.TempPathFactory) -> Iterator[Everything]
 
 
 @pytest.fixture(scope="module", params=["light", "dark"])
-def walker(request: pytest.FixtureRequest, browser: Any, everything: Everything) -> Iterator[Page]:  # noqa: ANN401
+def walker(request: pytest.FixtureRequest, browser: Any, filled_portal: Everything) -> Iterator[Page]:  # noqa: ANN401
     """One signed-in page per theme, moved from route to route as a person does."""
     context = new_context(browser)
-    page = Page(context, everything, everything.shots)
+    page = Page(context, filled_portal, filled_portal.shots)
     page.sign_in()
     page.page.evaluate("(t) => localStorage.setItem('portal-theme', t)", request.param)
     page.page.reload()
@@ -106,12 +106,12 @@ def test_a_screen_fills_the_shell_and_the_assistant_covers_no_control(walker: Pa
     assert found == {width: [] for width in WIDTHS}
 
 
-def test_every_builtin_panel_has_data_and_every_entry_a_route(walker: Page, everything: Everything) -> None:
+def test_every_builtin_panel_has_data_and_every_entry_a_route(walker: Page, filled_portal: Everything) -> None:
     assert len(PROJECT) == 30
-    assert {p.id for p in everything.registry.panels} == set(ROUTES)
-    for panel in everything.registry.panels:
+    assert {p.id for p in filled_portal.registry.panels} == set(ROUTES)
+    for panel in filled_portal.registry.panels:
         assert {link.view for link in panel.links} <= {*ROUTES[panel.id], ""}, panel.id
-    panels = walker.page.request.get(f"{everything.url}/api/panels").json()["panels"]
+    panels = walker.page.request.get(f"{filled_portal.url}/api/panels").json()["panels"]
     assert {p["id"]: p["summary"]["reason"] for p in panels if p["summary"]["reason"]} == {}
 
 
