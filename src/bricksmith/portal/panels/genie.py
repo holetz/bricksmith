@@ -1,12 +1,12 @@
 """The ``genie`` panel (ai): Genie spaces, their conversations and a triage of wrong or unanswered messages.
 
-The screen drills from spaces to conversations to messages (with the user's feedback and any failure). A person
-triages a message into one class of a closed set with a decision: ``fix`` captures a spec through the work source,
-``backlog`` keeps it waiting, ``discard`` closes it. A triage may carry the corrected SQL and one proposed instruction
-line, which ``bundle genie-propose`` turns into proposed changes to the agent declaration. Every triage is appended to
-a local JSON Lines file in the user's state directory (never rewritten, never in the repository). The optional
-``suggest`` write asks a ``bricksmith.ai`` provider to propose a class; nothing is sent to a provider until a person
-asks, and the person still confirms.
+The screen lists the spaces and, for one space, the messages of its conversations (with the user's feedback and any
+failure). A person triages a message into one class of a closed set with a decision: ``fix`` captures a spec through
+the work source, ``backlog`` keeps it waiting, ``discard`` closes it. A triage may carry the corrected SQL and one
+proposed instruction line, which ``bundle genie-propose`` turns into proposed changes to the agent declaration. Every
+triage is appended to a local JSON Lines file in the user's state directory (never rewritten, never in the repository).
+The optional ``suggest`` write asks a ``bricksmith.ai`` provider to propose a class; nothing is sent to a provider until
+a person asks, and the person still confirms.
 
 Optional ``[portal.genie]``: ``triage_path`` (the log file), ``provider`` (an ``[ai]`` provider name) and ``limit``
 (conversations listed per space).
@@ -21,7 +21,7 @@ from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
 from bricksmith.portal.genie.api import DEFAULT_LIMIT, MAX_LIMIT, GenieApi, SdkGenie
 from bricksmith.portal.genie.triage import CLASSES, DECISIONS, FILE_NAME, TriageStore, make_row, parse_class
-from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -98,6 +98,7 @@ class Genie(Panel):
     section = "ai"
     order = 10
     icon = "sparkles"
+    links = (Link("", "Genie spaces", "sparkles"), Link("conversations", "Conversations", "chat"))
     screen = Path(__file__).parent.parent / "static" / "screens" / "genie.js"
     source = "Databricks Genie API (spaces, conversations) and a local triage log"
     cli = "databricks genie list-spaces --profile <profile>"
@@ -153,7 +154,7 @@ class Genie(Panel):
                 self.id,
                 f"{r['space']}-{r['message']}",
                 f"Genie {r.get('class')}: {r.get('question') or r['message']}",
-                href="#/genie",
+                href="#/genie/conversations",
                 since=str(r.get("at", "")),
                 kind="backlog",
             )
