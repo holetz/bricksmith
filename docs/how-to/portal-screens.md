@@ -36,8 +36,8 @@ class Reviews(Panel):
     id, title, section, order, icon = "reviews", "Reviews", "engineering", 40, "shield"
     links = (
         Link("new", "New review", "plus", create=True),  # the outlined button, hidden when read-only
-        Link("", "Reviews", "shield"),                    # "" is the default view, #/reviews
-        Link("plan", "Plan", "gantt"),                    # #/reviews/plan
+        Link("", "Reviews", "shield"),  # "" is the default view, #/reviews
+        Link("plan", "Plan", "gantt"),  # #/reviews/plan
     )
 ```
 
