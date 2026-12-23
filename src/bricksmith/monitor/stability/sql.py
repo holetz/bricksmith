@@ -47,11 +47,14 @@ class SqlRunner:
         max_polls: int = 600,
         timeout_seconds: float | None = None,
         clock: Callable[[], float] = time.monotonic,
+        whole: bool = False,
     ) -> None:
         """Bind the workspace client and the warehouse; a blank warehouse id is refused.
 
         ``timeout_seconds`` bounds one statement: past it the statement is cancelled and the call raises; ``None``
         keeps the polling limit as the only bound. ``clock`` is the deadline's monotonic clock (a test's override).
+        Only the first chunk of a result is read; with ``whole`` a result the API says is cut (truncated, or in more
+        than one chunk) raises instead of passing for all of it.
         """
         if not warehouse_id.strip():
             msg = "stability operations need a warehouse id (--warehouse)"
@@ -63,6 +66,7 @@ class SqlRunner:
         self._max_polls = max_polls
         self._timeout = timeout_seconds
         self._clock = clock
+        self._whole = whole
 
     def _first_wait(self) -> str:
         """Return the first ``wait_timeout``: 30 s, capped by the timeout and never below the API's 5 s minimum."""
@@ -99,6 +103,11 @@ class SqlRunner:
             error = getattr(response.status, "error", None)
             msg = f"stability sql: statement {state.lower()}: {getattr(error, 'message', '') or 'no message'}"
             raise MonitorError(msg)
+        if self._whole and _cut(response):
+            msg = (
+                f"stability sql: statement {response.statement_id} returned more than one read holds; nothing is shown"
+            )
+            raise MonitorError(msg)
         return _rows(response)
 
 
@@ -107,6 +116,16 @@ def _checked(name: str) -> str:
         msg = f"stability sql: parameter name {name!r} is not a plain name"
         raise MonitorError(msg)
     return name
+
+
+def _cut(response: Any) -> bool:  # noqa: ANN401 - an SDK response
+    """Tell whether the first chunk is not the whole result, by the manifest's and the chunk's own fields."""
+    manifest, result = getattr(response, "manifest", None), getattr(response, "result", None)
+    return (
+        bool(getattr(manifest, "truncated", False))
+        or (getattr(manifest, "total_chunk_count", None) or 0) > 1
+        or getattr(result, "next_chunk_index", None) is not None
+    )
 
 
 def _rows(response: Any) -> list[dict[str, Any]]:  # noqa: ANN401 - an SDK response

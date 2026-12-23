@@ -36,7 +36,8 @@ source and the equivalent command, and every state is a word with a symbol.
 A figure that leaves something out says so where it is read. Past 50 jobs, only 50 are read: every total, the chart and
 the budget month read `at least`, in the screen and in the panel's summary. No budget reads as within its limit then, nor
 a money budget over usage that is unpriced or in another currency: it reads `not known`, and the panel is `unknown`
-unless a limit is already over or forecast to be. A cut list of failed runs (more than 50) reads `at least` too.
+unless a limit is already over or forecast to be. A cut list of failed runs (more than 50) reads `at least` too. When the warehouse says a result
+is cut (truncated, or in more than one chunk), the panel shows no figure and says why: only one chunk is read.
 
 Money is the **list price** (`system.billing.list_prices`) of each DBU, never an invoice. A usage row without a list
 price counts its DBU and is flagged as unpriced; a second currency is shown apart and never added. Billing lags a run

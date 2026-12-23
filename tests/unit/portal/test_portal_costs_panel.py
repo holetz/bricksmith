@@ -295,6 +295,31 @@ def test_an_expired_statement_makes_the_panel_unknown_with_a_short_reason(
     )
 
 
+@pytest.mark.parametrize(
+    ("manifest", "result"),
+    [({"truncated": True}, {}), ({"total_chunk_count": 2}, {}), ({}, {"next_chunk_index": 1})],
+)
+def test_a_result_the_api_says_is_cut_shows_no_figure(
+    portal_costs_panel_project: Path, manifest: dict[str, Any], result: dict[str, Any]
+) -> None:
+    response = SimpleNamespace(
+        statement_id="s1",
+        status=SimpleNamespace(state="SUCCEEDED", error=None),
+        manifest=SimpleNamespace(schema=None, **manifest),
+        result=SimpleNamespace(data_array=[], **result),
+    )
+    client = SimpleNamespace(jobs=Jobs(), statement_execution=SimpleNamespace(execute_statement=lambda **_: response))
+
+    def runner(found: object, warehouse: str) -> object:
+        built = _bounded_runner(found, warehouse)
+        built._parameter = lambda name, value: (name, value)  # noqa: SLF001 - no SDK object in this test
+        return built
+
+    panel = Costs(lambda _profile: client, sdk=True, now=lambda: NOW, runner=runner)
+    with pytest.raises(MonitorError, match="more than one read holds"):
+        panel.summary(_ctx(portal_costs_panel_project))
+
+
 def test_the_panel_list_summary_does_not_depend_on_the_deadline(
     portal_costs_panel_project: Path, portal_costs_panel_panel: Costs
 ) -> None:

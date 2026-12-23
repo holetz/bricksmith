@@ -44,8 +44,8 @@ STATEMENT_TIMEOUT = 120
 
 
 def _bounded_runner(client: Any, warehouse: str) -> SqlRunner:  # noqa: ANN401 - a WorkspaceClient or a fake
-    """Return a SQL runner whose every statement is cancelled after :data:`STATEMENT_TIMEOUT` seconds."""
-    return SqlRunner(client, warehouse, timeout_seconds=STATEMENT_TIMEOUT)
+    """Return a SQL runner that cancels a statement after :data:`STATEMENT_TIMEOUT` seconds and refuses a cut result."""
+    return SqlRunner(client, warehouse, timeout_seconds=STATEMENT_TIMEOUT, whole=True)
 
 
 def _days(query: Mapping[str, str]) -> int:
