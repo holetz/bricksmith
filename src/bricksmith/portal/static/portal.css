@@ -152,9 +152,14 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
   padding: 0 12px 0 16px; background: var(--chrome); color: var(--chrome-ink);
 }
 .top :focus-visible, .side :focus-visible { outline-color: var(--accent-chrome); outline-offset: 1px; }
-.brand { flex: 0 1 auto; min-width: 0; max-width: 240px; color: var(--chrome-ink); text-decoration: none; font-size: 14px; font-weight: 700; }
+.brand {
+  display: flex; flex: 0 1 auto; align-items: center; gap: 12px; min-width: 0; max-width: 340px; color: var(--chrome-ink);
+  text-decoration: none; font-size: 14px; font-weight: 700;
+}
 .brand:hover { color: var(--chrome-ink); }
-.brand span { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.brand-logo { flex: none; width: auto; max-width: 140px; height: 17px; object-fit: contain; }
+.brand-rule { flex: none; width: 1px; height: 20px; background: var(--chrome-line); }
+.brand-name { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .top-search { flex: 1; display: flex; justify-content: center; min-width: 0; padding: 0 16px; }
 .top-field {
   display: flex; align-items: center; gap: 10px; width: 100%; max-width: 440px; height: 32px; padding: 0 10px;
@@ -199,8 +204,13 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 /* ---- the frame: side navigation and content panel ---- */
 .layout { flex: 1; display: flex; min-height: 0; }
 .side {
-  flex: none; display: flex; flex-direction: column; gap: 1px; width: var(--side); padding: 4px 8px 12px; overflow-y: auto;
-  scrollbar-width: thin; scrollbar-color: var(--chrome-line) transparent; background: var(--chrome); color: var(--chrome-ink);
+  flex: none; display: flex; flex-direction: column; width: var(--side); padding-bottom: 12px; overflow: hidden;
+  background: var(--chrome); color: var(--chrome-ink);
+}
+/* only the groups scroll: the connection foot stays at the bottom of the window */
+.nav-scroll {
+  flex: 1 1 auto; display: flex; flex-direction: column; gap: 1px; min-height: 0; padding: 4px 8px 2px; overflow-y: auto;
+  scrollbar-width: thin; scrollbar-color: var(--chrome-line) transparent;
 }
 .side ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 1px; }
 .nav-label {
@@ -232,7 +242,7 @@ code, kbd, pre { font-family: var(--mono); font-size: 12px; }
 }
 .count-hot { background: var(--accent-chrome); color: var(--on-accent-chrome); }
 .nav-foot {
-  display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding: 12px 10px 0; border-top: 1px solid var(--chrome-active);
+  flex: none; display: flex; flex-direction: column; gap: 6px; margin: 10px 8px 0; padding: 12px 10px 0; border-top: 1px solid var(--chrome-active);
   color: var(--chrome-muted); font-size: 11px;
 }
 .nav-foot > div { display: flex; justify-content: space-between; gap: 10px; }
@@ -448,7 +458,9 @@ a.kpi:hover { border-color: var(--control); color: var(--text); }
 
 @media (max-width: 720px) {
   .nav-toggle { display: flex; }
-  .brand { max-width: 120px; }
+  .brand { max-width: 160px; }
+  .brand-rule { display: none; }
+  .brand-logo ~ .brand-name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .top-search { padding: 0; }
   .top-field kbd { display: none; }
   .layout { flex-direction: column; }

@@ -33,6 +33,7 @@ def test_the_table_is_read(tmp_path: Path) -> None:
     assert config.payload() == {
         "profile": "free", "warehouse": "abc", "panels": ["about", "queue"], "refresh_seconds": 30,
         "notifications": True,
+        "brand": {"name": None, "accent": None, "logo": None},
     }  # fmt: skip
 
 

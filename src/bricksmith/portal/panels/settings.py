@@ -1,10 +1,10 @@
 """The ``settings`` panel: the effective ``[portal]`` and ``[ai]`` settings, with a validated, previewed save.
 
-``current`` reads the file and what can be chosen (the registered panels, the configured providers). ``save`` edits
-only the keys it is given, validates the result the way the portal and the AI client will load it, and returns the
-change as a unified diff; ``dry_run`` stops there, a real save writes the file atomically. Keys the body leaves out
-are untouched and ``null`` removes one. A refusal is a 422 naming the problem and nothing is written. Secrets never
-enter this panel: it holds profile and provider *names* only.
+``current`` reads the file, the brand in effect and what can be chosen (registered panels, configured providers).
+``save`` edits only the keys it is given, validates the result the way the portal and the AI client will load it, and
+returns the change as a unified diff; ``dry_run`` stops there, a real save writes the file atomically. Keys the body
+leaves out are untouched and ``null`` removes one. A refusal is a 422 naming the problem and nothing is written. Secrets
+never enter this panel: it holds profile and provider *names* only.
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
-from bricksmith.portal import tomledit
+from bricksmith.portal import brand, tomledit
 from bricksmith.portal.panel import Action, Panel, Summary
 
 if TYPE_CHECKING:
@@ -112,6 +112,11 @@ class Settings(Panel):
             ai, saved, problem = parse_ai_config(data), from_data(data), ""
         except ConfigError as error:
             ai, saved, problem = AIConfig(), ctx.config, str(error)
+        if saved.brand.logo is not None:
+            try:
+                brand.read_logo(ctx.project, saved.brand.logo)
+            except ConfigError as error:
+                problem = problem or str(error)
         default = ai.default or (next(iter(ai.providers)) if len(ai.providers) == 1 else None)
         return {
             "exists": path.is_file(),
@@ -120,6 +125,12 @@ class Settings(Panel):
             "problem": problem,
             "read_only": bool(ctx.extras.get("read_only")),
             "portal": saved.payload(),
+            "brand": {
+                "name": ctx.config.brand.name or ctx.project.name,
+                "accent": ctx.config.brand.accent,
+                "logo": "/brand/logo" if ctx.config.logo else None,
+                "file": ctx.config.brand.logo,
+            },
             "restart": saved.payload() != ctx.config.payload(),
             "panels": _registered(),
             "ai": {

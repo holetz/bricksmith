@@ -7,7 +7,8 @@ identity and the role. Both run under :class:`bricksmith.app.guards.Guards` and 
 app's audit logger; panel reads go through a :class:`bricksmith.app.cache.ReadCache` per identity when one is given.
 
 Routes: ``/`` (the shell), ``/api/health`` (no project data), ``/api/panels``, ``/api/summary`` (the tray's aggregate),
-``/api/inbox``, ``GET /api/panels/<id>/<read>``, ``POST /api/panels/<id>/<write>`` (a panel's
+``/api/inbox``, ``/brand.css`` (the accent of ``[portal.brand]``), ``/brand/logo`` (its declared logo),
+``GET /api/panels/<id>/<read>``, ``POST /api/panels/<id>/<write>`` (a panel's
 :class:`bricksmith.portal.panel.Action` on a JSON object body, at the role it declares; every write is refused under
 ``read_only``, and a write that succeeds drops that panel's cached reads) and ``/screens/<id>.js`` (each panel's
 screen module). The vendored libraries are the
@@ -27,6 +28,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.app.access import Access, Identity, audit, require
 from bricksmith.app.cache import Key, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
+from bricksmith.portal import brand
 from bricksmith.portal.panel import SECTIONS, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
@@ -49,6 +51,8 @@ VENDOR = Path(__file__).parent.parent / "app" / "static" / "vendor"
 #: The monitoring app's page modules, which the monitoring screens import as they are.
 APP_STATIC = Path(__file__).parent.parent / "app" / "static"
 LOG = logging.getLogger("bricksmith.portal")
+#: The logo is a picture and nothing else: opened on its own, a script inside an SVG still does not run.
+LOGO_POLICY = "default-src 'none'; style-src 'unsafe-inline'; sandbox"
 
 
 def _json(payload: object, status: int = 200) -> "Response":
@@ -129,11 +133,20 @@ class Portal:
         found = self.summaries.collect(ctx, self.summaries.panels_wait)
         return {
             "project": self.project.name,
+            "brand": self.brand(),
             "sections": list(SECTIONS),
             "refresh_seconds": self.config.refresh_seconds,
             "read_only": self.read_only,
             "connection": {"profile": self.config.profile, "warehouse": self.config.warehouse},
             "panels": [{**p.describe(ctx), "summary": found[p.id]} for p in self.registry.panels],
+        }
+
+    def brand(self) -> dict[str, str | None]:
+        """Return what the top bar shows: the name, the accent in effect (``None``: default) and the logo's route."""
+        return {
+            "name": self.config.brand.name or self.project.name,
+            "accent": self.config.brand.accent,
+            "logo": "/brand/logo" if self.config.logo else None,
         }
 
     def summary(self, request: "Request") -> dict[str, Any]:
@@ -316,6 +329,17 @@ def _pages(app: "FastAPI", portal: Portal) -> None:
     @app.get("/api/health")
     def health() -> Response:
         return _json({"ok": True, "mode": "app" if portal.on_behalf_of else "local"})
+
+    @app.get("/brand.css")
+    def brand_sheet() -> Response:
+        return Response(brand.css(portal.config.brand.accent), media_type="text/css; charset=utf-8")
+
+    @app.get("/brand/logo")
+    def brand_logo() -> Response:
+        logo = portal.config.logo
+        if logo is None:
+            return _json({"error": "not found"}, 404)
+        return Response(logo.data, media_type=logo.media_type, headers={"content-security-policy": LOGO_POLICY})
 
     @app.get("/screens/{panel_id}.js")
     def screen(panel_id: str) -> Response:

@@ -174,6 +174,28 @@ notifications = true          # desktop tray alerts; the tray reads it, the port
 A missing file or table gives the defaults; an unknown key is refused. The flags `--profile`, `--warehouse`, `--panel`
 and `--refresh-seconds` override the table.
 
+### The project's brand
+
+The package carries no logo: a project keeps its own in its repository and declares it.
+
+```toml
+[portal.brand]
+logo = "assets/logo.svg"   # SVG or PNG inside the project, up to 256 KB, drawn for a dark background
+name = "Data platform"     # the name beside the logo; the default is the project directory's name
+accent = "#0f7b6c"         # the colour of the main action and of what waits for a person
+```
+
+Each key is optional. The logo is shown 17 px high (at most 140 px wide) in the top bar, which is graphite in both
+themes. The portal reads the file once, when it starts, and serves those bytes at `/brand/logo`; no request names a
+path. A path that is absolute or leaves the project (a symlink included), another file type, content that does not match
+the extension, a file over 256 KB or a null character stops the start with a configuration error. The logo is drawn as
+an image and served with `nosniff` and a policy that runs nothing, so a script inside an SVG does not run.
+
+The accent reaches the page as the generated stylesheet `/brand.css`, because the content security policy allows no
+inline style. The soft, text and on-graphite variants are derived from it, each moved toward black or white only as far
+as it needs to keep its text at 4.5:1 in both themes, so a very light or very dark colour shows as a darker or lighter
+shade where it is text. **Settings** shows the brand in effect.
+
 ## Help, Settings and States
 
 The **Support** section holds these screens, which need no workspace, and **About**.

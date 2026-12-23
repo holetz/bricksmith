@@ -1,5 +1,11 @@
 /* The settings screen's own rules (the content security policy allows no inline style). */
 .settings section + section { margin-top: var(--space-md); }
+.settings .card { max-width: 36rem; margin-top: var(--space-md); }
+.settings .card h2 { margin: 0; font-size: var(--text-lg); }
+.settings .card .note { margin-bottom: var(--space-sm); }
+.settings .facts dd { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-sm); }
+.settings .brand-preview { display: flex; padding: var(--space-sm) var(--space-md); border-radius: var(--radius-md); background: var(--chrome); }
+.settings .brand-preview img { width: auto; max-width: 160px; height: 17px; }
 .settings h2 { font-size: var(--text-md); margin: 0 0 var(--space-sm); }
 .settings input[type="text"], .settings input[type="search"], .settings input[type="number"], .settings select {
   font: var(--text-md) var(--font); color: var(--text); background: var(--surface); border: 1px solid var(--border);

@@ -118,7 +118,9 @@ class Page:
             self.page.evaluate("(t) => t && document.documentElement.setAttribute('data-theme', t)", dress)
             self.page.set_viewport_size({"width": width, "height": 900})
             tall = self.page.evaluate(
-                "Math.max(0, ...[...document.querySelectorAll('.content, .side')].map((e) => e.scrollHeight))"
+                "Math.max(0, ...[...document.querySelectorAll('.content')].map((e) => e.scrollHeight),"
+                " ...[...document.querySelectorAll('.nav-scroll')].map((e) => e.scrollHeight - e.clientHeight"
+                " + e.parentElement.offsetHeight))"
             )
             self.page.set_viewport_size({"width": width, "height": max(900, tall + 60)})
             self.page.screenshot(path=str(self.shots / file))

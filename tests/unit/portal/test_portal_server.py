@@ -14,10 +14,10 @@ from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
 from bricksmith.app.cache import ReadCache
-from bricksmith.portal.config import PortalConfig
+from bricksmith.portal.config import PortalConfig, load
 from bricksmith.portal.panel import SECTIONS, Action, InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.registry import Registry
-from bricksmith.portal.server import EMAIL_HEADER, TOKEN_HEADER, create_portal
+from bricksmith.portal.server import EMAIL_HEADER, LOGO_POLICY, TOKEN_HEADER, create_portal
 from bricksmith.portal.session import Session
 
 if TYPE_CHECKING:
@@ -318,3 +318,44 @@ def test_warm_computes_the_local_summaries_before_any_request(tmp_path: Path, po
     portal.summaries.wait_for = settle(0)
     assert client.get("/api/summary", headers=BEARER).json()["panels"][1]["text"] == "computed 1"
     assert slow.calls == 1
+
+
+def test_without_a_brand_the_project_name_and_the_default_accent_are_served(
+    tmp_path: Path, portal_server_queue: Queue
+) -> None:
+    client = _local(tmp_path, portal_server_queue)
+    assert client.get("/api/panels", headers=BEARER).json()["brand"] == {
+        "name": tmp_path.name, "accent": None, "logo": None,
+    }  # fmt: skip
+    sheet = client.get("/brand.css", headers=BEARER)
+    assert sheet.headers["content-type"].startswith("text/css")
+    assert "{" not in sheet.text
+    assert client.get("/brand/logo", headers=BEARER).status_code == 404
+
+
+@pytest.mark.parametrize(("name", "media"), [("logo.svg", "image/svg+xml"), ("logo.png", "image/png")])
+def test_the_declared_logo_and_accent_are_served(
+    tmp_path: Path, portal_server_queue: Queue, name: str, media: str
+) -> None:
+    data = b"\x89PNG\r\n\x1a\nbytes" if name.endswith("png") else b"<svg xmlns='http://www.w3.org/2000/svg'/>"
+    (tmp_path / name).write_bytes(data)
+    (tmp_path / "bricksmith.toml").write_text(
+        f'[portal.brand]\nlogo = "{name}"\nname = "Acme"\naccent = "#0a7d55"\n', encoding="utf-8"
+    )
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(portal_server_queue)])
+    app = create_portal(
+        registry, project=tmp_path, config=load(tmp_path), allowed_hosts=(HOST,), session=Session(TOKEN)
+    )  # fmt: skip
+    client = TestClient(app, base_url=f"http://{HOST}")
+    assert client.get("/brand/logo").status_code == 401
+    (tmp_path / name).write_bytes(b"changed after the start")
+    logo = client.get("/brand/logo", headers=BEARER)
+    assert (logo.status_code, logo.content, logo.headers["content-type"]) == (200, data, media)
+    assert logo.headers["x-content-type-options"] == "nosniff"
+    assert logo.headers.get_list("content-security-policy") == [LOGO_POLICY]
+    assert "--primary: #0a7d55;" in client.get("/brand.css", headers=BEARER).text
+    assert client.get("/api/panels", headers=BEARER).json()["brand"] == {
+        "name": "Acme", "accent": "#0a7d55", "logo": "/brand/logo",
+    }  # fmt: skip
+    for path in ("/brand/bricksmith.toml", "/brand/logo/../bricksmith.toml", f"/brand/logo/{name}"):
+        assert client.get(path, headers=BEARER).status_code == 404

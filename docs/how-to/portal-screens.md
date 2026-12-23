@@ -25,6 +25,7 @@ theme and is the **only part that scrolls**: a screen never sets a page height, 
 - `Summary.waiting` is the number beside the panel's first link: accented when the state is `attention` or `critical`.
 - The bell counts what waits in every panel and lists the first items of the inbox.
 - The foot shows the CLI profile, the warehouse and the age of the last read; pressing it reads again.
+  It stays at the bottom of the window: in a short window only the groups above it scroll.
 
 ## Place a panel in the navigation
 
