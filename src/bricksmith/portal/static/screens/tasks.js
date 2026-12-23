@@ -7,9 +7,7 @@ import {
   html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Notice,
   plural, stylesheet,
 } from "/static/js/kit.js";
-import {
-  read, write, viewHref, toNotice, Confirm, SpecView, EpicsView, EpicView, DecideView,
-} from "/static/screens/tasks/detail.js";
+import { read, write, viewHref, capital, toNotice, Confirm, SpecView, EpicsView, EpicView, DecideView } from "/static/screens/tasks/detail.js";
 
 await stylesheet("/static/screens/tasks.css");
 export const ownsHead = true;
@@ -45,7 +43,6 @@ function Card({ card, epic, index, count, writable, onMove, drag }) {
 
 const ALWAYS = ["captured", "ready", "approved", "executing"]; // the stages drawn even when they are empty
 const SIZES = ["low", "medium", "high", "xhigh"];
-const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
 // The same cards by another word of theirs. `key` names the column of a card and `title` what its head says.
 const GROUPS = {

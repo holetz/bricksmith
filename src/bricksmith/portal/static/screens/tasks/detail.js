@@ -1,7 +1,10 @@
-// The tasks screen's detail views (one spec, the epics, one epic, decide) and the pieces the board shares with them:
-// the view links, the confirm dialog, the notice line, the stage chip and the write helper.
-import { html, useState, api, useResource, ResourceView, Dialog, Notice } from "/static/js/kit.js";
-import { Markdown, safeHref } from "./markdown.js";
+// One spec of the tasks screen, and the pieces its views share: the view links, the confirm dialog, the stage pill, the
+// note form, the command line and the write helper. The epic and decide views live in epic.js and decide.js.
+import {
+  html, useRef, useState, api, useResource, ResourceView, Breadcrumb, Card, Split, Facts, Table, Tabs, Tag, CodeBlock, DecisionStrip,
+  Dialog, Notice,
+} from "/static/js/kit.js";
+import { Markdown, inline, safeHref } from "./markdown.js";
 
 const BASE = "/api/panels/tasks";
 export const read = (name, params = {}) => {
@@ -10,13 +13,13 @@ export const read = (name, params = {}) => {
 };
 export const write = (name, body) => api(`${BASE}/${name}`, { method: "POST", body });
 export const viewHref = (view) => "#/tasks" + (view ? "/" + encodeURIComponent(view) : "");
+export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 
-const STAGE_SYMBOL = {
-  captured: "○", proposed: "◔", designed: "◑", ready: "◕", approved: "●", executing: "↻", blocked: "■",
-};
-export function StageChip({ stage }) {
+const STAGES = ["captured", "proposed", "designed", "ready", "approved", "executing"];
+const STAGE_TONE = { captured: "neutral", proposed: "neutral", designed: "neutral", archive: "ok", blocked: "critical" };
+export function StageTag({ stage }) {
   const word = stage || "unknown";
-  return html`<span class=${"chip stage-" + word} data-stage=${word}><span aria-hidden="true">${STAGE_SYMBOL[word] || "◇"}</span> ${word}</span>`;
+  return html`<${Tag} tone=${STAGE_TONE[word] || "accent"} data-stage=${word}>${capital(word)}<//>`;
 }
 
 export function toNotice(error) {
@@ -30,16 +33,26 @@ export function Confirm({ text, action, onConfirm, onClose }) {
   return html`<${Dialog} title="Confirm" onClose=${onClose} test="confirm">
     <p>${text}</p>
     <div class="dialog-actions">
-      <button type="button" class="btn primary" onClick=${go} disabled=${busy} data-test="confirm-yes">${action}</button>
       <button type="button" class="btn" onClick=${onClose} data-test="confirm-no">Cancel</button>
+      <button type="button" class="btn primary" onClick=${go} disabled=${busy} data-test="confirm-yes">${action}</button>
     </div><//>`;
 }
 
-export function Command({ cli }) {
-  return cli ? html`<p class="view-cli muted">Same answer from the CLI: <code data-test="view-cli">${cli}</code></p>` : null;
+// Asks, then stamps the approval of `spec` ({id, title}); `onDone` gets the notice either way.
+export function ConfirmApproval({ spec, onDone, onClose }) {
+  const approve = async () => {
+    try {
+      await write("approve", { spec: spec.id });
+      onDone({ kind: "ok", text: `#${spec.id} approved.` });
+    } catch (error) {
+      onDone(toNotice(error));
+    }
+  };
+  return html`<${Confirm} text=${`Approve #${spec.id} "${spec.title}"? The store records your approval.`} action="Approve"
+    onClose=${onClose} onConfirm=${approve} />`;
 }
 
-function NoteForm({ spec, onDone }) {
+export function NoteForm({ spec, onDone, field }) {
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const save = async (event) => {
@@ -56,62 +69,168 @@ function NoteForm({ spec, onDone }) {
     }
   };
   return html`<form class="note-form" onSubmit=${save} data-test="note-form">
-    <label>Note for #${spec}<textarea rows="2" value=${text} onInput=${(e) => setText(e.target.value)}
+    <label>Note for #${spec}<textarea rows="3" value=${text} onInput=${(e) => setText(e.target.value)} ref=${field}
       data-test="note-text" required></textarea></label>
     <button type="submit" class="btn" disabled=${busy || !text.trim()} data-test="note-save">Add note</button></form>`;
 }
 
-// ---- one spec --------------------------------------------------------------------------------------------------
+// ---- one spec: header ------------------------------------------------------------------------------------------
+
+// The derived stages as a track. A stage outside the usual six (a store may add one) closes the track as the current.
+function StageTrack({ spec }) {
+  const archived = spec.phase === "archive";
+  const blocked = spec.stage === "blocked";
+  const steps = archived || blocked || !spec.stage || STAGES.includes(spec.stage) ? STAGES : [...STAGES, spec.stage];
+  const now = archived ? steps.length : blocked ? steps.indexOf("executing") : steps.indexOf(spec.stage);
+  const approved = spec.records.approved && spec.records.approved.date;
+  const word = (step, i) => {
+    if (i === now) return blocked ? "blocked" : "now";
+    if (i > now) return "—";
+    return step === "approved" && approved ? approved : "done";
+  };
+  return html`<ol class="stage-track" aria-label="Stage" data-test="stage-track">${steps.map((step, i) => html`<li
+      class=${i < now ? "done" : i === now ? (blocked ? "stuck" : "now") : ""} aria-current=${i === now ? "step" : undefined}>
+    <strong>${capital(step)}</strong><span>${word(step, i)}</span></li>`)}</ol>`;
+}
+
+function SpecHeader({ spec: s }) {
+  const { links, epic, place } = s;
+  const approval = s.records.approved || {};
+  return html`<header class="card spec-card">
+    <div class="spec-tags"><span class="tag tag-kind tag-dark">${s.is_epic ? "EPIC" : "TASK"}</span><code>${s.id}</code>
+      <${StageTag} stage=${s.stage} />
+      ${epic ? html`<a class="tag tone-neutral" href=${viewHref("epic:" + epic.id)}>Epic · ${epic.title || "#" + epic.id}</a>` : null}
+      ${s.complexity ? html`<${Tag}>Complexity · ${s.complexity}<//>` : null}
+      ${place ? html`<${Tag} data-test="place">Priority ${place.at} of ${place.of}<//>` : null}
+      ${s.tags.map((t) => html`<${Tag}>${t}<//>`)}</div>
+    <h1 data-test="spec-title">${s.title}</h1>
+    <${Facts} inline items=${[
+      ["Assignee", s.assignee || "nobody"],
+      s.claimed && ["Agent", s.claimed, { "data-test": "claimed" }],
+      links.branch && ["Branch", html`<code data-test="branch">${links.branch}</code>${links.base ? html`<span class="note"> from ${links.base}</span>` : null}`],
+      links.pr && ["Pull request", html`<a href=${safeHref(links.pr)} target="_blank" rel="noopener noreferrer" data-test="pr-link">#${links.pr_number || "PR"}</a>`],
+      s.approved && ["Approved", approval.by ? `by ${approval.by}` : "yes"],
+      !s.ready && s.missing.length && ["Missing", s.missing.join(", ")],
+    ]} />
+    <${StageTrack} spec=${s} /></header>`;
+}
+
+// ---- one spec: tabs --------------------------------------------------------------------------------------------
+
+const PREVIEW = 7; // the tasks the overview shows; the Tasks tab has them all
+
+function TaskRows({ tasks }) {
+  return html`<ul class="task-rows">${tasks.map((t) => html`<li><${Tag} kind tone=${t.checked ? "ok" : "neutral"}>${t.checked ? "Done" : "To do"}<//>
+    <span>${inline(t.text)}</span></li>`)}</ul>`;
+}
+
+const taskTitle = (s) => `Tasks (${s.tasks.filter((t) => t.checked).length}/${s.tasks.length})`;
+
+function Section({ section }) {
+  return html`<${Card} class="card spec-section" data-heading=${section.heading}><h2>${section.heading}</h2><${Markdown} text=${section.body} level=${3} /><//>`;
+}
+
+function Overview({ spec: s, open }) {
+  const written = s.sections.filter((x) => x.body && x.heading !== "Tasks");
+  const unwritten = s.sections.filter((x) => !x.body && !(x.heading === "Tasks" && s.tasks.length));
+  const next = s.tasks.findIndex((t) => !t.checked);
+  const from = Math.max(0, Math.min(next < 0 ? 0 : next - 1, s.tasks.length - PREVIEW));
+  const [first, ...rest] = written;
+  return html`${first ? html`<${Section} section=${first} />` : null}
+    ${s.tasks.length ? html`<${Card} title=${taskTitle(s)} actions=${s.tasks.length > PREVIEW ? html`<button type="button" class="btn btn-small"
+      onClick=${() => open("tasks")}>See all</button>` : null}><${TaskRows} tasks=${s.tasks.slice(from, from + PREVIEW)} /><//>` : null}
+    ${rest.map((x) => html`<${Section} section=${x} key=${x.heading} />`)}
+    ${unwritten.length ? html`<${Card} title="Still to write"><ul class="line-list">${unwritten.map((x) => html`<li data-heading=${x.heading}><strong>${x.heading}</strong> · ${
+      x.state === "absent" ? "Not written yet." : "Empty."}</li>`)}</ul><//>` : null}`;
+}
+
+function TasksTab({ spec: s }) {
+  const source = s.sections.find((x) => x.heading === "Tasks");
+  return html`<${Card} title=${taskTitle(s)} data-test="tasks-list">${s.tasks.length ? html`<${TaskRows} tasks=${s.tasks} />` : html`<p class="muted">No tasks yet.</p>`}<//>
+    ${source && source.body ? html`<details class="card"><summary>As the spec writes them</summary><${Markdown} text=${source.body} level=${3} /></details>` : null}`;
+}
+
+function Lines({ lines, empty }) {
+  return lines.length ? html`<ul class="line-list">${lines.map((d) => html`<li>${inline(d)}</li>`)}</ul>` : html`<p class="muted">${empty}</p>`;
+}
+
+function DecisionsTab({ spec: s }) {
+  const asked = s.sections.find((x) => x.heading === "Open Decisions" && x.body);
+  return html`<${Card} title="Decisions" data-test="decisions"><${Lines} lines=${s.decisions} empty="None recorded." /><//>
+    <${Card} title="Discoveries" data-test="discoveries"><${Lines} lines=${s.discoveries} empty="None." /><//>
+    ${asked ? html`<${Section} section=${asked} />` : null}`;
+}
+
+const plain = (value) => (value && typeof value === "object" ? JSON.stringify(value) : String(value));
+
+function RecordsTab({ spec: s }) {
+  const rows = Object.entries(s.records).filter(([, value]) => value != null);
+  return html`<${Card} flush title="Records" note="what the store stamped on this spec"><${Table} rows=${rows} rowKey=${([name]) => name} empty="No record yet." columns=${[
+      { key: "name", label: "Record", render: ([name]) => html`<strong>${name}</strong>` },
+      { key: "value", label: "Value", render: ([, value]) => (typeof value === "object" && !Array.isArray(value)
+        ? html`<${Facts} inline items=${Object.entries(value).map(([k, v]) => [k, plain(v)])} />` : plain(value)) }]} /><//>
+    <details class="card"><summary>As JSON</summary><${CodeBlock} text=${JSON.stringify(s.records, null, 2)} data-test="records" /></details>`;
+}
+
+// ---- one spec: side column -------------------------------------------------------------------------------------
+
+const LATEST = 5;
+
+function Side({ spec: s, open, done, field }) {
+  const lines = [...s.discoveries.map((d) => ["Discovery", d]), ...s.decisions.map((d) => ["Decision", d])];
+  return html`<${Card} title="Command line" actions=${s.claimed ? html`<${Tag} tone="accent">Agent active<//>` : null}>
+      ${s.claimed ? html`<p class="note">claimed by ${s.claimed}</p>` : null}<${CodeBlock} text=${s.cli} data-test="view-cli" /><//>
+    <${Card} title="Decisions and discoveries" actions=${lines.length > LATEST ? html`<button type="button" class="btn btn-small"
+      onClick=${() => open("decisions")}>See all ${lines.length}</button>` : null}>
+      ${lines.length ? html`<ul class="line-list">${lines.slice(0, LATEST).map(([kind, d]) => html`<li><strong>${kind}</strong> · ${inline(d)}</li>`)}</ul>`
+        : html`<p class="muted">None recorded.</p>`}<//>
+    <${Card} class="card spec-figures"><dl>
+      <div><dt>Tasks done</dt><dd>${s.tasks.filter((t) => t.checked).length}/${s.tasks.length}</dd></div>
+      <div><dt>Sections to write</dt><dd>${s.missing.length}</dd></div>
+      <div><dt>Decisions</dt><dd>${s.decisions.length}</dd></div>
+      <div><dt>Discoveries</dt><dd>${s.discoveries.length}</dd></div></dl><//>
+    ${s.writable ? html`<${Card} title="Add a note"><${NoteForm} spec=${s.id} onDone=${done} field=${field} /><//>` : null}`;
+}
+
+function Decision({ spec: s, approve, note }) {
+  const noteButton = s.writable ? html`<button type="button" class="btn" onClick=${note} data-test="strip-note">Add a note</button>` : null;
+  if (s.phase === "plans" && s.ready && !s.approved) {
+    return html`<${DecisionStrip} data-test="decision-strip" title="Approve this spec and release it to build?"
+      text=${`Every required section is written. ${s.can_approve ? "The store records your approval." : "Someone with the approver role decides."}`}
+      actions=${html`${s.can_approve ? html`<button type="button" class="btn primary" data-test="approve" onClick=${approve}>Approve</button>` : null}${noteButton}`} />`;
+  }
+  if (s.waits && s.waits.kind === "decision") {
+    return html`<${DecisionStrip} data-test="decision-strip" title="How should this spec go on?" text=${capital(s.waits.reason) + "."} actions=${noteButton} />`;
+  }
+  return null;
+}
 
 export function SpecView({ id, tick }) {
   const [notice, setNotice] = useState(null);
   const [asking, setAsking] = useState(false);
+  const [tab, setTab] = useState("overview");
+  const field = useRef(null);
   const spec = useResource(read("spec", { id }), tick);
+  const s = spec.data;
   const done = (n) => { setNotice(n); spec.reload(); };
-  return html`<section class="tasks-spec" data-test="spec-view">
-    <p><a href=${viewHref("board")}>← Board</a></p>
+  const crumbs = [{ text: "Tasks" }, { text: "Board", href: viewHref("") },
+    ...(s && s.epic ? [{ text: s.epic.title || "#" + s.epic.id, href: viewHref("epic:" + s.epic.id) }] : []), { text: `Task ${id}` }];
+  const Body = { overview: Overview, tasks: TasksTab, decisions: DecisionsTab, records: RecordsTab }[tab];
+  return html`<${Breadcrumb} items=${crumbs} />
     <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
-    <${ResourceView} resource=${spec}>${(s) => html`
-      <header class="spec-head">
-        <h2 data-test="spec-title">#${s.id} ${s.title}</h2>
-        <${StageChip} stage=${s.stage} />
-        ${s.approved ? html`<span class="chip">✓ approved</span>` : null}
-      </header>
-      <dl class="facts">
-        <dt>Complexity</dt><dd>${s.complexity || "not set"}</dd>
-        <dt>Assignee</dt><dd>${s.assignee || "nobody"}</dd>
-        ${s.claimed ? html`<dt>Claimed</dt><dd data-test="claimed">◆ claimed by ${s.claimed}</dd>` : null}
-        ${s.tags.length ? html`<dt>Tags</dt><dd>${s.tags.join(", ")}</dd>` : null}
-        <dt>Ready</dt><dd>${s.ready ? "yes" : "no, missing: " + (s.missing.join(", ") || "unknown")}</dd>
-        ${s.links.branch ? html`<dt>Branch</dt><dd><code data-test="branch">${s.links.branch}</code>${s.links.base ? ` from ${s.links.base}` : ""}</dd>` : null}
-        ${s.links.pr ? html`<dt>Pull request</dt><dd><a href=${safeHref(s.links.pr)} target="_blank" rel="noopener noreferrer"
-          data-test="pr-link">#${s.links.pr_number || "PR"}</a></dd>` : null}
-      </dl>
-      ${s.writable ? html`<div class="spec-actions">
-        ${s.can_approve && s.ready && !s.approved ? html`<button type="button" class="btn primary" data-test="approve"
-          onClick=${() => setAsking(true)}>Approve</button>` : null}
-        <${NoteForm} spec=${s.id} onDone=${done} /></div>` : null}
-      ${asking ? html`<${Confirm} text=${`Approve #${s.id} "${s.title}"? The store records your approval.`} action="Approve"
-        onClose=${() => setAsking(false)}
-        onConfirm=${async () => { try { await write("approve", { spec: s.id }); done({ kind: "ok", text: `#${s.id} approved.` }); } catch (e) { done(toNotice(e)); } }} />` : null}
-      ${s.sections.map((sec) => html`<section class="spec-section" data-heading=${sec.heading}>
-        <h3>${sec.heading}</h3>
-        ${sec.body ? html`<${Markdown} text=${sec.body} level=${4} />`
-          : html`<p class="muted">${sec.state === "absent" ? "Not written yet." : "Empty."}</p>`}
-      </section>`)}
-      <section class="spec-section" data-test="tasks-list"><h3>Tasks (${s.tasks.filter((t) => t.checked).length}/${s.tasks.length})</h3>
-        ${s.tasks.length ? html`<ul class="checks">${s.tasks.map((t) => html`<li>
-          <input type="checkbox" checked=${t.checked} disabled aria-label=${t.checked ? "done" : "open"} /> ${t.text}</li>`)}</ul>`
-          : html`<p class="muted">No tasks yet.</p>`}</section>
-      <section class="spec-section" data-test="discoveries"><h3>Discoveries</h3>
-        ${s.discoveries.length ? html`<ul>${s.discoveries.map((d) => html`<li>${d}</li>`)}</ul>` : html`<p class="muted">None.</p>`}</section>
-      <section class="spec-section" data-test="decisions"><h3>Decisions</h3>
-        ${s.decisions.length ? html`<ul>${s.decisions.map((d) => html`<li>${d}</li>`)}</ul>` : html`<p class="muted">None recorded.</p>`}</section>
-      <details class="spec-section"><summary>Records</summary>
-        <pre class="md-code" data-test="records">${JSON.stringify(s.records, null, 2)}</pre></details>
-      <${Command} cli=${s.cli} />`}<//>
-  </section>`;
+    <${ResourceView} resource=${spec}>${() => html`<div class="stack tasks-spec" data-test="spec-view">
+      <${SpecHeader} spec=${s} />
+      <${Decision} spec=${s} approve=${() => setAsking(true)} note=${() => field.current && field.current.focus()} />
+      <${Tabs} label="Spec" current=${tab} onPick=${setTab} tabs=${[
+        { id: "overview", text: "Overview" }, { id: "tasks", text: "Tasks", count: s.tasks.length },
+        { id: "decisions", text: "Decisions", count: s.decisions.length }, { id: "records", text: "Records" }]} />
+      <${Split} label="About this spec" detail=${html`<${Side} spec=${s} open=${setTab} done=${done} field=${field} />`}>
+        <div class="stack" role="tabpanel" aria-label=${capital(tab)}><${Body} spec=${s} open=${setTab} /></div><//>
+      ${asking ? html`<${ConfirmApproval} spec=${s} onDone=${done} onClose=${() => setAsking(false)} />` : null}</div>`}<//>`;
 }
+
+const StageChip = StageTag;
+const Command = ({ cli }) => html`<${CodeBlock} text=${cli} data-test="view-cli" />`;
 
 // ---- epics -----------------------------------------------------------------------------------------------------
 

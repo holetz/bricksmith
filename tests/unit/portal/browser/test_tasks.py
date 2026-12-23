@@ -208,7 +208,7 @@ def test_the_capture_dialog_writes_a_new_spec(page: Page) -> None:
 def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions(page: Page) -> None:
     page.sign_in("#/tasks/spec%3A12")
     page.page.wait_for_selector("[data-test=spec-title]")
-    expect(page.page.locator("[data-test=spec-title]")).to_have_text("#12 Spec view", use_inner_text=True)
+    expect(page.page.locator("[data-test=spec-title]")).to_have_text("Spec view", use_inner_text=True)
     problem = page.page.locator("[data-heading=Problem] [data-test=markdown]")
     expect(problem.locator("strong")).to_have_text("board", use_inner_text=True)
     assert problem.locator("li").all_inner_texts() == ["first point", "second point"]
@@ -226,7 +226,16 @@ def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions
     expect(design).to_contain_text("[ctl](", use_inner_text=True)
     expect(design).to_contain_text("[slash](", use_inner_text=True)
     assert page.page.locator("[data-heading=Risks]").inner_text().endswith("Not written yet.")
-    expect(page.page.locator("[data-test=tasks-list] h3")).to_have_text("Tasks (1/2)", use_inner_text=True)
+    expect(page.page.locator("[data-test=place]")).to_have_text("Priority 2 of 5", use_inner_text=True)
+    expect(page.page.locator("[data-test=stage-track] [aria-current=step]")).to_have_text(re.compile(r"^Ready\s*now$"))
+    page.shot("tasks-spec")
+    page.page.click("[role=tab][data-view=tasks]")
+    expect(page.page.locator("[data-test=tasks-list] h2")).to_have_text("Tasks (1/2)", use_inner_text=True)
+    assert page.page.locator("[data-test=tasks-list] li .tag").all_inner_texts() == ["Done", "To do"]
+    page.page.click("[role=tab][data-view=records]")
+    expect(page.page.locator("[role=tabpanel] table")).to_contain_text("approved", use_inner_text=True)
+    expect(page.page.locator("[data-test=records]")).to_contain_text('"by": "human"')
+    page.page.click("[role=tab][data-view=decisions]")
     assert page.page.locator("[data-test=discoveries] li").all_inner_texts() == ["found a flaky read"]
     assert page.page.locator("[data-test=decisions] li").all_inner_texts() == [
         "keep rank-only drags — the epic says so"
@@ -234,10 +243,10 @@ def test_the_spec_view_renders_safe_markdown_tasks_discoveries_links_and_actions
     expect(page.page.locator("[data-test=branch]")).to_have_text("plan/12-x", use_inner_text=True)
     expect(page.page.locator("[data-test=pr-link]")).to_have_attribute("href", "https://example.invalid/pull/7")
     expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs show 12 --json", use_inner_text=True)
-    page.shot("tasks-spec")
     page.page.click("[data-test=approve]")
     page.page.click("[data-test=confirm-yes]")
     page.page.wait_for_selector("[data-test=notice]:has-text('#12 approved')")
+    expect(page.page.locator("[data-test=decision-strip]")).to_have_count(0)  # nothing waits any more
     page.page.fill("[data-test=note-text]", "Checked with the team.")
     page.page.click("[data-test=note-save]")
     page.page.wait_for_selector("[data-test=notice]:has-text('Note added to #12')")
@@ -264,7 +273,7 @@ def test_the_epic_view_draws_waves_edges_and_labels_the_blocked_member(page: Pag
     expect(page.page.locator("[data-test=view-cli]")).to_have_text("cq specs status 10 --json", use_inner_text=True)
     page.shot("tasks-epic")
     page.page.click("[data-test=epic-graph] [data-member=S1]")
-    page.page.wait_for_selector("[data-test=spec-title]:has-text('#11 Board screen')")
+    page.page.wait_for_selector("[data-test=spec-title]:has-text('Board screen')")
     assert page.console == []
 
 
