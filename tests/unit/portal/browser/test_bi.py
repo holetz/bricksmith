@@ -74,10 +74,15 @@ def test_the_dashboards_tab_shows_owner_and_the_freshness_of_every_source_table(
     row.wait_for()
     expect(row).to_contain_text("owner@example.com", use_inner_text=True)
     expect(row.locator("[data-test=state]")).to_have_text("! stale", use_inner_text=True)
+    detail = page.page.locator("[data-test=detail][data-detail=d1]")
     table = "[data-test=table][data-name='main.sales.{}'] [data-test=table-state]"
-    expect(row.locator(table.format("orders"))).to_have_text("✓ fresh", use_inner_text=True)
-    expect(row.locator(table.format("items"))).to_have_text("! stale", use_inner_text=True)
-    expect(row.locator("[data-test=unresolved]")).to_contain_text("view_in_schema", use_inner_text=True)
+    expect(detail.locator(table.format("orders"))).to_have_text("✓ fresh", use_inner_text=True)
+    expect(detail.locator(table.format("items"))).to_have_text("! stale", use_inner_text=True)
+    expect(detail.locator("[data-test=unresolved]")).to_contain_text("view_in_schema", use_inner_text=True)
+    page.page.fill("[data-test=search]", "no such dashboard")
+    expect(row).to_have_count(0)
+    page.page.fill("[data-test=search]", "")
+    row.wait_for()
     expect(page.page.locator("[data-test=screen-footer]")).to_contain_text("Source:", use_inner_text=True)
     page.shot("bi-dashboards")
     assert not page.console
@@ -87,10 +92,11 @@ def test_the_models_tab_shows_history_and_refresh_warns_when_already_running(pag
     page.sign_in("#/bi/models")
     sales = page.page.locator("[data-test=model][data-id=m1]")
     sales.wait_for()
-    expect(sales.locator("[data-test=state]")).to_have_text("✓ fresh", use_inner_text=True)
+    expect(sales.locator("[data-test=state]")).to_have_text("✓ completed", use_inner_text=True)
     expect(page.page.locator("[data-test=model][data-id=m2] [data-test=state]")).to_have_text(
         "✕ failed", use_inner_text=True
     )
+    page.page.wait_for_selector("[data-test=detail][data-detail=m2] [data-test=refresh-row]")
     sales.locator("[data-test=refresh-model]").click()
     page.page.wait_for_selector("[data-test=notice][data-kind=ok]")
     assert bi_portal.provider.triggered == ["m1"]
