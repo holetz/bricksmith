@@ -371,32 +371,56 @@ def deliveries(
     return found
 
 
-def read_milestones(path: Path) -> list[MilestoneEntry]:
-    """Return the milestone entries in ``path``: a JSON list of entries, or a ``milestone status --json`` payload.
+def unreadable(path: Path) -> str:
+    """Return why ``path`` cannot be read as a JSON list, or an empty string when it can or does not exist."""
+    try:
+        rows = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return ""
+    except OSError as error:
+        return f"could not be read ({type(error).__name__})"
+    except ValueError:
+        return "is not valid JSON"
+    return "" if isinstance(rows, list) else "is not a JSON list"
 
-    An absent or unreadable file, or an unreadable entry, yields nothing for it; an undo is kept whatever its time,
-    because dropping one would let the declaration it cancelled count as delivered.
+
+def milestone_entries(path: Path) -> tuple[list[MilestoneEntry], int]:
+    """Return the milestone entries in ``path`` and how many of its rows are not one.
+
+    The file is a JSON list of entries or a ``milestone status --json`` payload; an absent one has no entries, and one
+    that holds neither is a :class:`ConfigError` naming ``path``: read as empty, every past deadline would be overdue.
+    An undo is kept whatever its time, because dropping one would let the declaration it cancelled count as delivered.
     """
     from bricksmith.runner.milestones import UNDO, MilestoneEntry, MilestoneError  # noqa: PLC0415 - the runner is heavy
 
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
+    except FileNotFoundError:
+        return [], 0
+    except (OSError, ValueError) as error:
+        why = "is not valid JSON" if isinstance(error, ValueError) else f"could not be read ({type(error).__name__})"
+        raise ConfigError(f"milestones file {path} {why}") from error
     rows = data.get("entries") if isinstance(data, dict) else data
+    if not isinstance(rows, list):
+        raise ConfigError(f"milestones file {path} holds no list of entries")
     found: list[MilestoneEntry] = []
-    for row in rows if isinstance(rows, list) else []:
+    for row in rows:
         try:
             entry = MilestoneEntry.from_dict(row)
         except (KeyError, TypeError, ValueError, AttributeError, MilestoneError):
             continue
         if entry.action == UNDO or _when(entry.at) is not None:  # an undo cancels its target whatever its time
             found.append(entry)
-    return found
+    return found, len(rows) - len(found)
+
+
+def read_milestones(path: Path) -> list[MilestoneEntry]:
+    """Return the readable entries of :func:`milestone_entries`, which also says how many are not."""
+    return milestone_entries(path)[0]
 
 
 __all__ = [
     "DELIVERY_STATES", "LATE", "ON_TIME", "OVERDUE", "PENDING", "Delivery", "DeliveryState", "MeasuresDeclaration",
-    "PeriodRevision", "Revision", "RevisionReport", "TableRevisions", "deliveries", "parse", "read_milestones",
-    "read_revisions", "record_revision", "revisions",
+    "PeriodRevision", "Revision", "RevisionReport", "TableRevisions", "deliveries", "milestone_entries",
+    "parse", "read_milestones", "read_revisions", "record_revision", "revisions", "unreadable",
 ]  # fmt: skip

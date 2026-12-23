@@ -233,9 +233,14 @@ def test_read_milestones_takes_entries_or_a_status_payload(tmp_path: Path) -> No
     (tmp_path / "list.json").write_text(json.dumps([*rows, {"period": "2026-11"}, "noise"]))
     (tmp_path / "status.json").write_text(json.dumps({"period": "2026-11", "entries": rows}))
     (tmp_path / "broken.json").write_text("[")
+    (tmp_path / "other.json").write_text('{"period": "2026-11"}')
     assert m.read_milestones(tmp_path / "list.json") == ledger.entries("2026-11")
     assert m.read_milestones(tmp_path / "status.json") == ledger.entries("2026-11")
-    assert m.read_milestones(tmp_path / "broken.json") == []
+    assert m.milestone_entries(tmp_path / "list.json") == (ledger.entries("2026-11"), 2)
+    with pytest.raises(ConfigError, match=r"broken\.json is not valid JSON"):
+        m.read_milestones(tmp_path / "broken.json")
+    with pytest.raises(ConfigError, match=r"other\.json holds no list of entries"):
+        m.read_milestones(tmp_path / "other.json")
     assert m.read_milestones(tmp_path / "absent.json") == []
 
 
