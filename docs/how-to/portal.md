@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-05T12:00:00-03:00"
+timestamp: "2026-12-23T17:00:00-03:00"
 audience: both
 authority: current
 ---
@@ -116,7 +116,8 @@ chart. Filtering by area is not offered: the work source does not expose one.
 
 Home is the portal's first screen. It opens with a greeting, the date and how many items wait, then up to five key
 figures: the panels with something to say first (heaviest state, then most items waiting), each with its state word, one
-line of text and the source. The other panels stay in the navigation.
+line of text and the source. A panel that is `unknown` comes before every `ok` one. The panels beyond the five are counted
+by state in one line below, each a link to its screen.
 
 Below them, **My queue** is the merge of every panel's inbox, heaviest state first and then oldest first. A row shows the
 kind of item, its title, the panel and state, its age and one button. Filter by role (`viewer`, `operator`, `approver`,
@@ -129,6 +130,11 @@ so its role check, audit and `--read-only` refusal still apply, and a read-only 
 declares it on its inbox item: `InboxItem(..., role="operator", action={"label": "Repair", "write": "repair", "body": {...}})`.
 The same aggregate feeds `/api/summary` for the tray.
 
+When a panel's inbox cannot be read, Home and the bell name the panel and the reason, keep the items of the others and
+write the count as *at least*. They say *nothing waits* only when every panel answered. `GET /api/inbox` lists those
+panels in `unread` (`panel`, `title`, `reason`) beside `items`. A panel that is not set up has no inbox to read, so it is
+not listed there ([Read outcomes](../standards/design/read-outcomes.md)).
+
 Summaries are computed concurrently and cached per user, so one slow panel (a data panel waking a warehouse) never
 holds the others back. `/api/panels` waits a quarter of a second for summaries it does not hold yet and `/api/summary`
 a second and a half; a panel still computing is shown `unknown` with *the summary is still loading* (and
@@ -136,6 +142,10 @@ a second and a half; a panel still computing is shown `unknown` with *the summar
 for 30 seconds; after that the last one is served while a new one is computed in the background, and a write to a
 panel drops its summary. `bricksmith portal serve` starts computing every summary right after it starts, so the first
 page and the first tray poll usually find them ready.
+
+**Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache, once per press.
+The periodic refresh uses the cache. A program asks for the same with the header `x-read-again: <any new id>` on
+`/api/panels` or on a panel's read; requests that carry the same id share one bypass per panel.
 
 A panel whose summary fails is `unknown` with one short line, never the raw statement error: a missing table reads
 *table or view not found: `<name>`* (the Stability panel adds `run bricksmith monitor stability check`), and a denied
@@ -221,7 +231,9 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 - **About** lists the project the portal serves and the bricksmith and Python that run it.
 
 **Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
-session, a table filtered by state and harness, and the chosen session with its resume command. It only reads.
+session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A source
+that cannot be read (Claude Code or OpenCode) is named with the reason, the counts of the other become *at least*, and the
+panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
 
 ### Keyboard shortcuts
 
@@ -386,7 +398,9 @@ OpenAI-compatible endpoint. Without a provider the drawer says how to add one.
 - **Nothing is sent until you press Send.** Opening the drawer only lists the configured providers. The provider and
   model in use are always shown in its header; choose them under *Settings* (kept in your browser).
 - **Context.** With *Attach this screen's context* on (the default), each message carries the panel id, the view, the
-  panel's summary and the visible text of the screen, capped at 8000 characters. Switch it off to send the question alone.
+  panel's summary and the first 4000 characters of the visible text of the screen; the whole context is capped at 8000. A
+  cut ends with a mark that tells the model how much is missing, and the drawer says that only part of the screen was
+  sent. Switch it off to send the question alone.
 - **Read-only tools.** The assistant may ask for the portal's own reads (the same data the screens load, for the panels
   that are available to you, with your role). It cannot change anything.
 - **Usage and caps.** Each answer shows its tokens and model, and the conversation a running total. `[portal.assistant]`
@@ -449,7 +463,9 @@ how the panel appears in the navigation ([Portal screens](portal-screens.md)). A
 `writes()` returns `{name: Action(run, role="operator")}` (or `role="approver"`), served at
 `POST /api/panels/<id>/<name>` with the JSON object body as `run`'s second argument. A write refuses by raising
 `bricksmith.app.guards.Refused(status, message)`. The server refuses every write under `--read-only` and drops the
-panel's cached reads after a write succeeds. A panel that fails to load, breaks the
+panel's cached reads after a write succeeds. A panel with a cache of its own reads past it when `ctx.extras.get("fresh")`
+is true: a person asked to read again. Raise when a read or an inbox cannot answer, never return an empty list: the
+portal turns the exception into the reason. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.
 
 The screen module is served at `/screens/<id>.js`. Its default export is a component that receives `panel`, `view` and
