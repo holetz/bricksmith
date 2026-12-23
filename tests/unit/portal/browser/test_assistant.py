@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -152,3 +153,42 @@ def test_a_message_that_got_no_answer_is_sent_once(page: Page) -> None:
     ask(page, "hello")
     page.page.wait_for_timeout(600)  # longer than the pause before a repeat of a read
     assert sent == ["POST"]
+
+
+#: Longer than the drawer sends of a screen, and shorter than the server's own limit.
+LONG = """() => {
+  const text = document.createElement("p");
+  text.textContent = "tray ".repeat(1000);
+  document.querySelector("article.screen").append(text);
+}"""
+
+
+def test_a_cut_of_the_screen_is_marked_for_the_model_and_said_in_the_drawer(page: Page) -> None:
+    page.sign_in("#/jobs")
+    page.page.click("[data-test=assistant-open]")
+    ask(page, "hello")
+    expect(page.page.locator(".assistant-assistant")).to_contain_text("You asked")
+    expect(page.page.locator("[data-test=assistant-cut]")).to_have_count(0)
+    page.page.evaluate(LONG)
+    ask(page, "and now?")
+    expect(page.page.locator("[data-test=assistant-cut]")).to_contain_text("Only part of this screen was sent")
+    expect(page.page.locator("[data-test=assistant-usage]")).to_contain_text("104 tokens")
+    whole, part = (call["messages"][-1].content for call in fake(page).calls)
+    assert "more characters not shown" not in whole
+    assert re.search(r"… \[\d+ more characters not shown\]", part)
+    assert violations(page.page) == []
+    page.shot("assistant-cut")
+    page.page.click("[data-test=assistant-new]")
+    expect(page.page.locator("[data-test=assistant-cut]")).to_have_count(0)
+    assert page.console == []
+
+
+def test_a_cut_made_by_the_server_is_said_too(page: Page) -> None:
+    page.sign_in("#/jobs")
+    page.page.click("[data-test=assistant-open]")
+    # Each quote is two characters in JSON, so a text the browser sends whole may still be cut by the server.
+    page.page.evaluate("() => { document.querySelector('article.screen').textContent = '\"'.repeat(3990); }")
+    ask(page, "hello")
+    expect(page.page.locator("[data-test=assistant-cut]")).to_be_visible()
+    expect(page.page.locator("[data-test=assistant-usage]")).to_be_visible()
+    assert "more characters not shown" in fake(page).calls[0]["messages"][-1].content

@@ -53,6 +53,8 @@ SYSTEM = (
     '<tool>{{"panel": "<panel id>", "read": "<read name>", "query": {{}}}}</tool> '
     'and wait for the result. To list what can be read, reply <tool>{{"list": true}}</tool>.\n'
     "Available reads:\n{reads}\n"
+    "A text that ends with '[N more characters not shown]' was cut: you read a part, so never conclude from what is "
+    "missing, and say that you saw only part of it.\n"
     "Be concise. Say so when the data you were given does not answer the question."
 )
 
@@ -327,10 +329,9 @@ class Assistant:
             msg = f"this conversation used its {self.limits.budget_tokens} token budget: start a new one"
             raise Refused(429, msg)
         context = body.get("context")
-        shown = ""
-        if context:
-            shown = _clip(json.dumps(context, ensure_ascii=False, default=str), self.limits.context_chars)
-        return Turn(self, ctx, store, conversation, name, model, text.strip(), shown)
+        whole = json.dumps(context, ensure_ascii=False, default=str) if context else ""
+        shown = _clip(whole, self.limits.context_chars)
+        return Turn(self, ctx, store, conversation, name, model, text.strip(), shown, context_cut=shown != whole)
 
 
 class Turn:
@@ -338,11 +339,12 @@ class Turn:
 
     def __init__(  # noqa: PLR0913, PLR0917 - the pieces of one turn
         self, assistant: Assistant, ctx: PortalContext, store: ConversationStore, conversation: dict[str, Any],
-        provider: str, model: str | None, text: str, context: str,
+        provider: str, model: str | None, text: str, context: str, *, context_cut: bool = False,
     ) -> None:  # fmt: skip
         """Keep the turn's parts."""
         self.a, self.ctx, self.store, self.conversation = assistant, ctx, store, conversation
         self.provider_name, self.model, self.text, self.context = provider, model, text, context
+        self.context_cut = context_cut
 
     def _messages(self, extra: list[Message]) -> list[Message]:
         from bricksmith.ai.base import Message  # noqa: PLC0415
@@ -368,7 +370,7 @@ class Turn:
         conv["messages"].append({"role": "user", "content": self.text, "at": _now()})
         conv["title"] = conv["title"] or self.text[:60]
         yield sse("start", {"conversation": conv["id"], "provider": self.provider_name,
-                            "model": self.model or conv["model"]})  # fmt: skip
+                            "model": self.model or conv["model"], "context_cut": self.context_cut})  # fmt: skip
         try:
             provider = self.a.provider(self.provider_name)
             for round_number in range(limits.tool_rounds + 1):
