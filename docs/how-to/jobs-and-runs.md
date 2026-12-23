@@ -3,7 +3,7 @@ type: how-to
 title: "Jobs and runs in the portal"
 description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens with the plan-versus-actual timeline."
 resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py"
-timestamp: "2026-12-05T15:00:00-03:00"
+timestamp: "2026-12-23T18:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -54,7 +54,7 @@ sink = RunLogSink.for_project(project_root, delta=DeltaEvents(sql_runner, "main.
 ```
 
 A failing sink never fails a run: the runner counts sink errors and carries on. The store only grows; rotate the file
-when it gets large (the Runs screen reads the 30 most recent runs).
+when it gets large (the Runs screen lists the 30 most recent runs and any older one that failed in the last 24 hours).
 
 ## Write an execution trace from another executor
 
@@ -100,9 +100,10 @@ For a run-log run, each task's planned duration is the one it took in the last e
 such run, the one it took in this run; with neither, one minute. A trace file gives its own, or one minute when it gives
 none. The screen says which rule applies below the task table.
 
-The summary is `attention` while a run failed in the last 24 hours or a task is **stuck**
-— running for more than twice its expected duration and at least an hour — and each of those is an inbox item;
-`running` while the latest run runs; `ok` otherwise. Its text counts the latest run as the screen does: the tasks that
+The summary is `attention` while a run ended in failure in the last 24 hours, however many runs came after it, or a task
+is **stuck** — running for more than twice its expected duration and at least an hour — and each of those is an inbox
+item; `running` while the latest run runs; `unknown` when a trace file or a line of the log could not be read, which is
+one inbox item; `ok` otherwise. Its text counts the latest run as the screen does: the tasks that
 ran (succeeded or failed) of the total, then the failed and the blocked ones when there are any. The equivalent command is
 `bricksmith portal panels --panel runs --project <dir>`.
 
@@ -119,7 +120,21 @@ with `*`, `?`, lists, ranges and steps; an expression using `L`, `W` or `#` is r
 shown with a wrong time; a paused schedule has no next run). Chips filter it: all, failed in the last 24 hours,
 running, scheduled, paused. The chosen job's side detail has the schedule with its time zone, the equivalent command and
 its recent runs; a run that failed in the last 24 hours shows its message, the repair command and **Diagnose**, and each
-such failure is an inbox item.
+such failure is an inbox item. A job with no run listed says *No run in the period the platform keeps*: Databricks removes
+a run after 60 days, so an empty list does not prove that the job never ran.
+
+### What "failed in the last 24 hours" covers
+
+A failure counts by when the run **ended**. The runs API lists runs by start, 25 per call, so each job is read newest first
+until its runs prove that nothing older ended inside the window. For most jobs that is one call. A job that starts runs
+more often is read on, up to 100 runs. A job whose `max_concurrent_runs` is above one never gives that proof, so it is
+read to the end of its list or to the 100 runs.
+
+When the window is not covered, or when only the first 50 jobs are listed, the screen names the reason, counts are written
+*at least* and a count of none is left out. The panel is then `unknown` unless a failure was read or a job is running, with
+one inbox item. To cover more, set `bundle.name` so that only the project's jobs are read.
+
+A repair changes the end of a run and not its start. A run repaired after it left the runs that are read is not seen.
 
 Each job carries its equivalent command, for example:
 

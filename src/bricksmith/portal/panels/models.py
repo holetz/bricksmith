@@ -46,7 +46,10 @@ def _build_sdk_registry(ctx: PortalContext) -> Registry:
 
 
 def _monitoring_states(ctx: PortalContext) -> dict[str, str] | None:
-    """Return the model-monitoring state per model, or ``None`` when monitoring is not configured or unreachable."""
+    """Return the model-monitoring state per model, or ``None`` when monitoring is not configured.
+
+    A monitoring read that fails answers no state at all, so every model reads ``unknown`` and none is hidden.
+    """
     from bricksmith.portal import monitoring  # noqa: PLC0415 - kept off the import path of the root
 
     if monitoring.unavailable(ctx.config, on_behalf_of_ok=ctx.token is not None) is not None:
@@ -54,7 +57,7 @@ def _monitoring_states(ctx: PortalContext) -> dict[str, str] | None:
     try:
         return models.monitoring_states(monitoring.entities("model", monitoring.operations(ctx, "model").status()))
     except Exception:  # noqa: BLE001 - monitoring being down never hides the registry
-        return None
+        return {}
 
 
 class Models(Panel):
@@ -115,24 +118,28 @@ class Models(Panel):
         return models.with_monitoring(rows, self._states(ctx)), cut
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """Critical when a model's monitoring is red, attention when yellow, unknown when none is judged, else ok.
+        """Critical when a model's monitoring is red, attention when yellow, else ok.
 
-        Without monitoring the registry is all there is to read, so the state stays ``ok`` and the text says so.
+        ``unknown`` when none is judged, or when the list was cut and what was read holds no alert: a model outside it
+        may have one. Without monitoring the registry is all there is to read, and the text says so. A count over part
+        of the models is a floor, and a floor of none is left out.
         """
         rows, cut = self._listing(ctx)
         words = [r["monitoring"] for r in rows if r["monitoring"] != models.NOT_CONFIGURED]
         unjudged = words.count("unknown")
         red = sum(r["monitoring"] == "critical" for r in rows)
         yellow = sum(r["monitoring"] == "attention" for r in rows)
-        quiet = "unknown" if words and unjudged == len(words) else "ok"
+        quiet = "unknown" if cut or (words and unjudged == len(words)) else "ok"
         state = "critical" if red else "attention" if yellow else quiet
         versions = sum(r["versions"] for r in rows)
         text = f"{f'only {len(rows)} models are listed' if cut else f'{len(rows)} models'}, {versions} versions"
         if words:
-            text += f": {red} red, {yellow} yellow"
-            text += f", {unjudged} with no judged monitoring state" if unjudged else ""
+            floor = "at least " if cut or unjudged else ""
+            counts = [f"{floor}{n} {word}" for n, word in ((red, "red"), (yellow, "yellow")) if n or not floor]
+            counts += [f"{unjudged} with no judged monitoring state"] if unjudged else []
+            text += f": {', '.join(counts) or 'no alert among them'}"
         elif rows:
-            text += ": monitoring not configured or not read"
+            text += ": monitoring not configured"
         return Summary(state, 0, text, self.source)
 
     def reads(self) -> Mapping[str, Read]:

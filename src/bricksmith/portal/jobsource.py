@@ -3,9 +3,12 @@
 :class:`JobsSource` wraps a workspace client (a ``WorkspaceClient`` built from one explicit profile, or a fake). It
 lists the bundle's jobs — a job belongs to the bundle when its deployment metadata path holds ``/.bundle/<name>/``, the
 name read from ``bundle.name`` in ``databricks.yml`` (:func:`bundle_name`); without a name every job the profile sees,
-capped — with their recent runs, the failures of the last 24 hours and the next scheduled run, computed from the Quartz
-cron expression in the job's time zone (:func:`next_fire`). :meth:`JobsSource.run_now` and :meth:`JobsSource.repair`
-start a run or repair the failed tasks of one; every answer carries the equivalent ``databricks jobs`` command.
+capped — with their recent runs, the runs that failed in the last 24 hours and the next scheduled run, computed from
+the Quartz cron expression in the job's time zone (:func:`next_fire`). The API lists runs by start and keeps 60 days of
+them; a failure counts by its end, so each job is read until its runs prove that no older one ended inside the window,
+or up to :data:`RUNS_READ`, and the answer says when that was not enough (``partial``). :meth:`JobsSource.run_now` and
+:meth:`JobsSource.repair` start a run or repair the failed tasks of one; every answer carries the equivalent
+``databricks jobs`` command.
 """
 
 from __future__ import annotations
@@ -13,6 +16,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from itertools import islice
 from typing import TYPE_CHECKING, Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -26,7 +30,13 @@ if TYPE_CHECKING:
 JOB_CAP = 50
 #: How many recent runs each job shows.
 RUNS_PER_JOB = 5
+#: How many runs the API returns in one call, its own maximum.
+RUNS_PER_PAGE = 25
+#: How many runs of one job are read, at most, to cover :data:`FAILURE_WINDOW`.
+RUNS_READ = 4 * RUNS_PER_PAGE
 FAILURE_WINDOW = timedelta(hours=24)
+#: The results of a run that did execute, so a job with one run at a time had finished every older run before it.
+_EXECUTED = frozenset({"SUCCESS", "SUCCESS_WITH_FAILURES", "FAILED", "TIMEDOUT"})
 _RUNNING = frozenset({"PENDING", "QUEUED", "RUNNING", "TERMINATING", "BLOCKED", "WAITING_FOR_RETRY"})
 _FAILED = frozenset({"FAILED", "TIMEDOUT", "INTERNAL_ERROR", "MAXIMUM_CONCURRENT_RUNS_REACHED", "UPSTREAM_FAILED",
                      "SUCCESS_WITH_FAILURES", "UPSTREAM_CANCELED", "DISABLED"})  # fmt: skip
@@ -263,8 +273,31 @@ class JobsSource:
         rows = [self._run(r) for _, r in zip(range(self.runs_per_job), found or [], strict=False)]
         return sorted(rows, key=lambda r: r["started"], reverse=True)
 
+    def _window(self, job_id: int, since: str, *, overlaps: bool) -> tuple[list[dict[str, Any]], bool]:
+        """Return the job's newest runs and whether every run that ended after ``since`` is among them.
+
+        One call reads a page. The next page is asked for only while an older run may have ended inside the window: a
+        job that never overlaps itself is covered once a run that executed ended before it.
+        """
+        found: list[dict[str, Any]] = []
+        listed = iter(self.workspace.jobs.list_runs(job_id=job_id, limit=RUNS_PER_PAGE, expand_tasks=False) or [])
+        while len(found) < RUNS_READ:
+            page = [self._run(run) for run in islice(listed, RUNS_PER_PAGE)]
+            found += page
+            ended = not overlaps and any(r["result"] in _EXECUTED and "" < r["ended"] < since for r in page)
+            if ended or len(page) < RUNS_PER_PAGE:
+                return sorted(found, key=lambda r: r["started"], reverse=True), True
+        return sorted(found, key=lambda r: r["started"], reverse=True), False
+
     def jobs(self) -> dict[str, Any]:
-        """Return the bundle's jobs with their schedule, recent runs and last state, and the 24-hour failures."""
+        """Return the bundle's jobs with their schedule, recent runs and last state, and the 24-hour failures.
+
+        ``partial`` tells that a failure of the window may be missing: the job list was capped, or the runs of the jobs
+        named in ``uncovered`` go back further than what was read.
+        """
+        since = (self._now() - FAILURE_WINDOW).isoformat(timespec="seconds")
+        failures: list[dict[str, Any]] = []
+        uncovered: list[str] = []
         jobs: list[dict[str, Any]] = []
         capped = False
         for job in self.workspace.jobs.list(expand_tasks=False) or []:
@@ -275,24 +308,27 @@ class JobsSource:
                 break
             settings = getattr(job, "settings", None)
             job_id = getattr(job, "job_id", None)
-            runs = self.runs(job_id) if isinstance(job_id, int) else []
+            name = str(getattr(settings, "name", "") or job_id)
+            overlaps = (getattr(settings, "max_concurrent_runs", None) or 1) > 1
+            read, covered = self._window(job_id, since, overlaps=overlaps) if isinstance(job_id, int) else ([], True)
+            uncovered += [] if covered else [name]
+            failures += [
+                {**run, "job_name": name, "repair": self.command_repair(run["run_id"])}
+                for run in read
+                if run["state"] == "failed" and (run["ended"] or run["started"]) >= since
+            ]
+            runs = read[: self.runs_per_job]
             jobs.append({
-                "job_id": job_id, "name": str(getattr(settings, "name", "") or job_id),
+                "job_id": job_id, "name": name,
                 "schedule": self._schedule(settings), "runs": runs,
-                "last_state": runs[0]["state"] if runs else "never-run",
+                "last_state": runs[0]["state"] if runs else "no-run",
                 "command": self.command_run_now(job_id) if isinstance(job_id, int) else "",
             })  # fmt: skip
-        since = (self._now() - FAILURE_WINDOW).isoformat(timespec="seconds")
-        failures = [
-            {**run, "job_name": job["name"], "repair": self.command_repair(run["run_id"])}
-            for job in jobs
-            for run in job["runs"]
-            if run["state"] == "failed" and run["started"] >= since
-        ]
         return {
             "profile": self.profile, "bundle": self.bundle, "capped": capped, "cap": self.cap,
             "jobs": sorted(jobs, key=lambda j: j["name"].lower()),
-            "failures": sorted(failures, key=lambda r: r["started"], reverse=True),
+            "failures": sorted(failures, key=lambda r: r["ended"] or r["started"], reverse=True),
+            "partial": capped or bool(uncovered), "uncovered": sorted(uncovered, key=str.lower), "runs_read": RUNS_READ,
             "running": sum(r["state"] == "running" for j in jobs for r in j["runs"][:1]),
         }  # fmt: skip
 
@@ -318,5 +354,6 @@ class JobsSource:
 
 
 __all__ = [
-    "FAILURE_WINDOW", "JOB_CAP", "RUNS_PER_JOB", "JobsSource", "Quartz", "bundle_name", "next_fire", "run_state",
+    "FAILURE_WINDOW", "JOB_CAP", "RUNS_PER_JOB", "RUNS_PER_PAGE", "RUNS_READ", "JobsSource", "Quartz", "bundle_name",
+    "next_fire", "run_state",
 ]  # fmt: skip
