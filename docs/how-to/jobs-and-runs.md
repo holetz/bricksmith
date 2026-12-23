@@ -92,7 +92,7 @@ validate is listed on the Runs screen with the reason; it never breaks the scree
 - **Figures**: the number of tasks in each state. Stuck tasks are called out below them.
 - **Plan versus actual**: one row per task; the planned interval is drawn as a dashed outline and the actual one as a
   filled bar. Tasks on the critical path are marked `◆` on the axis and in the table, and the path is written out
-  above the chart.
+  above the chart; the legend below it names the state of each colour.
 - **Tasks**: a table filtered by state and by task id or lane, with attempts, actual and planned duration and the start
   against the plan. The chosen task's side detail has its dependencies, the tasks it blocked and its error.
 
