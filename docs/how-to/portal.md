@@ -188,7 +188,7 @@ an image and served with `nosniff` and a policy that runs nothing, so a script i
 The accent reaches the page as the generated stylesheet `/brand.css`, because the content security policy allows no
 inline style. The soft, text and on-graphite variants are derived from it, each moved toward black or white only as far
 as it needs to keep its text at 4.5:1 in both themes, so a very light or very dark colour shows as a darker or lighter
-shade where it is text. The monitoring pages keep their own colours. **Settings** shows the brand in effect.
+shade where it is text. **Settings** shows the brand in effect.
 
 ## Help, Settings and States
 
