@@ -1,7 +1,7 @@
 // The epics of the tasks screen: the list, and one epic with its key figures, its waves as groups of one table, the
 // member in focus at the side and the graph of what waits on what.
 import {
-  html, useState, useRef, useLayoutEffect, useResource, ResourceView, Breadcrumb, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, plural, route,
+  html, useState, useRef, useLayoutEffect, useResource, ResourceView, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, plural, route,
 } from "/static/js/kit.js";
 import { Markdown } from "./markdown.js";
 import { read, viewHref, StageTag, capital } from "./detail.js";
@@ -269,7 +269,8 @@ export function EpicView({ panel, id, tick }) {
   const panels = useResource("/api/panels", 0);
   const crumbs = [{ text: "Epics", href: viewHref("epics") }];
   const e = epic.data;
-  if (!e) return html`<${Breadcrumb} items=${[{ text: "Tasks" }, ...crumbs, { text: `Epic ${id}` }]} /><${ResourceView} resource=${epic} />`;
+  // the same wrapper and head as the loaded view, so the breadcrumb keeps the focus when the epic arrives
+  if (!e) return html`<div class="stack tasks-epic"><${PageHead} panel=${panel} title=${`Epic ${id}`} crumbs=${crumbs} lead="" /><${ResourceView} resource=${epic} /></div>`;
   const gantt = Boolean(panels.data && panels.data.panels.some((p) => p.id === "portfolio"));
   const waves = wavesOf(e);
   const member = e.members.find((m) => m.label === picked) || e.members.find((m) => m.waits) || e.members.find((m) => !m.done) || e.members[0];
