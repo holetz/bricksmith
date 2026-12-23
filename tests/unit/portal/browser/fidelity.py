@@ -447,3 +447,21 @@ COVERED = """
   return out;
 }
 """
+
+#: Remember every control on the page now, under a short name; :data:`LOST` says which of them the page took away.
+REMEMBER = """
+() => {
+  window.kept = window.kept || new Map();
+  for (const el of document.querySelectorAll("a[href], button, input, select, textarea, summary, [tabindex]")) {
+    if (el.getClientRects().length && !el.disabled && !window.kept.has(el)) {
+      window.kept.set(el, (el.dataset.test || el.getAttribute("aria-label") || el.textContent || el.tagName).trim().slice(0, 50));
+    }
+  }
+  return window.kept.size;
+}
+"""
+
+#: A control that is gone, hidden or disabled would have dropped the focus of the person on it.
+LOST = """
+() => [...window.kept].filter(([el]) => !el.isConnected || !el.getClientRects().length || el.disabled).map(([, name]) => name)
+"""
