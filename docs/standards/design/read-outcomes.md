@@ -37,6 +37,8 @@ empty message says what the read behind it proved, and no more.
   set, and it is not listed among the reads that failed.
 - **A text cut for a reader carries a mark of the cut**, whether the reader is a person or a model.
 - **"Read again" reads the source.** A press by a person goes past the cache; the periodic refresh may use it.
+- **A partial answer is not cached.** A panel returns it as `bricksmith.portal.panel.Partial`, so the next read asks the
+  source again instead of repeating the gap.
 
 ## Where the words come from
 
