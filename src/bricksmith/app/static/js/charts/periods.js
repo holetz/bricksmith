@@ -39,8 +39,8 @@ export function periodsOption(model, t) {
   return {
     animation: false,
     color: t.series,
-    legend: { data: [model.first, model.second], top: 0, textStyle: { color: t.text } },
-    grid: { left: 64, right: 24, top: 40, bottom: 40 },
+    legend: { data: [model.first, model.second], left: 0, bottom: 0, textStyle: { color: t.muted, fontSize: 12 } },
+    grid: { left: 52, right: 16, top: 34, bottom: 64 },
     tooltip: {
       trigger: "axis", axisPointer: { type: "shadow" },
       formatter: (params) => {

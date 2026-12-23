@@ -22,15 +22,16 @@ export function ReplayTab({ name, onError, onInfo, reload }) {
       onInfo("started run " + started.run_id + " of job " + started.job_id);
     },
   });
-  return html`<${Block} title="Replay" testid="replay">
-    <form class="form" onSubmit=${replay} data-test="replay-form">
+  return html`<div class="split" data-test="replay"><div class="split-main"><${Block} title="Replay" note="what a run would rebuild, without writing" flush=${true}>
+    <div class="card-body"><form class="form" onSubmit=${replay} data-test="replay-form">
       <label class="field"><span>As of</span><input name="as_of" type="date" /></label>
       <button class="btn primary">Preview the alerts a run rebuilds</button>
-    </form>
+    </form></div>
     ${rows ? html`<${Table} columns=${COLUMNS} rows=${rows} testid="replay-table" empty="The run would raise no alert." />` : null}
-    <h3>Rerun</h3>
+  </${Block}></div><aside class="split-side" aria-label="Rerun"><${Block} title="Rerun">
     <form class="form" onSubmit=${rerun} data-test="rerun-form">
-      <button class="btn">Run the job (re-judges and folds the decisions)</button>
+      <p class="subtle">Judges every period again and folds the decisions waiting in the queue.</p>
+      <button class="btn">Run the job</button>
     </form>
-  </${Block}>`;
+  </${Block}></aside></div>`;
 }
