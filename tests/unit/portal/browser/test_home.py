@@ -1,4 +1,4 @@
-"""The Home screen in Chromium over fake panels: cards, the merged queue, filters, a primary action, read-only."""
+"""The Home screen in Chromium over fake panels: figures, the queue, filters, a primary action, read-only."""
 
 # ruff: noqa: ARG002 - the fakes keep the panel signatures
 
@@ -120,6 +120,9 @@ def test_home_is_the_default_screen_with_a_card_per_panel_and_the_merged_queue(p
     expect(page.page.locator("[data-test=queue] li")).to_have_count(3)
     order = [i.get_attribute("data-item") for i in page.page.locator("[data-test=queue] li").all()]
     assert order == ["a1", "spec-7", "r1"]  # critical first, then attention by age
+    assert [c.get_attribute("data-card") for c in page.page.locator("[data-card]").all()][:2] == ["alerts", "approvals"]
+    expect(page.page.locator("[data-test=greeting-line]")).to_contain_text("3 items wait for you")
+    expect(page.page.locator("[data-item=a1] [data-test=item-open]")).to_have_attribute("href", "#/alerts")
     expect(page.page.locator("[data-test=failures] li")).to_have_attribute("data-item", "r1")
     expect(page.page.locator("[data-item=a1] a.title")).to_have_attribute("href", "#/alerts")
     page.shot("home")
@@ -134,7 +137,7 @@ def test_the_queue_filters_by_panel_and_by_role(page: Page) -> None:
     expect(items).to_have_count(2)
     assert [i.get_attribute("data-item") for i in items.all()] == ["a1", "r1"]
     page.page.select_option("[data-test=filter-panel]", "")
-    page.page.select_option("[data-test=filter-role]", "approver")
+    page.page.click("[data-test=filter-role] [data-value=approver]")
     expect(items).to_have_count(1)
     expect(items).to_have_attribute("data-item", "spec-7")
     expect(page.page.locator("[data-test=queue-count]")).to_have_text("1 of 3 waiting")
