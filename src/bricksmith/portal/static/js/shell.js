@@ -120,9 +120,11 @@ function Nav({ data, current, view, open, status }) {
   };
   const { profile, warehouse } = data.connection;
   return html`<nav class="side" id="portal-nav" data-open=${open} aria-label="Panels">
-    ${data.sections.filter((id) => id !== FOOT).map(group)}
-    <div class="spacer"></div>
-    ${group(FOOT)}
+    <div class="nav-scroll">
+      ${data.sections.filter((id) => id !== FOOT).map(group)}
+      <div class="spacer"></div>
+      ${group(FOOT)}
+    </div>
     <div class="nav-foot" data-test="connection">
       <div><span>CLI profile</span><strong title=${profile || undefined}>${profile || "not set"}</strong></div>
       <div><span>Warehouse</span><strong title=${warehouse || undefined}>${warehouse || "not set"}</strong></div>
@@ -133,6 +135,15 @@ function Nav({ data, current, view, open, status }) {
 }
 
 // ---- top bar ---------------------------------------------------------------------------------------------------
+
+// The project's mark and name (`[portal.brand]`). The logo is a picture beside the name, so it needs no text of its own.
+function Brand({ brand }) {
+  const name = brand ? brand.name : "Project portal";
+  return html`<a class="brand" href="#/" title=${brand ? name : undefined}>
+    ${brand && brand.logo ? html`<img class="brand-logo" src=${brand.logo} alt="" data-test="brand-logo" />
+      <span class="brand-rule" aria-hidden="true"></span>` : null}
+    <span class="brand-name">${name}</span></a>`;
+}
 
 const DOT = { critical: "dot-critical", attention: "dot-accent", running: "dot-accent", ok: "dot-ok" };
 
@@ -284,7 +295,7 @@ function App() {
     if (!data) return;
     setUpdated(Date.now());
     if (data.refresh_seconds && data.refresh_seconds !== seconds) setSeconds(data.refresh_seconds);
-    document.title = `${data.project} · Project portal`;
+    document.title = `${data.brand.name} · Project portal`;
   }, [data]);
   useEffect(() => {
     const keys = (event) => {
@@ -323,7 +334,7 @@ function App() {
     <header class="top">
       <button type="button" class="top-btn nav-toggle" aria-expanded=${menu} aria-controls="portal-nav" aria-label="Navigation"
         onClick=${() => setMenu(!menu)}><${Icon} name="menu" size=${18} /></button>
-      <a class="brand" href="#/" title=${data ? data.project : undefined}><span>${data ? data.project : "Project portal"}</span></a>
+      <${Brand} brand=${data ? data.brand : null} />
       <div class="top-search"><button type="button" class="top-field" onClick=${() => setPalette(true)} data-test="open-palette"
         aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Search screens…</span><kbd>CTRL + K</kbd></button></div>
       <${Notices} waiting=${list.reduce((n, p) => n + p.summary.waiting, 0)} />

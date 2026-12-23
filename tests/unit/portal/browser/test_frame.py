@@ -241,6 +241,26 @@ def test_the_components_work_and_pass_the_check_in_both_themes(page: Page) -> No
     assert page.console == []
 
 
+@pytest.mark.parametrize("size", [(1440, 360), (980, 360), (480, 420)])
+def test_the_foot_stays_in_the_window_while_only_the_groups_scroll(page: Page, size: tuple[int, int]) -> None:
+    width, height = size
+    page.page.set_viewport_size({"width": width, "height": height})
+    page.sign_in("#/kit")
+    if width < 720:
+        page.page.get_by_role("button", name="Navigation").click()
+    groups = page.page.locator(".nav-scroll")
+    foot = page.page.locator("[data-test=connection]")
+    expect(foot).to_be_in_viewport(ratio=1)
+    assert groups.evaluate("(e) => e.scrollHeight > e.clientHeight")  # the window is shorter than the navigation
+    before = foot.bounding_box()
+    groups.evaluate("(e) => { e.scrollTop = e.scrollHeight; }")
+    assert groups.evaluate("(e) => e.scrollTop") > 0
+    assert foot.bounding_box() == before
+    assert page.page.evaluate("document.querySelector('.side').scrollTop") == 0
+    expect(groups.locator("a").last).to_be_in_viewport()
+    assert page.console == []
+
+
 def test_the_navigation_folds_behind_a_button_on_a_narrow_window(page: Page) -> None:
     page.page.set_viewport_size({"width": 480, "height": 800})
     page.sign_in("#/kit")

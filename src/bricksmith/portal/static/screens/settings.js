@@ -1,6 +1,6 @@
 // The "settings" screen: the portal and AI settings of bricksmith.toml, a readable preview of the change as a diff and a
 // validated save. Only changed fields are sent; the server validates, edits only those keys and writes atomically.
-import { html, useResource, ResourceView, useState, api, stylesheet } from "/static/js/kit.js";
+import { html, useResource, ResourceView, useState, api, stylesheet, Card, Facts } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/settings.css");
 
@@ -34,6 +34,17 @@ function changes(data, form) {
   const same = form.panels.length === was.panels.length && form.panels.every((p) => was.panels.includes(p));
   if (!same) body.panels = form.panels.length === all.length ? null : form.panels;
   return body;
+}
+
+// The brand the running portal shows; it is changed in the file, not here.
+function Brand({ brand }) {
+  const logo = brand.logo
+    ? html`<span class="brand-preview"><img src=${brand.logo} alt="Logo" /></span> <code>${brand.file}</code>` : "None";
+  const accent = html`<svg class="brand-swatch" width="14" height="14" aria-hidden="true"><rect class="fill-accent" width="14" height="14" rx="4" /></svg>
+    ${brand.accent ? html`<code>${brand.accent}</code>` : "Default"}`;
+  return html`<${Card} title="Brand" data-test="brand-settings">
+    <p class="note">Set in <code>[portal.brand]</code> of bricksmith.toml and read when the portal starts.</p>
+    <${Facts} items=${[["Name", brand.name], ["Logo", logo], ["Accent", accent]]} /><//>`;
 }
 
 function Form({ data, reload, notice, setNotice }) {
@@ -93,6 +104,7 @@ function Form({ data, reload, notice, setNotice }) {
       data-test="notice">${notice.ok ? "✓" : "✕"} ${notice.text}</div>` : null}
     ${diff !== null ? html`<section><h2>Preview</h2>${diff ? html`<pre data-test="diff" tabindex="0" aria-label="Change to bricksmith.toml">${diff}</pre>`
       : html`<p data-test="no-change">No change to write.</p>`}</section>` : null}
+    <${Brand} brand=${data.brand} />
     <section><h2>Current file</h2>
       ${data.exists ? html`<pre data-test="file" tabindex="0" aria-label="Current bricksmith.toml">${data.text}</pre>`
         : html`<p class="muted" data-test="no-file">There is no bricksmith.toml yet; a save creates it.</p>`}</section>
