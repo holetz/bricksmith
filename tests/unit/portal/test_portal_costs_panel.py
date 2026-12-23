@@ -337,11 +337,15 @@ def test_an_expired_statement_makes_the_panel_unknown_with_a_short_reason(
 
 
 @pytest.mark.parametrize(
-    ("manifest", "result"),
-    [({"truncated": True}, {}), ({"total_chunk_count": 2}, {}), ({}, {"next_chunk_index": 1})],
+    ("manifest", "result", "said"),
+    [
+        ({"truncated": True}, {}, "more than one read holds"),
+        ({"total_chunk_count": 2}, {}, "1 of 2 chunks"),
+        ({}, {"next_chunk_index": 1}, "chunk 1 of its result could not be read"),
+    ],
 )
-def test_a_result_the_api_says_is_cut_shows_no_figure(
-    portal_costs_panel_project: Path, manifest: dict[str, Any], result: dict[str, Any]
+def test_a_result_that_cannot_be_read_whole_shows_no_figure(
+    portal_costs_panel_project: Path, manifest: dict[str, Any], result: dict[str, Any], said: str
 ) -> None:
     response = SimpleNamespace(
         statement_id="s1",
@@ -357,7 +361,7 @@ def test_a_result_the_api_says_is_cut_shows_no_figure(
         return built
 
     panel = Costs(lambda _profile: client, sdk=True, now=lambda: NOW, runner=runner)
-    with pytest.raises(MonitorError, match="more than one read holds"):
+    with pytest.raises(MonitorError, match=said):
         panel.summary(_ctx(portal_costs_panel_project))
 
 
