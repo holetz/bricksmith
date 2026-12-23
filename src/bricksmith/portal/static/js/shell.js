@@ -149,18 +149,44 @@ const DOT = { critical: "dot-critical", attention: "dot-accent", running: "dot-a
 
 function NoticesMenu({ close }) {
   const inbox = useResource("/api/inbox", 0);
-  const items = inbox.data ? inbox.data.items : [];
+  const { items, unread } = inbox.data || { items: [], unread: [] };
   return html`<div class="top-menu" data-test="notices-menu"><strong class="menu-title">Notices</strong>
     ${!inbox.data ? html`<p role="status">${inbox.error ? inbox.error.message : "Reading what waits…"}</p>`
       : items.length ? items.slice(0, 6).map((i) => html`<a href=${i.href || link(i.panel)} onClick=${close} key=${i.panel + "/" + i.id}>
         <span class=${"dot " + (DOT[i.state] || "")} aria-hidden="true"></span>
         <span class="menu-text"><strong>${i.title}</strong><span>${i.kind ? i.kind.replaceAll("-", " ") : i.state}</span></span>
-        <span class="menu-age">${ago(i.since)}</span></a>`) : html`<p>Nothing waits for you.</p>`}
-    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>See everything that waits (${items.length})</a>` : null}</div>`;
+        <span class="menu-age">${ago(i.since)}</span></a>`) : unread.length ? null : html`<p>Nothing waits for you.</p>`}
+    ${unread.map((u) => html`<p key=${u.panel} data-test="notices-unread"><strong>${u.title}</strong> could not be read: ${u.reason}</p>`)}
+    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>${unread.length ? "See everything that was read" : "See everything that waits"} (${items.length})</a>` : null}</div>`;
+}
+
+// Home only merges the other panels, so while one of them is unread its own state is not known either.
+function honest(data) {
+  if (!data || !data.panels.some((p) => p.summary.unread)) return data;
+  return { ...data, panels: data.panels.map((p) => (p.id === "home" ? { ...p, summary: { ...p.summary, state: "unknown" } } : p)) };
+}
+
+// What the bell knows from the panels' summaries: the items waiting, the panels that failed and those still loading.
+// `trouble` says why the list itself is not the current one.
+function bellWords(panels, trouble) {
+  const waiting = panels.reduce((n, p) => n + p.summary.waiting, 0);
+  const unread = panels.filter((p) => p.summary.unread);
+  const failed = unread.filter((p) => !p.summary.pending).length;
+  const loading = unread.length - failed;
+  const partial = Boolean(unread.length || trouble);
+  const words = [
+    waiting ? `${partial ? "at least " : ""}${plural(waiting, "item")} waiting` : "",
+    failed ? `${plural(failed, "panel")} could not be read` : "",
+    loading ? `${plural(loading, "panel")} still loading` : "",
+    trouble,
+  ].filter(Boolean).join(", ") || "nothing waits";
+  const count = waiting > 99 ? "99+" : waiting ? `${waiting}${failed ? "+" : ""}` : failed ? "?" : "";
+  return { words, count };
 }
 
 // The count is the sum the panels' summaries already carry; the items are read only when the menu opens.
-function Notices({ waiting }) {
+function Notices({ panels, trouble }) {
+  const { words, count } = bellWords(panels, trouble);
   const [open, setOpen] = useState(false);
   const box = useRef(null);
   useEffect(() => {
@@ -173,8 +199,8 @@ function Notices({ waiting }) {
   }, [open]);
   return html`<div class="notices" ref=${box}>
     <button type="button" class="top-btn" aria-expanded=${open} onClick=${() => setOpen(!open)} data-test="notices"
-      aria-label=${waiting ? `Notices: ${plural(waiting, "item")} waiting` : "Notices: nothing waits"}>
-      <${Icon} name="bell" size=${18} />${waiting ? html`<span class="top-count">${waiting > 99 ? "99+" : waiting}</span>` : null}</button>
+      aria-label=${"Notices: " + words}>
+      <${Icon} name="bell" size=${18} />${count ? html`<span class="top-count">${count}</span>` : null}</button>
     ${open ? html`<${NoticesMenu} close=${() => setOpen(false)} />` : null}</div>`;
 }
 
@@ -290,7 +316,7 @@ function App() {
   const [updated, setUpdated] = useState(0);
   const panels = useResource("/api/panels", tick);
   usePendingReload(panels);
-  const data = panels.data;
+  const data = useMemo(() => honest(panels.data), [panels.data]);
   useEffect(() => {
     if (!data) return;
     setUpdated(Date.now());
@@ -337,7 +363,7 @@ function App() {
       <${Brand} brand=${data ? data.brand : null} />
       <div class="top-search"><button type="button" class="top-field" onClick=${() => setPalette(true)} data-test="open-palette"
         aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Search screens…</span><kbd>CTRL + K</kbd></button></div>
-      <${Notices} waiting=${list.reduce((n, p) => n + p.summary.waiting, 0)} />
+      <${Notices} panels=${list} trouble=${panels.error ? "the last read failed" : data ? "" : "not read yet"} />
       ${list.some((p) => p.id === "help") ? html`<a class="top-btn" href="#/help" aria-label="Help" title="Help and shortcuts"><${Icon} name="help" size=${18} /></a>` : null}
       <button type="button" class="top-btn" onClick=${toggle} data-test="theme" title=${theme === "dark" ? "Light theme" : "Dark theme"}
         aria-label=${theme === "dark" ? "Use the light theme" : "Use the dark theme"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>

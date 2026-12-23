@@ -468,6 +468,16 @@ export function Behind({ resources }) {
     <button type="button" class="btn btn-small" onClick=${() => failed.forEach((r) => r.reload())}>Read again</button></div>`;
 }
 
+// The sources that did not answer while others did: `items` is [{title, reason, href?}] and `what` their noun. What was
+// read stays on screen below it; nothing beside it may say "none".
+export function Unread({ items, what = "source", retry }) {
+  if (!items.length) return null;
+  return html`<div class="notice" role="status" data-test="unread">
+    <div class="notice-text"><strong>${plural(items.length, what)} could not be read. What is missing is not known.</strong>
+      <ul>${items.map((i) => html`<li key=${i.title}>${i.href ? html`<a href=${i.href}>${i.title}</a>` : html`<b>${i.title}</b>`}: ${i.reason}</li>`)}</ul></div>
+    ${retry ? html`<button type="button" class="btn btn-small" onClick=${retry}>Read again</button>` : null}</div>`;
+}
+
 // A figure over part of the data is a floor; a floor of none says nothing, so it is null.
 export function atLeast(n, partial) {
   if (!partial) return n;
