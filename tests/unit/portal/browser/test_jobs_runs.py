@@ -140,7 +140,8 @@ def test_the_jobs_screen_shows_jobs_runs_schedules_failures_source_and_cli(page:
     daily = page.page.locator("[data-job='1']")
     assert daily.locator("td").nth(1).inner_text().split()[-1] == "failed"
     expect(daily.locator("[data-test=next-run]")).to_have_text("2026-03-05 09:30 UTC", use_inner_text=True)
-    expect(daily.locator("svg.bars")).to_have_attribute("aria-label", re.compile(r"recent runs?, oldest first: .*failed"))
+    words = re.compile(r"recent runs?, oldest first: .*failed")
+    expect(daily.locator("svg.bars")).to_have_attribute("aria-label", words)
     expect(page.page.locator("[data-job='2'] [data-test=next-run]")).to_have_text("paused", use_inner_text=True)
     detail = page.page.locator("[data-test=detail]")  # the job with a failure of the last day is chosen first
     expect(detail).to_have_attribute("data-detail", "1")
