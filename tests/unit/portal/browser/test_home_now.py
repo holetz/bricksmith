@@ -334,3 +334,17 @@ def test_a_wrong_setting_is_not_said_to_be_missing_and_its_value_is_not_repeated
 def test_without_a_name_the_greeting_has_none(opened: Opened) -> None:
     page, _ = opened(before=lambda h: setattr(h.front, "local", Identity("ana@example.com")))
     expect(_card(page, "greeting")).to_have_text("Good morning")
+
+
+def test_blocks_that_cannot_be_loaded_say_so_and_blocks_on_screen_stay(opened: Opened) -> None:
+    page, _ = opened(_busy)
+    expect(_card(page, "next").locator("li")).to_have_count(2)
+    page.page.route("**/api/panels/home/now", lambda route: route.abort())
+    page.page.evaluate("() => window.dispatchEvent(new Event('portal-read-again'))")
+    expect(page.page.locator("[data-test=home]")).to_contain_text("The last read failed, so what is shown may be out")
+    expect(_card(page, "next").locator("li")).to_have_count(2)
+    expect(_card(page, "events").locator("li")).to_have_count(4)
+    page.page.reload()
+    for name, title in (("next-runs", "Jobs"), ("today-notes", "Runs"), ("health", "Stability")):
+        expect(_card(page, name)).to_contain_text(f"The last answer of {title} could not be loaded.")
+    expect(_card(page, "today")).not_to_contain_text("Nothing started")
