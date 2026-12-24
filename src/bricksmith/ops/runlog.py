@@ -121,7 +121,8 @@ class RunLogSink:
 class Stint:
     """The time one process held a task; ``finished`` and ``state`` are empty until the log says how it ended.
 
-    They stay empty when another process took the task over: when the first one stopped is not recorded.
+    They stay empty when another process took the task over, or the same one started it afresh with no end logged in
+    between: when the first attempt stopped is not recorded.
     """
 
     process: str
@@ -229,9 +230,14 @@ def _task(run: RunRecord, data: Mapping[str, Any]) -> TaskRecord:
     return run.tasks[task_id]
 
 
-def _hold(task: TaskRecord, process: str, time: str) -> None:
-    """Open a stint of ``process`` on the task; another attempt on the same process goes on with the open one."""
-    if process and not (task.stints and task.stints[-1].process == process and not task.stints[-1].finished):
+def _hold(task: TaskRecord, process: str, time: str, *, afresh: bool) -> None:
+    """Open a stint of ``process`` on the task; a retry on the same process goes on with the open one.
+
+    ``afresh`` marks a first attempt: a queue worker counts from one again on each claim, so an open stint of its own is
+    an attempt that ended (a timeout, say) with no line in the log.
+    """
+    last = task.stints[-1] if task.stints else None
+    if process and (afresh or last is None or last.process != process or last.finished):
         task.stints.append(Stint(process, time))
 
 
@@ -239,7 +245,8 @@ def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any],
     """Record one attempt of a task: its first start and process, the stint and the attempt's number."""
     if isinstance(fields.get("process"), str):
         task.process = task.process if task.started else fields["process"]
-        _hold(task, fields["process"], time)
+        first = data.get("kind") == TASK_STARTED and int(data.get("attempt") or 0) <= 1
+        _hold(task, fields["process"], time, afresh=first)
     task.started = task.started or time
     task.state = RUNNING
     task.attempts = max(task.attempts, int(data.get("attempt") or 0))

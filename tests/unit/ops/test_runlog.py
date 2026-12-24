@@ -172,3 +172,17 @@ def test_a_task_keeps_a_stint_per_process_and_a_worker_its_class() -> None:
     ]  # fmt: skip
     assert (run.tasks["a"].process, run.tasks["b"].stints) == ("shed-7", [])
     assert (run.worker_classes("shed-7"), run.worker_classes("shed-71"), run.worker_classes("x")) == (["large"], [], [])
+
+
+def test_a_first_attempt_again_on_the_same_process_opens_a_new_stint() -> None:
+    import io  # noqa: PLC0415
+
+    stream = io.StringIO()
+    events = RunEvents(JsonLinesSink(stream), "fp", run_id="q", clock=_clock(datetime(2026, 1, 1, tzinfo=UTC)))
+    for attempt in (1, 2, 1):  # a retry, then the claim that follows an attempt whose end was never logged
+        events.emit(TASK_STARTED, task_id="a", attempt=attempt, fields={"process": "shed-7"})
+    events.emit(TASK_FINISHED, task_id="a", attempt=1, state="succeeded", seconds=1.0)
+    at = "2026-01-01T00:00:0{}.000+00:00".format
+    assert parse_runs(stream.getvalue().splitlines()).runs[0].tasks["a"].stints == [
+        Stint("shed-7", at(0)), Stint("shed-7", at(2), at(3), "succeeded"),
+    ]  # fmt: skip

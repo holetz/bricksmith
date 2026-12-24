@@ -277,7 +277,7 @@ def test_two_workers_get_a_lane_each_with_their_class_and_idle_time(tmp_path: Pa
         _done(90, "c", "failed"),
     ])  # fmt: skip
     found = _at(120 / 3600).read_run(_ctx(tmp_path), {})["lanes"]
-    assert found == {"unplaced": 0, "rows": [
+    assert found == {"unplaced": 0, "untimed": 0, "rows": [
         {"process": "shed-1", "worker_class": "small", "tracks": 1, "idle": 30.0, "tasks": [
             {"id": "a", "state": "succeeded", "start": 10.0, "end": 40.0, "track": 0},
             {"id": "c", "state": "failed", "start": 70.0, "end": 90.0, "track": 0},
@@ -312,8 +312,8 @@ def test_a_task_taken_over_is_on_both_lanes_and_a_task_with_no_process_on_none(t
 
 def test_a_run_with_no_process_and_a_trace_file_have_no_lane(portal_runs_project: Path) -> None:
     panel, ctx = _at(0.5), _ctx(portal_runs_project)
-    assert panel.read_run(ctx, {"run_id": "r2"})["lanes"] == {"rows": [], "unplaced": 2}
-    assert panel.read_run(ctx, {"run_id": "q7"})["lanes"] == {"rows": [], "unplaced": 0}
+    assert panel.read_run(ctx, {"run_id": "r2"})["lanes"] == {"rows": [], "unplaced": 2, "untimed": 0}
+    assert panel.read_run(ctx, {"run_id": "q7"})["lanes"] == {"rows": [], "unplaced": 0, "untimed": 0}
 
 
 def test_a_task_an_ended_run_left_open_is_not_drawn_as_running(tmp_path: Path) -> None:
@@ -322,3 +322,35 @@ def test_a_task_an_ended_run_left_open_is_not_drawn_as_running(tmp_path: Path) -
     ])  # fmt: skip
     [lane] = _at(1).read_run(_ctx(tmp_path), {})["lanes"]["rows"]
     assert lane["tasks"] == [{"id": "a", "state": "no-end", "start": 0.0, "end": 90.0, "track": 0}]
+
+
+def test_a_wait_after_an_attempt_with_no_end_is_not_counted_as_work(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w5", START, [
+        (0, RUN_STARTED, {}), _held(0, "b", "shed-1"), _done(10, "b"), _held(20, "a", "shed-1"),
+        _held(320, "a", "shed-1"), _done(350, "a"),
+    ])  # fmt: skip
+    [lane] = _at(1).read_run(_ctx(tmp_path), {})["lanes"]["rows"]
+    assert [(t["id"], t["state"], t["start"], t["end"]) for t in lane["tasks"]] == [
+        ("b", "succeeded", 0.0, 10.0), ("a", "claimed-again", 20.0, 320.0), ("a", "succeeded", 320.0, 350.0),
+    ]  # fmt: skip
+
+
+def test_a_wait_after_a_logged_timeout_is_idle_time(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w6", START, [
+        (0, RUN_STARTED, {}), _held(0, "a", "shed-1"), _done(20, "a", "failed"), _held(320, "a", "shed-1"),
+        _done(350, "a"),
+    ])  # fmt: skip
+    [lane] = _at(1).read_run(_ctx(tmp_path), {})["lanes"]["rows"]
+    assert (lane["idle"], [t["state"] for t in lane["tasks"]]) == (300.0, ["failed", "succeeded"])
+
+
+def test_a_task_whose_time_cannot_be_read_is_not_said_to_have_no_worker(tmp_path: Path) -> None:
+    _events(RunLogSink.for_project(tmp_path), "w7", START, [
+        (0, RUN_STARTED, {}), _held(10, "a", "shed-1"), _done(20, "a"), _held(30, "b", "shed-1"), _done(40, "b"),
+        _done(50, "c"),
+    ])  # fmt: skip
+    log = RunLogSink.for_project(tmp_path).path
+    log.write_text(log.read_text(encoding="utf-8").replace("2026-03-04T08:00:30.000+00:00", "half past"), "utf-8")
+    found = _at(1).read_run(_ctx(tmp_path), {})["lanes"]
+    assert (found["untimed"], found["unplaced"]) == (1, 1)  # b has no start; c ended and its start was never logged
+    assert [t["id"] for t in found["rows"][0]["tasks"]] == ["a"]

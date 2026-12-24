@@ -43,6 +43,8 @@ STUCK_FLOOR = timedelta(hours=1)
 RECENT = timedelta(hours=24)
 #: The state of a task on the lane of a worker that lost it to another one.
 TAKEN_OVER = "taken-over"
+#: The state of an attempt with no end in the log, on the lane of the worker that then started the task afresh.
+CLAIMED_AGAIN = "claimed-again"
 #: The state of a task that a run which ended left with no end in the log.
 NO_END = "no-end"
 #: The plan of a trace file: the edges it holds.
@@ -141,30 +143,34 @@ def _lanes(entry: Entry, elapsed: float | None) -> dict[str, Any]:
     """Return one lane per process that ran a task: its class, its tasks in order and its idle seconds between them.
 
     Tasks that overlap on one process sit on different ``track``s of its lane. A task another process took over ends
-    where that one started it (``taken-over``: when the first one stopped is not recorded), and one that an ended run
-    left without an end goes to the end of the run (``no-end``). ``unplaced`` counts the tasks that started with no
-    process, or at a time nobody can read.
+    where that one started it (``taken-over``: when the first one stopped is not recorded), an attempt with no end ends
+    where the same process started the task afresh (``claimed-again``), and one that an ended run left without an end
+    goes to the end of the run (``no-end``). ``unplaced`` counts the tasks that started with no process in the log, and
+    ``untimed`` the ones that name it and have a time nobody can read.
     """
     record, origin = entry.record, _instant(entry.started)
     if record is None:
-        return {"rows": [], "unplaced": 0}
+        return {"rows": [], "unplaced": 0, "untimed": 0}
     held: dict[str, list[dict[str, Any]]] = {}
-    unplaced = {t.task_id for t in record.tasks.values() if t.started and not t.stints}
+    unplaced = sum(bool(t.started or t.attempts) and not t.stints for t in record.tasks.values())
+    untimed: set[str] = set()
     for task in record.tasks.values():
         starts = [_since(origin, stint.started) for stint in task.stints]
         for n, (stint, start) in enumerate(zip(task.stints, starts, strict=True)):
             last = n == len(starts) - 1
             end = _since(origin, stint.finished) if stint.finished else elapsed if last else starts[n + 1]
             if start is None or end is None:
-                unplaced.add(task.task_id)
+                untimed.add(task.task_id)
                 continue
             open_state = task.state if entry.state() == RUNNING else NO_END
-            state = stint.state or (open_state if last else TAKEN_OVER)
+            again = CLAIMED_AGAIN if not last and task.stints[n + 1].process == stint.process else TAKEN_OVER
+            state = stint.state or (open_state if last else again)
             held.setdefault(stint.process, []).append(
                 {"id": task.task_id, "state": state, "start": start, "end": max(start, end)}
             )
     rows = [_lane(process, tasks, record.worker_classes(process)) for process, tasks in held.items()]
-    return {"rows": sorted(rows, key=lambda r: (r["tasks"][0]["start"], r["process"])), "unplaced": len(unplaced)}
+    rows.sort(key=lambda r: (r["tasks"][0]["start"], r["process"]))
+    return {"rows": rows, "unplaced": unplaced, "untimed": len(untimed)}
 
 
 def _since(origin: datetime | None, when: str) -> float | None:

@@ -22,10 +22,11 @@ const WORDS = {
 };
 // The fill of a task's bar: the kit's class in the legend, the same token on the canvas.
 const FILL = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent", blocked: "fill-attention" };
-const LANE_FILL = { ...FILL, "taken-over": "fill-outline", "no-end": "fill-outline" };
-// The words of the two states only a lane has: the end of the task there is not in the log.
+const LANE_FILL = { ...FILL, "taken-over": "fill-outline", "claimed-again": "fill-outline", "no-end": "fill-outline" };
+// The words of the states only a lane has: the end of the task there is not in the log.
 const LANE_WORDS = {
   "taken-over": "taken over by another worker; when it stopped is not recorded",
+  "claimed-again": "started again by the same worker; when the first attempt stopped is not recorded",
   "no-end": "no end in the log; drawn to the end of the run",
 };
 const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };
@@ -121,7 +122,7 @@ const TICKS = [0, 1, 2, 3, 4, 5, 6];
 
 // One lane per process that ran a task: its class, its tasks in order and its idle time between them.
 function Lanes({ run }) {
-  const { rows, unplaced } = run.lanes;
+  const { rows, unplaced, untimed } = run.lanes;
   const end = Math.max(1, run.elapsed ?? 0, ...rows.flatMap((lane) => lane.tasks.map((t) => t.end)));
   const said = (t) => `${t.id} ${t.state.replace("-", " ")}, ${seconds(t.start)} to ${t.state === "running" ? "now" : seconds(t.end)}`;
   return html`<div class="lanes" data-test="lanes">
@@ -134,13 +135,14 @@ function Lanes({ run }) {
         <rect class="lane-bed" width="100%" height=${lane.tracks * 26} rx="4" />
         ${lane.tasks.map((t) => html`<rect class=${`lane-task ${LANE_FILL[t.state] || "fill-neutral"}`} data-lane-task=${t.id} data-state=${t.state}
           x=${`${(t.start / end) * 100}%`} y=${t.track * 26 + 3} width=${`${Math.max(0.3, ((t.end - t.start) / end) * 100)}%`} height="20" rx="3"><title>${said(t)}</title></rect>`)}</svg>
-      <span class="lane-idle"><span class="sr-only">Idle between tasks: </span><span data-test="idle">${idleWords(lane, unplaced)}</span></span></div>`)}
+      <span class="lane-idle"><span class="sr-only">Idle between tasks: </span><span data-test="idle">${idleWords(lane, unplaced + untimed)}</span></span></div>`)}
   </div>`;
 }
 
 // Why a run has no view by worker.
 function noLanes(run) {
   if (run.origin !== "run log") return "A trace file does not name the worker of a task, so there is no view by worker.";
+  if (run.lanes.untimed) return "The log names a worker and no time that can be read for its tasks, so there is no view by worker.";
   return run.lanes.unplaced ? "The log does not name the worker of any task of this run, so there is no view by worker."
     : "No task of this run has started, so there is no view by worker.";
 }
@@ -148,7 +150,7 @@ function noLanes(run) {
 // The timeline of the run: by worker when the log names them, or the plan against what happened.
 function TimelineCard({ run, looking }) {
   const [picked, setPicked] = useState("");
-  const { rows, unplaced } = run.lanes;
+  const { rows, unplaced, untimed } = run.lanes;
   const byWorker = rows.length > 0 && picked !== "plan";
   const states = byWorker ? rows.flatMap((lane) => lane.tasks.map((t) => t.state))
     : run.trace.tasks.filter((t) => t.actual_start !== null).map((t) => t.state);
@@ -162,10 +164,11 @@ function TimelineCard({ run, looking }) {
       ${byWorker ? html`<${Lanes} run=${run} />` : html`<${Timeline} run=${run} />`}
       <${Legend} data-test="timeline-legend" items=${byWorker ? drawn : [outline, ...drawn]} />
       ${rows.length ? null : html`<p class="note" data-test="no-lanes">${noLanes(run)}</p>`}
-      ${byWorker && unplaced ? html`<p class="note" data-test="unplaced">${plural(unplaced, "task")} started with no worker in the log, so not every task is on a lane.</p>` : null}<//>`;
+      ${byWorker && unplaced ? html`<p class="note" data-test="unplaced">${plural(unplaced, "task")} started with no worker in the log, so not every task is on a lane.</p>` : null}
+      ${byWorker && untimed ? html`<p class="note" data-test="untimed">${plural(untimed, "task")} ${untimed === 1 ? "has" : "have"} a time in the log that cannot be read, so not every task is whole on a lane.</p>` : null}<//>`;
 }
 
-// The idle time of a lane: a ceiling when a task with no worker may have run in it, a floor when a task has no known end.
+// The idle time of a lane: a ceiling when a task that is on no lane may have run in it, a floor when one has no known end.
 function idleWords(lane, unplaced) {
   const lost = lane.tasks.some((t) => t.state in LANE_WORDS);
   if (lost && (unplaced || !lane.idle)) return "not known";

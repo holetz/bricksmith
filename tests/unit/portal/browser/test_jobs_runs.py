@@ -687,3 +687,46 @@ def test_a_task_with_no_end_in_an_ended_run_is_an_outline_and_leaves_the_idle_ti
     expect(card.locator("[data-lane-task=a]")).to_have_class(re.compile("fill-outline"))
     expect(card.locator("[data-test=timeline-legend]")).to_have_text("no end in the log; drawn to the end of the run")
     expect(card.locator("[data-test=idle]")).to_have_text("not known")
+
+
+def test_a_task_started_again_by_its_worker_and_one_with_an_unreadable_time_say_so(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    project = jobs_runs_served.project
+    steps = [
+        began(0, "b", "shed-1"), ended(10, "b", 10.0), began(20, "a", "shed-1"), began(320, "a", "shed-1"),
+        ended(350, "a", 30.0), (350, RUN_FINISHED, {"state": "succeeded"}),
+    ]  # fmt: skip
+    log_run(project, "w5", "", steps, start=START + timedelta(hours=1))
+    page.sign_in("#/runs/w5")
+    card = page.page.locator("[data-test=timeline-card]")
+    expect(card.locator("[data-test=timeline-legend]")).to_contain_text(
+        "started again by the same worker; when the first attempt stopped is not recorded"
+    )
+    expect(card.locator("[data-lane-task=a]").first).to_have_class(re.compile("fill-outline"))
+    expect(card.locator("[data-test=idle]")).to_have_text("at least 10s")
+    page.shot("runs-workers-again")
+    log = project / ".bricksmith" / "runlog" / "events.jsonl"
+    text = log.read_text(encoding="utf-8")
+    log.write_text(
+        text.replace((START + timedelta(hours=1)).strftime("%Y-%m-%dT%H:%M:10.000+00:00"), "half past"), "utf-8"
+    )
+    page.page.click("[data-test=refresh]")
+    expect(card.locator("[data-test=untimed]")).to_have_text(
+        "1 task has a time in the log that cannot be read, so not every task is whole on a lane."
+    )
+    expect(card.locator("[data-test=unplaced]")).to_have_count(0)
+    assert page.console == []
+
+
+def test_a_run_whose_times_cannot_be_read_does_not_say_that_no_worker_is_named(
+    page: Page, jobs_runs_served: Portal
+) -> None:
+    log_run(jobs_runs_served.project, "w8", "", [began(5, "a", "shed-1")], start=START + timedelta(hours=1))
+    log = jobs_runs_served.project / ".bricksmith" / "runlog" / "events.jsonl"
+    at = (START + timedelta(hours=1, seconds=5)).isoformat(timespec="milliseconds")
+    log.write_text(log.read_text(encoding="utf-8").replace(at, "half past"), encoding="utf-8")
+    page.sign_in("#/runs/w8")
+    expect(page.page.locator("[data-test=no-lanes]")).to_have_text(
+        "The log names a worker and no time that can be read for its tasks, so there is no view by worker."
+    )
