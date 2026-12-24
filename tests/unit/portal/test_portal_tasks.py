@@ -49,10 +49,11 @@ def _specs() -> list[SpecSummary]:
     return [
         SpecSummary("10", "Portal epic", stage="executing", is_epic=True, rank=1),
         SpecSummary("11", "Board screen", stage="executing", rank=2, complexity="high", assignee="ana",
-                    tags=("portal", "ui"), epic="10", records=("spec:approved",), claim="host-a"),
+                    tags=("portal", "ui"), epic="10", records=("spec:approved",), claim="host-a", age_days=3, checked=1,
+                    total=2, blocked=0),
         SpecSummary("12", "Spec view", stage="ready", rank=3, complexity="medium", tags=("portal",), epic="10"),
         SpecSummary("13", "Epic view", stage="ready", rank=4, epic="10"),
-        SpecSummary("14", "Stuck refactor", stage="blocked", rank=5),
+        SpecSummary("14", "Stuck refactor", stage="blocked", rank=5, age_days=0, checked=1, total=3, blocked=1),
         SpecSummary("15", "Fresh idea", stage="captured", rank=None),
         SpecSummary("16", "Odd stage", stage="reviewing", rank=6),
         SpecSummary("9", "Shipped", phase="archive", stage="archive", rank=None),
@@ -85,7 +86,10 @@ class FakeWork:
         return SpecDetail(
             summary=row,
             sections={"Problem": "filled", "Design": "filled", "Risks": "absent", "Discoveries": "filled"},
-            tasks=(Task(checked=True, text="1.1 first"), Task(checked=False, text="1.2 second")),
+            tasks=(
+                Task(checked=True, text="1.1 first", commit="0123456789abcdef"),
+                Task(checked=False, text="1.2 second"),
+            ),
             ready=row.stage == "ready",
             missing=() if row.stage == "ready" else ("Risks",),
             approved="spec:approved" in row.records,
@@ -104,7 +108,8 @@ class FakeWork:
         if spec_id != "10":
             raise WorkError("work-not-epic", f"spec {spec_id} lists no members")
         members = (
-            EpicMember("S1", "Board screen", spec="11", group=1, status="open", stage="executing"),
+            EpicMember("S1", "Board screen", spec="11", group=1, status="open", stage="executing", checked=1, total=2,
+                       age_days=3),
             EpicMember("S2", "Spec view", spec="12", group=1, status="open", stage="ready"),
             EpicMember("S3", "Epic view", spec="13", group=2, status="open", stage="ready", after=("S1", "S2"),
                        waiting_on=("S1",)),
@@ -120,6 +125,9 @@ class FakeWork:
     def waiting(self) -> list[WaitingItem]:
         return [WaitingItem("12", "approval", "ready and not approved"),
                 WaitingItem("14", "decision", "blocked and needs a decision")]  # fmt: skip
+
+    def tasks_of(self, spec_ids: list[str]) -> dict[str, dict[str, int] | None]:
+        return dict.fromkeys(spec_ids)
 
     def activity(self) -> list[Any]:
         return []
@@ -211,8 +219,8 @@ def test_the_board_groups_open_specs_by_stage_in_rank_order(tmp_path: Path, port
     assert board_card == {
         "id": "11", "title": "Board screen", "stage": "executing", "rank": 2, "complexity": "high", "epic": "10",
         "assignee": "ana", "tags": ["portal", "ui"], "claimed": "host-a", "blocked": False, "waiting_on": [],
-        "approved": True, "waits": None, "age_days": None, "started": True, "progress": None, "blocked_tasks": None,
-        "tasks_unread": "",
+        "approved": True, "waits": None, "age_days": 3, "started": True, "progress": {"done": 1, "total": 2},
+        "blocked_tasks": 0, "tasks_unread": "",
     }  # fmt: skip
     assert board["columns"][6]["cards"][0]["blocked"] is True
     waits = {card["id"]: card["waits"] for c in board["columns"] for card in c["cards"] if card["waits"]}
@@ -269,7 +277,10 @@ def test_the_spec_read_carries_sections_tasks_discoveries_decisions_records_and_
     assert [s["heading"] for s in spec["sections"]] == ["Problem", "Design", "Risks"]
     assert spec["sections"][0]["body"].startswith("The **board**")
     assert spec["sections"][2] == {"heading": "Risks", "state": "absent", "body": ""}
-    assert spec["tasks"] == [{"checked": True, "text": "1.1 first"}, {"checked": False, "text": "1.2 second"}]
+    assert spec["tasks"] == [
+        {"checked": True, "text": "1.1 first", "commit": "0123456789abcdef"},
+        {"checked": False, "text": "1.2 second"},
+    ]
     assert spec["discoveries"] == ["found a flaky read"]
     assert spec["decisions"] == ["keep rank-only drags — the epic says so"]
     assert spec["links"] == {"branch": "plan/12-x", "base": "main", "pr": "https://example.invalid/pull/7",

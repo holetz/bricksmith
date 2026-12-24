@@ -2,10 +2,10 @@
 // member in focus at the side and the graph of what waits on what.
 import {
   html, useState, useRef, useLayoutEffect, useResource, ResourceView, PageHead, Card, Split, KpiRow, Kpi, SegBar, Table, Tag, CodeBlock, Behind,
-  plural, route,
+  plural, route, atLeast,
 } from "/static/js/kit.js";
 import { Markdown } from "./markdown.js";
-import { read, viewHref, StageTag, NotRead, capital } from "./detail.js";
+import { read, viewHref, StageTag, NotRead, capital, Progress, ageWord, ageTitle } from "./detail.js";
 
 export function EpicsView({ panel, tick }) {
   const epics = useResource(read("epics"), tick);
@@ -51,13 +51,26 @@ function MemberTag({ m }) {
   return html`<${StageTag} stage=${m.stage || m.status} />`;
 }
 
+// The member's own boxes: a member that left the work, or was not read, says that instead of a figure.
+function MemberProgress({ m }) {
+  if (m.kind === "unread" || m.tasks_unread) return html`<span class="note" data-test="tasks-not-read" title=${m.tasks_unread || undefined}>not read</span>`;
+  if (m.total === null || m.total === undefined) return html`<span class="note">—</span>`;
+  return html`<${Progress} done=${m.checked} total=${m.total} stuck=${m.blocked} />`;
+}
+
+// Only an open spec has an age: a closed one, and one not read, show a dash.
+function MemberAge({ m }) {
+  return m.age_days === null || m.age_days === undefined ? html`<span class="note" data-test="member-age">—</span>`
+    : html`<span class="note" data-test="member-age" title=${ageTitle(m.age_days)}>${ageWord(m.age_days)}</span>`;
+}
+
 function Wave({ wave, open, toggle, focus, setFocus }) {
   const done = wave.members.filter((m) => m.done).length;
   const parts = partsOf(wave.members);
   const listed = partOf(wave.members).length, dropped = wave.members.length - listed;
   const rest = [...parts.filter(([, n, word]) => n && word !== "done").map(([, n, word]) => `${n} ${word}`),
     ...(dropped ? [`${dropped} dropped`] : [])].join(" · ");
-  return html`<tbody data-wave=${wave.n}><tr class="wave"><th colspan="5" scope="rowgroup"><button type="button" aria-expanded=${open} onClick=${toggle}>
+  return html`<tbody data-wave=${wave.n}><tr class="wave"><th colspan="7" scope="rowgroup"><button type="button" aria-expanded=${open} onClick=${toggle}>
       <span class="caret" aria-hidden="true">${open ? "▾" : "▸"}</span>
       <span class="wave-name"><span>${wave.n ? `WAVE ${two(wave.n)}` : "NO WAVE"}</span><strong>${wave.title}</strong></span>
       <span class="wave-bar"><${SegBar} parts=${parts} height=${6} /><span>${done} of ${plural(listed, "spec")}</span></span>
@@ -66,6 +79,8 @@ function Wave({ wave, open, toggle, focus, setFocus }) {
       <td>${m.spec ? html`<a href=${viewHref("spec:" + m.spec)} aria-label=${`Open #${m.spec}`}><code>${m.spec}</code></a>` : html`<code>${m.label}</code>`}</td>
       <td><button type="button" class="member-pick" aria-pressed=${m.label === focus} title=${m.title} onClick=${() => setFocus(m.label)}>${m.title}</button></td>
       <td data-test="member-state"><${MemberTag} m=${m} /></td>
+      <td><${MemberProgress} m=${m} /></td>
+      <td><${MemberAge} m=${m} /></td>
       <td class="member-after">${m.waiting_on.length ? html`<span class="ink-critical" data-test="member-waits">waits on ${m.waiting_on.join(", ")}</span>`
         : m.after.length ? `after ${m.after.join(", ")}` : ""}</td>
       <td>${m.waits ? html`<${Tag} tone="strong">Decide<//>` : html`<span class="note">${m.label}</span>`}</td></tr>`) : null}</tbody>`;
@@ -78,8 +93,8 @@ function Members({ waves, focus, setFocus }) {
       <button type="button" class="btn btn-small" onClick=${() => setClosed([])}>Expand all</button>
       <button type="button" class="btn btn-small" onClick=${() => setClosed(waves.map((w) => w.n))}>Collapse all</button></span>`}>
     <div class="scroll-x"><table class="members"><caption class="sr-only">The specs of this epic by wave</caption>
-      <colgroup><col class="col-id" /><col /><col class="col-state" /><col class="col-after" /><col class="col-mark" /></colgroup>
-      <thead><tr>${["Spec", "Title", "State", "Depends on", "Waits for you"].map((h) => html`<th scope="col"><span class="sr-only">${h}</span></th>`)}</tr></thead>
+      <colgroup><col class="col-id" /><col /><col class="col-state" /><col class="col-progress" /><col class="col-age" /><col class="col-after" /><col class="col-mark" /></colgroup>
+      <thead><tr>${["Spec", "Title", "State", "Tasks done", "Age", "Depends on", "Waits for you"].map((h) => html`<th scope="col"><span class="sr-only">${h}</span></th>`)}</tr></thead>
       ${waves.map((w) => html`<${Wave} wave=${w} key=${w.n} open=${!closed.includes(w.n)} toggle=${() => toggle(w.n)} focus=${focus} setFocus=${setFocus} />`)}
     </table></div><//>`;
 }
@@ -94,7 +109,8 @@ function Focus({ member: m, wave, epic, gantt }) {
   const critical = epic.critical_path.includes(m.label);
   return html`<${Card} class="card member-detail" data-test="member-detail">
     <div><span class="kicker-quiet">${m.label} · ${wordOf(m) || capital(m.stage || m.status || "unknown")}</span><h2>${m.title}</h2>
-      <p class="note">${[m.spec ? `#${m.spec}` : "no spec yet", wave.title, critical ? "on the critical path" : ""].filter(Boolean).join(" · ")}</p></div>
+      <p class="note">${[m.spec ? `#${m.spec}` : "no spec yet", wave.title, critical ? "on the critical path" : ""].filter(Boolean).join(" · ")}</p>
+      ${m.total !== null && m.total !== undefined || m.tasks_unread ? html`<p class="member-figures" data-test="member-figures"><${MemberProgress} m=${m} /><${MemberAge} m=${m} /></p>` : null}</div>
     <${Linked} title="Depends on" members=${epic.members.filter((x) => m.after.includes(x.label))} empty="Nothing." />
     <${Linked} title="Unblocks" members=${epic.members.filter((x) => x.after.includes(m.label))} empty="Nothing waits on it." />
     ${m.waits ? html`<div class="member-decision"><strong>Waiting for you: ${m.waits.reason}</strong>
@@ -266,11 +282,12 @@ const blockedIn = (epic) => epic.members.filter((m) => kindOf(m) === "blocked").
 function Figures({ epic: e, waves, stale }) {
   const closed = waves.filter((w) => partOf(w.members).length && partOf(w.members).every((m) => m.done)).length;
   const waiting = e.members.filter((m) => m.waits);
-  const { done, total, ready } = e.progress;
+  const { done, total, ready, unchecked } = e.progress;
   const blocked = blockedIn(e);
+  const floor = atLeast(blocked, unchecked);
   return html`<${KpiRow} data-test="progress">
     <${Kpi} label="Specs done" value=${`${done} of ${total}`}><${SegBar} parts=${partsOf(e.members)} /><//>
-    <${Kpi} label="Waves done" value=${`${closed} of ${waves.length}`} text=${`${blocked} blocked · ${ready} ready to start`} />
+    <${Kpi} label="Waves done" value=${`${closed} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${ready} ready to start`} />
     ${e.critical_path.length ? html`<${Kpi} label="Critical path" value=${plural(e.critical_path.length, "spec")} text=${e.critical_path.join(" → ")} />` : null}
     <div class=${"kpi" + (waiting.length ? " kpi-waits" : "")} data-test="epic-waits"><span class="kpi-label">Waiting for you</span>
       <span class="kpi-value">${plural(waiting.length, "decision")}</span>

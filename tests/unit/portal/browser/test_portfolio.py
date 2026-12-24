@@ -509,3 +509,29 @@ def test_a_dropped_spec_is_counted_apart_and_one_not_read_is_said(portfolio_over
     page.shot("portfolio-dropped")
     _themes(page)
     assert page.console == []
+
+
+class Uncounted(FakeWork):
+    """A launcher that did not count the tasks: every open spec and member says why."""
+
+    def specs(self) -> list[SpecSummary]:
+        return [replace(s, tasks_unread="work-timeout: launcher exceeded 30s") for s in super().specs()]
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic(spec_id)
+        members = tuple(replace(m, tasks_unread="work-timeout: launcher exceeded 30s") for m in found.members)
+        return replace(found, members=members)
+
+
+def test_blocked_tasks_not_read_are_said_on_the_portfolio_and_the_gantt(
+    portfolio_over: Callable[..., Page],
+) -> None:
+    page = portfolio_over(Uncounted(), date(2025, 1, 15))
+    page.sign_in("#/portfolio")
+    expect(page.page.locator("[data-test=pf-figures]")).to_contain_text("blocked tasks of")
+    assert not re.search(r"on track|no spec at risk", page.page.locator("main").inner_text(), re.IGNORECASE)
+    page.shot("portfolio-tasks-unread")
+    page.page.goto(f"{page.portal.url}/#/portfolio/gantt")
+    expect(page.page.locator("[data-test=tasks-unread]")).to_contain_text("Which specs are blocked was not all read")
+    page.shot("gantt-tasks-unread")
+    assert page.console == []

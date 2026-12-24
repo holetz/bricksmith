@@ -583,7 +583,7 @@ def test_a_section_that_could_not_be_read_says_so_in_its_place_and_is_read_again
     expect(problem).to_contain_text("This section could not be read. launcher exceeded 30s")
     expect(problem).not_to_contain_text("Not written yet.")
     expect(page.page.locator("[data-heading=Design] [data-test=markdown]")).to_be_visible()  # the rest stays
-    expect(page.page.locator(".spec-figures dd")).to_have_text(["1/2", re.compile(r"^\d+$"), "—", "—"])
+    expect(page.page.locator(".spec-figures dd")).to_have_text(["1/2", re.compile(r"^\d+$"), "—", "—", "1"])
     page.shot("tasks-spec-unread")
     for theme in ("light", "dark"):
         page.page.evaluate("(t) => document.documentElement.setAttribute('data-theme', t)", theme)
@@ -632,4 +632,75 @@ def test_the_epic_view_keeps_a_dropped_spec_out_of_the_counts(page: Page) -> Non
     expect(page.page.locator("tr[data-member=S2] [data-test=member-state]")).to_have_text("Not read")
     expect(page.page.locator("[data-wave='1']").first).to_contain_text("1 dropped", use_inner_text=True)
     page.shot("tasks-epic-dropped")
+    assert page.console == []
+
+
+def test_a_card_says_its_age_and_how_far_it_got(page: Page) -> None:
+    page.sign_in("#/tasks")
+    card = page.page.locator("[data-test=card][data-id='11']")
+    expect(card.locator("[data-test=age]")).to_have_text("3 d", use_inner_text=True)
+    expect(card.locator("[data-test=task-progress]")).to_have_text("1/2", use_inner_text=True)
+    expect(card.locator("progress")).to_have_attribute("aria-label", "1 of 2 tasks done")
+    expect(page.page.locator("[data-test=card][data-id='14'] [data-test=age]")).to_have_text("today")
+    fresh = page.page.locator("[data-test=card][data-id='15']")
+    expect(fresh.locator("[data-test=age]")).to_have_text("age —")
+    expect(fresh.locator("[data-test=task-progress], [data-test=tasks-not-read]")).to_have_count(0)
+    page.shot("tasks-board-progress")
+    assert page.console == []
+
+
+def test_tasks_not_read_are_never_nothing_blocked(page: Page) -> None:
+    work = _work(page)
+    reason = "work-timeout: launcher exceeded 30s"
+    work.rows = [
+        replace(row, checked=None, total=None, blocked=None, tasks_unread=reason, stage=row.stage)
+        if row.phase == "plans"
+        else row
+        for row in work.rows
+    ]
+    work.waiting = list  # type: ignore[method-assign]
+    page.sign_in("#/tasks")
+    expect(page.page.locator("[data-test=tasks-unread]")).to_contain_text("Which of them are blocked is not known")
+    expect(page.page.locator("[data-test=card][data-id='11'] [data-test=tasks-not-read]")).to_be_visible()
+    bar = page.page.locator("[data-test=board-foot]")
+    expect(bar.locator("[data-count=waits]")).to_have_text("decisions wait for you: not known")
+    expect(bar.locator("[data-count=blocked]")).to_have_text("at least 1 blocked")  # the stage alone says one
+    page.shot("tasks-board-unread")
+    page.page.goto(f"{page.portal.url}/#/tasks/decide")
+    expect(page.page.locator("[data-test=tasks-unread]")).to_be_visible()
+    expect(page.page.locator(".screen")).to_contain_text("No spec that was read waits for a decision.")
+    expect(page.page.locator(".screen")).not_to_contain_text("Nothing waits for a decision")
+    page.shot("tasks-queue-unread")
+    assert page.console == []
+
+
+def test_the_spec_lists_its_commits_beside_the_tasks(page: Page) -> None:
+    page.sign_in("#/tasks/spec%3A12")
+    expect(page.page.locator("[data-test=commit]").first).to_have_text("0123456")
+    expect(page.page.locator("[data-test=commits-figure] dd").first).to_have_text("1")
+    expect(page.page.locator("a[data-test=commit]")).to_have_count(0)  # no origin: no link
+    page.shot("tasks-spec-commits")
+    assert page.console == []
+
+
+def test_commits_that_were_not_read_show_a_dash_and_why(page: Page) -> None:
+    work = _work(page)
+    real = work.spec
+    work.spec = lambda i: replace(  # type: ignore[method-assign]
+        real(i), commits_unread="the launcher does not send the commits of the tasks"
+    )
+    page.sign_in("#/tasks/spec%3A12")
+    expect(page.page.locator("[data-test=commits-figure] dd").first).to_have_text("—")
+    expect(page.page.locator("[data-test=not-read]").first).to_contain_text("does not send the commits")
+    page.shot("tasks-spec-commits-unread")
+    assert page.console == []
+
+
+def test_the_epic_shows_progress_and_age_of_each_member(page: Page) -> None:
+    page.sign_in("#/tasks/epic%3A10")
+    first = page.page.locator("tr[data-member=S1]")
+    expect(first.locator("[data-test=task-progress]")).to_have_text("1/2")
+    expect(first.locator("[data-test=member-age]")).to_have_text("3 d")
+    expect(page.page.locator("tr[data-member=S2] [data-test=member-age]")).to_have_text("—")
+    page.shot("tasks-epic-progress")
     assert page.console == []

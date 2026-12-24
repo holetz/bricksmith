@@ -5,9 +5,9 @@
 // A move changes rank only, after a confirm; a board that moved since it was loaded answers 409, shown and reloaded.
 import {
   html, useState, useEffect, useResource, ResourceView, PageHead, FilterBar, Segmented, Select, SearchField, Tag, Dialog, Notice, Behind,
-  plural, stylesheet,
+  plural, stylesheet, atLeast,
 } from "/static/js/kit.js";
-import { read, write, viewHref, capital, toNotice, Confirm, SpecView } from "/static/screens/tasks/detail.js";
+import { read, write, viewHref, capital, toNotice, Confirm, SpecView, Progress, TasksUnread, ageWord, ageTitle } from "/static/screens/tasks/detail.js";
 import { EpicsView, EpicView } from "/static/screens/tasks/epic.js";
 import { DecideView } from "/static/screens/tasks/decide.js";
 
@@ -25,14 +25,20 @@ function Card({ card, epic, index, count, writable, onMove, drag }) {
       onDrop=${(e) => { e.preventDefault(); drag.drop(card); }}>
     <div class="card-top"><code>${card.id}</code><span class="card-pills">
       ${card.waits ? html`<${Tag} tone="strong" data-test="waits" title=${card.waits.reason}>Decide<//>` : null}
-      ${card.blocked ? html`<${Tag} tone="critical" data-test="blocked">Blocked<//>` : null}
+      ${card.blocked ? html`<${Tag} tone="critical" data-test="blocked"
+        title=${card.blocked_tasks ? plural(card.blocked_tasks, "blocked task") : undefined}>Blocked<//>` : null}
       ${card.claimed ? html`<${Tag} tone="accent" data-test="claimed" title=${`claimed by ${card.claimed}`}>Agent active<//>` : null}</span></div>
     <a class="card-title" href=${viewHref("spec:" + card.id)} draggable="false">${card.title}</a>
     ${card.epic ? html`<span class="card-line">Epic · ${epic || "#" + card.epic}</span>` : null}
     ${card.tags.length ? html`<span class="card-tags">${card.tags.map((t) => html`<span>${t}</span>`)}</span>` : null}
+    ${!card.started ? null : card.progress ? html`<${Progress} ...${card.progress} stuck=${card.blocked} />`
+      : html`<span class="progress note" data-test="tasks-not-read">tasks not read</span>`}
     ${card.waiting_on.length ? html`<span class="card-note" data-test="waiting-on">waits on ${card.waiting_on.join(", ")}</span>` : null}
     <div class="card-foot"><span class="card-who"><strong>${card.assignee || "No assignee"}</strong>${card.claimed ? ` · ${card.claimed}` : ""}</span>
-      ${card.complexity ? html`<span title="complexity">${card.complexity}</span>` : null}</div>
+      <span class="card-when">${card.complexity ? html`<span title="complexity">${card.complexity}</span>` : null}
+        ${card.age_days === null || card.age_days === undefined
+          ? html`<span data-test="age" title="age not known: the source gave no creation day" aria-label="age not known">age —</span>`
+          : html`<span data-test="age" title=${ageTitle(card.age_days)}>${ageWord(card.age_days)}</span>`}</span></div>
     ${writable ? html`<div class="card-moves">
       <button type="button" class="btn" disabled=${index === 0} aria-label=${`Move #${card.id} up`}
         data-test="move-up" onClick=${() => onMove(card, -1)}>↑</button>
@@ -68,10 +74,16 @@ function columnsOf(data, group, keep, names) {
 }
 
 // What the bar at the foot counts, and the cards each count shows when it is pressed.
+// A count over tasks not all read is a floor; a floor of none says nothing, so it is said as not known.
+const floor = (n, partial, one, many) => {
+  const found = atLeast(n, partial);
+  return found === null ? `${many}: not known` : `${found} ${n === 1 ? one : many}`;
+};
+
 const COUNTS = [
-  ["waits", (n) => (n === 1 ? "1 decision waits for you" : `${n} decisions wait for you`), (c) => Boolean(c.waits), "specs waiting for a decision"],
+  ["waits", (n, partial) => floor(n, partial, "decision waits for you", "decisions wait for you"), (c) => Boolean(c.waits), "specs waiting for a decision"],
   ["claimed", (n) => plural(n, "active agent"), (c) => Boolean(c.claimed), "specs an agent is working on"],
-  ["blocked", (n) => `${n} blocked`, (c) => c.blocked, "blocked specs"],
+  ["blocked", (n, partial) => floor(n, partial, "blocked", "blocked"), (c) => c.blocked, "blocked specs"],
   ["executing", (n) => `${n} executing`, (c) => c.stage === "executing", "specs in execution"],
 ];
 
@@ -180,6 +192,7 @@ function Board({ panel, tick, create }) {
         ${d.writable ? html`<button type="button" class="btn primary" data-test="capture-open" onClick=${() => setCapturing(true)}>New task</button>` : null}
       <//>
       <${Notice} notice=${notice} onClose=${() => setNotice(null)} />
+      <${TasksUnread} missed=${d.tasks_unread} again=${board.again} />
       ${count ? html`<div class="filter-note" role="status" data-test="filter-note"><span>Showing <strong>${count[3]}</strong> · ${plural(shown.size, "card")}</span>
         <button type="button" class="btn btn-small" onClick=${() => setOnly("")}>Clear filter</button></div>` : null}
       ${columns.length ? html`<div class=${"columns" + (columns.length < 3 ? " columns-few" : "")}>${columns.map((column) => html`<section class="column"
@@ -195,7 +208,7 @@ function Board({ panel, tick, create }) {
   </div>
   ${data ? html`<div class="board-foot" role="group" aria-label="Board summary" data-test="board-foot">
     ${COUNTS.map(([id, say, test]) => html`<button type="button" data-count=${id} aria-pressed=${only === id}
-      onClick=${() => setOnly(only === id ? "" : id)}>${say(all.filter(test).length)}</button>`)}
+      onClick=${() => setOnly(only === id ? "" : id)}>${say(all.filter(test).length, Boolean(data.tasks_unread))}</button>`)}
     <span class="board-foot-end">${board.data && board.error ? html`<span data-test="foot-behind">Counts of the last read that answered</span>` : null}
       <span data-test="shown">${shown.size} of ${data.total} specs</span>
       ${data.writable ? null : html`<span data-test="read-only">Read-only: ${data.store}</span>`}

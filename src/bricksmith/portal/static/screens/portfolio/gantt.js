@@ -237,6 +237,7 @@ export function GanttView({ panel, view, tick, query, Source }) {
           onPick=${(zoom) => setFilters({ ...filters, zoom })} data-test="gantt-zoom" />
         <${Select} label="Epic" value=${filters.epic} onPick=${(epic) => setFilters({ ...filters, epic })}
           options=${d.epics.map((e) => [e.id, `#${e.id} ${e.title}`])} all="All" data-test="gantt-epic" /><//>
+      ${d.tasks_unread ? html`<p class="notice" role="status" data-test="tasks-unread">Which specs are blocked was not all read. ${d.tasks_unread}</p>` : null}
       ${d.unreadable.length ? html`<p class="notice notice-error" role="alert">Could not read ${d.unreadable.map((i) => "#" + i).join(", ")}: its specs are not grouped.</p>` : null}
       ${d.bars.length ? html`<${Calendar} data=${d} />
         <p class="note" data-test="critical-path">${d.critical_path.length ? `◆ Critical path: ${d.critical_path.map((i) => "#" + i).join(" → ")}` : "No critical path."}</p>
