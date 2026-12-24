@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.panel import InboxItem, Summary, WrongSetting
-from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -246,9 +245,9 @@ def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
         items.append(InboxItem(panel, "unread:alerts", title, "unknown", f"#/{panel}", "", "unread"))
     try:
         items.extend(_proposals(ctx, kind, panel))
-    except Exception as error:  # a failed read removes only its own part (read-outcomes.md)
-        LOG.warning("panel %s: the limit proposals could not be read", panel, exc_info=error)
-        title = f"{NAME[kind]}: limit proposals could not be read: {short_reason(error)}"
+    except Exception as error:  # noqa: BLE001 - the same, and the same words: the text of the error stays out
+        LOG.warning("panel %s: the limit proposals could not be read (%s)", panel, type(error).__name__)
+        title = f"{NAME[kind]}: limit proposals could not be read: {read_failure(error)}"
         items.append(InboxItem(panel, "unread:proposals", title, "unknown", f"#/{panel}", "", "unread"))
     return items
 
