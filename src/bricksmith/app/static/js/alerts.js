@@ -1,19 +1,21 @@
 // The Alerts tab, a triage tool: sort, filter, search and group the queue; select by click, range or "all matching";
 // decide through a sticky action bar bounded by the project's acceptance window; keyboard shortcuts; a side panel
-// per alert; and decisions shown at once as pending, rolled back when the server refuses them.
+// per alert; and decisions shown at once as pending, rolled back when the server refuses them. The detail shows it for
+// one dataset or model (`name`); the overview for all of them (`across`), where each row names its own.
 import { html, useState, useEffect, useRef, useMemo } from "./lib.js";
 import { Badge, Icon, Stale, ok, pending } from "./ui.js";
 import { api, addDays } from "./api.js";
 import { exact, label, plural, show, words } from "./format.js";
 import {
-  NO_FILTER, MAX_BULK, facets, stateOf, options, applyFilters, sortRows, groupRows, visibleRows, range, batches,
+  NO_FILTER, MAX_BULK, facets, stateOf, options, applyFilters, entityOf, sortRows, groupRows, visibleRows, range, batches, toldOf,
 } from "./queue.js";
 import { useShortcuts, Help } from "./keys.js";
 import { AlertPanel, titleOf } from "./panel.js";
 
 // What the queue sorts by: the severity, the alert (its id), its state, its latest decision and its period.
-const COLUMNS = ["severity", "alert_id", "effective_state", "action", "at"];
+const COLUMNS = ["severity", "entity", "alert_id", "effective_state", "action", "at"];
 const HEADS = { alert_id: "Alert", effective_state: "State", at: "Period" };
+const ENTITY = { stability: "Dataset", model: "Model" };
 const ACTIONS = [["ignore", "Ignore"], ["snooze", "Snooze"], ["closed", "Close"], ["analysis", "In analysis"]];
 const KEY_ACTION = { i: "ignore", s: "snooze", c: "closed", a: "analysis" };
 const NOTHING = "pick an alert: click it, press x or tick it in the queue";
@@ -37,6 +39,7 @@ const withKey = (map, keys, value) => {
 
 export function AlertsTab({
   kind, name, resource, policy, policyError, selected, setSelected, reloadDecisions, onError, rows, actions, series, theme, openSeries, openRuns,
+  across, panel = (props) => html`<${AlertPanel} ...${props} actions=${actions} series=${series} />`,
 }) {
   const [filter, setFilter] = useState(NO_FILTER);
   const [sort, setSort] = useState({ column: "", dir: 1 });
@@ -54,6 +57,7 @@ export function AlertsTab({
   const [plan, setPlan] = useState(null);
   const [busy, setBusy] = useState(false);
   const written = useRef([]);
+  const replies = useRef([]); // what the server answered to each batch of the decision
   const reasonRef = useRef(null);
   const searchRef = useRef(null);
   const bounds = acceptanceWindow(policy, action);
@@ -71,7 +75,7 @@ export function AlertsTab({
   // The queue as the page shows it: the rows with the decisions still in flight, filtered, sorted and grouped.
   const view = useMemo(() => rows.map((row) => {
     const mine = optimistic.get(row.alert_id) || overrides.get(row.alert_id);
-    const base = { ...row, effective_state: stateOf(row), at: facets(row, kind).period };
+    const base = { ...row, effective_state: stateOf(row), entity: entityOf(row, kind), at: facets(row, kind).period };
     return mine ? { ...base, pending: true, action: mine.action, valid_until: mine.valid_until ?? row.valid_until } : base;
   }), [rows, optimistic, overrides, kind]);
   const choices = useMemo(() => options(view, kind), [view, kind]);
@@ -80,7 +84,7 @@ export function AlertsTab({
   const visible = useMemo(() => visibleRows(groups, collapsed, groupBy), [groups, collapsed, groupBy]);
 
   // The decision is drawn only when an alert carries one: an empty column reads as a defect.
-  const columns = COLUMNS.filter((c) => c !== "action" || view.some((r) => r.action));
+  const columns = COLUMNS.filter((c) => (c === "action" ? view.some((r) => r.action) : c !== "entity" || across));
 
   const has = (id) => view.some((r) => r.alert_id === id);
   const focus = has(cursor) ? cursor : has(openId) ? openId : "";
@@ -136,17 +140,18 @@ export function AlertsTab({
     const newer = error.newer;
     const more = newer ? ` (now: ${words(newer.action)} by ${newer.author || "someone else"})` : "";
     const lead = done ? `${done} of ${done + batch.length} alerts written before the refusal. ` : "";
-    onError(lead + error.message + more);
+    onError([lead + error.message + more, toldOf([...replies.current, error.reply || {}])].filter(Boolean).join(" "));
   };
+  const nameFor = (row) => name || (row ? entityOf(row, kind) : "");
   const sendOne = async (batch, body, single) => {
     setOptimistic((old) => withKey(old, batch, { action: body.action, valid_until: body.valid_until }));
     try {
       if (single) {
         const row = view.find((r) => r.alert_id === batch[0]);
-        await api("/api/" + kind + "/action", { ...body, alert_id: batch[0], name, ...(row ? { seen: row.seen ?? "" } : {}) });
+        replies.current.push(await api("/api/" + kind + "/action", { ...body, alert_id: batch[0], name: nameFor(row), ...(row ? { seen: row.seen ?? "" } : {}) }));
       } else {
-        const targets = batch.map((id) => ({ name, alert_id: id, seen: view.find((r) => r.alert_id === id)?.seen ?? "" }));
-        await api("/api/" + kind + "/actions", { decision: body, targets });
+        const targets = batch.map((id) => { const row = view.find((r) => r.alert_id === id); return { name: nameFor(row), alert_id: id, seen: row?.seen ?? "" }; });
+        replies.current.push(await api("/api/" + kind + "/actions", { decision: body, targets }));
       }
       written.current = [...written.current, ...batch];
       return true;
@@ -163,11 +168,13 @@ export function AlertsTab({
       return false;
     }
   };
-  const finish = async () => {
+  const finish = async (note = "") => {
     const ids = written.current;
     setSelected(new Set());
     setVersion((n) => n + 1);
     setAction("ignore");
+    const text = [note, toldOf(replies.current)].filter(Boolean).join(" ");
+    if (text) onError(text);
     await settle(ids);
   };
 
@@ -181,6 +188,7 @@ export function AlertsTab({
     if (!ids.length) { onError(NOTHING); return; }
     onError("");
     written.current = [];
+    replies.current = [];
     const single = !chosen.length;
     const groupsOf = single ? [ids] : batches(ids, MAX_BULK);
     if (groupsOf.length > 1) { setPlan({ body, groups: groupsOf, at: 0 }); return; }
@@ -203,8 +211,7 @@ export function AlertsTab({
   const cancel = async () => {
     setPlan(null);
     if (!written.current.length) return;
-    onError(`${written.current.length} alerts written; the rest was cancelled`);
-    await finish();
+    await finish(`${written.current.length} alerts written; the rest was cancelled.`);
   };
 
   // --- markup ------------------------------------------------------------------------------------------------
@@ -219,7 +226,9 @@ export function AlertsTab({
     <select value=${filter[key]} onChange=${(e) => setFilter({ ...filter, [key]: e.target.value })} data-test=${"filter-" + key}>
       <option value="">All</option>${choices[key].map((v) => html`<option value=${v}>${key === "severity" || key === "state" ? words(v) : v}</option>`)}
     </select></label>` : null);
+  const headOf = (column) => (column === "entity" ? ENTITY[kind] : HEADS[column] || label(column));
   const cells = {
+    entity: (r) => html`<td class="entity" title=${r.entity}>${r.entity}</td>`,
     severity: (r) => html`<td><${Badge} value=${r.severity || "open"} square=${true} /></td>`,
     alert_id: (r) => html`<td><span class="title" title=${exact(r.last_value ?? r.value)}>${titleOf(r, kind)}</span><span class="message">${r.message}</span></td>`,
     effective_state: (r) => html`<td class="quiet">${words(r.effective_state || "open")}${r.pending ? html` <${Badge} value="pending" />` : null}</td>`,
@@ -240,11 +249,11 @@ export function AlertsTab({
     : html`<div class="table-wrap"><table data-test="alerts-table">
       <thead><tr><th><span class="sr-only">Selected</span></th>
         ${columns.map((column) => html`<th aria-sort=${sort.column === column ? (sort.dir > 0 ? "ascending" : "descending") : "none"}>
-          <button type="button" onClick=${() => flip(column)}>${HEADS[column] || label(column)}${mark(column)}</button></th>`)}</tr></thead>
+          <button type="button" onClick=${() => flip(column)}>${headOf(column)}${mark(column)}</button></th>`)}</tr></thead>
       <tbody>${groups.flatMap((g) => [
         groupBy ? html`<tr key=${"group:" + g.key} class="group" data-test="group-row"><td colspan=${columns.length + 1}>
           <button type="button" aria-expanded=${!collapsed.has(g.key)} onClick=${() => toggleGroup(g.key)}>
-            <span>${collapsed.has(g.key) ? "▸" : "▾"} ${label(groupBy)} · ${g.title}</span><span>${plural(g.rows.length, "alert")}</span>
+            <span>${collapsed.has(g.key) ? "▸" : "▾"} ${groupBy === "entity" ? ENTITY[kind] : label(groupBy)} · ${g.title}</span><span>${plural(g.rows.length, "alert")}</span>
           </button></td></tr>` : null,
         ...(groupBy && collapsed.has(g.key) ? [] : g.rows.map(row)),
       ])}</tbody>
@@ -258,14 +267,14 @@ export function AlertsTab({
     <div class="filter-card filters" data-test="filters">
       <label class="search-field"><${Icon} name="search" size=${14} /><input type="search" ref=${searchRef} placeholder="Search the messages ( / )" aria-label="Search the messages"
         value=${filter.search} data-test="search" onInput=${(e) => setFilter({ ...filter, search: e.target.value })} /></label>
-      ${choose("severity", "Severity")}${choose("state", "State")}${choose("column", "Column")}${choose("metric", "Metric")}
+      ${across ? choose("entity", ENTITY[kind]) : null}${choose("severity", "Severity")}${choose("state", "State")}${choose("column", "Column")}${choose("metric", "Metric")}
       ${choose("segment", "Segment")}
       <label class="field"><span>Pending</span>
         <select value=${filter.pending} onChange=${(e) => setFilter({ ...filter, pending: e.target.value })} data-test="filter-pending">
           <option value="">All</option><option value="yes">Pending</option><option value="no">Not pending</option></select></label>
       <label class="field"><span>Group by</span>
         <select value=${groupBy} onChange=${(e) => setGroupBy(e.target.value)} data-test="group-by">
-          <option value="">None</option><option value="column">Column</option><option value="metric">Metric</option>
+          <option value="">None</option>${across ? html`<option value="entity">${ENTITY[kind]}</option>` : null}<option value="column">Column</option><option value="metric">Metric</option>
           <option value="segment">Segment</option></select></label>
       <button type="button" class="btn small" onClick=${() => { setFilter(NO_FILTER); setGroupBy(""); }}>Reset</button>
       <button type="button" class="btn small" disabled=${!filtered.length} data-test="select-all"
@@ -275,8 +284,7 @@ export function AlertsTab({
       <div class="split-main"><section class="card card-flush queue"><div class="strip"><span data-test="queue-count">${filtered.length} of ${view.length} alerts</span>
           <button type="button" class="btn link" disabled=${!selected.size} onClick=${() => setSelected(new Set())}>Clear selection</button></div>${body}
         <div class="card-foot"><${Badge} value="pending" /><span>A decision no run has folded yet. Each decision is a signed row.</span></div></section></div>
-      ${panelRow ? html`<${AlertPanel} row=${panelRow} kind=${kind} actions=${actions} series=${series} theme=${theme}
-        onClose=${() => setOpenId("")} openSeries=${openSeries} openRuns=${openRuns} />` : null}
+      ${panelRow ? panel({ row: panelRow, kind, theme, onClose: () => setOpenId(""), openSeries: () => openSeries(panelRow), openRuns: () => openRuns(panelRow) }) : null}
     </div>
     <form class="action-bar" key=${version} onSubmit=${submit} data-test="action-bar" aria-label="Decision"
       data-policy=${policy ? "ready" : policyError ? "error" : "loading"}>

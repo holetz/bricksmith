@@ -39,7 +39,7 @@ class _Warehouse:
         if inserted:
             self.tables.setdefault(inserted.group(1), []).append(values)
             return []
-        found = re.search(r"FROM (\S+)", statement)
+        found = re.search(r"FROM ([\w.]+)", statement)
         rows = self.tables.get(found.group(1) if found else "", [])
         return [dict(r) for r in rows if all(r.get(k) == v for k, v in values.items())]
 

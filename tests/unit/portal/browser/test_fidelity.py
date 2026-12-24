@@ -23,6 +23,7 @@ from tests.unit.portal.browser.fidelity import (
     TITLE,
     WIDTH,
     Everything,
+    LongStability,
     address,
 )
 
@@ -67,6 +68,11 @@ def open_route(walker: Page, panel: str, view: str) -> None:
     expect(walker.page.locator(".mon .skeleton")).to_have_count(0)
     for chart in CHARTED.get((panel, view), ()):
         expect(walker.page.locator(f"[data-test={chart}] canvas").first).to_be_visible()
+
+
+def test_the_status_rows_of_the_fixture_count_the_alerts_of_its_queue() -> None:
+    fake = LongStability()
+    assert sum(r["open_alerts"] for r in fake.status()) == len(fake.alerts()) == 4
 
 
 CASES = [(panel, view) for panel, views in ROUTES.items() for view in views]

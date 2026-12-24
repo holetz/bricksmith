@@ -8,10 +8,13 @@ import { localDateTime } from "./format.js";
 
 const KINDS = { stability: "Stability", model: "Model monitoring" };
 
-// The route lives in the hash: "#/" is the first monitor's overview, "#/<monitor>" another's, "#/<monitor>/<name>/<tab>" a detail.
+// The route lives in the hash: "#/" is the first monitor's overview, "#/<monitor>" another's, "#/<monitor>/~alerts" its queue and
+// "#/<monitor>/<name>/<tab>" a detail.
+const QUEUE = "~alerts";
 function parse() {
   const [kind, name, tab] = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  return Object.hasOwn(KINDS, kind || "") ? { kind, name: name || "", tab: tab || "series" } : { kind: "", name: "", tab: "series" };
+  if (Object.hasOwn(KINDS, kind || "") && name === QUEUE) return { kind, name: "", tab: "alerts" };
+  return Object.hasOwn(KINDS, kind || "") ? { kind, name: name || "", tab: name ? tab || "series" : "" } : { kind: "", name: "", tab: "" };
 }
 const link = (kind, name, tab) => "#/" + [kind, name, tab].filter(Boolean).map(encodeURIComponent).join("/");
 
@@ -67,7 +70,7 @@ function App() {
     else if (policy.error && !retried.current) { retried.current = true; policy.reload(); }
   }, [policy.data, policy.error]);
   useEffect(() => { if (overview.data) setLoaded(new Date().toISOString()); }, [overview.data]);
-  useEffect(() => { setNotice({ kind: "", text: "" }); }, [route.kind, route.name]);
+  useEffect(() => { setNotice({ kind: "", text: "" }); }, [route.kind, route.name, route.name ? "" : route.tab]);
 
   const onError = (text) => setNotice({ kind: "error", text: text || "" });
   const onInfo = (text) => setNotice({ kind: "info", text });
@@ -75,7 +78,7 @@ function App() {
   const kind = route.kind || served[0] || "stability";
   const nav = {
     title: KINDS[kind], crumbs: [{ text: "Monitoring" }, { text: KINDS[kind] }],
-    href: (name, tab) => (name ? link(kind, name, tab) : kind === served[0] ? "#/" : link(kind)),
+    href: (name, tab) => (name ? link(kind, name, tab) : tab === "alerts" ? link(kind, QUEUE) : kind === served[0] ? "#/" : link(kind)),
   };
   const known = overview.data && route.name ? entities(overview.data.monitors).filter((r) => r.monitor === kind && r.name === route.name) : [];
   const main = useRef(null);
@@ -97,7 +100,8 @@ function App() {
         data-test="notice">${notice.text}</p>
       ${route.name ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
           theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload} nav=${nav} overview=${overview} rows=${known} key=${kind + "/" + route.name} />`
-        : html`<${Overview} kind=${kind} resource=${overview} nav=${nav} tick=${tick} key=${kind} />`}
+        : html`<${Overview} kind=${kind} resource=${overview} nav=${nav} tick=${tick} tab=${route.tab} theme=${theme} policy=${policy.data}
+          policyError=${policy.data ? "" : policy.error} onError=${onError} key=${kind} />`}
     </main>`;
 }
 

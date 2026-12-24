@@ -42,13 +42,13 @@ function useTheme() {
   return theme;
 }
 
-// The view segment is "<name>~<tab>"; a bare "<name>" opens the series tab, none the overview.
+// The view segment is "<name>~<tab>"; a bare "<name>" opens the series tab, none the overview and "~alerts" its queue.
 export function parseView(view) {
   if (!view) return null;
   const cut = view.lastIndexOf("~");
   return cut < 0 ? { name: view, tab: "series" } : { name: view.slice(0, cut), tab: view.slice(cut + 1) || "series" };
 }
-const link = (panel, name, tab) => "#/" + [panel, name ? encodeURIComponent(name) + (tab ? "~" + tab : "") : ""].filter(Boolean).join("/");
+const link = (panel, name, tab) => "#/" + [panel, encodeURIComponent(name || "") + (tab ? "~" + tab : "")].filter(Boolean).join("/");
 
 export function MonitoringScreen({ kind, panel, view, tick }) {
   const [styled, setStyled] = useState(false);
@@ -64,9 +64,9 @@ export function MonitoringScreen({ kind, panel, view, tick }) {
   const title = panel.title;
   const nav = {
     title, cli: panel.cli, crumbs: [{ text: SECTION_TITLES[panel.section] || panel.section }, { text: title }],
-    href: (name, tab) => link(panel.id, name, name ? tab || "series" : ""),
+    href: (name, tab) => link(panel.id, name, name ? tab || "series" : tab),
   };
-  const known = overview.data && route ? entities(overview.data.monitors).filter((r) => r.monitor === kind && r.name === route.name) : [];
+  const known = overview.data && route && route.name ? entities(overview.data.monitors).filter((r) => r.monitor === kind && r.name === route.name) : [];
   const mine = useMemo(() => ({ ...overview, data: overview.data && { monitors: { [kind]: overview.data.monitors[kind] || [] } } }),
     [overview.data, overview.loading, overview.error]);
   const onError = (text) => setNotice({ kind: "error", text: text || "" });
@@ -76,9 +76,10 @@ export function MonitoringScreen({ kind, panel, view, tick }) {
   return html`<div class="mon" data-monitoring-root data-theme=${theme} data-test="monitoring" data-kind=${kind}>
     <p class=${notice.kind === "error" ? "banner" : "hint"} role=${notice.kind === "error" ? "alert" : "status"}
       data-test="notice">${notice.text}</p>
-    ${route ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
+    ${route && route.name ? html`<${Detail} kind=${kind} name=${route.name} tab=${route.tab} tick=${tick} policy=${policy.data} policyError=${policy.data ? "" : policy.error}
         theme=${theme} onError=${onError} onInfo=${onInfo} onDecided=${overview.reload}
         nav=${nav} overview=${overview} rows=${known} key=${kind + "/" + route.name} />`
-      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} tick=${tick} />`}
+      : html`<${Overview} kind=${kind} resource=${mine} nav=${nav} tick=${tick} tab=${route ? route.tab : ""} theme=${theme} policy=${policy.data}
+          policyError=${policy.data ? "" : policy.error} onError=${onError} />`}
   </div>`;
 }

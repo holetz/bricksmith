@@ -18,8 +18,12 @@ import re
 import subprocess
 import sys
 import time
+from typing import TYPE_CHECKING
 
 from bootstrap import ROOT
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 PYSPARK = "pyspark==4.0.1"
 #: Delta for the durable task queue's local proof; its jars are downloaded by the first session.
@@ -35,6 +39,9 @@ TESTS = (
     "tests/unit/quality/test_breakdown_spark_parity.py",
     "tests/unit/mlops/test_logit_pyfunc_spark.py",
 )
+#: Tests whose own session needs Delta. Spark loads its packages when its JVM starts, so after a session without Delta
+#: no later one of the same process has it: these get a process of their own.
+DELTA_TESTS = ("tests/unit/monitor/stability/test_stability_first_seen_delta.py",)
 #: The isolated environment both the check and the warm-up run in.
 ISOLATED = ("uv", "run", "--isolated", "--with", PYSPARK, "--with", DELTA, "--with", MLFLOW)
 #: Starts one Delta session, which makes Spark resolve the delta-spark package through Ivy.
@@ -84,7 +91,12 @@ def main(argv: list[str]) -> int:
     """Run the parity tests and return a non-zero code on any failure, skip or empty run."""
     if argv == ["--warm"]:
         return warm()
-    command = [*ISOLATED, "pytest", "-q", "-rs", *(argv or TESTS)]
+    return next((code for tests in ([argv] if argv else [TESTS, DELTA_TESTS]) if (code := _check(tests))), 0)
+
+
+def _check(tests: Sequence[str]) -> int:
+    """Run one pytest process over ``tests`` in the isolated environment and return its verdict."""
+    command = [*ISOLATED, "pytest", "-q", "-rs", *tests]
     env = {**os.environ, "BRICKSMITH_REQUIRE_LOCAL_SPARK": "true"}
     result = subprocess.run(command, cwd=ROOT, env=env, capture_output=True, text=True, check=False)
     sys.stdout.write(result.stdout)

@@ -28,7 +28,6 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.panel import InboxItem, Summary, WrongSetting
-from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -231,11 +230,33 @@ def entities(kind: str, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
     """Return what waits for a person: critical open alerts and limit proposals awaiting an approver.
 
-    Proposals that cannot be read are one ``unread`` item with the reason, beside the alerts that were read.
+    Alerts or proposals that cannot be read are one ``unread`` item each, with the reason, beside what was read.
     """
+    from bricksmith.monitor.operations import read_failure  # noqa: PLC0415 - kept off the import path of the root
+
+    items: list[InboxItem] = []
+    ops = operations(ctx, kind)
+    try:
+        items.extend(_alerts(ops, kind, panel))
+    except Exception as error:  # noqa: BLE001 - a failed read removes only its own part (read-outcomes.md)
+        # The kind of error only: its text can quote the statement, an address or a setting.
+        LOG.warning("panel %s: the alerts could not be read (%s)", panel, type(error).__name__)
+        title = f"{NAME[kind]}: alerts could not be read: {read_failure(error)}"
+        items.append(InboxItem(panel, "unread:alerts", title, "unknown", f"#/{panel}", "", "unread"))
+    try:
+        items.extend(_proposals(ctx, kind, panel))
+    except Exception as error:  # noqa: BLE001 - the same, and the same words: the text of the error stays out
+        LOG.warning("panel %s: the limit proposals could not be read (%s)", panel, type(error).__name__)
+        title = f"{NAME[kind]}: limit proposals could not be read: {read_failure(error)}"
+        items.append(InboxItem(panel, "unread:proposals", title, "unknown", f"#/{panel}", "", "unread"))
+    return items
+
+
+def _alerts(ops: Operations, kind: str, panel: str) -> list[InboxItem]:
+    """Return the critical alerts still open."""
     items: list[InboxItem] = []
     name = ENTITY[kind]
-    for alert in operations(ctx, kind).alerts():
+    for alert in ops.alerts():
         severity, state = str(alert.get("severity") or "").lower(), str(alert.get("state") or "").lower()
         if severity not in _BAD or state not in OPEN:
             continue
@@ -253,12 +274,6 @@ def waiting(ctx: PortalContext, kind: str, panel: str) -> list[InboxItem]:
                 "alert",
             )
         )
-    try:
-        items.extend(_proposals(ctx, kind, panel))
-    except Exception as error:  # a failed read removes only its own part (read-outcomes.md)
-        LOG.warning("panel %s: the limit proposals could not be read", panel, exc_info=error)
-        title = f"{NAME[kind]}: limit proposals could not be read: {short_reason(error)}"
-        items.append(InboxItem(panel, "unread:proposals", title, "unknown", f"#/{panel}", "", "unread"))
     return items
 
 
@@ -287,9 +302,8 @@ def _view(name: str, tab: str) -> str:
 def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     """Return the summary: critical on a red entity or a critical alert, attention on a yellow one or a proposal.
 
-    Else ``ok`` when some entity is green, and ``unknown`` when nothing was judged, the proposals could not be read or
-    an errors count is no number.
-    The entities no rule judged are counted in the text.
+    Else ``ok`` when some entity is green, and ``unknown`` when nothing was judged, the alerts or the
+    proposals could not be read, or an errors count is no number. The entities no rule judged are counted in the text.
     """
     rows = entities(kind, operations(ctx, kind).status())
     items = waiting(ctx, kind, panel)
@@ -297,7 +311,8 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     yellow = sum(r["state"] == "attention" for r in rows)
     proposals = sum(i.kind == "proposal" for i in items)
     alerts = sum(i.kind == "alert" for i in items)
-    unread = any(i.kind == "unread" for i in items)
+    missing = {i.id for i in items if i.kind == "unread"}
+    unread = bool(missing)
     uncounted = sum(_uncounted(r) for r in rows)
     unjudged = sum(r["state"] == "unknown" and str(r["status"] or "").lower() != GREEN for r in rows)
     quiet = "ok" if any(r["state"] == "ok" for r in rows) and not unread and not uncounted else "unknown"
@@ -308,7 +323,8 @@ def status(ctx: PortalContext, kind: str, panel: str, source: str) -> Summary:
     text += f", {uncounted} with an errors count that is no number" if uncounted else ""
     text += f", {alerts} critical alert{'' if alerts == 1 else 's'}" if alerts else ""
     text += f", {proposals} proposal{'' if proposals == 1 else 's'} waiting" if proposals else ""
-    text += ", limit proposals not read" if unread else ""
+    text += ", alerts not read" if "unread:alerts" in missing else ""
+    text += ", limit proposals not read" if "unread:proposals" in missing else ""
     return Summary(state, len(items), text, source, partial=unread)
 
 

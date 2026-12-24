@@ -27,6 +27,14 @@ def test_a_clean_run_of_the_parity_tests_passes(monkeypatch: pytest.MonkeyPatch)
     commands = _run_with(monkeypatch, code=0, stdout="7 passed in 1.0s\n")
     assert local_spark_check.main([]) == 0
     assert commands[0][-len(local_spark_check.TESTS) :] == list(local_spark_check.TESTS)
+    assert commands[1][-len(local_spark_check.DELTA_TESTS) :] == list(local_spark_check.DELTA_TESTS)
+    assert len(commands) == 2
+
+
+def test_a_failure_of_the_delta_tests_fails_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:
+    codes = iter([0, 1])
+    monkeypatch.setattr(local_spark_check, "_check", lambda _tests: next(codes))
+    assert local_spark_check.main([]) == 1
 
 
 def test_a_skip_or_an_empty_selection_fails_the_gate(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -71,9 +71,7 @@ def test_a_refresh_brings_the_side_card_with_the_key_figures(session: Session, h
     )
     _worse(harness.stability, "orders")
     _refresh(session)
-    expect(page.locator("[data-test=figures] .kpi").filter(has_text="Open alerts").locator(".kpi-value")).to_have_text(
-        "5"
-    )
+    expect(page.get_by_role("tab", name="Alerts (5)")).to_be_visible()
     expect(side).to_contain_text("Open alerts · 5")
     assert page.evaluate("window.flashes") == 0
     assert session.console == []
@@ -107,13 +105,13 @@ def test_a_refresh_brings_the_alerts_and_the_metrics_of_the_model_overview(
     page = session.page
     _open(session, harness, "model")
     page.locator("[data-test=status-card]").filter(has_text="v3").click()
-    figure = page.locator("[data-test=figures] .kpi").filter(has_text="Open alerts").locator(".kpi-value")
-    expect(figure).to_have_text("1")
+    count = page.locator("[data-test=model-alerts] h2")
+    expect(count).to_have_text("Open alerts · 1")
     _worse(harness.model, "churn", model_version="3")
     point = {"model": "churn", "model_version": "3", "monitoring_period": "2026-02", "metric": "gini", "value": 0.4}
     _serve(harness.model, [{**point, "light": "green"}], monkeypatch)
     _refresh(session)
-    expect(figure).to_have_text("4")
+    expect(count).to_have_text("Open alerts · 4")
     expect(page.locator("[data-test=metrics] tbody tr")).to_have_text([re.compile("gini")])
 
 
@@ -280,6 +278,112 @@ def test_the_model_overview_shows_a_metric_on_the_scale_of_its_limits(  # noqa: 
     expect(cells.nth(1)).to_have_text(value, use_inner_text=True)
     expect(cells.nth(4)).to_have_text(rule, use_inner_text=True)
     assert session.console == []
+
+
+DRAWN = """() => {
+  const chart = window.echarts.getInstanceByDom(document.querySelector('[data-test=chart], [data-test=series] .chart'));
+  return chart.getOption().series.map((s) => [s.name, s.data.map((d) => (d && typeof d === 'object' ? d.value : d))]);
+}"""
+SCALE = "relative change from development"
+
+
+def _ks(period: str, compared: float | None, **fields: Any) -> dict[str, Any]:  # noqa: ANN401
+    band = {"trend_lower": 0.3, "trend_upper": 0.4}
+    return {
+        **KS,
+        "column": "",
+        "segment": "",
+        "monitoring_period": period,
+        "compared_value": compared,
+        **band,
+        **fields,
+    }
+
+
+def test_the_detail_of_a_model_draws_the_judged_value_beside_its_limits(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(harness.model, [_ks("2025-12", -0.1, light="green"), _ks("2026-01", -0.2)], monkeypatch)
+    _open(session, harness, "model/churn/series")
+    page = session.page
+    expect(page.locator("[data-test=latest-reading]")).to_contain_text("-0.2, in yellow (measured 0.32)")
+    expect(page.locator("[data-test=series] [data-test=scale-note]")).to_contain_text(f"are the {SCALE}")
+    drawn = dict(page.evaluate(DRAWN))
+    assert drawn["Ks"] == [-0.1, -0.2]
+    assert drawn["Red limit"] == [-0.3, -0.3]
+    assert "Trend band" not in drawn  # the band is of the measured value
+    row = page.locator("[data-test=columns-table] tbody tr").first
+    expect(row).to_contain_text("measured 0.32")
+    expect(row).to_contain_text("in the band")  # judged on the measured value
+    page.locator("[data-test=chart-table-toggle]").first.click()
+    expect(page.locator("[data-test=chart-table] tbody tr").last).to_contain_text(SCALE)
+    assert session.console == []
+
+
+def test_the_detail_of_a_model_never_draws_a_limit_beside_a_value_it_did_not_judge(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(harness.model, [_ks("2025-12", None), _ks("2026-01", -0.2)], monkeypatch)
+    _open(session, harness, "model/churn/series")
+    page = session.page
+    expect(page.locator("[data-test=latest-reading]")).to_contain_text("0.32, in yellow")
+    expect(page.locator("[data-test=series] [data-test=scale-note]")).to_contain_text("they are not drawn")
+    drawn = dict(page.evaluate(DRAWN))
+    assert drawn["Ks"] == [0.32, 0.32]
+    assert not {"Red limit", "Green limit"} & set(drawn)
+    expect(page.locator("[data-test=columns-table] tbody tr").first).to_contain_text("as measured")
+
+
+SCALED = "async ([points, as]) => (await import('/static/js/readings.js')).scaled(points, as)"
+
+
+def test_a_series_that_changed_its_kind_of_limit_is_drawn_as_measured(session: Session, harness: Harness) -> None:
+    _open(session, harness)
+    absolute = {"limit_kind": "absolute", "green_limit": 0.4, "red_limit": 0.3, "compared_value": 0.32}
+    first, last = session.page.evaluate(SCALED, [[_ks("2025-12", 0.32, **absolute), _ks("2026-01", -0.2)], False])
+    assert (first["value"], first["red_limit"], first.get("scale")) == (0.32, 0.3, None)
+    assert (last["value"], last["red_limit"], last["unjudged"]) == (0.32, None, True)
+    plain = [_ks("2026-01", 0.32, **absolute)]
+    assert session.page.evaluate(SCALED, [plain, False]) == plain
+    [kept] = session.page.evaluate(SCALED, [[_ks("2026-01", -0.2)], True])
+    assert (kept["value"], kept["red_limit"]) == (0.32, None)
+    ruleless = _ks("2025-11", None, limit_kind="", green_limit=None, red_limit=None)
+    shown = session.page.evaluate(SCALED, [[ruleless, _ks("2026-01", -0.2)], False])
+    assert [p["value"] for p in shown] == [
+        None,
+        -0.2,
+    ]  # a period no rule judged leaves a gap, not a value of another scale
+
+
+OVERLAY = """async ([body, points]) => (await import('/static/js/settings-preview.js'))
+  .overlayOf('limits', 'ks', body, {preview: {changes: []}}, points)"""
+
+
+@pytest.mark.parametrize(
+    ("body", "stored", "value", "limits"),
+    [
+        ({"kind": "relative", "green": -0.1, "red": -0.2}, -0.2, -0.2, {"green": -0.1, "red": -0.2}),
+        ({"kind": "relative", "green": -0.1, "red": -0.2}, None, 0.32, None),
+        ({"kind": "control", "green": 2, "red": 3}, -0.2, 0.32, None),
+        ({"green": 0.4, "red": 0.3}, -0.2, 0.32, {"green": 0.4, "red": 0.3}),
+    ],
+)
+def test_the_preview_draws_proposed_limits_only_beside_values_on_their_scale(  # noqa: PLR0913, PLR0917 - a case
+    session: Session, harness: Harness, body: dict[str, Any], stored: float | None, value: float, limits: object
+) -> None:
+    _open(session, harness)
+    overlay = session.page.evaluate(OVERLAY, [body, [_ks("2026-01", stored)]])
+    assert ([p["value"] for p in overlay["points"]], overlay["limits"]) == ([value], limits)
+
+
+def test_the_panel_of_an_alert_says_the_scale_of_its_series(
+    session: Session, harness: Harness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _serve(harness.model, [_ks("2026-01", -0.2)], monkeypatch)
+    harness.model.add_alert("churn", "churn|3|ks|2026-01", severity="yellow", message="ks fell", metric="ks", column="")
+    _open(session, harness, "model/churn/alerts")
+    session.page.locator('tr[data-id="churn|3|ks|2026-01"]').click()
+    expect(session.page.locator("[data-test=alert-panel] [data-test=scale-note]")).to_contain_text(f"are the {SCALE}")
 
 
 # ---- the numbers -----------------------------------------------------------------------------------------------------
@@ -487,7 +591,6 @@ def test_the_head_says_which_facts_a_failed_first_read_did_not_bring(
     assert _head(session) == dict.fromkeys(facts, "not read")
 
 
-KPI = "[data-test=figures] .kpi:has-text('Open alerts')"
 STALE = [  # path, the read that fails, where its figure is and what stands there
     ("", "stability/alerts", "[data-test=inspect]", "Open alerts · not read"),
     ("", "overview", "[data-test=figures]", "Datasets monitored"),
@@ -497,7 +600,7 @@ STALE = [  # path, the read that fails, where its figure is and what stands ther
     ("stability/orders/marks", "stability/marks", "#tab-marks", "Marks (not read)"),
     ("stability/orders/runs", "stability/runs", "[data-test=runs-table]", "Success"),
     ("stability/orders/settings", "settings", "[data-test=settings-pending]", "The proposals could not be read."),
-    ("model", "model/alerts", KPI, "not read"),
+    ("model", "model/alerts", "[data-test=model-alerts] h2", "Open alerts · not read"),
 ]
 
 

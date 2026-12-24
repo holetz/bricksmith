@@ -4,7 +4,7 @@ import { api, pressOf } from "./api.js";
 import {
   label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, isMeasure, tone, words, figure, exact,
 } from "./format.js";
-import { besides, lightOf } from "./readings.js";
+import { besides, lightOf, scaleNote } from "./readings.js";
 
 // A status as a word on its own colour: colour is never the only signal. `square` is the tag of a queue row.
 export function Badge({ value, square, text }) {
@@ -137,6 +137,12 @@ export function CutNote({ cut }) {
     : `The series starts in ${cut.since}: older periods were left out.`}</p>`;
 }
 
+// The scale of what is drawn, in words, when it is not the measured one.
+export function ScaleNote({ points }) {
+  const text = scaleNote(points);
+  return text ? html`<p class="hint" data-test="scale-note">${text}</p>` : null;
+}
+
 // Where the marks start when their history is longer than one read, in words: an older one may still be in force.
 export function MarksCut({ cut }) {
   if (!cut) return null;
@@ -144,6 +150,14 @@ export function MarksCut({ cut }) {
   return html`<p class="hint" data-test="marks-cut">${cut.partial
     ? html`More marks were written on ${since} than one read brings: only a part of them is here, and no older one.`
     : html`Only the marks written since ${since} were read: an older one may still be in force.`}</p>`;
+}
+
+// Where the decisions start when their history is longer than one read, in words.
+export function DecisionsCut({ cut }) {
+  if (!cut) return null;
+  const since = html`<time datetime=${cut.since} title=${cut.since}>${show("created_at", cut.since)}</time>`;
+  return html`<p class="hint" data-test="decisions-cut">${cut.partial ? html`More decisions were written on ${since} than one read brings: only a part of them is here, and no older one.`
+    : html`Only the decisions written since ${since} were read.`}</p>`;
 }
 
 // What a resource shows in place of its content: a skeleton while it loads, the server's message when it failed, or null.

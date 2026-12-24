@@ -300,6 +300,10 @@ class Accelerated:
         """Return the series index from Lakebase, or from the warehouse when Lakebase fails."""
         return self._served("series_index", name)
 
+    def read_series_index(self, name: str | None = None, /) -> Any:  # noqa: ANN401 - a ListRead
+        """Return the series index and whether it goes on, from Lakebase or from the warehouse when Lakebase fails."""
+        return self._served("read_series_index", name)
+
     def actions(self, name: str | None = None, /) -> list[dict[str, Any]]:
         """Return the action history from the warehouse (the system of record)."""
         return self.warehouse.actions(name)

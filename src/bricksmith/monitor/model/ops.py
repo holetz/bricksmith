@@ -10,6 +10,7 @@ parameters, and only validated table names are part of a statement.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
@@ -17,8 +18,19 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.actions import action_row
 from bricksmith.monitor.model.alerts import replay_alerts
 from bricksmith.monitor.model.serving import SERVING_COLUMNS
-from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, table_name
-from bricksmith.monitor.operations import SERIES_LIMIT, SeriesRead, newest_periods
+from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, first_seen_select, table_name
+from bricksmith.monitor.operations import (
+    SERIES_LIMIT,
+    ListRead,
+    Response,
+    SeriesRead,
+    first_rows,
+    latest_decisions_statement,
+    newest_periods,
+    response_of,
+    response_since,
+    response_statement,
+)
 from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
 from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
 from bricksmith.monitor.stability.sql import write_row
@@ -130,11 +142,17 @@ class ModelOperations:
         return self._read_serving(INCIDENTS, where, " ORDER BY `severity_rank` DESC, `period` DESC, `model`")
 
     def series_index(self, name: str | None = None, /) -> list[dict[str, Any]]:
-        """Return one row per series with its extent and latest light; needs ``serving``."""
+        """Return one row per series with its extent and latest light; needs ``serving``.
+
+        An index longer than one read keeps its first rows; :meth:`read_series_index` also says that there are more.
+        """
+        return self.read_series_index(name).rows
+
+    def read_series_index(self, name: str | None = None, /) -> ListRead:
+        """Return the first rows of the index of series and whether it goes on."""
         where = {"model": name} if name else {}
-        return self._read_serving(
-            SERIES_INDEX, where, f" ORDER BY `model`, `column`, `metric`, `segment` LIMIT {_LIMIT}"
-        )
+        tail = f" ORDER BY `model`, `column`, `metric`, `segment` LIMIT {SERIES_LIMIT + 1}"
+        return first_rows(self._read_serving(SERIES_INDEX, where, tail))
 
     def _read_serving(self, kind: str, where: dict[str, str], tail: str) -> list[dict[str, Any]]:
         if not self.serving:
@@ -143,11 +161,23 @@ class ModelOperations:
         return self._read(self._t(kind), SERVING_COLUMNS[kind][:-3], where, tail)
 
     def actions(self, name: str | None = None, /) -> list[dict[str, Any]]:
-        """Return the action history, newest first."""
+        """Return the action history, newest first.
+
+        A history longer than one read keeps its newest rows; :meth:`read_actions` also says where it then starts.
+        """
+        return self.read_actions(name).points
+
+    def read_actions(self, name: str | None = None, /) -> SeriesRead:
+        """Return the newest actions, newest first, with their first ``created_at`` when older were left out."""
         where = {"model": name} if name else {}
-        return self._read(
-            self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, f" ORDER BY `created_at` DESC LIMIT {_LIMIT}"
-        )
+        newest = f" ORDER BY `created_at` DESC, `action_id` DESC LIMIT {SERIES_LIMIT + 1}"
+        read = newest_periods(self._read(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, newest), "created_at")
+        return replace(read, points=read.points[::-1])
+
+    def latest_decisions(self, name: str | None = None, /) -> list[dict[str, Any]]:
+        """Return the latest action of each alert, of one model or of all, whatever the length of the history."""
+        statement = latest_decisions_statement(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), "model", one=bool(name))
+        return self.sql.run(statement, {"model": name} if name else {})
 
     def runs(self, name: str | None = None, /, limit: int = 20) -> list[dict[str, Any]]:
         """Return the latest runs, newest first."""
@@ -155,6 +185,11 @@ class ModelOperations:
         return self._read(
             self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
         )
+
+    def response(self) -> Response:
+        """Return the median wait for a first decision over every model, in one statement."""
+        statement = response_statement(first_seen_select(self.scope, self.prefix), self._t(ACTIONS), "model")
+        return response_of(self.sql.run(statement, {"since": response_since(self._now())}))
 
     def latest_finished(self, name: str | None = None, /) -> list[dict[str, Any]]:
         """Return one row per model (or the one given) with its latest ``finished_at``.

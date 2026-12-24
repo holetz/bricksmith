@@ -23,6 +23,8 @@ import uvicorn
 
 from bricksmith.app.access import Access
 from bricksmith.mlops.store import ModelStore
+from bricksmith.monitor.operations import Response
+from bricksmith.monitor.stability.ops import Behind
 from bricksmith.portal import jobsource, monitoring
 from bricksmith.portal.assistant import Assistant, ConversationStore, Limits
 from bricksmith.portal.bi.semantic import Model
@@ -98,7 +100,7 @@ ROUTES: dict[str, tuple[str, ...]] = {
     "tasks": ("", "new", "spec:11", "spec:12", "epics", "epic:10", "decide"),
     "sessions": ("",),
     "stability": (
-        "", *(f"orders~{tab}" for tab in ("series", "alerts", "runs", "marks", "settings")), f"{LONG_DATASET}~series",
+        "", "~alerts", *(f"orders~{tab}" for tab in ("series", "alerts", "runs", "marks", "settings")), f"{LONG_DATASET}~series",
     ),
     "quality": ("",),
     "jobs": ("",),
@@ -107,7 +109,7 @@ ROUTES: dict[str, tuple[str, ...]] = {
     "bi": ("", "models"),
     "genie": ("", "conversations"),
     "models": ("",),
-    "model-monitoring": ("", *(f"churn~{tab}" for tab in ("series", "alerts", "runs", "settings", "replay"))),
+    "model-monitoring": ("", "~alerts", *(f"churn~{tab}" for tab in ("series", "alerts", "runs", "settings", "replay"))),
     "help": ("",),
     "settings": ("",),
     "states": ("",),
@@ -168,8 +170,16 @@ class LongStability(FakeStability):
     def __init__(self) -> None:
         """Add the dataset and the alert."""
         super().__init__(Probe(0.0))
-        self._status.append({**self._status[1], "dataset": LONG_DATASET, "status": "yellow", "yellow": 1})
+        self._status.append(
+            {**self._status[1], "dataset": LONG_DATASET, "status": "yellow", "yellow": 1, "open_alerts": 1}
+        )
+        self.judge(0, open_alerts=3)  # the status rows count what the queue lists, as the real tables do
         self.add_alert("orders", "orders|country|psi|long", column="country", metric="psi", message=stretch("country"))
+        self.add_alert(
+            LONG_DATASET, "seed|vigour|psi|2026-01", column="vigour", metric="psi", message=stretch("vigour")
+        )
+        self.answered = Response(alerts=12, days=3, undated=41)
+        self.late = Behind(3, ({"name": "orders", "periods": 1}, {"name": LONG_DATASET, "periods": 2}), 2, 14, 6)
 
 
 class LongApi(FakeApi):
@@ -486,6 +496,8 @@ STATES: dict[str, State] = {
     "task note": State("tasks", "decide", ("[data-test=decide-note]",), "[data-test=note-text]"),
     "model review": State("models", "", ("[data-test=review-open]",), "[data-test=review-reason]"),
     "alert in focus": State("stability", "orders~alerts", (_ALERT,), "[data-test=panel-chart] canvas", charts=("panel-chart",)),
+    "alert across datasets": State("stability", "~alerts", (_ALERT,), "[data-test=panel-chart] canvas", charts=("panel-chart",)),
+    "queue by dataset": State("stability", "~alerts", ("[data-test=select-all]",), "[data-test=action-bar] [name=reason]"),
     "heat map": State("stability", "orders~series", ("[data-test=view-heatmap]",), "[data-test=heatmap] canvas", charts=("heatmap",)),
     "periods": State("stability", "orders~series", ("[data-test=view-periods]",), "[data-test=periods] canvas", charts=("periods",)),
     "preview": State(

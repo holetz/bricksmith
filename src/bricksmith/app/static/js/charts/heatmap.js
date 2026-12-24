@@ -1,6 +1,7 @@
 // The heatmap: the light of each column (or segment) in each period for one metric, so the analyst sees where
 // instability concentrates. A cell holds the worst light of the points it aggregates; a click opens that series.
 import { periodOf } from "../format.js";
+import { scaleLines } from "./series-chart.js";
 
 const RANK = { red: 3, yellow: 2, green: 1 };
 export const OVERALL = "(overall)";
@@ -38,7 +39,8 @@ export function heatmapOption(model, t) {
       formatter: (p) => {
         const esc = (v) => window.echarts.format.encodeHTML(String(v));
         const { cell } = p.data;
-        return `<b>${esc(model.rows[cell.y])}</b> · ${esc(cell.period)}<br/>Light: ${esc((cell.light || "no rule").replace(/_/g, " "))}<br/>Value: ${esc(cell.point.value ?? "no data")}`;
+        return `<b>${esc(model.rows[cell.y])}</b> · ${esc(cell.period)}<br/>Light: ${esc((cell.light || "no rule").replace(/_/g, " "))}<br/>Value: ${esc(cell.point.value ?? "no data")}`
+          + scaleLines(cell.point).map((text) => `<br/>${esc(text)}`).join("");
       },
     },
     xAxis: { type: "category", data: model.periods, name: "Period", nameLocation: "middle", nameGap: 30, splitArea: { show: true },
@@ -62,4 +64,5 @@ export function heatmapOption(model, t) {
 export const HEATMAP_COLUMNS = ["row", "time_period", "light", "value"];
 export const heatmapRows = (model) => model.cells.map((c) => ({
   row: model.rows[c.y], time_period: c.period, light: c.light, value: c.point.value ?? "",
+  ...(c.point.scale ? { measured_value: c.point.measured_value ?? "", scale: c.point.scale } : {}),
 }));

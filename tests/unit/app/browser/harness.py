@@ -17,8 +17,9 @@ import uvicorn
 
 from bricksmith.app.server import create_app
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
-from bricksmith.monitor.operations import SeriesRead
+from bricksmith.monitor.operations import Response, SeriesRead
 from bricksmith.monitor.settings_ops import SettingsOperations
+from bricksmith.monitor.stability.ops import Behind
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -106,6 +107,8 @@ class Fake:
         self.calls: list[tuple[str, dict[str, Any]]] = []
         self.version_counter = 0
         self.cut: tuple[str, bool] = ("", False)
+        self.actions_cut: tuple[str, bool] = ("", False)
+        self.answered = Response(alerts=12, days=3, undated=0)
 
     def version(self) -> str:
         """Return a data version that changes with every write."""
@@ -147,6 +150,15 @@ class Fake:
         """Return the decisions written, newest first."""
         self.probe.read("actions")
         return [dict(d) for d in reversed(self.decisions) if not name or d[self.entity] == name]
+
+    def read_actions(self, name: str | None = None, /) -> SeriesRead:
+        """Return the decisions, cut at ``self.actions_cut`` (``(since, partial)``) when a test sets it."""
+        return SeriesRead(self.actions(name), *self.actions_cut)
+
+    def response(self) -> Response:
+        """Return the response time a test sets in ``self.answered``."""
+        self.probe.read("response")
+        return self.answered
 
     def runs(self, name: str | None = None, /, limit: int = 20) -> list[dict[str, Any]]:
         """Return two finished runs of ``name``."""
@@ -204,6 +216,7 @@ class FakeStability(Fake):
         ]  # fmt: skip
         super().__init__(probe, "dataset", status, alerts)
         self.marks_cut: tuple[str, bool] = ("", False)
+        self.late = Behind(periods=2, late=({"name": "orders", "periods": 2},), declared=1, undeclared=1)
         self.marks_held: list[dict[str, Any]] = [
             {"mark_id": "m1", "dataset": "orders", "period": "2025-04", "mark": "accepted", "reason": "known promotion",
              "author": "seed@example.org", "valid_until": "", "segment": "", "column": "", "metric": ""},
@@ -215,6 +228,11 @@ class FakeStability(Fake):
         return _series(
             (name, "dataset", "period"), (("amount", "country"), ("psi", "median"), ("", "web", "store"), ("",))
         )
+
+    def behind(self) -> Behind:
+        """Return the periods behind schedule a test sets in ``self.late``."""
+        self.probe.read("behind")
+        return self.late
 
     def marks(self, name: str | None = None, as_of: str | None = None) -> list[dict[str, Any]]:
         """Return the marks in force."""

@@ -10,6 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
+from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.portal import monitoring
@@ -173,7 +174,7 @@ def _refused(*_args: object, **_kwargs: object) -> Any:  # noqa: ANN401
     raise RuntimeError(msg)
 
 
-UNREAD = "limit proposals could not be read: permission denied on main.mon.settings; ask the owner for access"
+UNREAD = "limit proposals could not be read: the grants do not allow it"
 
 
 @pytest.mark.parametrize("broken", ["rows", "build"])
@@ -213,6 +214,84 @@ def test_a_quiet_estate_whose_proposals_were_not_read_is_not_ok(
     summary = STABILITY.summary(_ctx(tmp_path))
     assert (summary.state, summary.waiting, summary.partial) == ("unknown", 1, True)
     assert summary.text == "1 datasets: 0 red, 0 yellow, limit proposals not read"
+
+
+def test_the_lights_and_the_proposals_stay_when_the_alerts_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, portal_monitoring_sql: Sql, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "hunter2-token"  # noqa: S105 - invented, to look for in what the panels say
+
+    def refuse(_self: Operations, _name: str | None = None) -> list[dict[str, Any]]:
+        msg = f"stability sql: statement failed: https://user:{secret}@host"
+        raise MonitorError(msg)
+
+    monkeypatch.setattr(Operations, "alerts", refuse)
+    registry = Registry.load(enabled=["stability", "model-monitoring"])
+    inbox = registry.inbox(_ctx(tmp_path))
+    shown = {i["id"]: i for i in inbox["items"]}
+    assert shown["unread:alerts"]["title"] == "Stability: alerts could not be read: the statement failed"
+    assert (shown["unread:alerts"]["state"], shown["alert:churn:m1"]["state"]) == ("unknown", "critical")
+    assert any(i.startswith("proposal:") for i in shown)
+    summary = registry.summary(STABILITY, _ctx(tmp_path))
+    assert (summary.state, summary.partial) == ("critical", True)
+    assert summary.text.startswith("3 datasets: 1 red, 1 yellow") and summary.text.endswith(", alerts not read")
+    assert secret not in str(inbox) + summary.text + caplog.text
+
+
+@pytest.mark.parametrize("part", ["alerts", "proposals"])
+@pytest.mark.parametrize(
+    ("text", "said"),
+    [
+        ("cannot reach https://ana:{}@garden.example/x", "the statement failed"),
+        ("[portal.monitoring] settings_table must be catalog.schema.table, not '{}'", "the statement failed"),
+        ("[TABLE_OR_VIEW_NOT_FOUND] The table or view `{}`.`x` cannot be found", "a table it reads was not found"),
+    ],
+)
+def test_no_unread_item_and_no_log_line_repeats_the_error(  # noqa: PLR0913 - one per case of the table
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+    *,
+    part: str,
+    text: str,
+    said: str,
+) -> None:
+    secret = "hunter2-token"  # noqa: S105 - invented, to look for in the item and in the log
+
+    def refuse(*_args: object) -> Any:  # noqa: ANN401
+        raise RuntimeError(text.format(secret))
+
+    class Quiet:
+        def status(self) -> list[dict[str, Any]]:
+            return []
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            return refuse() if part == "alerts" else []
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Quiet()})
+    monkeypatch.setattr(monitoring, "build_settings", refuse if part == "proposals" else lambda *_a: None)
+    with caplog.at_level("DEBUG"):
+        (item,) = monitoring.waiting(_ctx(tmp_path), "stability", "stability")
+    assert (item.id, item.title.rsplit(": ", 1)[1]) == (f"unread:{part}", said)
+    assert "(RuntimeError)" in caplog.text  # the log says the kind of error, which is what is left to look for
+    written = caplog.text + "".join(str(r.exc_info) for r in caplog.records if r.exc_info)
+    assert secret not in str(item) + written
+
+
+def test_a_green_estate_whose_alerts_were_not_read_is_not_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Quiet:
+        def status(self) -> list[dict[str, Any]]:
+            return [{"dataset": "ledger", "status": "green"}]
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            msg = "no"
+            raise MonitorError(msg)
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Quiet()})
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert (summary.state, summary.partial) == ("unknown", True)
+    assert summary.text == "1 datasets: 0 red, 0 yellow, alerts not read"
 
 
 @pytest.mark.parametrize(
@@ -320,7 +399,7 @@ def test_the_mounted_api_serves_the_apps_reads_and_appends_the_apps_rows(
         reply = client.post("/api/monitoring/stability/action", headers=JSON, json={**decision, "author": "mallory"})
     assert reply.status_code == 200
     assert reply.json()["action"]["author"] == "ana"  # signed with the identity, never the body
-    assert portal_monitoring_sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
+    assert portal_monitoring_sql.calls[-2][0].startswith("INSERT INTO main.mon.stability_actions")
     assert "route=POST /api/monitoring/stability/action outcome=200" in caplog.text
     assert client.get("/api/monitoring/stability/nope", headers=BEARER).json() == {"error": "not found"}
 
