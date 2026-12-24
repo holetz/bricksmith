@@ -720,7 +720,7 @@ def test_an_epic_with_tasks_not_read_never_says_that_nothing_waits(page: Page) -
     page.sign_in("#/tasks/epic%3A10")
     waits = page.page.locator("[data-test=epic-waits]")
     expect(waits).to_contain_text("Not known")
-    expect(waits).to_contain_text("not read")
+    expect(waits).to_contain_text("3 specs not read")  # the one that waits on another is not left out
     expect(waits).not_to_contain_text("nothing waits")
     expect(waits).not_to_contain_text("0 decisions")
     page.shot("tasks-epic-waits-unread")

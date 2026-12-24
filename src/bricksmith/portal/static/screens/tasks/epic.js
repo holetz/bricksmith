@@ -286,8 +286,10 @@ function Figures({ epic: e, waves, stale }) {
   const blocked = blockedIn(e);
   const hidden = (unchecked || 0) + (e.progress.unread || 0); // members that may wait or be blocked, unread
   const floor = atLeast(blocked, hidden);
-  const known = atLeast(waiting.length, hidden);
-  const unseen = hidden ? `${plural(hidden, "spec")} not read` : "";
+  // one already blocked by a wait may still need a decision: every unfinished member not read counts here
+  const unsure = e.members.filter((m) => !m.waits && !m.done && m.kind !== "dropped" && (m.kind === "unread" || m.tasks_unread)).length;
+  const known = atLeast(waiting.length, unsure);
+  const unseen = unsure ? `${plural(unsure, "spec")} not read` : "";
   return html`<${KpiRow} data-test="progress">
     <${Kpi} label="Specs done" value=${`${done} of ${total}`}><${SegBar} parts=${partsOf(e.members)} /><//>
     <${Kpi} label="Waves done" value=${`${closed} of ${waves.length}`} text=${`${floor === null ? "blocked: not known" : `${floor} blocked`} · ${ready} ready to start`} />
