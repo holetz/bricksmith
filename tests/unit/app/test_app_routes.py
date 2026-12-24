@@ -141,11 +141,11 @@ def test_writes_append_the_verbs_rows_for_both_monitors() -> None:
     assert sql.calls[-1][1]["mark"] == "unmarked"
     act = {"name": "orders", "alert_id": "a1", "action": "closed", "resolution": "false_positive", "reason": "ok"}
     assert client.post("/api/stability/action", json={**act, "author": "ana"}).status_code == 200
-    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.stability_actions")
+    assert sql.calls[-2][0].startswith("INSERT INTO main.mon.stability_actions")  # then the decisions are read again
     model = {"name": "churn", "alert_id": "m1", "action": "risk_accepted", "reason": "known", "author": "ana"}
     row = client.post("/api/model/action", json={**model, "valid_until": "2026-02-08"}).json()["action"]
     assert row["model"] == "churn" and row["valid_until"] == "2026-02-08"
-    assert sql.calls[-1][0].startswith("INSERT INTO main.mon.model_monitoring_actions")
+    assert sql.calls[-2][0].startswith("INSERT INTO main.mon.model_monitoring_actions")
     assert client.post("/api/stability/reprocess", json={"periods": "2026-01..2026-02"}).status_code == 200
     assert jobs.calls == [{"job_id": 42, "job_parameters": {"reprocess": "2026-01..2026-02"}}]
 
@@ -214,7 +214,7 @@ def test_a_form_that_names_another_author_never_signs_the_row() -> None:
     assert sql.calls[-1][1]["author"] == "local"
     act = {"name": "churn", "alert_id": "m1", "action": "analysis", "reason": "r", "author": "boss@example.com"}
     assert client.post("/api/model/action", json=act, headers=WHO).is_success
-    assert sql.calls[-1][1]["author"] == "bo@example.com"
+    assert sql.calls[-2][1]["author"] == "bo@example.com"
 
 
 def test_on_behalf_of_a_write_needs_the_forwarded_identity() -> None:

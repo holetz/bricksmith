@@ -9,27 +9,74 @@ columns of the dashboard view contract (``VIEW_COLUMNS``) or of a stability tabl
 from __future__ import annotations
 
 import re
-from dataclasses import replace
+from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.monitor.actions import RESOLUTIONS, action_row
 from bricksmith.monitor.errors import MonitorError
-from bricksmith.monitor.operations import SERIES_LIMIT, SeriesRead, Sql, newest_periods
+from bricksmith.monitor.operations import (
+    SERIES_LIMIT,
+    ListRead,
+    Response,
+    SeriesRead,
+    Sql,
+    count_of,
+    first_rows,
+    lacks_column,
+    latest_decisions_statement,
+    newest_periods,
+    response_of,
+    response_since,
+    response_statement,
+)
 from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
 from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
+from bricksmith.monitor.stability.config import CADENCE_METRICS
 from bricksmith.monitor.stability.marks import COLUMNS as MARK_COLUMNS
 from bricksmith.monitor.stability.marks import UNMARKED, effective_marks, mark_row
 from bricksmith.monitor.stability.serving import SERVING_COLUMNS
 from bricksmith.monitor.stability.sql import write_row
-from bricksmith.monitor.stability.tables import ACTIONS, MARKS, RUNS, SCHEMAS, VIEW_COLUMNS, table_name
+from bricksmith.monitor.stability.tables import (
+    ACTIONS,
+    ALERTS,
+    MARKS,
+    RESULTS,
+    RUNS,
+    SCHEMAS,
+    VIEW_COLUMNS,
+    first_seen_select,
+    table_name,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
 
 _PERIODS = re.compile(r"^[\w.\- :]+(,[\w.\- :]+)*$")
 _SERIES_FILTERS = ("column", "metric", "segment")
-_LIMIT = 5000
+# The runs read leaves out the column a table of an earlier release does not have until its next run.
+_RUN_COLUMNS = tuple(c for c in SCHEMAS[RUNS] if c != "cadence")
+
+
+@dataclass(frozen=True)
+class Behind:
+    """The periods each dataset with a declared cadence was missing in its latest run, and what is not counted.
+
+    ``periods`` adds them up, over the ``late`` datasets (name and periods, most first). ``declared`` counts the
+    datasets with a cadence, ``undeclared`` the ones that declare none and ``unknown`` the ones whose latest run is
+    from before the runs kept the cadence and names no missing period. ``started`` is false while no run has kept it.
+    """
+
+    periods: int = 0
+    late: tuple[dict[str, Any], ...] = ()
+    declared: int = 0
+    undeclared: int = 0
+    unknown: int = 0
+    started: bool = True
+
+    def payload(self) -> dict[str, Any]:
+        """Return the figure as a surface reads it."""
+        return asdict(self)
 
 
 def _now() -> str:
@@ -96,7 +143,8 @@ class Operations:
         """Return the open alerts with their latest action (the queue)."""
         where = {"dataset": dataset} if dataset else {}
         table = self._t(SERVING_ALERTS) if self.serving else self._t("open_alerts")
-        return self._read(table, VIEW_COLUMNS["open_alerts"], where, " ORDER BY `severity_rank` DESC, `alert_id`")
+        columns = SERVING_COLUMNS[SERVING_ALERTS][:-3]  # the view has them too: the queue names and filters by them
+        return self._read(table, columns, where, " ORDER BY `severity_rank` DESC, `alert_id`")
 
     def incidents(self, dataset: str | None = None) -> list[dict[str, Any]]:
         """Return the incidents (alerts per dataset and opening period), newest first; needs ``serving``."""
@@ -104,11 +152,17 @@ class Operations:
         return self._read_serving(INCIDENTS, where, " ORDER BY `severity_rank` DESC, `period` DESC, `dataset`")
 
     def series_index(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return one row per series with its extent and latest status; needs ``serving``."""
+        """Return one row per series with its extent and latest status; needs ``serving``.
+
+        An index longer than one read keeps its first rows; :meth:`read_series_index` also says that there are more.
+        """
+        return self.read_series_index(dataset).rows
+
+    def read_series_index(self, dataset: str | None = None) -> ListRead:
+        """Return the first rows of the index of series and whether it goes on."""
         where = {"dataset": dataset} if dataset else {}
-        return self._read_serving(
-            SERIES_INDEX, where, f" ORDER BY `dataset`, `column`, `metric`, `segment` LIMIT {_LIMIT}"
-        )
+        tail = f" ORDER BY `dataset`, `column`, `metric`, `segment` LIMIT {SERIES_LIMIT + 1}"
+        return first_rows(self._read_serving(SERIES_INDEX, where, tail))
 
     def _read_serving(self, kind: str, where: dict[str, str], tail: str) -> list[dict[str, Any]]:
         if not self.serving:
@@ -131,17 +185,66 @@ class Operations:
         return replace(read, points=effective_marks(read.points, as_of or self._now()[:10], dataset))
 
     def actions(self, dataset: str | None = None) -> list[dict[str, Any]]:
-        """Return the action history, newest first."""
+        """Return the action history, newest first.
+
+        A history longer than one read keeps its newest rows; :meth:`read_actions` also says where it then starts.
+        """
+        return self.read_actions(dataset).points
+
+    def read_actions(self, dataset: str | None = None) -> SeriesRead:
+        """Return the newest actions, newest first, with their first ``created_at`` when older were left out."""
         where = {"dataset": dataset} if dataset else {}
-        return self._read(
-            self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, f" ORDER BY `created_at` DESC LIMIT {_LIMIT}"
-        )
+        newest = f" ORDER BY `created_at` DESC, `action_id` DESC LIMIT {SERIES_LIMIT + 1}"
+        read = newest_periods(self._read(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), where, newest), "created_at")
+        return replace(read, points=read.points[::-1])
+
+    def latest_decisions(self, dataset: str | None = None) -> list[dict[str, Any]]:
+        """Return the latest action of each alert, of one dataset or of all, whatever the length of the history."""
+        statement = latest_decisions_statement(self._t(ACTIONS), tuple(SCHEMAS[ACTIONS]), "dataset", one=bool(dataset))
+        return self.sql.run(statement, {"dataset": dataset} if dataset else {})
 
     def runs(self, dataset: str | None = None, limit: int = 20) -> list[dict[str, Any]]:
         """Return the latest runs, newest first."""
         where = {"dataset": dataset} if dataset else {}
-        return self._read(
-            self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
+        return self._read(self._t(RUNS), _RUN_COLUMNS, where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}")
+
+    def response(self) -> Response:
+        """Return the median wait for a first decision over every dataset, in one statement."""
+        statement = response_statement(first_seen_select(self._t(ALERTS)), self._t(ACTIONS), "dataset")
+        try:
+            return response_of(self.sql.run(statement, {"since": response_since(self._now())}))
+        except MonitorError as error:
+            if lacks_column(error, "first_seen_at"):
+                return Response(started=False)
+            raise
+
+    def behind(self) -> Behind:
+        """Return the periods missing or late in the latest run of every dataset, in one statement."""
+        metrics = ", ".join(f"'{m}'" for m in CADENCE_METRICS)
+        statement = (
+            "SELECT l.dataset, l.cadence, count(DISTINCT r.period) AS periods FROM (\n"  # noqa: S608 - validated names
+            "  SELECT dataset, run_id, cadence, row_number() OVER (\n"
+            f"    PARTITION BY dataset ORDER BY finished_at DESC, run_id DESC) AS rn FROM {self._t(RUNS)}) l\n"
+            f"LEFT JOIN {self._t(RESULTS)} r ON r.dataset = l.dataset AND r.run_id = l.run_id\n"
+            f"  AND r.metric IN ({metrics}) AND r.value = 1\n"
+            "WHERE l.rn = 1 GROUP BY l.dataset, l.cadence"
+        )
+        try:
+            rows = self.sql.run(statement, {})
+        except MonitorError as error:
+            if lacks_column(error, "cadence"):
+                return Behind(started=False)
+            raise
+        counted = [(str(r["dataset"]), str(r.get("cadence") or ""), count_of(r.get("periods"))) for r in rows]
+        late = sorted(
+            ((n, name) for name, cadence, n in counted if n and cadence != "none"), key=lambda x: (-x[0], x[1])
+        )
+        return Behind(
+            periods=sum(n for n, _ in late),
+            late=tuple({"name": name, "periods": n} for n, name in late),
+            declared=sum(bool(n) if not cadence else cadence != "none" for _, cadence, n in counted),
+            undeclared=sum(cadence == "none" for _, cadence, _ in counted),
+            unknown=sum(not cadence and not n for _, cadence, n in counted),
         )
 
     def latest_finished(self, dataset: str | None = None) -> list[dict[str, Any]]:
@@ -226,4 +329,4 @@ def _need(value: str, what: str) -> str:
     return value
 
 
-__all__ = ["Operations", "Sql"]
+__all__ = ["Behind", "Operations", "Sql"]

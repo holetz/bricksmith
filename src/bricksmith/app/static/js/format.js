@@ -6,7 +6,7 @@ export const LABELS = {
   valid_until: "Valid until", message: "Message", started_at: "Started", finished_at: "Finished", gate: "Gate",
   latest_period: "Latest period", mark: "Mark", reason: "Reason", author: "Author", kind: "Kind", key: "Key",
   body: "Value", effective_from: "Effective from", change_id: "Change", direction: "Direction",
-  created_at: "Created", pending: "Pending", domain: "Domain", criticality: "Criticality", owner: "Owner",
+  measured_value: "Measured value", scale: "Scale", created_at: "Created", pending: "Pending", domain: "Domain", criticality: "Criticality", owner: "Owner",
 };
 
 export const label = (column) =>
@@ -17,7 +17,7 @@ const DATE_ONLY = new Set(["valid_until", "effective_from"]);
 const STATUS = new Set(["status", "light", "severity", "effective_state", "state"]);
 const NUMBER = new Set(["open_alerts", "red", "yellow", "errors"]);
 const LONG = new Set(["message", "reason"]);
-const MEASURE = new Set(["value", "green_limit", "red_limit", "trend_lower", "trend_upper", "first", "second", "difference"]);
+const MEASURE = new Set(["value", "measured_value", "green_limit", "red_limit", "trend_lower", "trend_upper", "first", "second", "difference"]);
 
 export const isDateTime = (column) => DATE_TIME.has(column);
 export const isDateOnly = (column) => DATE_ONLY.has(column);

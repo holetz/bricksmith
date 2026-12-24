@@ -31,6 +31,7 @@ from bricksmith.monitor.stability.engine import (
 from bricksmith.monitor.stability.rulestable import load_rules
 from bricksmith.monitor.stability.serving import serving_statements
 from bricksmith.monitor.stability.tables import (
+    ALERTS,
     HISTORY_KINDS,
     KINDS,
     REVISIONS,
@@ -180,6 +181,12 @@ class _IOStore:
             return False
         return True
 
+    def lacks_columns(self, kind: str) -> bool:
+        """Tell whether the stored table is older than its schema, so that a write would add columns to it."""
+        if self.spark is None:
+            return False
+        return not set(SCHEMAS[kind]) <= set(self.spark.table(self.tables[kind]).columns)
+
     def memory(self, physical: str) -> list[dict[str, Any]]:
         try:
             stored = self.ctx.io.read(physical)
@@ -205,6 +212,17 @@ def _write(ctx: TaskContext, store: _IOStore, kind: str, rows: Sequence[Mapping[
                 time.sleep(pause)
             else:
                 return
+
+
+def _write_tables(ctx: TaskContext, store: _IOStore, tables: Mapping[str, Sequence[Mapping[str, Any]]]) -> None:
+    """Write the rows of a check to every declared table.
+
+    An empty write creates the table for the dashboards, and brings an alerts table made by an earlier release to the
+    columns the views read.
+    """
+    for kind, rows in tables.items():
+        if rows or not store.exists(kind) or (kind == ALERTS and store.lacks_columns(kind)):
+            _write(ctx, store, kind, rows)
 
 
 def delta_version(spark: Any, physical: str) -> int | None:  # noqa: ANN401 - a Spark session
@@ -314,9 +332,7 @@ def _check_one(  # noqa: PLR0913 - the task's context, its declaration, the run'
         physical=declaration.physical, reprocess=ctx.reprocess, skip_unknown=True,
         data_version=delta_version(spark, declaration.physical) if config.history else None, upstream=upstream,
     )  # fmt: skip
-    for kind in declaration.tables:
-        if result.tables[kind] or not store.exists(kind):
-            _write(ctx, store, kind, result.tables[kind])  # an empty write creates the table for dashboards
+    _write_tables(ctx, store, {kind: result.tables[kind] for kind in declaration.tables})
     view_errors = create_views(spark, declaration)
     serving_errors = create_serving(spark, declaration, run_id)
     sync_errors = sync_serving(declaration, ctx) if spark is not None and not serving_errors else []

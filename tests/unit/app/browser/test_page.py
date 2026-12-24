@@ -41,8 +41,10 @@ def test_the_stability_overview_goes_from_the_figures_to_the_catalog_and_the_lis
     page = session.page
     _open(session, harness)
     figures = page.locator("[data-test=figures] .kpi")
+    expect(page.locator("[data-test=periods-behind] .kpi-value")).to_have_text("2")
     assert [f.inner_text().split() for f in figures.all()][:4] == [
-        ["Datasets", "monitored", "2"], ["Critical", "1"], ["Attention", "0"], ["Up", "to", "date", "1"],
+        ["Datasets", "monitored", "2"], ["Critical", "1"], ["Attention", "0"],
+        ["Periods", "behind", "schedule", "2", "in", "1", "dataset"],
     ]  # fmt: skip
     cards = page.locator("[data-test=status-card]")
     expect(cards).to_have_count(2)
@@ -251,6 +253,7 @@ def test_a_decision_posts_its_window_and_the_alert_turns_pending(session: Sessio
     ]  # fmt: skip
     assert wait_for(lambda: bool(harness.stability.decisions))  # the badge is optimistic: wait for the write
     assert harness.stability.decisions[0]["action"] == "risk_accepted"
+    expect(form.get_by_role("button", name="Save decision")).to_be_enabled()  # the answer came: the form is new
     form.locator("[name=action][value=closed]").check()
     expect(form.locator("[name=valid_until]")).to_be_disabled()
     expect(form.locator("[name=resolution]")).to_be_visible()

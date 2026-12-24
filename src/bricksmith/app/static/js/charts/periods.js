@@ -2,6 +2,7 @@
 // difference between them.
 import { periodOf, finite } from "../format.js";
 import { OVERALL } from "./heatmap.js";
+import { scaleLines } from "./series-chart.js";
 
 export const periodsOf = (points) => [...new Set(points.map(periodOf))].sort();
 
@@ -47,7 +48,7 @@ export function periodsOption(model, t) {
         const esc = (v) => window.echarts.format.encodeHTML(String(v));
         const row = model.rows[params[0].dataIndex];
         return [`<b>${esc(row.name)}</b>`, `${esc(model.first)}: ${esc(row.a ?? "n/a")}`, `${esc(model.second)}: ${esc(row.b ?? "n/a")}`,
-          `Difference: <b>${esc(sign(row.diff))}</b>`].join("<br/>");
+          `Difference: <b>${esc(sign(row.diff))}</b>`, ...(row.point.scale ? [esc(scaleLines(row.point)[0])] : [])].join("<br/>");
       },
     },
     xAxis: { type: "category", data: model.rows.map((r) => r.name), axisLabel: { color: t.muted }, axisLine: { lineStyle: { color: t.border } } },
@@ -59,4 +60,5 @@ export function periodsOption(model, t) {
 export const PERIODS_COLUMNS = ["segment", "first", "second", "difference"];
 export const periodsRows = (model) => model.rows.map((r) => ({
   segment: r.name, first: r.a ?? "", second: r.b ?? "", difference: r.diff ?? "",
+  ...(r.point.scale ? { scale: r.point.unjudged ? "as measured" : r.point.scale } : {}),
 }));

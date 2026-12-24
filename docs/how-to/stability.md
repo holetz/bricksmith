@@ -680,17 +680,22 @@ which reports never use.
 | `stability_binnings` | dataset, version | config_fingerprint, fingerprint, period_column, fit_periods, fit_rows, columns, skipped, body, schema |
 | `stability_profiles` | dataset, version, period, segment, column, bin | period_date, segment_label, bin_order, bin_label, count, weight, value_sum, value_sum_sq, share, baseline_share, contribution |
 | `stability_results` | dataset, version, period, segment, column, metric | period_date, segment_label, value, current, baseline, status, status_rank, reason, green_limit, red_limit, direction, rows, baseline_rows, in_baseline, baseline_kind, baseline_label, trend_status, trend_expected, trend_deviation, trend_sigma, trend_lower, trend_upper, trend_model, drift_status, change_point_suggested, mark, mark_reason |
-| `stability_alerts` | dataset, alert_id | version, kind, metric, column, segment, severity, severity_rank, state, opened_period, escalated_period, closed_period, last_period, last_status, last_value, flagged_periods, recurrence, message, upstream |
+| `stability_alerts` | dataset, alert_id | version, kind, metric, column, segment, severity, severity_rank, state, opened_period, escalated_period, closed_period, last_period, last_status, last_value, flagged_periods, recurrence, message, upstream, first_seen_at |
 | `stability_marks` | dataset, mark_id | period, segment, column, metric, mark, reason, author, valid_until, created_at; appended by people, only read by runs |
 | `stability_actions` | dataset, action_id | alert_id, action, resolution, reason, author, valid_until, created_at; appended by people, only read by runs |
 | `stability_revisions` | dataset, version, period, segment, column, bin | only with `revision`: the profile columns of the first publication (count, weight, value_sum, value_sum_sq), run_id, published_at |
 | `stability_results_history` | dataset, run_id, version, period, segment, column, metric | only with `history`: the judged columns of `stability_results`, run_id, judged_at, judgment_fingerprint, data_version; append-only |
 | `stability_alert_events` | dataset, alert_id, event, run_id, action_id | only with `history`: period, severity, state, resolution, message, occurred_at; one row per alert transition |
-| `stability_runs` | run_id, dataset | task_id, physical, version, latest_period, periods_profiled, status, gate, red, yellow, open_alerts, critical_alerts, message, judgment_fingerprint, started_at, finished_at, periods_reprocessed, schema, owner, domain, criticality, severity_score, upstream |
+| `stability_runs` | run_id, dataset | task_id, physical, version, latest_period, periods_profiled, status, gate, red, yellow, open_alerts, critical_alerts, message, judgment_fingerprint, started_at, finished_at, periods_reprocessed, schema, owner, domain, criticality, severity_score, upstream, cadence |
 
 Table-level metrics use column `""`, and the whole population uses segment `""` (label `(all)`). Segment keys are
 canonical text, `col=value,col2=value2`, with `(null)` for nulls. `period_date` is the first day the period
 denotes when it can be read as a date.
+
+`first_seen_at` is the time of the run that first stored the alert, and later runs keep it. `cadence` is the declared cadence
+of the dataset, `none` when it declares none. A table from before these columns gains them on its next run, by the same
+additive evolution as any other column; no stored row is filled in. An alert that was already stored therefore has no known
+first date, and it stays out of the response time.
 
 ## Dashboards
 
@@ -701,7 +706,8 @@ denotes when it can be read as a date.
 - `stability_open_alerts`: alerts still open by their automatic state, with the latest human action and the
   `effective_state` it gives (`open`, `accepted` or `closed`);
 - `stability_actions_latest`, `stability_alert_response` and `stability_response_summary`: the latest action per alert,
-  and the days to the first action and to the closing of each alert;
+  and the days to the first action and to the closing of each alert, counted from `first_seen_at` (empty when it is not
+  known). On tables from before that column, run the monitor once before you create the views by hand;
 - `stability_false_positive_rate`: closures typed `false_positive` against all closures, per rule;
 - `stability_active_marks`: the period marks in force (not unmarked, not past `valid_until`);
 - `stability_datasets`: the dataset dimension, one row per dataset: the owner, domain, criticality, severity score and
@@ -846,7 +852,7 @@ bricksmith --profile free stability reprocess --job <job id> --periods 2026-01..
 - `status` lists the datasets, worst first, with the latest period, last run and open alerts (the `stability_datasets`
   view; create the views with `views: true`). `series` lists the points of a dataset's series with limits, trend band,
   light, mark and action (`stability_series`): at most 5,000, the newest whole periods, and it says where they start when
-  older ones were left out. `actions` lists the actions on alerts, or with `--queue` the open
+  older ones were left out. `actions` lists the newest 5,000 actions on alerts, or with `--queue` the open
   alerts with their latest action.
 - `mark`, `unmark` and `action` with `--warehouse` append the same validated rows as their offline forms and write
   them; without it they keep printing the `INSERT` or updating a `--state` file. `marks` lists the marks in force

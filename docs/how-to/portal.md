@@ -340,7 +340,8 @@ checks are in the [brand standard](../standards/design/brand.md).
 Two built-in panels bring the [monitoring app](monitoring-app.md) into the portal without forking it: **Stability**
 (section Engineering, from the catalog to the column) and **Model monitoring** (section MLOps, by model version). Each
 opens the app's own pages: the overview, then a detail with the Series, Alerts, Runs, Marks (stability), Parameters and
-Replay (model) tabs, at `#/stability/<name>~<tab>` and `#/model-monitoring/<name>~<tab>`. The portal mounts the same
+Replay (model) tabs, at `#/stability/<name>~<tab>` and `#/model-monitoring/<name>~<tab>`. The overview's own Alerts tab, the
+queue of every dataset or model, is at `#/stability/~alerts` and `#/model-monitoring/~alerts`. The portal mounts the same
 routes the app serves, at `/api/monitoring`, so every behavior of the app (the acceptance window, bulk decisions, the
 conflict on a stale write, the roles of viewer, operator and approver) is the same here; a decision, a mark or a
 parameter proposal is the same append-only row, signed by the portal user, never by a field of the request.
@@ -368,8 +369,8 @@ yellow (or a model reports errors) or a limit proposal waits for an approver, `o
 `unknown` when none was judged. Only a green light reads `ok`: a dataset or model version with no rule, no light or a
 word the portal does not know is `unknown`, and the text counts those beside the red and yellow ones. A model whose errors count is no number is `unknown` too. The
 inbox lists the critical open alerts and the limit proposals awaiting approval, each linking to the tab that settles it.
-When the proposals cannot be read, the alerts stay, one `unknown` item gives the reason, and a panel with nothing worse
-is `unknown`. Lakebase acceleration stays with `bricksmith app`.
+When the alerts or the proposals cannot be read, the other one stays, one `unknown` item gives the reason, and a panel with
+nothing worse is `unknown`. Lakebase acceleration stays with `bricksmith app`.
 
 ## Models panel
 

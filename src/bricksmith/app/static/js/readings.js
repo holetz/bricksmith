@@ -69,4 +69,38 @@ export function scaleOf(p) {
 // The point with the value its limits judged in place of the measured one, or null when that value was not stored: the
 // measured value and the limits are then on two scales and are not compared.
 export const judgedOf = (p) => (!scaleOf(p) ? p : measured(p.compared_value) ? { ...p, value: p.compared_value } : null);
+// The points as they are drawn beside their limits, series by series, so that one line never mixes two scales. When every
+// value a limit of another scale judged was stored, the points carry it, with the measured one in `measured_value`; else they
+// stay as measured and lose the limits that did not judge them (`unjudged`). The trend band is of the measured value, so it
+// goes with it. `raw` is the point as it was read; a point on its own scale comes back as it is.
+const SERIES = ["column", "metric", "segment", "model_version"];
+export function scaled(points, asMeasured) {
+  if (!points.some(scaleOf)) return points;
+  const groups = new Map();
+  points.forEach((p) => {
+    const key = SERIES.map((f) => p[f] || "").join("\u0000");
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(p);
+  });
+  const judged = new Map([...groups].map(([key, mine]) => {
+    const ruled = mine.filter((p) => ruleOf(p) !== "no rule");
+    const one = new Set(ruled.map(scaleOf)).size === 1 && ruled.every((p) => !measured(p.value) || judgedOf(p));
+    return [key, !asMeasured && one ? scaleOf(ruled[0]) : ""];
+  }));
+  return points.map((p) => {
+    const scale = judged.get(SERIES.map((f) => p[f] || "").join("\u0000"));
+    if (scale) {
+      return { ...p, value: measured(p.value) && measured(p.compared_value) ? p.compared_value : null, measured_value: p.value, scale, raw: p,
+        trend_lower: null, trend_upper: null, trend_expected: null };
+    }
+    return scaleOf(p) ? { ...p, green_limit: null, red_limit: null, measured_value: p.value, scale: scaleOf(p), unjudged: true, raw: p } : p;
+  });
+}
+// What a drawn series says of its scale, in words; "" when its limits judge the measured value.
+export function scaleNote(points) {
+  const said = points.filter((p) => p.scale).pop();
+  if (!said) return "";
+  return said.unjudged ? `As measured. The limits judge the ${said.scale}, so they are not drawn beside these values.`
+    : `Values and limits are the ${said.scale}. The measured value is in the table and beside each point.`;
+}
 export const nameOf = (p) => label(p.metric || "value");

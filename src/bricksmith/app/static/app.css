@@ -329,6 +329,16 @@ input[type="checkbox"], input[type="radio"] { flex: none; width: 16px; height: 1
 .card-body { display: flex; flex-direction: column; gap: 12px; padding: 16px 20px; }
 .split-side > .card { padding: 16px 18px; }
 .kpi-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px; }
+/* The key figures of an overview: one row of six at 1440 px, and rows with no card alone where the row has no room. */
+.figures { display: flex; flex-direction: column; gap: 8px; min-width: 0; container-type: inline-size; }
+.kpi-row.of-6 { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.kpi-row.of-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@container (max-width: 1000px) { .kpi-row.of-6 { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+@container (max-width: 760px) { .kpi-row.of-4 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container (max-width: 480px) { .kpi-row.of-6 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.figures-about { font-size: 12px; color: var(--muted); }
+.figures-about > summary { width: fit-content; cursor: pointer; }
+.figures-about > p { max-width: 820px; margin: 6px 0 0; }
 .kpi { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding: 14px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); }
 .kpi-label { font-size: 12px; font-weight: 700; color: var(--muted); }
 .kpi-line { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
@@ -479,6 +489,7 @@ kbd { padding: 1px 6px; border: 1px solid var(--control); border-radius: var(--r
 .queue .badge { justify-content: center; min-width: 78px; }
 .queue .title { display: block; font-weight: 700; }
 .queue .message { display: block; margin-top: 2px; font-size: 12px; color: var(--muted); }
+.queue td.entity { max-width: 190px; font-size: 12px; overflow-wrap: anywhere; }
 .queue td.quiet { font-size: 12px; color: var(--muted); }
 .queue td.quiet:last-child { white-space: nowrap; }
 .queue tr.checked td { background: var(--surface-2); }

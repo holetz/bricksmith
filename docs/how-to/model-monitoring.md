@@ -495,6 +495,7 @@ ops = ModelOperations(SqlRunner(workspace, warehouse_id), "main.monitoring")
 ops.status()  # worst light per model, version and period
 ops.alerts("churn")  # the open-alert queue with each latest action
 ops.series("churn", metric="psi")  # stored results of the latest finished runs
+ops.response()  # median days to the first decision over the last 90 days
 ops.act(model="churn", alert_id="…", action="closed", reason="fixed upstream", author="ana")
 ops.replay("churn", as_of="2026-02-01")  # alerts rebuilt from stored rows; writes nothing
 ```

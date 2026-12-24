@@ -20,8 +20,31 @@ ROOT = Path(__file__).resolve().parents[3]
 JS = Path(str(STATIC.joinpath("js")))
 MODULES = sorted(p.relative_to(JS).as_posix() for p in JS.rglob("*.js"))
 VIEWS = (
-    *("alerts", "api", "charts/core", "charts/filters", "charts/heatmap", "charts/periods", "charts/series-chart"),
-    *("detail", "format", "keys", "lib", "main", "marks", "overview", "panel", "queue", "readings", "replay", "runs"),
+    *(
+        "alerts",
+        "all-alerts",
+        "api",
+        "charts/core",
+        "charts/filters",
+        "charts/heatmap",
+        "charts/periods",
+        "charts/series-chart",
+    ),
+    *(
+        "detail",
+        "figures",
+        "format",
+        "keys",
+        "lib",
+        "main",
+        "marks",
+        "overview",
+        "panel",
+        "queue",
+        "readings",
+        "replay",
+        "runs",
+    ),
     *("series", "settings-form", "settings-preview", "settings", "ui"),
 )
 
