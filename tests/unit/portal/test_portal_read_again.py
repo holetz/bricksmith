@@ -196,6 +196,52 @@ def test_read_again_goes_past_the_cache_of_the_spec_launcher(
     assert len(source.ran) == after  # one press, one read
 
 
+class Orchard(Launcher):
+    """The launcher over one epic with one member and one delivery."""
+
+    def _run(self, args: Any, stdin: str | None = None) -> tuple[int, Any]:  # noqa: ANN401
+        code, found = super()._run(args, stdin)
+        rows = [
+            {"id": 1, "title": "Plant the grove", "phase": "plans", "level": "epic"},
+            {"id": 2, "title": "Graft the pears", "phase": "archive", "outcome": "done", "date": "2026-01-02"},
+        ]
+        members = [{"label": "S1", "title": "Graft the pears", "spec": 2, "status": "unread"}]
+        more = {
+            "list": {"specs": rows},
+            "status": {"id": 1, "title": "Plant the grove", "composition": {"items": members}},
+            "activity": {"events": [{"id": "e", "at": "2026-01-05T10:00:00Z", "kind": "archive", "spec": 2}]},
+        }
+        return code, {**found, **more.get(args[0], {})}
+
+
+@pytest.mark.parametrize(
+    ("panel", "paths", "asked"),
+    [
+        (Portfolio, ("portfolio/portfolio", "portfolio/deliveries"), {"activity", "list", "status", "rank"}),
+        (Tasks, ("tasks/epic?id=1", "tasks/board?epic=1"), {"status", "list", "rank"}),
+    ],
+)
+def test_one_press_reaches_the_deliveries_and_the_member_states_once(
+    tmp_path: Path, panel: type[Tasks | Portfolio], paths: tuple[str, ...], asked: set[str]
+) -> None:
+    source = Orchard(tmp_path)
+    client = _client(tmp_path, panel(source))
+
+    def read(again: str = "") -> list[str]:
+        """What the launcher ran for the reads of one screen."""
+        before = len(source.ran)
+        for path in paths:
+            _get(client, f"/api/panels/{path}", again)
+        return sorted(source.ran[before:])
+
+    first = read()
+    assert asked <= {ran.split()[0] for ran in first}
+    assert read() == []  # the periodic refresh runs nothing while the answers are fresh
+    assert read("press-1") == first  # every one of them again, each once for the whole screen
+    assert read("press-1") == []
+    assert read() == []
+
+
 class Stubborn(Counting):
     """A panel that cannot drop what it keeps."""
 

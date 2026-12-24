@@ -330,7 +330,7 @@ class Portfolio(Panel):
             r["health"]["key"] == "late" or (r["past_target"] and r["health"]["key"] != "done") for r in found["rows"]
         )
         state = "attention" if worse else "unknown" if partial else "ok"
-        return Summary(state, risk, " · ".join(p for p in parts if p), self.source)
+        return Summary(state, risk, " · ".join(p for p in parts if p), self.source, partial=partial)
 
     # -- reads --------------------------------------------------------------------------
 
