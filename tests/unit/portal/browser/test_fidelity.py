@@ -10,6 +10,8 @@ from playwright.sync_api import expect
 from tests.fixtures.portal_browser import Page, new_context
 from tests.unit.portal.browser.a11y import violations
 from tests.unit.portal.browser.fidelity import (
+    CHARTED,
+    CHARTS,
     COVERED,
     CUT,
     GAPS,
@@ -17,6 +19,7 @@ from tests.unit.portal.browser.fidelity import (
     LAYOUT,
     PROJECT,
     ROUTES,
+    SPACED,
     TITLE,
     WIDTH,
     Everything,
@@ -62,6 +65,8 @@ def open_route(walker: Page, panel: str, view: str) -> None:
     walker.ready()
     expect(walker.page.locator("[data-test=screen] h1")).to_be_visible()
     expect(walker.page.locator(".mon .skeleton")).to_have_count(0)
+    for chart in CHARTED.get((panel, view), ()):
+        expect(walker.page.locator(f"[data-test={chart}] canvas").first).to_be_visible()
 
 
 CASES = [(panel, view) for panel, views in ROUTES.items() for view in views]
@@ -74,7 +79,17 @@ def test_a_route_keeps_the_layout_and_every_text_reads(walker: Page, panel: str,
         walker.page.set_viewport_size({"width": width, "height": 860})
         open_route(walker, "help" if panel != "help" else "states", "")
         open_route(walker, panel, view)
-        found[width] = [*walker.page.evaluate(LAYOUT), *walker.page.evaluate(INK), *violations(walker.page)]
+        found[width] = [
+            *walker.page.evaluate(LAYOUT), *walker.page.evaluate(INK), *violations(walker.page),
+            *walker.page.evaluate(CHARTS, CHARTED.get((panel, view), ())),
+        ]  # fmt: skip
+        if panel == "settings" and width == WIDTHS[-1]:  # one group at a time is shown, so each is opened
+            groups = walker.page.locator("[data-test=settings] [data-pick]")
+            expect(groups).to_have_count(6)
+            for group in groups.all():
+                group.click()
+                expect(walker.page.locator(f"[data-group={group.get_attribute('data-pick')}]")).to_be_visible()
+                found[width] += [*walker.page.evaluate(INK), *violations(walker.page)]
     assert found == {width: [] for width in WIDTHS}
     assert walker.console == []
 
@@ -102,7 +117,8 @@ def test_a_screen_fills_the_shell_and_the_assistant_covers_no_control(walker: Pa
     for width in WIDTHS:
         walker.page.set_viewport_size({"width": width, "height": 860})
         open_route(walker, panel, view)
-        found[width] = [item for check in (WIDTH, GAPS, CUT, COVERED) for item in walker.page.evaluate(check)]
+        required = SPACED.get((panel, view), ())
+        found[width] = [item for check in (WIDTH, GAPS, CUT, COVERED) for item in walker.page.evaluate(check, required)]
     assert found == {width: [] for width in WIDTHS}
 
 
