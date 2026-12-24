@@ -148,6 +148,14 @@ class Registry:
             return Summary("unknown", source=panel.source, reason=_unread(error, panel, "summary"), unread=True)
         return found
 
+    def renew(self, panels: Iterable[Panel], ctx: PortalContext) -> None:
+        """Ask each of ``panels`` to drop what it keeps between reads; one that fails is logged and keeps it."""
+        for panel in panels:
+            try:
+                panel.renew(ctx)
+            except Exception as error:  # noqa: BLE001 - one panel's failure is its own, never the portal's
+                LOG.warning("panel %s could not drop what it keeps: %s", panel.id, _failure(error))
+
     def inbox(self, ctx: PortalContext) -> dict[str, list[dict[str, Any]]]:
         """Return ``items`` (what waits, heaviest state first) and ``unread`` (the panels whose items are not known).
 

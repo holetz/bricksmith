@@ -173,6 +173,9 @@ class Panel:
         """Return the items waiting for a person; raise when they cannot be read (an empty list says none waits)."""
         return []
 
+    def renew(self, ctx: PortalContext) -> None:  # noqa: B027 - most panels keep nothing
+        """Drop what the panel keeps between reads: a person asked to read again. It must be quick and read nothing."""
+
     def reads(self) -> Mapping[str, Read]:
         """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""
         return {}
