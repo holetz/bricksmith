@@ -105,7 +105,7 @@ than where it sits, must be.
 The second half is a **constant**: identical in every repo, not configurable, and never written on
 the harness line. It is *stated* here, not declared anywhere.
 
-Four obligations hold in **every** task, whether or not a command is driving and whatever the
+Five obligations hold in **every** task, whether or not a command is driving and whatever the
 declared language:
 
 - **Report what actually happened.** A check that failed is reported failing, with its output. A
@@ -125,6 +125,12 @@ declared language:
   answer briefly and stop. When you are not confident which one a message is, ask for your
   understanding in one sentence before acting; a request identified with confidence is executed
   without asking for an ok.
+- **Leave each pending item ready to continue.** When a turn or a report leaves the human
+  something to decide or do, each item says what you recommend and why, and the shortest way to go
+  on: the reply to give (`D1 A`), the command to run or the text to send; what only a third party
+  settles says who, what to ask and what waits until then. An item that only informs stays in the
+  report, one with a single way forward gets no invented options, and the block stays shorter than
+  the report it closes.
 
 ### This half cites; it never restates
 
@@ -135,7 +141,7 @@ drawn explicitly:
 | Ground | Owner | This doc |
 | --- | --- | --- |
 | What one command promises, refuses and routes elsewhere | that command's own body and `description` | never restates it |
-| The mechanics of actually asking — how a question is posed, accumulated and applied | the spec tooling that drives the asking — in a quenching-managed repo, its `specs-develop/questions.md` §The four shared mechanics | cites it |
+| The mechanics of actually asking — how a question is posed, accumulated and applied | the spec tooling that drives the asking — in a quenching-managed repo, its `specs-develop/questions.md` §The four shared mechanics, and the shape of a pending block, its §The residual sheet | cites it |
 | How commands, hooks and agent definitions are classified, authored, budgeted and swept | the repo's `/docs/standards/automation/` subject | cites it |
 
 What is left — and what this doc owns — is only what holds in **every** task, command or not. That
@@ -149,7 +155,8 @@ The test is which of the two facts actually varies.
 **Conversation language varies between repos.** That is why it needs one place per repo to be said, on the harness line. The artifact language is a second declaration, but a cold one: read when an artifact is written, from a standard or a config key, never on the harness line.
 
 **Conduct does not.** "Report what happened", "confirm before the irreversible", "ask when the
-answer changes the work" and "tell conversation from a request" are not local preferences;
+answer changes the work", "tell conversation from a request" and "leave each pending item ready
+to continue" are not local preferences;
 they are the contract. Declaring what does not vary buys nothing and costs an entire configuration surface: the set of valid profiles, its
 evolution, and the end of the *one line, zero tool calls* argument that chose this form in the
 first place.

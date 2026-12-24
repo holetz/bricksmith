@@ -80,8 +80,9 @@ the merge:
 ```text
 specs_write(verb="reconcile", write=true)
 ```
-A `needs-human` row (`## Outcome` not written, a task still open, a `merge` record the git
-contradicts, a merged PR that lacks commits of the branch) is reported with its `why` and never forced.
+A `needs-human` row (an open block, `## Outcome` not written, a task still open, a `merge` record the git
+contradicts, a merged PR that lacks commits of the branch, among others) is reported with its `why` and never forced.
+An open block closes only on the person's answer, never yours: `cq specs discover <id> 'unblocked: <answer>'`. <!-- cli: the person types it -->
 Then bring the local base up to the remote with `git_write(verb="refresh")`: fast-forward only, it keeps uncommitted
 changes and switches no branch, and a `diverged` or `merge-refused` result is reported, never forced.
 **Done when:** the record is stamped and pushed and the spec archived or its `needs-human` row
@@ -98,6 +99,9 @@ never `git_write(verb="worktree_retire")`, which removes worktrees and refuses a
 ```text
 git_write(verb="worktree_release", path=<the slot path>, branch=<the merged branch>)
 ```
+`branch` is the proof of which slot is meant, so it is never dropped: without it, another live
+session's slot is refused `git-worktree-release-held`, and a slot that moved to another branch is
+refused either way.
 Any other worktree:
 ```bash
 git -C <the base's checkout> worktree remove <the worktree path>

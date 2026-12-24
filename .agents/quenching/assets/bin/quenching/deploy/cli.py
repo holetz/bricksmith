@@ -9,20 +9,25 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 from quenching.common import access
 from quenching.common.git import real_git_path
-from quenching.common.deploy import MANIFEST, dumps_hash_manifest, read_manifest
+from quenching.common.links import _linked_part
+from quenching.common.deploy import DEPLOYING, MANIFEST, dumps_hash_manifest, read_manifest
 from quenching.common.modules import hook_rules_refusal
 from quenching.common.opencode_guard import deploy_warning, guard_report
 from quenching.common import workspace as workspace_settings
 from quenching.common.config import config_name_for, repository_document
+from quenching.common.io import duplicate_keys_message
 from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, printable, refuse, shell_line
 from quenching.common.version import VERSION
 from quenching.components.commands import bridge as bridge_cmd
 from quenching.components.commands import migrate as migrate_cmd
+from quenching.deploy import bootstrap as deploy_bootstrap
 from quenching.deploy import mcpfiles
+from quenching.deploy import rules as deploy_rules
 from quenching.deploy import settings as claude_settings
 from quenching.deploy import tree as deploy_tree
 from quenching.deploy.keep import keep_json, keep_lines
@@ -124,6 +129,14 @@ def _dispatch_refusal(message: str, **extra) -> dict:
 
 def _timeout(value) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= DISPATCH_MIN_TIMEOUT
+
+
+def _duplicate_key_warnings(target: Path) -> list[str]:
+    """A warning, never a refusal: a target that carried the repetition before this check must
+    keep deploying, and the last declaration is read as it always was."""
+    _document, info, _refusal = repository_document(str(target))
+    keys = info.get("duplicateKeys")
+    return [duplicate_keys_message(config_name_for(str(target)), keys)] if keys else []
 
 
 def _dispatch_option(target: Path) -> tuple[dict | None, list[str], dict | None]:
@@ -825,7 +838,11 @@ def plan(target: Path, built: dict, previous: dict | None,
     stale_bootstrap = []
     for rel, (data, _mode_) in sorted((built.get("bootstrap") or {}).items()):
         path = target / rel
-        if _contained(target, path) and path.is_file() and not _same(path, data):
+        link = _linked_part(str(target), rel)
+        if link:
+            conflicts.append({"path": rel, "why": f"{link} is a symlink; nothing is written "
+                                                  "through it"})
+        elif _contained(target, path) and path.is_file() and not _same(path, data):
             stale_bootstrap.append(f"{rel} is older than this deploy (a local, git-ignored copy); "
                                    "`cq deploy --write` refreshes it")
     seed_changes, warnings = _seed_plan(target, seeds, built["manifest"]["modules"])
@@ -978,14 +995,51 @@ def _write_mcp(target: Path, merge: dict | None) -> None:
             path.write_bytes(item["text"].encode("utf-8"))
 
 
+def _write_bootstrap(target: Path, built: dict, written: list[str] | None = None) -> list[str]:
+    """Write each bootstrap file through a temporary file and `os.replace`, never through a link:
+    one at the file or above it raises. `written` receives each path as it lands, so a caller that
+    catches the error knows what was written."""
+    written = [] if written is None else written
+    for rel, (data, mode) in sorted((built.get("bootstrap") or {}).items()):
+        if not _safe_relative(rel):
+            raise ValueError(f"unsafe deploy path: {rel}")
+        path = target / rel
+        link = _linked_part(str(target), rel)
+        if link:
+            raise ValueError(f"{rel} is not written: {link} is a symlink")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.is_file() or not _same(path, data):
+            handle, temporary = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.")
+            try:
+                with os.fdopen(handle, "wb") as fh:
+                    fh.write(data)
+                os.chmod(temporary, mode)
+                os.replace(temporary, path)
+            finally:
+                if os.path.lexists(temporary):
+                    os.unlink(temporary)
+        else:
+            os.chmod(path, mode)
+        written.append(rel)
+    return written
+
+
 def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
     tree, seeds = built["tree"], built["seeds"]
     previous = read_manifest(str(target)) or {}
     owned = set(_owned_hashes(target, previous))
+    # From the first file touched to the manifest, a running MCP server starts no new code; a
+    # write that dies half way leaves the marker for the next one to remove.
+    server_bin = f"{deploy_tree.PAYLOAD}/assets/bin"
+    marker = target / server_bin / DEPLOYING
+    if f"{server_bin}/cq" in tree and _contained(target, marker) and not marker.is_symlink():
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.touch()
     for rel in sorted(owned - set(tree)):
         _unlink_owned(target, rel)
     for rel in _strays(target, built, owned):
-        _unlink_owned(target, rel)
+        if rel != f"{server_bin}/{DEPLOYING}":
+            _unlink_owned(target, rel)
     _sweep_bytecode_only(target)
     for rel, (data, mode) in sorted(tree.items()):
         if not _safe_relative(rel):
@@ -997,16 +1051,7 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
         if not path.is_file() or not _same(path, data):
             path.write_bytes(data)
         os.chmod(path, mode)
-    for rel, (data, mode) in sorted((built.get("bootstrap") or {}).items()):
-        if not _safe_relative(rel):
-            raise ValueError(f"unsafe deploy path: {rel}")
-        path = target / rel
-        if not _contained(target, path):
-            raise ValueError(f"deploy path leaves the target through a symlink: {rel}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        if not path.is_file() or not _same(path, data):
-            path.write_bytes(data)
-        os.chmod(path, mode)
+    _write_bootstrap(target, built)
     legacy_config = (target / ".claude/quenching.json").exists()
     for rel, text in seeds.items():
         if rel == ".agents/quenching.json" and legacy_config:
@@ -1040,6 +1085,19 @@ def write(target: Path, built: dict, result: dict, prune_legacy: bool) -> None:
         record.write_text(json.dumps({rel: hashlib.sha256(data).hexdigest()
                                       for rel, (data, _mode_) in sorted(tree.items())}),
                           encoding="utf-8", newline="\n")
+    if _contained(target, marker):
+        marker.unlink(missing_ok=True)
+
+
+def _reopen_warning(changes: list[dict]) -> str | None:
+    """What to tell whoever wrote over the code a running MCP server may have loaded."""
+    server_bin = f"{deploy_tree.PAYLOAD}/assets/bin/"
+    if any(c["path"].startswith(server_bin) and (c["path"].endswith((".py", "/cq")))
+           for c in changes):
+        return ("the quenching code changed: reopen the agent sessions open on this repository (a "
+                "running MCP server answers through the new code, but lists the old tools and "
+                "arguments)")
+    return None
 
 
 def _precompile(target: Path, python: list[str]) -> str | None:
@@ -1118,6 +1176,13 @@ def _parser() -> argparse.ArgumentParser:
 
 def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, dict | None]:
     """What `cq deploy` would do for `args`, without writing: `(refusal, None)` or `(None, state)`."""
+    unreadable = deploy_rules.config_error(target)
+    if unreadable:
+        name, why = unreadable
+        return {"code": "ct-deploy-config", "path": name,
+                "message": f"{target / name}: {why}; nothing was written and the installed rules "
+                           "stand",
+                "remedy": f"fix {name}, or remove it for the defaults, and run the deploy again"}, None
     # An explicit flag, then what the manifest recorded, then every harness.
     harnesses = (_split(args.harness) or recorded(previous, "harnesses")
                  or list(HARNESSES))
@@ -1208,6 +1273,7 @@ def _evaluate(args, target: Path, previous: dict | None) -> tuple[dict | None, d
         built["manifest"]["opencodeConfig"] = built["mcpMerge"]["opencode"]
     result = plan(target, built, previous, workspace=workspace_declared)
     result["warnings"] = [*result.get("warnings", []), *mcp_warnings, *dispatch_warnings,
+                          *_duplicate_key_warnings(target),
                           *built.get("warnings", []),
                           *_identity_hooks_warnings(target),
                           # The plugin this very deploy writes is no absence to warn about.
@@ -1267,6 +1333,21 @@ def deploy_plan(target: Path, modules: list[str] | None = None) -> tuple[dict | 
     return None, _payload(target, state, False)
 
 
+def write_bootstrap(target: Path, written: list[str] | None = None,
+                    skip: set[str] | frozenset[str] = frozenset()) -> list[str]:
+    """Write the bootstrap files of `target`, and nothing else, from this `cq`'s own template.
+
+    The paths in `skip` are left as they are. It does not evaluate a deploy, which probes the interpreter prefix `target` declares: from
+    `target` it only reads which known harnesses and whether VS Code it declares."""
+    previous = read_manifest(str(target))
+    harnesses = [h for h in recorded(previous, "harnesses") or HARNESSES if h in HARNESSES]
+    vscode = (workspace_settings.declared(str(target))[0]
+              or "github" in _projections_option(target)[0])
+    files = deploy_bootstrap.files(deploy_tree.source_root(), VERSION, harnesses, vscode)
+    files = {rel: item for rel, item in files.items() if rel not in skip}
+    return _write_bootstrap(target, {"bootstrap": files}, written)
+
+
 def main(argv: list[str], before_write=None) -> int:
     """`before_write`, from a caller that outlives its own source (the portal), may return a refusal
     once the tree is built and nothing was written yet."""
@@ -1316,6 +1397,9 @@ def main(argv: list[str], before_write=None) -> int:
     if args.write:
         write(target, built, result, args.prune_legacy)
         written = True
+        reopen = _reopen_warning(result["changes"]) if previous else None
+        if reopen:
+            result["warnings"] = [*result["warnings"], reopen]
         result["suggestions"] = [*result.get("suggestions", []),
                                  "per-user setup the deploy cannot do (not run by the deploy): "
                                  "`.quenching/bootstrap/bootstrap.sh --check` "

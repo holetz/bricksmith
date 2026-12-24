@@ -10,7 +10,9 @@ under `--probe-claims` (opt-in, CLI only — the MCP tool never publishes it) an
 probe carries the `reason` git's stderr names — `read-only` or `no-credentials` (`fail`), or
 `unreachable` or `probe-failed` (`unknown`). CI is read with `gh run list` / `gh run view` (GitHub only:
 on Azure DevOps `ci` is `unknown`), and no hook is
-ever disabled or skipped. Each check is `{id, status, message}` with status `ok`, `fail`,
+ever disabled or skipped. On Azure DevOps with `shared.git.integrationBranch`, `ci` also carries
+`buildPolicy` (`git/build_policy.py`, two `az` reads) and anything but `present` lands in
+`warnings`; no status and no `mergesAllowed` changes with it. Each check is `{id, status, message}` with status `ok`, `fail`,
 `unknown` (could not answer, never promoted to ok) or `skipped`. `ci` also answers
 `unavailable` when the latest finished run has jobs with no steps (a blocked runner or billing).
 
@@ -25,13 +27,16 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from quenching.common.config import azure_repository, find_repo_root
+from quenching.common.config import azure_repository, declared_flow, find_repo_root
 from quenching.common.git import git_timeout_s, timeout_message
+from quenching.common.leak import shown_error
 from quenching.common.output import FINDINGS, OK, emit, refuse
 from quenching.common.remote import without_credentials
 from quenching.common.tools import spawn_argv
+from quenching.git import build_policy
 from quenching.git.base import resolve_base
 from quenching.git.push import remote_probe
+from quenching.specs.backends.base import BackendRefusal
 from quenching.specs.backends.git import STORE_BRANCH
 from quenching.specs.config import load_config
 
@@ -47,8 +52,8 @@ def _tool(cwd: str, *argv: str) -> tuple[int, str, str]:
         tool = os.path.splitext(os.path.basename(argv[0]))[0]
         return 124, "", timeout_message(argv[1:], seconds).replace("git", tool, 1)
     except OSError as e:
-        return 127, "", str(e)
-    return done.returncode, done.stdout, without_credentials(done.stderr)
+        return 127, "", shown_error(str(e))
+    return done.returncode, done.stdout, shown_error(done.stderr)
 
 
 def _gh() -> str:
@@ -105,6 +110,8 @@ def _claims(cwd: str, remote: str) -> dict:
         sha = store.make(claims.new_lease(probe, "preflight:probe", None, 1, claims.now()))
         if not store.swap(probe, sha, None):
             return _check("claims", "unknown", "the probe ref already existed; nothing proven")
+    except BackendRefusal as exc:
+        return _check("claims", "skipped", exc.err["message"])
     except claims.ClaimError as e:
         reason = _push_reason(1, str(e))
         return _check("claims", "unknown" if reason == "unreachable" else "fail",
@@ -247,11 +254,23 @@ def _ci_verdict(base: str, status: str) -> dict:
     return _check("ci", "ok", f"CI on {base} ran steps in its latest finished run")
 
 
-def _ci_probe(cwd: str, base: str, provider: str | None) -> tuple[dict, bool]:
+def _azure_ci(cwd: str, integration: str | None, remote: str) -> dict:
+    """Azure Pipelines runs are not read; with an integration branch, its build policy is."""
+    message = "the CI probe reads GitHub Actions; Azure Pipelines is not read"
+    if not integration:
+        return _check("ci", "unknown", message)
+    url = _tool(cwd, "git", "remote", "get-url", "--", remote)[1].strip()
+    verdict = build_policy.read(_tool, cwd, url, integration)
+    text, warning = build_policy.describe(verdict, url, integration)
+    return _check("ci", "unknown", f"{message}; {text}", buildPolicy=verdict,
+                  **({"warning": warning} if warning else {}))
+
+
+def _ci_probe(cwd: str, base: str, provider: str | None, integration: str | None = None,
+              remote: str = "origin") -> tuple[dict, bool]:
     """The `ci` check, and whether `gh run list` answered (which also proves `gh` authenticated)."""
     if provider == "azure-boards":
-        return _check("ci", "unknown", "the CI probe reads GitHub Actions; Azure Pipelines "
-                                       "is not read"), False
+        return _azure_ci(cwd, integration, remote), False
     gh = _gh()
     code, out, err = _tool(cwd, gh, "run", "list", "--branch", base, "--limit", "3",
                            "--json", "databaseId,status,conclusion")
@@ -284,10 +303,11 @@ def _ci(cwd: str, base: str, provider: str | None) -> dict:
     return _ci_probe(cwd, base, provider)[0]
 
 
-def _ci_and_auth(cwd: str, base: str, provider: str | None) -> tuple[dict, dict]:
+def _ci_and_auth(cwd: str, base: str, provider: str | None, integration: str | None = None,
+                 remote: str = "origin") -> tuple[dict, dict]:
     """`ci` and `ghAuth` from one `gh run list`: a list that answered proves `gh` is
     authenticated, so `gh auth status` runs only when it did not."""
-    ci, listed = _ci_probe(cwd, base, provider)
+    ci, listed = _ci_probe(cwd, base, provider, integration, remote)
     if listed:
         return ci, _check("ghAuth", "ok", "gh is authenticated")
     return ci, _gh_auth(cwd, provider)
@@ -305,7 +325,8 @@ def cmd_preflight(args) -> int:
     with ThreadPoolExecutor(max_workers=4) as pool:
         store = pool.submit(_store, cwd, args.remote, backend)
         push = pool.submit(_push, cwd, args.remote)
-        ci_auth = pool.submit(_ci_and_auth, cwd, base, provider)
+        ci_auth = pool.submit(_ci_and_auth, cwd, base, provider, declared_flow(cfg)[0],
+                              args.remote)
         reserve = pool.submit(_claims_or_skipped, cwd, args.remote, args.probe_claims)
         ci, auth = ci_auth.result()
         checks = [store.result(), _types(backend), push.result(), auth, ci, reserve.result()]
@@ -318,10 +339,12 @@ def cmd_preflight(args) -> int:
     # stop it; every other value needs the PR's own checks to run.
     merges = ci["status"] != "unavailable" or enforce == "off"
     lines = [f"{c['id']}: {c['status']} — {c['message']}" for c in checks]
+    warnings = [c["warning"] for c in checks if c.get("warning")]
+    lines += [f"warning: {w}" for w in warnings]
     lines.append(f"ciEnforce: {enforce}")
     lines.append("merges: " + ("allowed" if merges else "none planned (CI unavailable)"))
     emit(args.json, {"ok": not bad, "base": base, "remote": args.remote, "checks": checks,
                      "failed": bad, "mergesAllowed": merges, "plannedMerges": merges,
-                     "ciEnforce": enforce, "ciWarnings": ci_warnings},
+                     "ciEnforce": enforce, "ciWarnings": ci_warnings, "warnings": warnings},
          "\n".join(lines))
     return FINDINGS if bad else OK

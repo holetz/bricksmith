@@ -37,11 +37,15 @@ def seed_document(root: str) -> dict:
 
 def flatten(value, prefix: str = "") -> dict:
     """Dotted leaves of a nested document; lists and scalars are leaves."""
-    if not isinstance(value, dict):
-        return {prefix: value}
     out: dict = {}
-    for key, sub in value.items():
-        out.update(flatten(sub, f"{prefix}.{key}" if prefix else key))
+    pending = [(prefix, value)]   # a stack: a document nests past the recursion limit
+    while pending:
+        here, node = pending.pop()
+        if not isinstance(node, dict):
+            out[here] = node
+            continue
+        pending.extend((f"{here}.{key}" if here else key, sub)
+                       for key, sub in reversed(node.items()))
     return out
 
 

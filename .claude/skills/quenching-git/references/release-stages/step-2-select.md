@@ -10,7 +10,8 @@ specs_read(verb="flow")                        # production.overAge
 ```
 Read each listed spec's `dependsOn` with `cq specs depends <id> --json`. <!-- cli: no tool reads it -->
 
-**What can go.** A `blocked` or `reverted` row cannot: show its `remedy`. `integrationDecision`
+**What can go.** A `blocked`, `reverted` or `doubtful` row cannot: show its `remedy`; `doubtful`
+is an equal patch or a copy in part, and waits for a person (a sub-agent returns `needs-human:`). `integrationDecision`
 `include` is pre-selected; `revert`, and `defer` whose `until` has not passed, start left out. Under
 `promotion: merge` everything goes, and only the creation below runs.
 

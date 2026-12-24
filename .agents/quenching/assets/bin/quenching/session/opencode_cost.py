@@ -137,4 +137,6 @@ def aggregate(sessions: dict, root: str, descendants_of: str | None = None, nest
         for key in ("sessions", "input", "cacheRead", "cacheWrite", "output"):
             m[key] += g[key]
     return {"groups": rows, "byModel": sorted(models.values(), key=lambda m: m["model"]),
-            "agents": [], "overBudget": [], "anomalies": []}
+            "agents": None, "overBudget": None,
+            "overBudgetReason": "OpenCode keeps session totals only, so no context peak was measured",
+            "anomalies": []}

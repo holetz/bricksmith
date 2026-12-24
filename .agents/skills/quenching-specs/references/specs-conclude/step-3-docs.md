@@ -39,6 +39,6 @@ day the spec was defined.
 Present them as ONE plan and take one confirmation (under `autonomous`,
 the `autonomous` answer of this step gives it).
 
-These land on the branch, in their own commit titled `<branch>: conclude docs: <what>` (the semantic form of step 2 where declared) — or, for
+These land on the branch, in their own commit titled `conclude docs: <what>` behind step 2's prefix — or, for
 `abandoned`, the base checkout (Doctrine of this step).
 A `## Discoveries` line that gets a doc is resolved in place. No OKF bundle → skip silently.

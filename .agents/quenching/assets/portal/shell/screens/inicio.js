@@ -6,13 +6,15 @@ import {
 } from "/static/js/kit.js";
 
 const WEEKDAY = ["Domingo", "Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado"];
-const KIND = { approval: ["Aprovar", "accent"], decision: ["Decidir", "accent"] };
+const KIND = { approval: ["Aprovar", "accent"], decision: ["Decidir", "accent"], note: ["Notas", "accent"], step: ["Etapa humana", "neutral"] };
 const STATE = { critical: ["Crítico", "critical"], attention: ["Atenção", "attention"], running: ["Em curso", "neutral"] };
 const FIRST = 8;
 
 function Item({ item, readOnly, done }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // Recusada por ter mudado: a fila não mostra o texto, então a linha passa a levar à spec em vez de aprovar de novo.
+  const [changed, setChanged] = useState(false);
   const action = item.action && item.action.write ? item.action : null;
   const [word, tone] = KIND[item.kind] || STATE[item.state] || ["Ver", "neutral"];
   const run = async () => {
@@ -23,6 +25,7 @@ function Item({ item, readOnly, done }) {
       done();
     } catch (e) {
       setError(e.message);
+      if (e.status === 409 && action.write === "approve") setChanged(true);
     } finally {
       setBusy(false);
     }
@@ -32,7 +35,8 @@ function Item({ item, readOnly, done }) {
     <${Tag} tone=${tone}>${word}<//>
     <div class="queue-text"><a href=${href}>${item.title}</a><span class="note">${item.text}</span></div>
     <span class="note">${ago(daysSince(item.since))}</span>
-    ${action ? html`<button type="button" class="btn btn-small btn-accent" data-test="item-action" disabled=${busy || readOnly}
+    ${changed ? html`<a class="btn btn-small btn-accent" data-test="item-read" href=${href}>Ler a spec</a>`
+      : action ? html`<button type="button" class="btn btn-small btn-accent" data-test="item-action" disabled=${busy || readOnly}
       title=${readOnly ? "O portal está em modo só leitura." : undefined} onClick=${run}>${action.label || action.write}</button>`
       : html`<a class="btn btn-small btn-accent" href=${href}>${item.kind === "decision" ? "Decidir" : "Ver"}</a>`}
     ${error ? html`<span class="action-error" role="alert" data-test="action-error">Não feito: ${error}</span>` : null}

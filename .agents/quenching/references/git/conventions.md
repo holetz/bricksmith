@@ -41,6 +41,11 @@ target's own notation, not a field this pillar fills.
 | 3 | `docs/standards/git/**` | §The read-if-present rule, for what the doc covers |
 | 4 | the plugin's default | `commit.md` §Commit messages, `isolation.md` §Branch and worktree names |
 
+**`shared.git.branchNaming: semantic` fills row 2** for the branch name, the commit subject, the PR
+title and the merge subject the target wrote no directive for: `config` already carries them, so a
+flow reads one place. The default, `plan`, fills nothing. `namingRefusedBy` names a declared hook
+pattern that would refuse the convention: report it, never edit it.
+
 Both declared layers arrive in **one** read, the call §The read-if-present rule runs:
 
 ```text

@@ -55,6 +55,13 @@ and left absent otherwise: `specs_read(verb="rank")` reads an absent class as `s
 absent component as `missing`. A `fixed-date` proposal names its due (the spec's milestone, or a
 `due` the human states).
 
+**A place that comes from a milestone is explained, not drafted.** A spec in the scope of a
+milestone not delivered ranks by the milestones' order, ahead of every spec with none, whatever its
+WSJF; `rank`'s `reason` names the milestone, its position, its motive and, for a dependency, the
+spec that asks for it. The Reason column carries that. `level` only moves a spec among those that
+share the row's `group`; the order of the milestones themselves is `milestone-order`, the
+leadership's call, outside this sweep.
+
 **`complexity` answers a different question than `level`.** Propose it against the criterion
 [spec-driven.md](.agents/quenching/references/specs-develop/spec-driven.md) §The scale
 states: how much a human needs to be part of the process, from `low` (the LLM can carry it with

@@ -11,7 +11,7 @@
 
   "frontmatter": {
     "required": ["title", "date"],
-    "optional": ["verification", "card", "priority", "refined", "approved", "branch", "pr", "reviewed", "merge", "buildCost", "run", "swept", "released", "testCost", "integrationDecision", "outcome", "workItemType", "level", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "milestones", "classOfService", "due", "costOfDelay"],
+    "optional": ["verification", "card", "priority", "refined", "approved", "branch", "pr", "reviewed", "merge", "buildCost", "run", "swept", "released", "testCost", "integrationDecision", "okr", "outcome", "workItemType", "level", "epic", "dependsOn", "tags", "assignee", "start", "target", "end", "subject", "team", "area", "owner", "assignees", "iteration", "milestone", "milestones", "classOfService", "due", "costOfDelay", "agentTime", "agentEffort", "humanEffort"],
     "verification": ["per-task", "per-section", "end-of-plan"],
     "outcome": ["done", "abandoned"],
 
@@ -85,6 +85,16 @@
         "writeOnce": false,
         "why": "observed build usage cannot be reconstructed from task files or git after its explicitly scoped transcript is lost. source carries runtime, transcript/agent scope and measurement coverage; measurements is a compact JSON scalar of per-model observed request counts and input/cache/output totals, plus maxRequestExposureTokens (reported request exposure, never silently relabelled a context peak). Unknown or unavailable telemetry has status unavailable, an empty measurements scalar and a reason, never fabricated zeros or estimates. The declared-reading heuristic is derived output and never belongs in this record. Conclude may replace unavailable with new evidence, writing every field so stale reasons or measurements cannot survive a re-stamp."
       },
+      "agentTime": {
+        "fields": ["total", "elapsed", "sessions", "runtime", "scope", "date", "permissionWait", "bySession"],
+        "permissionWait": {"levels": ["none", "not-discounted"]},
+        "scope": {"levels": ["build"]},
+        "writtenBy": "conclude",
+        "writeOnce": false,
+        "why": "how long the agent actually worked building a spec, read from the sessions of the machine that ran them: `total` is the sum of the sessions' active minutes, `elapsed` the minutes of the clock they cover, so parallel agents make `total` the larger. Waiting for a person and waiting for a subagent are not active time. It is a record of its own because `buildCost` holds tokens and has another owner. `cq specs agent-time` writes it; a spec with no readable session has no record, never a zero."
+      },
+      "agentEffort": {"fields": ["minutes", "via", "by", "why", "date", "basis"], "basis": {"levels": ["none"]}, "via": {"levels": ["human", "agent"]}, "writtenBy": "effort", "writeOnce": false, "verb": "effort", "why": "the agent's time the spec asks for, fixed with a reason; `via: human` is not replaced by an agent run. `basis: none` marks an agent value fixed where the history had no base. Written only by `cq specs effort`, never summed with `humanEffort`."},
+      "humanEffort": {"fields": ["decide", "review", "act", "via", "by", "why", "date"], "decide": {"levels": ["0", "5", "15", "30", "60", "120"]}, "review": {"levels": ["0", "5", "15", "30", "60", "120"]}, "act": {"levels": ["0", "5", "15", "30", "60", "120"]}, "via": {"levels": ["human", "agent"]}, "writtenBy": "effort", "writeOnce": false, "verb": "effort", "why": "the human attention the spec asks for, declared and never measured: minutes to decide, to review and to act outside the system, each the ceiling of a closed band. Written only by `cq specs effort`."},
       "run": {
         "fields": ["state", "verifier", "by", "date"],
         "state": {"levels": ["done", "continue", "blocked", "failed", "interrupted"]},
@@ -131,6 +141,19 @@
         "risk": { "levels": ["1", "2", "3", "5", "8", "13", "20"] },
         "size": { "levels": ["xs", "s", "m", "l", "xl"] },
         "why": "the relative cost of delay a human judged (spec 758): business value, time criticality and risk reduction or opportunity enablement on a modified Fibonacci scale, and an optional relative t-shirt size — never hours. `cq specs rank` derives the WSJF from it at read time; nothing derived is stored."
+      },
+      "okr": {
+        "fields": [
+          "linked",
+          "measured",
+          "estimated",
+          "pending",
+          "date"
+        ],
+        "writtenBy": "okr-link",
+        "writeOnce": false,
+        "verb": "okr-link",
+        "why": "what the spec gave the store's key results, by count (spec 2797): contributions, those with a measured value, with an estimated one, and those still to measure or only planned. The contributions themselves are the `okr.json` artifact beside the spec; `cq specs okr-link` writes both in one commit."
       },
       "outcome": {
         "valuesFrom": "frontmatter.outcome",

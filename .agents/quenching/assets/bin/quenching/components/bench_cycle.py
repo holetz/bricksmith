@@ -21,6 +21,7 @@ from datetime import date
 from pathlib import Path
 
 from quenching.common.output import finding
+from quenching.common.remote import without_credentials
 
 BASE = "main"
 NAME = "ensaio"
@@ -114,7 +115,7 @@ class Cycle:
         result = subprocess.run(["git", *args], cwd=cwd or self.repo, env=self.env,
                                 capture_output=True, text=True, encoding="utf-8", check=False)
         if result.returncode:
-            raise RuntimeError(f"git {' '.join(args)}: {result.stderr.strip()[:300]}")
+            raise RuntimeError(f"git {' '.join(args)}: {without_credentials(result.stderr).strip()[:300]}")
         return result.stdout
 
     def run(self, flow: str, verb: str, *args: str, cwd: Path | None = None, stdin: str | None = None,
@@ -221,7 +222,9 @@ def _conclude(c: Cycle) -> None:
     c.git("merge", "-q", "--no-ff", f"origin/{c.branch}", "-m", f"Merge {c.branch}")
     c.git("push", "-q", "origin", BASE)
     c.run("conclude", "specs reconcile", "specs", "reconcile", "--write", "--json", essential=True)
-    c.run("conclude", "git worktree release", "git", "worktree", "release", "--path", str(c.slot), "--json")
+    # No `--branch`: `reconcile` has detached the slot, and a branch it no longer holds refuses.
+    c.run("conclude", "git worktree release", "git", "worktree", "release", "--path", str(c.slot),
+          "--spec", spec, "--session", SESSION, "--json")
     c.run("conclude", "specs claim release", "specs", "claim", "release", spec, "--session", SESSION, "--json")
     c.run("conclude", "specs status", "specs", "status", spec, "--json")
 

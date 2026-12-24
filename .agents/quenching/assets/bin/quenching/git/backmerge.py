@@ -27,13 +27,14 @@ from types import SimpleNamespace
 
 from quenching.common.config import GitFlowRefusal, azure_repository, load_config
 from quenching.common.git import _git, _git_run
-from quenching.common.output import FINDINGS, OK, REFUSAL, emit, emit_err
+from quenching.common.output import (FINDINGS, OK, REFUSAL, emit, emit_err, flag_value,
+                                     shell_line)
 from quenching.git import pull
 from quenching.git.pr import normalize_azure_pull_request
 
 LISTED_COMMITS = 50
 # What a provider answers while it still computes the PR it just opened.
-TRANSIENT = ("no-checks", "gate-proof-required", "merge-state")
+TRANSIENT = ("no-checks", "gate-proof-required", "merge-state", "queued", "unknown")
 
 
 def contained(repo: str, release: str, integration: str) -> bool:
@@ -52,12 +53,13 @@ def conflicts(repo: str, release: str, integration: str) -> list[str] | None:
 
 def recipe(remote: str, release: str, integration: str) -> list[str]:
     branch = f"back-merge/{datetime.date.today().isoformat()}"
-    return [f"git fetch {remote} {release} {integration}",
-            f"git switch --no-track -c {branch} {remote}/{release}",
-            f"git merge {remote}/{integration}",
+    return [shell_line(["git", "fetch", remote, release, integration]),
+            shell_line(["git", "switch", "--no-track", "-c", branch, f"{remote}/{release}"]),
+            shell_line(["git", "merge", f"{remote}/{integration}"]),
             "resolve the listed files, git add them, git commit",
-            f"cq git push --branch {branch} --remote {remote}",
-            f"cq git pr create --base {integration} --head {branch} --title <title> --body <body>"]
+            shell_line(["cq", "git", "push", "--branch", branch, *flag_value("--remote", remote)]),
+            shell_line(["cq", "git", "pr", "create", *flag_value("--base", integration),
+                        "--head", branch]) + " --title <title> --body <body>"]
 
 
 def _captured(action, **fields) -> dict:

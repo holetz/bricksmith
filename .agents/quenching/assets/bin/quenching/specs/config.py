@@ -17,7 +17,7 @@ from quenching.common.config import (CONFIG_FILE, LEGACY_CONFIG_FILE, config_nam
 from quenching.common.git import _git
 from quenching.common.remote import declared_provider, host_provider, remote_host as _remote_host
 from quenching.specs.areas import read_areas
-from quenching.specs.iterations import iterations_leftover, read_milestones
+from quenching.specs.iterations import iterations_leftover, read_milestones, with_elements
 from quenching.specs.forecast import read_flow
 from quenching.specs.roles import read_role_policy
 from quenching.specs.service import read_policy
@@ -79,7 +79,7 @@ CONFIG_KEYS = ("backend", "worktreeSetup", "sharedPaths", "azureStates",
                "hooks", "profiles",
                "azurePlacement", "azureColumns", "subjects", "tagCatalog",
                "workItemTypes", "people", "teams", "areas", "milestones",
-               "classesOfService", "flow", "rolePolicy")
+               "classesOfService", "flow", "rolePolicy", "okrs", "projects")
 BACKENDS = ("github", "azure-boards", "git")
 # The specs-axis keys the `git` store's branch `quenching.json` may declare. With `"backend":
 # "git"`, each one present on the branch replaces the same key from `.agents/quenching.json`;
@@ -87,7 +87,7 @@ BACKENDS = ("github", "azure-boards", "git")
 BRANCH_CONFIG_KEYS = ("subjects", "tagCatalog", "workItemTypes", "azurePlacement",
                       "azureColumns", "azureStates", "artifactLanguage", "card", "cardAt",
                       "people", "teams", "areas", "milestones", "classesOfService",
-                      "flow", "rolePolicy")
+                      "flow", "rolePolicy", "okrs", "projects")
 # Specs-axis keys quenching removed and no longer reads (spec 2613: `iterations`). Copied from the
 # store branch like the keys above so `doctor` can warn `sp-iterations-removed`; nothing else
 # reads them, and `unknown_leaves` leaves them to that warning.
@@ -188,6 +188,11 @@ def _read_backend(out: dict, obj: dict, values: dict, root: str) -> None:
         from quenching.specs.backends.git import branch_config   # deferred: git imports parse
         out["backend"] = "git"
         branch_values = branch_config(root)
+        if not branch_values:           # empty, or unreadable: only the second stops a write
+            from quenching.specs.backends.git import held_config
+            branch_values, unread = held_config(root)
+            if unread:
+                out["configUnread"] = unread
         for key in BRANCH_CONFIG_KEYS + REMOVED_KEYS:
             if key in branch_values:
                 values[key] = branch_values[key]
@@ -328,12 +333,20 @@ def _read_tag_catalog(out: dict, values: dict) -> None:
                              and isinstance(desc, str) and desc.strip()}
 
 
+#: Keys a catalogue may still declare, so a spec that holds one reads and projects, but that no
+#: new write takes: `epic` is a level derived from the document (`parse/epics.py`), not a type.
+RESERVED_TYPES = ("epic",)
+
+
 def _read_work_item_types(out: dict, values: dict) -> None:
     # The abstract key a spec's `workItemType:` and `--type` carry — `{description, azure,
     # github, default}`. `description` is prompt material exactly like a `tagCatalog` value,
     # so an entry without one cannot be proposed and is dropped at the read, same as there.
     # `azure`/`github` are each independently optional: an entry may name only one backend
-    # without breaking the other. `default` marks the repo's fallback entry.
+    # without breaking the other. `default` marks the repo's fallback entry. `name` is the label
+    # shown, `classOfService` the class a spec of this type reads when it declares none; no type
+    # name is treated specially by the code.
+    from quenching.specs.service import CLASSES   # deferred: `service` imports `iterations`
     types_raw = values.get("workItemTypes")
     if isinstance(types_raw, dict):
         types: dict[str, dict] = {}
@@ -344,12 +357,20 @@ def _read_work_item_types(out: dict, values: dict) -> None:
             if not (isinstance(description, str) and description.strip()):
                 continue
             entry = {"description": description.strip()}
-            for backend_key in ("azure", "github"):
+            for backend_key in ("azure", "github", "name"):
                 name = val.get(backend_key)
                 if isinstance(name, str) and name.strip():
                     entry[backend_key] = name.strip()
             if val.get("default") is True:
                 entry["default"] = True
+            declared = val.get("classOfService")
+            if declared in CLASSES:
+                entry["classOfService"] = declared
+            elif declared is not None:
+                out.setdefault("typeIssues", []).append({
+                    "code": "sp-type-class-unknown", "key": "workItemTypes", "type": key.strip(),
+                    "message": f"`workItemTypes.{key.strip()}.classOfService` is no class of "
+                               f"service ({', '.join(CLASSES)}); the type gives no default class"})
             types[key.strip()] = entry
         out["workItemTypes"] = types
 
@@ -398,7 +419,9 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
            "azurePlacement": {}, "azureColumns": {}, "subjects": {}, "tagCatalog": {},
            "workItemTypes": {}, "people": [], "teams": [], "directoryIssues": [],
            "areas": [], "areaIssues": [],
-           "iterationsDeclared": False, "milestones": [], "planIssues": [],
+           "iterationsDeclared": False, "milestones": [], "fileDeclared": {},
+           "planIssues": [],
+           "okrs": [], "projects": [],
            "classesOfService": read_policy({})[0], "serviceIssues": [],
            "flow": read_flow({})[0], "flowIssues": [],
            "rolePolicy": read_role_policy({})[0], "roleIssues": [],
@@ -415,6 +438,9 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
     if refusal:
         out["storeRefusal"] = refusal
     obj = raw
+    # What the repository file declares, before the store branch is laid over it: the only list a
+    # write may fall back on, since a list read from the branch may be stale by then.
+    out["fileDeclared"] = {key: values.get(key) for key in ("milestones", "okrs", "projects")}
     _read_backend(out, obj, values, root)
     if out["unknownProvider"] and out["backend"] == "git":
         # The git store names no code host; a GitHub card is an issue of `origin`'s repository.
@@ -435,7 +461,23 @@ def load_config(root: str, *, detect_provider_info: bool = True) -> dict:
     # Iterations left with spec 2613: a leftover list is read for nothing but `doctor`'s
     # `sp-iterations-removed`, and every other command ignores it.
     out["iterationsDeclared"] = iterations_leftover(values)
-    out["milestones"], out["planIssues"] = read_milestones(values, out["teams"])
+    held, unreadable = [], []
+    if out["backend"] == "git":
+        from quenching.specs.backends.git import branch_elements   # deferred, like branch_config
+        held, unreadable = branch_elements(root, "milestone")
+    united, element_issues = with_elements(values, held, unreadable)
+    out["milestones"], out["planIssues"] = read_milestones(united, out["teams"])
+    out["planIssues"] += element_issues
+    # What `specs.okrs` declares, as is: the elements are read by the verbs that need them.
+    out["okrs"] = values["okrs"] if values.get("okrs") is not None else []
+    out["projects"] = values["projects"] if values.get("projects") is not None else []
+    if out["backend"] == "git":
+        from quenching.specs.backends.git import refused_read
+        refused = refused_read(root)
+        if refused:
+            out["planIssues"].append({
+                "remedy": "restore access to the store's remote and run the command again",
+                **refused, "key": "milestones"})
     out["classesOfService"], out["serviceIssues"] = read_policy(values)
     out["flow"], out["flowIssues"] = read_flow(values)
     out["rolePolicy"], out["roleIssues"] = read_role_policy(values)
@@ -507,6 +549,11 @@ def resolve_type_key(cfg: dict, key: str | None) -> tuple[str | None, dict]:
     types = cfg.get("workItemTypes") or {}
     if key is None:
         return None, {}
+    if key in RESERVED_TYPES:
+        return None, {
+            "code": "sp-type-reserved", "exit": 2, "type": key,
+            "message": f"`{key}` is a level, derived from the specs a document lists "
+                       f"(`level: {key}`), not a type — a new write does not take it"}
     if key not in types:
         return None, {
             "code": "sp-type-unknown", "exit": 2, "type": key,
@@ -515,6 +562,14 @@ def resolve_type_key(cfg: dict, key: str | None) -> tuple[str | None, dict]:
                 else " — nothing is declared there"),
         }
     return key, {}
+
+
+def default_type_key(cfg: dict) -> str | None:
+    """The catalogue's `default` entry a new spec is born with when none is named, else None."""
+    for key, entry in (cfg.get("workItemTypes") or {}).items():
+        if entry.get("default") and key not in RESERVED_TYPES:
+            return key
+    return None
 
 
 def azure_workitemtype_retirement(cfg: dict, frontmatter_type: str | None) -> dict | None:

@@ -76,6 +76,8 @@ def measure_context(path: Path, budgets: dict | None = None) -> dict:
         exposure.append(inp)
         iterations = usage.get("iterations")
         if not isinstance(iterations, list):
+            if not all(key in usage for key in TOKEN_KEYS):  # a partial sum bounds nothing
+                anomalies.append({"line": line, "code": "se-partial-input-usage"})
             continue
         windows = []
         invalid = False
@@ -232,7 +234,7 @@ def _opencode(args, selector: str) -> int:
     if not db.is_file():
         return refuse({"code": "se-no-transcript", "message": f"no OpenCode database at {db}"}, args.json)
     try:
-        out = measure_opencode(db, session, effective_budgets(Path.cwd()))
+        out = measure_opencode(db, session, effective_budgets(getattr(args, "root", None) or Path.cwd()))
     except sqlite3.Error as error:
         return refuse({"code": "se-unreadable-transcript", "message": str(error)}, args.json)
     out.update(transcript=f"{db}#{session}", resolvedBy="OpenCode session id")
@@ -283,7 +285,7 @@ def cmd_context(args) -> int:
         path = path.with_suffix("") / "subagents" / f"agent-{args.agent}.jsonl"
         how += "; agent id"
     try:
-        out = measure_context(path, effective_budgets(Path.cwd()))
+        out = measure_context(path, effective_budgets(getattr(args, "root", None) or Path.cwd()))
     except (OSError, UnicodeError) as error:
         return refuse({"code": "se-unreadable-transcript", "message": str(error)}, args.json)
     out.update(transcript=str(path), resolvedBy=how)

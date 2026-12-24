@@ -18,6 +18,8 @@ Read [proof-align/layer-contract.md](.agents/quenching/references/proof-align/la
 and the two templates under `.agents/quenching/assets/templates/proof/` before writing. Resolve
 `cq` per [tool-resolution.md](.agents/quenching/references/align/tool-resolution.md),
 and branch on exit code and JSON: `0` is clean, `1` carries findings, and `2` is a refusal.
+Without the `quenching-proof` module the `proof-align` files and templates are absent: do not read
+them, step 1 stops the run.
 
 ## Workflow
 

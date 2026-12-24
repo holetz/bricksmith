@@ -439,10 +439,10 @@ def primary_checkout() -> str | None:
 
 
 def family_patterns(primary: str, home_dir: str | None) -> list[str]:
-    """The slots (`<parent>/<repo>-slot-*`) and the store (`<primary>.*`), `~/` under the home."""
+    """The slots (beside the primary or in its `.worktrees/`) and the store (`<primary>.*`), `~/` under the home."""
     path = os.path.abspath(primary).replace(os.sep, "/")
     parent, name = path.rsplit("/", 1)
-    found = [f"{parent}/{name}-slot-*", f"{path}.*"]
+    found = [f"{parent}/{name}-slot-*", f"{path}/.worktrees/{name}-slot-*", f"{path}.*"]
     if home_dir:
         home_dir = os.path.normpath(home_dir).replace(os.sep, "/").rstrip("/")
         found = ["~" + item[len(home_dir):] if item.startswith(home_dir + "/") else item

@@ -28,7 +28,8 @@ import sys
 from pathlib import Path
 
 from quenching.common.config import setting
-from quenching.common.output import CQArgumentParser, emit, finding, finding_code, refuse
+from quenching.common.output import (CQArgumentParser, emit, finding, finding_code, fold_option,
+                                     fold_positional, _positional_at, refuse, verb_at)
 from quenching.common.version import VERSION
 from quenching.components.commands.bench import add_arguments as add_bench_arguments
 from quenching.components.commands.bench import cmd_bench
@@ -45,6 +46,7 @@ from quenching.components.families import compute_families
 from quenching.components.sections import RULES_MARKER
 from quenching.components.surface import (SKILL_FILE, find_surface_root, load_surface,
                                           surface_references)
+from quenching.session.commands.cli import DISPATCH as SESSION_VERBS
 from quenching.session.commands.cli import add_subcommands as add_session_subcommands
 
 
@@ -87,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     sp = sub.add_parser("read", help="read a markdown file by section, or list its heading index")
     sp.add_argument("path", help="a markdown file")
-    sp.add_argument("--sections", action="append", default=[],
+    sp.add_argument("--sections", "--section", action="append", default=[],
                     help="a section name, or several comma-separated; "
                          "repeatable. A value that resolves whole is "
                          "never split, so a heading carrying a comma is "
@@ -303,10 +305,28 @@ def _force_utf8_output() -> None:
             pass
 
 
+def _session_forms(argv: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """`session-<verb>` and `session_<verb>` as `session <verb>`, and `--transcript` as the
+    positional of the session verbs that take one. All of them only read."""
+    for at in _positional_at(argv, parser)[:1]:
+        joined = re.fullmatch(r"session[-_](.+)", argv[at])
+        if joined and joined[1] in SESSION_VERBS:
+            argv = [*argv[:at], "session", joined[1], *argv[at + 1:]]
+    found = verb_at(argv, parser, ("session",))
+    if found is None:
+        return argv
+    start, session = found
+    subs = next(a for a in session._actions if isinstance(a, argparse._SubParsersAction))
+    verbs = {name: sp for name, sp in subs.choices.items()
+             if any(a.dest == "transcript" for a in sp._actions)}
+    return argv[:start] + fold_option(argv[start:], session, verbs, "--transcript", r".*")
+
+
 def main(argv: list[str]) -> int:
     _force_utf8_output()
     parser = build_parser()
-    args = parser.parse_args(argv)
+    argv = _session_forms(argv, parser)
+    args = parser.parse_args(fold_positional(argv, parser, ("read",), lambda _: "--sections"))
     if args.version:
         print(f"cq components {VERSION}")
         return 0

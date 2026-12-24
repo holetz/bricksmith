@@ -55,7 +55,8 @@ def _release_slot(args, report: dict) -> int:
     if args.id and args.id != entry["id"]:
         return refuse({"code": "git-prune-id-mismatch",
                        "message": f"{args.id} does not identify the slot {args.slot}"}, args.json)
-    return slots.release(argparse.Namespace(json=args.json, path=entry["ref"], branch=None,
+    return slots.release(argparse.Namespace(json=args.json, path=entry["ref"],
+                                            branch=entry.get("branch"),
                                             base=report["base"], remote=args.remote,
                                             spec=entry.get("spec")))
 

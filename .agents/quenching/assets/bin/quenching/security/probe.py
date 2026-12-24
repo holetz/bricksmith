@@ -275,6 +275,14 @@ def access_ownership(root: Path) -> QuestionResult:
 _AGENT_FILES = (".claude/settings.json", ".mcp.json")
 _RUNNERS = {"npx", "bunx", "uvx", "pipx"}
 _UNBOUNDED_SHELL = re.compile(r"^(Bash|PowerShell)(\((\*|:\*)?\))?$")
+# An allow rule that hands a whole interpreter over is read word by word, never by one regex over the
+# whole rule: nested optional groups backtrack exponentially on a long rule.
+_SHELL_RULE = re.compile(r"(Bash|PowerShell)\((.*)\)", re.S)
+_INTERPRETER = re.compile(
+    r"(python(\d+(\.\d+)?)?|py|node|deno|bun|ruby|perl|bash|sh|zsh|pwsh|powershell)(\.exe)?")
+_ENV_FLAG = re.compile(r"-[A-Za-z0-9-]*(=.*)?|[A-Za-z_]\w*=.*")
+_ENV_VALUE_FLAGS = {"-u", "--unset", "-C", "--chdir"}
+_FLAG = re.compile(r"-[A-Za-z]*")
 _NETWORK_HOOK = re.compile(r"\b(curl|wget|Invoke-WebRequest|iwr)\b", re.I)
 _AGENT_QUESTION = "Are the agent harness grants committed to the repository bounded?"
 
@@ -308,6 +316,46 @@ def _unpinned_servers(servers: object) -> list[str]:
     return found
 
 
+def _program(word: str) -> str:
+    """The name a word runs, bare or by path; a word with parentheses names none."""
+    return "" if "(" in word or ")" in word else re.split(r"[\\/]", word)[-1]
+
+
+def _hands_over_interpreter(rule: str) -> bool:
+    """An interpreter, bare or by path, alone or behind `env`, followed only by its option letters
+    and then the wildcard: `x:*`, `x *`, `x*`, `x -I -c:*`. A script or subcommand bounds it."""
+    match = _SHELL_RULE.fullmatch(rule)
+    if not match or not match.group(2).endswith("*"):
+        return False
+    inner = match.group(2)
+    if inner.endswith(":*"):
+        head = inner[:-2]
+        if head != head.rstrip():
+            return False
+    else:
+        head = inner[:-1]
+    words = iter(head.split())
+    word = next(words, "")
+    if _program(word) in ("env", "env.exe"):
+        for word in words:
+            if word in _ENV_VALUE_FLAGS:
+                next(words, None)
+            elif not _ENV_FLAG.fullmatch(word):
+                break
+        else:
+            return False
+    name = _program(word)
+    if not _INTERPRETER.fullmatch(name):
+        return False
+    python = name.startswith("py")
+    for word in words:
+        if python and word in ("-W", "-X"):
+            next(words, None)
+        elif not _FLAG.fullmatch(word):
+            return False
+    return True
+
+
 def _settings_findings(document: dict) -> list[dict[str, object]]:
     findings: list[dict[str, object]] = []
     permissions = document.get("permissions")
@@ -319,6 +367,9 @@ def _settings_findings(document: dict) -> list[dict[str, object]]:
     for rule in allow if isinstance(allow, list) else ():
         if isinstance(rule, str) and _UNBOUNDED_SHELL.match(rule.strip()):
             findings.append({"code": "unbounded-shell-allow", "value": rule})
+        elif isinstance(rule, str) and _hands_over_interpreter(rule.strip()):
+            findings.append({"code": "interpreter-shell-allow", "value": rule,
+                             "severity": "warning"})
     if document.get("enableAllProjectMcpServers") is True:
         findings.append({"code": "all-project-mcp-enabled", "value": "enableAllProjectMcpServers"})
     hooks = document.get("hooks")
@@ -340,7 +391,8 @@ def agent_grants(root: Path) -> QuestionResult:
     Reads the shared `.claude/settings.json` and `.mcp.json` only — never `settings.local.json`,
     which is one person's machine — and names each risky grant without judging whether the target
     meant it: a default that bypasses permission prompts, an unscoped shell allow rule, every
-    project MCP server enabled at once, an MCP server fetched through a runner without a pinned
+    project MCP server enabled at once, a whole interpreter allowed (a warning, which alone leaves the
+    state `present`), an MCP server fetched through a runner without a pinned
     version, and a hook that reaches the network. Nothing is edited.
     """
     evidence: list[dict[str, object]] = []
@@ -372,7 +424,7 @@ def agent_grants(root: Path) -> QuestionResult:
     if any("reason" in item for item in evidence):
         state = "refused"
     else:
-        state = "missing" if findings else "present"
+        state = "missing" if any(f.get("severity") != "warning" for f in findings) else "present"
     return QuestionResult("agent-grants", _AGENT_QUESTION, state, tuple(evidence),
                           {"findings": findings} if findings else {})
 

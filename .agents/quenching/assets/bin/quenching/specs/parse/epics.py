@@ -9,26 +9,34 @@ repository's store reads `— spec: <owner>/<repo>#<id>`, and its key keeps that
 repo lower-cased) so it never collides with a local id. The `### N.` headings above the items
 are its waves. The item's state is DERIVED from the member document: done when the member is
 archived with `outcome: done` (and, when its PR is known, merged: `unmerged` otherwise),
-blocked when one of its tasks is `[!]`. The box written in the composite is never read as
-state, which is why `task` refuses a spec item.
+blocked when one of its tasks is `[!]` or it holds an open block. The box written in the composite
+is never read as state, which is why `task` refuses a spec item.
 
 Composition is a PROPERTY, not a type: any spec with at least one spec item is a composite,
 may nest, and may belong to several composites. `workItemType: epic` does not define it. The
-level is `presentation_level`: `level: epic` declares an epic, composition answers the rest."""
+level is `presentation_level`: `level: epic` declares an epic, composition and, for a release,
+the title answer the rest."""
 from __future__ import annotations
 
 import re
 
+from quenching.common.output import shell_line
 from quenching.specs.parse.records import unreadable_record
 from quenching.specs.parse.refs import is_remote, local_key, member_key, split_ref
 from quenching.specs.parse.sections import ready_report
 from quenching.specs.parse.tasks import SPEC_REF_RE, TAIL_RE, task_progress
 from quenching.specs.parse.text import HEADING_RE
-from quenching.specs.schema import is_done
+from quenching.specs.schema import is_abandoned, is_done
 
 # The 100-sub-issue ceiling a GitHub parent card carries (to be confirmed); `validate` warns.
 MAX_ITEMS = 100
 
+# The title the release flow writes on the composite that conducts it: the one mark of a release.
+RELEASE_TITLE = re.compile(r"Release \d{4}-\d{2}-\d{2}\b")
+
+# The title autopilot writes on its own composites, a round or "decide with the human": queues of stories that
+# stay with the epics they belong to.
+AUTOPILOT_TITLE = re.compile(r"Autopilot \d{4}-\d{2}-\d{2}\b")
 _LABEL_NUM_RE = re.compile(r"(\d+)$")
 
 
@@ -118,12 +126,38 @@ def pr_number(member: dict) -> str | None:
     return n or None
 
 
+_BLOCK = re.compile(r"^- (un)?blocked:(.*)$")
+
+
+def open_block(info: dict) -> str | None:
+    """The reason of an open spec's last `- blocked:` line of `## Discoveries`, or None once a later
+    `- unblocked: <answer>` closes it; one with no answer closes nothing. Only a top-level bullet counts: a quoted or fenced one is a citation
+    (spec 2913)."""
+    if info.get("phase") != "plans":
+        return None
+    found, fenced = None, False
+    for line in ((info.get("sections") or {}).get("Discoveries") or {}).get("body", "").splitlines():
+        if line.lstrip().startswith("```"):
+            fenced = not fenced
+        elif not fenced and (m := _BLOCK.match(line)):
+            if not m.group(1):
+                found = m.group(2).strip() or "no reason given"
+            elif m.group(2).strip():
+                found = None
+    return found
+
+
+def unblock_command(spec_id) -> str:
+    """The one way to close an open block, for every message that names it."""
+    return shell_line(["cq", "specs", "discover", str(spec_id), "unblocked: <what was decided>"])
+
+
 def member_state(member: dict | None, pr_state: str | None = None,
                  looked_up: bool = False) -> str:
     """`missing`, `done`, `unmerged` (archived `done` whose PR is explicitly not `MERGED`),
     `unverified` (archived `done` with a `pr:` record whose state the caller tried and failed to
     read, or whose `pr:` record itself cannot be read), `dropped` (archived without `done`, unless it carries a `merge` record and no `outcome`),
-    `blocked` (a `[!]` task, or a malformed line `next` refuses) or `open`. A member still in `plans` whose `branch`, `merge` or `pr` cannot be read is
+    `blocked` (a `[!]` task, a malformed line `next` refuses, or an `open_block`) or `open`. A member still in `plans` whose `branch`, `merge` or `pr` cannot be read is
     `unverified` too, so it is never offered as ready. `pr_state` is the member's PR state when the caller could read it; `looked_up` says the caller tried at all. A caller
     that never looked keeps `done`; one that looked and got nothing never claims a delivery."""
     if member is None:
@@ -140,7 +174,8 @@ def member_state(member: dict | None, pr_state: str | None = None,
         return "done"
     if any(unreadable_record(member, k) is not None for k in ("branch", "merge", "pr")):
         return "unverified"
-    return "blocked" if task_progress(member["tasks"])[1] or member.get("malformed") else "open"
+    held = task_progress(member["tasks"])[1] or member.get("malformed") or open_block(member)
+    return "blocked" if held else "open"
 
 
 def find_cycle(items: list[dict]) -> list[str] | None:
@@ -280,11 +315,11 @@ def derive_epic(info: dict, members: dict[str, dict | None],
 derive_composition = derive_epic
 
 
-def _groups(info: dict, items: list[dict]) -> list[dict]:
+def _groups(info: dict, items: list[dict], under: list[dict] = ()) -> list[dict]:
     titles = group_titles(info)
     out = []
     for n in sorted({i["group"] for i in items}):
-        its = [i for i in items if i["group"] == n]
+        its = [i for i in (*items, *under) if i["group"] == n and not given_up(i)]
         out.append({"group": n, "title": titles[n - 1] if 0 < n <= len(titles) else None,
                     "done": sum(1 for i in its if i["status"] == "done"),
                     "blocked": sum(1 for i in its if i["status"] == "blocked"),
@@ -347,15 +382,25 @@ def is_declared_epic(info: dict) -> bool:
     return declared_level(info) in DECLARED_LEVELS
 
 
+def organises_work(title: object) -> bool:
+    """Whether a composite of this title can be a story's new home: a release ships it and an autopilot composite
+    queues it, neither takes it from where it was."""
+    return not (RELEASE_TITLE.match(str(title or "")) or AUTOPILOT_TITLE.match(str(title or "")))
+
+
 def presentation_level(info: dict) -> str:
-    """`story`, `feature` or `epic` — the one place the level is decided.
+    """`story`, `feature`, `release` or `epic` — the one place the level is decided.
 
     `level: epic` is an epic, whatever it lists. Otherwise the composition answers: a spec with
-    at least one spec item is a feature, a spec with none is a story. `###` headings are waves
-    and take no part in the level, and neither does `workItemType`."""
+    at least one spec item is a feature — a release when its title matches `RELEASE_TITLE` — and
+    a spec with none is a story. `###` headings are waves and take no part in the level, and
+    neither does `workItemType`."""
     if is_declared_epic(info):
         return "epic"
-    return "feature" if parse_items(info) else "story"
+    if not parse_items(info):
+        return "story"
+    title = str((info.get("frontmatter") or {}).get("title") or "")
+    return "release" if RELEASE_TITLE.match(title) else "feature"
 
 
 def next_label(items: list[dict]) -> str:
@@ -369,21 +414,28 @@ def render_item(label: str, title: str, spec_id: str, after: list[str]) -> str:
     return line + (f" — after: {','.join(after)}" if after else "")
 
 
-def open_items(info: dict, members: dict[str, dict | None],
-               pr_state: dict[str, str] | None = None,
-               unreadable: set[str] | None = None) -> list[dict]:
-    """Items that keep a composite from being archived as `done`. With `pr_state` (the
-    caller's PR lookup) a member whose PR is not merged, or could not be read, stays open.
-    A member archived with `outcome: abandoned` was given up explicitly, so its item does not
-    keep the composite open (it still never unblocks its dependents, which stay `waiting`)."""
-    return [i for i in derive_epic(info, members, pr_state, unreadable)["items"]
-            if i["status"] != "done" and not _given_up(i)]
+def still_open(derived: dict) -> list[dict]:
+    """THE definition of a complete epic: it is one when this is empty, and every reader asks here.
+
+    Open is each item not done, plus each story `under` an abandoned feature (`completeness.derive`)
+    that is not done. With `pr_state` (the caller's PR lookup) a member whose PR is not merged, or
+    could not be read, stays open. A member archived with `outcome: abandoned` was given up
+    explicitly, so it does not keep the composite open (it still never unblocks its dependents,
+    which stay `waiting`)."""
+    return [i for i in (*derived["items"], *derived.get("under", ()))
+            if i["status"] != "done" and not closed_past(i)]
 
 
-def _given_up(item: dict) -> bool:
+def closed_past(item: dict) -> bool:
+    """Only an explicit `abandoned` lets the composite close past a member."""
+    return (item["status"] == "dropped" and given_up(item)
+            and str(item["member"]["frontmatter"].get("outcome", "")).strip() == "abandoned")
+
+
+def given_up(item: dict) -> bool:
+    """Whether the item's member was abandoned, which takes it out of every count."""
     member = item.get("member")
-    return (item["status"] == "dropped" and member is not None
-            and str(member["frontmatter"].get("outcome", "")).strip() == "abandoned")
+    return member is not None and is_abandoned(member["phase"], member["frontmatter"].get("outcome"))
 
 
 def composition_findings(info: dict, members: dict[str, dict | None],

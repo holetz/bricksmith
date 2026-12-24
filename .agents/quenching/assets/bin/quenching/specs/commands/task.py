@@ -2,22 +2,39 @@
 
 `task` flips a checkbox MECHANICALLY and records the anchor of the commit that implements it;
 `--uncheck --reason` reopens a task and records why in `## Discoveries`;
+`--add-files` only adds paths to the `files:` of an open task;
 `--descope` closes a task as deliberately out of scope and records why in `## Outcome`;
 `discover` appends one line to `## Discoveries`. Both are written during a build, and both exist
 so nothing does string surgery on a spec from the caller's side."""
 from __future__ import annotations
 
+import os
+
+from quenching.specs import activity
 from quenching.specs.backends import open_backend
-from quenching.specs.commands.output import Emitter, read_one
+from quenching.specs.commands.output import Emitter, read_one, refuse_omitted
+from quenching.specs.config import load_config
+from quenching.specs.notehint import hint_line, note_hint
+from quenching.specs.okrhint import okr_hint, okr_line
 from quenching.specs.parse.derive import derive_info
 from quenching.specs.parse.edit import upsert_section
 from quenching.specs.parse.edit import nested_heading
-from quenching.specs.parse.epics import parse_items
-from quenching.specs.parse.fields import SCALAR_LINE_BREAKS, scalar_break
+from quenching.specs.parse.epics import open_block, parse_items, unblock_command
+from quenching.specs.parse.fields import SCALAR_LINE_BREAKS, has_email, scalar_break
 from quenching.specs.parse.sections import versions_answer
 from quenching.specs.parse.text import section_text, split_lines
 from quenching.specs.parse.tasks import (BLOCKED_REASON_RE, INLINE_META_RE, CHECKBOX_RE, COMMIT_SHA_RE,
-                                         SUBJECT_RE, verify_pipe_masked)
+                                         FILES_ANNOTATION_RE, SUBJECT_RE, TASK_META_RE,
+                                         verify_pipe_masked,
+                                         PIPE_FORM)
+
+
+def _email_refusal(args, out: Emitter, what: str) -> int:
+    msg = (f"{what} carries no e-mail: it is stored in the spec and is public where the store "
+           "is; name the person another way")
+    out.emit(args.json, {"ok": False, "code": "sp-email-in-text", "message": msg},
+             f"error: {msg}")
+    return 2
 
 
 def _find_task(tasks: list[dict], ident: str) -> dict | None:
@@ -31,6 +48,85 @@ def _refuse(args, out: Emitter, code: str, message: str, text: str, status: int 
             **extra) -> int:
     out.emit(args.json, {"ok": False, "code": code, **extra, "message": message}, text)
     return status
+
+
+def _path_refusal(entry: str, root: str) -> str | None:
+    """Why `entry` is not the literal path of one file of the repository, or None."""
+    if (entry != entry.strip() or scalar_break(entry) or any(c in entry for c in ",()`\"'\\—:")
+            or entry.count("[") != entry.count("]") or has_email(entry)):
+        return "carries a character a `files:` entry cannot hold"
+    if any(c in entry for c in "*?{") or entry.endswith("/"):
+        return "is a glob or a directory, not a file path"
+    if entry.startswith("~") or any(p in ("", ".", "..", ".git") for p in entry.split("/")):
+        return "is not a relative path inside the repository"
+    real = os.path.realpath(root)
+    target = os.path.realpath(os.path.join(real, entry))
+    if not target.startswith(real + os.sep):
+        return "resolves outside the repository"
+    return "is a directory, not a file path" if os.path.isdir(target) else None
+
+
+def add_files_refusal(t: dict, entries: list[str], root: str) -> tuple[str, str] | None:
+    """`(code, message)` when `entries` may not be added to the task `t`, or None."""
+    if t["state"] == "x" or t["dropped"] or t["operational"]:
+        return ("sp-task-not-open", f"task {t['id']} is checked, dropped or `(operational)` — "
+                "`files:` grows only on an open task that writes files; append a task instead")
+    if not entries:
+        return ("sp-files-none", "name at least one path the task does not declare yet")
+    declared = {FILES_ANNOTATION_RE.sub("", f) for f in t["files"]}
+    for entry in entries:
+        why = ("is already declared" if entry in declared
+               else _path_refusal(entry, root))
+        if why:
+            return ("sp-files-path-refused", f"`{entry}` {why}; nothing was written")
+    return None
+
+
+def _with_files(lines: list[str], t: dict, entries: list[str]) -> list[str]:
+    added = ", ".join(entries)
+    lines = list(lines)
+    n = t["filesLineno"]
+    if n is None:
+        at = t["metaInsertAt"]
+        if not lines[at - 1].endswith("\n"):
+            lines[at - 1] += "\n"
+        lines.insert(at, f"{t['metaIndent']}files: {', '.join(t['files'] + entries)}\n")
+        return lines
+    line = lines[n].rstrip("\r\n")
+    end, value = lines[n][len(line):], TASK_META_RE.match(line).group(3)
+    line = line.rstrip()
+    if value.startswith("[") and value.endswith("]"):
+        line = f"{line[:-1]}, {added}]"
+    else:
+        line = f"{line}, {added}"
+    lines[n] = line + end
+    return lines
+
+
+def _add_files(args, out: Emitter, backend, info: dict, t: dict, ident: str, root: str) -> int:
+    entries = list(dict.fromkeys(args.file or []))
+    if refusal := add_files_refusal(t, entries, root):
+        code, message = refusal
+        return _refuse(args, out, code, message, f"error: {message}", status=2, task=ident)
+    lines = _with_files(split_lines(info["text"], keepends=True), t, entries)
+    edited = derive_info(info, "".join(lines))
+    after = _find_task(edited["tasks"], ident)
+    if not after or after["files"] != t["files"] + entries:
+        message = f"the `files:` of task {ident} cannot be extended mechanically"
+        return _refuse(args, out, "sp-line-drift", message, f"error: {message}", task=ident)
+    # When and by whom, as the store's events and element history write them; `author()` never
+    # answers an e-mail, and the feed's `actor` is null without a people directory.
+    who = getattr(backend, "author", lambda: None)()
+    if who and (scalar_break(who) or "(" in who or ")" in who):
+        who = None      # git's name is free text: one that breaks the line or mimics a stamp is left out
+    entry = (f"files-added: task {ident} + {', '.join(entries)} — {args.reason.strip()} "
+             f"({', '.join(filter(None, (activity.stamp(activity.now_utc()), who)))})")
+    backend.write_spec(info, "".join(_record_discovery(info, lines, entry)))
+    hint = note_hint(backend, load_config(root), root, info["id"], info["frontmatter"])
+    out.emit(args.json,
+             {"ok": True, "id": info["id"], "task": ident, "action": "files-added",
+              "added": entries, "files": after["files"], **hint}, entry + hint_line(hint))
+    return 0
 
 
 def _flag_refusal(args, out: Emitter) -> int | None:
@@ -65,6 +161,9 @@ def _flag_refusal(args, out: Emitter) -> int | None:
                        "--commit takes a git sha (hex, 7-40 characters), not free text",
                        "error: --commit takes a git sha (hex, 7-40 characters), not free text",
                        commit=args.commit)
+    # Ahead of every refusal that quotes part of the reason: the address is never repeated back.
+    if has_email(args.reason or ""):
+        return _email_refusal(args, out, "--reason")
     # A reason is spliced into `## Outcome` / `## Discoveries` / the task line: a `## ` line of its
     # own would open a second top-level section there.
     bad = nested_heading(args.reason or "")
@@ -90,6 +189,16 @@ def _flag_refusal(args, out: Emitter) -> int | None:
                            f"error: --reason carries the marker `{found}` — rewrite it without "
                            f"a `— <key>:` (an em dash, a word, a colon)",
                            status=2, field="reason", marker=found)
+    add = getattr(args, "add_files", None)
+    if add and (args.check or args.uncheck or args.block or args.descope):
+        return _refuse(args, out, "sp-flag-mismatch", "--add-files takes no other action",
+                       "error: --add-files takes no other action")
+    if getattr(args, "file", None) and not add:
+        return _refuse(args, out, "sp-flag-mismatch", "--file goes with --add-files",
+                       "error: --file goes with --add-files")
+    if add and (args.reason or "").strip() in ("", "<why>"):
+        return _refuse(args, out, "sp-no-reason", "--add-files requires --reason",
+                       "error: --add-files requires --reason (written into ## Discoveries)")
     if args.block and not args.reason:
         return _refuse(args, out, "sp-no-reason", "--block requires --reason",
                        "error: --block requires --reason (a blocked task without a reason is "
@@ -146,14 +255,14 @@ def _upsert_anchors(lines: list[str], t: dict, args) -> tuple[str | None, str | 
     return subject, commit
 
 
-def _record_uncheck(info: dict, lines: list[str], ident: str, reason: str) -> list[str]:
+def _record_discovery(info: dict, lines: list[str], entry: str) -> list[str]:
     # Anchor removal may shift every section below the task. Re-derive before the splice;
     # using the first read's line numbers here would insert the discovery into the wrong
     # section whenever the task carried metadata and `## Discoveries` followed it.
     edited_info = derive_info(info, "".join(lines))
     discoveries = edited_info["sections"].get("Discoveries")
     prior = discoveries["body"].rstrip() if discoveries and discoveries["filled"] else ""
-    entry = f"- task {ident} unchecked: {reason}"
+    entry = f"- {entry}"
     discovery_body = f"## Discoveries\n{prior}\n{entry}\n" if prior else \
         f"## Discoveries\n\n{entry}\n"
     edited, _ = upsert_section(edited_info, "Discoveries", discovery_body)
@@ -212,7 +321,8 @@ def cmd_task(args, root: str, out: Emitter) -> int:
     info, err = read_one(backend, args.spec, out)
     if err:
         return out.emit_err(args.json, err)
-    ident = args.check or args.uncheck or args.block or args.descope
+    add = getattr(args, "add_files", None)
+    ident = args.check or args.uncheck or args.block or args.descope or add
     if ident and any(str(i["label"]) == str(ident) for i in parse_items(info)):
         # A spec item is DERIVED from its member — a box written here would be a second,
         # stale copy of a fact the member already holds. Ordinary tasks in the same
@@ -224,8 +334,9 @@ def cmd_task(args, root: str, out: Emitter) -> int:
                        f"(`cq specs status --spec {info['id']}`)"})
     if not ident:
         out.emit(args.json, {"ok": False, "code": "sp-no-action",
-                             "message": "pass --check, --uncheck, --block or --descope"},
-                 "error: pass --check, --uncheck, --block or --descope")
+                             "message": "pass --check, --uncheck, --block, --descope or "
+                                        "--add-files"},
+                 "error: pass --check, --uncheck, --block, --descope or --add-files")
         return 1
     refused = _flag_refusal(args, out)
     if refused is not None:
@@ -234,6 +345,8 @@ def cmd_task(args, root: str, out: Emitter) -> int:
     if not t:
         return _refuse(args, out, "sp-unknown-task", f"no task '{ident}' in {info['id']}",
                        f"error: no task '{ident}' in {info['id']}", task=ident)
+    if add:
+        return _add_files(args, out, backend, info, t, ident, root)
 
     # A `verify:` behind a pipe returns the last stage's exit, so a green tick would rest on a
     # command whose own exit nobody read (spec 750, commit 397b23e). The tick is refused until
@@ -243,7 +356,7 @@ def cmd_task(args, root: str, out: Emitter) -> int:
         return _refuse(args, out, "sp-verify-pipe-masked",
                        f"task '{ident}' declares `verify: {t['verify']}` — {masked}",
                        f"error: task '{ident}' verify: is behind a pipe — {masked}; run it with "
-                       "no pipe or under `set -o pipefail`", task=ident)
+                       f"no pipe or under `set -o pipefail` with {PIPE_FORM}", task=ident)
 
     replaced_by = (getattr(args, "replaced_by", None) or "").strip()
     if replaced_by:
@@ -270,7 +383,7 @@ def cmd_task(args, root: str, out: Emitter) -> int:
 
     subject, commit = _upsert_anchors(lines, t, args)
     if args.uncheck:
-        lines = _record_uncheck(info, lines, ident, args.reason.strip())
+        lines = _record_discovery(info, lines, f"task {ident} unchecked: {args.reason.strip()}")
     if args.descope:
         lines = _record_descope(info, lines, ident, args.reason.strip())
     # THE FAILURE-REPORTING CONTRACT: this call is the one that can fail out from under a
@@ -284,14 +397,22 @@ def cmd_task(args, root: str, out: Emitter) -> int:
             "blocked" if args.block else "descoped")
     anchor_lines = ((f"\n  subject: {subject}" if subject else "") +
                     (f"\n  commit: {commit}" if commit else ""))
-    warnings = _no_files_warning(t, ident) if args.check else []
+    warnings = []
+    if args.check:
+        warnings = (_no_files_warning(t, ident)
+                    or ([] if args.commit or args.subject else _no_commit_warning(t, ident)))
+        warnings += _open_block_warning(info, ident)
+    hint = note_hint(backend, load_config(root), root, info["id"], info["frontmatter"],
+                     subject="risk") if args.block else {}
+    okr = okr_hint(args, backend, root, info) if args.descope else {}
     out.emit(args.json,
              {"ok": True, "id": info["id"], "task": ident, "action": verb,
               "state": mark, "text": body, "subject": subject, "commit": commit,
               "reason": args.reason.strip() if args.block or args.descope or args.uncheck else None,
-              "warnings": warnings},
+              "warnings": warnings, **hint, **okr},
              f"task {ident} {verb}: {body}" + anchor_lines +
-             "".join(f"\nwarning: {w['message']} — {w['remedy']}" for w in warnings))
+             "".join(f"\nwarning: {w['message']} — {w['remedy']}" for w in warnings) + hint_line(hint)
+             + okr_line(okr))
     return 0
 
 
@@ -311,6 +432,30 @@ def _no_files_warning(t: dict, ident: str) -> list[dict]:
                        "wrote none) and descope this one with `--replaced-by <id>`"}]
 
 
+def _open_block_warning(info: dict, ident: str) -> list[dict]:
+    """A tick answers nothing: the open block still holds the spec, and only its answer closes it."""
+    if (why := open_block(info)) is None:
+        return []
+    return [{"code": "sp-open-block", "task": ident,
+             "message": f"the open block still holds spec {info['id']}: {why}",
+             "remedy": f"once a person answers: `{unblock_command(info['id'])}`"}]
+
+
+def _no_commit_warning(t: dict, ident: str) -> list[dict]:
+    """A task that declares paths and is ticked with no anchor owes the verifier a sha it does
+    not have. The approved `files:` cannot be rewritten, so the warning names the way out that
+    keeps `## Tasks` append-only."""
+    if (not any(f.strip() != "[]" for f in t["files"])
+            or t["subjectLineno"] is not None or t["commitLineno"] is not None):
+        return []
+    return [{"code": "sp-task-no-commit", "task": ident,
+             "message": f"task {ident} declares `files:` and was ticked with no commit — the "
+                        f"verifier FAILs a sha it owes",
+             "remedy": "tick it again with `--commit <sha>`; when it wrote no file, append a "
+                       "`files: (operational)` task, tick it, and run `task --descope "
+                       f"{ident} --reason <why> --replaced-by <new-id>`"}]
+
+
 def cmd_discover(args, root: str, out: Emitter) -> int:
     """Append one line to `## Discoveries`, creating the section when absent.
 
@@ -323,6 +468,8 @@ def cmd_discover(args, root: str, out: Emitter) -> int:
     info, err = read_one(backend, args.spec, out)
     if err:
         return out.emit_err(args.json, err)
+    if has_email(args.text):
+        return _email_refusal(args, out, "the finding")
     bad = nested_heading(args.text)
     if bad:
         msg = f"the finding carries `{bad}` — it would open a second top-level section"
@@ -334,6 +481,14 @@ def cmd_discover(args, root: str, out: Emitter) -> int:
         out.emit(args.json, {"ok": False, "code": "sp-discover-multiline", "message": msg},
                  f"error: {msg}")
         return 2
+    if args.text.strip() == "unblocked:":
+        msg = ("`unblocked:` with no answer closes nothing — write what was decided: "
+               f"`{unblock_command(info['id'])}`")
+        out.emit(args.json, {"ok": False, "code": "sp-discover-unblock-empty", "message": msg},
+                 f"error: {msg}")
+        return 2
+    if code := refuse_omitted(args, out, args.text.strip(), info["id"]):
+        return code
     entry = f"- {args.text.strip()}"
     sec = info["sections"].get("Discoveries")
     if sec and sec["filled"]:
@@ -342,8 +497,13 @@ def cmd_discover(args, root: str, out: Emitter) -> int:
         block = f"## Discoveries\n\n{entry}\n"
     new_text, _ = upsert_section(info, "Discoveries", block)
     backend.write_spec(info, new_text)
+    # Captured apart, the base's red, declined by the sweep or a PO's note followed: nothing to
+    # tell the PO. Any other line may be grown scope, a `decision:` one too.
+    silent = ("promoted:", "declined:", "BASE-RED:", "decision: followed")
+    hint = {} if args.text.strip().startswith(silent) else \
+        note_hint(backend, load_config(root), root, info["id"], info["frontmatter"])
     out.emit(args.json,
              {"ok": True, "id": info["id"], "entry": args.text.strip(),
-              **versions_answer(args, info, new_text, "Discoveries", root)},
-             f"recorded in ## Discoveries: {args.text.strip()}")
+              **versions_answer(args, info, new_text, "Discoveries", root), **hint},
+             f"recorded in ## Discoveries: {args.text.strip()}" + hint_line(hint))
     return 0

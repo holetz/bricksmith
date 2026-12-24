@@ -103,7 +103,8 @@ def add_subcommands(sub: argparse._SubParsersAction) -> argparse._SubParsersActi
                             "(they run one at a time); the window is resolved here, no clock needed")
     scope.add_argument("--self", dest="self_marker", metavar="MARKER",
                        help="count only the descendants of the calling orchestrator: the subagent "
-                            "transcript whose latest `session cost` call carries MARKER")
+                            "transcript whose latest `session cost` call carries MARKER; on OpenCode, "
+                            "with the caller's session id as transcript, that session's descendants")
     co.add_argument("--since", metavar="ISO8601",
                     help="count only requests at or after this instant (an orchestrator's own window "
                          "when several share the session)")

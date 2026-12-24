@@ -228,13 +228,18 @@ def _reads_repo(commands: tuple[str, ...], downloads: tuple[str, ...]) -> bool:
 def _reachable(workflow: Workflow) -> set[str]:
     jobs = {job.name: job for job in workflow.job_details}
     reachable: set[str] = set()
+
+    def met(need: str) -> bool:   # a predecessor no read file declares may live in an unread template
+        return need in reachable or need not in jobs and (
+            need in workflow.included or bool(workflow.unread_templates))
+
     changed = True
     while changed:
         changed = False
         for job in jobs.values():
             if not job.active or job.name in reachable:
                 continue
-            if all(need in reachable for need in job.needs):
+            if all(met(need) for need in job.needs):
                 reachable.add(job.name)
                 changed = True
     return reachable
@@ -244,16 +249,40 @@ def _workflow_findings(workflow: Workflow) -> list[Finding]:
     findings: list[Finding] = []
     jobs = {job.name: job for job in workflow.job_details}
     reachable = _reachable(workflow)
+    unread = ", ".join(workflow.unread_templates)
 
-    if not workflow.triggers or not workflow.jobs:
+    # `trigger: none` turns off CI only: an Azure pipeline still runs by a branch policy, a schedule,
+    # another pipeline or by hand (learn.microsoft.com/azure/devops/pipelines/build/triggers).
+    # A file that may be only a template needs neither a trigger nor its own checkout: say so, softer.
+    soft = "warning" if workflow.maybe_template_of else None
+    note = (f"; it may be only a template, included by a `${{{{ }}}}` path of "
+            f"{', '.join(workflow.maybe_template_of)}" if soft else "")
+    if not workflow.jobs or not workflow.triggers and workflow.kind != "azure-pipelines":
         findings.append(_finding(
             "delivery-trigger-unreachable",
-            "workflow does not expose a trigger-to-job path",
+            "workflow does not expose a trigger-to-job path" + note,
             workflow.path,
+            severity=soft,
+        ))
+    elif not jobs and unread:
+        findings.append(_finding(
+            "delivery-trigger-unreachable",
+            f"the jobs come from template(s) that could not be read: {unread}",
+            workflow.path,
+            severity="warning",
         ))
 
     for job in workflow.job_details:
-        missing = sorted(set(job.needs) - set(jobs))
+        missing = sorted(set(job.needs) - set(jobs) - set(workflow.included))
+        if missing and unread:
+            findings.append(_finding(
+                "delivery-stage-unreachable",
+                f"job `{job.name}` depends on {', '.join(missing)}, which no file read declares; "
+                f"template(s) that could not be read: {unread}",
+                workflow.path,
+                severity="warning",
+            ))
+            missing = []
         if missing or (job.active and job.needs and job.name not in reachable):
             dependency = ", ".join(missing or job.needs)
             findings.append(_finding(
@@ -272,8 +301,11 @@ def _workflow_findings(workflow: Workflow) -> list[Finding]:
                 or any(action.startswith("./") for action in job.actions)):
             findings.append(_finding(
                 "delivery-checkout-missing",
-                f"job `{job.name}` runs commands without checkout provenance",
+                (f"job `{job.name}` runs commands and it is not known whether the source is checked out"
+                 if job.checkout_unknown else
+                 f"job `{job.name}` runs commands without checkout provenance") + note,
                 workflow.path,
+                severity="warning" if job.checkout_unknown else soft,
             ))
         if job.active and _needs_runtime(job.commands) and not job.setup:
             findings.append(_finding(
