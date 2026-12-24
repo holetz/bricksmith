@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.portal.work.models import (
     ActivityEvent,
+    Deliveries,
     Epic,
     EpicMember,
     Progress,
@@ -16,6 +17,7 @@ from bricksmith.portal.work.models import (
     SpecSummary,
     Task,
     WriteResult,
+    as_str,
     complexity_of,
     first_person,
     tags_of,
@@ -52,6 +54,8 @@ _SPEC_REF = re.compile(r"spec:\s*#?(\d+)")
 _AFTER = re.compile(r"after:\s*([^—]+)")
 #: The box of a task or a member as a word.
 _BOX = {" ": "open", "!": "blocked", "x": "done", "X": "done"}
+#: Why the store branch answers no deliveries: the launcher records and lists them.
+NO_DELIVERIES = "deliveries are not read without the launcher"
 #: Why the store branch answers no schedule: the launcher derives it.
 NO_DATES = "dates are not read without the launcher"
 
@@ -229,6 +233,9 @@ class GitStoreSource:
             complexity=complexity_of(front),
             assignee=first_person(front),
             tags=tags_of(front),
+            owner=as_str(front.get("owner")),
+            team=as_str(front.get("team")),
+            target=as_str(front.get("target")),
         )
         return summary, sections, tasks, front
 
@@ -360,6 +367,10 @@ class GitStoreSource:
                     ActivityEvent(id=parts[0], at=parts[1], kind="commit", spec=spec.group(1) if spec else "")
                 )
         return events
+
+    def deliveries(self, since: str) -> Deliveries:  # noqa: ARG002 - the protocol's argument
+        """Return none and say so: the store branch does not say which specs were closed as done, or when."""
+        return Deliveries(unread=NO_DELIVERIES)
 
     # -- writes: always refused ---------------------------------------------------------
 

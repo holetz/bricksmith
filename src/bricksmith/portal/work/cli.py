@@ -13,8 +13,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.portal.reasons import one_line
+from bricksmith.portal.work.health import day
 from bricksmith.portal.work.models import (
     ActivityEvent,
+    Deliveries,
+    Delivery,
     Epic,
     EpicMember,
     Progress,
@@ -44,6 +47,8 @@ CONFLICT_MARKERS = ("stale", "conflict", "write-once", "changed")
 DEFAULT_TIMEOUT = 30.0
 DEFAULT_OUTPUT_CAP = 8 * 1024 * 1024
 DEFAULT_TTL = 5.0
+#: How many archive events one read of the deliveries asks for; more than that and the answer says it was cut.
+ACTIVITY_LIMIT = 5000
 LAUNCHER_ENV = "QUENCHING_CQ"
 
 
@@ -202,6 +207,8 @@ class QuenchingCliSource:
             complexity=complexity_of(ranked) or complexity_of(row),
             assignee=first_person(row) or first_person(ranked),
             tags=tags_of(row),
+            owner=as_str(row.get("owner") or ranked.get("owner")),
+            team=as_str(ranked.get("team") or row.get("team")),
         )
 
     def _ranks(self) -> dict[str, Mapping[str, Any]]:
@@ -228,6 +235,8 @@ class QuenchingCliSource:
             complexity=complexity_of(records),
             assignee=first_person(data),
             tags=tags_of(data),
+            owner=as_str(data.get("owner")),
+            team=as_str(data.get("team")),
         )
         shown = self._read(["show", str(spec_id)], contract=False)
         ready = data.get("ready") or {}
@@ -295,6 +304,8 @@ class QuenchingCliSource:
                 phase=str(data.get("phase", "plans")),
                 stage=as_str(data.get("stage")),
                 is_epic=True,
+                owner=as_str(data.get("owner")),
+                team=as_str(data.get("team")),
             ),
             groups=tuple(str(g.get("title", "")) for g in comp.get("groups", [])),
             members=members,
@@ -352,6 +363,33 @@ class QuenchingCliSource:
             )
             for e in data.get("events", [])
         ]
+
+    def deliveries(self, since: str) -> Deliveries:
+        """Read the archive events since ``since`` and keep the specs that were closed as done.
+
+        The events do not say how a spec was closed or when it was created, so one listing of the store answers both.
+        """
+        feed = self._read(["activity", "--since", since, "--kind", "archive", "--limit", str(ACTIVITY_LIMIT)])
+        last: dict[str, str] = {}
+        for event in feed.get("events", []):
+            spec, at = str(event.get("spec", "")), str(event.get("at", ""))
+            last[spec] = max(at, last.get(spec, ""))
+        cut, skipped = bool(feed.get("omitted")), int(feed.get("skipped") or 0)
+        if not last:
+            return Deliveries(cut=cut, skipped=skipped)
+        rows = {str(r["id"]): r for r in self._read(["list", "--phase", "all", "--full"]).get("specs", [])}
+        items, untold = [], 0
+        for spec, at in last.items():
+            row = rows.get(spec)
+            if row is None or row.get("unreadable"):
+                untold += 1
+            elif str(row.get("phase")) != "archive":
+                continue  # restored since: not delivered
+            elif row.get("outcome") == "done" and day(at):
+                items.append(Delivery(spec, at[:10], day(row.get("date")), tags_of(row)))
+            elif row.get("outcome") != "abandoned":
+                untold += 1
+        return Deliveries(items=tuple(items), untold=untold, skipped=skipped, cut=cut)
 
     # -- writes -------------------------------------------------------------------------
 

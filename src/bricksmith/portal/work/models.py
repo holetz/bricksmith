@@ -26,6 +26,10 @@ class SpecSummary:
     complexity: str | None = None
     assignee: str | None = None
     tags: tuple[str, ...] = ()
+    #: The declared owner and team, and the written target date. ``None`` means the source gave none.
+    owner: str | None = None
+    team: str | None = None
+    target: str | None = None
 
 
 @dataclass(frozen=True)
@@ -131,6 +135,31 @@ class ActivityEvent:
     spec: str
     actor: str | None = None
     fields: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Delivery:
+    """One spec closed as done: the day it was archived and, when the store says, the day it was created."""
+
+    spec: str
+    delivered: str
+    created: str | None = None
+    tags: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Deliveries:
+    """The specs delivered since a day; ``unread`` says why none could be read (empty: they were read).
+
+    ``untold`` counts the archived specs whose outcome could not be read, ``skipped`` the stored lines that are not
+    events, and ``cut`` says the older events were left out. Any of them makes a count over ``items`` a floor.
+    """
+
+    items: tuple[Delivery, ...] = ()
+    untold: int = 0
+    skipped: int = 0
+    cut: bool = False
+    unread: str = ""
 
 
 @dataclass(frozen=True)
