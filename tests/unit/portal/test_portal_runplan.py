@@ -543,3 +543,33 @@ def test_a_saved_plan_in_a_folder_nobody_may_enter_reads_as_unreadable(tmp_path:
         folder.chmod(0o755)
     assert found["state"] == DIFFERS
     assert found["reason"].startswith(f"{runplan.UNREADABLE_RECORD}, and no plan of this project")
+
+
+#: An invented secret, in the form a configured address carries one.
+SECRET = "https://ana:s3cr3t-token@garden.example/beds"  # noqa: S105 - invented
+
+
+@pytest.mark.parametrize(
+    "damage",
+    [
+        lambda data: data["inputs"].update(seed={"physical": "seed", "partitions": {"a": SECRET}}),
+        lambda data: data["plan"].update(version=SECRET),
+        lambda data: data.update(inputs=[[SECRET]]),
+    ],
+)
+def test_a_saved_plan_that_does_not_load_repeats_nothing_of_it(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    damage: Any,  # noqa: ANN401
+) -> None:
+    write_tasks(tmp_path)
+    part_run(tmp_path, "part")
+    record = tmp_path / DEFAULT_DIR / "part.json"
+    data = json.loads(record.read_text(encoding="utf-8"))
+    damage(data)
+    record.write_text(json.dumps(data), encoding="utf-8")
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    found = runs.read_plan(ctx, {"run_id": "part"})
+    assert found["state"] == DIFFERS
+    assert "s3cr3t" not in caplog.text + json.dumps([found, runs.read_run(ctx, {"run_id": "part"})])
+    assert "the saved plan of run part could not be read" in caplog.text

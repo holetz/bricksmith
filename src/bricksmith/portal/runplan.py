@@ -144,7 +144,8 @@ def _saved(project: Path, record: RunRecord) -> RunPlan | str:
     try:
         found = FileFingerprintStore(path.parent).load(record.run_id)
     except Exception as error:  # noqa: BLE001 - whatever is in the file, the run is only left without this source
-        LOG.warning("the saved plan of run %s could not be read: %s", record.run_id, error)
+        # the kind of the error only: its text can quote a value of the record, or a path
+        LOG.warning("the saved plan of run %s could not be read: %s", record.run_id, type(error).__name__)
         return _wrong_record(path, (RECORD_VERSION, PLAN_VERSION))
     if found is None:
         return NOT_SAVED
