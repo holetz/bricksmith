@@ -47,7 +47,7 @@ function useTheme() {
 const DOMAIN = "~domain:";
 export function parseView(view) {
   if (!view) return null;
-  if (view.startsWith(DOMAIN)) return { name: "", tab: "", domain: view.slice(DOMAIN.length) };
+  if (view.startsWith(DOMAIN)) return { name: "", tab: "", domain: view.slice(DOMAIN.length).trim() };
   const cut = view.lastIndexOf("~");
   return cut < 0 ? { name: view, tab: "series" } : { name: view.slice(0, cut), tab: view.slice(cut + 1) || "series" };
 }

@@ -16,7 +16,7 @@ import { Figures, usePeriodsBehind, useResponseTime } from "./figures.js";
 export function entities(monitors) {
   const rows = (monitors.stability || []).map((r) => ({
     monitor: "stability", name: r.dataset, status: r.status, period: r.latest_period, open_alerts: r.open_alerts,
-    red: r.red, yellow: r.yellow, last_run: r.last_run_at, domain: r.domain, criticality: r.criticality, owner: r.owner,
+    red: r.red, yellow: r.yellow, last_run: r.last_run_at, domain: String(r.domain ?? "").trim(), criticality: r.criticality, owner: r.owner,
     gate: r.gate, version: r.version, task: r.task_id, physical: r.physical, upstream: r.upstream,
   }));
   const latest = new Map();

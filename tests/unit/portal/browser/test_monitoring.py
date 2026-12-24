@@ -391,3 +391,18 @@ def test_an_address_names_a_domain_and_the_overview_lists_its_datasets(page: Pag
     expect(page.page.locator("[data-test=overview]")).to_contain_text("No dataset is in this state.")
     expect(pick).to_have_value("gone")  # the filter that hides them is in sight
     assert page.console == []
+
+
+def test_a_domain_with_spaces_around_it_is_one_domain_in_the_address_and_in_the_filter(
+    page: Page, monitored: Monitoring
+) -> None:
+    monitored.stability.judge(0, domain=" Soil ")
+    monitored.stability.judge(1, domain="Soil")
+    page.sign_in("#/stability/" + quote("~domain:Soil", safe=""))
+    rows, pick = page.page.locator("[data-test=status-card]"), page.page.locator("[data-test=overview-domain]")
+    expect(pick).to_have_value("Soil")
+    expect(rows).to_have_count(2)
+    expect(pick.locator("option")).to_have_text(["All", "Soil"])
+    page.page.evaluate("() => { location.hash = '#/stability/~domain%3A%20Soil%20'; }")
+    expect(pick).to_have_value("Soil")
+    expect(rows).to_have_count(2)
