@@ -59,7 +59,7 @@ def _source(repo: Path) -> QuenchingCliSource:
 
 
 def _days() -> tuple[str, str]:
-    """The day the archive event carries (UTC) and the creation day the spec carries (the writer's own clock)."""
+    """The day an archive event carries now (UTC) and the creation day a spec gets now (the writer's own clock)."""
     return datetime.now(UTC).date().isoformat(), datetime.now().astimezone().date().isoformat()
 
 
@@ -67,6 +67,7 @@ def test_a_delivery_is_a_spec_closed_as_done_with_its_creation_day(
     store: tuple[Path, Callable[..., None]], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     repo, run = store
+    before = _days()
     for n, title in enumerate(("Label the trays", "Water the beds", "Graft the pears", "Mulch the paths"), 1):
         run("new", f"s{n}", "--title", title)
     run("tags", "1", "spring")
@@ -75,10 +76,11 @@ def test_a_delivery_is_a_spec_closed_as_done_with_its_creation_day(
     _close(run, "3")
     found = _source(repo).deliveries("2000-01-01")
     assert (found.unread, found.untold, found.skipped, found.cut) == ("", 0, 0, False)
-    assert {d.spec: (d.delivered, d.created, d.tags) for d in found.items} == {
-        "1": (*_days(), ("spring",)),
-        "3": (*_days(), ()),
-    }
+    after = _days()  # the run may cross midnight between the two
+    assert {d.spec: d.tags for d in found.items} == {"1": ("spring",), "3": ()}
+    for delivery in found.items:
+        assert delivery.delivered in {before[0], after[0]}
+        assert delivery.created in {before[1], after[1]}
     assert _source(repo).deliveries("2999-01-01").items == ()
     run("promote", "3", "--to", "plans")  # restored: the archive event stays, the delivery does not
     assert [d.spec for d in _source(repo).deliveries("2000-01-01").items] == ["1"]
