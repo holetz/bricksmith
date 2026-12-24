@@ -93,8 +93,8 @@ class Jobs(Panel):
         return found
 
     def _read(self, ctx: PortalContext) -> dict[str, Any]:
-        """Read the jobs, and keep the answer for Home."""
-        return ctx.answers.run(self.id, ctx.identity, self.jobs_source(ctx).jobs)
+        """Read the jobs, and keep the answer for Home; a source that cannot be built is a read that failed."""
+        return ctx.answers.run(self.id, ctx.identity, lambda: self.jobs_source(ctx).jobs())
 
     def summary(self, ctx: PortalContext) -> Summary:
         """``attention`` with the failures of the last 24 hours, ``running`` while a job runs, else ``ok``.

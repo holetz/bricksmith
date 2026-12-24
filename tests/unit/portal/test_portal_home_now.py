@@ -248,6 +248,20 @@ def test_a_refresh_that_fails_after_a_good_one_keeps_the_parts_and_says_so(
     assert "watering-can" not in str(later)
 
 
+def test_a_source_that_can_no_longer_be_built_leaves_the_kept_answer_behind(
+    sources: Sources, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    sources.refresh()
+    good = sources.now()
+    (sources.project / "databricks.yml").write_bytes(b"bundle:\n  name: caf\xe9\n")  # not UTF-8
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: sources.fail())
+    log = sources.project / DEFAULT_PATH
+    log.unlink(missing_ok=True)
+    log.mkdir(parents=True)
+    sources.refresh()
+    assert sources.now() == {name: {**part, "behind": True} for name, part in good.items()}
+
+
 def _client(sources: Sources) -> TestClient:
     app = create_portal(
         sources.registry, project=sources.project, config=CONFIG, allowed_hosts=(HOST,), session=Session(TOKEN),
