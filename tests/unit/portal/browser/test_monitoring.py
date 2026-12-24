@@ -373,9 +373,9 @@ def test_the_standalone_page_sends_no_press_and_keeps_its_refresh(page: Page) ->
         alone.stop()
 
 
-def test_an_address_names_a_domain_and_the_overview_lists_its_datasets(page: Page) -> None:
+def test_an_address_names_a_domain_and_the_overview_lists_its_datasets(page: Page, monitored: Monitoring) -> None:
     odd = "Seeds & beds ~ 100%/year"  # what an address must not lose
-    page.portal.stability.judge(1, domain=odd)
+    monitored.stability.judge(1, domain=odd)
     page.sign_in("#/stability/" + quote(f"~domain:{odd}", safe=""))
     rows, pick = page.page.locator("[data-test=status-card]"), page.page.locator("[data-test=overview-domain]")
     expect(rows).to_have_count(1)
