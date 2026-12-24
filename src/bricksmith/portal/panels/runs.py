@@ -6,6 +6,10 @@ executor writes (:mod:`bricksmith.ops.trace`, ``<project>/.bricksmith/traces/*.j
 with each task's expected duration taken from the last earlier run where it succeeded. A trace file that does not
 validate is listed as a problem and a line of the log that is not an event is counted, never fatal.
 
+The log does not hold the plan's edges. A run-log run has a critical path and planned starts only when a plan built from
+the project's files has the run's fingerprint (:mod:`bricksmith.portal.runplan`); otherwise both are ``None`` and the
+read says why. Only the ``plan`` read builds that plan, once per run; every other read uses what it found.
+
 The summary is ``attention`` while a task is stuck (running past twice its expected duration, at least an hour) or a
 run ended in failure in the last 24 hours — each one an inbox item — ``running`` while the latest run runs, ``unknown``
 when a file or a line could not be read (one inbox item says so), else ``ok``.
@@ -13,16 +17,17 @@ when a file or a line could not be read (one inbox item says so), else ``ok``.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
-from bricksmith.ops.runlog import DEFAULT_PATH, FAILED, RunRecord, read_runs
-from bricksmith.ops.trace import Trace, critical_path, load_trace, progress
-from bricksmith.portal.panel import InboxItem, Panel, Summary
+from bricksmith.ops.runlog import ABANDONED, DEFAULT_PATH, FAILED, RUNNING, RunRecord, TaskRecord, read_runs
+from bricksmith.ops.trace import SKIPPED, Trace, critical_path, load_trace, progress, remaining_path
+from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary
+from bricksmith.portal.runplan import MATCHED, UNLOOKED, UNREAD, Plans, RunPlan
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -36,6 +41,14 @@ HISTORY = 30
 STUCK_FACTOR = 2.0
 STUCK_FLOOR = timedelta(hours=1)
 RECENT = timedelta(hours=24)
+#: The state of a task on the lane of a worker that lost it to another one.
+TAKEN_OVER = "taken-over"
+#: The state of an attempt with no end in the log, on the lane of the worker that then started the task afresh.
+CLAIMED_AGAIN = "claimed-again"
+#: The state of a task that a run which ended left with no end in the log.
+NO_END = "no-end"
+#: The plan of a trace file: the edges it holds.
+OWN = RunPlan(MATCHED)
 
 
 @dataclass(frozen=True)
@@ -45,6 +58,20 @@ class Entry:
     trace: Trace
     origin: str
     record: RunRecord | None = None
+    #: What is known of the plan; a trace file carries its own.
+    plan: RunPlan = OWN
+
+    @property
+    def unlogged(self) -> int:
+        """How many tasks a running run announced and has not logged, and nothing names yet."""
+        if self.record is None or self.record.state != RUNNING:
+            return 0
+        return max(0, (self.record.planned_tasks or 0) - len(self.trace.tasks))
+
+    def progress(self) -> dict[str, int]:
+        """Count the run's tasks by state; the ones it announced and has not logged are pending."""
+        count = progress(self.trace)
+        return {**count, "total": count["total"] + self.unlogged, "pending": count["pending"] + self.unlogged}
 
     @property
     def started(self) -> str:
@@ -64,7 +91,7 @@ class Entry:
         """Return the run's state: the trace's own, else derived from its tasks."""
         if self.trace.state:
             return self.trace.state
-        count = progress(self.trace)
+        count = self.progress()
         if count["running"] or count["pending"]:
             return "running"
         return "failed" if count["failed"] or count["blocked"] else "succeeded"
@@ -88,12 +115,83 @@ def _expected(record: RunRecord, earlier: list[RunRecord]) -> dict[str, float]:
     return found
 
 
-def _ran(trace: Trace) -> str:
+def _with_plan(record: RunRecord, plan: RunPlan) -> tuple[RunRecord, RunPlan]:
+    """Return the record with the planned tasks it has not logged, and what is then known of its plan.
+
+    A running run logs a task when it starts, and an abandoned one never logs the rest. Any other run logs every task
+    when it ends, so one that is missing is a line that was lost, and the path through it is not known.
+    """
+    missing = [tid for tid in plan.edges if tid not in record.tasks]
+    if not missing:
+        return record, plan
+    if record.state not in (RUNNING, ABANDONED):
+        return record, RunPlan(UNREAD, f"the run log holds nothing about {len(missing)} of the tasks this run planned")
+    state = "pending" if record.state == RUNNING else "not-run"
+    named = {tid: TaskRecord(tid, SKIPPED if tid in plan.skips else state) for tid in missing}
+    return replace(record, tasks={**record.tasks, **named}), plan
+
+
+def _ran(entry: Entry) -> str:
     """Say in the screen's words how many tasks ran (succeeded or failed), then the failed and the blocked ones."""
-    count = progress(trace)
-    ran = sum(t.state in ("succeeded", "failed") for t in trace.tasks)
+    count = entry.progress()
+    ran = sum(t.state in ("succeeded", "failed") for t in entry.trace.tasks)
     rest = "".join(f" · {count[state]} {state}" for state in ("failed", "blocked") if count[state])
     return f"{ran} of {count['total']} tasks ran{rest}"
+
+
+def _lanes(entry: Entry, elapsed: float | None) -> dict[str, Any]:
+    """Return one lane per process that ran a task: its class, its tasks in order and its idle seconds between them.
+
+    Tasks that overlap on one process sit on different ``track``s of its lane. A task another process took over ends
+    where that one started it (``taken-over``: when the first one stopped is not recorded), an attempt with no end ends
+    where the same process started the task afresh (``claimed-again``), and one that an ended run left without an end
+    goes to the end of the run (``no-end``). ``unplaced`` counts the tasks that started with no process in the log, and
+    ``untimed`` the ones that name it and have a time nobody can read.
+    """
+    record, origin = entry.record, _instant(entry.started)
+    if record is None:
+        return {"rows": [], "unplaced": 0, "untimed": 0}
+    held: dict[str, list[dict[str, Any]]] = {}
+    unplaced = sum(bool(t.started or t.attempts) and not t.stints for t in record.tasks.values())
+    untimed: set[str] = set()
+    for task in record.tasks.values():
+        starts = [_since(origin, stint.started) for stint in task.stints]
+        for n, (stint, start) in enumerate(zip(task.stints, starts, strict=True)):
+            last = n == len(starts) - 1
+            end = _since(origin, stint.finished) if stint.finished else elapsed if last else starts[n + 1]
+            if start is None or end is None:
+                untimed.add(task.task_id)
+                continue
+            open_state = task.state if entry.state() == RUNNING else NO_END
+            again = CLAIMED_AGAIN if not last and task.stints[n + 1].process == stint.process else TAKEN_OVER
+            state = stint.state or (open_state if last else again)
+            held.setdefault(stint.process, []).append(
+                {"id": task.task_id, "state": state, "start": start, "end": max(start, end)}
+            )
+    rows = [_lane(process, tasks, record.worker_classes(process)) for process, tasks in held.items()]
+    rows.sort(key=lambda r: (r["tasks"][0]["start"], r["process"]))
+    return {"rows": rows, "unplaced": unplaced, "untimed": len(untimed)}
+
+
+def _since(origin: datetime | None, when: str) -> float | None:
+    moment = _instant(when)
+    return None if origin is None or moment is None else max(0.0, (moment - origin).total_seconds())
+
+
+def _lane(process: str, tasks: list[dict[str, Any]], classes: list[str]) -> dict[str, Any]:
+    """Return one process's lane: its tasks by start, each on the first track that is free, and the gaps between."""
+    tasks = sorted(tasks, key=lambda t: (t["start"], t["end"]))
+    tracks: list[float] = []
+    idle, busy_until = 0.0, tasks[0]["start"]
+    for task in tasks:
+        free = next((n for n, until in enumerate(tracks) if until <= task["start"]), len(tracks))
+        tracks[free : free + 1] = [task["end"]]
+        task["track"] = free
+        idle += max(0.0, task["start"] - busy_until)
+        busy_until = max(busy_until, task["end"])
+    return {
+        "process": process, "worker_class": ", ".join(classes), "tracks": len(tracks), "idle": idle, "tasks": tasks,
+    }  # fmt: skip
 
 
 def _unread(problems: list[dict[str, str]], skipped: int) -> str:
@@ -118,6 +216,7 @@ class Runs(Panel):
     def __init__(self, now: Callable[[], datetime] | None = None) -> None:
         """Keep the clock (tests pin it)."""
         self._now = now or (lambda: datetime.now(UTC))
+        self.plans = Plans()
 
     def history(self, project: Path) -> tuple[list[Entry], list[dict[str, str]], int]:
         """Return the runs, most recent first, the trace files that did not validate and how many log lines did not.
@@ -127,7 +226,7 @@ class Runs(Panel):
         log = read_runs(project / DEFAULT_PATH)
         records = log.runs
         entries = [
-            Entry(Trace.from_run(r, _expected(r, records[n + 1 :])), "run log", r)
+            self._logged(project, r, records[n + 1 :])
             for n, r in enumerate(records)
             if n < HISTORY or (r.state == FAILED and self._recent(r.finished or r.started))
         ]
@@ -140,6 +239,12 @@ class Runs(Panel):
                 problems.append({"file": file.name, "error": str(error)})
         entries.sort(key=lambda e: _instant(e.started) or datetime.min.replace(tzinfo=UTC), reverse=True)
         return entries, problems, log.skipped
+
+    def _logged(self, project: Path, record: RunRecord, earlier: list[RunRecord]) -> Entry:
+        """Return one run of the log with the plan looked up for it before, if any."""
+        whole, plan = _with_plan(record, self.plans.peek(project, record))
+        trace = Trace.from_run(whole, _expected(whole, earlier), plan.edges if plan.known else None)
+        return Entry(trace, "run log", whole, plan)
 
     def stuck(self, entry: Entry) -> list[dict[str, Any]]:
         """Return the running tasks of a running run that overran (twice the expected duration, at least an hour)."""
@@ -186,7 +291,7 @@ class Runs(Panel):
             state, line = ("unknown", f"no run could be read: {unread}") if unread else ("ok", "no run recorded yet")
             return Summary(state, waiting, line, self.source, partial=bool(unread))
         latest = entries[0]
-        line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest.trace)}"
+        line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest)}"
         line += f" · {unread}" if unread else ""
         if waiting > bool(unread):
             return Summary("attention", waiting, line, self.source, partial=bool(unread))
@@ -230,8 +335,8 @@ class Runs(Panel):
         return items
 
     def reads(self) -> Mapping[str, Read]:
-        """Return ``runs`` (the history) and ``run`` (one run's progress, tasks, timeline and critical path)."""
-        return {"runs": self.read_runs, "run": self.read_run}
+        """Return ``runs`` (the history), ``run`` (one run whole) and ``plan`` (look for the plan a run had)."""
+        return {"runs": self.read_runs, "run": self.read_run, "plan": self.read_plan}
 
     def read_runs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the history, newest first, the trace files that did not validate and the log lines ``skipped``."""
@@ -243,7 +348,7 @@ class Runs(Panel):
                     "origin": e.origin,
                     "state": e.state(),
                     "started": e.started,
-                    "progress": progress(e.trace),
+                    "progress": e.progress(),
                 }
                 for e in entries
             ],
@@ -251,24 +356,52 @@ class Runs(Panel):
             "skipped": skipped,
         }
 
-    def read_run(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
-        """Return ``?run_id=`` (default: the latest) with its trace, progress, critical path and stuck tasks."""
+    def _chosen(self, ctx: PortalContext, query: Mapping[str, str]) -> Entry:
+        """Return the run ``?run_id=`` names (default: the latest); refuse one that is not recorded."""
         entries, _, _ = self.history(ctx.project)
         wanted = (query.get("run_id") or "").strip()
         entry = next((e for e in entries if e.trace.run_id == wanted), None) if wanted else next(iter(entries), None)
         if entry is None:
             raise Refused(404, f"no run {wanted}" if wanted else "no run recorded yet")
+        return entry
+
+    def read_plan(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Look for the plan ``?run_id=`` had, building the local one once; return the state and the reason."""
+        entry = self._chosen(ctx, query)
+        if entry.record is not None and entry.plan.state == UNLOOKED:
+            self.plans.look(ctx.project, entry.record)
+            entry = self._chosen(ctx, {"run_id": entry.trace.run_id})
+        return Partial({"run_id": entry.trace.run_id, **entry.plan.payload()})
+
+    def read_run(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return ``?run_id=`` (default: the latest) with its trace, progress, critical path and stuck tasks.
+
+        ``plan`` says whether the run's own plan is known. Unless it is, ``critical_path`` and every ``planned_start``
+        are ``None``, ``sizes`` is empty and ``depends_on`` holds only what the log recorded. ``remaining`` is what is
+        left of the path of a running run.
+        """
+        self.plans.asked(str(ctx.extras.get("press") or ""))
+        entry = self._chosen(ctx, query)
         origin = _instant(entry.started)
         record = entry.record
+        elapsed = self._elapsed(entry, origin)
         details = {t.task_id: t for t in record.tasks.values()} if record else {}
-        return {
+        trace, known = entry.trace.to_dict(), entry.plan.known
+        if not known:
+            trace["tasks"] = [{**t, "planned_start": None} for t in trace["tasks"]]
+        found = {
             "run_id": entry.trace.run_id, "origin": entry.origin, "state": entry.state(), "started": entry.started,
             "finished": record.finished if record else "",
-            "elapsed": self._elapsed(entry, origin),
-            "progress": progress(entry.trace), "critical_path": critical_path(entry.trace),
-            "stuck": self.stuck(entry), "trace": entry.trace.to_dict(),
+            "elapsed": elapsed, "lanes": _lanes(entry, elapsed),
+            "progress": entry.progress(), "unlogged": entry.unlogged, "plan": entry.plan.payload(),
+            "critical_path": critical_path(entry.trace) if known else None,
+            "remaining": remaining_path(entry.trace, elapsed).to_dict()
+            if known and elapsed is not None and entry.state() == RUNNING else None,
+            "sizes": {tid: dict(size) for tid, size in entry.plan.sizes.items()},
+            "stuck": self.stuck(entry), "trace": trace,
             "blocks": {tid: list(t.blocks) for tid, t in details.items() if t.blocks},
         }  # fmt: skip
+        return Partial(found) if entry.plan.state == UNLOOKED else found
 
 
 PANEL = Runs()

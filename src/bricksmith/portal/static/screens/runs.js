@@ -1,9 +1,10 @@
-// The "runs" screen: a run of the history, one key figure per task state, the plan-versus-actual timeline (ECharts)
-// with the critical path, and a filterable task table beside the chosen task's detail. Status is always a word and a
-// symbol; the critical path is marked "◆" and listed in text, so nothing depends on colour.
+// The "runs" screen: a run of the history, one key figure per task state, the timeline in two views (one lane per
+// worker, and the plan against the actual run, drawn by ECharts) with the critical path, and a filterable task table
+// beside the chosen task's detail. Status is always a word and a symbol; the critical path is marked "◆" and listed in
+// text, so nothing depends on colour.
 import {
-  html, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
-  Select, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
+  html, api, isAsked, readAgain, useResource, ResourceView, useState, useEffect, useRef, PageHead, Card, Split, KpiRow, Kpi, Table, Facts,
+  Select, Segmented, SearchField, DecisionStrip, Legend, Behind, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/runs.css");
@@ -21,6 +22,13 @@ const WORDS = {
 };
 // The fill of a task's bar: the kit's class in the legend, the same token on the canvas.
 const FILL = { succeeded: "fill-ok", failed: "fill-critical", running: "fill-accent", blocked: "fill-attention" };
+const LANE_FILL = { ...FILL, "taken-over": "fill-outline", "claimed-again": "fill-outline", "no-end": "fill-outline" };
+// The words of the states only a lane has: the end of the task there is not in the log.
+const LANE_WORDS = {
+  "taken-over": "taken over by another worker; when it stopped is not recorded",
+  "claimed-again": "started again by the same worker; when the first attempt stopped is not recorded",
+  "no-end": "no end in the log; drawn to the end of the run",
+};
 const INK = { succeeded: "ok", failed: "critical", blocked: "attention" };
 
 export function TaskState({ state }) {
@@ -41,13 +49,15 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 // The option of the timeline: one row per task, the planned interval outlined and the actual one filled.
 function timelineOption(run) {
   const tasks = run.trace.tasks;
-  const critical = new Set(run.critical_path);
+  const critical = new Set(run.critical_path || []);
   const names = tasks.map((t) => (critical.has(t.id) ? "◆ " : "") + t.id);
   const now = run.elapsed ?? 0;
   // the tokens behind FILL, which the canvas cannot read from a class
   const tone = { succeeded: css("--fill-ok"), failed: css("--fill-critical"), running: css("--primary"),
     blocked: css("--fill-attention") };
-  const planned = tasks.map((t, i) => [i, t.planned_start, t.planned_start + t.planned_seconds, t.id]);
+  // a plan that is not known has no starts: the outline then begins where the task did, and shows the length alone
+  const from = (t) => (run.critical_path ? t.planned_start : t.actual_start);
+  const planned = tasks.map((t, i) => [i, from(t), from(t) + t.planned_seconds, t.id]).filter((row) => row[1] !== null);
   const actual = tasks.filter((t) => t.actual_start !== null)
     .map((t) => [tasks.indexOf(t), t.actual_start, t.actual_end ?? Math.max(now, t.actual_start), t.id, t.state]);
   const bar = (inset, filled) => (params, api) => {
@@ -102,9 +112,69 @@ function Timeline({ run }) {
     chart.current.setOption(timelineOption(run), true);
   }, [run]);
   const label = `Timeline of run ${run.run_id}: ${run.trace.tasks.length} tasks, planned outlined and actual filled; ` +
-    `${run.trace.tasks.map((t) => `${t.id} ${t.state}`).join(", ")}; critical path ${run.critical_path.join(" then ") || "none"}.`;
+    `${run.trace.tasks.map((t) => `${t.id} ${t.state}`).join(", ")}; critical path ${run.critical_path ? run.critical_path.join(" then ") || "none" : "not known"}.`;
   if (!window.echarts) return html`<p class="note" data-test="no-chart">The chart library did not load; the table below has every task.</p>`;
   return html`<div ref=${host} class="chart" data-test="timeline" role="img" aria-label=${label}></div>`;
+}
+
+// How a run's time is divided on the axis of the worker view.
+const TICKS = [0, 1, 2, 3, 4, 5, 6];
+
+// One lane per process that ran a task: its class, its tasks in order and its idle time between them.
+function Lanes({ run }) {
+  const { rows, unplaced, untimed } = run.lanes;
+  const end = Math.max(1, run.elapsed ?? 0, ...rows.flatMap((lane) => lane.tasks.map((t) => t.end)));
+  const said = (t) => `${t.id} ${t.state.replace("-", " ")}, ${seconds(t.start)} to ${t.state === "running" ? "now" : seconds(t.end)}`;
+  return html`<div class="lanes" data-test="lanes">
+    <div class="lane-row lane-axis" aria-hidden="true"><span></span>
+      <span class="lane-ticks">${TICKS.map((n) => html`<span>${n === 6 && run.state === "running" ? "now" : seconds((end * n) / 6)}</span>`)}</span>
+      <span class="lane-idle">Idle between tasks</span></div>
+    ${rows.map((lane) => html`<div class="lane-row" key=${lane.process} data-lane=${lane.process}>
+      <span class="lane-name"><strong title=${lane.process}>${lane.process}</strong><span class="note" data-test="lane-class">${lane.worker_class || "class not recorded"}</span></span>
+      <svg class="lane" role="img" width="100%" height=${lane.tracks * 26} aria-label=${`${lane.process}: ${lane.tasks.map(said).join("; ")}`}>
+        <rect class="lane-bed" width="100%" height=${lane.tracks * 26} rx="4" />
+        ${lane.tasks.map((t) => html`<rect class=${`lane-task ${LANE_FILL[t.state] || "fill-neutral"}`} data-lane-task=${t.id} data-state=${t.state}
+          x=${`${(t.start / end) * 100}%`} y=${t.track * 26 + 3} width=${`${Math.max(0.3, ((t.end - t.start) / end) * 100)}%`} height="20" rx="3"><title>${said(t)}</title></rect>`)}</svg>
+      <span class="lane-idle"><span class="sr-only">Idle between tasks: </span><span data-test="idle">${idleWords(lane, unplaced + untimed)}</span></span></div>`)}
+  </div>`;
+}
+
+// Why a run has no view by worker.
+function noLanes(run) {
+  if (run.origin !== "run log") return "A trace file does not name the worker of a task, so there is no view by worker.";
+  if (run.lanes.untimed) return "The log names a worker and no time that can be read for its tasks, so there is no view by worker.";
+  return run.lanes.unplaced ? "The log does not name the worker of any task of this run, so there is no view by worker."
+    : "No task of this run has started, so there is no view by worker.";
+}
+
+// The timeline of the run: by worker when the log names them, or the plan against what happened.
+function TimelineCard({ run, looking }) {
+  const [picked, setPicked] = useState("");
+  const { rows, unplaced, untimed } = run.lanes;
+  const byWorker = rows.length > 0 && picked !== "plan";
+  const states = byWorker ? rows.flatMap((lane) => lane.tasks.map((t) => t.state))
+    : run.trace.tasks.filter((t) => t.actual_start !== null).map((t) => t.state);
+  const drawn = [...TASK_STATES, ...Object.keys(LANE_WORDS)].filter((state) => states.includes(state)).map((state) => [LANE_FILL[state] || "fill-neutral",
+    LANE_WORDS[state] || WORDS[state].toLowerCase()]);
+  const outline = ["fill-outline", run.critical_path ? "planned" : "planned duration, from the actual start"];
+  return html`<${Card} title=${byWorker ? "Workers" : "Plan versus actual"} data-test="timeline-card"
+      actions=${rows.length ? html`<${Segmented} label="Timeline view" data-test="timeline-view" value=${byWorker ? "lanes" : "plan"} onPick=${setPicked}
+        options=${[["lanes", "By worker"], ["plan", "Against the plan"]]} />` : null}>
+      <div class="path"><p class="note" data-test="critical-path">${pathWords(run, looking)}</p>
+        ${run.plan.state === "unlooked" && !(looking.run === run.run_id && looking.busy)
+          ? html`<button type="button" class="btn btn-small" data-test="look-again" onClick=${readAgain}>Read again</button>` : null}</div>
+      ${byWorker ? html`<${Lanes} run=${run} />` : html`<${Timeline} run=${run} />`}
+      <${Legend} data-test="timeline-legend" items=${byWorker ? drawn : [outline, ...drawn]} />
+      ${rows.length ? null : html`<p class="note" data-test="no-lanes">${noLanes(run)}</p>`}
+      ${byWorker && unplaced ? html`<p class="note" data-test="unplaced">${plural(unplaced, "task")} started with no worker in the log, so not every task is on a lane.</p>` : null}
+      ${byWorker && untimed ? html`<p class="note" data-test="untimed">${plural(untimed, "task")} ${untimed === 1 ? "has" : "have"} a time in the log that cannot be read, so not every task is whole on a lane.</p>` : null}<//>`;
+}
+
+// The idle time of a lane: a ceiling when a task that is on no lane may have run in it, a floor when one has no known end.
+function idleWords(lane, unplaced) {
+  const lost = lane.tasks.some((t) => t.state in LANE_WORDS);
+  if (lost && (unplaced || !lane.idle)) return "not known";
+  return `${lost ? "at least " : unplaced && lane.idle ? "at most " : ""}${seconds(lane.idle)}`;
 }
 
 // How long a task ran, or has been running in a run that is still going.
@@ -115,20 +185,59 @@ function ran(task, run) {
 }
 
 const delay = (task) => {
-  if (task.actual_start === null) return "—";
+  if (task.actual_start === null || task.planned_start === null) return "—";
   const late = task.actual_start - task.planned_start;
   return `${late < 0 ? "−" : "+"}${seconds(Math.abs(late))}`;
 };
+
+// What the screen says of the critical path: the path, that its plan is being read, or why it is not known.
+function pathWords(run, looking) {
+  if (run.critical_path) return `◆ Critical path: ${run.critical_path.join(" → ") || "none"}`;
+  if (run.plan.state !== "unlooked") return `Critical path and planned starts not known: ${run.plan.reason}.`;
+  if (looking.run === run.run_id && looking.error) return `Critical path and planned starts not known: the local plan could not be read (${looking.error.message})`;
+  if (looking.run === run.run_id && looking.busy) return "Critical path: reading the local plan…";
+  return "Critical path and planned starts not known: the periodic refresh does not look for the plan of a run.";
+}
 
 // A task ran when it succeeded or failed; the others are named by their own state, never counted as run.
 const NOT_RUN_YET = ["running", "failed", "blocked", "pending", "skipped", "not-run"];
 const named = (states) => states.filter(([, n]) => n).map(([state, n]) => ` · ${n} ${state.replace("-", " ")}`).join("");
 
+// The tasks in one state; a running run's pending ones include those it announced and the log does not name yet.
+const countOf = (run, state) => run.trace.tasks.filter((t) => t.state === state).length + (state === "pending" ? run.unlogged : 0);
+
 function Summary({ run }) {
-  const count = (state) => run.trace.tasks.filter((t) => t.state === state).length;
-  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${count("succeeded") + count("failed")} of ${run.trace.tasks.length}</strong> tasks ran${named(NOT_RUN_YET.map((s) => [s, count(s)]))}${
+  const count = (state) => countOf(run, state);
+  return html`<span data-test="progress"><${TaskState} state=${run.state} /> <strong data-test="done">${count("succeeded") + count("failed")} of ${run.progress.total}</strong> tasks ran${named(NOT_RUN_YET.map((s) => [s, count(s)]))}${
     run.elapsed === null ? "" : html` · <span data-test="elapsed">${run.state === "running" ? `${seconds(run.elapsed)} since start` : `took ${seconds(run.elapsed)}`}</span>`}${" "}
     · from ${run.origin} · started ${run.started ? run.started.replace("T", " ").replace(/(\.\d+)?\+00:00$/, " UTC") : "—"}</span>`;
+}
+
+// Where a task's planned duration comes from.
+const ORIGIN = {
+  history: "its last earlier success", run: "its own time in this run: it has no earlier success", file: "the trace file",
+  default: "the default of one minute: nobody has measured it", skip: "the plan skips this task",
+};
+
+// A task's weight or worker class as its plan declares it, or why it is not known.
+function sizeOf(run, task, name) {
+  if (run.origin !== "run log") return "not in a trace file";
+  const size = run.sizes[task.id];
+  if (!size) return "not known: the plan of this run is not";
+  return size[name] === null ? "not valid in the task's ops" : size[name];
+}
+
+// What is left of the critical path of a running run, by the plan and the clock.
+function leftWords(run) {
+  const left = run.remaining;
+  if (!left) return "critical path left: not known";
+  const stopped = left.stopped ? ` · ${plural(left.stopped, "task")} behind a failure will not run` : "";
+  if (!left.seconds) {
+    return (left.at_least ? `critical path left: not known, ${left.overrun.join(", ")} ${left.overrun.length === 1 ? "is" : "are"} past the planned duration`
+      : "nothing left on the critical path") + stopped;
+  }
+  const guessed = left.defaults ? ` · ${left.defaults} of its ${plural(left.tasks.length, "task")} at the default of one minute` : "";
+  return `critical path left: ${left.at_least ? "at least " : ""}${seconds(left.seconds)}${guessed}${stopped}`;
 }
 
 function TaskDetail({ run, task }) {
@@ -136,14 +245,18 @@ function TaskDetail({ run, task }) {
   return html`<${Card} data-test="task-detail">
     <div class="detail-head">${task.lane ? html`<span class="note">${task.lane}</span>` : null}<h2>${task.id}</h2><${TaskState} state=${task.state} /></div>
     <${Facts} tiles items=${[
-      ["Planned start", `${seconds(task.planned_start)} after the run`],
+      ["Planned start", task.planned_start === null ? "not known" : `${seconds(task.planned_start)} after the run`],
       ["Planned duration", seconds(task.planned_seconds)],
       ["Actual start", task.actual_start === null ? "—" : `${seconds(task.actual_start)} after the run`],
       ["Actual duration", took === null ? "—" : task.actual_end === null ? `${seconds(took)} so far` : seconds(took)],
     ]} />
     <${Facts} items=${[
+      ["Planned from", ORIGIN[task.planned_from] || "not recorded", { "data-test": "planned-from" }],
+      ["Weight", sizeOf(run, task, "weight"), { "data-test": "weight" }],
+      ["Worker class", sizeOf(run, task, "worker_class"), { "data-test": "worker-class" }],
       ["Attempts", task.attempts],
-      ["Depends on", task.depends_on.join(", ") || "—"],
+      ["Depends on", run.critical_path ? task.depends_on.join(", ") || "—"
+        : task.depends_on.length ? `at least ${task.depends_on.join(", ")}` : "not known", { "data-test": "depends" }],
       ["Blocks", (run.blocks[task.id] || []).join(", ") || "—", { "data-test": "blocks" }],
     ]} />
     ${task.error ? html`<div><h3>Error</h3><pre class="error-text" data-test="task-error">${task.error}</pre></div>` : null}<//>`;
@@ -153,7 +266,7 @@ function Tasks({ run }) {
   const [state, setState] = useState("");
   const [text, setText] = useState("");
   const [picked, setPicked] = useState(null);
-  const critical = new Set(run.critical_path);
+  const critical = new Set(run.critical_path || []);
   const tasks = run.trace.tasks;
   const rows = tasks.filter((t) => (!state || t.state === state)
     && (!text || (t.id + " " + t.lane).toLowerCase().includes(text.toLowerCase())));
@@ -172,7 +285,7 @@ function Tasks({ run }) {
     { key: "late", label: "Start vs plan", className: "col-late", render: delay },
   ];
   return html`<${Split} label="Selected task" detail=${task ? html`<${TaskDetail} run=${run} task=${task} />` : null}>
-    <${Card} flush>
+    <${Card} flush title="Tasks" note=${run.state === "running" ? html`<span data-test="path-left">${leftWords(run)}</span>` : null}>
       <div class="runs-bar">
         <${Select} label="State" data-test="state-filter" value=${state} onPick=${setState} all="all"
           options=${TASK_STATES.map((s) => [s, s])} />
@@ -182,29 +295,60 @@ function Tasks({ run }) {
       <${Table} data-test="tasks" caption="Tasks of the run" columns=${columns} rows=${rows} rowKey=${(t) => t.id}
         selected=${task && task.id} onPick=${setPicked} empty="No task matches these filters."
         foot=${run.origin === "run log"
-          ? "Planned duration: the task's last earlier success, else its duration in this run, else one minute."
+          ? `Planned duration: the task's last earlier success, else its duration in this run, else one minute.${
+            run.unlogged ? ` The log does not name ${plural(run.unlogged, "task")} still to start.` : ""}`
           : "Planned duration: the trace file's, else one minute."}
         rowProps=${(t) => ({ "data-task": t.id })} />
     <//>
   <//>`;
 }
 
-function RunDetail({ run }) {
-  const tasks = run.trace.tasks;
-  const drawn = TASK_STATES.filter((state) => tasks.some((t) => t.state === state && t.actual_start !== null));
+function RunDetail({ run, looking }) {
   return html`
     <${KpiRow} data-test="figures">${TASK_STATES.map((state) => {
-      const count = tasks.filter((t) => t.state === state).length;
+      const count = countOf(run, state);
       return html`<${Kpi} key=${state} label=${WORDS[state]} value=${count} text=${count === 1 ? "task" : "tasks"}
         tone=${count ? INK[state] : undefined} data-test=${`count-${state}`} />`;
     })}<//>
     ${run.stuck.length ? html`<${DecisionStrip} data-test="stuck" kicker="Stuck"
       title=${`${plural(run.stuck.length, "running task")} past twice the planned duration`}
       text=${run.stuck.map((s) => `${s.task_id}: ${seconds(s.running_seconds)} so far, planned ${seconds(s.expected_seconds)}`).join("; ")} />` : null}
-    <${Card} title="Plan versus actual" note=${html`<span data-test="critical-path">◆ Critical path: ${run.critical_path.join(" → ") || "none"}</span>`}>
-      <${Timeline} run=${run} />
-      <${Legend} data-test="timeline-legend" items=${[["fill-outline", "planned"], ...drawn.map((state) => [FILL[state] || "fill-neutral", WORDS[state].toLowerCase()])]} /><//>
+    <${TimelineCard} run=${run} looking=${looking} key=${`time-${run.run_id}`} />
     <${Tasks} run=${run} key=${run.run_id} />`;
+}
+
+// The lookup of a run's plan, which may take seconds: it starts when a person opens a run or asks to read again, never on
+// the periodic refresh. `asked` marks a person's request, spent by the next answer about the run.
+function usePlanLookup(base, run, chosen, tick, after) {
+  const [looking, setLooking] = useState({ run: "", busy: false, error: null });
+  const asked = useRef(false);
+  const seen = useRef(tick);
+  const latest = useRef(0);
+  const reread = useRef(after);
+  reread.current = after; // a lookup may end after another run was opened, and must read that one again, not its own
+  useEffect(() => { asked.current = true; }, [chosen]);
+  useEffect(() => {
+    if (seen.current !== tick) asked.current = isAsked(tick);
+    seen.current = tick;
+  }, [tick]);
+  const look = async (id) => {
+    const mine = ++latest.current;
+    const say = (busy, error) => { if (mine === latest.current) setLooking({ run: id, busy, error }); };
+    say(true, null);
+    try {
+      await api(`${base}/plan?run_id=${encodeURIComponent(id)}`);
+      await reread.current();
+      say(false, null);
+    } catch (error) {
+      say(false, error);
+    }
+  };
+  useEffect(() => {
+    if (!run.data || !asked.current) return;
+    asked.current = false;
+    if (run.data.plan.state === "unlooked") look(run.data.run_id);
+  }, [run.data]);
+  return [looking, () => { asked.current = true; }];
 }
 
 export default function RunsScreen({ panel, view, tick }) {
@@ -215,6 +359,9 @@ export default function RunsScreen({ panel, view, tick }) {
   const recorded = Boolean(history.data && history.data.runs.length);
   const run = useResource(recorded ? `${base}/run${chosen ? `?run_id=${encodeURIComponent(chosen)}` : ""}` : null, tick);
   const data = recorded ? run.data : null;
+  const [looking, ask] = usePlanLookup(base, run, chosen, tick, () => Promise.all([run.reload(), history.reload()]));
+  // A person's "Read again" on one read of this screen asks for the plan too.
+  const [listRead, runRead] = [history, run].map((read) => ({ ...read, again: () => { ask(); return read.again(); } }));
   const open = (id) => { location.hash = "#/" + panel.id + (id ? "/" + id : ""); };
   return html`<div class="runs stack" data-test="runs">
     <${PageHead} panel=${panel} view=${view} badges=${data ? html`<code data-test="run-id">${data.run_id}</code>` : null}
@@ -222,12 +369,12 @@ export default function RunsScreen({ panel, view, tick }) {
       actions=${recorded ? html`<${Select} label="Run" data-test="run-picker" value=${chosen} onPick=${open} all="latest"
         options=${history.data.runs.map((r) => [r.run_id, `${r.run_id} · ${r.state} · ${plural(r.progress.total, "task")}${named(
           NOT_RUN_YET.map((s) => [s, r.progress[s]]))} · ${r.origin}`])} />` : null} />
-    <${Behind} resources=${[history, run]} />
-    <${ResourceView} resource=${history} isEmpty=${(d) => !d.runs.length && !d.problems.length && !d.skipped}
+    <${Behind} resources=${[listRead, runRead]} />
+    <${ResourceView} resource=${listRead} isEmpty=${(d) => !d.runs.length && !d.problems.length && !d.skipped}
       empty="No run recorded yet: pass a RunLogSink as the runner's events, or write a trace file.">${(found) => html`
       ${found.problems.length ? html`<${Card} title="Trace files that did not load">
         <ul data-test="problems">${found.problems.map((p) => html`<li>${p.file}: ${p.error}</li>`)}</ul><//>` : null}
       ${found.skipped ? html`<p class="notice" role="status" data-test="skipped">${plural(found.skipped, "line")} of the run log could not be read, so a run may be missing or incomplete.</p>` : null}
-      ${found.runs.length ? html`<${ResourceView} resource=${run}>${(one) => html`<${RunDetail} run=${one} />`}<//>` : null}`}<//>
+      ${found.runs.length ? html`<${ResourceView} resource=${runRead}>${(one) => html`<${RunDetail} run=${one} looking=${looking} />`}<//>` : null}`}<//>
   </div>`;
 }

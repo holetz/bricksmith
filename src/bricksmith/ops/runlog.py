@@ -9,7 +9,8 @@ any :class:`~bricksmith.ops.events.JsonLinesSink` output is readable too.
 
 :func:`read_runs` rebuilds the runs: their state, start and end, and per task its first start (and the process that
 made it), its end, attempts, final
-state, classified error and the descendants a failure blocked (transitively, from ``blocked_by``). A line that is not
+state, the stints it had on each process (a second one when another worker took it over), classified error and the
+descendants a failure blocked (transitively, from ``blocked_by``). A line that is not
 an event is skipped and counted, never fatal.
 
 A run whose process ended without its ``run_finished`` stays ``running`` in the log. ``run_started`` and
@@ -31,7 +32,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.errors import ConfigError
-from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_RETRY, TASK_STARTED, Event
+from bricksmith.ops.events import (
+    RUN_FINISHED,
+    RUN_STARTED,
+    TASK_FINISHED,
+    TASK_RETRY,
+    TASK_STARTED,
+    WORKER_STARTED,
+    Event,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Collection, Iterable, Mapping
@@ -109,6 +118,20 @@ class RunLogSink:
 
 
 @dataclass
+class Stint:
+    """The time one process held a task; ``finished`` and ``state`` are empty until the log says how it ended.
+
+    They stay empty when another process took the task over, or the same one started it afresh with no end logged in
+    between: when the first attempt stopped is not recorded.
+    """
+
+    process: str
+    started: str
+    finished: str = ""
+    state: str = ""
+
+
+@dataclass
 class TaskRecord:
     """One task of a run as the log tells it."""
 
@@ -124,6 +147,7 @@ class TaskRecord:
     blocks: tuple[str, ...] = ()
     spark: dict[str, Any] | None = None
     process: str = ""
+    stints: list[Stint] = field(default_factory=list)
 
     def payload(self) -> dict[str, Any]:
         """Return the task as JSON-able fields; ``spark`` only when the run collected resource metrics."""
@@ -142,6 +166,7 @@ class RunRecord:
     """One run as the log tells it: ``running`` until its ``run_finished`` arrives."""
 
     run_id: str
+    #: The plan of the run's latest event that names one: every event does, and a queue worker logs no ``run_started``.
     plan_fingerprint: str = ""
     environment: str = ""
     state: str = RUNNING
@@ -150,6 +175,14 @@ class RunRecord:
     planned_tasks: int | None = None
     tasks: dict[str, TaskRecord] = field(default_factory=dict)
     processes: list[str] = field(default_factory=list)
+    #: The class each queue worker declared, by worker id (``worker_started`` events).
+    workers: dict[str, str] = field(default_factory=dict)
+    #: Every plan fingerprint the run's events carry; more than one when workers ran it from different plans.
+    fingerprints: list[str] = field(default_factory=list)
+
+    def worker_classes(self, process: str) -> list[str]:
+        """Return the classes recorded for ``process``: a worker's id is the process's or starts with it."""
+        return sorted({c for w, c in self.workers.items() if w == process or w.startswith(f"{process}-")})
 
     @property
     def failures(self) -> list[TaskRecord]:
@@ -197,9 +230,40 @@ def _task(run: RunRecord, data: Mapping[str, Any]) -> TaskRecord:
     return run.tasks[task_id]
 
 
+def _hold(task: TaskRecord, process: str, time: str, *, afresh: bool) -> None:
+    """Open a stint of ``process`` on the task; a retry on the same process goes on with the open one.
+
+    ``afresh`` marks a first attempt: a queue worker counts from one again on each claim, so an open stint of its own is
+    an attempt that ended (a timeout, say) with no line in the log.
+    """
+    last = task.stints[-1] if task.stints else None
+    if process and (afresh or last is None or last.process != process or last.finished):
+        task.stints.append(Stint(process, time))
+
+
+def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any], time: str) -> None:
+    """Record one attempt of a task: its first start and process, the stint and the attempt's number."""
+    if isinstance(fields.get("process"), str):
+        task.process = task.process if task.started else fields["process"]
+        first = data.get("kind") == TASK_STARTED and int(data.get("attempt") or 0) <= 1
+        _hold(task, fields["process"], time, afresh=first)
+    task.started = task.started or time
+    task.state = RUNNING
+    task.attempts = max(task.attempts, int(data.get("attempt") or 0))
+
+
+def _identify(run: RunRecord, data: Mapping[str, Any]) -> None:
+    """Take the plan and the environment from any event of the run: each one carries both."""
+    run.environment = str(data.get("environment") or run.environment)
+    run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
+    if run.plan_fingerprint and run.plan_fingerprint not in run.fingerprints:
+        run.fingerprints.append(run.plan_fingerprint)
+
+
 def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
     kind, time = data.get("kind"), str(data.get("time") or "")
     fields = data.get("fields") or {}
+    _identify(run, data)
     if kind in (RUN_STARTED, TASK_STARTED, TASK_RETRY):
         process = fields.get("process")
         if isinstance(process, str) and process and process not in run.processes:
@@ -208,22 +272,19 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
             run.state, run.finished = RUNNING, ""
     if kind == RUN_STARTED:
         run.started = run.started or time
-        run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
-        run.environment = str(data.get("environment") or run.environment)
         tasks = fields.get("tasks")
         run.planned_tasks = tasks if isinstance(tasks, int) else run.planned_tasks
     elif kind == RUN_FINISHED:
         run.finished, run.state = time, str(data.get("state") or "finished")
+    elif kind == WORKER_STARTED and fields.get("worker_id") and fields.get("worker_class"):
+        run.workers[str(fields["worker_id"])] = str(fields["worker_class"])
     elif kind in (TASK_STARTED, TASK_RETRY) and data.get("task_id"):
-        task = _task(run, data)
-        if not task.started and isinstance(fields.get("process"), str):
-            task.process = fields["process"]
-        task.started = task.started or time
-        task.state = RUNNING
-        task.attempts = max(task.attempts, int(data.get("attempt") or 0))
+        _start(_task(run, data), data, fields, time)
     elif kind == TASK_FINISHED and data.get("task_id"):
         task = _task(run, data)
         task.state, task.finished = str(data.get("state") or "finished"), time
+        if task.stints:
+            task.stints[-1].finished, task.stints[-1].state = time, task.state
         task.attempts = max(task.attempts, int(data.get("attempt") or 0))
         task.seconds = data.get("seconds")
         task.error = dict(data["error"]) if data.get("error") else None
@@ -343,5 +404,5 @@ def read_runs(path: Path | str, limit: int | None = None) -> RunLog:
 
 __all__ = [
     "ABANDONED", "DEFAULT_PATH", "DELTA_COLUMNS", "DeltaEvents", "ReapedRun", "RunLog", "RunLogSink", "RunRecord",
-    "StatementRunner", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
+    "StatementRunner", "Stint", "TaskRecord", "parse_runs", "process_identity", "read_runs", "reap_runs",
 ]  # fmt: skip

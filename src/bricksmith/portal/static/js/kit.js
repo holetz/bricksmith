@@ -63,6 +63,8 @@ export function askAgain(tick) { asked.tick = tick; asked.id = press(); }
 export const pressOf = (tick) => (tick === asked.tick ? asked.id : undefined);
 // The tick of that last press: a resource given it reloads when a person asks, and not on the periodic refresh.
 export const askedTick = () => asked.tick;
+// Whether a person asked for the refresh `tick`; the periodic one is nobody's.
+export const isAsked = (tick) => tick === asked.tick;
 
 // Read everything on the screen again, as the button at the foot of the navigation does.
 export const READ_AGAIN = "portal-read-again";
