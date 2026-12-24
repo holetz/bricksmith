@@ -1,14 +1,14 @@
 // The Series tab: filters and the rich series chart (Apache ECharts, vendored). One selection draws the full view with
 // limits, trend band and marks; several segments, metrics or versions draw one line each.
 import { html, useState, useMemo } from "./lib.js";
-import { Badge, Block, CutNote, Figure, MarksCut, NOT_READ, Reading, ok } from "./ui.js";
+import { Badge, Block, CutNote, Figure, MarksCut, NOT_READ, Reading, ScaleNote, ok } from "./ui.js";
 import { ChartFrame, matchesAlert } from "./charts/core.js";
 import { MultiSelect } from "./charts/filters.js";
-import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
+import { columnsFor, seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { periodsModel, periodsOption, periodsOf, periodsRows, PERIODS_COLUMNS } from "./charts/periods.js";
 import { heatmapModel, heatmapOption, heatmapRows, HEATMAP_COLUMNS, OVERALL } from "./charts/heatmap.js";
 import { atLeast, exact, figure, finite, label, periodOf, plural, show, tone, words } from "./format.js";
-import { at, besides, latestPeriod, lightOf, rank, sameSeries, saysOf, streak, worst, worstBy } from "./readings.js";
+import { at, besides, latestPeriod, lightOf, rank, sameSeries, saysOf, scaled, streak, worst, worstBy } from "./readings.js";
 import { facets, stateOf } from "./queue.js";
 
 const distinct = (points, field) => [...new Set(points.map((p) => p[field] ?? "").filter((v) => v !== ""))].sort(
@@ -64,7 +64,8 @@ function Columns({ kind, points, period, alerts, pick }) {
   const cell = (key, metric) => worst(latest.filter((p) => (p[field] || "") === key && p.metric === metric && !p.segment))
     || worst(latest.filter((p) => (p[field] || "") === key && p.metric === metric));
   const trend = (mine) => {
-    const judged = mine.filter((p) => p && finite(p.value) && finite(p.trend_lower) && finite(p.trend_upper));
+    const judged = mine.map((p) => (p && p.raw) || p) // the band is of the measured value
+      .filter((p) => p && finite(p.value) && finite(p.trend_lower) && finite(p.trend_upper));
     if (!judged.length) return "—";
     const out = judged.filter((p) => Number(p.value) < Number(p.trend_lower) || Number(p.value) > Number(p.trend_upper));
     return out.length ? "out of the band: " + out.map((p) => p.metric).join(", ") : "in the band";
@@ -83,7 +84,8 @@ function Columns({ kind, points, period, alerts, pick }) {
       <th>Trend</th><th>Alert</th></tr></thead><tbody>${worstBy(latest, field).map(({ key }) => {
         const mine = metrics.map((m) => cell(key, m));
         return html`<tr key=${key}><td><button type="button" class="name" onClick=${() => pick(key, worst(mine.filter(Boolean)))}>${kind === "model" ? "v" + key : key || "(table)"}</button></td>
-          ${mine.map((p) => html`<td>${p ? html`<${Reading} point=${p} />` : "—"}</td>`)}
+          ${mine.map((p) => html`<td>${p ? html`<${Reading} point=${p} />${p.scale ? html`<span class="sub" title=${p.scale}>${p.unjudged ? "as measured"
+            : html`measured ${figure(p.measured_value)}`}</span>` : null}` : "—"}</td>`)}
           <td class="muted">${trend(mine)}</td><td>${alertOf(key)}</td></tr>`;
       })}</tbody></table></div></section>`;
 }
@@ -94,7 +96,7 @@ export function SeriesTab({ kind, resource, alerts, marks, theme, onOpenAlerts, 
   const [view, setView] = useState("series");
   const [rowsBy, setRowsBy] = useState("column");
   const [pair, setPair] = useState({ first: "", second: "" });
-  const points = resource.data || [];
+  const points = useMemo(() => scaled(resource.data || []), [resource.data]);
   const options = useMemo(() => {
     const segments = distinct(points, "segment").map((v) => ({ value: v, text: v }));
     if (points.some((p) => !p.segment)) segments.unshift({ value: "", text: OVERALL });
@@ -189,25 +191,25 @@ export function SeriesTab({ kind, resource, alerts, marks, theme, onOpenAlerts, 
       <div class="segmented end" role="group" aria-label="Chart view">${VIEWS.map(([id, text]) => html`<button type="button"
         aria-pressed=${view === id && !asTable} data-test=${"view-" + id} onClick=${() => { setView(id); setAsTable(false); }}>${text}</button>`)}
         <button type="button" aria-pressed=${asTable} data-test="chart-table-toggle" onClick=${() => setAsTable(!asTable)}>Table</button></div></div>
-    <${CutNote} cut=${resource.cut} />
+    <${CutNote} cut=${resource.cut} /><${ScaleNote} points=${view === "series" ? entries.flatMap((e) => e.points) : scoped} />
     ${view === "heatmap" ? html`<div class="filters"><label class="field"><span>Rows by</span>
       <select value=${rowsBy} onChange=${(e) => setRowsBy(e.target.value)} data-test="heatmap-rows">
         <option value="column">Column</option><option value="segment">Segment</option></select></label>
         <span class="subtle">A cell takes the worst light of its points; press one to open its series.</span></div>
       ${model.cells.length ? html`<${ChartFrame} key="heatmap" ...${frame} build=${buildHeat} onPick=${openCell} testid="heatmap"
-        columns=${HEATMAP_COLUMNS} rows=${heatRows} filename="heatmap"
+        columns=${columnsFor(HEATMAP_COLUMNS, heatRows)} rows=${heatRows} filename="heatmap"
         summary=${`Heatmap of the ${label(chosen.metric[0] || "metric")} light: ${model.rows.length} rows by ${model.periods.length} periods`} />` : none}`
     : view === "periods" ? html`<div class="filters">${["first", "second"].map((which) => html`<label class="field">
       <span>${which === "first" ? "Compare" : "With"}</span><select value=${picked[which]} data-test=${"periods-" + which}
         onChange=${(e) => setPair({ ...picked, [which]: e.target.value })}>
         ${allPeriods.map((v) => html`<option value=${v}>${v}</option>`)}</select></label>`)}</div>
       ${compare.rows.length ? html`<${ChartFrame} key="periods" ...${frame} build=${buildPeriods} onPick=${openCell} testid="periods"
-        columns=${PERIODS_COLUMNS} rows=${periodRows} filename="period-comparison"
+        columns=${periodRows.some((r) => r.scale) ? [...PERIODS_COLUMNS, "scale"] : PERIODS_COLUMNS} rows=${periodRows} filename="period-comparison"
         summary=${`${label(chosen.metric[0] || "metric")} of ${picked.first} against ${picked.second} across ${compare.rows.length} segments`} />` : none}`
     : entries.length ? html`<${ChartFrame} key="series" ...${frame} build=${build} onPick=${openAlerts}
-      columns=${SERIES_COLUMNS} rows=${tableRows} filename="series"
+      columns=${columnsFor(SERIES_COLUMNS, tableRows)} rows=${tableRows} filename="series"
       summary=${`Series chart of ${chosen.column} ${entries.map((e) => e.name).join(", ")}: ${entries[0].points.length} periods`} />
-      ${last ? html`<p class="subtle" data-test="latest-reading">Latest reading, period ${periodOf(last)}: <strong title=${exact(last.value, besides(last))}>${figure(last.value, besides(last))}</strong>${", "}<strong class=${tone(lightOf(last)) ? "ink-" + tone(lightOf(last)) : null}>${saysOf(last)}</strong>${run.n ? `, ${atLeast(run.n, run.open)} judged ${run.n === 1 ? "period" : "periods"} in a row outside green` : ""}.
+      ${last ? html`<p class="subtle" data-test="latest-reading">Latest reading, period ${periodOf(last)}: <strong title=${exact(last.value, besides(last))}>${figure(last.value, besides(last))}</strong>${", "}<strong class=${tone(lightOf(last)) ? "ink-" + tone(lightOf(last)) : null}>${saysOf(last)}</strong>${last.scale && !last.unjudged ? ` (measured ${figure(last.measured_value)})` : ""}${run.n ? `, ${atLeast(run.n, run.open)} judged ${run.n === 1 ? "period" : "periods"} in a row outside green` : ""}.
         Press a point to open its alerts.</p>` : null}` : none}
   </${Block}></div>
   ${period ? html`<aside class="split-side" aria-label="Latest period">

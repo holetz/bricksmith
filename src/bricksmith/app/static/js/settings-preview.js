@@ -1,9 +1,10 @@
 // The readable preview of a settings change: the value in effect against the proposed one, the direction, the colours
 // changed, the alerts opened and closed, and the series chart with the proposed limits and the points that change.
 import { html, useMemo } from "./lib.js";
-import { CutNote, Stale, Table } from "./ui.js";
+import { CutNote, ScaleNote, Stale, Table } from "./ui.js";
+import { scaled } from "./readings.js";
 import { ChartFrame } from "./charts/core.js";
-import { seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
+import { columnsFor, seriesOption, seriesRows, SERIES_COLUMNS } from "./charts/series-chart.js";
 import { label } from "./format.js";
 import { Compare, Direction } from "./settings-form.js";
 
@@ -24,10 +25,15 @@ export function overlayOf(kind, setting, body, assessed, series) {
   const column = kind === "rule" && body.column ? body.column : "";
   const mine = series.filter((p) => p.metric === metric && (!column || p.column === column));
   const first = mine.find((p) => p.column) ? mine.find((p) => p.column).column : "";
-  const points = mine.filter((p) => (!first || p.column === first) && !p.segment);
-  if (!points.length) return null;
+  const read = mine.filter((p) => (!first || p.column === first) && !p.segment);
+  if (!read.length) return null;
+  // The proposed limits are drawn only beside values on their own scale: absolute ones judge the measured value.
+  const lim = (kind === "rule" ? body && body.limits : body) || {};
+  const wanted = lim.kind || "absolute";
+  const points = scaled(read, wanted === "absolute" || read.some((p) => (p.limit_kind || "absolute") !== wanted));
+  const together = wanted === "absolute" || points.every((p) => p.scale && !p.unjudged);
   const changed = new Set((assessed.preview.changes || []).filter((c) => !c.segment).map((c) => c.period));
-  return { metric, points, limits: limitsOf(kind, body), changed };
+  return { metric, points, limits: together ? limitsOf(kind, body) : null, changed };
 }
 
 export function Preview({ assessed, kind, setting, body, series, theme }) {
@@ -58,8 +64,9 @@ export function Preview({ assessed, kind, setting, body, series, theme }) {
       <${Table} columns=${["period", "segment", "column", "metric", "value", "before", "after"]} rows=${changes}
         testid="preview-changes" empty="No stored result changes colour." />`}
     ${overlay ? html`<h5>On the series</h5>
-      <${ChartFrame} build=${build} theme=${theme} tall=${true} testid="preview-chart" columns=${SERIES_COLUMNS} rows=${rows}
-        filename="proposed-limits" summary=${`${label(overlay.metric)} with the proposed limits and ${overlay.changed.size} changed points`} /><${Stale} resource=${series} />`
+      <${ChartFrame} build=${build} theme=${theme} tall=${true} testid="preview-chart" columns=${columnsFor(SERIES_COLUMNS, rows)} rows=${rows}
+        filename="proposed-limits" summary=${`${label(overlay.metric)} with the proposed limits and ${overlay.changed.size} changed points`} /><${ScaleNote} points=${overlay.points} />
+        ${limitsOf(kind, body) && !overlay.limits ? html`<p class="hint" data-test="limits-not-drawn">The proposed limits judge another scale than these values, so they are not drawn.</p>` : null}<${Stale} resource=${series} />`
       : preview.supported && !series.data ? html`<p class="hint" data-test="preview-series">${series.error ? "The series could not be read, so it is not drawn: " + series.error : "Reading the series…"}</p>` : null}
   </div>`;
 }

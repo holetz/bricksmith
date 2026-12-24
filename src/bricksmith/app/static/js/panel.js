@@ -1,6 +1,8 @@
 // The side panel of one alert: its message, the timeline of its decisions and its series focused on its period.
 import { html, useEffect, useRef, useMemo } from "./lib.js";
-import { Badge, CutNote, Facts, Stale, ok } from "./ui.js";
+import { Badge, CutNote, Facts, ScaleNote, Stale, ok } from "./ui.js";
+import { scaled } from "./readings.js";
+import { scaleLines } from "./charts/series-chart.js";
 import { facets } from "./queue.js";
 import { exact, figure, label, show, periodOf, finite, words } from "./format.js";
 
@@ -37,7 +39,8 @@ function Focus({ points, period, theme }) {
       animation: false,
       aria: { enabled: true },
       grid: { left: 14, right: 20, top: 14, bottom: 26 },
-      tooltip: { trigger: "item", formatter: (p) => echarts.format.encodeHTML(`${p.name}: ${finite(p.value) ? p.value : "no data"}`) },
+      tooltip: { trigger: "item", formatter: (p) => [`${p.name}: ${finite(p.value) ? p.value : "no data"}`, ...scaleLines(points[p.dataIndex] || {})]
+        .map((text) => echarts.format.encodeHTML(text)).join("<br/>") },
       dataZoom: [{ type: "inside", startValue: Math.max(0, to - 11), endValue: to }],
       xAxis: { type: "category", data: periods, axisLabel: { color: muted, fontSize: 10 }, axisLine: { show: false }, axisTick: { show: false } },
       yAxis: { type: "value", show: false, min: Math.min(...values) - pad, max: Math.max(...values) + pad },
@@ -69,7 +72,7 @@ export function titleOf(row, kind) {
 export function AlertPanel({ row, kind, actions, series, theme, onClose, openSeries, openRuns }) {
   const f = facets(row, kind);
   const timeline = useMemo(() => (actions.data || []).filter((a) => a.alert_id === row.alert_id), [actions.data, row.alert_id]);
-  const points = useMemo(() => seriesOf(series.data || [], row, kind), [series.data, row, kind]);
+  const points = useMemo(() => scaled(seriesOf(series.data || [], row, kind)), [series.data, row, kind]);
   return html`<aside class="split-side" aria-label=${"Alert " + row.alert_id}><section class="card panel" data-test="alert-panel">
     <header><h4>Alert in focus</h4><button type="button" class="btn link" onClick=${onClose} aria-label="Close the alert panel">Esc closes</button></header>
     <h2 title=${exact(row.last_value ?? row.value)}>${titleOf(row, kind)}</h2>
@@ -79,7 +82,7 @@ export function AlertPanel({ row, kind, actions, series, theme, onClose, openSer
     ${points.length ? html`<${Focus} points=${points} period=${f.period} theme=${theme} />`
       : html`<p class="hint" data-test="panel-chart">${series.data ? "No series matches this alert."
         : series.error ? "The series could not be read: " + series.error : "Reading the series…"}</p>`}
-    <${Stale} resource=${series} /><${CutNote} cut=${series.cut} />
+    <${ScaleNote} points=${points} /><${Stale} resource=${series} /><${CutNote} cut=${series.cut} />
     <${Facts} items=${[["Period", f.period], ["Opened in", row.opened_period], ["Flagged periods", row.flagged_periods], [label("segment"), f.segment]]} />
     <h4>Timeline</h4><${Stale} resource=${actions} />
     ${timeline.length ? html`<ol class="timeline" data-test="timeline">${timeline.map((a) => html`<li>

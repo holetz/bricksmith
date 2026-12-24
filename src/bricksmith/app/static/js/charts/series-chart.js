@@ -84,6 +84,7 @@ export function seriesOption(entries, metric, t, overlay) {
         params.filter((p) => p.data && p.data.point).forEach((p) => {
           const pt = p.data.point;
           rows.push(`${esc(p.seriesName)}: <b>${esc(finite(pt.value) ? pt.value : "no data")}</b>`);
+          rows.push(...scaleLines(pt).map(esc));
           if (rich) {
             if (finite(pt.green_limit)) rows.push(`Green limit: ${esc(pt.green_limit)}`);
             if (finite(pt.red_limit)) rows.push(`Red limit: ${esc(pt.red_limit)}`);
@@ -106,9 +107,15 @@ export function seriesOption(entries, metric, t, overlay) {
   };
 }
 
+// What a point says of its scale, one text per line: its value is the judged one, or its limits judge another.
+export const scaleLines = (p) => (!p.scale ? [] : p.unjudged ? [`As measured; the limits judge the ${p.scale}`]
+  : [`Scale: ${p.scale}`, `Measured: ${finite(p.measured_value) ? p.measured_value : "no data"}`]);
+
 // The rows a series view shows as a table and exports as CSV.
 export const SERIES_COLUMNS = ["series", "time_period", "column", "metric", "segment", "value", "green_limit", "red_limit",
   "trend_lower", "trend_upper", "light", "mark", "action"];
+// The columns of some rows: the measured value and the scale join them when a value is not the measured one.
+export const columnsFor = (columns, rows) => (rows.some((r) => r.scale) ? [...columns, "measured_value", "scale"] : columns);
 export function seriesRows(entries) {
   return entries.flatMap((e) => e.points.map((p) => ({ ...p, series: e.name, time_period: periodOf(p), light: p.light || p.status || "" })));
 }

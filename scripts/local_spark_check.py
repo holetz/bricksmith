@@ -39,8 +39,8 @@ TESTS = (
     "tests/unit/quality/test_breakdown_spark_parity.py",
     "tests/unit/mlops/test_logit_pyfunc_spark.py",
 )
-#: Tests whose own session needs Delta. Spark loads its packages when its JVM starts, so they get a process of their own:
-#: after a session without Delta, in the same process, no later one has it.
+#: Tests whose own session needs Delta. Spark loads its packages when its JVM starts, so after a session without Delta
+#: no later one of the same process has it: these get a process of their own.
 DELTA_TESTS = ("tests/unit/monitor/stability/test_stability_first_seen.py",)
 #: The isolated environment both the check and the warm-up run in.
 ISOLATED = ("uv", "run", "--isolated", "--with", PYSPARK, "--with", DELTA, "--with", MLFLOW)

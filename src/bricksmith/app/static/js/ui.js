@@ -4,7 +4,7 @@ import { api, pressOf } from "./api.js";
 import {
   label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, isMeasure, tone, words, figure, exact,
 } from "./format.js";
-import { besides, lightOf } from "./readings.js";
+import { besides, lightOf, scaleNote } from "./readings.js";
 
 // A status as a word on its own colour: colour is never the only signal. `square` is the tag of a queue row.
 export function Badge({ value, square, text }) {
@@ -135,6 +135,12 @@ export function CutNote({ cut }) {
   return html`<p class="hint" data-test="series-cut">${cut.partial
     ? `Period ${cut.since} has more readings than one read brings: only its worst ones are here, and no older period.`
     : `The series starts in ${cut.since}: older periods were left out.`}</p>`;
+}
+
+// The scale of what is drawn, in words, when it is not the measured one.
+export function ScaleNote({ points }) {
+  const text = scaleNote(points);
+  return text ? html`<p class="hint" data-test="scale-note">${text}</p>` : null;
 }
 
 // Where the marks start when their history is longer than one read, in words: an older one may still be in force.
