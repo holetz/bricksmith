@@ -697,6 +697,22 @@ def _superseded(  # noqa: PLR0913 - the rows to compare and where the replay sta
     ]
 
 
+def _first_seen(
+    rows: Sequence[Mapping[str, Any]], stored: Sequence[Mapping[str, Any]], store: Store, dataset: str, now: str
+) -> list[dict[str, Any]]:
+    """Return alert ``rows`` with ``first_seen_at``: the stored date of a known alert, ``now`` for a new one.
+
+    An alert stored before the column existed has no known first date, and stays so: ``updated_at`` moves with every
+    run, so nothing stored says when it was first seen. The superseded alerts are read only when a row is not among
+    the ``stored`` ones, because it may be one of them coming back.
+    """
+    dates = {str(r["alert_id"]): r.get("first_seen_at") for r in stored}
+    if any(str(r["alert_id"]) not in dates for r in rows):
+        gone = store.rows(ALERTS, dataset, states=(SUPERSEDED,))
+        dates = {str(r["alert_id"]): r.get("first_seen_at") for r in gone} | dates
+    return [{**r, "first_seen_at": dates.get(str(r["alert_id"]), now)} for r in rows]
+
+
 def _changed(row: Mapping[str, Any], before: Mapping[str, Any], threshold: float) -> bool:
     """Tell whether the last value moved by at least ``threshold`` (relative) since the stored open row."""
     new, old = row.get("last_value"), before.get("last_value")
@@ -1281,7 +1297,7 @@ def check(  # noqa: PLR0913, PLR0915 - one keyword per documented input, one ste
         stored_alerts, alert_rows, run_id, started, version=binning.version, start=window[0], rejudged=rewrite_all,
         lineage=lineage,
     )  # fmt: skip
-    alert_rows += superseded
+    alert_rows = _first_seen(alert_rows + superseded, stored_alerts, store, dataset, started)
     judged = {latest} | (set(todo) & set(window) | set(vanished) if config.gate.periods == "profiled" else set())
     counts = _counts([*computed.results, *cadence_rows], judged)
     open_rows = [r for r in alert_rows if r["state"] == OPEN and str(r["alert_id"]) not in human]

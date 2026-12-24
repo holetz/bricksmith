@@ -63,7 +63,7 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "severity_rank": "INT", "state": "STRING", "opened_period": "STRING", "escalated_period": "STRING",
         "closed_period": "STRING", "last_period": "STRING", "last_status": "STRING", "last_value": "DOUBLE",
         "flagged_periods": "INT", "recurrence": "BOOLEAN", "message": "STRING", "run_id": "STRING",
-        "updated_at": "STRING", "upstream": "STRING",
+        "updated_at": "STRING", "upstream": "STRING", "first_seen_at": "STRING",
     },
     ACTIONS: {
         "action_id": "STRING", "dataset": "STRING", "alert_id": "STRING", "action": "STRING",
@@ -267,7 +267,8 @@ def view_statements(scope: str, prefix: str = "stability_") -> list[str]:
     status per dataset and period with red and yellow counts. ``<prefix>open_alerts``: alerts still open by their
     automatic state, with the latest
     human action and the ``effective_state`` it gives. ``<prefix>actions_latest``, ``<prefix>alert_response`` and
-    ``<prefix>response_summary`` hold the actions and the time to first action and to close;
+    ``<prefix>response_summary`` hold the actions and the time to first action and to close, counted from the run that
+    first saw the alert (no days for an alert stored before the table kept that date);
     ``<prefix>false_positive_rate`` counts the closures typed ``false_positive`` per rule; ``<prefix>active_marks``
     lists the period marks in force (the latest of each selector, not unmarked, not past ``valid_until``).
     ``<prefix>datasets`` is the dataset dimension (latest binning, last run with its owner, domain, criticality,
@@ -320,7 +321,7 @@ def view_statements(scope: str, prefix: str = "stability_") -> list[str]:
         f"SELECT s.dataset, s.alert_id, s.kind, s.metric, s.first_seen, f.first_action_at, c.closed_at,\n"
         f"  datediff(to_date(f.first_action_at), to_date(s.first_seen)) AS days_to_first_action,\n"
         f"  datediff(to_date(c.closed_at), to_date(s.first_seen)) AS days_to_resolve\n"
-        f"FROM (SELECT dataset, alert_id, max(kind) AS kind, max(metric) AS metric, min(updated_at) AS first_seen\n"
+        f"FROM (SELECT dataset, alert_id, max(kind) AS kind, max(metric) AS metric, min(first_seen_at) AS first_seen\n"
         f"      FROM {alerts} GROUP BY dataset, alert_id) s\n"
         f"LEFT JOIN (SELECT dataset, alert_id, min(created_at) AS first_action_at FROM {actions}\n"
         f"           GROUP BY dataset, alert_id) f ON s.dataset = f.dataset AND s.alert_id = f.alert_id\n"
