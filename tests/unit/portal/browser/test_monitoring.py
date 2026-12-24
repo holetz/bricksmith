@@ -270,3 +270,76 @@ def test_read_only_refuses_the_decision_and_the_fake_sees_no_write(
     finally:
         context.close()
         held.stop()
+
+
+#: What the shell does when its timer fires: the same event a tab that becomes visible sends.
+PERIODIC = "() => document.dispatchEvent(new Event('visibilitychange'))"
+
+
+@pytest.mark.parametrize(
+    ("path", "ready", "kind"),
+    [
+        ("stability/orders~series", "[data-test=chart] canvas", "stability"),
+        ("model-monitoring/churn~series", "[data-test=chart] canvas", "model"),
+    ],
+)
+def test_read_again_reaches_the_monitoring_tables_once_and_the_refresh_does_not(
+    page: Page, path: str, ready: str, kind: str
+) -> None:
+    source: Any = getattr(page.portal, kind)
+    page.sign_in(f"#/{path}")
+    expect(page.page.locator(ready).first).to_be_visible()
+    page.page.wait_for_load_state("networkidle")
+    answers: list[tuple[str, str | None, str | None]] = []
+    page.page.on(
+        "response",
+        lambda r: (
+            answers.append((r.url, r.request.headers.get("x-read-again"), r.headers.get("x-cache")))
+            if "/api/monitoring/" in r.url and "/settings" not in r.url
+            else None
+        ),
+    )
+
+    def reads() -> int:
+        return source.probe.reads.count("series")  # the summaries never read a series
+
+    def turn(act: Any) -> list[tuple[str, str | None, str | None]]:  # noqa: ANN401 - what moves the page's tick
+        answers.clear()
+        with (
+            page.page.expect_response("**/api/monitoring/overview"),
+            page.page.expect_response(f"**/{kind}/series?*"),
+            page.page.expect_response(f"**/{kind}/alerts?*"),
+            page.page.expect_response(f"**/{kind}/runs?*"),
+        ):
+            act()
+        return list(answers)
+
+    first = reads()
+    for _ in range(2):
+        assert {(mark, how) for _, mark, how in turn(lambda: page.page.evaluate(PERIODIC))} == {(None, "hit")}
+    assert reads() == first
+    pressed = turn(lambda: page.page.click("[data-test=refresh]"))
+    assert {how for _, _, how in pressed} == {"miss"}
+    marks = {mark for _, mark, _ in pressed}
+    assert len(marks) == 1
+    assert None not in marks
+    assert reads() == first + 1
+    for _ in range(2):
+        assert {(mark, how) for _, mark, how in turn(lambda: page.page.evaluate(PERIODIC))} == {(None, "hit")}
+    assert reads() == first + 1
+    assert page.console == []
+
+
+def test_the_standalone_page_sends_no_press_and_keeps_its_refresh(page: Page) -> None:
+    alone = Harness(delay=0.0).start()
+    marks: list[str | None] = []
+    page.page.on("request", lambda r: marks.append(r.headers.get("x-read-again")) if "/api/" in r.url else None)
+    try:
+        page.page.goto(alone.url)
+        page.page.wait_for_selector("[data-test=status-card]")
+        with page.page.expect_response("**/api/overview") as answered:
+            page.page.get_by_role("button", name="Refresh").click()
+        assert answered.value.ok
+        assert set(marks) == {None}
+    finally:
+        alone.stop()

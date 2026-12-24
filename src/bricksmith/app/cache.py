@@ -26,6 +26,8 @@ from typing import TYPE_CHECKING, Any
 if TYPE_CHECKING:
     from collections.abc import Callable, Hashable, Iterable
 
+#: The header a person's "Read again" sends, with one id for every read the press causes.
+READ_AGAIN = "x-read-again"
 HIT = "hit"
 STALE = "stale"
 MISS = "miss"
@@ -84,6 +86,30 @@ class _Flight:
         self.done = threading.Event()
         self.value: Any = None
         self.error: BaseException | None = None
+
+
+class Presses:
+    """The last "Read again" seen under each key, so that one press drops what it covers once, whatever it reads."""
+
+    def __init__(self) -> None:
+        """Start with no press seen."""
+        self._last: dict[Hashable, str] = {}
+        self._lock = threading.Lock()
+
+    def once(self, key: Hashable, mark: str, drop: Callable[[], object]) -> bool:
+        """Run ``drop`` when ``mark`` is a press not seen under ``key``, and say so; an empty mark is no press.
+
+        The drop happens under the lock, so a parallel read with the same mark never finds the old entry.
+        """
+        mark = mark[:64]
+        if not mark:
+            return False
+        with self._lock:
+            if self._last.get(key) == mark:
+                return False
+            self._last[key] = mark
+            drop()
+        return True
 
 
 def _thread(job: Callable[[], None]) -> None:
@@ -256,4 +282,4 @@ class ReadCache:
             return self.metrics.payload(len(self._entries))
 
 
-__all__ = ["HIT", "MISS", "STALE", "Key", "Metrics", "ReadCache"]
+__all__ = ["HIT", "MISS", "READ_AGAIN", "STALE", "Key", "Metrics", "Presses", "ReadCache"]

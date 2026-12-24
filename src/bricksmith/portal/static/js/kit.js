@@ -59,6 +59,8 @@ export const press = () => `${Date.now().toString(36)}-${++presses}-${Math.rando
 // The refresh a person asked for in the shell: its tick and its press.
 const asked = { tick: 0, id: "" };
 export function askAgain(tick) { asked.tick = tick; asked.id = press(); }
+// The press behind the move to this tick, or undefined when the periodic refresh moved it.
+export const pressOf = (tick) => (tick === asked.tick ? asked.id : undefined);
 
 // Read everything on the screen again, as the button at the foot of the navigation does.
 export const READ_AGAIN = "portal-read-again";
@@ -112,7 +114,7 @@ export function useResource(path, tick) {
   useEffect(() => {
     const moved = seen.current !== tick; // a screen opened after the press reads as usual
     seen.current = tick;
-    if (tick) load(true, moved && tick === asked.tick ? asked.id : undefined);
+    if (tick) load(true, moved ? pressOf(tick) : undefined);
   }, [tick]);
   // an answer belongs to the path it was asked for: until the new one arrives there is none
   const now = state.path === path ? state : { data: null, error: null, loading: Boolean(path) };

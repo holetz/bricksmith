@@ -233,3 +233,29 @@ def test_peek_returns_what_is_held_without_computing_or_counting() -> None:
     assert cache.peek(key) == (True, {"rows": 1})
     assert cache.peek(Key("bo", "stability", "status")) == (False, None)
     assert calls == [1] and cache.snapshot()["misses"] == 1 and cache.snapshot()["hits"] == 0
+
+
+def test_a_press_drops_the_callers_reads_once_and_nobody_elses() -> None:
+    client, houses, _, _ = _client()
+    paths = ("/api/overview", "/api/stability/status", "/api/model/alerts")
+
+    def served(name: str, mark: str = "") -> list[str]:
+        headers = {**_who(name), **({"x-read-again": mark} if mark else {})}
+        return [client.get(path, headers=headers).headers["x-cache"] for path in paths]
+
+    assert served("ana") == served("bob") == ["miss"] * 3
+    before = houses["tok-ana"].selects()
+    assert served("ana", "press-1") == ["miss"] * 3  # the reads of one press share one drop
+    assert houses["tok-ana"].selects() > before
+    after = houses["tok-ana"].selects()
+    assert served("ana", "press-1") == served("ana") == ["hit"] * 3  # one press, one read; a refresh uses the cache
+    assert served("bob") == ["hit"] * 3
+    assert houses["tok-ana"].selects() == after
+    assert served("ana", "press-2") == ["miss"] * 3
+
+
+def test_a_press_of_a_refused_caller_drops_nothing() -> None:
+    client, _, _, store = _client()
+    client.get("/api/stability/status", headers=_who("ana"))
+    assert client.get("/api/stability/status", headers={"x-read-again": "press-1"}).status_code == 401
+    assert len(store) == 1

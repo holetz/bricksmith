@@ -209,3 +209,29 @@ def test_a_panel_that_cannot_drop_what_it_keeps_does_not_break_the_press(tmp_pat
     assert _get(client, "/api/panels/count/rows")["n"] == 1
     assert _get(client, "/api/panels/count/rows", "press-1")["n"] == 2
     assert len(_get(client, "/api/panels", "press-1")["panels"]) == 2
+
+
+class Keeper(Counting):
+    """A panel that counts how often it is told to drop what it keeps."""
+
+    def __init__(self, panel_id: str = "keeper") -> None:
+        super().__init__(panel_id)
+        self.renewed = 0
+
+    def renew(self, ctx: PortalContext) -> None:
+        self.renewed += 1
+
+
+def test_a_press_renews_a_panel_once_whatever_it_reads(tmp_path: Path) -> None:
+    keeper, other = Keeper(), Keeper("other")
+    client = _client(tmp_path, keeper, other)
+    reads = ("/api/panels", "/api/panels/keeper/rows", "/api/inbox", "/api/panels/keeper/more")
+    for path in reads:
+        _get(client, path)
+    assert (keeper.renewed, other.renewed) == (0, 0)
+    for path in reads:
+        _get(client, path, "press-1")
+    assert (keeper.renewed, other.renewed) == (1, 1)
+    for path in reversed(reads):
+        _get(client, path, "press-2")
+    assert (keeper.renewed, other.renewed) == (2, 2)
