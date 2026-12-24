@@ -10,6 +10,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
+from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.ops import ModelOperations
 from bricksmith.monitor.stability.ops import Operations
 from bricksmith.portal import monitoring
@@ -213,6 +214,44 @@ def test_a_quiet_estate_whose_proposals_were_not_read_is_not_ok(
     summary = STABILITY.summary(_ctx(tmp_path))
     assert (summary.state, summary.waiting, summary.partial) == ("unknown", 1, True)
     assert summary.text == "1 datasets: 0 red, 0 yellow, limit proposals not read"
+
+
+def test_the_lights_and_the_proposals_stay_when_the_alerts_cannot_be_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, portal_monitoring_sql: Sql, caplog: pytest.LogCaptureFixture
+) -> None:
+    secret = "hunter2-token"  # noqa: S105 - invented, to look for in what the panels say
+
+    def refuse(_self: Operations, _name: str | None = None) -> list[dict[str, Any]]:
+        msg = f"stability sql: statement failed: https://user:{secret}@host"
+        raise MonitorError(msg)
+
+    monkeypatch.setattr(Operations, "alerts", refuse)
+    registry = Registry.load(enabled=["stability", "model-monitoring"])
+    inbox = registry.inbox(_ctx(tmp_path))
+    shown = {i["id"]: i for i in inbox["items"]}
+    assert shown["unread:alerts"]["title"] == "Stability: alerts could not be read: the statement failed"
+    assert (shown["unread:alerts"]["state"], shown["alert:churn:m1"]["state"]) == ("unknown", "critical")
+    assert any(i.startswith("proposal:") for i in shown)
+    summary = registry.summary(STABILITY, _ctx(tmp_path))
+    assert (summary.state, summary.partial) == ("critical", True)
+    assert summary.text.startswith("3 datasets: 1 red, 1 yellow") and summary.text.endswith(", alerts not read")
+    assert secret not in str(inbox) + summary.text + caplog.text
+
+
+def test_a_green_estate_whose_alerts_were_not_read_is_not_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    class Quiet:
+        def status(self) -> list[dict[str, Any]]:
+            return [{"dataset": "ledger", "status": "green"}]
+
+        def alerts(self, name: str | None = None) -> list[dict[str, Any]]:
+            msg = "no"
+            raise MonitorError(msg)
+
+    monkeypatch.setattr(monitoring, "build_ops", lambda *_a: {"stability": Quiet()})
+    monkeypatch.setattr(monitoring, "build_settings", lambda *_a: None)
+    summary = STABILITY.summary(_ctx(tmp_path))
+    assert (summary.state, summary.partial) == ("unknown", True)
+    assert summary.text == "1 datasets: 0 red, 0 yellow, alerts not read"
 
 
 @pytest.mark.parametrize(
