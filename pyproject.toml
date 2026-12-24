@@ -55,7 +55,9 @@ packages = ["src/bricksmith"]
 [tool.hatch.build.targets.sdist]
 # The desktop shell is a Rust crate with its own build; its ignored cargo `target/` is gigabytes, and hatch reads
 # only the root .gitignore. `desktop/contract.json` stays: a shipped test reads it.
-exclude = ["/desktop/src-tauri", "/desktop/ui"]
+# Worktree slots live in the checkout. The `/**` is needed: `!.env.example` in .gitignore names a file, so it beats a
+# rule that names only the directory.
+exclude = ["/desktop/src-tauri", "/desktop/ui", "/.worktrees/**"]
 
 [dependency-groups]
 dev = [
