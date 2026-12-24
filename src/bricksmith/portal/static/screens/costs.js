@@ -119,7 +119,7 @@ function Figures({ data }) {
       text=${data.wasted_capped ? `${read}; only the latest ${t.failed_runs} are read` : read} />
     ${t.wasted_dbus ? html`<${Kpi} label="Spent by failed runs"
       value=${html`<span data-test="kpi-wasted">${pricedRuns ? spentMoney : floor(failedCut, html`${number(t.wasted_dbus)} <small>DBU</small>`)}</span>`}
-      text=${(pricedRuns ? spentDbu + (wholeSides(data) ? ` · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "") : `with no list price${data.currency ? ` in ${data.currency}` : ""}`)
+      text=${(pricedRuns ? spentDbu + (wholeSides(data) ? ` · ${number(t.wasted_percent)}% of the cost${data.capped ? " read" : ""}` : "") : cell(t.wasted_cost, t.wasted_price, t.wasted_currencies, data.currency))
         + (unbilled ? ` · ${plural(unbilled, "failed run")} not billed` : "")} />` : null}
   <//>`;
 }
@@ -252,14 +252,12 @@ export function CostsView({ data }) {
 
 export default function CostsScreen({ panel, view, tick }) {
   const [days, setDays] = useState(30);
-  const [fresh, setFresh] = useState(0); // the moment of the last press: an address no cache has seen, at any visit
-  const base = `/api/panels/${encodeURIComponent(panel.id)}/overview?days=${days}`;
-  const overview = useResource(fresh ? `${base}&fresh=1&n=${fresh}` : base, tick);
+  const overview = useResource(`/api/panels/${encodeURIComponent(panel.id)}/overview?days=${days}`, tick);
   const data = overview.data;
   return html`<div class="stack costs">
     <${PageHead} panel=${panel} view=${view} lead="DBU spend and list-price cost of the project's jobs, from the billing system tables."
       actions=${html`<${Segmented} label="Window" options=${WINDOWS} value=${days} onPick=${setDays} data-test="window" />
-        <button type="button" class="btn" data-test="read-again" onClick=${() => setFresh(Date.now())}>Read again</button>`} />
+        <button type="button" class="btn" data-test="read-again" onClick=${overview.again}>Read again</button>`} />
     <${Behind} resources=${[overview]} />
     ${data && !overview.error ? html`<p class="note" data-test="cache">${data.cached ? `Cached ${data.cache_age_seconds} s ago (kept ${data.cache_seconds} s)` : "Read just now"}; each read costs warehouse time.</p>` : null}
     <${ResourceView} resource=${overview}>${(found) => html`<${CostsView} data=${found} />`}<//>

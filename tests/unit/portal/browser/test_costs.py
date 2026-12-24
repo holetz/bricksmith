@@ -226,7 +226,7 @@ def test_money_that_has_no_price_is_never_a_zero(page: Page, costs_served: Porta
     cost = page.page.locator("[data-test=top-jobs] tbody td:nth-child(3)")
     expect(cost).to_have_text(["7.00 USD", "no list price"])
     expect(page.page.locator("[data-test=kpi-wasted]")).to_have_text("6.0 DBU", use_inner_text=True)
-    expect(page.page.locator("[data-test=kpis]")).to_contain_text("with no list price in USD")
+    expect(page.page.locator("[data-test=kpis]")).to_contain_text("no list price")
     expect(page.page.locator("[data-test=kpis]")).not_to_contain_text("0.00")
     page.shot("costs-unpriced")
     costs_served.sql.daily = [DAILY[0], {**other, "currency": "EUR", "cost": "2"}]
@@ -322,18 +322,42 @@ def test_without_a_budget_the_screen_says_how_to_declare_one(page: Page) -> None
     assert page.console == []
 
 
-def test_a_press_at_a_second_visit_asks_for_a_read_no_cache_has_seen(page: Page) -> None:
+#: What the shell does when its timer fires: the same event a tab that becomes visible sends.
+PERIODIC = "() => document.dispatchEvent(new Event('visibilitychange'))"
+
+
+def test_a_press_reads_the_billing_tables_once_and_the_refreshes_after_it_do_not(
+    page: Page, costs_served: Portal
+) -> None:
     page.sign_in("#/costs")
-    asked: list[str] = []
-    for _ in range(2):
+    note = page.page.locator("[data-test=cache]")
+    for visit in range(2):
         page.page.wait_for_selector("[data-test=top-jobs]")
-        with page.page.expect_response(lambda r: "fresh=1" in r.url) as answer:
+        before = len(costs_served.sql.calls)
+        with page.page.expect_response(lambda r: "/costs/overview" in r.url):
             page.page.click("[data-test=read-again]")
-        asked.append(answer.value.url)
+        expect(note).to_contain_text("Read just now")
+        pressed = len(costs_served.sql.calls)
+        assert pressed - before == 4, visit  # one overview: usage, failed runs, names and the warehouse
+        for _ in range(3):
+            with page.page.expect_response(lambda r: "/costs/overview" in r.url):
+                page.page.evaluate(PERIODIC)
+        expect(note).to_contain_text("Cached")
+        assert len(costs_served.sql.calls) == pressed, visit
         page.page.evaluate("() => { location.hash = '#/nowhere'; }")
         expect(page.page.locator("[data-test=read-again]")).to_have_count(0)
         page.page.evaluate("() => { location.hash = '#/costs'; }")
-    assert asked[0] != asked[1]
+
+
+def test_the_tile_and_the_table_word_another_currency_the_same_way(page: Page, costs_served: Portal) -> None:
+    costs_served.sql.failed = [{**FAILED[0], "currency": "EUR", "cost": "3"}]
+    page.sign_in("#/costs")
+    expect(page.page.locator("[data-test=wasted] tbody td:last-child")).to_have_text(["priced in EUR"])
+    tile = page.page.locator("[data-test=kpis] .kpi", has=page.page.locator("[data-test=kpi-wasted]"))
+    expect(tile).to_contain_text("6.0 DBU")
+    expect(tile).to_contain_text("priced in EUR")
+    expect(tile).not_to_contain_text("no list price")
+    assert page.console == []
 
 
 def _no_price(row: dict[str, object]) -> dict[str, object]:
