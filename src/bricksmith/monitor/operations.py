@@ -147,6 +147,29 @@ def latest_decisions_statement(actions: str, columns: tuple[str, ...], entity: s
     )
 
 
+_FAILURES = (
+    (
+        r"permission_denied|permission denied|does not have|insufficient_permissions",
+        "the grants do not allow it",
+    ),
+    (
+        r"table_or_view_not_found|cannot be found|table_does_not_exist",
+        "a table it reads was not found",
+    ),
+    (r"timed? ?out|timeout|deadline_exceeded|did not finish", "the workspace did not answer in time"),
+    (r"warehouse", "the SQL warehouse did not run it"),
+)
+
+
+def read_failure(error: BaseException) -> str:
+    """Return why a read failed in fixed words, never the text of ``error``.
+
+    That text can quote the statement, a workspace address or a setting, and any of them can carry a secret.
+    """
+    text = str(error)
+    return next((words for rule, words in _FAILURES if re.search(rule, text, re.IGNORECASE)), "the statement failed")
+
+
 class Sql(Protocol):
     """What the operations need of a SQL runner."""
 
@@ -196,6 +219,7 @@ __all__ = [
     "lacks_column",
     "latest_decisions_statement",
     "newest_periods",
+    "read_failure",
     "response_of",
     "response_since",
     "response_statement",

@@ -15,6 +15,11 @@ Lakebase; every write of a decision or a mark starts its snapshot sync, and ``/a
 With a :class:`bricksmith.app.cache.ReadCache` the reads of every monitor are served from memory per identity and data
 version, after the request's authorization; a write drops exactly the keys it can change. The cached answers carry an
 ``ETag`` (``304`` on a match) and ``x-cache`` (``hit``, ``stale`` or ``miss``), and ``/api/cache`` reports the counters.
+The figures of the overview (``response``, ``behind``) and the queue of every entity (``alerts`` with no name) are read
+once per refresh for the whole monitor. When one fails, its answer says why in fixed words, never in the text of the
+error. A decision is checked and written while no other decision of this process is on the same entity, so of two people
+who decide on one alert the second one gets the ``409``.
+
 A read with a new id in the header :data:`bricksmith.app.cache.READ_AGAIN` drops the caller's cached reads first, once
 per id: the portal's screens send it when a person asks to read again.
 
@@ -25,7 +30,9 @@ defined inside :func:`create_app` is annotated with the ``Request`` class itself
 
 import hashlib
 import json
+import threading
 import traceback
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -38,10 +45,11 @@ from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, check, over
 from bricksmith.errors import BricksmithError
 from bricksmith.monitor.actions import RESOLUTIONS, action_row, latest_actions
 from bricksmith.monitor.errors import MonitorError
+from bricksmith.monitor.operations import read_failure
 from bricksmith.monitor.stability.marks import selector_of
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping
+    from collections.abc import Callable, Iterable, Iterator, Mapping
 
     from fastapi import FastAPI, Request
     from fastapi.responses import Response
@@ -54,7 +62,9 @@ TOKEN_HEADER = "x-forwarded-access-token"  # noqa: S105 - the header's name, not
 EMAIL_HEADER = "x-forwarded-email"
 STATIC = Path(__file__).parent / "static"
 MONITORS = ("stability", "model")
-_READS = ("status", "series", "alerts", "actions", "runs", "marks", "replay")
+_READS = ("status", "series", "alerts", "actions", "runs", "marks", "replay", "response", "behind")
+#: The reads of a whole monitor that the overview adds, each in the words of its failure.
+_WHOLE = {"response": "the response time", "behind": "the periods behind schedule", "alerts": "the alerts"}
 _SERIES_FILTERS = ("column", "metric", "segment")
 #: The optional fields of a decision each monitor's operations accept.
 _DECISION_EXTRAS = {"stability": ("resolution", "valid_until"), "model": ("valid_until",)}
@@ -63,7 +73,7 @@ _MARK_FIELDS = ("segment", "column", "metric")
 _ENTITY = {"stability": "dataset", "model": "model"}
 _RESOLUTIONS = {"stability": RESOLUTIONS, "model": ()}
 #: The reads a decision and a mark can change, which a write drops (with the overview, which holds the status rows).
-_DECISION_READS = ("alerts", "actions", "status")
+_DECISION_READS = ("alerts", "actions", "status", "response")
 _MARK_READS = ("marks", "series", "status")
 #: How many targets one bulk decision may carry.
 MAX_BULK = 200
@@ -161,6 +171,12 @@ def _version(ops: object) -> str:
     return str(probe()) if callable(probe) else ""
 
 
+def _latest_decisions(ops: Any, name: str | None) -> list[dict[str, Any]]:  # noqa: ANN401 - operations
+    """Return the latest decision per alert, read as such when the operations can: a cut history could miss one."""
+    read = getattr(ops, "latest_decisions", None)
+    return ops.actions(name) if read is None else read(name)
+
+
 class Workspace:
     """Resolve the monitors of a request and run the reads and writes of the routes."""
 
@@ -181,6 +197,8 @@ class Workspace:
         self.access = access or Access()
         self.policy, self.clock, self.cache, self.lakebase = policy or Policy(), clock, cache, lakebase
         self._presses = Presses()
+        self._turns: dict[tuple[str, str], threading.Lock] = {}
+        self._guard = threading.Lock()
 
     def caller(self, request: "Request", role: str) -> tuple[Identity, str | None]:
         """Authorize the request for ``role``; return the identity (the forwarded email only) and the caller's token.
@@ -259,6 +277,18 @@ class Workspace:
         if name not in _READS:
             raise Refused(404, "not found")
         query = dict(request.query_params)
+        if name not in _WHOLE or query.get("name"):
+            return self._served(request, kind, name, query)
+        try:
+            return self._served(request, kind, name, query)
+        except Refused:
+            raise
+        except Exception as error:  # noqa: BLE001 - whatever failed, its text stays out of the answer
+            status = 403 if permission_denied(str(error)) else 502
+            raise Refused(status, f"{_WHOLE[name]} could not be read: {read_failure(error)}") from None
+
+    def _served(self, request: "Request", kind: str, name: str, query: dict[str, str]) -> dict[str, Any]:
+        """Answer one read from the cache when one is on, else from the operations."""
         if self.cache is None:
             return self._read(self.monitor(request, kind)[0], kind, name, query)
         who = self._reader(request, self.cache)
@@ -286,14 +316,26 @@ class Workspace:
             return {name: ops.runs(entity, limit=int(limit))}
         if name == "alerts":
             runs = ops.latest_finished(entity)
-            alerts = overlay(ops.alerts(entity), ops.actions(entity), runs, _ENTITY[kind], self.clock())
+            alerts = overlay(ops.alerts(entity), _latest_decisions(ops, entity), runs, _ENTITY[kind], self.clock())
             return {name: alerts}
-        if name == "replay":
-            if not hasattr(ops, "replay"):
-                raise Refused(404, f"{kind} has no replay")
-            return {name: ops.replay(entity or "", as_of=query.get("as_of") or "")}
+        return self._optional(ops, kind, name, query)
+
+    def _optional(self, ops: Any, kind: str, name: str, query: "Mapping[str, str]") -> dict[str, Any]:  # noqa: ANN401 - operations
+        """Serve a read that not every monitor has, or that says what a limit left out when the operations can tell."""
+        entity = query.get("name") or None
         named = (entity,) if entity else ()
-        return self._marks(ops, kind, named) if name == "marks" else {name: getattr(ops, name)(*named)}
+        if name == "marks":
+            return self._marks(ops, kind, named)
+        if name == "actions":
+            if not hasattr(ops, "read_actions"):
+                return {name: ops.actions(*named)}
+            read = ops.read_actions(*named)
+            return {name: read.points, "cut": read.cut}
+        if not hasattr(ops, name):
+            raise Refused(404, f"{kind} has no {name}")
+        if name == "replay":
+            return {name: ops.replay(entity or "", as_of=query.get("as_of") or "")}
+        return {name: getattr(ops, name)().payload()}
 
     @staticmethod
     def _marks(ops: Any, kind: str, named: tuple[str, ...]) -> dict[str, Any]:  # noqa: ANN401 - operations
@@ -344,7 +386,7 @@ class Workspace:
     def _latest(self, ops: Any, kind: str, name: str, cache: dict[str, dict]) -> dict:  # noqa: ANN401 - operations
         """Return the latest decision per alert of the entity ``name`` (read once per entity and request)."""
         if name not in cache:
-            cache[name] = latest_actions(ops.actions(name), name, _ENTITY[kind])
+            cache[name] = latest_actions(_latest_decisions(ops, name), name, _ENTITY[kind])
         return cache[name]
 
     def _prepare(self, ops: Any, kind: str, target: dict[str, str], decision: dict[str, str], cache: dict) -> bool:  # noqa: ANN401
@@ -366,6 +408,25 @@ class Workspace:
             author=decision["author"], **extra,
         )  # fmt: skip
 
+    @contextmanager
+    def _turn(self, kind: str, names: "Iterable[str]") -> "Iterator[None]":
+        """Hold the decisions of the named entities, one at a time in this process, in one order for every caller.
+
+        Checking what the person saw and appending the row are two statements: without the turn, two people who decide
+        at once both pass the check.
+        """
+        with self._guard:
+            turns = [self._turns.setdefault((kind, name), threading.Lock()) for name in sorted(set(names))]
+        held: list[threading.Lock] = []
+        try:
+            for turn in turns:
+                turn.acquire()
+                held.append(turn)
+            yield
+        finally:
+            for turn in reversed(held):
+                turn.release()
+
     def decide(self, request: "Request", kind: str, data: dict[str, str]) -> dict[str, Any]:
         """Append a decision on an alert through the monitor's ``decide``, unless it repeats the latest one."""
         ops, who = self.monitor(request, kind, "operator")
@@ -374,9 +435,10 @@ class Workspace:
         decision = self._decision(kind, data)
         target = {k: data[k] for k in ("name", "alert_id", "seen") if k in data}
         cache: dict[str, dict] = {}
-        if self._prepare(ops, kind, target, decision, cache):
-            return {"action": cache[target["name"]][target["alert_id"]], "duplicate": True}
-        row = self._write(ops, target, decision, kind)
+        with self._turn(kind, [target["name"]]):
+            if self._prepare(ops, kind, target, decision, cache):
+                return {"action": cache[target["name"]][target["alert_id"]], "duplicate": True}
+            row = self._write(ops, target, decision, kind)
         self.touched(kind, [target["name"]], _DECISION_READS)
         return {"action": row}
 
@@ -386,6 +448,19 @@ class Workspace:
         fields, targets = _targets(body)
         fields["author"] = who.email  # never the form's: the forwarded identity signs every row
         decision = self._decision(kind, fields)
+        with self._turn(kind, [t.get("name", "") for t in targets]):
+            rows, repeats = self._write_all(ops, kind, targets, decision)
+        self.touched(kind, [t["name"] for t in targets], _DECISION_READS)
+        return {"actions": rows, "duplicates": repeats}
+
+    def _write_all(
+        self,
+        ops: Any,  # noqa: ANN401 - operations
+        kind: str,
+        targets: list[dict[str, str]],
+        decision: dict[str, str],
+    ) -> tuple[list[dict[str, Any]], int]:
+        """Check every target, then append one row for each; return the rows and how many targets repeated theirs."""
         cache: dict[str, dict] = {}
         repeats: list[bool] = []
         for number, target in enumerate(targets, start=1):
@@ -396,9 +471,19 @@ class Workspace:
                 raise
             except (Refused, MonitorError) as error:
                 raise Refused(400, f"target {number} ({target.get('alert_id', '?')}): {error}") from None
-        rows = [self._write(ops, t, decision, kind) for t, again in zip(targets, repeats, strict=True) if not again]
-        self.touched(kind, [t["name"] for t in targets], _DECISION_READS)
-        return {"actions": rows, "duplicates": sum(repeats)}
+        rows: list[dict[str, Any]] = []
+        fresh = [t for t, again in zip(targets, repeats, strict=True) if not again]
+        for target in fresh:
+            try:
+                rows.append(self._write(ops, target, decision, kind))
+            except Exception as error:
+                if not rows:
+                    raise
+                self.touched(kind, [t["name"] for t in targets], _DECISION_READS)  # what was written shows at once
+                raise Refused(
+                    502, f"{len(rows)} of {len(fresh)} decisions were written, then one failed: {read_failure(error)}"
+                ) from None
+        return rows, sum(repeats)
 
     def mark(self, request: "Request", data: dict[str, str], *, unmark: bool) -> dict[str, Any]:
         """Append a stability mark, or the row that cancels it."""
