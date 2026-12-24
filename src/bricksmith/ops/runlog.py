@@ -8,7 +8,8 @@ any statement runner (``run(statement, params)``), with named parameters only. T
 any :class:`~bricksmith.ops.events.JsonLinesSink` output is readable too.
 
 :func:`read_runs` rebuilds the runs: their state, start and end, and per task its first start (and the process that
-made it), its end, attempts, final
+made it), its end, attempts (one per
+``task_started``, over every claim of the task; :attr:`TaskRecord.at_least` when the log may have lost one), final
 state, the stints it had on each process (a second one when another worker took it over), classified error and the
 descendants a failure blocked (transitively, from ``blocked_by``). A line that is not
 an event is skipped and counted, never fatal.
@@ -148,6 +149,16 @@ class TaskRecord:
     spark: dict[str, Any] | None = None
     process: str = ""
     stints: list[Stint] = field(default_factory=list)
+    #: The ``task_started`` events of the task, and the highest attempt number one of its events carried.
+    starts: int = 0
+    numbered: int = 0
+    #: Whether ``attempts`` is a floor: the log starts late, or some of it was lost or could not be read.
+    at_least: bool = False
+
+    def count(self, attempt: int) -> None:
+        """Take an event's attempt number (a queue worker counts from one again on each claim)."""
+        self.numbered = max(self.numbered, attempt)
+        self.attempts = max(self.starts, self.numbered)
 
     def payload(self) -> dict[str, Any]:
         """Return the task as JSON-able fields; ``spark`` only when the run collected resource metrics."""
@@ -158,6 +169,8 @@ class TaskRecord:
         }  # fmt: skip
         if self.spark:
             data["spark"] = dict(self.spark)
+        if self.at_least:
+            data["attempts_at_least"] = True
         return data
 
 
@@ -177,6 +190,8 @@ class RunRecord:
     processes: list[str] = field(default_factory=list)
     #: The class each queue worker declared, by worker id (``worker_started`` events).
     workers: dict[str, str] = field(default_factory=dict)
+    #: Whether the run's first event is none a run can open with, so what came before it is missing.
+    late: bool | None = None
     #: Every plan fingerprint the run's events carry; more than one when workers ran it from different plans.
     fingerprints: list[str] = field(default_factory=list)
 
@@ -249,7 +264,8 @@ def _start(task: TaskRecord, data: Mapping[str, Any], fields: Mapping[str, Any],
         _hold(task, fields["process"], time, afresh=first)
     task.started = task.started or time
     task.state = RUNNING
-    task.attempts = max(task.attempts, int(data.get("attempt") or 0))
+    task.starts += data.get("kind") == TASK_STARTED
+    task.count(int(data.get("attempt") or 0))
 
 
 def _identify(run: RunRecord, data: Mapping[str, Any]) -> None:
@@ -258,6 +274,14 @@ def _identify(run: RunRecord, data: Mapping[str, Any]) -> None:
     run.plan_fingerprint = str(data.get("plan_fingerprint") or run.plan_fingerprint)
     if run.plan_fingerprint and run.plan_fingerprint not in run.fingerprints:
         run.fingerprints.append(run.plan_fingerprint)
+
+
+def _note_opening(run: RunRecord, data: Mapping[str, Any]) -> None:
+    """Tell from the first event whether the log starts late; a worker with no startup record opens on a task."""
+    if run.late is None:
+        kind = data.get("kind")
+        first = kind == TASK_STARTED and int(data.get("attempt") or 0) <= 1
+        run.late = not (first or kind in (RUN_STARTED, WORKER_STARTED))
 
 
 def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
@@ -285,7 +309,7 @@ def _apply(run: RunRecord, data: Mapping[str, Any]) -> None:
         task.state, task.finished = str(data.get("state") or "finished"), time
         if task.stints:
             task.stints[-1].finished, task.stints[-1].state = time, task.state
-        task.attempts = max(task.attempts, int(data.get("attempt") or 0))
+        task.count(int(data.get("attempt") or 0))
         task.seconds = data.get("seconds")
         task.error = dict(data["error"]) if data.get("error") else None
         task.blocked_by = tuple(fields.get("blocked_by") or ())
@@ -330,10 +354,13 @@ def parse_runs(lines: Iterable[str], limit: int | None = None) -> RunLog:
             continue
         run_id = str(data["run_id"])
         run = runs.setdefault(run_id, RunRecord(run_id))
+        _note_opening(run, data)
         _apply(run, data)
     ordered = sorted(runs.values(), key=lambda r: r.started, reverse=True)
     for run in ordered:
         _close_blocks(run)
+        for task in run.tasks.values():
+            task.at_least = bool(run.late or skipped) or task.numbered > task.starts
     return RunLog(ordered if limit is None else ordered[:limit], skipped)
 
 
