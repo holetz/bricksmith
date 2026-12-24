@@ -8,7 +8,18 @@ import pytest
 from playwright.sync_api import expect
 
 from tests.fixtures.portal_browser import Page, new_context
-from tests.unit.portal.browser.fidelity import LOST, REMEMBER, ROUTES, Everything, address
+from tests.unit.portal.browser.a11y import violations
+from tests.unit.portal.browser.fidelity import (
+    CHARTS,
+    INK,
+    LOST,
+    REMEMBER,
+    ROUTES,
+    STATES,
+    Everything,
+    State,
+    address,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -137,6 +148,8 @@ LINES = """
 () => [...document.querySelectorAll(".screen [_echarts_instance_]")].flatMap((host) => {
   const chart = window.echarts.getInstanceByDom(host), option = chart.getOption();
   const named = new Set((option.legend || []).flatMap((l) => l.data.map((d) => d.name || d)));
+  const lines = option.series.some((s) => s.type === "line");
+  if (lines && !named.size) return [`no legend names the lines of ${host.dataset.test}`];
   const missing = [...named].filter((name) => !option.series.some((s) => s.name === name));
   const apart = chart.getModel().getSeries().filter((s) => named.has(s.name) && s.subType === "line").filter((s) => {
     const data = s.getData(), mark = data.getVisual("style")[data.getVisual("drawType")];
@@ -258,3 +271,46 @@ def test_a_chart_line_takes_the_colour_of_its_legend(visitor: Page, panel: str, 
     dress(visitor, theme)
     visitor.page.wait_for_selector(".screen [_echarts_instance_] canvas")
     assert visitor.page.evaluate(LINES) == []
+
+
+def open_state(visitor: Page, state: State) -> None:
+    """Open the route, press and fill what leads to the state, and wait for what it has to show."""
+    page = visitor.page
+    # no wait for a quiet network, as `go` does: what the state shows is what is waited for
+    for panel, view in (("about", ""), (state.panel, state.view)):
+        page.evaluate("(hash) => { location.hash = hash; }", address(panel, view))
+        expect(page.locator("[data-test=screen]")).to_have_attribute("data-panel", panel)
+    visitor.ready()
+    for selector in state.press:
+        page.locator(selector).first.click()
+    if state.fill:
+        form = page.locator("[data-test=settings-form]")
+        for name, value in state.fill:
+            field = form.locator(f"[name={name}], [data-field={name}]").first
+            if field.evaluate("(e) => e.tagName") == "SELECT":
+                field.select_option(value)
+            else:
+                field.fill(value)
+        page.locator(state.then).click()
+    expect(page.locator(state.shows).first).to_be_visible()
+    expect(page.locator(".mon .skeleton")).to_have_count(0)
+    page.evaluate(DRAWN)
+
+
+@pytest.mark.parametrize("state", STATES.values(), ids=list(STATES))
+def test_a_state_no_route_opens_reads(visitor: Page, state: State) -> None:
+    open_state(visitor, state)
+    found = {}
+    for theme in ("light", "dark"):
+        dress(visitor, theme)
+        if state.panel in {"stability", "model-monitoring"}:
+            expect(visitor.page.locator(".mon")).to_have_attribute("data-theme", theme)
+            visitor.page.evaluate(DRAWN)
+        page = visitor.page
+        found[theme] = [*page.evaluate(INK), *violations(page), *page.evaluate(CHARTS, state.charts)]
+    dress(visitor, "light")
+    close = visitor.page.locator("[data-test=assistant-close]")
+    if close.is_visible():
+        close.click()
+    visitor.page.keyboard.press("Escape")
+    assert found == {"light": [], "dark": []}
