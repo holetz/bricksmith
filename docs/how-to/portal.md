@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-23T17:00:00-03:00"
+timestamp: "2026-12-23T22:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -150,7 +150,10 @@ declares it on its inbox item: `InboxItem(..., role="operator", action={"label":
 The same aggregate feeds `/api/summary` for the tray.
 
 When a panel's inbox cannot be read, Home and the bell name the panel and the reason, keep the items of the others and
-write the count as *at least*. They say *nothing waits* only when every panel answered. `GET /api/inbox` lists those
+write the count as *at least*. A panel that read only a part (`"partial": true` in its summary) is named too, and its
+count is a floor. They say *nothing waits* only when every panel answered in full. Only Home and the open notices read the
+inbox; on another screen the bell counts the panels' summaries and says so, and it keeps naming a panel whose inbox failed
+until that inbox answers. `GET /api/inbox` lists those
 panels in `unread` (`panel`, `title`, `reason`) beside `items`. A panel that is not set up has no inbox to read, so it is
 not listed there ([Read outcomes](../standards/design/read-outcomes.md)).
 
@@ -162,9 +165,10 @@ for 30 seconds; after that the last one is served while a new one is computed in
 panel drops its summary. `bricksmith portal serve` starts computing every summary right after it starts, so the first
 page and the first tray poll usually find them ready.
 
-**Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache, once per press.
+**Read again**, at the foot of the navigation or in a notice, reads the sources past the portal's cache and past what a
+panel keeps itself (the answers of the spec launcher, the billing figures), once per press.
 The periodic refresh uses the cache. A program asks for the same with the header `x-read-again: <any new id>` on
-`/api/panels` or on a panel's read; requests that carry the same id share one bypass per panel.
+`/api/panels`, on `/api/inbox` or on a panel's read; requests that carry the same id share one bypass per panel.
 
 A panel whose summary fails is `unknown` with one short line, never the raw statement error: a missing table reads
 *table or view not found: `<name>`* (the Stability panel adds `run bricksmith monitor stability check`), and a denied
@@ -251,7 +255,7 @@ The **Support** section holds these screens, which need no workspace, and **Abou
 
 **Agent sessions** (section Development) shows the figures of the listed sessions, one tile per worktree with its latest
 session, a table filtered by state and harness, and the chosen session with its resume command. It only reads. A source
-that cannot be read (Claude Code or OpenCode) is named with the reason, the counts of the other become *at least*, and the
+that cannot be read (Claude Code, OpenCode or the list of git worktrees) is named with the reason, the counts of the other become *at least*, and the
 panel is `unknown` unless a session is active; *No agent sessions found* means that every source answered.
 
 ### Keyboard shortcuts
@@ -489,7 +493,9 @@ how the panel appears in the navigation ([Portal screens](portal-screens.md)). A
 `POST /api/panels/<id>/<name>` with the JSON object body as `run`'s second argument. A write refuses by raising
 `bricksmith.app.guards.Refused(status, message)`. The server refuses every write under `--read-only` and drops the
 panel's cached reads after a write succeeds. A panel with a cache of its own reads past it when `ctx.extras.get("fresh")`
-is true: a person asked to read again. Raise when a read or an inbox cannot answer, never return an empty list: the
+is true: a person asked to read again. One that keeps answers for more than one read, such as those of a command it runs,
+drops them in `renew(ctx)`, which the portal calls once per press; it must be quick and read nothing. Set
+`Summary(partial=True)` when something that may hold more items was not read, so the count shows as *at least*. Raise when a read or an inbox cannot answer, never return an empty list: the
 portal turns the exception into the reason. A panel that fails to load, breaks the
 contract, repeats an id, is not available or raises becomes `unknown` with the reason; it never breaks the portal.
 

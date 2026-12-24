@@ -7,7 +7,7 @@ tags: [design, portal, states, errors]
 audience: both
 authority: current
 maintainer: project
-timestamp: "2026-12-23T15:00:00-03:00"
+timestamp: "2026-12-23T22:30:00-03:00"
 ---
 
 # Read outcomes
@@ -36,7 +36,12 @@ empty message says what the read behind it proved, and no more.
 - **"Not set up" is not a failure.** A panel with no profile or no warehouse was never asked: it is `unknown` with what to
   set, and it is not listed among the reads that failed.
 - **A text cut for a reader carries a mark of the cut**, whether the reader is a person or a model.
-- **"Read again" reads the source.** A press by a person goes past the cache; the periodic refresh may use it.
+- **"Read again" reads the source.** A press by a person goes past every cache on the way, the portal's and the panel's
+  own, once per press; the periodic refresh may use them. A screen calls the `again` of its resource and keeps no mark of
+  its own for a fresh read.
+- **Two places that say the same thing take it from one function.** The bell, its badge, Home and its footer use
+  `whatWaits`; two of them that count alone will disagree the day a read fails.
+- **Every surface has a look for "not known".** It is never the look of all clear, in the tray as in the page.
 - **A partial answer is not cached.** A panel returns it as `bricksmith.portal.panel.Partial`, so the next read asks the
   source again instead of repeating the gap.
 
@@ -44,6 +49,7 @@ empty message says what the read behind it proved, and no more.
 
 - A panel answers with an exception, never with an empty list, when it could not read. `Registry` turns the exception into
   `Summary(unread=True)` and into the `unread` list of `/api/inbox`.
+- A panel whose count may be missing items sets `Summary(partial=True)`: the count is a floor wherever it shows.
 - The reason is one line from `bricksmith.portal.reasons.short_reason`. The stack stays in the log.
 - A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
   answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor
