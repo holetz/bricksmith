@@ -614,3 +614,22 @@ def test_the_epic_view_says_the_verdict_and_what_it_could_not_read(page: Page) -
     expect(page.page.locator("[data-test=not-read]")).to_contain_text("The goal of this epic could not be read.")
     expect(page.page.locator("[data-test=epic-view]")).to_be_visible()
     page.shot("tasks-epic-unread")
+
+
+def test_the_epic_view_keeps_a_dropped_spec_out_of_the_counts(page: Page) -> None:
+    work = _work(page)
+    _planting_epic(work, (("Mend the cold frames", "Label the rows", "Sow under glass"),), {})
+    found = work.epic("10")
+    gone = replace(found.members[0], status="dropped", stage="archive")
+    hidden = replace(found.members[1], status="unverified", stage="archive")
+    epic = replace(found, members=(gone, hidden, found.members[2]))
+    work.epic = lambda _spec_id: epic  # type: ignore[method-assign]
+    page.sign_in("#/tasks/epics")
+    page.page.click("[data-epic='10']")
+    page.page.wait_for_selector("[data-test=epic-graph]")
+    expect(page.page.locator("[data-test=progress]")).to_contain_text("0 of 2", use_inner_text=True)
+    expect(page.page.locator("tr[data-member=S1] [data-test=member-state]")).to_have_text("Dropped")
+    expect(page.page.locator("tr[data-member=S2] [data-test=member-state]")).to_have_text("Not read")
+    expect(page.page.locator("[data-wave='1']").first).to_contain_text("1 dropped", use_inner_text=True)
+    page.shot("tasks-epic-dropped")
+    assert page.console == []

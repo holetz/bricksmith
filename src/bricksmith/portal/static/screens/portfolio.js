@@ -14,9 +14,12 @@ export const ownsHead = true;
 
 const BASE = "/api/panels/portfolio";
 const STATES = [["done", "ok", "done"], ["building", "accent", "in progress"], ["open", "pale", "not started"], ["blocked", "critical", "blocked"]];
+const UNREAD = ["unread", "neutral", "not read"];
 const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Slipping"], ["late", "Late"], ["done", "Done"], ["undated", "No dates"],
   ["unread", "Not known"], ["empty", "No specs"], ["unreadable", "Unreadable"]];
-const partsOf = (counts) => STATES.map(([kind, tone, word]) => [tone, counts[kind], word]);
+const partsOf = (counts) => [...STATES, UNREAD].map(([kind, tone, word]) => [tone, counts[kind] || 0, word]);
+// What a count of an epic's specs leaves beside it: those given up and those whose state was not read.
+const asideOf = (c) => `${c.unread ? ` · ${c.unread} not read` : ""}${c.dropped ? ` · ${c.dropped} dropped` : ""}`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const epicHref = (id) => route("tasks", "epic:" + id);
 
@@ -69,29 +72,31 @@ function Delivered({ res, tag }) {
 function Figures({ figures: f, tag, noDates }) {
   const scope = tag ? `with the tag ${tag}` : "in the store";
   const missing = f.unreadable ? `${f.unreadable} could not be read` : "";
+  const hidden = f.unread ? `${plural(f.unread, "spec")} not read` : "";
   return html`<${Kpi} label="Open epics" value=${atLeast(f.epics, tag && missing) ?? "—"} text=${missing || scope} />
     <${Kpi} label="Specs done" value=${missing && !f.total ? "—" : `${f.done} of ${f.total}`}
-      text=${missing ? "in the epics that were read" : "specs listed by the open epics"} />
-    <${Kpi} label="Specs at risk" value=${atLeast(f.at_risk, missing || noDates) ?? "—"} tone=${f.at_risk ? "attention" : undefined}
-      text=${[`${f.blocked} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing].filter(Boolean).join(" · ")} />`;
+      text=${[missing ? "in the epics that were read" : "specs listed by the open epics", hidden].filter(Boolean).join(" · ")} />
+    <${Kpi} label="Specs at risk" value=${atLeast(f.at_risk, missing || noDates || hidden) ?? "—"} tone=${f.at_risk ? "attention" : undefined}
+      text=${[`${f.blocked} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing, hidden].filter(Boolean).join(" · ")} />`;
 }
 
 function Wave({ wave }) {
   return html`<li class="pf-wave" data-wave=${wave.wave}>
     <span class="pf-wave-title">${wave.wave}. ${wave.title}</span>
     <${SegBar} parts=${partsOf(wave)} height=${6} />
-    <span class="num" data-test="wave-numbers">${wave.done}/${wave.total} done${wave.blocked ? ` · ■ ${wave.blocked} blocked` : ""}</span></li>`;
+    <span class="num" data-test="wave-numbers">${wave.done}/${wave.total} done${wave.blocked ? ` · ■ ${wave.blocked} blocked` : ""}${asideOf(wave)}</span></li>`;
 }
 
 function Detail({ row, noDates }) {
+  const partial = noDates || row.counts.unread;
   const mix = Object.entries(row.mix);
   return html`<div class="pf-detail">
     ${row.waves.length ? html`<ul class="pf-waves">${row.waves.map((w) => html`<${Wave} wave=${w} />`)}</ul>` : null}
     <p class="pf-mix" data-test="stage-mix"><span class="note">Stages</span>
       ${mix.length ? mix.map(([stage, n]) => html`<span class="chip">${stage} ${n}</span> `) : "No specs."}</p>
-    ${row.at_risk.length ? html`<div data-test="at-risk"><strong>■ At risk (${atLeast(row.at_risk.length, noDates)})</strong>
+    ${row.at_risk.length ? html`<div data-test="at-risk"><strong>■ At risk (${atLeast(row.at_risk.length, partial)})</strong>
       <ul>${row.at_risk.map((m) => html`<li data-risk=${m.label}>${m.label} ${m.title}: ${m.reason}</li>`)}</ul></div>`
-      : html`<p class="note" data-test="at-risk-none">${noDates ? "No spec is blocked. Whether one is slipping is not known." : "No spec at risk."}</p>`}
+      : html`<p class="note" data-test="at-risk-none">${row.counts.unread ? "No spec that was read is at risk." : noDates ? "No spec is blocked. Whether one is slipping is not known." : "No spec at risk."}</p>`}
   </div>`;
 }
 
@@ -110,7 +115,7 @@ function useWide() {
 
 // The epic's next step: its first open spec that waits for nothing. A finished epic, or one without specs, has none.
 function NextStep({ row }) {
-  if (row.error) return html`<span class="note">Not read</span>`;
+  if (row.error || row.next_unread) return html`<span class="note">Not read</span>`;
   if (!row.next) return row.all_waiting ? html`<span class="note">Every open spec waits</span>` : null;
   const text = `${row.next.label} ${row.next.title}`;
   return row.next.spec ? html`<a href=${route("tasks", "spec:" + row.next.spec)}>${text}</a>` : html`<span>${text}</span>`;
@@ -131,7 +136,7 @@ function Epic({ row, open, toggle, noDates, has, span, wide }) {
     ${wide && has.team ? html`<td class="pf-word" data-test="epic-team">${row.team}</td>` : null}
     ${wide && has.owner ? html`<td class="pf-word" data-test="epic-owner">${row.owner}</td>` : null}
     <td>${row.error ? html`<span class="ink-critical" role="alert">This epic could not be read: ${row.error}</span>` : html`<div class="pf-progress">
-      <${SegBar} parts=${partsOf(c)} /><span class="note" data-test="epic-progress">${c.done}/${c.total} done${c.blocked ? ` · ${c.blocked} blocked` : ""}</span></div>`}</td>
+      <${SegBar} parts=${partsOf(c)} /><span class="note" data-test="epic-progress">${c.done}/${c.total} done${c.blocked ? ` · ${c.blocked} blocked` : ""}${asideOf(c)}</span></div>`}</td>
     <td class="pf-dates"><span data-test="epic-dates">${row.dates ? html`<span class="num">${row.dates.start}</span> <span class="num">to ${row.dates.end}</span>` : row.error || noDates ? "Not read" : "No dates"}</span>
       ${row.target ? html`<span class="sub">epic target ${row.target}</span>` : null}
       ${!wide && row.quarter ? html`<span class="sub" data-test="epic-quarter">${row.quarter}</span>` : null}</td>
@@ -139,13 +144,14 @@ function Epic({ row, open, toggle, noDates, has, span, wide }) {
     <td data-health=${row.health.key} data-test="epic-health"><${Tag} tone=${row.health.tone}>${row.health.label}<//>
       <span class="sub">${row.health.reason}</span></td>
     ${wide ? html`<td class="pf-word" data-test="epic-next"><${NextStep} row=${row} /></td>` : null}</tr>
-    ${!wide && (row.error || row.next || row.all_waiting) ? html`<tr class="pf-then"><td colspan=${span} class="pf-word" data-test="epic-next">
+    ${!wide && (row.error || row.next || row.all_waiting || row.next_unread) ? html`<tr class="pf-then"><td colspan=${span} class="pf-word" data-test="epic-next">
       <span class="note">Next step</span> <${NextStep} row=${row} /></td></tr>` : null}
     ${open && !row.error ? html`<tr class="pf-open"><td colspan=${span}><${Detail} row=${row} noDates=${noDates} /></td></tr>` : null}</tbody>`;
 }
 
-function Legend() {
-  return html`<p class="pf-legend">${STATES.map(([kind, , word]) => html`<span><i class=${"swatch swatch-" + kind} aria-hidden="true"></i>Specs ${word}</span>`)}</p>`;
+function Legend({ rows }) {
+  const kinds = rows.some((r) => r.counts?.unread) ? [...STATES, UNREAD] : STATES;  // "not read" only when a bar has it
+  return html`<p class="pf-legend">${kinds.map(([kind, , word]) => html`<span><i class=${"swatch swatch-" + kind} aria-hidden="true"></i>Specs ${word}</span>`)}</p>`;
 }
 
 const valuesOf = (rows, field) => [...new Set(rows.map((r) => r[field]).filter(Boolean))].sort();
@@ -209,7 +215,7 @@ function Epics({ data, tag, setTag }) {
         ...rows.map(epic)]) : shown.map(epic)}
     </table>
     ${shown.length ? null : html`<${Empty} text=${tag && data.figures.unreadable ? "No epic that was read matches these filters." : "No epic matches these filters."} />`}
-    <${Legend} /><//>`;
+    <${Legend} rows=${data.rows} /><//>`;
 }
 
 function PortfolioView({ panel, view, tick }) {

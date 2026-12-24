@@ -479,3 +479,33 @@ def test_what_no_epic_has_is_absent_and_offers_no_filter(portfolio_over: Callabl
         expect(page.page.locator(f"[data-test={hook}]")).to_have_count(0)
     assert "unassigned" not in page.page.locator("main").inner_text().lower()
     assert page.console == []
+
+
+class Pruned(Harvest):
+    """Epic 10 with an abandoned spec and one whose state could not be read, each listed before the open ones."""
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic(spec_id)
+        first, *rest = found.members
+        gone = replace(first, label="S8", title="Given up", status="dropped", stage="archive")
+        hidden = replace(first, label="S9", title="Unseen", status="unverified", stage="archive")
+        return replace(found, members=(gone, hidden, first, *rest) if spec_id == "10" else (gone, hidden))
+
+
+def test_a_dropped_spec_is_counted_apart_and_one_not_read_is_said(portfolio_over: Callable[..., Page]) -> None:
+    page = portfolio_over(Pruned(), date(2026, 1, 15))
+    page.page.set_viewport_size({"width": 1440, "height": 900})
+    page.sign_in("#/portfolio")
+    some, none = page.page.locator("[data-epic='10']"), page.page.locator("[data-epic='30']")
+    expect(some.locator("[data-test=epic-next]")).not_to_contain_text("Given up")
+    expect(some.locator("[data-test=epic-next]")).not_to_contain_text("Unseen")
+    expect(some.locator("[data-test=epic-progress]")).to_contain_text("1 not read · 1 dropped", use_inner_text=True)
+    expect(none.locator("[data-test=epic-next]")).to_contain_text("Not read")
+    expect(none.locator("[data-test=epic-health]")).to_have_attribute("data-health", "unread")
+    expect(page.page.locator("[data-test=pf-figures]")).to_contain_text(
+        "1 spec not read", use_inner_text=True
+    )  # listed by both, counted once
+    expect(page.page.locator(".pf-legend")).to_contain_text("Specs not read", use_inner_text=True)
+    page.shot("portfolio-dropped")
+    _themes(page)
+    assert page.console == []

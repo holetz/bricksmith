@@ -117,10 +117,30 @@ def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(portal_portfolio_
     row, broken = data["rows"]
     assert row["id"] == "10"
     assert row["waves"] == [
-        {"wave": 1, "title": "Screens", "done": 0, "building": 1, "open": 0, "blocked": 1, "total": 2},
-        {"wave": 2, "title": "Wave 2", "done": 1, "building": 0, "open": 1, "blocked": 0, "total": 2},
+        {
+            "wave": 1,
+            "title": "Screens",
+            "done": 0,
+            "building": 1,
+            "open": 0,
+            "blocked": 1,
+            "unread": 0,
+            "total": 2,
+            "dropped": 0,
+        },
+        {
+            "wave": 2,
+            "title": "Wave 2",
+            "done": 1,
+            "building": 0,
+            "open": 1,
+            "blocked": 0,
+            "unread": 0,
+            "total": 2,
+            "dropped": 0,
+        },
     ]
-    assert row["counts"] == {"done": 1, "building": 1, "open": 1, "blocked": 1, "total": 4}
+    assert row["counts"] == {"done": 1, "building": 1, "open": 1, "blocked": 1, "unread": 0, "total": 4, "dropped": 0}
     assert row["health"] == {
         "key": "slipping",
         "tone": "critical",
@@ -130,6 +150,7 @@ def test_portfolio_rows_carry_wave_progress_mix_risk_and_dates(portal_portfolio_
     assert data["figures"] == {
         "epics": 2,
         "unreadable": 1,
+        "unread": 0,
         "past_target": 0,
         "total": 4,
         "done": 1,
@@ -152,7 +173,17 @@ def test_the_tag_filter_keeps_epics_and_members_with_the_tag(portal_portfolio_ct
     assert [r["id"] for r in rows] == ["10"]
     assert [m["label"] for m in rows[0]["at_risk"]] == ["S2"]
     assert rows[0]["waves"] == [
-        {"wave": 1, "title": "Screens", "done": 0, "building": 0, "open": 0, "blocked": 1, "total": 1}
+        {
+            "wave": 1,
+            "title": "Screens",
+            "done": 0,
+            "building": 0,
+            "open": 0,
+            "blocked": 1,
+            "unread": 0,
+            "total": 1,
+            "dropped": 0,
+        }
     ]
     assert panel_over(FakeWork()).portfolio(portal_portfolio_ctx, {"tag": "nope"})["rows"] == []
 
@@ -178,14 +209,14 @@ def test_gantt_bars_edges_critical_path_milestones_and_undated(portal_portfolio_
     assert [bars[i]["state"] for i in ("11", "12", "13")] == ["building", "blocked", "open"]
     (group,) = data["groups"]
     assert (group["id"], group["bars"], group["own"], group["target"]) == ("10", ["11", "12", "13"], False, None)
-    assert group["counts"] == {"done": 1, "building": 1, "open": 1, "blocked": 1, "total": 4}
+    assert group["counts"] == {"done": 1, "building": 1, "open": 1, "blocked": 1, "unread": 0, "total": 4, "dropped": 0}
     assert data["unreadable"] == ["20"]
 
 
 def test_an_epic_with_nothing_blocked_or_slipping_is_on_track_only_when_it_has_dates(
     portal_portfolio_ctx: PortalContext,
 ) -> None:
-    open_work = {"done": 0, "building": 1, "open": 1, "blocked": 0, "total": 2}
+    open_work = {"done": 0, "building": 1, "open": 1, "blocked": 0, "unread": 0, "total": 2, "dropped": 0}
     dates = Dates("2026-01-05", "2026-03-01")
     assert health(open_work, [], dates, TODAY)["key"] == "clear"
     assert health(open_work, [], replace(dates, target="2026-03-01"), TODAY)["key"] == "clear"

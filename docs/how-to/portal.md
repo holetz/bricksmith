@@ -122,6 +122,11 @@ A row shows the team, owner and target quarter that the epic has, and nothing wh
 first open spec of the epic that waits for nothing. The team and owner filters appear when at least two values exist,
 and grouping by quarter when an epic has a target date. In a narrow window these fold into the other cells.
 
+A member archived without delivery, such as an abandoned one, is **dropped**: it is no next step and no open spec, it
+is counted apart from the epic's total, and its dates do not judge the epic. A member whose state is not known (its pull
+request could not be looked up, its store could not be read or it does not exist) is **not read**: it is never offered as
+a next step, the figures over it are floors and, with nothing bad read, the epic is **Not known**.
+
 Without the launcher the store branch gives no deliveries and no lead time, and only the team, owner and target date
 written on each epic.
 

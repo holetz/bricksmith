@@ -317,9 +317,22 @@ class GitStoreSource:
             msg_0 = "work-not-epic"
             raise WorkError(msg_0, msg)
         files = self._files()
-        stages = {m.spec: self._summary(m.spec, files[m.spec])[0].stage for m in members if m.spec and m.spec in files}
+        stages: dict[str, str | None] = {}
+        dropped: set[str] = set()
+        for ref in {m.spec for m in members if m.spec and m.spec in files}:
+            found, _sections, _tasks, front = self._summary(ref, files[ref])
+            stages[ref] = found.stage
+            # The launcher's rule: delivered says `done`, or nothing beside a `merge` record.
+            outcome = str(front.get("outcome") or "")
+            if found.phase == "archive" and not (outcome == "done" or (not outcome and front.get("merge"))):
+                dropped.add(ref)
+        # A listed spec the store does not hold, or one given up, is not read from the composite's box.
+        fixed = {m.label: "dropped" for m in members if m.spec in dropped}
+        fixed |= {m.label: "missing" for m in members if m.spec and m.spec not in files}
         done = {
-            m.label for m in members if m.status == "done" or (m.spec is not None and stages.get(m.spec) == "archive")
+            m.label
+            for m in members
+            if m.label not in fixed and (m.status == "done" or (m.spec and stages.get(m.spec) == "archive"))
         }
         resolved = tuple(
             EpicMember(
@@ -327,7 +340,8 @@ class GitStoreSource:
                 title=m.title,
                 spec=m.spec,
                 group=m.group,
-                status="done" if m.label in done else "blocked" if stages.get(m.spec or "") == "blocked" else m.status,
+                status=fixed.get(m.label)
+                or ("done" if m.label in done else "blocked" if stages.get(m.spec or "") == "blocked" else m.status),
                 after=m.after,
                 waiting_on=tuple(a for a in m.after if a not in done),
                 stage=stages.get(m.spec) if m.spec else None,
@@ -345,7 +359,11 @@ class GitStoreSource:
                 done=len(done),
                 total=len(resolved),
                 blocked=sum(1 for m in resolved if m.status == "blocked"),
-                ready=sum(1 for m in resolved if m.status not in ("done", "blocked") and not m.waiting_on),
+                ready=sum(
+                    1
+                    for m in resolved
+                    if m.status not in ("done", "blocked", "dropped", "missing") and not m.waiting_on
+                ),
             ),
         )
 
