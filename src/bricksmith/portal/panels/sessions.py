@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 from bricksmith.errors import ConfigError
 from bricksmith.portal.agent_sessions.claude import Claude
 from bricksmith.portal.agent_sessions.opencode import ACTIVE_SECONDS, OpenCode
-from bricksmith.portal.agent_sessions.scan import roots, scan
+from bricksmith.portal.agent_sessions.scan import WORKTREES, roots, scan
 from bricksmith.portal.panel import Panel, Summary
 
 if TYPE_CHECKING:
@@ -24,7 +24,7 @@ if TYPE_CHECKING:
 
 TABLE = "sessions"
 #: The name a person knows each source by.
-NAMES = {"claude": "Claude Code", "opencode": "OpenCode"}
+NAMES = {"claude": "Claude Code", "opencode": "OpenCode", WORKTREES: "Git worktrees"}
 _KEYS = ("claude_home", "opencode_db", "opencode_url", "active_seconds")
 
 
@@ -44,9 +44,13 @@ def sources(ctx: PortalContext) -> list[Source]:
     return [Claude(claude_home), OpenCode(opencode_db, str(table.get("opencode_url", "")), active)]
 
 
-def read_all(ctx: PortalContext) -> Scan:
-    """Scan every source over the project's roots."""
-    return scan(sources(ctx), roots(ctx.project))
+def read_all(ctx: PortalContext) -> tuple[Scan, list[Path]]:
+    """Scan every source over the project's roots; return the scan and the roots, a failed list of worktrees unread."""
+    found, missing = roots(ctx.project)
+    scanned = scan(sources(ctx), found)
+    if missing is not None:
+        scanned.unread.append(missing)
+    return scanned, found
 
 
 class Sessions(Panel):
@@ -69,7 +73,7 @@ class Sessions(Panel):
 
     def summary(self, ctx: PortalContext) -> Summary:
         """Report ``running`` while a session is active, else ``unknown`` when something was not read, else ``ok``."""
-        scanned = read_all(ctx)
+        scanned, _ = read_all(ctx)
         found = scanned.sessions
         active = sum(1 for s in found if s.state == "active")
         text = f"{active} active of {'the ' if scanned.unread else ''}{len(found)} sessions"
@@ -87,7 +91,7 @@ class Sessions(Panel):
     @staticmethod
     def list(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the sessions, the count per state, the sources not read and how many entries were skipped."""
-        found = read_all(ctx)
+        found, where = read_all(ctx)
         counts = {state: sum(1 for s in found.sessions if s.state == state) for state in ("active", "idle", "ended")}
         return {
             "sessions": [s.payload() for s in found.sessions],
@@ -96,7 +100,7 @@ class Sessions(Panel):
             "unread": [
                 {"source": u.source, "title": NAMES.get(u.source, u.source), "reason": u.reason} for u in found.unread
             ],
-            "roots": [str(r) for r in roots(ctx.project)],
+            "roots": [str(r) for r in where],
         }
 
 

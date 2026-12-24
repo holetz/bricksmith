@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import json
+import subprocess
 import time
 from dataclasses import replace
 from pathlib import Path  # noqa: TC003 - used at runtime by the helpers
+from typing import Any
 
 import pytest
 
@@ -94,5 +96,52 @@ def test_no_session_in_sources_that_answered_is_ok(tmp_path: Path) -> None:
     project.mkdir()
     make_db(db, [])
     ctx = context(project, tmp_path / "home", db)
+    assert PANEL.list(ctx, {})["unread"] == []
+    assert PANEL.summary(ctx).state == "ok"
+
+
+def _git(monkeypatch: pytest.MonkeyPatch, outcome: object) -> None:
+    """Answer the call that lists the worktrees with ``outcome``: an exit code, or the error it raises."""
+
+    def run(argv: list[str], **_: Any) -> subprocess.CompletedProcess[str]:  # noqa: ANN401
+        if isinstance(outcome, Exception):
+            raise outcome
+        return subprocess.CompletedProcess(argv, 128, "", f"fatal: {outcome}\nmore detail\n")
+
+    monkeypatch.setattr(subprocess, "run", run)
+
+
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        ("unable to read tree", "git: fatal: unable to read tree"),
+        (FileNotFoundError(2, "No such file or directory", "git"), "git could not run: No such file or directory"),
+        (subprocess.TimeoutExpired(["git"], 10), "git did not answer in 10 s"),
+    ],
+)
+def test_worktrees_that_git_could_not_list_are_named_and_the_sessions_stay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outcome: object, reason: str
+) -> None:
+    project, home = tmp_path / "proj", tmp_path / "home"
+    (project / ".git").mkdir(parents=True)
+    write_claude(home, project.resolve(), "c1")
+    ctx = context(project, home, tmp_path / "none.db")
+    _git(monkeypatch, outcome)
+    data = PANEL.list(ctx, {})
+    assert [s["id"] for s in data["sessions"]] == ["c1"]
+    assert data["unread"] == [{"source": "worktrees", "title": "Git worktrees", "reason": reason}]
+    assert data["roots"] == [str(project.resolve())]
+    summary = PANEL.summary(ctx)
+    assert (summary.state, summary.text) == (
+        "unknown", "0 active of the 1 sessions read · Git worktrees could not be read",
+    )  # fmt: skip
+
+
+def test_a_project_outside_git_has_no_worktree_to_miss(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    project, home = tmp_path / "proj", tmp_path / "home"
+    project.mkdir()
+    write_claude(home, project.resolve(), "c1")
+    ctx = context(project, home, tmp_path / "none.db")
+    _git(monkeypatch, "not a git repository")
     assert PANEL.list(ctx, {})["unread"] == []
     assert PANEL.summary(ctx).state == "ok"

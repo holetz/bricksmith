@@ -189,8 +189,10 @@ def test_the_figures_beside_a_source_not_read_are_floors(page: Page) -> None:
     expect(page.page.locator("[data-test=session]")).to_have_count(5)
     figures = page.page.locator("[data-test=figures] .kpi")
     expect(figures.nth(0)).to_contain_text("at least 2")
-    expect(figures.nth(1)).to_contain_text("not known: not everything was read")
+    expect(figures.nth(1)).to_contain_text("not known: not everything was read · at least 2 ended")
     expect(figures.nth(2)).to_contain_text("at least 3 of 4")
+    expect(figures.nth(3)).to_contain_text("at least 1.1M")
+    expect(figures.nth(4)).to_contain_text("at least $3.55")
     expect(page.page.locator("[data-test=worktrees] li").nth(3)).to_contain_text("may be in use")
     expect(page.page.locator("[data-test=counts]")).to_have_text("5 of 5 sessions read")
     page.page.click("[data-test=filter] [data-value=idle]")
@@ -199,4 +201,20 @@ def test_the_figures_beside_a_source_not_read_are_floors(page: Page) -> None:
     page.page.click("[data-test=filter] [data-value=all]")
     assert violations(page.page) == []
     page.shot("sessions-unread")
+    assert page.console == []
+
+
+WORKTREES = [{"source": "worktrees", "title": "Git worktrees", "reason": "git did not answer in 10 s"}]
+
+
+@pytest.mark.parametrize("seed_bank", [{"unread": WORKTREES, "skipped": 0, "roots": [MAIN]}], indirect=True)
+def test_worktrees_that_could_not_be_listed_are_said_and_the_sessions_stay(page: Page) -> None:
+    page.sign_in("#/sessions")
+    expect(page.page.locator("[data-test=session]")).to_have_count(5)
+    expect(page.page.locator("[data-test=unread]")).to_contain_text("Git worktrees: git did not answer in 10 s")
+    figures = page.page.locator("[data-test=figures] .kpi")
+    expect(figures.nth(2)).to_contain_text("at least 1 of at least 1")
+    expect(page.page.locator("[data-test=worktrees]")).to_contain_text("some worktrees could not be listed")
+    assert violations(page.page) == []
+    page.shot("sessions-worktrees-unread")
     assert page.console == []
