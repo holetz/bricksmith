@@ -2,12 +2,20 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import TYPE_CHECKING
 
 import pytest
 
+from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.jobsource import JobsSource
+from bricksmith.portal.panel import PortalContext
+from bricksmith.portal.panels.home import Home
+from bricksmith.portal.panels.jobs import Jobs
 from tests.fixtures.jobs_api import JobsApi
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 NOW = datetime(2026, 3, 4, 10, 0, 0, tzinfo=UTC)
 JOBS = {1: ("Big planting", "demo", 130), 2: ("Small watering", "demo", 2), 3: ("Another bundle's", "other", 130)}
@@ -40,3 +48,29 @@ def test_run_as_is_the_one_get_of_the_opened_job(monkeypatch: pytest.MonkeyPatch
     api = JobsApi(JOBS)
     assert _source(api, monkeypatch).run_as(1) == "loader@example.com"
     assert api.requests == ["GET get"]
+
+
+def test_home_shows_the_schedule_and_the_day_of_the_answer_the_jobs_panel_got(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    now = datetime.now(UTC)
+    start, end = (int((now - timedelta(minutes=ago)).timestamp() * 1000) for ago in (9, 4))
+    state = {"life_cycle_state": "TERMINATED", "result_state": "SUCCESS"}
+    going = {"run_id": 8, "job_id": 2, "start_time": end, "end_time": 0, "state": {"life_cycle_state": "RUNNING"}}
+    paused = {"quartz_cron_expression": "0 0 7 * * ?", "timezone_id": "UTC", "pause_status": "PAUSED"}
+    api = JobsApi(
+        {1: ("Big planting", "demo", 3), 2: ("Small watering", "demo", 2)},
+        schedules={1: {**paused, "pause_status": "UNPAUSED"}, 2: paused},
+        runs={1: [{"run_id": 7, "job_id": 1, "start_time": start, "end_time": end, "state": state}], 2: [going]},
+    )
+    client = api.client(monkeypatch)
+    ctx = PortalContext(tmp_path, PortalConfig(profile="free"), identity="ana@example.com")
+    Jobs(lambda _profile: client).summary(ctx)
+    asked = list(api.requests)
+    found = Home().read_now(ctx, {})["jobs"]
+    assert api.requests == asked == ["GET list", "GET runs/list", "GET runs/list"]
+    assert [(r["job"], r["at"][11:16], r["tasks"]["count"]) for r in found["next"]["runs"]] == [
+        ("Big planting", "07:00", 3)
+    ]
+    assert found["next"]["paused"] == 1
+    assert [(e["run"], e["what"]) for e in found["events"]] == [("7", "ended"), ("8", "started"), ("7", "started")]
