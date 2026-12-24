@@ -339,6 +339,23 @@ def test_a_project_with_nothing_configured_has_nothing_set_up_with_the_default_p
     assert registry.inbox(bare_project) == {"items": [], "unread": []}
 
 
+@pytest.mark.parametrize("url", ["ftp://orchard:hunter2@127.0.0.1:4096", ["http://orchard:hunter2@127.0.0.1:4096"]])
+def test_the_reason_of_a_wrong_opencode_address_never_repeats_it(bare_project: PortalContext, url: object) -> None:
+    config = PortalConfig(tables={"sessions": {"opencode_url": url}})
+    ctx = PortalContext(bare_project.project, config)
+    registry = Registry.load()
+    rows = {row["id"]: row for row in registry.aggregate(ctx)["panels"]}
+    inbox = registry.inbox(ctx)
+    panel = registry.get("sessions")
+    assert panel is not None
+    reason = panel.available(ctx)
+    assert reason is not None
+    assert "opencode_url" in reason
+    assert "http:// or https://" in reason
+    assert [u["panel"] for u in inbox["unread"]] == ["sessions"]
+    assert "hunter2" not in f"{rows['sessions']} {inbox} {reason}"
+
+
 @pytest.mark.parametrize("broken", ["runs", "sessions"])
 def test_a_store_that_could_not_be_read_is_not_known_in_a_project_with_nothing_configured(
     bare_project: PortalContext, broken: str

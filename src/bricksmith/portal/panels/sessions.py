@@ -44,7 +44,9 @@ def sources(ctx: PortalContext) -> list[Source]:
         raise ConfigError(msg)
     for key in ("claude_home", "opencode_db", "opencode_url"):
         if key in table and not (isinstance(table[key], str) and table[key].strip()):
-            msg = f"[portal.sessions] {key} must be a non-empty string, not {table[key]!r}"
+            msg = f"[portal.sessions] {key} must be a non-empty string"
+            # an address may carry a password and this reason reaches Home, the bell and the tray: never repeat it
+            msg += " that starts with http:// or https://" if key == "opencode_url" else f", not {table[key]!r}"
             raise ConfigError(msg)
     claude_home = Path(table["claude_home"]).expanduser() if "claude_home" in table else None
     opencode_db = Path(table["opencode_db"]).expanduser() if "opencode_db" in table else None
@@ -56,7 +58,7 @@ def sources(ctx: PortalContext) -> list[Source]:
         msg = f"[portal.sessions] opencode_db must be a file, and {table['opencode_db']!r} is a folder"
         raise ConfigError(msg)
     if url and not url.lower().startswith(("http://", "https://")):
-        msg = f"[portal.sessions] opencode_url must start with http:// or https://, not {url!r}"
+        msg = "[portal.sessions] opencode_url must start with http:// or https://"
         raise ConfigError(msg)
     return [Claude(claude_home), OpenCode(opencode_db, url, active)]
 
