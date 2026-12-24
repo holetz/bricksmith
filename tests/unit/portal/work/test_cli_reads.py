@@ -55,6 +55,11 @@ def source(fake: FakeCq, tmp_path: Path, **kw: object) -> QuenchingCliSource:
     return QuenchingCliSource(tmp_path, launcher=fake.launcher, **kw)  # type: ignore[arg-type]
 
 
+COUNTS = {
+    "specs": [{"id": n, "tasks": {"checked": 0, "blocked": 0, "total": 1}} for n in (5, 7, 8)],
+}
+
+
 def test_resolve_launcher_prefers_override(tmp_path: Path) -> None:
     assert resolve_launcher(tmp_path, {"QUENCHING_CQ": "/x/cq"}) == ["/x/cq"]
     assert resolve_launcher(tmp_path, {}) is None
@@ -333,14 +338,15 @@ def test_bad_json_is_reported(fake_cq: FakeCq, tmp_path: Path) -> None:
 def test_cache_hits_within_ttl_and_expires(fake_cq: FakeCq, tmp_path: Path) -> None:
     fake_cq.reply("rank", RANK)
     fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("status", COUNTS)
     now = [0.0]
     src = source(fake_cq, tmp_path, ttl=5, clock=lambda: now[0])
     src.specs()
     src.specs()
-    assert len(fake_cq.calls()) == 2  # list + rank, once
+    assert len(fake_cq.calls()) == 4  # list, rank and two counting calls, once
     now[0] = 10
     src.specs()
-    assert len(fake_cq.calls()) == 4
+    assert len(fake_cq.calls()) == 8
 
 
 def test_cache_invalidates_when_the_store_ref_moves(
@@ -348,12 +354,13 @@ def test_cache_invalidates_when_the_store_ref_moves(
 ) -> None:
     fake_cq.reply("rank", RANK)
     fake_cq.reply("list --lean", LIST)
+    fake_cq.reply("status", COUNTS)
     src = source(fake_cq, tmp_path, ttl=1000)
     ref = ["a"]
     monkeypatch.setattr(src, "_store_ref", lambda: ref[0])
     src.specs()
     src.specs()
-    assert len(fake_cq.calls()) == 2
+    assert len(fake_cq.calls()) == 4
     ref[0] = "b"
     src.specs()
-    assert len(fake_cq.calls()) == 4
+    assert len(fake_cq.calls()) == 8
