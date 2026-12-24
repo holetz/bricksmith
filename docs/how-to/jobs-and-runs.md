@@ -1,9 +1,9 @@
 ---
 type: how-to
 title: "Jobs and runs in the portal"
-description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens, with the workers, the plan and the critical path of a run."
+description: "How to keep a durable run log, write a neutral execution trace from any executor, and read the portal's Jobs and Runs screens: who runs a job and what it is made of, and the workers, the plan-versus-actual timeline and the critical path of a run."
 resource: "src/bricksmith/ops/runlog.py, src/bricksmith/ops/trace.py, src/bricksmith/portal/jobsource.py, src/bricksmith/portal/panels/jobs.py, src/bricksmith/portal/panels/runs.py, src/bricksmith/portal/runplan.py"
-timestamp: "2026-12-23T21:15:00-03:00"
+timestamp: "2026-12-23T23:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -176,6 +176,21 @@ databricks jobs repair-run 456 --rerun-all-failed-tasks --profile my-profile
 When the portal offers **Run now** and **Repair** buttons (role `operator`, never in a read-only portal), each asks for
 confirmation showing the exact command above before it starts anything, and the run starts without the portal
 waiting for it.
+
+### What a job is and what it spends
+
+The list shows each job's number of tasks and its compute; the chosen job adds who it runs as, who created it, its
+parameters with their defaults and its DBU of the last 30 days.
+
+- **Tasks and compute** come from the list call, which carries the first 100 tasks: past them the count reads *at least
+  100*. Compute is what the tasks name: `serverless`, `job cluster`, `existing cluster` or `mixed`. A task on a SQL
+  warehouse or a pipeline, or with no compute of its own, names none and is counted apart.
+- **Run as** takes a `jobs.get` of the opened job, asked when it is opened and on *Read again*. The list itself asks for
+  no job one by one, so a job over 100 tasks or one you may not read in full does not add requests or break the list.
+- **DBU** is read from the answer the Costs panel keeps, with the time it was read. Opening Jobs starts no billing
+  statement. A job outside the 20 costliest says so.
+- **A parameter** whose name looks like a secret shows its name only, on the screen and in the panel's answer, and a
+  secret recognised inside another default is masked, by the [redaction rule](operations.md) events follow.
 
 ## Retries and out-of-memory failures
 

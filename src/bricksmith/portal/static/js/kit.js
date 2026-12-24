@@ -59,6 +59,8 @@ export const press = () => `${Date.now().toString(36)}-${++presses}-${Math.rando
 // The refresh a person asked for in the shell: its tick and its press.
 const asked = { tick: 0, id: "" };
 export function askAgain(tick) { asked.tick = tick; asked.id = press(); }
+// The tick of that last press: a resource given it reloads when a person asks, and not on the periodic refresh.
+export const askedTick = () => asked.tick;
 // Whether a person asked for the refresh `tick`; the periodic one is nobody's.
 export const isAsked = (tick) => tick === asked.tick;
 

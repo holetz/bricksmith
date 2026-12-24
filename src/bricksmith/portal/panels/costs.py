@@ -27,7 +27,7 @@ from bricksmith.monitor.stability.sql import SqlRunner
 from bricksmith.ops.budgets import load_ops_config
 from bricksmith.portal.costs import DEFAULT_DAYS, MAX_DAYS, CostSource
 from bricksmith.portal.jobsource import JOB_CAP, bundle_name
-from bricksmith.portal.panel import InboxItem, Panel, Summary
+from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary
 from bricksmith.portal.panels.jobs import workspace_for
 
 if TYPE_CHECKING:
@@ -142,10 +142,28 @@ class Costs(Panel):
             found = source.overview([job_id for job_id, _ in jobs], days, capped=capped)
             found.update({
                 "profile": profile, "bundle": bundle, "capped": capped, "cap": JOB_CAP,
+                "job_ids": [str(job_id) for job_id, _ in jobs],
                 "cached": False, "cache_age_seconds": 0, "cache_seconds": CACHE_SECONDS,
             })  # fmt: skip
             self._cache[key] = (self._clock(), found)
             return found
+
+    def stored(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the DBU per job of the last answer kept for the default window, however old, and read nothing.
+
+        For a screen that shows spend beside its own figures: it never starts a billing statement. The answer is a
+        :class:`~bricksmith.portal.panel.Partial` so the read cache never holds it over a newer one.
+        """
+        key = (str(ctx.config.profile), str(ctx.config.warehouse), str(ctx.project), DEFAULT_DAYS)
+        kept = self._cache.get(key)  # without the lock, which an overview holds while its statements run
+        if kept is None:
+            return Partial(stored=False)
+        found = kept[1]
+        return Partial(
+            stored=True, days=found["days"], generated=found["generated"], job_ids=found["job_ids"],
+            jobs_with_usage=found["jobs_with_usage"],
+            by_job=[{"job_id": j["job_id"], "dbus": j["dbus"]} for j in found["by_job"]],
+        )  # fmt: skip
 
     def summary(self, ctx: PortalContext) -> Summary:
         """``attention`` while the month is over a declared budget or forecast to exceed it.
@@ -179,8 +197,8 @@ class Costs(Panel):
         return [InboxItem("costs", f"budget-{budget['month']}", budget["alerts"][0], state, "#/costs", "", "budget")]
 
     def reads(self) -> Mapping[str, Read]:
-        """One read, ``overview`` (``?days=`` up to 92, ``?fresh=1`` or "Read again" to read past the cache)."""
-        return {"overview": self.read_overview}
+        """``overview`` (``?days=`` up to 92, ``?fresh=1`` or "Read again" to read past the cache) and ``stored``."""
+        return {"overview": self.read_overview, "stored": self.stored}
 
     def read_overview(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the overview of the window the query names."""

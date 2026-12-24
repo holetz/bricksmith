@@ -14,7 +14,7 @@ from starlette.testclient import TestClient
 from bricksmith.app.access import Access
 from bricksmith.monitor.errors import MonitorError
 from bricksmith.portal.config import PortalConfig
-from bricksmith.portal.panel import PortalContext, check
+from bricksmith.portal.panel import Partial, PortalContext, check
 from bricksmith.portal.panels.costs import CACHE_SECONDS, PANEL, STATEMENT_TIMEOUT, Costs, _bounded_runner, project_jobs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
@@ -507,3 +507,22 @@ def test_the_how_to_uses_the_screens_words_for_a_capped_count() -> None:
     how_to = (Path(__file__).parents[3] / "docs" / "how-to" / "costs.md").read_text(encoding="utf-8")
     assert "`at least 50`" in how_to
     assert "50+" not in how_to
+
+
+def test_the_stored_read_answers_what_was_kept_and_starts_no_statement(
+    portal_costs_panel_panel: Costs, portal_costs_panel_sql: FakeSql, portal_costs_panel_project: Path, clock: Clock
+) -> None:
+    ctx = _ctx(portal_costs_panel_project)
+    assert portal_costs_panel_panel.stored(ctx, {}) == {"stored": False}
+    portal_costs_panel_panel.overview(ctx, 7)
+    assert portal_costs_panel_panel.stored(ctx, {}) == {"stored": False}  # another window is not the 30 days
+    overview = portal_costs_panel_panel.overview(ctx)
+    asked = len(portal_costs_panel_sql.calls)
+    clock.now += CACHE_SECONDS * 10
+    found = portal_costs_panel_panel.stored(ctx, {})
+    assert isinstance(found, Partial)  # never held by the read cache
+    assert (found["stored"], found["days"], found["job_ids"]) == (True, 30, ["11", "22"])
+    assert found["generated"] == overview["generated"]
+    assert [j["job_id"] for j in found["by_job"]] == [j["job_id"] for j in overview["by_job"]]
+    assert found["jobs_with_usage"] == overview["jobs_with_usage"]
+    assert len(portal_costs_panel_sql.calls) == asked
