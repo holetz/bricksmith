@@ -72,19 +72,18 @@ The command body's step 2 takes the worktree and stamps `branch: {base, work}`, 
 [git/isolation.md](.agents/quenching/references/git/isolation.md)
 §Recording the isolation.
 
-**The cut fires when `HEAD` is on the repository's base branch, and its form is a worktree.**
-Anywhere else, the human already answered the question at checkout.
+**The cut fires when `isolation.own` is false, and its form is a worktree**
+(`git_read(verb="state", spec=<id>)`).
 
 Two things the loop needs, whatever brought it there:
 
-- **A spec whose `plan/<id>-<handle>` ref is alive but checked out somewhere else is already being built
+- **A spec whose `<prefix>/<id>-…` ref is alive but checked out somewhere else is already being built
   there.** A second run forks the work: say where it is and stop.
 - **The loop commits on the work ref.** A failed worktree cut stops the run before the first
   task, and the report says the run did not start.
 
-**Check before cutting.** A spec that is **already isolated** (its `plan/<id>-<handle>` ref
-alive, or the `branch` record already stamped) has nothing left to take. Checking is `git branch --list "plan/<id>-<handle>"` plus the `branch`
-record already inside the `status --json` the loop reads anyway.
+**Check before cutting.** `isolation.own` is the whole answer: an alive ref or a stamped record
+says nothing about this checkout.
 
 ## The verification policy
 
@@ -191,41 +190,34 @@ Fix what it finds **before** committing.
 
 <!-- rules -->
 
-After the self-review passes, **verify, stage the declared files, commit, assert the subject survived,
-then tick the spec task with its subject and commit**. Every task with a diff gets its own commit
+After the self-review passes, **verify, then one call stages the declared files, commits,
+and ticks the spec task with the subject and sha git recorded**. Every task with a diff gets its own commit
 and stays resumable from it. The spec write is last: the specs store cannot
 travel inside the local commit, and a failed write leaves the commit available for a retry.
 
 **A diff that creates, moves, renames or deletes a module under `quenching/tests/fixtures/`, or
 changes the declared proof layers or cost contract, runs the proof README check first (the
 generated block lists those, not the test modules), `proof_write(verb="readme", check=true, root="<worktree>")`,
-and a stale answer runs `proof_write(verb="readme", write=true, root="<worktree>")`
-and stages `quenching/README.md` in this same task's commit (the README was not in the task's `files:`, so record it with one `specs_write(verb="discover")` line).**
+and if stale runs `proof_write(verb="readme", write=true, root="<worktree>")`
+and commits `quenching/README.md` here when `files:` names it; else it is declared first (*Declare before you commit*, below).**
 
-Run the shell half as **one chained call** in the worktree, gate included; commit after it
-exits 0, and tick after the commit:
+Run it as **one chained call** in the worktree, gate included:
 
 ```bash
-cd <worktree> \
-  && <the task's verify:> \
-  && git add <the task's files>
+cd <worktree> && <the task's verify:> \
+  && .agents/quenching/bin/cq git commit --path <file> --subject "<subject>" --spec <id> --task <t> --renew   # cli: flag (--renew), chained to the verify
 ```
 
-```text
-git_write(verb="commit", subject="<subject>", root="<worktree>")
-specs_write(verb="task", spec=<spec-id>, action="check", task=<task-id>, subject="<subject the commit reported>", commit="<sha the commit reported>")
-```
+With no shell, `git_write(verb="commit", paths=[…], subject=…, spec=…, task=…, root="<worktree>")` and then `claim_renew`.
+A broken link short-circuits every link after it. When the
+spec's declared policy says this task is not a gate, the chain starts at the commit.
 
-**The `&&` is the ordering:** verify before staging, staging before the commit, the
-commit before the spec tick, and a broken link short-circuits every link after it. When the
-spec's declared policy says this task is not a gate, the chain starts at `git add`.
+Name the task's declared `files:` with one `--path` each, never a directory wider than them: the call refuses when the index already holds anything else. A body the task requires (provenance, co-authors, an ADR reference) goes in a file passed as `body_file=<path>`; the verb keeps the subject check and a commit outside it is never the route.
 
-Stage the task's declared `files:` by path, never `git add -A`. `git_write(verb="commit")` commits the existing index; the subject and sha it reports go to the spec write. A body the task requires (provenance, co-authors, an ADR reference) goes in a file passed as `body_file=<path>`; the verb keeps the subject check and a commit outside it is never the route.
-
-If verification, staging or the commit **fails** (a rejecting hook, nothing staged), no spec
-tick has happened: report the failure and leave the task unchecked. If the commit succeeds but the
-spec tick **fails** (a network error, refusal or timeout), preserve the commit, report the
-recoverable remote-write failure with its subject and sha, and retry the spec write on that commit.
+If verification or the commit **fails** (a rejecting hook, a refusal), nothing was ticked and the
+index is as it was: report it. If the commit succeeds but the
+tick **fails** (`reason: tick-failed`), preserve the commit, report its subject and sha, and run
+the payload's `retry`, which only ticks.
 
 The **subject line format** is the target repo's to declare. Read
 [git/commit.md](.agents/quenching/references/git/commit.md)
@@ -247,10 +239,10 @@ its `git log -1 --format=%s` must equal what was recorded.
 
 The subject lands on the task line as `subject: <line>` with `commit: <sha>`; the sha is the stronger anchor. A `commit-msg` hook that only *adds* to the subject needs nothing; one that **replaces** it breaks the link: **report it as a finding and write nothing.**
 
-With no git in the repo there is nothing to anchor to: tick the box without `--subject` and say so
+With no git in the repo, tick the box without `--subject` and say so
 once in the report.
 
-**Declare before you commit: every path you change is declared in some task's `files:`**; the verifier fails any path outside the union, except the deploy's mirrors and manifest when a path under `quenching/` changed. Before the commit, run `git status --porcelain`; a path no task declares is added to the current task's `files:` (or a declaring task is appended) first.
+**Declare before you commit: every path you change is declared in some task's `files:`**; the verifier fails any path outside the union, except the deploy's mirrors and manifest when a path under `quenching/` changed. Run `git status --porcelain` first; declare a missing path by `task` `action="add-files"`, or an appended task.
 
 **A task with no `files:`** (absent, `files: []` or `(operational)`) produces no diff, so there is no commit to anchor to. Its chain ends at the spec tick:
 
@@ -258,4 +250,4 @@ once in the report.
 <the task's verify:>, then, on exit 0: specs_write(verb="task", spec=<spec-id>, action="check", task=<task-id>)
 ```
 
-The box ticks with no `subject`, no `git add` and no `git commit`. The spec-verifier excuses the missing sha only for `(operational)`: an absent line or `files: []` ticks the same way but owes a sha there, so a task that really writes nothing declares `(operational)`.
+The box ticks with no `subject` and no commit. The spec-verifier excuses the missing sha only for `(operational)`: an absent line or `files: []` ticks the same way but owes a sha there, so a task that really writes nothing declares `(operational)`.

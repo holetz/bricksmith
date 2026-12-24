@@ -16,10 +16,10 @@ itself; for `abandoned` there is no handoff to make.
 
 After step 5 no authored content is committed: step 6 writes only the spec store, and this step's own writes are the base merge, a `[fix-preexistente]` commit and the PR.
 
-**First the gate: re-run whatever the repo's `## Validation` names — on the WORK BRANCH, before
-merging.** Run it from the checkout that carries the work. **One full gate per spec:** under `autonomous` the branch takes the base (the merge below) before this run, so the gate runs once over the merged tree, and again only after a `[fix-preexistente]` commit. Execute does not run the full gate, so this is the spec's only full run; the reviewer and the verifier read its `GATE_EXIT` and the CI run.
+**First the gate: re-run what the repo's `## Validation` names, at the scope set below, on the WORK BRANCH, before
+merging.** Run it from the checkout that carries the work. **One closing gate per spec:** under `autonomous` the branch takes the base (the merge below) before this run, so the gate runs once over the merged tree, and again only after a `[fix-preexistente]` commit. Execute does not run it, so this is the only run; the reviewer and the verifier read its `GATE_EXIT` and the CI run. Where §The CI as the closing gate (below) holds, the PR's check replaces this run.
 
-**A failing check stops the handoff.** Report which check failed and what it printed, leave the branch unmerged, and let the human fix it on the branch; then this command is re-run.
+**A failing check stops the handoff.** Report which check failed and what it printed, leave the branch unmerged, and let the human fix it there; then this command is re-run.
 
 **A red that is not this spec's has its own route**, per `/docs/standards/workflows/task-execution.md`
 §Pre-existing errors: reproduce it in the base worktree (`.quenching/red`, removed before returning).
@@ -80,7 +80,7 @@ does not resolve → `git merge --abort` and `needs-human` naming the paths. A g
 
 **A spec whose `branch.base` is the primary takes the full gate.** Under `flow: integration`
 (`git_read(verb="base")`) with `branch.base` equal to `releaseBranch`, a hotfix, run the gate on its
-full scope, never the affected one, whatever scope `## Validation` names: the merge into the primary
+full scope, never the affected one, whatever scope is declared: the merge into the primary
 follows `shared.ci.enforce` and accepts only a `full` gate record. With the gate green and before
 the PR, read the target's preflight:
 
@@ -97,7 +97,7 @@ other than `false` stops too: the PR would take the integration branch's commits
 **An inconclusive result is not a green one.** A check that cannot tell "failed" from "could not be measured" has returned no verdict: say which it was and ask (`autonomous`: `needs-human`). Where the repo keeps `/docs/standards/quality/surface-verification.md`, its §The five
 preconditions a check must satisfy is where that distinction is defined for the command surface.
 
-**Run the scope the diff justifies.** A check with a `--only`-style selector gets the subset this branch can break, because a harness that spawns agent sessions bills for each. Follow the scope `## Validation` names; when it names none, run what it says and report the cost as a finding worth a selector.
+**Run the scope the diff justifies.** A check with a `--only`-style selector gets the subset this branch can break, because a harness that spawns agent sessions bills for each. Follow the scope the target's harness declares for closing a spec, else `## Validation`'s; when neither names one, run what it says and report the cost as a finding worth a selector.
 
 The gate passed — the branch is reviewed, distilled, its `## Outcome` written, and proven. For a `done` outcome,
 read the complexity from the status payload in hand. **Under `autonomous` the run opens the PR itself, whatever the complexity**: the same verb the `low` path chains, with `autonomous` as the human's pre-answer to its confirmation.
@@ -129,3 +129,20 @@ opened or the handoff named) and after the `abandoned` archive of step 4:
 `specs_external(verb="claim_release", claim_id=<id>)`. `released: false` with `reason: absent` is fine;
 `not-holder` is reported and left to expire, never taken; exit 2 is reported. A red gate keeps
 the lease: the build is not over. The reconcile deletes whatever lease a terminal spec still holds.
+
+## The CI as the closing gate
+
+The one home of this rule; other surfaces cite it. It holds only when all of:
+
+- the target's harness (`AGENTS.md`) or the spec's `## Validation` names the PR check that runs the repository gate on the head merged into its base;
+- on Azure, where `results` names a build policy by its own display name, the name is not `Build`, which names no pipeline; two policies with one name carry their `policy` id there, and each entry of the gate's name must pass;
+- this step opens the PR itself (`autonomous`, or the `low` chain);
+- the spec is not a hotfix, whose full-scope gate above stays local.
+
+Then, instead of the local gate: over the base-carrying branch run every task's `verify:` and the repository's static checks (lint, generated-surface and citation checks), open the PR, and wait in the foreground, up to 30 minutes, until `git_read(verb="pr_view", number=<n>)` reports the pushed `HEAD` as `headSha` and `git_read(verb="pr_checks", url=<url>)` leaves `pending` (`none` right after a push is re-read for a few minutes). The named check is judged by its own `results` entries, never by `state` alone.
+
+- `state` `green` and every entry of the named check `pass`: report `GATE: ci <headSha> success` and `GATE_EXIT: not-run`, and only then release the reservation.
+- The named check `fail`, or another check red beside its `pass`: report `GATE: ci <headSha> failure` and treat it as a red local gate; the PR stays unmerged.
+- Anything else (the named check absent, `skipped` (neutral included) or `cancelled`, the PR in conflict, checks unreadable or still `pending` at 30 minutes): run the local gate.
+
+The merge still needs the verifier's PASS and green CI. The promote and release gates do not change.

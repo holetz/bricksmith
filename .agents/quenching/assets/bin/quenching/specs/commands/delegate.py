@@ -25,6 +25,7 @@ import subprocess
 from quenching.common.config import repository_document
 from quenching.common.git import _git
 from quenching.common.output import shell_line
+from quenching.common.leak import shown_error
 from quenching.common.remote import without_credentials
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, display_locator
@@ -101,7 +102,8 @@ def _gh_agent_task(root: str, base: str, agent: str,
             "--custom-agent", agent]
     done = subprocess.run(argv, cwd=root, input=brief, capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=GH_TIMEOUT_S)
-    said = [without_credentials(text).strip() for text in (done.stdout, done.stderr)]
+    clean = shown_error if done.returncode else without_credentials     # a success is data
+    said = [clean(text).strip() for text in (done.stdout, done.stderr)]
     return done.returncode, *said
 
 

@@ -11,7 +11,7 @@ components_read(verb="read", path=".agents/quenching/references/specs-develop/re
 Emit §The report mold's fixed header (report shape:
 [report-mold.md](.agents/quenching/references/specs-develop/report-mold.md)
 §The report mold), then one body block showing what was written and what was
-presumed and why — the shape differs by path:
+presumed and why, and each PO note step 5 wrote (none wrote none) — the shape differs by path:
 
 | Path | What the body block shows |
 | --- | --- |

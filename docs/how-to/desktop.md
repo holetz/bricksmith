@@ -3,7 +3,7 @@ type: how-to
 title: "Desktop tray app"
 description: "How to install the bricksmith desktop tray app for Linux and Windows without administrator rights, verify the download, build it locally, cut a release from CI, run it on a project, read the tray and its notifications."
 resource: "desktop/**"
-timestamp: "2026-12-05T18:00:00-03:00"
+timestamp: "2026-12-23T22:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -84,14 +84,19 @@ Every 60 seconds, and on **Refresh now**, the tray reads the portal's overall st
 
 | Portal state | Tray | Shape |
 | --- | --- | --- |
-| `ok`, `unknown` | all clear | disc |
+| `ok` | all clear | disc |
 | `attention` | needs attention | triangle |
 | `critical` | critical, with the waiting count in the tooltip | diamond |
 | `running` | running | ring |
+| `unknown` | not known, with how many panels could not be read, were read in part or still load | square with a question mark |
+| no panel is set up in this project | nothing is set up | outlined square with a dash |
 | no answer, starting, failed | offline | crossed ring |
 
-Each state has its own shape and words, so color never carries it alone. `unknown` counts as all clear: a panel that
-cannot read explains why on its own screen.
+Each state has its own shape and words, so color never carries it alone. What was not read is named in every state, and the
+critical count is then a floor: *at least 3 items* in the tooltip, `3+` beside the icon. The panel's row in the summary
+window, and its own screen, say why. A panel that is not set up in this project does not change the state: the summary
+window lists it as *not set up*, with what to set. Runs and Agent sessions need no configuration: they are listed the same
+way, with *no run yet* and *no session yet*, until the project has a run or a session.
 
 The menu has **Show summary** (a compact window with one row per panel), **Open portal**, **Go to screen** (one item
 per panel), **Refresh now**, **Mute notifications for 1 hour**, **Start at login** and **Quit**. Closing the window

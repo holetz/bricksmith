@@ -52,10 +52,10 @@ return `STATE: blocked` with `NOTE: needs-human:` carrying the decision sheet.
 ```text
 specs_read(verb="status", spec=<id>)
 ```
-**First close what is already merged:** `specs_write(verb="reconcile", write=true)` archives every
-spec of the front whose work is merged and whose `## Outcome` is written, this one included. A row
+**First close what is already merged:** `specs_write(verb="reconcile", write=true)` archives each
+merged spec of the front that passes `promote`'s gate, this one included. A row
 for this spec with `action: archived` → report it closed and run only step 8's worktree release; a
-`needs-human` row is carried to the report. Then read task progress, the `## Outcome` state, and the
+`needs-human` row is carried to the report (an open block waits for the person's `cq specs discover <id> 'unblocked: <answer>'`). Then read task progress, the `## Outcome` state, and the <!-- cli: the person types it -->
 records — `branch`, `reviewed`, `merge`, `pr`, `outcome` — from that payload. Then, for the `## Discoveries` lines themselves, the one body this
 step needs: `specs_read(verb="section", spec=<id>, headings="Discoveries")`. Then read git: the
 current branch, whether the work branch exists, and whether it is already merged. Announce the

@@ -22,12 +22,13 @@ from quenching.common.remote import without_credentials
 from quenching.common.workarea import declared as declared_area
 from quenching.git.audit import SAFE, _branch_ok, _commit, _run, _strip_remote
 from quenching.git.ignored import declared_regenerable, ignored_entries, undeclared
-from quenching.common.links import (_ignore_warning, _is_link, _link_path, _make_link,  # noqa: F401
+from quenching.common.links import (_ignore_warning, _is_link, _link_path, _linked_part, _make_link,  # noqa: F401
                                  _materialise, _remove_link, _store_names)
 from quenching.git.push import remote_probe
 from quenching.git.pull import _Quiet, _spec_vs_head
 from quenching.common.worktree_list import worktree_list
-from quenching.specs.commands.fields import cmd_record
+from quenching.specs.backends.base import stamp_refusal
+from quenching.specs.commands.fields import _release_work_refusal, cmd_record
 from quenching.specs.config import find_repo_root
 
 def _repo_root(cwd: str) -> str:
@@ -86,6 +87,16 @@ def _link(repo: str) -> tuple[list[dict] | None, dict | None]:
             return None, {"code": "git-worktree-no-common-dir", "path": relative,
                           "message": "git could not resolve the repository's common directory"}
         store, legacy = names
+        # A link a branch committed above a shared path would carry the writes below wherever it
+        # points. The user's own links, and the ones made above for an earlier path, are kept.
+        way = _linked_part(repo, os.path.dirname(relative)) if os.path.dirname(relative) else None
+        if way and way not in [item["path"] for item in results] \
+                and _git_run(repo, "ls-files", "--error-unmatch", "--",
+                             f":(literal){way}")[0] == 0:
+            return None, {"code": "git-worktree-link-through-link", "path": relative,
+                          "link": way,
+                          "message": f"'{way}' is a committed symlink on the way to "
+                                     f"'{relative}'; nothing is created through it"}
         try:
             migrated = _migrate_store(store, legacy)
         except FileExistsError:
@@ -140,6 +151,16 @@ def _stamp_branch(spec: str, base: str, work: str) -> dict:
     if code != 0:
         return {"ok": False, "message": quiet.seen.get("message", f"record exited {code}")}
     return {"ok": True, "value": quiet.seen.get("value")}
+
+
+def _record_refusal(cwd: str, work: str) -> dict | None:
+    """What stamping `branch` for `work` would refuse once the worktree existed, asked before it
+    is cut: a flow that cannot be read, or `work` naming the release branch."""
+    refusal = _release_work_refusal(find_repo_root(cwd), work)
+    if refusal is None:
+        return None
+    return {**refusal, "message": f"{refusal['message']}; the `branch` record would be refused, "
+                                  "so no worktree was taken"}
 
 
 def _setup(path: str) -> dict | None:
@@ -328,6 +349,8 @@ def _add(args) -> int:
     Every git call is built here with `audit.SAFE`; the start point is resolved to a commit
     before `worktree add`, so the new branch has no upstream and a push without a destination
     never targets the base. Only a remote that does not exist falls back to the local base."""
+    if args.spec and (locked := stamp_refusal("the `branch` record", "--spec")):
+        return refuse(locked, args.json)
     cwd = os.getcwd()
     missing = [f"--{k}" for k in ("path", "branch", "base") if not getattr(args, k)]
     if missing:
@@ -369,6 +392,8 @@ def _add(args) -> int:
     if sha is None:
         return refuse({"code": "git-worktree-ref-invalid",
                        "message": f"the base does not resolve to a commit: {start_ref}"}, args.json)
+    if args.spec and (unstampable := _record_refusal(cwd, args.branch)):
+        return refuse(unstampable, args.json)
     code, _out, err = _git_run(cwd, *SAFE, "worktree", "add", "--no-track", "-b", args.branch,
                                "--", path, sha)
     if code != 0:
@@ -516,7 +541,7 @@ def _retire(args) -> int:
 
 
 def cmd_worktree(args) -> int:
-    if args.action in ("acquire", "release", "slots", "workspace"):
+    if args.action in ("acquire", "release", "slots", "workspace", "migrate"):
         from quenching.git import slots
         return getattr(slots, args.action)(args)
     if args.action == "add":

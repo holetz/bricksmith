@@ -8,6 +8,8 @@ from typing import Any, Callable, Mapping
 
 from quenching.common.dates import today
 from quenching.portal.panel import Refused
+from quenching.specs.parse.epics import organises_work
+from quenching.specs.schema import is_abandoned
 
 #: The steps of the board, in order: each groups derived stages of the store.
 LANES = (("triage", "Triagem"), ("design", "Desenho"), ("build", "Execução"), ("review", "Revisão"),
@@ -16,7 +18,46 @@ _LANE = {"captured": "triage", "proposed": "design", "designed": "design", "read
          "approved": "build", "executing": "build", "archive": "done"}
 _NUMBER = re.compile(r"^\s*(?:\d+[.)]\s*)?(?:Onda\s+\d+\s*[—–:-]\s*)?", re.IGNORECASE)
 
+_SPEC_REF = re.compile(r"^(?:[0-9]{1,18}|[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}#[0-9]{1,18})$")
+
 Verb = Callable[..., dict]
+
+
+def spec_ref(value: object, name: str = "id") -> str:
+    """A spec id (digits, or `owner/repo#digits`); anything that could read as a CLI option refuses."""
+    text = str(value).strip().lstrip("#") if isinstance(value, (str, int)) and not isinstance(value, bool) else ""
+    if not text:
+        raise Refused(422, "sp-portal-bad-input", f"`{name}` is required")
+    if not _SPEC_REF.match(text):
+        raise Refused(422, "sp-portal-bad-input", f"`{name}` is not a valid spec id")
+    return text
+
+
+def partial(error: Refused, written: str) -> Refused:
+    """`error` of a write of several verbs, saying what the earlier ones already recorded: nothing is undone."""
+    return Refused(error.status, error.code,
+                   f"{error.message} — já gravado: {written}. Confira antes de tentar de novo.", error.extra)
+
+
+def delivered(row: Mapping[str, Any]) -> bool:
+    """Archived as `done` (or with no `outcome`) right now: an abandoned spec is no delivery."""
+    return row.get("phase") == "archive" and not abandoned(row)
+
+
+def abandoned(row: Mapping[str, Any]) -> bool:
+    """Archived and not delivered: it leaves every total, of what is done and of what there is to do."""
+    return is_abandoned(row.get("phase"), row.get("outcome"))
+
+
+def home(row: Mapping[str, Any]) -> bool:
+    """A live composite that organises work: one a story can move to."""
+    return not abandoned(row) and organises_work(row.get("title"))
+
+
+def moved(spec: str, holder: str, composites: Mapping[str, list[dict]], rows: Mapping[str, dict]) -> bool:
+    """`holder` is abandoned and a `home` lists `spec`: it follows that one. `rows` are every spec, by id."""
+    return abandoned(rows.get(holder) or {}) and any(
+        home(rows.get(str(c["epic"])) or {}) for c in composites.get(spec) or ())
 
 
 def marked(records: object) -> set[str]:

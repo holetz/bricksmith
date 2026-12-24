@@ -3,7 +3,8 @@
 // screen loaded from "/screens/<id>.js" into the content panel, the only part of the page that scrolls.
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo, SECTION_TITLES, route as link, activeLink, ago, plural,
-  useResource, usePendingReload, askAgain, READ_AGAIN, Icon, PageHead, Loading, Empty, ErrorState, Offline, StateView, StateBadge, ScreenFooter,
+  useResource, usePendingReload, whatWaits, readInPart, atLeast, askAgain, READ_AGAIN, Icon, PageHead, Loading, Empty, ErrorState,
+  Offline, StateView, StateBadge, ScreenFooter,
 } from "./kit.js";
 import { Assistant } from "./assistant.js";
 
@@ -94,8 +95,8 @@ function Nav({ data, current, view, open, status }) {
     setClosed(next);
   };
   const lit = current ? activeLink(current, view).view : null;
-  const badge = (n, hot) => html`<span class=${"count" + (hot ? " count-hot" : "")} role="img" aria-label=${n + " waiting for a person"}
-    title="waiting for a person">${n}</span>`;
+  const badge = (n, hot, floor) => html`<span class=${"count" + (hot ? " count-hot" : "")} role="img"
+    aria-label=${atLeast(n, floor) + " waiting for a person"} title="waiting for a person">${n}${floor ? "+" : ""}</span>`;
   const entry = (panel, item, first) => {
     const { summary } = panel;
     if (item.create) {
@@ -107,7 +108,7 @@ function Nav({ data, current, view, open, status }) {
         aria-current=${here ? "page" : undefined} title=${summary.reason ? "Unavailable: " + summary.reason : undefined}>
       <${Icon} name=${item.icon || panel.icon} /><span class="nav-title">${item.title}</span>
       ${first ? html`<span class="sr-only" data-state=${summary.state}>${summary.state}</span>` : null}
-      ${first && summary.waiting ? badge(summary.waiting, summary.state === "attention" || summary.state === "critical") : null}</a></li>`;
+      ${first && summary.waiting ? badge(summary.waiting, summary.state === "attention" || summary.state === "critical", summary.partial) : null}</a></li>`;
   };
   const group = (id) => {
     const panels = data.panels.filter((p) => p.section === id);
@@ -117,7 +118,7 @@ function Nav({ data, current, view, open, status }) {
     const title = SECTION_TITLES[id] || id;
     return html`<div class="nav-group" data-section=${id} key=${id}>
       ${id === LEAD ? html`<h2 class="sr-only">${title}</h2>` : html`<h2><button type="button" class="nav-label" aria-expanded=${unfolded}
-        onClick=${() => toggle(id)}><span>${title}</span><span class="nav-fold">${!unfolded && sum ? badge(sum, false) : null}
+        onClick=${() => toggle(id)}><span>${title}</span><span class="nav-fold">${!unfolded && sum ? badge(sum, false, panels.some((p) => p.summary.partial || p.summary.unread)) : null}
         <${Icon} name="chevron" size=${12} width=${2.4} /></span></button></h2>`}
       ${unfolded ? html`<ul>${panels.flatMap((p) => {
         const main = p.links.find((l) => !l.create);
@@ -153,47 +154,44 @@ function Brand({ brand }) {
 
 const DOT = { critical: "dot-critical", attention: "dot-accent", running: "dot-accent", ok: "dot-ok" };
 
-function NoticesMenu({ close }) {
-  const inbox = useResource("/api/inbox", 0);
-  const { items, unread } = inbox.data || { items: [], unread: [] };
+function NoticesMenu({ inbox, waits, close }) {
+  const { unread, cut, partial } = waits;
+  const items = inbox.data ? inbox.data.items : [];
   return html`<div class="top-menu" data-test="notices-menu"><strong class="menu-title">Notices</strong>
     ${!inbox.data ? html`<p role="status">${inbox.error ? inbox.error.message : "Reading what waits…"}</p>`
       : items.length ? items.slice(0, 6).map((i) => html`<a href=${i.href || link(i.panel)} onClick=${close} key=${i.panel + "/" + i.id}>
         <span class=${"dot " + (DOT[i.state] || "")} aria-hidden="true"></span>
         <span class="menu-text"><strong>${i.title}</strong><span>${i.kind ? i.kind.replaceAll("-", " ") : i.state}</span></span>
-        <span class="menu-age">${ago(i.since)}</span></a>`) : unread.length ? null : html`<p>Nothing waits for you.</p>`}
+        <span class="menu-age">${ago(i.since)}</span></a>`) : partial ? null : html`<p>Nothing waits for you.</p>`}
+    ${inbox.data && inbox.error ? html`<p role="status">The last read failed, so this list may be out of date.</p>` : null}
     ${unread.map((u) => html`<p key=${u.panel} data-test="notices-unread"><strong>${u.title}</strong> could not be read: ${u.reason}</p>`)}
-    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>${unread.length ? "See everything that was read" : "See everything that waits"} (${items.length})</a>` : null}</div>`;
+    ${cut.length ? html`<p>${readInPart(cut)}</p>` : null}
+    ${items.length ? html`<a class="menu-all" href="#/" onClick=${close}>${partial ? "See everything that was read" : "See everything that waits"} (${items.length})</a>` : null}</div>`;
 }
 
-// Home only merges the other panels, so while one of them is unread its own state is not known either.
-function honest(data) {
-  if (!data || !data.panels.some((p) => p.summary.unread)) return data;
+// Home only merges the other panels, so while what waits is not wholly known its own state is not known either.
+function honest(data, waits, inbox) {
+  if (!data) return data;
+  const known = !waits.partial && !(inbox && !inbox.data) && !data.panels.some((p) => p.summary.unread);
+  if (known) return data;
   return { ...data, panels: data.panels.map((p) => (p.id === "home" ? { ...p, summary: { ...p.summary, state: "unknown" } } : p)) };
 }
 
-// What the bell knows from the panels' summaries: the items waiting, the panels that failed and those still loading.
-// `trouble` says why the list itself is not the current one.
-function bellWords(panels, trouble) {
-  const waiting = panels.reduce((n, p) => n + p.summary.waiting, 0);
-  const unread = panels.filter((p) => p.summary.unread);
-  const failed = unread.filter((p) => !p.summary.pending).length;
-  const loading = unread.length - failed;
-  const partial = Boolean(unread.length || trouble);
-  const words = [
-    waiting ? `${partial ? "at least " : ""}${plural(waiting, "item")} waiting` : "",
-    failed ? `${plural(failed, "panel")} could not be read` : "",
-    loading ? `${plural(loading, "panel")} still loading` : "",
-    trouble,
-  ].filter(Boolean).join(", ") || "nothing waits";
-  const count = waiting > 99 ? "99+" : waiting ? `${waiting}${failed ? "+" : ""}` : failed ? "?" : "";
-  return { words, count };
+// What waits, read while somebody looks at it (`wanted`: Home or the open menu). Elsewhere nobody asks the platform for
+// it, unless the last answer named something the summaries do not know: then it is read until that is answered.
+function useInbox(wanted, panels, tick) {
+  const [held, setHeld] = useState(false);
+  const live = wanted || held;
+  const inbox = useResource(live ? "/api/inbox" : "", tick);
+  const known = (id) => panels.some((p) => p.id === id && p.summary.unread);
+  const gap = Boolean(inbox.error || (inbox.data && inbox.data.unread.some((u) => !known(u.panel))));
+  useEffect(() => { if (!inbox.loading) setHeld(gap); }, [gap, inbox.loading]);
+  return live ? inbox : null;
 }
 
-// The count is the sum the panels' summaries already carry; the items are read only when the menu opens.
-function Notices({ panels, trouble }) {
-  const { words, count } = bellWords(panels, trouble);
-  const [open, setOpen] = useState(false);
+// The items are read when the menu opens; until then the bell knows what the panels' summaries say.
+function Notices({ inbox, waits, open, setOpen }) {
+  const { words, count } = waits;
   const box = useRef(null);
   useEffect(() => {
     if (!open) return undefined;
@@ -203,11 +201,15 @@ function Notices({ panels, trouble }) {
     window.addEventListener("keydown", keys);
     return () => { window.removeEventListener("pointerdown", away); window.removeEventListener("keydown", keys); };
   }, [open]);
+  const press = () => {
+    if (!open && inbox) inbox.reload(); // it is read already: show the newest
+    setOpen(!open);
+  };
   return html`<div class="notices" ref=${box}>
-    <button type="button" class="top-btn" aria-expanded=${open} onClick=${() => setOpen(!open)} data-test="notices"
+    <button type="button" class="top-btn" aria-expanded=${open} onClick=${press} data-test="notices"
       aria-label=${"Notices: " + words}>
       <${Icon} name="bell" size=${18} />${count ? html`<span class="top-count">${count}</span>` : null}</button>
-    ${open ? html`<${NoticesMenu} close=${() => setOpen(false)} />` : null}</div>`;
+    ${open && inbox ? html`<${NoticesMenu} inbox=${inbox} waits=${waits} close=${() => setOpen(false)} />` : null}</div>`;
 }
 
 // ---- palette ---------------------------------------------------------------------------------------------------
@@ -257,7 +259,7 @@ function Palette({ panels, readOnly, close }) {
 
 const modules = new Map();
 
-function Screen({ panel, view, tick }) {
+function Screen({ panel, view, tick, inbox, waits }) {
   const [loaded, setLoaded] = useState({ id: "", component: null, ownsHead: false, error: null });
   useEffect(() => {
     if (!panel.screen) return;
@@ -283,7 +285,7 @@ function Screen({ panel, view, tick }) {
   } else {
     const Component = loaded.component;
     head = !loaded.ownsHead;
-    body = html`<${Component} panel=${panel} view=${view} tick=${tick} />`;
+    body = html`<${Component} panel=${panel} view=${view} tick=${tick} inbox=${inbox} waits=${waits} />`;
   }
   return html`<article class="screen" data-test="screen" data-panel=${panel.id}>
     ${head ? html`<${PageHead} panel=${panel} view=${view} />` : null}
@@ -322,13 +324,18 @@ function App() {
   const [updated, setUpdated] = useState(0);
   const panels = useResource("/api/panels", tick);
   usePendingReload(panels);
-  const data = useMemo(() => honest(panels.data), [panels.data]);
+  const [notices, setNotices] = useState(false);
+  const summed = panels.data ? panels.data.panels : [];
+  const shown = summed.find((p) => p.id === route.panel) || summed[0];
+  const inbox = useInbox(notices || Boolean(shown && shown.id === "home"), summed, tick);
+  const waits = whatWaits(summed, inbox, panels.error ? "the last read failed" : panels.data ? "" : "not read yet");
+  const data = honest(panels.data, waits, inbox);
   useEffect(() => {
     if (!data) return;
     setUpdated(Date.now());
     if (data.refresh_seconds && data.refresh_seconds !== seconds) setSeconds(data.refresh_seconds);
     document.title = `${data.brand.name} · Project portal`;
-  }, [data]);
+  }, [panels.data]);
   useEffect(() => {
     const keys = (event) => {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") { event.preventDefault(); setPalette((open) => !open); return; }
@@ -356,7 +363,7 @@ function App() {
   } else if (route.panel && route.panel !== current.id) {
     main = alone(html`<${ErrorState} error=${`No panel named "${route.panel}".`} />`);
   } else {
-    main = html`<${Screen} panel=${current} view=${route.view} tick=${tick} key=${current.id} />`;
+    main = html`<${Screen} panel=${current} view=${route.view} tick=${tick} inbox=${inbox} waits=${waits} key=${current.id} />`;
   }
 
   return html`
@@ -369,7 +376,7 @@ function App() {
       <${Brand} brand=${data ? data.brand : null} />
       <div class="top-search"><button type="button" class="top-field" onClick=${() => setPalette(true)} data-test="open-palette"
         aria-keyshortcuts="Control+K Slash"><${Icon} name="search" size=${15} width=${2} /><span>Search screens…</span><kbd>CTRL + K</kbd></button></div>
-      <${Notices} panels=${list} trouble=${panels.error ? "the last read failed" : data ? "" : "not read yet"} />
+      <${Notices} inbox=${inbox} waits=${waits} open=${notices} setOpen=${setNotices} />
       ${list.some((p) => p.id === "help") ? html`<a class="top-btn" href="#/help" aria-label="Help" title="Help and shortcuts"><${Icon} name="help" size=${18} /></a>` : null}
       <button type="button" class="top-btn" onClick=${toggle} data-test="theme" title=${theme === "dark" ? "Light theme" : "Dark theme"}
         aria-label=${theme === "dark" ? "Use the light theme" : "Use the dark theme"}><${Icon} name=${theme === "dark" ? "sun" : "moon"} size=${18} /></button>

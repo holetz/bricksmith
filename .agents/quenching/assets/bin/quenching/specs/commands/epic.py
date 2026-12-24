@@ -19,15 +19,16 @@ from quenching.common.config import azure_detect, declared_alias_provider, detec
 from quenching.common.tools import spawn_argv
 from quenching.specs.backends import open_backend
 from quenching.specs.commands.output import Emitter, front_fields
+from quenching.specs.config import load_config
 from quenching.specs.contract import CONTRACTS, envelope
 from quenching.specs.members import origin_url, own_repo, read_members
 from quenching.specs.parse import derive_info
 from quenching.specs.parse.deps import find_cycle_through
 from quenching.specs.parse.edit import upsert_section
-from quenching.specs.parse.epics import (composition_edges, derive_epic, group_titles, is_remote,
+from quenching.specs.parse.epics import (closed_past, composition_edges, derive_epic, given_up, group_titles, is_remote, still_open,
                                          local_key, member_key, next_label, parse_items,
-                                         is_declared_epic, presentation_level, pr_number,
-                                         render_item, split_ref)
+                                         is_declared_epic, open_block, presentation_level, pr_number,
+                                         render_item, split_ref, unblock_command)
 from quenching.specs.parse.fields import scalar_break
 from quenching.specs.parse.records import unreadable_reason
 from quenching.specs.parse.sections import parse_sections
@@ -254,7 +255,8 @@ def load_epic(backend, epic_id, args, out: Emitter, root: str | None = None):
                                    id=epic_id)
     ids = [i["spec"] for i in parse_items(info) if i["spec"]]
     members, unreadable = read_members(backend, ids, root)
-    return info, derive_epic(info, members, pr_states(members, root), unreadable), None
+    from quenching.specs.completeness import derive   # it imports this module
+    return info, derive(backend, info, members, unreadable, root, pr_states(members, root)), None
 
 
 def _find_group(titles: list[str], wanted: str) -> int | None:
@@ -571,6 +573,16 @@ def _link_remove(args, root: str, out: Emitter) -> int:
                              "changed": False},
                  f"spec {composite_id}: spec {spec_id} is not listed")
         return 0
+    from quenching.specs.roles import is_agent_run
+    if is_agent_run():     # taking a story out would release what only a person releases
+        from quenching.common.output import shell_line
+        from quenching.specs.commands.steps import waits_of
+        from quenching.specs.steps import said
+        if waits := waits_of(backend, composite_id):
+            call = shell_line(["cq", "specs", "link", "remove", composite_id, spec_id])
+            return _refuse(out, args, "sp-step-needs-person",
+                           f"spec {composite_id} waits for {'; '.join(map(said, waits))}: an agent "
+                           f"takes no member out of what a step holds; a person runs `{call}`")
     backend.write_spec(composite, text)
     out.emit(args.json, {"ok": True, "composite": composite_id, "spec": spec_id,
                          "changed": True},
@@ -585,18 +597,39 @@ def _row(i: dict) -> dict:
             "stage": m["stage"] if m else None}
 
 
+def open_rows(info: dict, derived: dict | None) -> tuple[list[dict], int]:
+    """`(open, total)`: what `done` still waits for, off a composite's `derived` (None without
+    members). Its spec items are never ticked: what is open is what the members have not finished,
+    beside its own ordinary tasks."""
+    still = [t for t in info["tasks"] if not t["checked"]]
+    total = len(info["tasks"]) + sum(1 for i in parse_items(info) if i["spec"])
+    if derived:
+        # A row from below the items says which spec it is: its label is a path nobody wrote.
+        below = [i["label"] for i in derived.get("under", ())]
+        still += [{"id": i["label"], "state": i["status"], "spec": i["spec"],
+                   "text": f"{i['label']} {i['title']}"
+                           + (f" (spec {i['spec']})" if i["label"] in below else "")}
+                  for i in still_open(derived)]
+        total += len(below)
+    return still, total
+
+
 def composition_view(info: dict, derived: dict) -> dict:
     """The derived block a composite's status carries: level, progress, waves, members, the
     held items with their reasons, and the critical path. Pure projection of `derived`. A
     malformed line of the composite counts in the total and is named in `malformedTasks`."""
-    items = derived["items"]
-    done = sum(1 for i in items if i["status"] == "done")
+    items, under = derived["items"], derived.get("under", [])
+    counted = [i for i in (*items, *under) if not closed_past(i)]
+    done = sum(1 for i in counted if i["status"] == "done")
     blocked = [{**_row(i), "reasons": [t["reason"] or t["text"] for t in i["member"]["tasks"]
                                        if t["blocked"]] + malformed_lines(i["member"])
-                if i["member"] else []}
-               for i in items if i["status"] in HELD]
-    for b, i in zip(blocked, [i for i in items if i["status"] in HELD]):
-        if i["status"] == "unreadable":
+                + [f"blocked: {why}" for why in [open_block(i["member"])] if why is not None]
+                if i["member"] else [i["why"]] if "why" in i else []}
+               for i in counted if i["status"] in HELD]
+    for b, i in zip(blocked, [i for i in counted if i["status"] in HELD]):
+        if "why" in i and i["status"] == "unreadable":
+            b["reasons"] = [i["why"]]
+        elif i["status"] == "unreadable":
             b["reasons"] = [f"the store of {split_ref(i['spec'])[0]} could not be read"]
         elif i["status"] == "unmerged":
             b["reasons"] = [f"PR #{pr_number(i['member'])} is {i['prState']}"]
@@ -604,11 +637,37 @@ def composition_view(info: dict, derived: dict) -> dict:
             b["reasons"] = [unreadable_reason(i["member"], "branch", "merge", "pr")
                             or f"PR #{pr_number(i['member'])} state could not be read"]
     return {"level": presentation_level(info),
-            "progress": {"done": done, "total": len(items) + len(info.get("malformed") or []), "blocked": len(blocked),
+            "progress": {"done": done, "total": len(counted) + len(info.get("malformed") or []), "blocked": len(blocked),
                          "ready": len(derived["ready"])},
             "groups": derived["groups"], "items": [_row(i) for i in items],
             "blocked": blocked, "criticalPath": derived["criticalPath"],
+            **({"under": [_row(i) for i in under]} if under else {}),
             "cycle": derived["cycle"], **malformed_field(info)}
+
+
+class _Held:
+    """A backend answering the specs already read, so a composite and its totals read once."""
+
+    def __init__(self, backend, infos: dict):
+        self._backend, self._infos = backend, infos
+
+    def __getattr__(self, name):
+        return getattr(self._backend, name)
+
+    def read_specs(self, spec_ids: list) -> dict:
+        unread = [i for i in spec_ids if str(i) not in self._infos]
+        got = self._backend.read_specs(unread) if unread else {}
+        return {**got, **{str(i): self._infos[str(i)] for i in spec_ids if str(i) in self._infos}}
+
+
+def _epic_effort(backend, infos: dict, epic_id: str, root: str) -> dict:
+    """The effort totals over the stories of the composite's scope, the one `forecast --epic`
+    and a project that links it walk."""
+    from quenching.specs.commands.effort import scope_effort
+    from quenching.specs.milestone_scope import ScopeIndex
+    index = ScopeIndex(infos, load_config(root))
+    scope = index.of_epic(epic_id)
+    return scope_effort(backend, infos, [k for k in scope if index.is_story(k)])[0]
 
 
 def cmd_epic_status(args, root: str, out: Emitter) -> int:
@@ -616,13 +675,23 @@ def cmd_epic_status(args, root: str, out: Emitter) -> int:
     backend, err = open_backend(root)
     if err:
         return out.emit_err(args.json, err)
-    info, d, code = load_epic(backend, args.epic, args, out, root)
+    # Asked for: the whole store is read, once, and its history replayed.
+    infos = None
+    if getattr(args, "effort", False):
+        from quenching.specs.milestone_scope import read_infos
+        infos = read_infos(backend)
+    info, d, code = load_epic(_Held(backend, infos) if infos else backend, args.epic, args, out,
+                              root)
     if code is not None:
         return code
+    from quenching.specs.commands.steps import unheld
+    d = {**d, "ready": unheld(backend, root, d["ready"])[0]}
     view = composition_view(info, d)
     blocked = view["blocked"]
+    total = _epic_effort(backend, infos, str(info["id"]), root) if infos else None
     obj = {"ok": True, **front_fields(root), "id": info["id"],
-           "title": info["frontmatter"].get("title", ""), "phase": info["phase"], **view}
+           "title": info["frontmatter"].get("title", ""), "phase": info["phase"], **view,
+           **({"effort": total} if total else {})}
     if args.json:
         name = getattr(args, "contract", None)
         print(json.dumps(envelope(obj, "epic", name) if name in CONTRACTS else obj, indent=2,
@@ -639,6 +708,9 @@ def cmd_epic_status(args, root: str, out: Emitter) -> int:
         print(f"  [{b['status']}] {b['label']} spec {b['spec']}: {'; '.join(b['reasons'])}")
     for line in malformed_lines(info):
         print(f"  {line}")
+    if total:
+        from quenching.specs.effort import totals_text
+        print(totals_text(total))
     if d["cycle"]:
         print(f"  cycle: {' -> '.join(d['cycle'])}")
     elif d["criticalPath"]:
@@ -646,11 +718,17 @@ def cmd_epic_status(args, root: str, out: Emitter) -> int:
     return 0
 
 
+# Why a feature's member that cannot run now was left out.
+LEFT_OUT = {"not-ready": "needs-design", "waiting": "waiting", "unmerged": "waiting"}
+
+
 def cmd_next_epic(args, root: str, out: Emitter) -> int:
-    """`next --epic <id> [--limit N] [--offset N]` — the ready set: dependencies done, member approved or
-    ready, not blocked. In-flight members first, then the human's priority, then wave order."""
-    from quenching.specs.commands.next import _priority_rank   # next and read import this module
-    from quenching.specs.commands.read import _window
+    """`next --epic <id> [--limit N] [--offset N]` — the ready set of a composite.
+
+    A feature (any composite that declares no level): dependencies done, member approved or ready,
+    not blocked; in-flight members first, then item order (wave, position). A declared epic
+    answers the run set of `runset` instead. Both name what they left out and why."""
+    from quenching.specs.commands.read import _window   # next and read import this module
     limit = getattr(args, "limit", None)
     if limit is not None and limit < 1:
         return _refuse(out, args, "sp-bad-limit", "--limit takes a positive number")
@@ -660,27 +738,72 @@ def cmd_next_epic(args, root: str, out: Emitter) -> int:
     info, d, code = load_epic(backend, args.epic, args, out, root)
     if code is not None:
         return code
+    if is_declared_epic(info):
+        from quenching.specs.commands import runset
+        built = runset.epic_set(backend, str(info["id"]), load_config(root), root,
+                                getattr(args, "autonomous", False))
+        from quenching.specs.commands.steps import unread_note
+        head = {"spec": info["id"], "level": "epic", **unread_note(backend, args.json)}
+        return runset.emit(args, out, head, built, bool(d["items"]))
     order = {i["label"]: n for n, i in enumerate(d["items"])}
     # Under declared autonomy a member the worker will develop first is eligible too.
     develop = [i for i in d["items"]
                if i["status"] == "not-ready" and not is_declared_epic(i["member"])] \
         if getattr(args, "autonomous", False) else []
-    ready = sorted(d["ready"] + develop, key=lambda i: (
-        i["status"] != "in-progress", _priority_rank(i["member"]["frontmatter"].get("priority"))[0],
-        i["group"], order[i["label"]]))
+    from quenching.specs.commands.steps import holding_waits, unread_note, waits_by_spec
+    named = waits_by_spec(backend, {str(i["spec"]): i["member"] for i in d["items"] if i["member"]})
+    waits = holding_waits(root, named)
+    # Its own open block holds every member; else the one of a composite that reaches the member.
+    from quenching.specs.commands import runset
+    from quenching.specs.milestone_scope import ScopeIndex, read_infos
+    index = ScopeIndex(read_infos(backend), load_config(root))
+    above = runset.block_holders(index)
+    own = str(info["id"]) if open_block(info) is not None else None
+    asked = {}     # label -> (the composite that asks, its reason)
+    for i in d["items"]:
+        holder = own or above.get(str(i["spec"]))
+        if holder is not None:
+            asked[i["label"]] = (holder, open_block(info if own else index.infos[holder]))
+    ready = sorted((i for i in d["ready"] + develop
+                    if i["label"] not in asked and str(i["spec"]) not in waits), key=lambda i: (
+        i["status"] != "in-progress", i["group"], order[i["label"]]))
+    taken = {i["label"] for i in ready}
+    left_out = [{"spec": i["spec"], "label": i["label"], "title": i["title"],
+                 "reason": "waiting" if str(i["spec"]) in waits
+                 else "blocked" if i["label"] in asked
+                 else LEFT_OUT.get(i["status"], "blocked"), "waitingOn": i["waitingOn"],
+                 **({"why": f"blocked: {asked[i['label']][1]} — once answered: "
+                            f"`{unblock_command(asked[i['label']][0])}`"}
+                    if i["label"] in asked else {}),
+                 **({"waitsFor": waits[str(i["spec"])]} if str(i["spec"]) in waits else {})}
+                for i in still_open(d) if i["label"] not in taken]
+    dropped = {i["label"] for i in d["items"] if given_up(i)}
+    for row in left_out:
+        if gone := [label for label in row["waitingOn"] if label in dropped]:
+            row["abandoned"] = gone
+            row["exit"] = (f"{', '.join(gone)} was abandoned: remove it from the `after:` of "
+                           f"{row['label']}, or wait on the item that replaced it")
     shown, page = _window(ready, args)
     rows = [{**_row(i), "executing": i["status"] == "in-progress",
              "needsDevelop": i["status"] == "not-ready",
-             "priority": i["member"]["frontmatter"].get("priority") or None} for i in shown]
+             "priority": i["member"]["frontmatter"].get("priority") or None,
+             **({"waitsFor": named[str(i["spec"])]} if str(i["spec"]) in named else {})}
+            for i in shown]
     unread = malformed_lines(info)
-    left = sum(1 for i in d["items"] if i["status"] != "done") + len(unread)
+    left = len(still_open(d)) + len(unread)
     obj = {"ok": True, "spec": info["id"], "level": presentation_level(info),
            "count": len(rows), "readyTotal": len(ready), **page,
            "remaining": left, "finished": not left and bool(d["items"]),
-           "cycle": d["cycle"], "ready": rows, **malformed_field(info)}
+           "cycle": d["cycle"], "ready": rows, "leftOut": left_out, **malformed_field(info),
+           **unread_note(backend, args.json)}
     if args.json:
         print(json.dumps(obj, indent=2, ensure_ascii=False))
         return 0
+    for row in left_out:
+        print(f"  left out {row['label']:<5} spec {row['spec']}: {row['reason']}"
+              + "".join(f" for {s['name']}" for s in row.get("waitsFor", ()))
+              + (f" — {row['why'].removeprefix(row['reason'] + ': ')}" if "why" in row else "")
+              + (f" — {row['exit']}" if "exit" in row else ""))
     if not ready:
         print(f"spec {info['id']}: nothing ready — {left} item(s) remaining"
               if left else f"spec {info['id']}: every item is done")

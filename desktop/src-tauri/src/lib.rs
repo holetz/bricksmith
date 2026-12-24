@@ -68,6 +68,8 @@ struct Reading {
 struct Snapshot {
     state: TrayState,
     label: String,
+    /// The count when critical, `3+` when a panel is missing.
+    title: Option<String>,
     summary: Option<Summary>,
     error: Option<String>,
     at: Option<u64>,
@@ -93,11 +95,12 @@ fn shell_mode(mode: tauri::State<'_, Mode>) -> Mode {
 fn tray_snapshot(app: AppHandle) -> Snapshot {
     let monitor = app.state::<Arc<Monitor>>();
     let reading = monitor.last.lock().map(|r| r.clone()).unwrap_or_default();
-    let tray_state = state::tray_state(reading.summary.as_ref());
+    let summary = reading.summary.as_ref();
     let mode = app.state::<Mode>();
     Snapshot {
-        state: tray_state,
-        label: state::label(tray_state),
+        state: state::tray_state(summary),
+        label: state::label(summary),
+        title: state::title(summary),
         summary: reading.summary,
         error: reading.error,
         at: reading.at,
@@ -194,9 +197,8 @@ fn redraw(app: &AppHandle) {
         .lock()
         .map(|r| r.clone())
         .unwrap_or_default();
-    let tray_state = state::tray_state(reading.summary.as_ref());
-    let panels = reading
-        .summary
+    let summary = reading.summary;
+    let panels = summary
         .as_ref()
         .map(|s| s.panels.clone())
         .unwrap_or_default();
@@ -204,7 +206,7 @@ fn redraw(app: &AppHandle) {
     let muted = is_muted(app);
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
-        tray::show_state(&handle, tray_state, &project, muted);
+        tray::show_state(&handle, summary.as_ref(), &project, muted);
         tray::set_screens(&handle, &panels);
     });
 }

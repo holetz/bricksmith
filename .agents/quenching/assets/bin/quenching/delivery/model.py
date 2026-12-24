@@ -46,9 +46,13 @@ class Job:
     active: bool = True
     # Directories an ``actions/download-artifact`` step fills: evidence, not part of the payload.
     downloads: tuple[str, ...] = ()
+    # The file does not say whether the source is there.
+    checkout_unknown: bool = False
 
     def as_dict(self) -> dict[str, Any]:
+        unknown = {"checkoutUnknown": True} if self.checkout_unknown else {}
         return {
+            **unknown,
             "name": self.name,
             "needs": list(self.needs),
             "commands": list(self.commands),
@@ -79,8 +83,16 @@ class Workflow:
     job_details: tuple[Job, ...] = ()
     permissions: tuple[str, ...] = ()
     permission_grants: tuple[str, ...] = ()
+    # The stage and job names its templates declare: evidence for a `needs`, not part of the payload.
+    included: tuple[str, ...] = ()
+    unread_templates: tuple[str, ...] = ()
+    # Files whose `${{ }}` path may include this one: it may be only a template.
+    maybe_template_of: tuple[str, ...] = ()
 
     def as_dict(self) -> dict[str, Any]:
+        unread = {"unreadTemplates": list(self.unread_templates)} if self.unread_templates else {}
+        if self.maybe_template_of:
+            unread["mayBeTemplateOf"] = list(self.maybe_template_of)
         return {
             "path": self.path,
             "provider": self.provider,
@@ -92,6 +104,7 @@ class Workflow:
             "jobDetails": [job.as_dict() for job in self.job_details],
             "permissions": list(self.permissions),
             "permissionGrants": list(self.permission_grants),
+            **unread,
         }
 
 

@@ -24,7 +24,7 @@ survived its own rename in a concept written by another spec (11/11/2026). A gre
 folders the diff touched is not proof of the corpus.
 
 Present the findings. Fixes go in as commits on the branch, before the merge, with the subject
-`<branch>: conclude review: <what>`, or `<type>(<scope>): conclude review: <what>` where `commitSubject` declares the semantic form: the spec-verifier's check 4 reads a path only these commits
+`<type>(<scope>): conclude review: <what>` on a typed branch (not `plan/`) under a semantic `commitSubject`, else `<branch>: conclude review: <what>`: the spec-verifier's check 4 reads a path only these commits
 touched as the conclude's, never as a task's out-of-scope diff. Then stamp
 the record — `specs_write(verb="record", spec=<id>, name="reviewed", fields={"date": "<today>"})`, never by editing the
 frontmatter.

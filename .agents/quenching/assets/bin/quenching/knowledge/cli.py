@@ -37,7 +37,7 @@ from pathlib import Path
 
 from quenching.common.frontmatter import parse_frontmatter
 from quenching.common.io import keep_eol
-from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse
+from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse, shell_line
 from quenching.common.version import VERSION
 from quenching.controls.evaluate import owner_controls, summary_line
 from quenching.knowledge.config import ConfigError, _load_config, _project_dir
@@ -286,7 +286,7 @@ def _snippet_stale(target: str, bundle: str) -> list[tuple[str, str, str, str]]:
             not payload["terms"] and "\n*[" not in snippet):
         return []
     return [("ERROR", DEFAULT_SNIPPET, stale[0]["code"],
-             f"{stale[0]['message']}; run `cq knowledge project {bundle} --write`")]
+             f"{stale[0]['message']}; run `{shell_line(['cq', 'knowledge', 'project', bundle, '--write'])}`")]
 
 
 def run_cli(argv: list[str]) -> int:

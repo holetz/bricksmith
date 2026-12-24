@@ -27,6 +27,8 @@ src/bricksmith/features/_jars/
 .tools/
 # The quenching CLI's local cache, written by every `cq` run
 .quenching/
+# Worktree slots kept inside the checkout: git skips them through info/exclude, but hatch reads only this file
+/.worktrees/
 
 # Local-only files: credentials and notes that must never be committed
 .env

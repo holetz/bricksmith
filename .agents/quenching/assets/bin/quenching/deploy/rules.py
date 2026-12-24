@@ -75,6 +75,23 @@ def _git_block(document) -> dict:
     return git if isinstance(git, dict) else {}
 
 
+def config_error(target: Path) -> tuple[str, str] | None:
+    """`(file, why)` when the configuration the rules are built from exists and cannot be read,
+    which would empty every rule built from it; None when it reads or there is none."""
+    for name in CONFIGS:
+        path = target / name
+        if not path.is_file():
+            continue
+        try:
+            document = json.loads(path.read_text(encoding="utf-8-sig"))
+        except json.JSONDecodeError as exc:
+            return name, f"not valid JSON at line {exc.lineno}, column {exc.colno}: {exc.msg}"
+        except (OSError, UnicodeError) as exc:
+            return name, f"cannot be read: {exc}"
+        return None if isinstance(document, dict) else (name, "the root must be an object")
+    return None
+
+
 def git_settings(target: Path, seed: str | None = None) -> dict:
     """The `shared.git` keys the bodies judge, from the first configuration file that exists (the
     legacy home wins); the seed this deploy writes stands for a file that is still absent. An

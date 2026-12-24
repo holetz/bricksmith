@@ -30,7 +30,7 @@ from quenching.proof.model import (
 # pytest's default `norecursedirs` (plus tool caches): the test walk skips these at any depth.
 _SKIP_DIRS = frozenset({
     ".git", ".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__",
-    ".tox", ".venv", "venv", "node_modules", "build", "dist", ".eggs",
+    ".tox", ".venv", "venv", "node_modules", "build", "dist", ".eggs", ".worktrees",
 })
 # Dependency folders pytest does not skip: never a top-level surface, but not skipped deeper.
 _SURFACE_SKIP_TOP = _SKIP_DIRS | {"vendor"}

@@ -17,6 +17,7 @@ class States(Panel):
     id = "states"
     title = "States"
     section = "support"
+    of_portal = True
     order = 30
     icon = "panel"
     screen = Path(__file__).parent.parent / "static" / "screens" / "states.js"

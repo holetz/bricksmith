@@ -59,6 +59,8 @@ export const press = () => `${Date.now().toString(36)}-${++presses}-${Math.rando
 // The refresh a person asked for in the shell: its tick and its press.
 const asked = { tick: 0, id: "" };
 export function askAgain(tick) { asked.tick = tick; asked.id = press(); }
+// The press behind the move to this tick, or undefined when the periodic refresh moved it.
+export const pressOf = (tick) => (tick === asked.tick ? asked.id : undefined);
 // The tick of that last press: a resource given it reloads when a person asks, and not on the periodic refresh.
 export const askedTick = () => asked.tick;
 // Whether a person asked for the refresh `tick`; the periodic one is nobody's.
@@ -98,27 +100,29 @@ export async function api(path, { method = "GET", body, again } = {}) {
 // One resource: loads when `path` changes, reloads silently when `tick` moves and keeps its data on screen meanwhile.
 // `reload` may be answered from the server's cache; `again` is a person's "Read again" and never is.
 export function useResource(path, tick) {
-  const [state, setState] = useState({ data: null, error: null, loading: Boolean(path) });
+  const [state, setState] = useState({ path, data: null, error: null, loading: Boolean(path) });
   const seq = useRef(0);
   const seen = useRef(tick);
   const load = useCallback(async (silent, again) => {
     if (!path) return;
     const mine = ++seq.current;
-    if (!silent) setState({ data: null, error: null, loading: true });
+    if (!silent) setState({ path, data: null, error: null, loading: true });
     try {
       const data = await api(path, { again });
-      if (mine === seq.current) setState({ data, error: null, loading: false });
+      if (mine === seq.current) setState({ path, data, error: null, loading: false });
     } catch (error) {
-      if (mine === seq.current) setState((old) => ({ data: silent ? old.data : null, error, loading: false }));
+      if (mine === seq.current) setState((old) => ({ path, data: silent ? old.data : null, error, loading: false }));
     }
   }, [path]);
   useEffect(() => { load(false); }, [path]);
   useEffect(() => {
     const moved = seen.current !== tick; // a screen opened after the press reads as usual
     seen.current = tick;
-    if (tick) load(true, moved && tick === asked.tick ? asked.id : undefined);
+    if (tick) load(true, moved ? pressOf(tick) : undefined);
   }, [tick]);
-  return { ...state, reload: () => load(true), again: () => load(true, press()) };
+  // an answer belongs to the path it was asked for: until the new one arrives there is none
+  const now = state.path === path ? state : { data: null, error: null, loading: Boolean(path) };
+  return { ...now, reload: () => load(true), again: () => load(true, press()) };
 }
 
 // While the panel list holds a summary the server has not computed yet ("pending"), re-read it silently every
@@ -509,6 +513,42 @@ export function atLeast(n, partial) {
   if (!partial) return n;
   return n ? `at least ${n}` : null;
 }
+
+const LATE = "the last read failed";
+
+// What waits for a person, in one answer: the bell, its badge, its menu and Home's line, queue and footer take their words
+// from here, so they name the same panels and the same count. `panels` carry their summaries, `inbox` is the resource of
+// `/api/inbox` (null while nobody reads it) and `trouble` says why the summaries are not the current ones. It returns the
+// count `waiting`, whether it is a floor (`partial`), the panels that could not be read (`unread`) or were read in part
+// (`cut`), the sentence `words` and the badge's `count`.
+export function whatWaits(panels, inbox, trouble = "") {
+  const list = inbox && inbox.data;
+  const unread = list ? [...list.unread] : [];
+  const named = (id) => unread.some((u) => u.panel === id);
+  for (const { id, title, summary } of panels) {
+    if (summary.unread && !summary.pending && !named(id)) unread.push({ panel: id, title, reason: summary.reason });
+  }
+  const halves = new Set(list ? list.items.filter((i) => i.kind === "unread").map((i) => i.panel) : []);
+  const cut = panels.filter((p) => (p.summary.partial || halves.has(p.id)) && !named(p.id)).map((p) => ({ panel: p.id, title: p.title }));
+  // the list itself answers for a summary that is still on its way
+  const loading = list ? 0 : panels.filter((p) => p.summary.unread && p.summary.pending).length;
+  const troubles = [...new Set([trouble, inbox && inbox.error ? LATE : ""])].filter(Boolean);
+  const waiting = list ? list.items.length : panels.reduce((n, p) => n + p.summary.waiting, 0);
+  const gaps = Boolean(unread.length || cut.length || (troubles.length && panels.length));
+  const partial = Boolean(gaps || loading || troubles.length);
+  const words = [
+    waiting ? `${atLeast(plural(waiting, "item"), partial)} waiting` : "",
+    unread.length ? `${plural(unread.length, "panel")} could not be read` : "",
+    cut.length ? `${plural(cut.length, "panel")} read in part` : "",
+    loading ? `${plural(loading, "panel")} still loading` : "",
+    ...troubles,
+  ].filter(Boolean).join(", ") || (list ? "nothing waits" : "nothing waits in the panels' summaries");
+  const count = waiting ? `${waiting > 99 ? 99 : waiting}${partial || waiting > 99 ? "+" : ""}` : gaps ? "?" : "";
+  return { waiting, partial, unread, cut, words, count };
+}
+
+// The panels of `whatWaits` that were read in part: why a count beside it is a floor.
+export const readInPart = (cut) => `Read in part, so more may wait: ${cut.map((c) => c.title).join(", ")}.`;
 
 // The panel's state, where its data comes from and the command that answers the same; the shell adds it to every screen.
 export function ScreenFooter({ panel }) {

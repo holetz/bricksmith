@@ -194,6 +194,12 @@ class Portfolio(Panel):
             self._opened[ctx.project] = open_work_source(ctx.project)
         return self._opened[ctx.project]
 
+    def renew(self, ctx: PortalContext) -> None:
+        """Drop the launcher's answers, so what is read next comes from the store."""
+        from bricksmith.portal.work.factory import forget  # noqa: PLC0415 - loaded where used
+
+        forget(self._source or self._opened.get(ctx.project))
+
     def available(self, ctx: PortalContext) -> str | None:
         """Return why no work source can open: neither a launcher nor a store branch."""
         if self._source is not None:
@@ -324,7 +330,7 @@ class Portfolio(Panel):
             r["health"]["key"] == "late" or (r["past_target"] and r["health"]["key"] != "done") for r in found["rows"]
         )
         state = "attention" if worse else "unknown" if partial else "ok"
-        return Summary(state, risk, " · ".join(p for p in parts if p), self.source)
+        return Summary(state, risk, " · ".join(p for p in parts if p), self.source, partial=partial)
 
     # -- reads --------------------------------------------------------------------------
 

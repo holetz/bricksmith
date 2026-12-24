@@ -19,6 +19,7 @@ chosen key to step 5's `--subject`. Keep the one-line reason it was chosen for s
 **A declared `workItemTypes`:** read each key's `description` — the same prompt material a
 `tagCatalog` value already is — judge which entry the input best fits, or fall back to a declared
 `default`, and carry the chosen key to step 5's `--type`. Keep the one-line reason for step 6.
+`epic` is a level and never proposed.
 
 **A declared `tagCatalog`:** read each tag's description — prompt material — and resolve zero or
 more that fit the input. A tag outside the declared catalog is never chosen. Carry

@@ -27,10 +27,9 @@ from pathlib import Path
 from quenching.common.config import GitFlowRefusal
 from quenching.common.git import _git_run, status_lines
 from quenching.common.io import write_text
-from quenching.common.leak import normalize_paths
+from quenching.common.leak import normalize_paths, take_masked
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.base import BackendRefusal
-from quenching.specs.commands.find import find_match
 from quenching.specs.commands.output import Emitter, display_locator
 
 CQ = ".agents/quenching/bin/cq"
@@ -118,14 +117,17 @@ def inflight(root: str) -> dict:
             "worktrees": others}
 
 
-def _spec_for(backend, branch: str | None) -> int | str | None:
+def _spec_for(backend, branch: str | None) -> tuple[int | str | None, str | None]:
+    """`(spec id, why)`: the spec that owns `branch`, and the refusal when the store could not be
+    read to find it."""
     if backend is None or not branch:
-        return None
+        return None, None
     try:
-        hit = find_match(backend, branch=branch, commit_subject=None, pr=None)
-    except BackendRefusal:
-        return None
-    return hit["info"]["id"] if hit else None
+        from quenching.specs.commands.find import find_match   # lazy: every `specs` call imports this module
+        hit = find_match(backend, branch=branch)
+    except BackendRefusal as refusal:
+        return None, f"the spec of branch '{branch}' could not be read: {refusal.err.get('message')}"
+    return (hit["info"]["id"] if hit else None), None
 
 
 def _texts(content) -> list[str]:
@@ -243,13 +245,15 @@ def _facts(args, root: str, out: Emitter) -> int:
         facts = transcript_facts(path, root)
     backend, _err = open_backend(root)
     branch = _branch(root)
-    spec = _spec_for(backend, branch)
+    spec, spec_unread = _spec_for(backend, branch)
     obj = {"ok": True, "transcript": str(path), "resolvedBy": how, "branch": branch, "spec": spec,
+           **({"specUnread": spec_unread} if spec_unread else {}),
            **facts, "inFlight": (live := inflight(root))}
     state = [f"in flight: {len(live['dirty'])} uncommitted, {live['ahead']} unsent "
              f"({live['upstream'] or 'no upstream'}), {live['stashes']} stash, "
              f"{len(live['worktrees'])} other worktrees"]
-    human = "\n".join([f"branch: {branch or '-'}", f"spec: {spec if spec is not None else '-'}", *state,
+    human = "\n".join([f"branch: {branch or '-'}", f"spec: {spec if spec is not None else '-'}",
+                       *([f"warning: {spec_unread}"] if spec_unread else []), *state,
                        "files modified:", *[f"  {f}" for f in facts["filesModified"] or ["none"]],
                        "commits:", *[f"  {c}" for c in facts["commits"] or ["none"]],
                        f"last user message: {(facts['lastUserMessage'] or '-')[:200]}"])
@@ -317,9 +321,9 @@ def _write(args, root: str, out: Emitter) -> int:
     if err:
         return out.emit_err(args.json, err)
     raw_spec = (args.spec or "").strip()
-    spec = (int(raw_spec) if raw_spec.isdigit() else raw_spec) if raw_spec \
+    spec, spec_unread = (int(raw_spec) if raw_spec.isdigit() else raw_spec, None) if raw_spec \
         else _spec_for(backend, _branch(root))
-    local, sent, reason = backend is None, False, None
+    local, sent, reason, message = backend is None, False, None, None
     locator = None
     if backend is not None:
         try:
@@ -334,10 +338,11 @@ def _write(args, root: str, out: Emitter) -> int:
         except BackendRefusal as refusal:
             if refusal.err.get("code") not in FALLBACK_CODES:
                 raise
-            local, reason = True, refusal.err.get("code")
+            local, reason, message = True, refusal.err.get("code"), refusal.err.get("message")
     else:
         reason = "sp-artifact-no-store"
     if local:
+        take_masked()     # the work area takes the text as it is, whatever the store would mask
         locator = _write_local(root, name, text)
         command = None
     else:
@@ -349,9 +354,14 @@ def _write(args, root: str, out: Emitter) -> int:
                 sent = True
             except BackendRefusal as refusal:
                 reason = refusal.err.get("code")
+                message = f"{refusal.err.get('message')} — send it with `{CQ} specs push`"
     shown = direction(lang, locator, command, spec, sent, local)
+    said = [s for s in (message, spec_unread) if s]
+    if said:
+        shown["block"] = "\n\n".join([shown["block"], *said])
     obj = {"ok": True, "spec": spec, "name": name, "locator": locator, "read": command,
-           "sent": sent, "local": local, "reason": reason, **shown}
+           "sent": sent, "local": local, "reason": reason, "message": message, **shown,
+           **({"specUnread": spec_unread} if spec_unread else {})}
     out.emit(args.json, obj, shown["block"])
     return 0
 

@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.portal import models
-from bricksmith.portal.panel import Action, Panel, Summary
+from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -48,12 +48,14 @@ def _build_sdk_registry(ctx: PortalContext) -> Registry:
 def _monitoring_states(ctx: PortalContext) -> dict[str, str] | None:
     """Return the model-monitoring state per model, or ``None`` when monitoring is not configured.
 
-    A monitoring read that fails answers no state at all, so every model reads ``unknown`` and none is hidden.
+    A monitoring read that fails or a wrong monitoring table answers no state at all, so every model reads ``unknown``
+    and none is hidden.
     """
     from bricksmith.portal import monitoring  # noqa: PLC0415 - kept off the import path of the root
 
-    if monitoring.unavailable(ctx.config, on_behalf_of_ok=ctx.token is not None) is not None:
-        return None
+    reason = monitoring.unavailable(ctx.config, on_behalf_of_ok=ctx.token is not None)
+    if reason is not None:
+        return {} if isinstance(reason, WrongSetting) else None
     try:
         return models.monitoring_states(monitoring.entities("model", monitoring.operations(ctx, "model").status()))
     except Exception:  # noqa: BLE001 - monitoring being down never hides the registry

@@ -386,6 +386,31 @@ def test_an_epic_that_could_not_be_read_leaves_the_portfolio_unknown(portal_port
         assert [isinstance(a, Partial) for a in answers] == [partial, partial]
 
 
+class Unseen(Calm):
+    """The store with one member whose state the launcher could not look up."""
+
+    def epic(self, spec_id: str) -> Epic:
+        found = super().epic(spec_id)
+        return replace(found, members=(*found.members[:3], replace(found.members[3], status="missing")))
+
+
+class Undated(Calm):
+    """The store when the schedule does not answer."""
+
+    def schedule(self) -> Schedule:
+        return Schedule(unread="dates could not be read")
+
+
+def test_a_count_over_a_part_of_the_portfolio_is_a_floor_for_the_bell(portal_portfolio_ctx: PortalContext) -> None:
+    calm = _garden("2026-03-31", "2026-02-10", "2026-02-10", "2026-02-10", "2026-02-10")
+    for work in (Calm(calm, broken=True), Unseen(calm), Undated(calm)):
+        summary = panel_over(work).summary(portal_portfolio_ctx)
+        found = (summary.state, summary.waiting, summary.partial, summary.unset)
+        assert found == ("unknown", 0, True, False), type(work).__name__
+    whole = panel_over(Calm(calm)).summary(portal_portfolio_ctx)
+    assert (whole.state, whole.partial, whole.unset) == ("ok", False, False)
+
+
 def test_summary_counts_members_at_risk(portal_portfolio_ctx: PortalContext) -> None:
     summary = panel_over(FakeWork()).summary(portal_portfolio_ctx)
     assert (summary.state, summary.waiting) == ("attention", 1)

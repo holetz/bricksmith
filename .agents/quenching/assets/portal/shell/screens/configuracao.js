@@ -26,7 +26,7 @@ function LogoPreview({ stamp }) {
     : html`<img src=${"/brand/logo?v=" + encodeURIComponent(stamp)} loading="lazy" alt="A logo em vigor sobre o fundo do topo" onError=${() => setBroken(stamp)} />`}</div>`;
 }
 
-function Editor({ panel, row, got, onWritten }) {
+function Editor({ panel, row, got, onWritten, onStale }) {
   const layers = row.scope === "project" ? ["project"] : ["project", "local"];
   const [layer, setLayer] = useState(layers[0]);
   const [text, setText] = useState(got && got.value !== undefined && got.value !== null ? fmt(got.value) : "");
@@ -44,7 +44,7 @@ function Editor({ panel, row, got, onWritten }) {
     try {
       const r = await api(path, { method: "POST", body: body(action) });
       if (!r.changed) { setMessage("Nada a mudar nesta camada."); return; }
-      setPending(body(action));
+      setPending({ ...body(action), expected: r.previous });
       setMessage(`${r.action === "unset" ? "Remover" : "Gravar"} ${r.key} em ${r.path}: ${fmt(r.previous)} → ${r.action === "unset" ? "valor da camada abaixo" : fmt(r.value)}. Nada foi escrito ainda.`);
     } catch (e) { setMessage(refusal(e)); }
   };
@@ -55,7 +55,7 @@ function Editor({ panel, row, got, onWritten }) {
       const r = await api(path, { method: "POST", body: { ...sent, confirm: true } });
       setMessage(`Gravado em ${r.path}. Confira o diff no git antes de commitar.`);
       onWritten(`${r.key} atualizada; o valor em vigor já está na lista.`);
-    } catch (e) { setMessage(refusal(e)); }
+    } catch (e) { setMessage(refusal(e)); if (e.status === 409) onStale(); }
   };
 
   let input;
@@ -79,7 +79,7 @@ function Editor({ panel, row, got, onWritten }) {
   </div>`;
 }
 
-function KeyRow({ panel, row, got, canWrite, onWritten }) {
+function KeyRow({ panel, row, got, canWrite, onWritten, onStale }) {
   const copy = (row.copy && (row.copy["pt-BR"] || row.copy.en)) || { title: "", summary: "" };
   const source = got ? got.source : "default";
   return html`<li class="cfg-row" data-key=${row.key}>
@@ -88,7 +88,7 @@ function KeyRow({ panel, row, got, canWrite, onWritten }) {
     <p class="meta">${copy.summary}</p>
     <p class="meta">Em vigor: ${fmt(got ? got.value : row.default)} · origem: ${SOURCES[source] || source} · padrão: ${fmt(row.default)}</p>
     ${row.editable && canWrite
-      ? html`<${Editor} panel=${panel} row=${row} got=${got} onWritten=${onWritten} />`
+      ? html`<${Editor} panel=${panel} row=${row} got=${got} onWritten=${onWritten} onStale=${onStale} />`
       : html`<p class="meta">${row.editable ? "Escrita desligada neste servidor." : "Somente leitura."}</p>`}
   </li>`;
 }
@@ -119,7 +119,7 @@ export default function Configuracao({ panel, tick }) {
         return html`<details class="card cfg-cat" open=${Boolean(q)} key=${cat.id}>
           <summary>${(cat.title && (cat.title["pt-BR"] || cat.title.en)) || cat.id} <span class="note">${rows.length}</span></summary>
           <ul class="cfg-list">${rows.map((r) => html`<${KeyRow} key=${r.key} panel=${panel} row=${r}
-            got=${(data.values || {})[r.key]} canWrite=${canWrite} onWritten=${written} />`)}</ul>
+            got=${(data.values || {})[r.key]} canWrite=${canWrite} onWritten=${written} onStale=${schema.reload} />`)}</ul>
         </details>`;
       })}`}<//>
   </section><//>`;

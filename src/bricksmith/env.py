@@ -127,7 +127,7 @@ def auth_settings(context: ExecutionContext) -> dict[str, str]:
 
 def require_profile_defined(profile: str, environ: Mapping[str, str]) -> None:
     """Fail when ``profile`` is absent from the external config file; never fall back to ``DEFAULT``."""
-    path = Path(environ.get("DATABRICKS_CONFIG_FILE") or Path.home() / ".databrickscfg")
+    path = Path(environ.get("DATABRICKS_CONFIG_FILE") or "~/.databrickscfg").expanduser()
     parser = configparser.ConfigParser(default_section="__none__", interpolation=None)
     try:
         parser.read(path, encoding="utf-8")

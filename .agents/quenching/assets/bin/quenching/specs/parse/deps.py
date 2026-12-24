@@ -122,15 +122,25 @@ def _iso(value: date | None) -> str | None:
     return value.isoformat() if value is not None else None
 
 
-def schedule(infos: dict[str, dict], ids: list[str] | None = None) -> dict:
+def schedule(infos: dict[str, dict], ids: list[str] | None = None,
+             steps: dict[str, dict] | None = None, waits: dict[str, list[str]] | None = None) -> dict:
     """Schedule selected specs and their existing dependencies, without inventing dates.
+
+    `steps` are the human steps as documents of the same shape, by node id (`steps.nodes`), and
+    `waits` names the ones each spec waits for: a step is a node with `kind: step` and a spec that
+    waits carries `afterSteps`. With none, nothing of them is in the answer.
 
     By default select open specs with dependencies and their transitive closure. An own
     start wins a date tie; tied dependencies keep their declaration order.
     """
-    deps = {spec: deps_of(info["frontmatter"]) for spec, info in infos.items()}
+    steps, waits = steps or {}, waits or {}
+    declared = {spec: deps_of(info["frontmatter"]) for spec, info in infos.items()}
+    infos = {**infos, **steps}
+    deps = {spec: [*declared.get(spec, []), *(s for s in waits.get(spec, []) if s in steps)]
+            for spec in infos}
     pending = list(ids) if ids is not None else [
-        spec for spec, info in infos.items() if info["phase"] != "archive" and deps[spec]
+        spec for spec, info in infos.items()
+        if info["phase"] != "archive" and (deps[spec] or spec in steps)
     ]
     selected: set[str] = set()
     while pending:
@@ -182,10 +192,13 @@ def schedule(infos: dict[str, dict], ids: list[str] | None = None) -> dict:
                 if earliest is not None and duration is not None else target
         nodes[spec] = {
             "id": spec, "title": fm.get("title") or "", "phase": info["phase"],
-            "start": _iso(start), "target": _iso(target), "end": _iso(end), "dependsOn": deps[spec],
+            "start": _iso(start), "target": _iso(target), "end": _iso(end),
+            "dependsOn": declared.get(spec, []),
             "earliestStart": _iso(earliest), "earliestFinish": _iso(finish),
             "slipDays": max(0, (finish - target).days) if finish and target else 0,
             "critical": False, "drivenBy": driven_by,
+            **({"kind": "step", "step": info["step"]} if spec in steps else {}),
+            **({"afterSteps": waits[spec]} if waits.get(spec) else {}),
         }
         if info["phase"] == "archive":
             finishes[spec] = (end or target) if archived_done else None

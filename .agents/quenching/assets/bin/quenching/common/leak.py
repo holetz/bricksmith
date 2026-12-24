@@ -28,10 +28,12 @@ import os
 import re
 import subprocess
 import sys
+from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 from quenching.common.paths import claude_dashed, claude_legacy_name
+from quenching.common.remote import without_credentials
 
 
 def _load_patterns():
@@ -63,6 +65,49 @@ _SCRATCHPAD = re.compile(
 # A slug starts a path segment, so it never follows a word character, a dot or a dash: for a root
 # home it would otherwise match a `--root` flag or the tail of `temp-root`.
 _SLUG_LEFT = r"(?<![\w.-])"
+
+
+# Secrets a tool may echo back with no URL around them. A message keeps every other word, shas and
+# ids included, so these need a provider prefix or a word that names the value.
+_BARE_TOKENS = {
+    "github": re.compile(r"\b(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]{16,}(?:\.[A-Za-z0-9_-]+)*"),
+    # Each opens with its literal, which the engine skips to: a leading `\b` costs a scan apiece.
+    **{f"live-key-{kind}": re.compile(rf"{kind}k_live_(?<=\b{kind}k_live_)[A-Za-z0-9]{{16,}}")
+       for kind in "sr"},
+    "google-api-key": re.compile(r"AIza(?<=\bAIza)[A-Za-z0-9_-]{35}"),
+    "npm-token": re.compile(r"npm_(?<=\bnpm_)[A-Za-z0-9]{36}"),
+    **{label: GENERIC_PATTERNS[label] for label in (
+        "aws-access-key-id", "anthropic-api-key", "openai-project-key", "slack-token",
+        "gitlab-token")},
+    # Masked in a message, not refused by the gate. A `sk-proj-` slug stays unless a run of 16 has a
+    # digit or both cases.
+    "provider-key": re.compile(
+        r"(?<![\w-])sk-(?:(?:proj|svcacct)-(?=(?:[A-Za-z0-9_-]*[_-])?(?=[A-Za-z0-9]*[0-9]|[a-z0-9]*[A-Z][A-Z0-9]*[a-z]|[A-Z0-9]*[a-z][a-z0-9]*[A-Z])[A-Za-z0-9]{16})[A-Za-z0-9_-]{20,}|[A-Za-z0-9]{32,})"),
+}
+# No two neighbours of a pattern below may take the same blanks: that is quadratic on a run of them.
+_NAMED_SECRETS = (
+    # `Authorization: <scheme> <value>`: the scheme stays.
+    re.compile(r"(?i)(\bauthorization[\"']?\s*:\s*[\"']?(?!see\b)[a-z][\w-]*[ \t]+)[A-Za-z0-9+/_=.~-]{16,}"),
+    # With no scheme the value needs a digit, so a long error name after the colon stays.
+    re.compile(r"(?i)(\bauthorization[\"']?\s*:\s*[\"']?)(?=[a-z+/_=.~-]*[0-9])[a-z0-9+/_=.~-]{16,}"),
+    # `password=<value>` or `password:<value>`; a placeholder (`<...>`, `$VAR`, `{...}`, `***`) stays.
+    re.compile(r"(?i)(password[=:][\"']?)(?![<$*{\"'])[^\s\"'&;]+"),
+    # An Azure DevOps PAT (52 or 84 letters and digits) after `PAT` or `token`.
+    re.compile(r"(?i)(\b(?:[a-z_]*_)?(?:pat|token)\b[\"']?(?:[ \t]+is\b)?(?:[ \t]*[:=])?[ \t]*[\"']?)"
+               r"(?:[a-z0-9]{84}|[a-z0-9]{52})\b"),
+)
+# The whole of a password the patterns above cut at a blank or a quote. Read on the text as it
+# came: run after them, or before them, one match would take the word another needs.
+_QUOTED_PASSWORDS = (
+    # Between quotes, to the closing one or the end of the line. One that opens with a blank and
+    # never closes is the closing quote of `'password='`.
+    re.compile(r"""(?i)(password[=:][ \t]*")(?![<$*{])(?![ \t][^"\n]*$)(?:\\.|[^"\\\n])+""", re.M),
+    re.compile(r"""(?i)(password[=:][ \t]*')(?![<$*{])(?![ \t][^'\n]*$)(?:\\.|[^'\\\n])+""", re.M),
+)
+# After a blank with no quote, the value needs a digit or a symbol, so prose stays.
+_SPACED_PASSWORD = re.compile(
+    r"""(?i)(password[=:][ \t]+)(?![<$*{"'])"""
+    r"""(?=(?:[^\W\d_]|[.,:!?()\[\]-])*(?![^\W\d_])[^.,:!?()\[\]\s"'&;-])[^\s"'&;]+""")
 
 
 class DenylistMissing(Exception):
@@ -108,6 +153,16 @@ def load_denylist(path: Path) -> dict[str, re.Pattern[str]]:
 def _home() -> str:
     home = os.environ.get("HOME", "").rstrip("/\\")
     return home if len(home) > 1 else ""
+
+
+def _homes() -> list[str]:
+    """`$HOME` as given and as the filesystem resolves it, longest first: git and the tools name
+    the real path when the home is reached through a symlink."""
+    home = _home()
+    if not home:
+        return []
+    real = os.path.realpath(home).rstrip("/\\")
+    return sorted({home, real} if len(real) > 1 else {home}, key=len, reverse=True)
 
 
 def _home_slug(home: str) -> str:
@@ -173,7 +228,19 @@ def normalize_paths(text: str, root: str | None = None) -> str:
     """Rewrite the absolute paths that have a known relative form: the scratchpad to
     `<scratchpad>`, the repository root to a relative path, the home directory to `~`, and the
     home slug of a Claude Code project directory to `<project>`."""
-    text = _SCRATCHPAD.sub("<scratchpad>", text)
+    return _normalized(text, root)[0]
+
+
+def _normalized(text: str, root: str | None) -> tuple[str, int]:
+    """`normalize_paths` and how many excerpts it replaced."""
+    count = 0
+
+    def rewrite(pattern: str | re.Pattern[str], new: str) -> None:
+        nonlocal text, count
+        text, found = re.subn(pattern, new, text)
+        count += found
+
+    rewrite(_SCRATCHPAD, "<scratchpad>")
     if root:
         # The root as given and as `abspath` spells it (`/r` is `C:\r` on Windows), each with
         # either separator: a Windows path reaches a text as `C:\r\x` or as `C:/r/x`.
@@ -183,13 +250,81 @@ def normalize_paths(text: str, root: str | None = None) -> str:
             if len(top) > 1:
                 tops |= {top, top.replace("\\", "/"), top.replace("/", "\\")}
         for top in sorted(tops, key=len, reverse=True):
-            text = re.sub(re.escape(top) + r"[/\\]", "", text)
-            text = re.sub(re.escape(top) + r"(?![\w./\\-])", ".", text)
-    home = _home()
-    if home:
-        text = re.sub(re.escape(home) + r"(?![\w.-])", "~", text)
-        text = re.sub(_SLUG_LEFT + _home_slug(home) + r"(?:-[^/\s`'\")\]]*)?(?![\w.])", "<project>", text)
-    return text
+            rewrite(re.escape(top) + r"[/\\]", "")
+            rewrite(re.escape(top) + r"(?![\w./\\-])", ".")
+    for home in _homes():
+        rewrite(re.escape(home) + r"(?![\w.-])", "~")
+        rewrite(_SLUG_LEFT + _home_slug(home) + r"(?:-[^/\s`'\")\]]*)?(?![\w.])", "<project>")
+    return text, count
+
+
+# Local paths the store guard replaced, since the last `take_masked`, in the documents as they were
+# stored (text already there and its copies in the history included): excerpts per original line.
+_MASKED: Counter[str] = Counter()
+
+
+def take_masked() -> int:
+    """How many excerpts the store guard replaced in what it stored since the last call, forgetting
+    them."""
+    count = sum(_MASKED.values())
+    _MASKED.clear()
+    return count
+
+
+def secret_mask(text: str) -> tuple[str, bytearray]:
+    """The secrets of `text` that stand outside a URL: `text` with each one filled with `*`, its
+    length kept so a position in it is a position in `text`, and a 1 at each position to hide."""
+    hidden = bytearray(len(text))
+
+    def fill(match: re.Match[str]) -> str:
+        start = match.end(1) if match.re.groups else match.start()
+        hidden[start:match.end()] = b"\1" * (match.end() - start)
+        return match.string[match.start():start] + "*" * (match.end() - start)
+
+    # Every token is read on the text as it came: filling one first takes the start of the next
+    # when the two are glued.
+    chars = list(text)
+    for pattern in _BARE_TOKENS.values():
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            hidden[start:end] = b"\1" * (end - start)
+            chars[start:end] = "*" * (end - start)
+    filled = "".join(chars)
+    for pattern in _NAMED_SECRETS:
+        filled = pattern.sub(fill, filled)
+    for pattern in _QUOTED_PASSWORDS:
+        _quoted(pattern, text, hidden)
+    for match in _SPACED_PASSWORD.finditer(text):
+        fill(match)     # only `hidden` is wanted
+    return filled, hidden
+
+
+def _quoted(pattern: re.Pattern[str], text: str, hidden: bytearray) -> None:
+    """Hide the value of each match of `pattern` whose quote, the last of its first group, opens
+    one. A quote that closes a name quoted before it, as in `'password=' is not set`, opens none."""
+    position, read, inside = 0, 0, False
+    while match := pattern.search(text, position):
+        at = match.end(1) - 1
+        quote = text[at]
+        # Whether a `quote` is open on this line before `at`; an apostrophe after a letter opens none.
+        for index in range(read, at):
+            if text[index] == "\n":
+                inside = False
+            elif text[index] == quote:
+                inside = not inside and (index == 0 or not text[index - 1].isalnum())
+        read = at
+        after = text[at + 1:at + 2]      # a closing quote is followed by a blank or punctuation
+        if inside and (not after or after.isspace() or after in ".,;:!?)]}"):
+            position = match.start() + 1    # what follows may hold a real one
+        else:
+            hidden[match.end(1):match.end()] = b"\1" * (match.end() - match.end(1))
+            # Under a loose quote the next match is still looked for inside this one, as before.
+            position = match.start() + 1 if inside else match.end()
+
+
+def shown_error(text: str) -> str:
+    """A tool's own words as a message may carry them: no credential and no whole home path."""
+    return normalize_paths(without_credentials(text))
 
 
 def guard_text(text: str, root: str | None = None,
@@ -228,6 +363,13 @@ def guard_store_write(text: str, root: str | None, previous: str | None,
     clean, findings = guard_text(text, root, previous)
     if findings:
         raise refusal(store_refusal(findings))
+    if clean != text:
+        found = Counter()
+        for line in text.split("\n"):
+            found[line] += _normalized(line, root)[1]
+        # The larger count of a line, never the sum: a write retried on a lost swap counts once.
+        for line, count in found.items():
+            _MASKED[line] = max(_MASKED[line], count)
     return clean
 
 

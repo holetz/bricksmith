@@ -12,11 +12,13 @@ read says why. Only the ``plan`` read builds that plan, once per run; every othe
 
 The summary is ``attention`` while a task is stuck (running past twice its expected duration, at least an hour) or a
 run ended in failure in the last 24 hours — each one an inbox item — ``running`` while the latest run runs, ``unknown``
-when a file or a line could not be read (one inbox item says so), else ``ok``.
+when a file or a line could not be read (one inbox item says so), else ``ok``. A project with no logged run and no trace
+file has *no run yet*: the panel is ``unset``, so it does not count in the state of the whole.
 """
 
 from __future__ import annotations
 
+import errno
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -237,6 +239,8 @@ class Runs(Panel):
 
         The log gives its newest :data:`HISTORY` runs and every older one that failed in the last 24 hours.
         """
+        if (project / DEFAULT_PATH).is_dir():  # it is there and cannot be read, which is not "no run"
+            raise IsADirectoryError(errno.EISDIR, "the run log is a folder", str(DEFAULT_PATH))
         log = read_runs(project / DEFAULT_PATH)
         records = log.runs
         entries = [
@@ -245,8 +249,14 @@ class Runs(Panel):
             if n < HISTORY or (r.state == FAILED and self._recent(r.finished or r.started))
         ]
         problems: list[dict[str, str]] = []
-        folder = project / TRACES
-        for file in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        try:
+            files = sorted(f for f in (project / TRACES).iterdir() if f.suffix == ".json")
+        except (FileNotFoundError, NotADirectoryError):
+            files = []
+        except OSError as error:
+            files = []
+            problems.append({"file": TRACES.as_posix(), "error": f"the folder could not be listed: {error.strerror}"})
+        for file in files:
             try:
                 entries.append(Entry(load_trace(file), f"trace {file.name}"))
             except ValidationError as error:
@@ -297,21 +307,25 @@ class Runs(Panel):
         return [e for e in entries if e.state() == FAILED and self._recent(e.ended)]
 
     def summary(self, ctx: PortalContext) -> Summary:
-        """``attention`` for stuck tasks or recent failures, ``running`` while the latest run runs, else ``ok``."""
+        """``attention`` for stuck tasks or recent failures, ``running`` while the latest run runs, else ``ok``.
+
+        With no run and everything read it is ``unset``: there is nothing of this project to judge yet.
+        """
         entries, problems, skipped = self.history(ctx.project)
         unread = _unread(problems, skipped)
         waiting = len(self._items(entries, unread))
+        if not entries and not unread:
+            return Summary("unknown", text="no run yet", source=self.source, unset=True)
         if not entries:
-            state, line = ("unknown", f"no run could be read: {unread}") if unread else ("ok", "no run recorded yet")
-            return Summary(state, waiting, line, self.source)
+            return Summary("unknown", waiting, f"no run could be read: {unread}", self.source, partial=True)
         latest = entries[0]
         line = f"latest {latest.trace.run_id}: {latest.state()} · {_ran(latest)}"
         line += f" · {unread}" if unread else ""
         if waiting > bool(unread):
-            return Summary("attention", waiting, line, self.source)
+            return Summary("attention", waiting, line, self.source, partial=bool(unread))
         if latest.state() == "running":
-            return Summary("running", waiting, line, self.source)
-        return Summary("unknown" if unread else "ok", waiting, line, self.source)
+            return Summary("running", waiting, line, self.source, partial=bool(unread))
+        return Summary("unknown" if unread else "ok", waiting, line, self.source, partial=bool(unread))
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """Return the runs that failed in the last 24 hours, the stuck tasks and one item for what was not read."""

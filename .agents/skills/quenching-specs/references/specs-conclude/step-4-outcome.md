@@ -62,6 +62,21 @@ without repeating it blindly. A failed write stops this step before `## Outcome`
 status, provenance, per-model values or unavailable reason; calibration is future evidence work,
 not an inference this conclude makes.
 
+**Then measure the agent's active build time**, into the `agentTime` record:
+
+```text
+specs_write(verb="agent_time", spec=<id>, write=true)
+```
+
+The verb adds this machine's sessions to what the record holds, never erasing another machine's
+(`replace` is not passed here), attributes them to the spec by its own rule
+(`/docs/standards/workflows/plan-git-record.md` where the repo keeps it); the scope rule above stays
+`buildCost`'s. It writes nothing for a spec with no measurable session: report the `unmeasured` or
+`unavailable` reason and go on, also on a refusal, and never type the record by hand.
+
+**Then the contribution**, for `done` or `abandoned` alike, only when step 1's `status` carries
+`objectives`: run [contribution.md](.agents/skills/quenching-specs/references/specs-conclude/contribution.md), read whole.
+
 `## Outcome` is the archive gate — the post-merge close cannot archive without it, so it is written
 now, while the run still knows what shipped. Draft it, confirm it (under `autonomous`, the `autonomous` answer of this step), write it:
 ```text

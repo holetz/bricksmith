@@ -42,7 +42,22 @@ to the main checkout), and no process has its cwd inside it. Anything missing or
 `preserved` with the blocker named (`holder-not-archived`, `holder-unknown`, `holder-not-a-spec`,
 `holder-recent`, `holder-claimed`, `claims-unreadable`, `foreign-lock`, `base-unresolved`, `unmerged-head`, `dirty`, `ignored-content-unrecognized`,
 `process-in-slot`, `process-lookup-unavailable`, `inspection-failed`).
-`manifest` empty → say so and stop; there is nothing to prune. The `manifest` is the complete list only when `manifestComplete` is `true`, so a candidate that sits in no legacy list (a detached worktree) still keeps the run going. Do not fetch or run `git
+Then read the build folders, which git does not know: `git_read(verb="builds")` lists, for each
+folder `shared.buildDirs` declares, its immediate children with size, last change, `blockers` and
+`notOwned` (what another user, root included, owns). It removes nothing. It contacts no
+remote.
+What the blockers do not see, and the human must know before confirming:
+- only a process's working directory is checked, not the files it holds open;
+- a commit reachable only through the reflog (before an amend, a rebase or a reset) is not kept:
+  an ordinary clone holds such commits, so they would block nearly every folder;
+- "pushed" is what the remote-tracking refs on this machine say; nothing is fetched;
+- a tag on a pushed commit does not block: the commits are safe, the tag's name and message may be lost;
+- a worktree moved by hand, and not locked, reads as deleted: the clone goes and `git` stops working
+  where the worktree now is (`git worktree repair <path>` before listing);
+- regenerable folders (`node_modules`, `.venv`, `.cache` and the like) go with any edit made in them;
+- a change made between the last check and the removal is not seen.
+Where processes or mounts cannot be read (no `/proc`, as on macOS), every entry is kept.
+`manifest` empty and no build entry → say so and stop; there is nothing to prune. The `manifest` is the complete list only when `manifestComplete` is `true`, so a candidate that sits in no legacy list (a detached worktree) still keeps the run going. Do not fetch or run `git
 remote prune` here: if the caller needs newer remote facts, it must fetch explicitly and start a
 fresh cleanup run. The report's `remote` must equal the selected remote. **Done when:** the manifest and the selected remote are in hand.
 
@@ -61,9 +76,10 @@ date, and expand an entry only when it stands alone. A group resolves to the `id
 never to a target discovered later — and every selected item has its exact action available on
 request (`git branch -d <branch>`, `git worktree remove <path>`; `git_external(verb="prune")` runs them).
 
-Put ONE decision sheet ([specs-develop/questions.md](.agents/quenching/references/specs-develop/questions.md) §1) that ends the turn, with four separate decisions:
+Put ONE decision sheet ([specs-develop/questions.md](.agents/quenching/references/specs-develop/questions.md) §1) that ends the turn, with one decision per class that has something to choose:
 **D1**, the local selection of branches; **D2**, the remote selection; **D3**, the worktree
-selection; and **D4**, the archived slots to release. Each lists numbered choices and accepts several in the reply (`D1 1,3`), or `none`:
+selection; **D4**, the archived slots to release; and **D5**, the build paths to
+delete. Each lists numbered choices and accepts several in the reply (`D1 1,3`), or `none`:
 
 - **D1 — local branches:** list the local branch groups and items. Option A (recommended) is the
   `recommended` subset when the report marks one, else `none`; never "all".
@@ -84,12 +100,18 @@ selection; and **D4**, the archived slots to release. Each lists numbered choice
   deletes its merged branch; it never removes the directory. Show `preserved` slots under "kept —
   not removable" with their blockers; never offer them.
 
+- **D5 — build folders:** list, numbered and with its full path, size and last change, each entry
+  with no `blockers`; show the others under "kept — not removable" with their blockers, and each
+  refused folder with its reason. Option A (recommended) is `none`. Say that the deletion cannot be
+  undone, and that what `notOwned` counts stays: this command never uses `sudo`.
+
 A recommendation never authorizes anything. Ask again on an unclear reply. A live `worktrees`
 candidate is eligibility only: it is merged, clean and unlocked, which is not evidence that nobody
 uses it. Ask for the owner's explicit confirmation that each selected worktree is inactive,
 separate from the D3 selection; selecting it in D3 is not that confirmation. Without it, drop that
 worktree. The same holds for each D4 slot: the evidence found no process in it, which is still not
-the owner's word. **Done when:** the D1, D2, D3 and D4 selections are settled, every selected item
+the owner's word. A D5 pick is confirmed by the paths themselves: repeat the full paths and delete only after
+the human says yes to that list. **Done when:** the D1 to D5 selections are settled, every selected item
 has one explicit action, and each selected live worktree or slot has its own inactivity
 confirmation or is dropped.
 
@@ -115,7 +137,9 @@ removed, or its refusal is reported.
 git_external(verb="prune", slot=<path>, expect_tip=<tip>, id=<id>, confirm_inactive=true)
 ```
 The verb re-reads the report and releases only a slot it still lists as a `kind: slot` candidate
-at that tip and id (exit 2 otherwise), through `git_write(verb="worktree_release")` itself. Report each
+at that tip and id (exit 2 otherwise), through `git_write(verb="worktree_release")` itself. A slot
+whose holder is a live session is listed preserved, `holder-live`, with its `spec` and `session`:
+report both and offer no command for it. Report each
 release with the handoff files it moved (`handoff: [{from, to}]`) and whether the branch was
 deleted; a release that stays held (exit 1) is reported with its message and the slot is left
 standing. **Done when:** every chosen slot is released, or its refusal is reported.
@@ -130,14 +154,26 @@ refusal leaves the server branch standing; never retry with another command or i
 local remote-tracking ref. **Done when:** every selected remote branch was deleted, or its refusal
 was reported.
 
+### 5b. Delete the confirmed build paths
+```bash
+cq git builds --delete <path> --delete <path>   # cli: no MCP tool removes files outside the repository
+```
+Pass only the full paths the human confirmed, as the listing printed them. Each is inspected again
+right before its removal; a `refused`, `kept` (not owned by you) or `failed` path is reported as it
+came and never removed by another command. A path under `partial` was only partly removed: say
+that other files in it may already be gone. **Done when:** every confirmed path is removed or its
+refusal is reported, with `freedBytes`.
+
 ### 6. Report
-State what was deleted or released, what was refused (and why), and what was left untouched
-because it was never chosen. Separate local branches, remote branches, worktrees and slots in the
+State what was deleted or released, the space the build paths freed, what was refused (and why),
+and what was left untouched because it was never chosen. Separate local branches, remote branches, worktrees and slots in the
 report, naming every handoff file moved to the main checkout. **Done when:** the three outcome
 classes are named.
 
 ## Invariants
 
+- Never delete a build path the human did not confirm by its full path, never with `sudo`, and
+  never with `rm`: `cq git builds --delete` is the only removal. <!-- cli: flag -->
 - Never prune a branch or worktree `git_read(verb="stale")` did not report.
 - Never offer `keptBranches` or `preserved` manifest entries for pruning: each is listed with the reason it stays.
 - Never offer a worktree with unrecognized ignored content for pruning.

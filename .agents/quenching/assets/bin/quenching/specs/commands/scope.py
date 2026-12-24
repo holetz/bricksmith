@@ -96,6 +96,11 @@ def cmd_scope_field(args, root: str, out: Emitter) -> int:
         return _refuse(args, out, "sp-scope-conflict",
                        "give a value, --infer or --clear — one of them")
 
+    expect = getattr(args, "expect", None)
+    if expect is not None and expect != (spec_scope(info, cfg)[key] or ""):
+        return _refuse(args, out, "sp-team-changed",
+                       "the team changed after it was read; nothing was written", id=info["id"])
+
     if args.value is None and not infer and not clear:
         scope = spec_scope(info, cfg)
         effective = scope[key]

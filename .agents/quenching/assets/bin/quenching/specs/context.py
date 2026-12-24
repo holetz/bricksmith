@@ -25,11 +25,12 @@ CONFIRM = "propose-then-confirm"
 # What a chat may call through the grouped MCP tools: reads at will, writes only after the human
 # confirmed the proposal. Every write goes through the role guard of `cli.main`.
 CHAT_TOOLS = {
-    "read": ["context", "status", "list", "rank", "flow", "forecast", "activity",
-             "milestones", "areas", "people", "teams", "whoami", "roles",
+    "read": ["context", "status", "list", "rank", "waiting", "flow", "forecast", "activity",
+             "milestones", "okrs", "projects", "steps", "notes", "areas", "people", "teams", "whoami", "roles",
              "epic_progress", "section"],
     "write": ["create", "record", "team", "area", "owner", "assignees",
-              "milestone", "service", "due", "discover"],
+              "milestone", "milestone_order", "okr_link", "project_set", "step_set", "service", "due", "effort",
+              "discover", "note", "note_read", "place"],
     "confirm": CONFIRM,
 }
 DEMAND_KEYS = ("rank", "tier", "id", "title", "stage", "classOfService", "due", "wsjf", "team",

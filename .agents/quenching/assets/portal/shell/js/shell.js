@@ -3,7 +3,8 @@
 // "/screens/<id>.js". A atualização ao vivo é polling de "/api/shell" com ETag.
 import {
   html, render, useState, useEffect, useLayoutEffect, useRef, useMemo,
-  useResource, Icon, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter, ago, daysSince, plural,
+  useResource, Icon, StateBadge, Loading, Empty, ErrorState, Offline, ScreenFooter, ago, daysSince, plural, api, changed,
+  refusalText,
 } from "./kit.js";
 
 // Início abre o menu sem título; Suporte fica no pé.
@@ -12,7 +13,7 @@ const FOOT = "settings";
 
 function parse() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
-  return { panel: parts[0] || "", view: parts[1] || "" };
+  return { panel: parts[0] || "", view: parts[1] || "", item: parts[2] || "" };
 }
 const link = (panel, view) => "#/" + [panel, view].filter(Boolean).map(encodeURIComponent).join("/");
 
@@ -21,7 +22,7 @@ function useRoute() {
   useEffect(() => {
     const change = () => setRoute((old) => {
       const now = parse();
-      return now.panel === old.panel && now.view === old.view ? old : now;
+      return now.panel === old.panel && now.view === old.view && now.item === old.item ? old : now;
     });
     window.addEventListener("hashchange", change);
     change(); // um hash que mudou entre o primeiro render e este efeito não disparou evento que ouvimos
@@ -101,7 +102,7 @@ function Nav({ data, active, status }) {
   const capture = data.panels.some((p) => p.writes.includes("capture")) && !data.read_only;
   const groups = data.sections.map((id) => {
     const items = data.panels.filter((p) => p.section === id).flatMap((p) => p.links.map((l, i) => ({
-      ...l, key: `${p.id}/${l.view}`, panel: p.id, waiting: i ? 0 : p.summary.waiting, hot: awaited.has(p.id),
+      ...l, key: `${p.id}/${l.view}`, panel: p.id, waiting: i ? 0 : p.summary.waiting, overlap: i ? 0 : p.summary.overlap || 0, hot: awaited.has(p.id),
       down: p.summary.state === "unknown" && p.summary.reason,
     })));
     return { id, items, open: id === "overview" || !closed.includes(id) || items.some((i) => i.key === active) };
@@ -109,12 +110,12 @@ function Nav({ data, active, status }) {
   const badge = (n, hot) => html`<span class=${"count" + (hot ? " count-hot" : "")} role="img"
     aria-label=${plural(n, "item pede atenção", "itens pedem atenção")}>${n}</span>`;
   const group = (g) => {
-    const sum = g.items.reduce((n, i) => n + i.waiting, 0);
+    const sum = g.items.reduce((n, i) => n + i.waiting - i.overlap, 0);
     return html`<div class="nav-group" data-section=${g.id} key=${g.id}>
       ${g.id === "overview" ? null : html`<button type="button" class="nav-label" aria-expanded=${g.open} onClick=${() => toggle(g.id)}>
         <span>${SECTION_TITLES[g.id] || g.id}</span><span class="nav-fold">${!g.open && sum ? badge(sum, false) : null}
         <${Icon} name="chevron" size=${12} width=${2.4} /></span></button>`}
-      ${g.open ? html`${g.id === "work" && capture ? html`<a class="nav-new" href="#/tarefas/new" data-test="nav-new"><${Icon} name="plus" width=${2.4} />Nova spec</a>` : null}
+      ${g.open ? html`${g.id === "work" && capture ? html`<a class="nav-new" href="#/tarefas/new" data-test="nav-new"><${Icon} name="plus" width=${2.4} />Nova story</a>` : null}
         <ul>${g.items.map((i) => html`<li key=${i.key}><a href=${link(i.panel, i.view)} data-panel=${i.panel} data-view=${i.view}
           aria-current=${i.key === active ? "page" : undefined} title=${i.down ? "Indisponível: " + i.down : undefined}>
           <${Icon} name=${i.icon} /><span class="nav-title">${i.title}</span>${i.down ? html`<span class="nav-down" role="img" aria-label="indisponível">!</span>` : null}
@@ -231,7 +232,7 @@ function Palette({ data, close }) {
 
 const modules = new Map();
 
-function Screen({ panel, view, tick, data }) {
+function Screen({ panel, view, item, tick, data }) {
   const [loaded, setLoaded] = useState({ id: "", component: null, error: null });
   useEffect(() => {
     if (!panel.screen) return undefined;
@@ -255,7 +256,7 @@ function Screen({ panel, view, tick, data }) {
     body = html`<div class="alone"><${ErrorState} error=${"A tela não carregou: " + (loaded.error ? loaded.error.message : "sem export default")} /></div>`;
   } else {
     const Component = loaded.component;
-    body = html`<${Component} panel=${panel} view=${view} tick=${tick} project=${data.project} />`;
+    body = html`<${Component} panel=${panel} view=${view} item=${item} tick=${tick} project=${data.project} />`;
   }
   return html`<article class="screen" data-test="screen" data-panel=${panel.id}>
     ${body}
@@ -277,6 +278,44 @@ function useRouteFocus(route, title, main) {
   return message;
 }
 
+// As escritas que só este clone tem. Enquanto o servidor envia, o shell é lido de novo a cada segundo; o primeiro envio
+// só aparece se demorar; depois, o que falhou ou ficou para trás.
+function Unsent({ state, stamp, main }) {
+  const [error, setError] = useState("");
+  const sending = Boolean(state && state.sending);
+  const shown = Boolean(state && (!state.sending || state.code || state.slow));
+  useEffect(() => {
+    if (!sending) return undefined;
+    const timer = setTimeout(changed, 1000);
+    return () => clearTimeout(timer);
+  }, [sending, stamp]);
+  // o aviso some depois de "Tentar enviar": o foco vai para o conteúdo, não para o `body`
+  const asked = useRef(false);
+  useEffect(() => {
+    if (shown || !asked.current) return;
+    asked.current = false;
+    if (main.current && document.activeElement === document.body) main.current.focus({ preventScroll: true });
+  }, [shown]);
+  if (!shown) return null;
+  const retry = async () => {
+    if (sending) return;
+    asked.current = true;
+    setError("");
+    try { await api("/api/send", { method: "POST", body: {} }); } catch (e) { setError(e.message); }
+  };
+  // o motivo vem do `code`: o texto do remoto não vai para a tela
+  const why = state.sending && state.slow ? "Enviando ao remoto…"
+    : state.code === "sp-git-stale-write"
+    ? "A mesma spec mudou aqui e no remoto. `--drop <id>` apaga o que você gravou nesta spec e não foi enviado; copie antes o texto que `cq specs push` indica."
+    : state.code ? refusalText(state.code, "") || "O envio falhou; veja o motivo com `cq specs push` no terminal." : "O envio não foi feito.";
+  return html`<div class="notice notice-unsent" role="status" data-test="unsent">
+    <p><strong>${state.code === "sp-git-pending-unclosed" ? "Envio não fechado:" : "Escritas só neste clone:"}</strong> ${state.code === "sp-git-pending-unclosed"
+      ? plural(state.writes, "escrita segue marcada como pendente.", "escritas seguem marcadas como pendentes.")
+      : plural(state.writes, "escrita ainda não chegou ao remoto.", "escritas ainda não chegaram ao remoto.")} <span data-test="unsent-why">${error || why}</span></p>
+    <button type="button" class="btn btn-small" aria-disabled=${sending} data-test="unsent-retry"
+      onClick=${retry}>${sending ? "Enviando…" : "Tentar enviar"}</button></div>`;
+}
+
 function isTyping(target) {
   return target instanceof Element && (target.closest("input, textarea, select, [contenteditable=\"true\"]") !== null);
 }
@@ -292,6 +331,11 @@ function App() {
   const [updated, setUpdated] = useState(0);
   const shell = useResource("/api/shell", tick);
   const data = shell.data;
+  // Uma tela que gravou pede a leitura agora, sem esperar o próximo ciclo.
+  useEffect(() => {
+    window.addEventListener("portal:changed", shell.reload);
+    return () => window.removeEventListener("portal:changed", shell.reload);
+  }, []);
   useEffect(() => {
     if (!data) return;
     if (data.refresh_seconds && data.refresh_seconds !== seconds) setSeconds(data.refresh_seconds);
@@ -324,7 +368,7 @@ function App() {
   } else if (route.panel && route.panel !== current.id) {
     main = html`<div class="alone"><${ErrorState} error=${`Não há painel chamado "${route.panel}".`} /></div>`;
   } else {
-    main = html`<${Screen} panel=${current} view=${route.view} tick=${tick} data=${data} key=${current.id} />`;
+    main = html`<${Screen} panel=${current} view=${route.view} item=${route.item} tick=${tick} data=${data} key=${current.id} />`;
   }
 
   return html`
@@ -344,6 +388,7 @@ function App() {
         : html`<div class="side"></div>`}
       <main class="content" id="main-content" tabindex="-1" ref=${mainRef}>
         ${data && offline ? html`<div class="alone"><${Offline} retry=${shell.reload} /></div>` : null}
+        ${data ? html`<${Unsent} state=${data.unsent} stamp=${shell.stamp} main=${mainRef} />` : null}
         ${main}
       </main>
     </div>

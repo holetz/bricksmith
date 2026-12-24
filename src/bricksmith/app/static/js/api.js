@@ -3,6 +3,12 @@
 let apiBase = "/api";
 export function setApiBase(base) { apiBase = base; }
 
+// Which "Read again" moved the page to a tick, as an id the server drops its cache for once. The standalone app has none:
+// its Refresh reads as the periodic refresh does. The portal names its own presses.
+let findPress = () => undefined;
+export function setPressOf(find) { findPress = find; }
+export const pressOf = (tick) => findPress(tick);
+
 // A read that got no answer at all (the connection was cut, the network changed) is asked once more: nobody would repeat it
 // before the next refresh. A write is never sent twice, because the first one may have reached the server.
 const RETRY_MS = 200;
@@ -17,11 +23,12 @@ async function send(path, init, read) {
 }
 
 // The JSON API: one function for reads and writes; a refusal throws with the server's message and status.
-export async function api(path, body) {
+// `again` is the press that asked for a read.
+export async function api(path, body, again) {
   if (apiBase !== "/api" && path.startsWith("/api")) path = apiBase + path.slice(4);
   const init = body
     ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-    : {};
+    : again ? { headers: { "x-read-again": again } } : {};
   const reply = await send(path, init, !body);
   const data = await reply.json();
   if (!reply.ok) {

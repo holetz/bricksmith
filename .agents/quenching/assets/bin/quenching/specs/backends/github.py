@@ -16,7 +16,8 @@ from quenching.common.git import COMMAND_TIMEOUT_S, _git
 from quenching.common.remote import github_slug, is_github, normalize_remote, remote_host, without_credentials
 from quenching.common.config import config_name_for, find_repo_root
 from quenching.common.io import read_text, write_text
-from quenching.common.leak import guard_store_write
+from quenching.common.leak import guard_store_write, shown_error
+from quenching.common.output import shell_line
 from quenching.specs.backends.azure import azure_predecessor_ids
 from quenching.specs.backends.base import (BackendRefusal, SpecBackend, parse_retry_after,
                                            read_only_refusal, transport_read_only)
@@ -234,7 +235,7 @@ def _gh_said(stdout: str, stderr: str) -> str:
         detail = ""
     if detail and detail.lower() not in head.lower():
         head = f"{head} — {detail}" if head else detail
-    return without_credentials(head) or "gh failed without saying why"
+    return shown_error(head) or "gh failed without saying why"
 
 
 def gh_refusal(action: str, code: int, stdout: str, stderr: str, attempts: int = 1) -> dict:
@@ -282,6 +283,18 @@ def gh_refusal(action: str, code: int, stdout: str, stderr: str, attempts: int =
         "gh": said, "ghExit": code,
         "message": f"github refused {action} — gh said: {said}",
     }
+
+
+def github_create_outcome_unknown(err: dict) -> bool:
+    """Whether a refused create leaves unknown if the issue was born: a timeout, an answer that
+    could not be read, a 5xx, or a failure with no HTTP status (the transport broke). A status
+    below 500 is GitHub turning the request down, 408 aside."""
+    if err.get("code") in ("sp-gh-timeout", "sp-gh-bad-response"):
+        return True
+    if err.get("code") != "sp-gh-api-error":
+        return False
+    status = re.search(r"\bHTTP (\d{3})\b", str(err.get("gh") or ""))
+    return not status or status[1] == "408" or status[1].startswith("5")
 
 
 # The version the shapes below were measured against. It travels INSIDE the refusal message
@@ -507,7 +520,7 @@ def resolve_github_repo(cwd: str) -> tuple[str, int | None, dict]:
     if "github" in declared:
         return declared["github"]["repository"], None, {}
     remote = _git(cwd, "remote", "get-url", "origin").strip()
-    shown = without_credentials(remote)
+    shown = shown_error(remote)     # a local origin under the home is shortened too
     normalized_remote = normalize_github_remote(remote)
     unproven = bool(remote) and not is_github(remote)
     cached = {} if unproven else github_cache_read(normalized_remote)
@@ -1110,16 +1123,28 @@ class GitHubBackend(SpecBackend):
             payload["labels"] = labels
         if fresh["frontmatter"].get("assignee"):
             payload["assignees"] = [fresh["frontmatter"]["assignee"]]
-        issue = self._write_api("creating an issue", "POST", f"repos/{self.repo}/issues",
-                                payload)
-        number = int((issue or {}).get("number") or 0)
+        try:
+            issue = self._write_api("creating an issue", "POST", f"repos/{self.repo}/issues",
+                                    payload)
+            number = int((issue or {}).get("number") or 0)
+            if not number:
+                raise BackendRefusal({
+                    "code": "sp-gh-bad-response", "exit": 2, "action": "creating an issue",
+                    "message": "`gh` answered the create with no issue number, so the issue "
+                               "MAY already exist"})
+        except BackendRefusal as refusal:
+            if github_create_outcome_unknown(refusal.err):
+                refusal.err["createUnknown"] = True
+            raise
         url = (issue or {}).get("html_url") or f"https://github.com/{self.repo}/issues/{number}"
+        self.created_item = number             # for a caller that must list what now exists
         try:
             return self._finish_create(phase, number, url, fresh, chunks)
         except BackendRefusal as refusal:
             # The issue EXISTS. A refusal that hid its number invites a blind retry of `new`,
             # which duplicates it; name it and say what is left to do.
             refusal.err.update({
+                "cause": refusal.err.get("message"),
                 "issue": number, "url": url,
                 "message": f"{refusal.err.get('message', 'a step failed')} — issue #{number} "
                            f"({url}) was ALREADY created; do not run `new` again, finish "
@@ -1158,6 +1183,21 @@ class GitHubBackend(SpecBackend):
             self._set_state(number, "closed")
         self._invalidate()
         return url
+
+    def find_created(self, title: str, since: datetime.datetime) -> list[int]:
+        """The issues with exactly this title created from `since` on, among the newest 100."""
+        rows = self._api("looking for an issue by its title",
+                         f"repos/{self.repo}/issues?state=all&sort=created&direction=desc"
+                         "&per_page=100")
+        floor = since.strftime("%Y-%m-%dT%H:%M:%SZ")
+        return [int(row["number"]) for row in rows or []
+                if not row.get("pull_request") and row.get("title") == title
+                and str(row.get("created_at") or "") >= floor]
+
+    def find_command(self, title: str) -> str:
+        """The command a person runs to look for that issue."""
+        return shell_line(["gh", "issue", "list", "--repo", self.repo, "--state", "all",
+                           "--search", f"{title} in:title"])
 
     def _blocked_by(self, number: int) -> dict[int, int]:
         """`{number: REST id}` of the issues this issue is blocked by."""

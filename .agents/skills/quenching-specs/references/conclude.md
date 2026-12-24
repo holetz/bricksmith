@@ -76,7 +76,7 @@ no bundle.
 
 Run it from [step 4](.agents/skills/quenching-specs/references/specs-conclude/step-4-outcome.md), read whole.
 
-**Done when:** `## Outcome` is written — and, for `abandoned`, the spec is in `archive/` with its
+**Done when:** `agentTime` is measured or its reason reported, `## Outcome` is written — and, for `abandoned`, the spec is in `archive/` with its
 `outcome:` stamped — or the run stopped at a refusal the human declined to override.
 
 ### 5. Distil, and settle the release obligations
@@ -121,7 +121,8 @@ acceptance line and the next-step block are all reported.
 - Staleness is no evidence of abandonment.
 - `--force` is passed on the human's word: a refusal is information.
 - An abandoned spec's branch is offered to keep or delete; no handoff toward a merge.
-- **The abandoned branch-delete offer uses `git branch -d`**: git's own
+- **The abandoned branch-delete offer deletes as `git branch -d` does** (`git_external(verb="prune")`, else the human's
+  own command): git's own
   refusal over a not-fully-merged branch is the safety, and forcing past it destroys the only copy
   of work nobody adopted.
 - **A red `## Validation` gate stops the handoff**, and an inconclusive check counts as red.
@@ -146,7 +147,7 @@ acceptance line and the next-step block are all reported.
 - A release obligation is settled for a `done` spec and only the ones a standard states.
 - Only what outlives a spec crosses into `/docs/`.
 - An abandoned spec's decisions are distilled at the `background` ceiling.
-- A spec already in `archive/` is read-only here; the distillation's `## Outcome` append
-  lands before step 8 archives the spec this run is closing.
+- A spec already in `archive/` is read-only here, its key-result contribution aside; the distillation's
+  `## Outcome` append lands before step 8 archives the spec this run is closing.
 - History stays as written: the commits this command makes carry no amend, no force-push, no `--no-verify` and no
   `--no-gpg-sign`.

@@ -68,7 +68,9 @@ def test_the_panel_keeps_the_contract_and_is_registered() -> None:
     assert PANEL.screen.is_file()
 
 
-def test_without_a_profile_the_panel_is_unavailable(tmp_path: Path) -> None:
+def test_without_a_profile_the_panel_is_unavailable(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
     ctx = PortalContext(tmp_path, PortalConfig())
     assert "explicit Databricks profile" in (Genie().available(ctx) or "")
     assert Genie().available(context(tmp_path)) is None

@@ -118,6 +118,14 @@ def test_the_module_panel_keeps_the_contract() -> None:
     assert PANEL.screen.is_file()
 
 
+@pytest.fixture
+def portal_costs_panel_profile(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Define the profile the tests declare: a wrong one is said before a missing warehouse."""
+    (tmp_path / "databrickscfg").write_text("[free]\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(tmp_path / "databrickscfg"))
+
+
+@pytest.mark.usefixtures("portal_costs_panel_profile")
 def test_without_a_profile_a_warehouse_or_the_sdk_the_panel_says_why(portal_costs_panel_project: Path) -> None:
     assert "no Databricks profile" in str(Costs(sdk=True).available(_ctx(portal_costs_panel_project, None)))
     assert "no SQL warehouse" in str(Costs(sdk=True).available(_ctx(portal_costs_panel_project, warehouse=None)))
@@ -315,6 +323,7 @@ def test_the_routes_serve_the_overview_and_the_screen(
     assert len(portal_costs_panel_sql.calls) >= 8
 
 
+@pytest.mark.usefixtures("portal_costs_panel_profile")
 def test_a_panel_without_a_warehouse_is_unknown_with_the_reason(
     portal_costs_panel_project: Path, portal_costs_panel_panel: Costs
 ) -> None:

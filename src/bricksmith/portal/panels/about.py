@@ -30,6 +30,7 @@ class About(Panel):
     id = "about"
     title = "About"
     section = "support"
+    of_portal = True
     order = 40
     icon = "info"
     screen = Path(__file__).parent.parent / "static" / "screens" / "about.js"

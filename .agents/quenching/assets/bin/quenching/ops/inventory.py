@@ -21,6 +21,7 @@ _NON_PYTHON_SUFFIXES = frozenset({
 })
 _SKIP_DIRS = frozenset({
     ".git", ".hg", ".mypy_cache", ".pytest_cache", ".ruff_cache", "__pycache__",
+    ".worktrees",
 })
 _WRITE_METHODS = frozenset({
     "dump", "dump_json", "to_csv", "to_json", "to_pickle", "write", "write_bytes",

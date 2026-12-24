@@ -15,17 +15,17 @@ import sys
 from quenching.common.front import resolve_root
 from quenching.common.config import (LOCAL_CONFIG_FILE, config_name, config_name_for, config_path,
                                       DEFAULT_PROVIDER, PROVIDER_ENV, active_provider,
-                                      find_repo_root, local_config_path, posix_path,
-                                      repository_document)
+                                      find_repo_root, layer_warnings,
+                                      local_config_path, posix_path, repository_document)
 from quenching.common.git import _git, real_git_path
-from quenching.common.io import keep_eol, write_text
-from quenching.common.output import FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, refuse
+from quenching.common.io import duplicate_keys_message, keep_eol, loads_noting_duplicates, write_text
+from quenching.common.output import (FINDINGS, OK, REFUSAL, NoAbbrevParser, emit, printable,
+                                      refuse)
 from quenching.common.version import VERSION
 from quenching.config.effective import effective
 from quenching.config.host import build_plan, load_settings
 from quenching.config.schema import REGISTRY, schema as key_schema, unknown_leaves, validate
-from quenching.config.seed import (missing_keys, read_repository, seed_document, set_leaf,
-                                   unset_leaf)
+from quenching.config.seed import missing_keys, seed_document, set_leaf, unset_leaf
 
 
 def _render(payload: dict) -> str:
@@ -37,12 +37,14 @@ def _render(payload: dict) -> str:
             state = "not applied (backend is not git)"
         lines.append(f"  {layer['name']:<11} {layer['path'] or '-'}  [{state}]")
     lines.append("")
-    width = max((len(row["key"]) for row in payload["values"]), default=0)
-    for row in payload["values"]:
-        lines.append(f"{row['key']:<{width}} = {json.dumps(row['value'], ensure_ascii=False)}"
-                     f"  [{row['source']}]")
+    rows = [(printable(row["key"]), row) for row in payload["values"]]
+    width = max((len(key) for key, _ in rows), default=0)
+    for key, row in rows:
+        value = _terminal_safe(json.dumps(row["value"], ensure_ascii=False))
+        lines.append(f"{key:<{width}} = {value}  [{row['source']}]")
     if payload.get("warnings"):
-        lines.extend(["", "warnings:", *(f"  {warning}" for warning in payload["warnings"])])
+        lines.extend(["", "warnings:",
+                      *(f"  {printable(warning)}" for warning in payload["warnings"])])
     return "\n".join(lines)
 
 
@@ -100,10 +102,21 @@ def cmd_export(args) -> int:
             "message": f"provider {info['name']} {state}",
             "remedy": "fix or create the repository configuration before exporting it",
         }, args.json)
+    duplicates = info.get("duplicateKeys")
+    warnings = ([duplicate_keys_message(config_name(info["path"]), duplicates)]
+                if duplicates else [])
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
     emit(args.json, {"ok": True, "provider": info["name"], "path": posix_path(info["path"]),
-                     "document": document},
-         json.dumps(document, indent=2, ensure_ascii=False))
+                     "document": document, **({"warnings": warnings} if warnings else {})},
+         _terminal_safe(json.dumps(document, indent=2, ensure_ascii=False)))
     return OK
+
+
+def _terminal_safe(text: str) -> str:
+    """JSON text with each unprintable character it left raw written as a `\\u` escape, which
+    reads back as the same document."""
+    return "".join(c if c == "\n" or c.isprintable() else json.dumps(c)[1:-1] for c in text)
 
 
 def cmd_init(args) -> int:
@@ -135,18 +148,30 @@ def cmd_check(args) -> int:
         return refused
     root = resolve_root(args.root)
     path = config_path(find_repo_root(root))
+    # the user and local layers are each checkout's own: named, never refused
+    warnings = layer_warnings(find_repo_root(root))
+    for warning in warnings:
+        print(f"warning: {warning}", file=sys.stderr)
+    named = {"warnings": warnings} if warnings else {}
     if not os.path.isfile(path):
         return refuse({
             "code": "cq-config-absent", "config": path,
             "message": f"{config_name(path)} does not exist",
-            "remedy": "run `cq config init --write` to seed it",
+            "remedy": "run `cq config init --write` to seed it", **named,
         }, args.json)
-    document = read_repository(root)
+    document, info, _refusal = repository_document(root)
+    if info.get("duplicateKeys"):
+        return refuse({
+            "code": "cq-config-duplicate-key", "config": path, "keys": info["duplicateKeys"],
+            "message": duplicate_keys_message(config_name(path), info["duplicateKeys"]),
+            "remedy": "join the declarations of each key into one", **named,
+        }, args.json, [])
     if document is None:
+        why = f": {info['unparseable']}" if info["unparseable"] else ""
         return refuse({
             "code": "cq-config-unparseable", "config": path,
-            "message": f"{config_name(path)} is not a JSON object",
-            "remedy": "fix the file by hand; check reads only a valid object",
+            "message": f"{config_name(path)} is not a JSON object{why}",
+            "remedy": "fix the file by hand; check reads only a valid object", **named,
         }, args.json)
     missing = missing_keys(document, root)
     unknown = unknown_leaves(document)
@@ -156,7 +181,8 @@ def cmd_check(args) -> int:
         human += ("\nkeys nothing reads (a typo yields the default):\n"
                   + "\n".join(f"  {k}" for k in unknown))
     found = bool(missing or unknown)
-    emit(args.json, {"ok": not found, "path": posix_path(path), "missing": missing, "unknown": unknown}, human)
+    emit(args.json, {"ok": not found, "path": posix_path(path), "missing": missing,
+                     "unknown": unknown, **named}, human)
     return FINDINGS if found else OK
 
 
@@ -181,15 +207,18 @@ def _exclude_local(repo: str) -> str | None:
     return path
 
 
-def _layer_document(path: str) -> tuple[dict | None, str | None]:
+def _layer_document(path: str) -> tuple[dict | None, str | None, list[str]]:
+    """`(document, broken, duplicates)` of the file a writer is about to rewrite."""
     if not os.path.isfile(path):
-        return {}, None
+        return {}, None, []
     try:
         with open(path, encoding="utf-8") as fh:
-            document = json.load(fh)
+            document, duplicates = loads_noting_duplicates(fh.read())
     except (OSError, json.JSONDecodeError) as exc:
-        return None, str(exc)
-    return (document, None) if isinstance(document, dict) else (None, "not a JSON object")
+        return None, str(exc), []
+    if not isinstance(document, dict):
+        return None, "not a JSON object", []
+    return document, None, duplicates
 
 
 def _parse_value(raw: str):
@@ -227,17 +256,29 @@ def cmd_set(args) -> int:
                            "message": why}, args.json)
     repo = find_repo_root(resolve_root(args.root))
     path = local_config_path(repo) if args.layer == "local" else config_path(repo)
-    document, broken = _layer_document(path)
+    document, broken, duplicates = _layer_document(path)
     if document is None:
         return refuse({"code": "cq-config-unparseable", "config": path,
                        "message": f"{path} is not a JSON object: {broken}",
                        "remedy": "fix the file by hand; set never rewrites a file it cannot read"},
                       args.json)
+    if duplicates:
+        return refuse({"code": "cq-config-duplicate-key", "config": path, "keys": duplicates,
+                       "message": duplicate_keys_message(path, duplicates)
+                       + "; rewriting the file would delete the earlier one",
+                       "remedy": "join the declarations of each key into one, then run it again"},
+                      args.json, [])
     if unset:
         changed, previous = unset_leaf(document, args.key)
     else:
         previous = set_leaf(document, args.key, value)
         changed = previous != value
+    # `args.expect` is set by the portal alone: the value of this layer its preview showed.
+    if changed and not dry_run and hasattr(args, "expect") \
+            and json.dumps(previous, sort_keys=True) != json.dumps(args.expect, sort_keys=True):
+        return refuse({"code": "cq-config-changed", "key": args.key, "previous": previous,
+                       "message": f"{args.key} changed after it was read; nothing was written",
+                       "remedy": "preview it again"}, args.json)
     excluded = None
     if changed and not dry_run:
         os.makedirs(os.path.dirname(path), exist_ok=True)

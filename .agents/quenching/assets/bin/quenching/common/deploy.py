@@ -13,6 +13,8 @@ import os
 MANIFEST = os.path.join(".agents", ".quenching-deploy.json")
 PAYLOAD = os.path.join(".agents", "quenching")
 SKILLS = os.path.join(".agents", "skills")
+# Beside the payload's `cq` while a deploy writes: a stale MCP server starts no child then.
+DEPLOYING = ".deploying"
 
 
 def manifest_path(root: str) -> str:

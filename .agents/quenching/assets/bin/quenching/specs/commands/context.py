@@ -45,17 +45,10 @@ def _actor_block(report: dict, cfg: dict) -> dict:
             "mayNot": [r["action"] for r in report["actions"] if not r["allowed"]]}
 
 
-def _ranked(infos: list[dict], cfg: dict, day: str, reach=None) -> list[tuple]:
+def _ranked(infos: list[dict], cfg: dict, day: str, reach=None, history=None) -> list[tuple]:
     """`(info, service)` in `rank` order."""
-    from quenching.specs.service import rank_key, spec_service
-    policy = cfg["classesOfService"]
-    rows = []
-    for info in infos:
-        service = spec_service(info, cfg, day, reach)
-        rows.append((rank_key(service, policy, (info.get("frontmatter") or {}).get("priority"),
-                              info.get("date"), info["id"]), info, service))
-    rows.sort(key=lambda r: r[0])
-    return [(info, service) for _, info, service in rows]
+    from quenching.specs.service import order_front
+    return [(info, service) for _, info, service in order_front(infos, cfg, day, reach, history)]
 
 
 def _demand(ranked: list[tuple], cfg: dict) -> dict:
@@ -84,6 +77,31 @@ def _activity(root: str, scope: dict, person: str | None, day: str) -> dict:
         return {"status": err.get("code"), "since": None, "count": 0, "byKind": {},
                 "byActor": {}, "recent": []}
     return {"status": "ok", "since": obj["since"], **cx.activity_summary(obj["events"])}
+
+
+def _news(root: str, ctx: dict, infos: list[dict]) -> dict:
+    """What is new, as counts: the unplaced specs of the scope and the store's notes, unread for
+    the current person and open. `None` is unknown (no reader, a store with no notes, a project
+    nobody could read), never zero."""
+    from quenching.specs import notes as model
+    from quenching.specs.backends.base import SpecBackend
+    from quenching.specs.commands.notes import _reader
+    from quenching.specs.commands.read import unplaced
+    from quenching.specs.milestone_scope import ScopeIndex
+    cfg, backend = ctx["cfg"], ctx["backend"]
+    held = {str(i["id"]): i for i in ctx["store"]["open"] + ctx["store"]["archived"]}
+    free, _ = unplaced(backend, cfg, ctx["reach"] or ScopeIndex(held, cfg))
+    out = {"unplaced": None if free is None else sum(str(i["id"]) in free for i in infos),
+           "unread": None, "open": None}
+    if type(backend).read_log is SpecBackend.read_log:
+        return out
+    notes = model.parse_notes(backend.read_log("notes"))
+    reader, _ = _reader(root, cfg)
+    if reader:
+        marks = model.read_marks(backend.read_log("reads"), reader)
+        out["unread"] = sum(model.is_unread(n, marks, reader) for n in notes)
+    out["open"] = len(model.open_ids(notes))
+    return out
 
 
 def cmd_context(args, root: str, out: Emitter) -> int:
@@ -117,13 +135,14 @@ def cmd_context(args, root: str, out: Emitter) -> int:
         infos, archived = ([i for i in group if person == (s := spec_scope(i, cfg))["owner"]
                             or person in s["assignees"]] for group in (infos, archived))
     seed, trials = getattr(args, "seed", None), trials or policy["trials"]
-    ranked = _ranked(infos, cfg, day, ctx["reach"])
+    from quenching.specs.commands.effort import store_history
+    ranked = _ranked(infos, cfg, day, ctx["reach"], store_history(ctx["store"]))
     queue = [{"id": i["id"], "title": (i.get("frontmatter") or {}).get("title", ""),
               "classOfService": sv["classOfService"], "due": sv["due"], "dueVia": sv["dueVia"]}
              for i, sv in ranked]   # the `forecast --dues` queue, in the same `rank` order
     dues = fc.due_risk(ctx["hist"], queue, day, seed=seed, trials=trials)
     sle = fc.sle(ctx["hist"], policy)
-    aged = fc.aging(infos, ctx["store"]["events"], sle, policy, day)
+    aged = fc.aging(infos, ctx["store"]["events"], sle, policy, day, ctx["cfg"])
     window = window_risk(root)
     teams = [t for t in cfg["teams"] if (not scope.get("team") or t["id"] == scope["team"])
              and (not person or person in t["members"])]
@@ -142,6 +161,7 @@ def cmd_context(args, root: str, out: Emitter) -> int:
                      **({"window": window} if window else {}),
                      **cx.integration_risks(fc.integration_alert(
                          calendar, archived, ctx["store"], policy, day))},
+           "news": _news(root, ctx, infos),
            "activity": _activity(root, scope, person, day),
            "tools": cx.CHAT_TOOLS}
     obj = cx.fit(obj, budget)
@@ -168,6 +188,8 @@ def _text(obj: dict) -> str:
                     if "overAge" in risks else "")
                  + (f" · release due (next {risks['nextRelease']})"
                     if risks.get("releaseDue") else ""))
+    lines.append("  new: " + " · ".join(f"{'?' if v is None else v} {k}"
+                                        for k, v in obj["news"].items()))
     window = risks.get("window")
     if window:
         lines.append(f"  release window: {window['release']} open for {window['ageDays']} day(s), "

@@ -45,7 +45,7 @@ def test_states_weigh_ok_lightest_and_critical_heaviest() -> None:
 def test_a_summary_refuses_a_state_outside_the_list_and_a_negative_count() -> None:
     assert Summary("attention", 2, "two wait", "memory").payload() == {
         "state": "attention", "waiting": 2, "text": "two wait", "source": "memory", "reason": "",
-        "unread": False,
+        "unread": False, "partial": False, "unset": False,
     }  # fmt: skip
     with pytest.raises(ValueError, match="state must be one of"):
         Summary("green")

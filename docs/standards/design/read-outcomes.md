@@ -7,7 +7,7 @@ tags: [design, portal, states, errors]
 audience: both
 authority: current
 maintainer: project
-timestamp: "2026-12-23T15:00:00-03:00"
+timestamp: "2026-12-24T12:02:35-03:00"
 ---
 
 # Read outcomes
@@ -29,14 +29,25 @@ empty message says what the read behind it proved, and no more.
 - **A failed or partial read never says "none", "all clear" or `ok`.** That holds for the figure, the state word, the
   empty message, the count on a badge and the name a screen reader hears.
 - **What was read stays on screen.** One source that fails removes only its own part, and the screen names it.
-- **A partial count is a floor.** Write *at least 3*. A floor of zero proves nothing, so leave the figure out: a dash and
+- **A partial count is a floor.** Write *at least 3*, and `3+` on a badge, also while a panel still loads. A floor of zero proves nothing, so leave the figure out: a dash and
   why.
 - **A partial read keeps a bad state it proved.** A failure that was read is `attention` or `critical` whatever else is
   missing. With nothing bad in what was read, the state is `unknown`, or `running` when something runs.
 - **"Not set up" is not a failure.** A panel with no profile or no warehouse was never asked: it is `unknown` with what to
-  set, and it is not listed among the reads that failed.
+  set, and it is not listed among the reads that failed. It does not change the state of the whole: the tray lists it as
+  *not set up*, in neutral. A panel somebody did set up, with a wrong value, is not known. With no panel set up the tray
+  says *nothing is set up*, never *all clear*.
+- **A panel that needs no configuration does not count until the project gives it something to read.** With every source
+  read and nothing of this project in them, it says so (*no run yet*, *no session yet*) and is out of the state of the
+  whole like a panel that is not set up; a source or an entry that could not be read keeps it not known.
 - **A text cut for a reader carries a mark of the cut**, whether the reader is a person or a model.
-- **"Read again" reads the source.** A press by a person goes past the cache; the periodic refresh may use it.
+- **"Read again" reads the source.** A press by a person goes past every cache on the way, the portal's and the panel's
+  own, once per press; the periodic refresh may use them. The billing figures are the one exception: a press outside
+  Costs does not renew them, because billing statements start only from Costs. A screen calls the `again` of its
+  resource and keeps no mark of its own for a fresh read.
+- **Two places that say the same thing take it from one function.** The bell, its badge, Home and its footer use
+  `whatWaits`; two of them that count alone will disagree the day a read fails.
+- **Every surface has a look for "not known".** It is never the look of all clear, in the tray as in the page.
 - **A partial answer is not cached.** A panel returns it as `bricksmith.portal.panel.Partial`, so the next read asks the
   source again instead of repeating the gap.
 
@@ -44,6 +55,11 @@ empty message says what the read behind it proved, and no more.
 
 - A panel answers with an exception, never with an empty list, when it could not read. `Registry` turns the exception into
   `Summary(unread=True)` and into the `unread` list of `/api/inbox`.
+- A panel whose count may be missing items sets `Summary(partial=True)`: the count is a floor wherever it shows.
+- `Panel.available` says why a panel is not set up, and the registry sets `Summary(unset=True)`. A reason that is a
+  `WrongSetting` makes it `unread` instead. A missing setting is not set up and a wrong one is not known: check every
+  value that is declared before you name the first one that is missing, so a wrong value is never hidden. A panel that
+  needs no configuration returns `Summary(unset=True)` itself, with a text and no `reason`, so its screen stays open.
 - The reason is one line from `bricksmith.portal.reasons.short_reason`. The stack stays in the log.
 - A screen takes the states from the kit: `ResourceView` tells failed from empty, `Unread` names the sources that did not
   answer, `Behind` says that the last read failed under older data, and `atLeast` writes a floor

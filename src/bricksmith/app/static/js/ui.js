@@ -1,6 +1,6 @@
 // Shared components: status badge, skeleton, resource blocks, sortable tables and the loading hook.
 import { html, useState, useEffect, useLayoutEffect, useRef, useCallback, useMemo } from "./lib.js";
-import { api } from "./api.js";
+import { api, pressOf } from "./api.js";
 import {
   label, show, isDateTime, isDateOnly, isStatus, isNumber, isLong, isMeasure, tone, words, figure, exact,
 } from "./format.js";
@@ -79,12 +79,13 @@ export function Skeleton() {
 export function useResource(path, tick, pick) {
   const [state, setState] = useState({ data: null, error: "", status: 0, loading: Boolean(path) });
   const seq = useRef(0);
-  const load = useCallback(async (silent) => {
+  const seen = useRef(tick);
+  const load = useCallback(async (silent, again) => {
     if (!path) return;
     const mine = ++seq.current;
     if (!silent) setState({ data: null, error: "", status: 0, loading: true });
     try {
-      const reply = await api(path);
+      const reply = await api(path, undefined, again);
       if (mine === seq.current) setState({ data: pick ? pick(reply) : reply, error: "", status: 0, loading: false });
     } catch (error) {
       if (mine === seq.current) {
@@ -93,7 +94,11 @@ export function useResource(path, tick, pick) {
     }
   }, [path]);
   useEffect(() => { load(false); }, [path]);
-  useEffect(() => { if (tick) load(true); }, [tick]);
+  useEffect(() => {
+    const moved = seen.current !== tick; // a page opened after the press reads as usual
+    seen.current = tick;
+    if (tick) load(true, moved ? pressOf(tick) : undefined);
+  }, [tick]);
   return { ...state, reload: () => load(true) };
 }
 

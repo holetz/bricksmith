@@ -179,7 +179,7 @@ def test_a_model_whose_history_cannot_be_read_is_named_and_waits(tmp_path: Path)
     assert item.title == "Costs: refresh history could not be read"
     _unread(provider, "m1")  # a failure that is known keeps its state
     known = bi.summary(ctx)
-    assert (known.state, known.waiting) == ("attention", 2)
+    assert (known.state, known.waiting, known.partial) == ("attention", 2, True)
     assert "(1 failed, 1 could not be read: Sales)" in known.text
 
 
@@ -188,7 +188,7 @@ def test_a_dashboard_with_an_unread_source_is_not_counted_as_healthy(tmp_path: P
     workspace.updated = {}
     bi, ctx = panel(workspace, FakeProvider()), context(tmp_path, {"dashboards": ["Sales"]})
     summary = bi.summary(ctx)
-    assert (summary.state, summary.waiting) == ("unknown", 0)
+    assert (summary.state, summary.waiting, summary.partial) == ("unknown", 0, True)
     assert "1 dashboards (0 with stale data, 1 with a source that could not be read)" in summary.text
 
 
@@ -198,7 +198,7 @@ def test_a_declared_dashboard_that_was_not_found_is_named_and_waits(tmp_path: Pa
     workspace.dashboards["d1"].serialized_dashboard = serialized("SELECT * FROM main.sales.orders")
     bi, ctx = panel(workspace, FakeProvider()), context(tmp_path, {"dashboards": ["Sales", "Harvest"]})
     summary = bi.summary(ctx)
-    assert (summary.state, summary.waiting) == ("unknown", 1)
+    assert (summary.state, summary.waiting, summary.partial) == ("unknown", 1, False)  # the item itself is known
     assert "1 dashboards (0 with stale data, 1 declared but not found: Harvest)" in summary.text
     [item] = bi.inbox(ctx)
     assert (item.id, item.state, item.title) == ("missing:Harvest", "unknown", "Harvest: declared but not found")
