@@ -354,6 +354,7 @@ class Tasks(Panel):
         except WorkError as error:
             failed = one_line(f"dates could not be read: {error}")
             schedule = Schedule(unread=failed)
+        # Counted from the members: launchers differ on whether `progress` holds the dropped and unread ones.
         progress = found.progress
         kinds = [m["kind"] for m in members]
         gone = {m["label"] for m in members if m["kind"] == "dropped"}
@@ -363,7 +364,7 @@ class Tasks(Panel):
             "health": epic_health(found.summary.id, found.members, schedule, self._today()),
             "waves": list(found.groups), "members": members,
             "edges": [{"from": a, "to": m["label"]} for m in members for a in m["after"]],
-            "progress": {"done": progress.done, "total": progress.total - dropped, "blocked": progress.blocked,
+            "progress": {"done": progress.done, "total": len(members) - dropped, "blocked": kinds.count("blocked"),
                          "ready": progress.ready, "dropped": dropped, "unread": kinds.count("unread")},
             "critical_path": [label for label in found.critical_path if label not in gone],
             "cli": f"{CQ} status {found.summary.id} --json",

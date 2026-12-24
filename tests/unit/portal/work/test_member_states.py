@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+from dataclasses import replace
 from datetime import date
 from typing import TYPE_CHECKING, Any, cast
 
@@ -95,14 +96,20 @@ def test_a_member_whose_pull_request_cannot_be_looked_up_is_never_a_guessed_next
     assert isinstance(found, Partial)  # asked again, not cached
 
 
+@pytest.mark.parametrize("counted", ["dropped left in", "dropped left out"])
 def test_the_epic_screen_reads_count_an_abandoned_member_apart(
     store: tuple[Path, Callable[..., None]],  # noqa: F811
+    counted: str,
 ) -> None:
     repo, run = store
     _epic(run, "Graft the pears", "Mulch the paths")
     _close(run, "2", "abandoned")
     run("push")
     for work in (_source(repo), GitStoreSource(repo)):
+        if counted == "dropped left out":  # what a newer launcher sends in `progress`
+            found = work.epic("1")
+            sent = replace(found, progress=replace(found.progress, total=1, blocked=0))
+            work.epic = lambda _ref, sent=sent: sent  # type: ignore[method-assign]
         found = Tasks(work).epic(PortalContext(repo, None), {"id": "1"})  # type: ignore[arg-type]
         assert [m["kind"] for m in found["members"]] == ["dropped", "open"], type(work).__name__
         assert (found["progress"]["total"], found["progress"]["dropped"], found["progress"]["done"]) == (1, 1, 0)
