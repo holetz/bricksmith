@@ -139,7 +139,7 @@ function Epic({ row, open, toggle, noDates, has, span, wide }) {
     <td data-health=${row.health.key} data-test="epic-health"><${Tag} tone=${row.health.tone}>${row.health.label}<//>
       <span class="sub">${row.health.reason}</span></td>
     ${wide ? html`<td class="pf-word" data-test="epic-next"><${NextStep} row=${row} /></td>` : null}</tr>
-    ${!wide && (row.next || row.all_waiting) ? html`<tr class="pf-then"><td colspan=${span} class="pf-word" data-test="epic-next">
+    ${!wide && (row.error || row.next || row.all_waiting) ? html`<tr class="pf-then"><td colspan=${span} class="pf-word" data-test="epic-next">
       <span class="note">Next step</span> <${NextStep} row=${row} /></td></tr>` : null}
     ${open && !row.error ? html`<tr class="pf-open"><td colspan=${span}><${Detail} row=${row} noDates=${noDates} /></td></tr>` : null}</tbody>`;
 }

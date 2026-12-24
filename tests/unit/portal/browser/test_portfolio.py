@@ -98,6 +98,7 @@ def test_the_portfolio_counts_specs_and_a_row_opens_its_waves_and_risk(page: Pag
     risk = row.locator("[data-risk='S2']").inner_text()
     assert risk == "S2 Spec view: blocked on S1; slipping 4 days"
     expect(page.page.locator("[data-epic='20']")).to_contain_text("could not be read", use_inner_text=True)
+    expect(page.page.locator("[data-epic='20'] [data-test=epic-next]")).to_contain_text("Not read")  # narrow too
     expect(page.page.locator("[data-test=view-cli]")).to_have_text(re.compile(r"^cq specs"), use_inner_text=True)
     page.shot("portfolio")
     assert page.console == []
