@@ -10,7 +10,8 @@ A body is a quenching name (`[A-Za-z0-9_-]+`, looked up beside this file) or a `
 to the project root that the repository declared in `shared.dispatch.bodies`; a path that resolves
 outside the root is skipped.
 
-Combining: the first `permissionDecision: deny` wins and every deny reason is kept; the
+Combining: the first `permissionDecision: deny` wins and every deny reason is kept; without one, an
+`ask` is forwarded with every ask reason; the
 `systemMessage` of each body is joined with "; " and its `additionalContext` with " ". A body that
 answers `{"decision": "block", "reason": ...}` (`Stop`, `SubagentStop`, `PostToolUse`) blocks the
 event, and the reasons of every blocking body are joined with " ". A body that
@@ -65,7 +66,7 @@ def _decide(directory: str, name: str):
 
 
 def combine(outputs: list[dict]) -> dict:
-    messages, contexts, denies, blocks, specific = [], [], [], [], {}
+    messages, contexts, denies, asks, blocks, specific = [], [], [], [], [], {}
     for out in outputs:
         if not isinstance(out, dict) or not out:
             continue
@@ -79,9 +80,11 @@ def combine(outputs: list[dict]) -> dict:
         specific.setdefault("hookEventName", inner.get("hookEventName"))
         if inner.get("permissionDecision") == "deny":
             denies.append(inner.get("permissionDecisionReason") or "")
+        elif inner.get("permissionDecision") == "ask":
+            asks.append(inner.get("permissionDecisionReason") or "")
         if isinstance(inner.get("additionalContext"), str):
             contexts.append(inner["additionalContext"])
-    if not (messages or contexts or denies or blocks):
+    if not (messages or contexts or denies or asks or blocks):
         return {}
     result: dict = {}
     if messages:
@@ -89,12 +92,12 @@ def combine(outputs: list[dict]) -> dict:
     if blocks:
         result["decision"] = "block"
         result["reason"] = " ".join(reason for reason in blocks if reason)
-    if denies:
-        specific["permissionDecision"] = "deny"
-        specific["permissionDecisionReason"] = " ".join(reason for reason in denies if reason)
+    if denies or asks:
+        specific["permissionDecision"] = "deny" if denies else "ask"
+        specific["permissionDecisionReason"] = " ".join(reason for reason in denies or asks if reason)
     if contexts:
         specific["additionalContext"] = " ".join(contexts)
-    if denies or contexts:
+    if denies or asks or contexts:
         result["hookSpecificOutput"] = {key: value for key, value in specific.items()
                                         if value is not None}
     return result

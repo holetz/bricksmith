@@ -26,7 +26,9 @@ specs_external(verb="test_cost", spec=<id>, estimate=true, tests=<the list>)
 ```
 `pass` → go on, `by=session`. `stop` or `unknown` → one decision sheet with the rows by cost, the
 total and the threshold: A the cuts that fit the threshold, each naming what it leaves unproven;
-B run it all at that cost; C stop. A cut is `"cut": true` in the table, and the estimate runs again
+B run it all at that cost; C stop. With `total: null` the sheet shows the rows that came,
+`partialTotal` labelled a partial subtotal and every test of `missing`: it is never the total, never
+compared with the threshold and never stamped as `estimated` (leave `estimated` out). A cut is `"cut": true` in the table, and the estimate runs again
 over the rest. Stamp the answer:
 ```text
 specs_write(verb="record", spec=<id>, name="testCost", fields={"currency": …, "threshold": …, "estimated": <total>, "cuts": <n>, "verdict": …, "by": "<session|human-in-context>", "date": "<today>"})
@@ -39,7 +41,8 @@ specs_write(verb="record", spec=<id>, name="testCost", fields={"currency": …, 
   enters by PR, merged before the window opens:
   `git_external(verb="push", branch=<work branch>)`,
   `git_external(verb="pr_create", base=<base>, head=<work branch>, title="<title>", body="<body>")`,
-  `git_external(verb="pr_merge", url=<url>, wait=<seconds>)`.
+  `git_external(verb="pr_merge", url=<url>, wait=<seconds>)`. `queued` or `unknown` is not yet merged:
+  run it again, up to 30 minutes in all, then report to the person.
 
 Then:
 ```text
@@ -49,11 +52,16 @@ git_read(verb="window_show")                                   # commands.open
 While it is open, a PR into `<base>` waits when it changes a file the release also changes;
 `git_read(verb="window_check", base=<base>, head=<ref>)` tells beforehand whether one would.
 
-Announce `commands.open` and then `settings.run` verbatim and run each yourself; `cq` never does.
-`run` undeclared → ask how the executor runs.
+Announce `commands.open` and then `settings.run` as returned and run each yourself; `cq` never does.
+Read `run` from `git_read(verb="release_status", spec=<id>, remote="<remote>")`: `cq` has put the
+release id where `{id}` was. A command under `templates` is not ready: never run it, nor fill it by
+hand; read again with the release known, and if it stays there, stop and report it. `run` `null`
+with no `templates.run` is undeclared → ask how the executor runs.
 
 **e. All green** → the actual cost: `specs_external(verb="test_cost", spec=<id>, actual=true,
-run=<ref>)` when its reader is declared, else what the executor printed. Write it per row in the
+run=<ref>)` when its reader is declared, else what the executor printed. On `unknown`, fill only
+the answered rows; `testCost.actual` takes a complete figure (the executor's, or the human's on a
+decision sheet), never `partialTotal`. Write it per row in the
 table and stamp `testCost` with `actual`, or, with no `testCost` declared, `verdict: pass`, `by` and
 `date`.
 

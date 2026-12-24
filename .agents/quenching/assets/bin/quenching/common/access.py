@@ -1,7 +1,7 @@
 """Out-of-tree access: the worktree slots and the sibling stores, one derivation per client.
 
-The slots (`<parent>/<repo>-slot-*`) and the sibling stores (`<primary>.*`) live outside the
-project folder. Every client asks for them in its own artifact: OpenCode under
+The slots (`<parent>/<repo>-slot-*`, or `<primary>/.worktrees/<repo>-slot-*`) and the sibling
+stores (`<primary>.*`) live outside the folder a session works in. Every client asks for them in its own artifact: OpenCode under
 `external_directory`, Claude Code under `permissions.allow`, the VS Code workspace under
 `chat.tools.terminal.*`. The family names one machine's checkout, so its grants live in that
 machine's user files (the per-user bootstrap writes them); the project files carry only the `cq`
@@ -85,7 +85,9 @@ def patterns(primary_root: str, home: str | None = None) -> list[str]:
     """The family as OpenCode/Claude read it: slots and store, `~/` when under the home dir."""
     path = os.path.abspath(primary_root).replace(os.sep, "/")
     parent, name = path.rsplit("/", 1)
-    found = [f"{parent}/{name}-slot-*", f"{path}.*"]
+    from quenching.common.slot_paths import INSIDE  # noqa: PLC0415 — `specs status` imports this module
+
+    found = [f"{parent}/{name}-slot-*", f"{path}/{INSIDE}/{name}-slot-*", f"{path}.*"]
     if home:
         home = os.path.normpath(home).replace(os.sep, "/").rstrip("/")
         found = ["~" + item[len(home):] if item.startswith(home + "/") else item
@@ -159,7 +161,10 @@ def sibling_directories(primary_root: str) -> list[str]:
     """The slot and store directories that exist beside the primary checkout, sorted."""
     path = os.path.normpath(primary_root)
     parent, name = os.path.split(path)
+    from quenching.common.slot_paths import inside_dir  # noqa: PLC0415 — as in `patterns`
+
     found = sorted(glob.glob(os.path.join(glob.escape(parent), glob.escape(name) + "-slot-*")))
+    found += sorted(glob.glob(os.path.join(glob.escape(inside_dir(path)), glob.escape(name) + "-slot-*")))
     found += sorted(glob.glob(os.path.join(glob.escape(parent), glob.escape(name) + ".*")))
     return [item for item in found if os.path.isdir(item)]
 
@@ -242,7 +247,8 @@ def _opencode_report(root: str, wanted: list[str], env: dict) -> dict:
         if global_document is not None:
             held += [p for p in opencode_allowed(global_document) if p not in held]
     out.update(patterns=held, missingPatterns=[p for p in wanted if p not in held],
-               stalePatterns=[p for p in held if not os.path.isdir(_static_parent(p))])
+               stalePatterns=[p for p in held if p not in wanted  # `.worktrees/` may not exist yet
+                              and not os.path.isdir(_static_parent(p))])
     if document is not None:
         permission = document.get("permission")
         permission = permission if isinstance(permission, dict) else {}

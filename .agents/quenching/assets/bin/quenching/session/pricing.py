@@ -5,7 +5,7 @@ cache reads, keyed by exact `family-version` (`opus-5-5`), plus the multipliers 
 a cache write costs `cacheWrite` × input, output costs `output` × input, a `-fast` deployment costs
 `fast` ×, and a model under `longPrompt` costs its multiplier × above that many prompt tokens.
 
-An unknown model prices as `None`, never as a neighbour's rate: `claude-opus-5-6` is not Opus 5.
+An unknown model prices as `None`, never as a neighbour's rate: `claude-opus-9` is not Opus 5.
 The figures are list prices, an estimate for comparison: a gateway or a subscription bills
 otherwise, which is why no command prices anything unless asked with `--usd`.
 

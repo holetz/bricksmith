@@ -14,7 +14,7 @@ from quenching.common.git import _git, remember_remote_url, remembered_remote_ur
 from quenching.common.remote import (alias_provider, azure_undetected, declared_provider, host_provider,
                                      remote_host as _remote_host)
 from quenching.common.output import shell_line
-from quenching.common.io import read_text, write_text
+from quenching.common.io import duplicate_keys_message, loads_noting_duplicates, read_text, write_text
 from quenching.common.paths import native_path
 
 
@@ -106,7 +106,8 @@ class ConfigProvider(Protocol):
     """Where the repository layer of the configuration comes from.
 
     `read` returns `(document, info)`: the parsed repository envelope, or `None` when there is
-    none or it could not be parsed, and `{name, path, present, unparseable}` describing the read.
+    none or it could not be parsed, and `{name, path, present, unparseable}` describing the read,
+    plus `duplicateKeys` where the provider can tell a key was declared twice.
     A provider only changes the origin of the document; the merge with the user layer, the legacy
     refusal and the meaning of every namespace stay in `load_config` and in each front.
     """
@@ -129,7 +130,7 @@ class FileProvider:
         if not info["present"]:
             return None, info
         try:
-            obj = json.loads(read_text(path) or "")
+            obj, info["duplicateKeys"] = loads_noting_duplicates(read_text(path) or "")
         except json.JSONDecodeError as exc:
             info["unparseable"] = str(exc)
             return None, info
@@ -170,6 +171,12 @@ def active_provider() -> tuple[ConfigProvider | None, dict | None]:
         "remedy": f"unset {PROVIDER_ENV} to read {CONFIG_FILE} (or {CLAUDE_CONFIG_FILE}, which wins "
                   "while it exists), or name a registered provider",
     }
+
+
+def personal_layers(root: str) -> list[dict]:
+    """The namespaces the user and the local layers declare, raw: one person's on one machine."""
+    return [_load_user_layer()["namespaces"],
+            _load_local_layer(find_repo_root(root))["namespaces"]]
 
 
 def repository_document(root: str) -> tuple[dict | None, dict, dict | None]:
@@ -289,6 +296,27 @@ class GitFlowRefusal(Exception):
         self.err = err
 
 
+def _declaring_file(cfg: dict) -> str:
+    """The file that declares `shared.git`: the repository's, else the user layer's."""
+    path = cfg.get("path") or CONFIG_FILE
+    user = cfg.get("userConfig") or {}
+    if "git" not in (user.get("keys") or {}).get("shared", ()):
+        return path
+    try:
+        own = "git" in json.loads(read_text(path) or "")["shared"]
+    except (ValueError, KeyError, TypeError):
+        own = False
+    return path if own else user["path"]
+
+
+def _invalid_value(cfg: dict, key: str, expected: str, value) -> GitFlowRefusal:
+    key, path = f"shared.git.{key}", _declaring_file(cfg)
+    return GitFlowRefusal({
+        "code": "git-config-value-invalid", "exit": 2, "key": key, "expected": expected,
+        "config": path, "message": f"{path}: `{key}` must be {expected}, not {json.dumps(value)}",
+        "remedy": f"fix `{key}` in {path}, or remove it for the default"})
+
+
 def declared_flow(cfg: dict) -> tuple[str | None, str | None]:
     """`(integrationBranch, releaseBranch)` declared under `shared.git`, each `None` when absent."""
     shared = cfg.get("shared") if isinstance(cfg, dict) else None
@@ -313,9 +341,23 @@ def _git_block(cfg: dict) -> dict:
 
 
 def declared_promotion(cfg: dict) -> str:
-    """`shared.git.promotion`: `selective` only when declared so; anything else is `merge`."""
+    """`shared.git.promotion`, `merge` when absent, null or blank; any other value outside
+    `PROMOTIONS` raises `GitFlowRefusal` (`git-config-value-invalid`)."""
     value = _git_block(cfg).get("promotion")
-    return "selective" if isinstance(value, str) and value.strip() == "selective" else "merge"
+    if value is None or (isinstance(value, str) and not value.strip()):
+        return "merge"
+    if not isinstance(value, str) or value.strip() not in PROMOTIONS:
+        raise _invalid_value(cfg, "promotion", "the text `merge` or `selective`", value)
+    return value.strip()
+
+
+def check_flow_branches(cfg: dict) -> None:
+    """Raise `GitFlowRefusal` (`git-config-value-invalid`) on a `shared.git.integrationBranch` or
+    `releaseBranch` that is not text; `declared_flow` would read it as undeclared."""
+    for key in ("integrationBranch", "releaseBranch"):
+        value = _git_block(cfg).get(key)
+        if value is not None and not isinstance(value, str):
+            raise _invalid_value(cfg, key, "a branch name (text)", value)
 
 
 def declared_generated(cfg: dict) -> tuple[list[str], str | None]:
@@ -378,8 +420,10 @@ def resolve_flow(cfg: dict, origin_head: str | None, init_default: str | None,
     Integration: the base is the declared integration branch and the primary is `releaseBranch`,
     else the same chain. A primary equal to the integration branch, or an integration branch
     `origin` does not carry (`integration_exists is False`), raises `GitFlowRefusal`;
-    `None` means the caller could not tell and refuses nothing.
+    `None` means the caller could not tell and refuses nothing. A branch key that is not text
+    raises it too.
     """
+    check_flow_branches(cfg)
     integration, release = declared_flow(cfg)
     primary = release or _branch_chain(origin_head, init_default)
     if not integration:
@@ -458,7 +502,7 @@ def _load_user_layer() -> dict:
     if not out["present"]:
         return out
     try:
-        obj = json.loads(read_text(path) or "")
+        obj, out["duplicateKeys"] = loads_noting_duplicates(read_text(path) or "")
     except json.JSONDecodeError as exc:
         out["unparseable"] = str(exc)
         return out
@@ -486,7 +530,7 @@ def _load_local_layer(repo_root: str) -> dict:
     if not out["present"]:
         return out
     try:
-        obj = json.loads(read_text(path) or "")
+        obj, out["duplicateKeys"] = loads_noting_duplicates(read_text(path) or "")
     except json.JSONDecodeError as exc:
         out["unparseable"] = str(exc)
         return out
@@ -495,6 +539,19 @@ def _load_local_layer(repo_root: str) -> dict:
         return out
     out["namespaces"] = {k: v for k, v in obj.items() if k in NAMESPACES and isinstance(v, dict)}
     out["ignoredKeys"] = sorted(k for k in obj if k not in out["namespaces"])
+    return out
+
+
+def layer_warnings(repo_root: str) -> list[str]:
+    """One warning for each of the user and local layer files that cannot be read or declares a
+    key twice."""
+    out = []
+    for layer in (_load_user_layer(), _load_local_layer(repo_root)):
+        if layer["unparseable"]:
+            out.append(f"{layer['path']} cannot be read, so nothing in it applies: "
+                       f"{layer['unparseable']}")
+        elif layer.get("duplicateKeys"):
+            out.append(duplicate_keys_message(layer["path"], layer["duplicateKeys"]))
     return out
 
 

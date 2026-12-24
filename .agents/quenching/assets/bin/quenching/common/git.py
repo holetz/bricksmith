@@ -4,7 +4,12 @@ and one that reads git's own message and exit code.
 Moved verbatim out of the pre-refactor specs script."""
 from __future__ import annotations
 
+import threading
+import contextlib
+import functools
 import os
+import signal
+import time
 
 from quenching.common.remote import without_credentials
 
@@ -21,6 +26,106 @@ def git_timeout_s() -> float:
     except ValueError:
         return COMMAND_TIMEOUT_S
     return value if value > 0 and value != float("inf") else COMMAND_TIMEOUT_S
+
+
+_DEADLINE = threading.local()
+
+
+@contextlib.contextmanager
+def deadline(seconds: float):
+    """One time limit for everything this thread does inside: a network command waits no longer
+    than what is left of it (`time_left`). A limit already running that ends sooner stands."""
+    held = getattr(_DEADLINE, "at", None)
+    at = time.monotonic() + seconds
+    _DEADLINE.at = at if held is None else min(at, held)
+    try:
+        yield
+    finally:
+        _DEADLINE.at = held
+
+
+def time_left() -> float | None:
+    """Seconds left of this thread's `deadline`, never below zero; None with none running."""
+    at = getattr(_DEADLINE, "at", None)
+    return None if at is None else max(0.0, at - time.monotonic())
+
+
+def _children(pid: int) -> list[int]:
+    """The processes whose parent is `pid`, from `/proc`, else from `ps`; [] when neither says."""
+    import subprocess
+    pairs = []
+    try:
+        if os.path.isdir("/proc/self"):
+            for name in filter(str.isdigit, os.listdir("/proc")):
+                try:
+                    with open(f"/proc/{name}/stat", "rb") as handle:
+                        # The command name is in parentheses and may hold spaces.
+                        pairs.append((int(name), int(handle.read().rpartition(b")")[2].split()[1])))
+                except (OSError, ValueError, IndexError):
+                    continue
+        else:
+            listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, timeout=10)
+            pairs = [tuple(map(int, line.split())) for line in listed.stdout.splitlines()]
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return []
+    return [child for child, parent in pairs if parent == pid]
+
+
+def _kill_tree(process) -> None:
+    """Kill `process` and every process it started that still descends from it. One that detached
+    itself (an ssh ControlMaster, a credential daemon) no longer does, and is left alone; no
+    process group is made, so the terminal's Ctrl-C and ssh's prompt keep working."""
+    import subprocess
+    if process.poll() is not None:
+        return
+    if os.name == "nt":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)],
+                           capture_output=True, timeout=10)
+        process.kill()
+        return
+    found = [process.pid]
+    with contextlib.suppress(OSError):
+        os.kill(process.pid, signal.SIGSTOP)     # stopped first, so none forks during the walk
+    for pid in found:
+        for child in _children(pid):
+            with contextlib.suppress(OSError):
+                os.kill(child, signal.SIGSTOP)
+                found.append(child)
+    for pid in found:
+        with contextlib.suppress(OSError):
+            os.kill(pid, signal.SIGKILL)
+
+
+def run_network(argv: list[str], *, timeout: float, input: bytes | None = None,
+                cwd: str | None = None, env: dict | None = None):
+    """`subprocess.run(capture_output=True)` for a git command that reaches a remote: a timeout or
+    an interrupt also ends what git started (ssh, a remote helper, a hook), and nothing waits on a
+    pipe a detached process still holds."""
+    import subprocess
+    process = subprocess.Popen(argv, stdin=None if input is None else subprocess.PIPE,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd, env=env)
+    try:
+        out, err = process.communicate(input, timeout=timeout)
+    except BaseException:
+        _kill_tree(process)
+        try:
+            process.communicate(timeout=1)
+        except (OSError, ValueError, subprocess.SubprocessError):
+            if os.name != "nt":                  # closing under Windows' reader threads blocks
+                for pipe in (process.stdin, process.stdout, process.stderr):
+                    if pipe:
+                        with contextlib.suppress(OSError):
+                            pipe.close()
+            with contextlib.suppress(subprocess.SubprocessError):
+                process.wait(timeout=1)
+        raise
+    return subprocess.CompletedProcess(argv, process.returncode, out, err)
+
+
+def network_command(argv: tuple) -> bool:
+    """Whether this git command reaches a remote."""
+    return not _NETWORK.isdisjoint(argv)
 
 
 def timeout_message(argv: list[str] | tuple[str, ...], seconds: float) -> str:
@@ -136,6 +241,48 @@ def _text(data: bytes | str | None) -> str:
     return data.replace("\r\n", "\n").replace("\r", "\n")
 
 
+_UNATTENDED = threading.local()
+_NETWORK = frozenset({"fetch", "push", "ls-remote"})
+
+
+@contextlib.contextmanager
+def unattended():
+    """git run by this thread inside here may ask nobody for anything: no terminal prompt, no askpass
+    window, no interactive credential manager, ssh in batch mode. A credential helper or an ssh agent
+    that answers alone keeps working. For a background thread, which has no person behind it."""
+    held = getattr(_UNATTENDED, "on", False)
+    _UNATTENDED.on = True
+    try:
+        yield
+    finally:
+        _UNATTENDED.on = held
+
+
+def unattended_env(base: list[str], argv: tuple, env: dict | None, cwd: str | None = None) -> dict | None:
+    """The environment of the git command `argv` run as `base`: `env` as it came, unless this thread is
+    `unattended` and the command reaches a remote."""
+    import subprocess
+    if not getattr(_UNATTENDED, "on", False) or _NETWORK.isdisjoint(argv):
+        return env
+    env = dict(os.environ if env is None else env)
+    ssh = env.get("GIT_SSH_COMMAND")
+    if not ssh:
+        try:
+            found = subprocess.run([*base, "config", "--get", "core.sshCommand"], capture_output=True,
+                                   timeout=git_timeout_s(), cwd=cwd, env=env)
+            ssh = _text(found.stdout).strip()
+        except (OSError, subprocess.SubprocessError):
+            ssh = ""
+    program = ssh or (f'"{env["GIT_SSH"]}"' if env.get("GIT_SSH") else "ssh")
+    batch = "-batch" if "plink" in program.lower() else "-o BatchMode=yes"
+    env.pop("SSH_ASKPASS", None)
+    # An empty GIT_ASKPASS outranks `core.askPass` and `SSH_ASKPASS`. `LC_ALL` keeps git's own words
+    # readable to whoever names the cause of a failure.
+    env.update(GIT_TERMINAL_PROMPT="0", GIT_ASKPASS="", SSH_ASKPASS_REQUIRE="never",
+               GCM_INTERACTIVE="never", GIT_SSH_COMMAND=f"{program} {batch}", LC_ALL="C")
+    return env
+
+
 def _git_run(cwd: str, *argv: str, stdin: str | None = None,
              env: dict[str, str] | None = None, raw: bool = False) -> tuple[int, str, str]:
     """Exit code, stdout AND stderr of one git command — the two halves `_git` throws away.
@@ -160,8 +307,11 @@ def _git_run(cwd: str, *argv: str, stdin: str | None = None,
         return 127, "", f"not a directory: {cwd}"
     seconds = git_timeout_s()
     try:
-        out = subprocess.run(["git", *argv], capture_output=True, timeout=seconds, cwd=cwd,
-                             input=None if stdin is None else stdin.encode("utf-8"), env=env)
+        run = run_network if network_command(argv) else functools.partial(subprocess.run,
+                                                                          capture_output=True)
+        out = run(["git", *argv], timeout=seconds, cwd=cwd,
+                  input=None if stdin is None else stdin.encode("utf-8"),
+                  env=unattended_env(["git"], argv, env, cwd))
         text = out.stdout.decode("utf-8", "surrogateescape") if raw else _text(out.stdout)
         return out.returncode, text, without_credentials(_text(out.stderr))
     except subprocess.TimeoutExpired:

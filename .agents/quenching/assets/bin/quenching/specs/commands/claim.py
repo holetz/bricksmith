@@ -1,7 +1,7 @@
 """`cq specs claim acquire|renew|release|take|list` — a build's reservation of a spec on the
 `origin`, compared and swapped by the server (`quenching.specs.claims`).
 
-Exit 0 ok · 1 held by another machine, or the compare-and-swap lost · 2 refusal (a bad id, git
+Exit 0 ok · 1 held by another machine, waiting for a human step, or the compare-and-swap lost · 2 refusal (a bad id, git
 could not answer).
 """
 from __future__ import annotations
@@ -36,6 +36,20 @@ def _unreadable(root: str, ids: list[str]) -> dict[str, str]:
             if info and (reason := unreadable_reason(info, "merge"))}
 
 
+def _waits(root: str, spec_id: str, as_json: bool) -> tuple[list[dict], dict]:
+    """The human steps that hold the spec, and the warning of those nobody can read; none when the
+    store cannot say (`_infos`)."""
+    try:
+        from quenching.specs.backends import open_backend
+        from quenching.specs.commands.steps import unread_note, waits_of
+        backend, err = open_backend(root)
+        if err:
+            return [], {}
+        return waits_of(backend, spec_id), unread_note(backend, as_json)
+    except Exception:  # noqa: BLE001 — as `_infos`: a store that cannot answer holds no build
+        return [], {}
+
+
 def _line(v: dict) -> str:
     state = "terminal" if v["terminal"] else "expired" if v["expired"] else "live"
     label = f" ({v['label']})" if v.get("label") else ""
@@ -59,7 +73,8 @@ def cmd_claim(args, root: str, out: Emitter) -> int:
                                             "message": f"not a spec id: {spec_id!r}"})
         return _change(args, root, store, me, spec_id, out)
     except claims.ClaimError as e:
-        return out.emit_err(args.json, {"code": "sp-claim-git", "exit": 2, "message": str(e)})
+        return out.emit_err(args.json, {"code": "sp-claim-git", "exit": 2, "message": str(e),
+                                        **({"hook": e.hook} if e.hook else {})})
 
 
 def _list(args, root, store, me, out) -> int:
@@ -110,12 +125,21 @@ def _change(args, root, store, me, spec_id, out) -> int:
     if action == "acquire" and current and current["live"] and not current["mine"]:
         return held("held", current)
 
+    # A build under way keeps its lease; one not started, or whose lease lapsed, waits for the person.
+    waits, unread = _waits(root, spec_id, args.json)
+    if waits and not (current and current["mine"] and current["live"]):
+        from quenching.specs.steps import said
+        out.emit(args.json, {"ok": False, **base, "reason": "waits-step", "heldBy": None,
+                             "waitsFor": waits, **unread},
+                 f"{spec_id}: not reserved — waits for {'; '.join(map(said, waits))}")
+        return 1
+
     keep = current["acquired"] if current and current["mine"] else None
     lease_new = claims.new_lease(spec_id, me, args.label, claims.claim_minutes(root), at,
                                  acquired=keep)
     if not store.swap(spec_id, store.make(lease_new), sha):
         return held("lost", _reread(store, spec_id, me, root))
-    payload = {"ok": True, **base, "lease": claims.view(lease_new, me, at)}
+    payload = {"ok": True, **base, "lease": claims.view(lease_new, me, at), **unread}
     if action == "take" and current and not current["mine"]:
         payload["taken"] = current
     if action == "acquire":

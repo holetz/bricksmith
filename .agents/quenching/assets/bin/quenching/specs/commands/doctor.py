@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from quenching.common.config import config_name, repository_document
+from quenching.common.output import flag_value, shell_line
 from quenching.config.schema import unknown_leaves
 from quenching.specs.backends import open_backend
 from quenching.specs.backends.azure import open_azure_backend
@@ -17,13 +18,17 @@ from quenching.specs.backends.github import (GH_LISTING_SUSPECT_REMEDY, listing_
                                              listing_suspect_message, open_github_backend)
 from quenching.specs.commands.output import Emitter, front_fields
 from quenching.specs.commands.validate import _finding
-from quenching.specs.config import (BACKENDS, CONFIG_FILE, CONFIG_KEYS,
+from quenching.specs.config import (RESERVED_TYPES, BACKENDS, CONFIG_FILE, CONFIG_KEYS,
                                     LEGACY_CONFIG_FILE,
                                     UNPROVED_BACKENDS, azure_workitemtype_retirement,
                                     load_config)
 from quenching.specs.parse import derive_info
 from quenching.specs.selective import load_release_calendar
+from quenching.specs.iterations import declared_milestones, unread_milestone
 from quenching.specs.milestone_scope import load_scope
+from quenching.specs.okrs import issues
+from quenching.specs import projects
+from quenching.specs.elements import valid_id
 from quenching.specs.service import spec_service
 
 
@@ -36,6 +41,34 @@ def _iterations_removed(message: str, remedy: str, **extra) -> dict:
     """`sp-iterations-removed` (spec 2613): iterations left quenching, and what remains of them
     is ignored, never refused."""
     return _finding("sp-iterations-removed", "warn", message, remedy=remedy, **extra)
+
+
+def _milestone_remedy(spec_id: object, ident: str) -> str:
+    off = shell_line(["cq", "specs", "milestone", spec_id, *flag_value("--remove", ident)])
+    if not valid_id(ident):     # no milestone can be created under it
+        return f"`{off}`"
+    return f"`{off}`, or create it (`{shell_line(['cq', 'specs', 'milestone-set', ident])}`)"
+
+
+def _element_command(verb: str, ident: str | None) -> str:
+    if not ident:
+        return f"cq specs {verb} <id>"
+    return shell_line(["cq", "specs", verb, *(["--"] if ident.startswith("-") else []), ident])
+
+
+def _queue_findings(root: str) -> list[dict]:
+    """The unsent writes the next push would refuse, by the push's own judgement (spec 2862)."""
+    backend, err = open_backend(root)
+    if err or not hasattr(backend, "stuck_queue"):
+        return []
+    try:
+        stuck = backend.stuck_queue()
+    except BackendRefusal:      # an unreadable store is said by the checks that read it
+        return []
+    if not stuck:
+        return []
+    return [_finding(stuck["code"], "warn", stuck["message"], ids=stuck["ids"],
+                     remedy=stuck["remedy"])]
 
 
 def _service_findings(root: str, cfg: dict) -> list[dict]:
@@ -56,6 +89,14 @@ def _service_findings(root: str, cfg: dict) -> list[dict]:
     findings, expedite, leftover = [], [], []
     for s in specs:
         info = batch.get(str(s["id"])) or derive_info(s, "")
+        known = {m["id"] for m in cfg["milestones"]}
+        for ident in declared_milestones(info.get("frontmatter") or {}):
+            if ident not in known and not unread_milestone(ident, cfg):
+                findings.append(_finding(
+                    "sp-milestone-unknown", "warn",
+                    f"spec {s['id']} is linked to milestone `{ident}`, which does not exist",
+                    path=str(s["id"]), spec=s["id"], milestone=ident,
+                    remedy=_milestone_remedy(s["id"], ident)))
         if (info.get("frontmatter") or {}).get("iteration") not in (None, ""):
             leftover.append(s["id"])
         service = spec_service(info, cfg, scope=reach)
@@ -78,8 +119,10 @@ def _service_findings(root: str, cfg: dict) -> list[dict]:
                                      due=due, remedy="pull it now: `cq specs rank` puts it "
                                                      "right after the expedite ones"))
         if cls == "fixed-date" and not due:
+            lacks = ("and its due is unknown: a milestone could not be read"
+                     if service["dueReason"] == "milestone-unread" else "with no due")
             findings.append(_finding("sp-fixed-date-no-due", "warn",
-                                     f"spec {sid} is fixed-date with no due", path=str(sid),
+                                     f"spec {sid} is fixed-date {lacks}", path=str(sid),
                                      remedy=f"`cq specs due {sid} <YYYY-MM-DD>`, or a milestone "
                                             f"with a due"))
     if leftover:
@@ -139,6 +182,57 @@ def _integration_findings(root: str, cfg: dict) -> list[dict]:
     return findings
 
 
+def _okr_findings(root: str, cfg: dict) -> list[dict]:
+    """What is wrong with the objectives (`quenching.specs.okrs`): the configured list, and the
+    store's elements where the store holds them."""
+    held, unreadable = [], []
+    if cfg["backend"] == "git":
+        backend, err = open_backend(root)
+        if not err:                   # what is left out is said by `read_notice`
+            held, unreadable = backend.read_elements("okr")
+    return [_finding(issue["code"], "warn", issue["message"], id=issue["id"],
+                     remedy=f"`{_element_command('okr-set', issue['id'])}` (git store), or edit "
+                            "`specs.okrs` / the file under `specs/artifacts/_okrs/`")
+            for issue in issues(cfg.get("okrs"), held, unreadable)]
+
+
+def _project_findings(root: str, cfg: dict) -> list[dict]:
+    """The same for the projects (`quenching.specs.projects`)."""
+    held, unreadable = [], []
+    if cfg["backend"] == "git":
+        backend, err = open_backend(root)
+        if not err:
+            held, unreadable = backend.read_elements("project")
+    return [_finding(issue["code"], "warn", issue["message"], id=issue["id"],
+                     remedy=f"`{_element_command('project-set', issue['id'])}` (git store), or edit "
+                            "`specs.projects` / the file under `specs/artifacts/_projects/`")
+            for issue in projects.issues(cfg.get("projects"), held, unreadable)]
+
+
+def _step_findings(root: str, cfg: dict) -> list[dict]:
+    """The same for the human steps (`quenching.specs.steps`), and the links to nothing."""
+    if cfg["backend"] != "git":
+        return []
+    backend, err = open_backend(root)
+    if err:
+        return []
+    held, unreadable = backend.read_elements("step")
+    if not held and not unreadable:
+        return []
+    from quenching.specs import steps
+    try:
+        specs = {str(s["id"]) for s in backend.list_specs(None)}
+    except BackendRefusal:
+        specs = None
+    known, lost = backend.read_elements("project")
+    named = {p["id"] for p in projects.with_elements(cfg.get("projects"), known)} | set(lost)
+    found = steps.issues(held, unreadable, specs, {m["id"] for m in cfg["milestones"]}, named)
+    return [_finding(issue["code"], "warn", issue["message"], id=issue["id"],
+                     remedy=f"`{_element_command('step-set', issue['id'])}` changes the links or "
+                            "closes it, or edit the file under `specs/artifacts/_steps/`")
+            for issue in found]
+
+
 def cmd_config(args, root: str, out: Emitter) -> int:
     """The workspace's declared parameters, as data. Exit 0 even with nothing declared —
     a missing config is the normal case, and `doctor` is where a malformed one is judged."""
@@ -169,7 +263,9 @@ def cmd_config(args, root: str, out: Emitter) -> int:
              "  rolePolicy: " + _role_line(cfg["rolePolicy"])]
     if cfg["legacyPath"]:
         lines.append(f"  legacy config still on disk, unread: {cfg['legacyPath']}")
-    out.emit(args.json, {"ok": True, **front_fields(root), **cfg}, "\n".join(lines))
+    # `fileDeclared` is the writes' fallback, no part of the answer.
+    shown = {k: v for k, v in cfg.items() if k != "fileDeclared"}
+    out.emit(args.json, {"ok": True, **front_fields(root), **shown}, "\n".join(lines))
     return 0
 
 
@@ -215,11 +311,22 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
     # edit of the file.
     for issue in (cfg.get("directoryIssues", []) + cfg.get("areaIssues", [])
                   + cfg.get("planIssues", []) + cfg.get("serviceIssues", [])
-                  + cfg.get("flowIssues", []) + cfg.get("roleIssues", [])):
-        extra = {k: v for k, v in issue.items() if k not in ("code", "message")}
+                  + cfg.get("flowIssues", []) + cfg.get("roleIssues", [])
+                  + cfg.get("typeIssues", [])):
+        extra = {k: v for k, v in issue.items() if k not in ("code", "message", "remedy")}
         findings.append(_finding(issue["code"], "warn", issue["message"], path=CONFIG_FILE,
-                                 remedy=f"fix `specs.{issue['key']}` in the store branch's "
-                                        f"quenching.json (or {name})", **extra))
+                                 remedy=issue.get("remedy") or
+                                 f"fix `specs.{issue['key']}` in the store branch's "
+                                 f"quenching.json (or {name})", **extra))
+    for key in RESERVED_TYPES:
+        if key in cfg.get("workItemTypes", {}):
+            findings.append(_finding(
+                "sp-type-epic-reserved", "warn",
+                f"`workItemTypes` declares `{key}`, which no new spec takes: the level is "
+                f"derived from the document (`level: {key}`); a spec already typed `{key}` "
+                f"still reads",
+                path=CONFIG_FILE, type=key,
+                remedy=f"remove `workItemTypes.{key}` once no spec needs its provider name"))
     if cfg.get("iterationsDeclared"):
         findings.append(_iterations_removed(
             f"{name} (or the store branch's quenching.json) declares `specs.iterations`, which "
@@ -383,8 +490,12 @@ def cmd_doctor(args, root: str, out: Emitter) -> int:
                                              listing_suspect_message(gh.repo, gh.open_issues),
                                              openIssues=gh.open_issues,
                                              remedy=GH_LISTING_SUSPECT_REMEDY))
+    findings.extend(_queue_findings(root))
     findings.extend(_service_findings(root, cfg))
     findings.extend(_integration_findings(root, cfg))
+    findings.extend(_okr_findings(root, cfg))
+    findings.extend(_project_findings(root, cfg))
+    findings.extend(_step_findings(root, cfg))
     return _emit_doctor(args, root, findings)
 
 

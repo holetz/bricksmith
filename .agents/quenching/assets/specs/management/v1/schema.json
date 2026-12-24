@@ -3,13 +3,13 @@
   "$id": "management/v1",
   "title": "quenching management contract",
   "description": "The versioned shape of the management payloads `cq --json`, the MCP tools and the portal API serve alike. Additive within v1: every entity is open (`additionalProperties: true`), so a consumer tolerates unknown keys; removing or renaming a field, or making an optional one required, is `management/v2`.",
-  "x-version": "1.14.0",
+  "x-version": "1.27.0",
   "type": "object",
   "required": ["schema", "version", "kind"],
   "properties": {
     "schema": {"const": "management/v1"},
     "version": {"type": "string", "description": "the contract's semver, from `x-version`"},
-    "kind": {"type": "string", "description": "which payload follows: `specList` (cq specs list), `specStatus` (cq specs status), `personList` (cq specs people), `teamList` (cq specs teams), `actor` (cq specs whoami), `activity` (cq specs activity), `areaList` (cq specs areas), `rankList` (cq specs rank), `flow` (cq specs flow), `forecast` (cq specs forecast), `capacity` (deprecated in spec 2613, no longer emitted), `chatContext` (cq specs context); later members add kinds within v1"}
+    "kind": {"type": "string", "description": "which payload follows: `specList` (cq specs list), `specStatus` (cq specs status), `personList` (cq specs people), `teamList` (cq specs teams), `actor` (cq specs whoami), `activity` (cq specs activity), `areaList` (cq specs areas), `rankList` (cq specs rank), `flow` (cq specs flow), `forecast` (cq specs forecast), `capacity` (deprecated in spec 2613, no longer emitted), `chatContext` (cq specs context), `okrList`/`okrDetail` (cq specs okrs), `projectList`/`projectDetail` (cq specs projects), `noteList` (cq specs notes), `stepList` (cq specs steps); later members add kinds within v1"}
   },
   "additionalProperties": true,
   "$defs": {
@@ -40,6 +40,8 @@
       "description": "One spec on a listing. Lean rows (MCP, `list --json`), full rows (`list --json --full`) and portal rows (`/api/specs`) share the three required keys; the CLI and MCP rows also carry `path`.",
       "required": ["id", "title", "phase"],
       "properties": {
+        "waitsFor": {"type": "array", "items": {"$ref": "#/$defs/stepRef"}, "description": "present when the open spec waits for a human step nobody has closed (spec 2889)"},
+        "openBlock": {"type": "object", "required": ["reason", "close"], "properties": {"reason": {"type": "string"}, "close": {"type": "string"}}, "description": "present when the open spec holds a `blocked:` line of `## Discoveries` nothing has answered; `close` is the command that closes it (spec 2913)"},
         "id": {"$ref": "#/$defs/id"},
         "title": {"type": "string"},
         "phase": {"type": "string"},
@@ -73,7 +75,18 @@
         "classOfService": {"enum": ["expedite", "fixed-date", "standard", "intangible", null], "description": "spec 758"},
         "due": {"$ref": "#/$defs/date"},
         "dueVia": {"type": ["string", "null"], "description": "where the effective `due` comes from: declared or milestone (spec 758)"},
-        "service": {"$ref": "#/$defs/service"}
+        "service": {"$ref": "#/$defs/service"},
+        "attention": {"type": "object", "description": "the recorded human attention, {minutes, origin, by}; only where one is recorded (spec 2802)"},
+        "agentMinutes": {"type": ["integer", "null"], "description": "agent minutes that break a WSJF tie, beside attention (spec 2802)"},
+        "agentOrigin": {"type": ["string", "null"], "description": "who fixed agentMinutes, or the history and its method (spec 2802)"},
+        "effort": {
+          "type": "object",
+          "description": "the minutes this story adds to the `effortTotals` of `milestones <id>` and `projects <id>`, on those rows only (spec 2802): the agent's (measured once concluded, else fixed or the history's p50) and the recorded human attention; null is no basis, never zero",
+          "properties": {
+            "agent": {"type": ["integer", "null"]},
+            "human": {"type": ["integer", "null"]}
+          }
+        }
       },
       "additionalProperties": true
     },
@@ -87,6 +100,49 @@
       },
       "additionalProperties": true
     },
+    "effort": {
+      "type": "object",
+      "description": "Two fields never summed. `origin` is human, agent, history (the agent's estimate) or default (the attention's automatic ceiling, by task count, only on the `effort` read, spec 2887); null is no basis. The attention parts are minutes, each the ceiling of a closed band (spec 2800).",
+      "required": ["agent", "human"],
+      "properties": {
+        "agent": {
+          "type": "object",
+          "properties": {
+            "minutes": {"type": ["integer", "null"]},
+            "p50": {"type": ["integer", "null"], "description": "the history's range, only on the `effort` read (spec 2801)"},
+            "p85": {"type": ["integer", "null"]},
+            "method": {"type": ["string", "null"], "description": "median (all measured specs), tasks (same task band) or similar (same complexity and band), each optionally -scaled (calibrated per task band)"},
+            "group": {"type": ["object", "null"], "description": "complexity and task band the numbers come from; null where all measured specs were read"},
+            "scaledFor": {"type": ["string", "null"], "description": "the task band a -scaled method calibrated for"},
+            "warnings": {"type": ["array", "null"], "items": {"type": "string"}},
+            "basis": {"type": ["string", "null"], "description": "`none` on an agent value fixed where the history had no base"},
+            "samples": {"type": ["integer", "null"]},
+            "examples": {"type": ["array", "null"], "items": {"type": "object", "additionalProperties": true}},
+            "backtest": {"type": ["object", "null"], "description": "method chosen on the earlier cases; departure and capture cuts scored on the later ones, per task band"},
+            "origin": {"type": ["string", "null"]},
+            "by": {"type": ["string", "null"]},
+            "why": {"type": ["string", "null"]},
+            "date": {"$ref": "#/$defs/date"}
+          },
+          "additionalProperties": true
+        },
+        "human": {
+          "type": "object",
+          "properties": {
+            "decide": {"type": ["integer", "null"]},
+            "review": {"type": ["integer", "null"]},
+            "act": {"type": ["integer", "null"]},
+            "total": {"type": ["integer", "null"], "description": "the three parts; null while one is missing"},
+            "origin": {"type": ["string", "null"]},
+            "by": {"type": ["string", "null"]},
+            "why": {"type": ["string", "null"]},
+            "date": {"$ref": "#/$defs/date"}
+          },
+          "additionalProperties": true
+        }
+      },
+      "additionalProperties": true
+    },
     "specStatus": {
       "type": "object",
       "required": ["schema", "version", "kind", "ok", "id", "title", "phase", "stage", "records",
@@ -96,6 +152,7 @@
         "version": {"type": "string"},
         "kind": {"const": "specStatus"},
         "ok": {"type": "boolean"},
+        "objectives": {"type": "integer", "description": "present when the store holds any objective, closed ones included: how many (spec 2797)"},
         "id": {"$ref": "#/$defs/id"},
         "title": {"type": "string"},
         "phase": {"type": "string"},
@@ -103,6 +160,7 @@
         "stage": {"type": "string"},
         "date": {"$ref": "#/$defs/date"},
         "verification": {"type": "string"},
+        "effort": {"$ref": "#/$defs/effort", "description": "the agent's time and the human attention the spec asks for (spec 2800)"},
         "records": {"type": "object"},
         "ready": {"type": ["object", "null"]},
         "sections": {
@@ -119,6 +177,10 @@
         },
         "tasks": {"$ref": "#/$defs/taskCount"},
         "promote": {"type": ["object", "null"]},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/stepRef"}, "description": "present when any human step is linked to the spec, itself or through a composite: the open ones it waits for and the closed ones with their result (spec 2889)"},
+        "openBlock": {"type": "object", "required": ["reason", "close"], "properties": {"reason": {"type": "string"}, "close": {"type": "string"}}, "description": "present when the open spec holds a `blocked:` line of `## Discoveries` nothing has answered; `close` is the command that closes it (spec 2913)"},
+        "stepsUnread": {"type": "object", "required": ["files", "message"], "properties": {"files": {"type": "array", "items": {"type": "string"}}, "message": {"type": "string"}}, "description": "present when a step file cannot be read, so it holds nothing (spec 2889)"},
+        "notes": {"type": "object", "description": "present when the spec has any: `open`, its questions and decisions no person replied to, and `answers`, the replies on it (spec 2792); `skipped` counts the unreadable lines of the log", "properties": {"skipped": {"type": "integer"}, "open": {"type": "array", "items": {"$ref": "#/$defs/note"}}, "answers": {"type": "array", "items": {"$ref": "#/$defs/note"}}}},
         "path": {"type": "string"},
         "claim": {"type": ["object", "null"]},
         "tags": {"type": "array", "items": {"type": "string"}},
@@ -148,6 +210,7 @@
       "description": "A composite spec (story, feature or epic) and its members.",
       "required": ["id", "title"],
       "properties": {
+        "effort": {"$ref": "#/$defs/effortTotals"},
         "id": {"$ref": "#/$defs/id"},
         "title": {"type": "string"},
         "level": {"type": "string"},
@@ -233,6 +296,8 @@
       "description": "One milestone and the specs that deliver it (`cq specs milestones <id>`, spec 753).",
       "required": ["schema", "version", "kind", "ok", "milestone", "count", "specs"],
       "properties": {
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/stepRef"}, "description": "present when a human step is linked to the milestone, to one of its specs: open ones first, each with the `specs`, `milestones` and `projects` it holds (spec 2889)"},
+        "effort": {"$ref": "#/$defs/effortTotals"},
         "schema": {"const": "management/v1"},
         "version": {"type": "string"},
         "kind": {"const": "milestoneDetail"},
@@ -242,7 +307,18 @@
         "specs": {"type": "array", "items": {"$ref": "#/$defs/specRow"}},
         "totals": {"type": "object", "description": "stories in scope: total, done, remaining, blocked (spec 2758)"},
         "missing": {"type": "array", "items": {"type": "object"}, "description": "the stories not concluded, with stage, via, because and otherMilestones (spec 2758)"},
+        "impediments": {"type": "array", "items": {"type": "object"}, "description": "what holds the milestone back: each story not concluded that is blocked or awaited as a dependency, with `why` and `waiting` (spec 2789)"},
         "unresolved": {"type": "array", "items": {"type": "string"}, "description": "ids the scope names that the store does not hold (spec 2758)"}
+      },
+      "additionalProperties": true
+    },
+    "effortTotals": {
+      "type": "object",
+      "description": "The effort over the stories of a scope (spec 2802): agent and human apart, never added; `noBasis` counts the specs with none and `minutes` is null when none has a base. The agent sum is of p50s; `largestRange` is the widest one, p85s are not summed.",
+      "properties": {
+        "specs": {"type": "integer"},
+        "agent": {"type": "object"},
+        "human": {"type": "object"}
       },
       "additionalProperties": true
     },
@@ -251,11 +327,12 @@
       "description": "A spec's class of service, its effective due and the WSJF drafted from its relative cost of delay, every component shown (spec 758). States are open text.",
       "properties": {
         "classOfService": {"type": "string", "description": "expedite, fixed-date, standard or intangible; standard when none is declared"},
-        "classVia": {"type": "string", "description": "declared or default"},
+        "classVia": {"type": "string", "description": "declared, type (the class of the spec's workItemType entry) or default"},
         "due": {"$ref": "#/$defs/date"},
         "dueVia": {"type": ["string", "null"], "description": "declared or milestone"},
         "dueMilestone": {"type": ["string", "null"], "description": "the milestone id the due comes from"},
         "dueReason": {"type": ["string", "null"], "description": "with a milestone due, why the spec serves it: direct, feature, epic or dependency (spec 2758)"},
+        "direction": {"type": ["object", "null"], "description": "the first milestone not delivered the spec serves: `{milestone, position, order, due, motive, via, because}` (spec 2789)"},
         "dueState": {"type": ["string", "null"], "description": "open, near (within the fixed-date lead) or late on the day read"},
         "daysToDue": {"type": ["integer", "null"], "description": "days from the day read to the due; negative when late"},
         "business": {"type": ["integer", "null"], "description": "relative business value"},
@@ -264,7 +341,10 @@
         "costOfDelay": {"type": ["integer", "null"], "description": "business + time + risk; null while one is missing"},
         "size": {"type": ["string", "null"], "description": "the relative t-shirt size declared, if any"},
         "jobSize": {"type": "integer", "description": "the WSJF divisor, relative"},
-        "jobSizeVia": {"type": "string", "description": "size, complexity or default"},
+        "jobSizeVia": {"type": "string", "description": "size, attention, complexity or default"},
+        "attention": {"type": "object", "description": "the recorded human attention, {minutes, origin, by}; only where one is recorded (spec 2802)"},
+        "agentMinutes": {"type": ["integer", "null"], "description": "agent minutes that break a WSJF tie, beside attention (spec 2802)"},
+        "agentOrigin": {"type": ["string", "null"], "description": "who fixed agentMinutes, or the history and its method (spec 2802)"},
         "wsjf": {"type": ["number", "null"], "description": "costOfDelay / jobSize, two decimals"},
         "missing": {"type": "array", "items": {"type": "string"}, "description": "the cost-of-delay components not declared"},
         "ageDays": {"type": ["integer", "null"], "description": "days since the spec was captured"}
@@ -273,7 +353,7 @@
     },
     "rankList": {
       "type": "object",
-      "description": "The open front in class-of-service order (`cq specs rank`, spec 758): each row carries `rank`, `tier` (0 expedite, 1 fixed-date near or late, 2 by WSJF, 3 intangible), `reason` and `service`.",
+      "description": "The open front in class-of-service order (`cq specs rank`, spec 758): each row carries `rank`, `tier` (0 expedite, 1 fixed-date near or late, 2 by milestone, 3 by WSJF with no milestone, 4 intangible), `group` (what the order compares before `priority.level`), `reason` and `service`.",
       "required": ["schema", "version", "kind", "ok", "count", "specs"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -406,7 +486,7 @@
     },
     "forecast": {
       "type": "object",
-      "description": "The Monte Carlo over the history's daily throughput (`cq specs forecast`, spec 754). `target.kind` is items, epic, milestone (when: `forecast.percentiles` of `{days, date}`, `suggestedDue` the p85 date, and with a due `probabilityByDue` and `risk` on-track, at-risk, off-track or late), date (how many; `iteration`, the end of an iteration, is deprecated in spec 2613 and no longer emitted: `forecast.percentiles` of counts, at least that many at that confidence), or dues (`forecast.specs`, each open spec with a due at its place in the rank queue). `forecast.status` is ok, done or insufficient-history; states are open text.",
+      "description": "The Monte Carlo over the history's daily throughput (`cq specs forecast`, spec 754). `target.kind` is items, epic, milestone (when: `forecast.percentiles` of `{days, date}`, `suggestedDue` the p85 date, and with a due `probabilityByDue` and `risk` on-track, at-risk, off-track or late), date (how many; `iteration`, the end of an iteration, is deprecated in spec 2613 and no longer emitted: `forecast.percentiles` of counts, at least that many at that confidence), dues (`forecast.specs`, each open spec with a due at its place in the rank queue), or what-if (`target.scenario`, the changes asked, none written: `forecast.milestones`, each milestone `before` and `after` over one draw at the place of its last spec, with `moved` in places, `delta` of the chance, `riskChanged` and `worse`; `forecast.worse` lists the ids that lose). `forecast.status` is ok, done or insufficient-history; states are open text.",
       "required": ["schema", "version", "kind", "ok", "target", "forecast"],
       "properties": {
         "schema": {"const": "management/v1"},
@@ -435,7 +515,10 @@
             "suggestedDue": {"type": ["string", "null"]},
             "probabilityByDue": {"type": "number"},
             "risk": {"type": "string"},
-            "specs": {"type": "array", "items": {"type": "object", "properties": {"id": {"$ref": "#/$defs/id"}, "position": {"type": "integer"}, "probabilityByDue": {"type": "number"}, "risk": {"type": "string"}}, "additionalProperties": true}}
+            "specs": {"type": "array", "items": {"type": "object", "properties": {"id": {"$ref": "#/$defs/id"}, "position": {"type": "integer"}, "probabilityByDue": {"type": "number"}, "risk": {"type": "string"}}, "additionalProperties": true}},
+            "scenario": {"type": "array", "items": {"type": "string"}},
+            "milestones": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "new": {"type": "boolean"}, "before": {"type": ["object", "null"]}, "after": {"type": ["object", "null"]}, "moved": {"type": ["integer", "null"]}, "delta": {"type": "number"}, "riskChanged": {"type": "boolean"}, "worse": {"type": "boolean"}}, "additionalProperties": true}},
+            "worse": {"type": "array", "items": {"type": "string"}}
           },
           "additionalProperties": true
         }
@@ -548,6 +631,7 @@
         },
         "teams": {"type": "object", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
         "iterations": {"type": "object", "description": "DEPRECATED in spec 2613, no longer emitted: iterations (sprints) left quenching; kept optional so v1 stays additive.", "properties": {"count": {"type": "integer"}, "items": {"type": "array"}}, "additionalProperties": true},
+        "news": {"type": "object", "description": "counts of what is new (spec 2794): `unplaced`, the open specs of the scope with no milestone, project or due; `unread`, the store's notes the reader has not marked; `open`, the questions and decisions no person answered. null is unknown", "properties": {"unplaced": {"type": ["integer", "null"]}, "unread": {"type": ["integer", "null"]}, "open": {"type": ["integer", "null"]}}, "additionalProperties": true},
         "demand": {
           "type": "object",
           "properties": {
@@ -666,7 +750,237 @@
         "owner": {"type": ["string", "null"], "description": "who answers for it (spec 2758)"},
         "doneWhen": {"type": "array", "items": {"type": "object"}, "description": "ready-when rows `{text, done}` (spec 2758)"},
         "delivered": {"$ref": "#/$defs/date"},
-        "handles": {"type": "object", "description": "per backend; `github` is a milestone number (spec 753)"}
+        "order": {"type": "integer", "description": "its place among the milestones, 1 first; absent when unordered (spec 2789)"},
+        "handles": {"type": "object", "description": "per backend; `github` is a milestone number (spec 753)"},
+        "motive": {"type": "string", "description": "why the milestone matters (spec 2787)"},
+        "text": {"type": "string", "description": "free text (spec 2787)"},
+        "history": {"type": "array", "items": {"type": "object"}, "description": "one `{at, actor, agent, field, from, to, why}` per changed field (spec 2787)"}
+      },
+      "additionalProperties": true
+    },
+    "contribution": {
+      "type": "object",
+      "description": "One spec's contribution to one key result, as stored, plus what `cq specs okrs` derives (spec 2798).",
+      "required": ["spec", "version"],
+      "properties": {
+        "spec": {"type": ["integer", "string"]},
+        "version": {"type": "string", "description": "what `okr-link --expect` compares"},
+        "left": {"type": "string", "enum": ["abandoned", "noEvidence", "outOfRange", "otherUnit"], "description": "why it is left out of the counts; absent when it counts"}
+      },
+      "additionalProperties": true
+    },
+    "keyResult": {
+      "type": "object",
+      "description": "What an objective expects from a spec that contributes to it (spec 2796).",
+      "required": ["id", "name", "kind", "when"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "kind": {"type": "string", "enum": ["measure", "participation"]},
+        "when": {"type": "string", "description": "when a spec counts, read by the agent that concludes it"},
+        "how": {"type": "string", "description": "how to measure it (measure only)"},
+        "unit": {"type": "string", "description": "fixed per result; nothing is converted"},
+        "direction": {"type": "string", "enum": ["up", "down"]},
+        "combine": {"type": "string", "enum": ["sum", "average", "latest"]},
+        "baseline": {"type": "number"},
+        "target": {"type": "number", "description": "of a participation: a number of specs"},
+        "totals": {"type": "object", "description": "what the specs' contributions add up to (`cq specs okrs`, git store, spec 2797): `specs`, `planned` and `pending` are spec ids; a measure adds `measured` and `estimated` (a number or null, never summed together) and, for a stored value left out of them, `noEvidence`, `outOfRange` (past 10^15 in size, or no number) and `otherUnit`", "additionalProperties": true, "properties": {
+          "specs": {"type": "array", "items": {"type": ["integer", "string"]}},
+          "planned": {"type": "array", "items": {"type": ["integer", "string"]}},
+          "pending": {"type": "array", "items": {"type": ["integer", "string"]}},
+          "count": {"type": "integer", "description": "how many `specs` there are"},
+          "measured": {"type": ["number", "null"]},
+          "estimated": {"type": ["number", "null"]},
+          "progress": {"type": "object", "description": "of a measure: how far each total is from the baseline to the target, 0 to 1, or null with nothing to draw it against", "properties": {"measured": {"type": ["number", "null"]}, "estimated": {"type": ["number", "null"]}}, "additionalProperties": true},
+          "abandoned": {"type": "array", "items": {"type": ["integer", "string"]}},
+          "noEvidence": {"type": "array", "items": {"type": ["integer", "string"]}},
+          "outOfRange": {"type": "array", "items": {"type": ["integer", "string"]}},
+          "otherUnit": {"type": "array", "items": {"type": ["integer", "string"]}}}},
+        "contributions": {"type": "array", "items": {"$ref": "#/$defs/contribution"}, "description": "the rows behind `totals`, planned and left-out ones included (`cq specs okrs`, spec 2798)"}
+      },
+      "additionalProperties": true
+    },
+    "okr": {
+      "type": "object",
+      "description": "An objective and its key results (spec 2796).",
+      "required": ["id", "name", "state"],
+      "properties": {
+        "version": {"type": "string", "description": "what `okr-set --expect` compares, the history aside (spec 2798)"},
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "period": {"type": "object", "description": "`{start, end}` days, either optional"},
+        "owner": {"type": ["string", "null"]},
+        "state": {"type": "string", "enum": ["active", "closed"]},
+        "text": {"type": "string"},
+        "keyResults": {"type": "array", "items": {"$ref": "#/$defs/keyResult"}},
+        "history": {"type": "array", "items": {"type": "object"}, "description": "one `{at, actor, agent, field, from, to, why}` per changed field"}
+      },
+      "additionalProperties": true
+    },
+    "okrList": {
+      "type": "object",
+      "description": "The store's objectives (`cq specs okrs`, spec 2796).",
+      "required": ["schema", "version", "kind", "ok", "count", "okrs"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "okrList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "okrs": {"type": "array", "items": {"$ref": "#/$defs/okr"}}
+      },
+      "additionalProperties": true
+    },
+    "okrDetail": {
+      "type": "object",
+      "description": "One objective (`cq specs okrs <id>`, spec 2796).",
+      "required": ["schema", "version", "kind", "ok", "okr"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "okrDetail"},
+        "ok": {"type": "boolean"},
+        "okr": {"$ref": "#/$defs/okr"}
+      },
+      "additionalProperties": true
+    },
+    "project": {
+      "type": "object",
+      "description": "A project: the composites, milestones and loose specs it links (spec 2788).",
+      "required": ["id", "name", "state"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "goal": {"type": "string"},
+        "owner": {"type": ["string", "null"]},
+        "state": {"type": "string", "enum": ["active", "paused", "done"]},
+        "epics": {"type": "array", "items": {"type": "string"}},
+        "milestones": {"type": "array", "items": {"type": "string"}},
+        "specs": {"type": "array", "items": {"type": "string"}},
+        "text": {"type": "string"},
+        "history": {"type": "array", "items": {"type": "object"}, "description": "one `{at, actor, agent, field, from, to, why}` per changed field"}
+      },
+      "additionalProperties": true
+    },
+    "projectList": {
+      "type": "object",
+      "description": "The store's projects (`cq specs projects`, spec 2788).",
+      "required": ["schema", "version", "kind", "ok", "count", "projects"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "projectList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "projects": {"type": "array", "items": {"$ref": "#/$defs/project"}}
+      },
+      "additionalProperties": true
+    },
+    "projectDetail": {
+      "type": "object",
+      "description": "One project and every spec its links reach (`cq specs projects <id>`, spec 2788).",
+      "required": ["schema", "version", "kind", "ok", "project", "specs", "totals"],
+      "properties": {
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/stepRef"}, "description": "present when a human step is linked to the project, to one of its milestones or specs: open ones first, each with the `specs`, `milestones` and `projects` it holds (spec 2889)"},
+        "effort": {"$ref": "#/$defs/effortTotals"},
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "projectDetail"},
+        "ok": {"type": "boolean"},
+        "project": {"$ref": "#/$defs/project"},
+        "count": {"type": "integer"},
+        "specs": {"type": "array", "items": {"type": "object"}},
+        "totals": {"type": "object", "description": "stories `{total, done, remaining, blocked}`"},
+        "missing": {"type": "array", "items": {"type": "object"}},
+        "reasons": {"type": "object", "description": "stories per `via`: direct, feature, epic, dependency, milestone"},
+        "unresolved": {"type": "array", "items": {"type": "string"}},
+        "foreign": {"type": "array", "items": {"type": "string"}, "description": "members of another repository the scope lists and does not count"},
+        "unresolvedMilestones": {"type": "array", "items": {"type": "string"}}
+      },
+      "additionalProperties": true
+    },
+    "step": {
+      "type": "object",
+      "description": "A human step: work no agent builds and a spec, a milestone or a project waits for (spec 2889). `state` is derived: `proposed` (an agent's, no person confirmed it) and `open` hold what waits, `done` and `dropped` do not.",
+      "required": ["id", "name", "state"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "owner": {"type": ["string", "null"], "description": "the person who answers for it"},
+        "due": {"type": ["string", "null"], "description": "the day it is expected"},
+        "state": {"type": "string", "enum": ["proposed", "open", "done", "dropped"]},
+        "specs": {"type": "array", "items": {"type": "string"}, "description": "the specs that do not start before it; a composite stands for its stories"},
+        "milestones": {"type": "array", "items": {"type": "string"}},
+        "projects": {"type": "array", "items": {"type": "string"}},
+        "proposed": {"type": "boolean"},
+        "closed": {"type": "object", "description": "`{outcome, by, date, result, via?}`: who closed it, when and what came of it in one line; `via` is `human-in-context` when an agent wrote the person's word"},
+        "history": {"type": "array", "items": {"type": "object"}, "description": "one `{at, actor, agent, field, from, to, why}` per changed field"}
+      },
+      "additionalProperties": true
+    },
+    "stepRef": {
+      "type": "object",
+      "description": "A human step as what waits for it shows it (spec 2889); `by`, `date` and `result` once it is closed.",
+      "required": ["id", "name", "state", "owner", "due"],
+      "properties": {
+        "id": {"type": "string"},
+        "name": {"type": "string"},
+        "state": {"type": "string", "enum": ["proposed", "open", "done", "dropped"]},
+        "owner": {"type": ["string", "null"]},
+        "due": {"type": ["string", "null"]},
+        "by": {"type": ["string", "null"]},
+        "date": {"type": ["string", "null"]},
+        "result": {"type": ["string", "null"]}
+      },
+      "additionalProperties": true
+    },
+    "stepList": {
+      "type": "object",
+      "description": "The store's human steps (`cq specs steps`, spec 2889).",
+      "required": ["schema", "version", "kind", "ok", "count", "steps"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "stepList"},
+        "ok": {"type": "boolean"},
+        "count": {"type": "integer"},
+        "steps": {"type": "array", "items": {"$ref": "#/$defs/step"}}
+      },
+      "additionalProperties": true
+    },
+    "note": {
+      "type": "object",
+      "description": "One note on a spec, a milestone or a project (spec 2792). `author` is a person id or null, `agent` says an agent run wrote it. `unread` is for the payload's reader (never their own note, nor their answer with `by`) and `open` marks a question or decision no person replied to, themselves or through an agent's reply with `by: human-in-context`. An answer is never itself `open`.",
+      "required": ["id", "at", "author", "agent", "subject", "target", "refs", "text", "replyTo"],
+      "properties": {
+        "id": {"type": "string"},
+        "at": {"type": "string"},
+        "author": {"type": ["string", "null"]},
+        "agent": {"type": "boolean"},
+        "subject": {"type": "string"},
+        "target": {"type": "object", "required": ["kind", "id"], "properties": {"kind": {"enum": ["spec", "milestone", "project"]}, "id": {"$ref": "#/$defs/id"}}},
+        "refs": {"type": "array", "items": {"type": "string"}},
+        "text": {"type": "string"},
+        "replyTo": {"type": ["string", "null"]},
+        "by": {"const": "human-in-context", "description": "only on a reply an agent wrote with the person's answer from the chat; it closes the question (spec 2794)"},
+        "unread": {"type": "boolean"},
+        "open": {"type": "boolean"}
+      },
+      "additionalProperties": true
+    },
+    "noteList": {
+      "type": "object",
+      "description": "The store's notes, filtered, oldest first (`cq specs notes`, spec 2792). `reader` is whose read marks `unread` follows: `single` when `specs.people` is empty, `id` null when the directory does not know the current identity.",
+      "required": ["schema", "version", "kind", "ok", "reader", "count", "notes"],
+      "properties": {
+        "schema": {"const": "management/v1"},
+        "version": {"type": "string"},
+        "kind": {"const": "noteList"},
+        "ok": {"type": "boolean"},
+        "reader": {"type": "object", "required": ["id", "single"], "properties": {"id": {"type": ["string", "null"]}, "single": {"type": "boolean"}}},
+        "count": {"type": "integer"},
+        "skipped": {"type": "integer", "description": "stored lines of the two logs that are no note or mark, left in their files"},
+        "notes": {"type": "array", "items": {"$ref": "#/$defs/note"}}
       },
       "additionalProperties": true
     },

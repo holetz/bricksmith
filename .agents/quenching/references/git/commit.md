@@ -40,7 +40,8 @@ plan/<id>-<handle>: conclude <kind>: <what>
 
 The `conclude` form is `/quenching-specs conclude`'s own commits (`conclude review`, `conclude
 docs`, `conclude distil`, `conclude release`): the scope check reads the prefix to set them apart
-from the tasks'. Under a declared semantic `commitSubject` on a `<type>/<id>-…` branch it is
+from the tasks'. Under a semantic `commitSubject` (written, or filled by
+`shared.git.branchNaming`) on a `<type>/<id>-…` branch it is
 `<type>(<scope>): conclude <kind>: <what>`, read the same way.
 
 An optional **merge-time squash** leaves the task subjects on the work branch; preserve that

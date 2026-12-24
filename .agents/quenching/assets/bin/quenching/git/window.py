@@ -13,8 +13,9 @@ request changes (`git diff base...head`). Neither side counts the generated file
 taken. A window opened before spec 2739 holds `dirs`, the parent directories, and is judged by
 directory until it closes. `merge_refusal` is what
 `cq git pr merge` asks on both providers. Two heads pass: the primary itself (the back-merge that
-ends the release) and the work branch of a member (the fix of what the test found); a fork's
-branch never does, whatever its name. `check` gives the same answer to a CI step, for the provider
+ends the release) and the work branch of a member (the fix of what the test found). So does a
+back-merge the primary's name is not on, proven by its commits and never by its branch name
+(spec 2765, `_proven_back_merge`). A fork's branch never passes, whatever its name. `check` gives the same answer to a CI step, for the provider
 that completes a merge by itself (spec 2739).
 
 Exit 0 ok · 1 a window already open, another release's, the swap lost, or `check` holding the pull
@@ -28,14 +29,16 @@ from types import SimpleNamespace
 
 from quenching.common.config import (GitFlowRefusal, declared_flow, declared_generated,
                                      find_repo_root, load_config)
-from quenching.common.git import _git_run, path_text
-from quenching.common.output import FINDINGS, OK, REFUSAL, emit, emit_err
+from quenching.common.git import _git_run, path_text, quote_path
+from quenching.common.output import FINDINGS, OK, REFUSAL, emit, emit_err, flag_value, shell_line
 from quenching.common.workref import branch_spec
 from quenching.git.base import branch_flow
-from quenching.git.inventory import InventoryRefusal, build_inventory
+from quenching.git.inventory import InventoryRefusal, build_inventory, doubt_text
 from quenching.git.promotion import is_generated
 from quenching.specs import claims
-from quenching.specs.selective import WINDOW_COMMANDS, load_release_window
+from quenching.specs.backends.base import BackendRefusal, require_store_writes, stamp_refusal
+from quenching.specs.selective import (WINDOW_COMMANDS, load_release_window,
+                                       release_commands)
 
 REF = "refs/quenching/release-window"
 FILE = "window.json"
@@ -91,6 +94,7 @@ def read(repo: str) -> tuple[str | None, dict | None]:
 
 
 def _make(repo: str, window: dict) -> str:
+    require_store_writes()
     blob = _run(repo, "hash-object", "-w", "--stdin",
                 stdin=json.dumps(window, indent=2, sort_keys=True) + "\n").strip()
     tree = _run(repo, "mktree", stdin=f"100644 blob {blob}\t{FILE}\n").strip()
@@ -99,6 +103,7 @@ def _make(repo: str, window: dict) -> str:
 
 def _swap(repo: str, new: str | None, expected: str | None) -> bool:
     """Move the ref from `expected` to `new` (None: absent): False when another writer won."""
+    require_store_writes()
     code, out, err = _git_run(repo, "push", "--quiet", "--porcelain",
                               f"--force-with-lease={REF}:{expected or ''}", "--", REMOTE,
                               f"{new or ''}:{REF}")
@@ -143,6 +148,49 @@ def _pr_files(repo: str, base: str, source: str, head: str, globs: dict) -> set[
                        "--", raw=True), globs)
 
 
+def _modes(repo: str, rev: str) -> dict[str, str]:
+    """Each path of `rev` with its git mode: file, executable, symlink or gitlink."""
+    rows = _run(repo, "ls-tree", "-r", "-z", "--full-tree", rev, raw=True).split("\0")
+    return {path: meta.split()[0] for meta, _, path in (row.partition("\t") for row in rows) if path}
+
+
+def _proven_back_merge(repo: str, base: str, head: str, release: str) -> list[str] | None:
+    """The conflicted files of a proven back-merge, None when it is not proven. The head holds the tip of the primary and, beyond the primary and `base`, at most one commit:
+    a two-parent merge that differs from git's own merge of its parents only in the files that
+    conflict, each keeping the type and mode one parent gives it (absent counts: only a file a side
+    lacks may be deleted). A shallow checkout and what git cannot answer are not proven."""
+    tracked = [f"refs/remotes/{REMOTE}/{name}" for name in (release, base)]
+    try:
+        if _run(repo, "rev-parse", "--is-shallow-repository").strip() != "false":
+            return None
+        _run(repo, "fetch", "--quiet", "--no-tags", "--", REMOTE,
+             *(f"+refs/heads/{name}:refs/remotes/{REMOTE}/{name}" for name in (release, base)))
+        sha = _run(repo, "rev-parse", "--verify", "--end-of-options", f"{head}^{{commit}}").strip()
+        _run(repo, "merge-base", "--is-ancestor", tracked[0], sha)
+        own = _run(repo, "rev-list", "--parents", sha, "--not", *tracked).splitlines()
+        if not own:
+            return []
+        commit, *parents = own[0].split()
+        if len(own) != 1 or len(parents) != 2:
+            return None
+        code, out, _err = _git_run(repo, "merge-tree", "--write-tree", "--name-only",
+                                   "--no-messages", "-z", *parents, raw=True)
+        if code not in (0, 1) or not out:   # 1 is a merge with conflicts
+            return None
+        tree, *listed = out.split("\0")
+        conflicted = {name for name in listed if name}
+        changed = _run(repo, "diff-tree", "-r", "--no-renames", "--ignore-submodules=none",
+                       "--name-only", "-z", tree, f"{commit}^{{tree}}", raw=True)
+        if {name for name in changed.split("\0") if name} - conflicted:
+            return None
+        merged, *sides = (_modes(repo, rev) for rev in (commit, *parents))
+        if any(merged.get(name) not in {side.get(name) for side in sides} for name in conflicted):
+            return None
+        return sorted(map(path_text, conflicted))
+    except WindowError:
+        return None
+
+
 def _unreadable(why) -> dict:
     return {"reason": UNREADABLE, "message": f"the release window could not be judged: {why}"}
 
@@ -166,12 +214,29 @@ def _malformed_flow(cfg: dict) -> str | None:
     return None
 
 
-def merge_refusal(cwd: str, base: str, source: str, head: str, fork: bool) -> dict | None:
+def proven_note(payload: dict) -> str:
+    """The text line of a PR that passed the window as a proven back-merge, empty otherwise."""
+    proof = payload.get("provenBackMerge")
+    if proof is None:
+        return ""
+    names = [name if name.isprintable() else quote_path(name) for name in proof["conflicted"]]
+    return ("\npassed the release window as a proven back-merge, read the conflicted files: "
+            f"{', '.join(names) or 'none'}")
+
+
+def _close_command(spec: object) -> str:
+    """The window ref is shared: its `spec` is text another clone wrote."""
+    return shell_line(["cq", "git", "window", "close", *flag_value("--spec", spec)])
+
+
+def merge_refusal(cwd: str, base: str, source: str, head: str, fork: bool,
+                  note: dict | None = None) -> dict | None:
     """`{reason, message, …}` when an open window holds this pull request, else None. Outside the
     integration flow, or for a PR into another base, no window is read. A configuration that does
     not parse or declares the flow with a wrong type, an integration flow with no PR base, and, with
     no integration branch declared, a directory outside any git repository cannot be judged and are
-    held. With one declared, another base reads no repository and is free."""
+    held. With one declared, another base reads no repository and is free. A PR that passes only as a
+    proven back-merge writes `provenBackMerge` into `note`."""
     cfg = load_config(cwd, detect_provider_info=False)
     integration, _ = declared_flow(cfg)
     if cfg["unparseable"]:
@@ -193,14 +258,22 @@ def merge_refusal(cwd: str, base: str, source: str, head: str, fork: bool) -> di
         _sha, window = read(repo)
         if window is None:
             return None
-        if not fork and (source == branch_flow(repo, cfg)["releaseBranch"]
-                         or branch_spec(source) in window["members"]):
+        release = branch_flow(repo, cfg)["releaseBranch"]
+        if not fork and (source == release or branch_spec(source) in window["members"]):
             return None
         unit = "files" if "files" in window else "dirs"
         touched = _pr_files(repo, base, source, head, _globs(repo, cfg))
         if unit == "dirs":
             touched = {posixpath.dirname(name) or "." for name in touched}
         held = sorted(touched & set(window[unit]))
+        if held and not fork:
+            conflicted = _proven_back_merge(repo, base, head, release)
+            if conflicted is not None:
+                if note is not None:
+                    note["provenBackMerge"] = {"conflicted": conflicted}
+                return None
+        shallow = bool(held) and not fork and _run(
+            repo, "rev-parse", "--is-shallow-repository").strip() != "false"
     except (WindowError, GitFlowRefusal) as exc:
         return _unreadable(exc)
     if not held:
@@ -210,14 +283,26 @@ def merge_refusal(cwd: str, base: str, source: str, head: str, fork: bool) -> di
             "message": f"release {window['spec']} is under test since {window.get('openedAt')} "
                        f"(opened by {window.get('openedBy')}) and this PR touches {len(held)} of "
                        f"its {'files' if unit == 'files' else 'directories'}; the PR stays open "
-                       "until the window closes"}
+                       f"until the window closes. A back-merge of {release} passes when its head "
+                       f"holds the tip of {release} and, beyond {release} and {base}, only the merge "
+                       "that resolves the conflict; one that cannot be proven so goes through by "
+                       f"hand: {_close_command(window['spec'])}"
+                       + (". This checkout is shallow, where nothing can be proven: fetch the "
+                          "full history (git fetch --unshallow) and check again"
+                          if shallow else "")}
 
 
 def risk(root: str, at=None) -> dict | None:
     """The open window as `cq specs context` shows it, None when none is open. Without a declared
-    integration branch or an `origin` no window can exist, and the remote is not read."""
-    if not declared_flow(load_config(root, detect_provider_info=False))[0] or not _has_remote(root):
+    integration branch or an `origin` no window can exist, and the remote is not read; an
+    integration branch that cannot be read is `unreadable`, never no window."""
+    cfg = load_config(root, detect_provider_info=False)
+    integration = declared_flow(cfg)[0]
+    malformed = None if integration else _malformed_flow(cfg)
+    if not (integration or malformed) or not _has_remote(root):
         return None
+    if malformed:
+        return {"status": "unreadable", "message": f"{cfg['path']}: {malformed}"}
     try:
         _sha, window = read(root)
     except WindowError as exc:
@@ -256,7 +341,14 @@ def _open(args, repo: str) -> int:
     if flow["flow"] != "integration":
         return _refuse(args, "git-window-trunk", "a release window needs "
                        "shared.git.integrationBranch: the trunk flow has no merge to hold")
-    listed = {row["spec"]: row for row in build_inventory(repo, cfg, flow, REMOTE)["specs"]}
+    inventory = build_inventory(repo, cfg, flow, REMOTE)
+    listed = {row["spec"]: row for row in inventory["specs"]}
+    held = [row for row in inventory["doubtful"] if row["spec"] in ids]
+    if held:
+        doubted = [row["spec"] for row in held]
+        return _refuse(args, "git-window-doubtful-spec", "what the primary has of it is a doubt, "
+                       f"not a proof; a person decides: {', '.join(doubted)}", specs=doubted,
+                       remedy="; ".join(doubt_text(row) for row in held))
     missing = [i for i in ids if i not in listed]
     if missing:
         return _refuse(args, "git-window-not-in-inventory", "not waiting on the integration "
@@ -269,8 +361,13 @@ def _open(args, repo: str) -> int:
     if not _swap(repo, _make(repo, window), None):
         return _finding(args, "lost", "another release opened the window first",
                         window=read(repo)[1])
-    emit(args.json, {"ok": True, "opened": True, "window": window},
-         f"release window open for {release}: {len(window['files'])} files")
+    # accepted here, refused later by `promotion-branch`: say so now
+    doubts = {i: [d["sha"] for d in listed[i]["doubts"]] for i in ids if listed[i]["doubts"]}
+    note = (f"in doubt on the primary: {', '.join(doubts)}; a person decides before the promotion, "
+            "`cq git inventory --doubts` lists every sha") if doubts else ""
+    emit(args.json, {"ok": True, "opened": True, "window": window,
+                     **({"doubts": doubts, "note": note} if doubts else {})},
+         f"release window open for {release}: {len(window['files'])} files" + (f"\n{note}" if note else ""))
     return OK
 
 
@@ -279,11 +376,14 @@ def _record_abandon(repo: str, window: dict, reason: str) -> dict:
     the activity feed. A failure is reported, never raised: the window is closed already."""
     from quenching.git.pull import _Quiet
     from quenching.specs.commands.task import cmd_discover
+    from quenching.specs.notehint import muted
 
     quiet = _Quiet()
     line = f"release window abandoned (opened {window.get('openedAt')}): {reason}"
     try:
-        code = cmd_discover(SimpleNamespace(spec=window["spec"], text=line, json=True), repo, quiet)
+        with muted():
+            code = cmd_discover(SimpleNamespace(spec=window["spec"], text=line, json=True),
+                                repo, quiet)
     except Exception as exc:  # noqa: BLE001
         return {"ok": False, "message": str(exc)}
     return {"ok": True} if code == 0 else {
@@ -325,8 +425,12 @@ def _show(args, repo: str) -> int:
     human = ("no release window open" if window is None else
              f"release {window['spec']} · members {', '.join(window['members'])} · since "
              f"{window.get('openedAt')} · {window.get('openedBy')}")
+    commands, templates = release_commands(
+        {k: declared[k] for k in WINDOW_COMMANDS} if declared else {},
+        window and window["spec"])
     emit(args.json, {"ok": True, "open": window is not None, "window": window,
-                     "commands": declared and {k: declared[k] for k in WINDOW_COMMANDS},
+                     "commands": commands if declared else None,
+                     **({"templates": templates} if templates else {}),
                      "notCompared": globs},
          f"{human}\nnot compared: {', '.join(globs['generated'] + globs['ignore']) or 'none'}")
     return OK
@@ -369,11 +473,12 @@ def _unknown_base(cwd: str, base: str) -> dict | None:
 
 
 def _check(args) -> int:
-    cwd, base = os.getcwd(), _base(args.base)
-    held = (merge_refusal(cwd, base, _branch(args.source), args.head.strip(), args.fork)
+    cwd, base, note = os.getcwd(), _base(args.base), {}
+    held = (merge_refusal(cwd, base, _branch(args.source), args.head.strip(), args.fork, note)
             or _unknown_base(cwd, base))
     if held is None:
-        emit(args.json, {"ok": True, "held": False}, "no release window holds this PR")
+        emit(args.json, {"ok": True, "held": False, **note},
+             "no release window holds this PR" + proven_note(note))
         return OK
     message = held["message"] + ("; run this check again then, nothing re-runs it by itself"
                                  if held["reason"] == REASON else "")
@@ -384,6 +489,8 @@ def _check(args) -> int:
 def cmd_window(args) -> int:
     if args.action == "check":   # what git cannot answer is a held PR (exit 1), never a refusal
         return _check(args)
+    if args.action != "show" and (locked := stamp_refusal("the release window ref")):
+        return emit_err(args.json, locked)
     code, top, _err = _git_run(os.getcwd(), "rev-parse", "--show-toplevel")
     if code != 0 or not _has_remote(top.strip()):
         return _refuse(args, "git-window-no-remote",
@@ -392,5 +499,5 @@ def cmd_window(args) -> int:
         return {"open": _open, "close": _close, "show": _show}[args.action](args, top.strip())
     except (WindowError, claims.ClaimError) as exc:
         return _refuse(args, "git-window-git", str(exc))
-    except (GitFlowRefusal, InventoryRefusal) as exc:
+    except (GitFlowRefusal, InventoryRefusal, BackendRefusal) as exc:
         return emit_err(args.json, exc.err)

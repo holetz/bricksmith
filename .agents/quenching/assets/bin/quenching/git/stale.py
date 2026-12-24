@@ -18,7 +18,9 @@ from quenching.common.remote import without_credentials
 from quenching.common.tools import spawn_argv
 from quenching.git.audit import _reflog
 from quenching.git.base import branch_flow
+from quenching.git import liveness
 from quenching.git.ignored import classify, declared_regenerable, ignored_entries
+from quenching.common.slot_paths import inside_dir
 from quenching.git.slots import harness_kind, has_own_work, is_outside_pool, migrate_hint
 from quenching.common.worktree_list import worktree_list
 from quenching.session.worktrees import worktree_branch as _worktree_branch
@@ -139,12 +141,14 @@ def _unregistered_worktrees(cwd: str) -> list[dict]:
     common = real_git_path(cwd, common)
     registered = {os.path.realpath(tree["path"]) for tree in worktree_list(cwd)}
 
-    siblings = os.path.dirname(os.path.dirname(common))
+    primary = os.path.dirname(common)
     found = []
-    try:
-        entries = sorted(os.scandir(siblings), key=lambda entry: entry.name)
-    except OSError:
-        return []
+    entries = []
+    for folder in (os.path.dirname(primary), inside_dir(primary)):
+        try:
+            entries += sorted(os.scandir(folder), key=lambda entry: entry.name)
+        except OSError:
+            continue
     for entry in entries:
         if not entry.is_dir(follow_symlinks=False):
             continue
@@ -303,9 +307,17 @@ def _assess_held_slots(cwd: str, base: str, remote: str) -> list[dict]:
     snap = claims.snapshot(cwd)
     claimed = frozenset(i for i in snap["leases"] if (claims.reading(snap, i) or {}).get("live"))
     unreadable = frozenset(snap.get("unreadable", ()))
-    return [slot_pool.reclaim_evidence(cwd, s, remote, base, rules, phases.get(spec), claimed,
-                                       snap["available"] and spec not in unreadable)
-            for s, spec in zip(held, specs)]
+    assessed = []
+    for slot, spec in zip(held, specs):
+        row = slot_pool.reclaim_evidence(cwd, slot, remote, base, rules, phases.get(spec), claimed,
+                                         snap["available"] and spec not in unreadable)
+        row["session"] = (slot["holder"] or {}).get("session")
+        # Judged here, not in the evidence: `reconcile` shares that and frees a merged spec's
+        # slot while the session that built it is still running.
+        if slot_pool.holder_state(slot["holder"]) == liveness.LIVE:
+            row.update(eligible=False, blockers=[*row["blockers"], "holder-live"])
+        assessed.append(row)
+    return assessed
 
 
 def _keep_the_slot_floor(cwd: str, assessed: list[dict]) -> list[dict]:
@@ -386,7 +398,8 @@ def _manifest(cwd: str, remote: str, report: dict, worktrees: list[dict],
                      report["base"], "--remote", remote] if ok else None,
                     ["cq", "git", "prune", "--slot", path, "--expect-tip", r["head"] or "",
                      "--confirm-inactive"] if ok else None, ok)
-        entry.update(slot=r["slot"], spec=r["spec"], ignored=r["ignored"])
+        entry.update(slot=r["slot"], spec=r["spec"], branch=r["branch"], session=r["session"],
+                     ignored=r["ignored"])
     for w in report["orphanWorktrees"]:
         add("orphan-worktree", w["path"], "local", w["path"], None, "candidate",
             ["directory-missing"], ["git", "worktree", "remove", "--", w["path"]],

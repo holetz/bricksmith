@@ -9,6 +9,9 @@ reason.
 """
 from __future__ import annotations
 
+import argparse
+import importlib
+import inspect
 import os
 import re
 from typing import Iterable
@@ -36,6 +39,8 @@ EXCEPTIONS: dict[tuple[str, ...], str] = {
                       "operator chooses; `cq doctor` names the command",
     ("git", "worktree", "workspace"): "writes a machine-local editor file for the operator; the tasks "
                                       "seed runs it and no agent grant needs it",
+    ("git", "worktree", "migrate"): "removes this machine's free sibling slots once, after the "
+                                    "operator turned `location: inside` on",
 }
 
 # The bodies the coverage holds for, relative to the plugin root (`quenching/`): the references
@@ -173,44 +178,113 @@ def bodies(plugin_root: str) -> list[tuple[str, str]]:
     return out
 
 
-# Options a citation may carry that name no tool parameter: the id arrives as `spec`/`epic`, the
-# payload is always JSON.
+# Options that name no tool parameter: the workspace is `root`, the payload is always JSON, and
+# the id arrives as `spec`/`epic` under whatever name the verb spells it.
 OPTION_FREE = {"json", "spec", "epic", "root"}
-# A CLI option whose tool parameter is spelled differently, or `None` when the tool serves it
-# without a parameter (the reason beside each).
+# A CLI option whose tool parameter is spelled differently, keyed `(pillar, *verb, option)`.
 OPTION_PARAM = {
     ("specs", "show", "task"): "tasks",
-    ("specs", "next", "front"): None,   # the default when neither `spec` nor `epic` is given
-    ("specs", "next", "table"): None,   # human rendering; the tool answers JSON
-    ("specs", "next", "columns"): None,
-    ("specs", "next", "order"): None,
-    ("specs", "section", "write"): None,  # the write form is the verb `specs_write(verb="section_write")`
-    ("specs", "section", "clear"): None,
-    ("specs", "status", "specs"): None,  # `status` maps to specs_epic_progress here; the batch is specs_status's `specs`
-    ("specs", "list", "lean"): None,    # always on in the tool
-    ("specs", "list", "full"): None,    # the tool is lean by design; the full shape is the CLI's
+    ("specs", "record", "set"): "fields",
+    ("specs", "link", "add", "batch"): "members",
+    **{("specs", "task", action): "action"
+       for action in ("check", "uncheck", "block", "descope", "add-files")},
+    ("specs", "task", "file"): "files",
 }
+_NO_FETCH = ("sets an environment variable of the whole process, which would outlive the call in "
+             "the long-lived server")
+# The CLI options no tool publishes on purpose, each with its reason. A citation of one is prose
+# about the CLI; any other option of a covered verb must be a parameter of a tool that runs it.
+OMITTED = {
+    ("git", "commit", "renew"): "pushes the reservation to the remote from a write tool",
+    ("git", "worktree", "acquire", "remote"): "a slot is cut from `origin`; another remote is the "
+                                              "CLI's",
+    ("git", "worktree", "release", "remote"): "a slot is given back at `origin`'s base; another "
+                                              "remote is the CLI's",
+    ("git", "builds", "delete"): "removes files outside the repository from a read tool",
+    ("git", "preflight", "probe-claims"): "writes a ref to the remote from a read tool",
+    ("security", "leak", "pre-push"): "reads the commits from stdin, which a call does not have",
+    ("specs", "agent-time", "opencode-db"): "reads whatever database file the caller names",
+    ("specs", "agent-time", "overwrite"): "discards recorded numbers: a person's call",
+    ("specs", "artifact", "read", "out"): "writes a file from a read tool",
+    ("specs", "handoff", "write", "push"): "publishes from a write tool: that is `push`",
+    ("specs", "link", "add", "move"): "accepted by the CLI as a no-op",
+    ("specs", "list", "full"): "the tool is lean by design",
+    ("specs", "list", "lean"): "always on in the tool",
+    ("specs", "list", "no-fetch"): _NO_FETCH,
+    ("specs", "new", "card"): "adopts and rewrites a tracker item: a remote write from a write tool",
+    ("specs", "next", "columns"): "human rendering; the tool answers JSON",
+    ("specs", "next", "front"): "the default when neither `spec`, `epic` nor `milestone` is given",
+    ("specs", "next", "table"): "human rendering; the tool answers JSON",
+    ("specs", "promote", "force"): "archives past the open-task and merge gates: a person's call",
+    ("specs", "push", "drop"): "discards unpushed writes: a person's call",
+    ("specs", "record", "expect"): "the version a portal screen showed; a session has no screen",
+    ("specs", "new", "check"): "the portal's dry run before a write of two captures; `create` refuses alone",
+    ("specs", "section", "clear"): "lets an empty body through the guard against erasing a section",
+    ("specs", "section", "fold"): "repairs a malformed spec by hand, on the CLI",
+    ("specs", "status", "no-fetch"): _NO_FETCH,
+}
+# Options a body may not cite even as prose: each was reported as a parameter the tool refuses.
+REFUSED = {("specs", "list", "no-fetch"), ("specs", "status", "no-fetch")}
+# A verb of a shared parser loses every option whose help is scoped to other verbs. Where the verb
+# has a function of its own, one it reads anyway still needs a parameter or a reason.
+HANDLERS = {("git", "worktree", action): handler for action, handler in (
+    ("acquire", "slots:acquire"), ("release", "slots:release"), ("slots", "slots:slots"),
+    ("add", "worktree:_add"), ("retire", "worktree:_retire"), ("link", "worktree:_link"))}
+# Verbs that share one function with their siblings, where reading it proves nothing: the help
+# scope is taken as written.
+SHARED = {
+    ("git", "history", "show"): "`max_count` is read in the `log` branch alone",
+    ("git", "history", "diff"): "`max_count` is read in the `log` branch alone",
+    ("security", "audit"): "the `leak` options are read only to refuse them",
+    ("security", "status"): "the `leak` options are read only to refuse them",
+}
+ARGS_READ = re.compile(r"""\bargs\.(\w+)|getattr\(args, ["'](\w+)["']""")
+# An apostrophe after a letter, or inside `<…>`, is text (`the task's id`) and opens no string;
+# a Python string prefix (`f'…'`, `rb'…'`) belongs to the quote.
+QUOTED = re.compile(r""""[^"\n]*"|(?<![\w>])(?:[rR][bBfF]?|[bBfF][rR]?|[uU])?'[^'\n]*'""")
 TOOL_CALL = re.compile(r"\b([a-z]+_[a-z_]+)\(([^)\n]*)\)")
 OPTION = re.compile(r"(?<![\w-])--([a-z][a-z0-9-]*)")
 
 
+def serving() -> dict[tuple[str, ...], list[str]]:
+    """Each verb path and the logical tools that run it."""
+    from quenching.specs import mcp as specs_mcp
+    out: dict[tuple[str, ...], list[str]] = {}
+    for name, row in catalog.CATALOG.items():
+        out.setdefault((row.pillar, *row.path), []).append(name)
+    for name, path in specs_mcp.COVERS.items():
+        out.setdefault(("specs", *path), []).append(name)
+    return out
+
+
 def _tool_params() -> dict[str, set[str]]:
     from quenching.specs import mcp as specs_mcp
-    tools = {t["name"]: t["inputSchema"].get("properties", {}) for t in specs_mcp.list_tools()}
-    return {name: set(props) for name, props in tools.items()}
+    tools = [*catalog.described(catalog.CATALOG), *specs_mcp.list_tools()]
+    return {t["name"]: set(t["inputSchema"].get("properties", {})) for t in tools}
+
+
+def _options(path: tuple[str, ...], name: str) -> dict[str, str]:
+    """`{long option: dest}` of the parser behind the tool `name` at `path`."""
+    row = catalog.CATALOG.get(name) or catalog.Row(path[0], path[1:], "read")
+    actions = catalog.resolve(row).parser._actions
+    return {flag[2:]: a.dest for a in actions for flag in a.option_strings
+            if flag.startswith("--")}
+
+
+def _runs(names: list[str], cited: set[str]) -> str:
+    """The tool that runs a citation: the one a cited option selects, else the default."""
+    from quenching.specs import mcp as specs_mcp
+    selected = [n for n in names if specs_mcp.SELECTS.get(n) in cited]
+    return (selected or [n for n in names if n not in specs_mcp.SELECTS] or names)[0]
 
 
 def uncited_options(texts: Iterable[tuple[str, str]]) -> list[tuple[str, str, str]]:
-    """`(label, tool, option)` for every option a body cites that the tool's `inputSchema` lacks:
-    `cq specs show … --full` against `specs_show` without `full`, or
-    `specs_read(verb="show", …, full=true)` (a grouped call is checked against its verb's schema).
-    Only the hand-written READ tools of `specs` are checked: the catalog derives its schema from
-    the parser, and a write tool spells its flags as dedicated parameters (`--set`, `--write`)."""
+    """`(label, tool, option)` for every option a body cites that the tool running that verb lacks:
+    `cq specs show … --bogus` against `specs_show`, or `specs_read(verb="show", …, bogus=true)`
+    (a grouped call is checked against its verb's schema)."""
     from quenching.mcp import grouped
     from quenching.specs import mcp as specs_mcp
-    params = _tool_params()
-    by_path = {("specs", *path): name for name, path in specs_mcp.COVERS.items()
-               if name in specs_mcp.TOOLS}
+    params, by_path = _tool_params(), serving()
     out: list[tuple[str, str, str]] = []
 
     def add(label, tool, option):
@@ -220,23 +294,80 @@ def uncited_options(texts: Iterable[tuple[str, str]]) -> list[tuple[str, str, st
     for label, text in texts:
         for match in CITE.finditer(text):
             path = verb_path(match.group(1).split())
-            tool = by_path.get(path) if path else None
-            if tool is None or tool not in params:
+            names = [n for n in by_path.get(path, []) if n in params] if path else []
+            if not names:
                 continue
-            tail = re.split(r"[`\n;]", text[match.start():], maxsplit=1)[0]
-            for opt in OPTION.findall(tail):
-                param = OPTION_PARAM.get((*path, opt), opt.replace("-", "_"))
-                if param is not None and opt not in OPTION_FREE and param not in params[tool]:
+            cited = set(OPTION.findall(re.split(r"[`\n;]", text[match.start():], maxsplit=1)[0]))
+            tool = _runs(names, cited)
+            dests = _options(path, tool) if cited else {}
+            for opt in sorted(cited):
+                key = (*path, opt)
+                if (opt in OPTION_FREE or (key in OMITTED and key not in REFUSED)
+                        or specs_mcp.SELECTS.get(tool) == opt):
+                    continue
+                if OPTION_PARAM.get(key, dests.get(opt, opt.replace("-", "_"))) not in params[tool]:
                     add(label, tool, opt)
         for match in TOOL_CALL.finditer(text):
             tool, args = match.group(1), match.group(2)
-            verb = re.match(r'\s*verb\s*=\s*"(\w+)"', args)
+            verb = re.match(r'\s*verb\s*=\s*"([\w-]+)"', args)
             if verb is not None:
                 # A published `<pillar>_<class>(verb="…", …)`: check the verb's own schema.
                 tool = grouped.logical(tool, verb.group(1)) or tool
                 args = args[verb.end():]
-            if tool in params and tool in specs_mcp.TOOLS:
-                for param in re.findall(r"(\w+)\s*=", args):
+            if tool in params:
+                # A `=` inside a quoted value names no parameter.
+                for param in re.findall(r"(\w+)\s*=", QUOTED.sub('""', args)):
                     if param not in params[tool]:
                         add(label, tool, param)
+    return out
+
+
+def _handler_reads(path: tuple[str, ...]) -> set[str] | None:
+    """The `args.<dest>` the verb's own function reads, or None when it has none declared."""
+    if path not in HANDLERS:
+        return None
+    module, name = HANDLERS[path].split(":")
+    handler = getattr(importlib.import_module(f"quenching.git.{module}"), name)
+    return {a or b for a, b in ARGS_READ.findall(inspect.getsource(handler))}
+
+
+def unpublished_options() -> list[tuple[tuple[str, ...], str]]:
+    """`(verb path, argument)` for every CLI argument of a covered verb that no tool running the
+    verb takes and `OMITTED` does not name. A catalogued verb derives its schema from the parser,
+    so only what its row hides or its option's help scopes away can be missing; a positional is
+    checked against each tool, since a sibling's parameter of the same name does not serve it."""
+    from quenching.specs import mcp as specs_mcp
+    params, out = _tool_params(), []
+    for path, names in serving().items():
+        taken = set().union(*(params.get(n, set()) for n in names))
+        selects = {specs_mcp.SELECTS.get(n) for n in names}
+        missing: list[str] = []
+        for name in names:
+            row = catalog.CATALOG.get(name)
+            verb = catalog.resolve(row or catalog.Row(path[0], path[1:], "read"))
+            reads = _handler_reads(path)
+            for action in verb.parser._actions:
+                dest = action.dest
+                if (isinstance(action, argparse._SubParsersAction) or dest in verb.fixed
+                        or dest in catalog.SERVER_OWNED):
+                    continue
+                if not action.option_strings:
+                    # The positional `spec_id` is the CLI's alias of `--spec`.
+                    if dest == "spec_id" and catalog._declares(verb.parser, "--spec"):
+                        continue
+                    if (*path, dest) not in OMITTED and (
+                            OPTION_PARAM.get((*path, dest), dest) not in params.get(name, set())):
+                        missing.append(dest)
+                    continue
+                scoped = not catalog._serves(action, verb.fixed)
+                if scoped and (path in SHARED or (reads is not None and dest not in reads)):
+                    continue
+                if row is not None and not scoped and dest not in row.hidden:
+                    continue
+                for flag in action.option_strings:
+                    opt = flag[2:]
+                    if (flag.startswith("--") and opt not in selects and (*path, opt) not in OMITTED
+                            and OPTION_PARAM.get((*path, opt), dest) not in taken):
+                        missing.append(opt)
+        out.extend((path, opt) for opt in dict.fromkeys(missing))
     return out

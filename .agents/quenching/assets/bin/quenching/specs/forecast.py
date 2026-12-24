@@ -30,6 +30,8 @@ MAX_TRIALS = 100000
 # A trial that has not reached its items in ten years is counted as never reaching them.
 HORIZON_DAYS = 3650
 ON_TRACK, AT_RISK = 0.85, 0.5
+# What a forecast by queue position takes for granted; every payload that uses one says it.
+ASSUMPTION = "the scope pulls its open front in `rank` order, one queue"
 _BOUNDS = {"minSamples": (1, None), "historyDays": (1, None), "slePercentile": (1, 99),
            "trials": (1, MAX_TRIALS)}
 
@@ -165,7 +167,8 @@ def in_scope(info: dict, cfg: dict, team: str | None, area: str | None) -> bool:
 def departures(archived: list[dict], evs: dict[str, list[dict]], cfg: dict,
                mode: str) -> tuple[list[dict], dict]:
     """`(rows, counts)`: one row per archived `done` spec with a departure day —
-    `{spec, title, day, via, team, area, classOfService, jobSize, start, startVia, cycleDays}` —
+    `{spec, title, day, via, team, area, classOfService, jobSize, jobSizeVia, start, startVia,
+    cycleDays}` —
     and the counts of what did not enter (`abandoned`, `undated`)."""
     from quenching.specs.service import class_of, job_size
     rows, counts = [], {"abandoned": 0, "undated": 0}
@@ -182,9 +185,11 @@ def departures(archived: list[dict], evs: dict[str, list[dict]], cfg: dict,
         start, start_via = cycle_start(info, mine, mode)
         cycle = days_between(start, day) + 1 if start and start <= day else None
         scope = _scope(info, cfg)
+        size = job_size(fm, attention=False)     # one unit for every departure
         rows.append({"spec": info["id"], "title": fm.get("title", ""), "day": day, "via": via,
                      "team": scope["team"], "area": scope["area"],
-                     "classOfService": class_of(fm)[0], "jobSize": job_size(fm)["jobSize"],
+                     "classOfService": class_of(fm, cfg)[0], "jobSize": size["jobSize"],
+                     "jobSizeVia": size["jobSizeVia"],
                      "start": start, "startVia": start_via if cycle else None,
                      "cycleDays": cycle})
     rows.sort(key=lambda r: (r["day"], str(r["spec"])))
@@ -232,18 +237,23 @@ def _insufficient(hist: dict, **extra) -> dict:
 
 
 # -- the Monte Carlo ----------------------------------------------------------- #
-def simulate_when(samples: list[int], n: int, trials: int, rng: random.Random) -> list[list]:
+def simulate_when(samples: list[int], n: int, trials: int, rng: random.Random,
+                  beyond: tuple[int, random.Random] | None = None) -> list[list]:
     """Per trial, the day (1 = tomorrow) each position 1..n is reached, drawing one day of the
-    history per future day; a position not reached within `HORIZON_DAYS` is None."""
+    history per future day; a position not reached within `HORIZON_DAYS` is None.
+
+    `beyond` is `(top, extra)`: the trials go on to position `top` with days drawn from `extra`,
+    so `rng` is consumed exactly as without it and positions 1..n come out the same."""
+    top, extra = max(n, beyond[0]) if beyond else n, beyond[1] if beyond else rng
     out = []
     for _ in range(trials):
         reached, total, d = [], 0, 0
-        while len(reached) < n and d < HORIZON_DAYS:
+        while len(reached) < top and d < HORIZON_DAYS:
             d += 1
-            total += rng.choice(samples)
-            while len(reached) < n and total > len(reached):
+            total += (rng if len(reached) < n else extra).choice(samples)
+            while len(reached) < top and total > len(reached):
                 reached.append(d)
-        out.append(reached + [None] * (n - len(reached)))
+        out.append(reached + [None] * (top - len(reached)))
     return out
 
 
@@ -317,7 +327,7 @@ def due_risk(hist: dict, items: list[dict], day: str, *, seed=None, trials: int)
     """Each item (in pull order) forecast at its position in the queue against its own due:
     `{status, assumption, specs: [{position, id, title, due, dueVia, p50, p85, probabilityByDue,
     risk}]}` — the rows of items with no due are skipped after counting their place."""
-    assumption = "the scope pulls its open front in `rank` order, one queue"
+    assumption = ASSUMPTION
     if hist["status"] != "ok":
         return _insufficient(hist, assumption=assumption, specs=[])
     dated = [(n, it) for n, it in enumerate(items, 1) if it.get("due")]
@@ -336,6 +346,58 @@ def due_risk(hist: dict, items: list[dict], day: str, *, seed=None, trials: int)
             "specs": rows}
 
 
+# -- the what-if ---------------------------------------------------------------- #
+def _side(row: dict, sims: list[list], day: str) -> dict:
+    column = [t[row["position"] - 1] for t in sims]
+    pct = _when_percentiles(column, day)
+    return {"position": row["position"], "items": row["items"], "due": row["due"],
+            "p50": pct["50"]["date"], "p85": pct["85"]["date"],
+            **{k: v for k, v in against_due(column, day, row["due"]).items() if k != "due"}}
+
+
+def _worse(before: dict, after: dict) -> bool:
+    """Whether the milestone lost: less chance of the same question, or a later p85 (none at all
+    being the latest). A side with no chance to compare is judged by its date."""
+    was, now = before.get("probabilityByDue"), after.get("probabilityByDue")
+    if was is not None and now is not None and now != was:
+        return now < was
+    return (after["p85"] or "9999") > (before["p85"] or "9999")
+
+
+def compare_queues(hist: dict, before: list[dict], after: list[dict], day: str, *, base: int,
+                   seed=None, trials: int) -> dict:
+    """Each milestone before and after a scenario, judged at the place of its last spec in the
+    queue, over ONE draw: `before` and `after` are `{id, position, items, due}` rows. Separate
+    draws would differ by chance alone, since what is drawn depends on how far the queue goes.
+    `base` is the last dated place of the queue as it stands, the one `due_risk` draws to, so the
+    places up to it read what `--dues` reads under the same seed.
+
+    `{status, assumption, milestones: [{id, before, after, moved, riskChanged, worse}], worse}`;
+    a side is None where the milestone has nothing to do, `moved` counts places later (positive)
+    or sooner, `delta` is the change of the chance when both sides have one."""
+    if hist["status"] != "ok":
+        return _insufficient(hist, assumption=ASSUMPTION, milestones=[])
+    top = max((r["position"] for r in (*before, *after)), default=0)
+    base = base or max((r["position"] for r in before), default=top)
+    extra = _rng(None if seed is None else f"{seed}/beyond")
+    sims = simulate_when(hist["samples"], base, trials, _rng(seed), (top, extra))
+    was = {r["id"]: _side(r, sims, day) for r in before}
+    now = {r["id"]: _side(r, sims, day) for r in after}
+    rows = []
+    for ident in dict.fromkeys([*was, *now]):
+        a, b = was.get(ident), now.get(ident)
+        row = {"id": ident, "before": a, "after": b, "moved": None, "riskChanged": False,
+               "worse": False}
+        if a and b:
+            row.update(moved=b["position"] - a["position"],
+                       riskChanged=a.get("risk") != b.get("risk"), worse=_worse(a, b))
+            if "probabilityByDue" in a and "probabilityByDue" in b:
+                row["delta"] = round(b["probabilityByDue"] - a["probabilityByDue"], 3)
+        rows.append(row)
+    return {"status": "ok", "assumption": ASSUMPTION, "trials": trials, "seed": seed,
+            "milestones": rows, "worse": [r["id"] for r in rows if r["worse"]]}
+
+
 # -- the SLE and the aging ------------------------------------------------------ #
 def sle(hist: dict, policy: dict) -> dict:
     """The cycle-time percentiles of the window's departures: `{status, cycleStart, count,
@@ -352,7 +414,7 @@ def sle(hist: dict, policy: dict) -> dict:
 
 
 def aging(open_infos: list[dict], evs: dict[str, list[dict]], sle_block: dict, policy: dict,
-          day: str) -> list[dict]:
+          day: str, cfg: dict | None = None) -> list[dict]:
     """Every open spec with a start signal, oldest first: `{id, title, stage, start, startVia,
     ageDays, sleDays, flag, classOfService}` — `flag` is `over-sle` (older than the SLE at
     `slePercentile`), `near-sle` (older than its p50), `ok`, or `insufficient-history`."""
@@ -376,7 +438,7 @@ def aging(open_infos: list[dict], evs: dict[str, list[dict]], sle_block: dict, p
         rows.append({"id": info["id"], "title": fm.get("title", ""), "stage": info.get("stage"),
                      "start": start, "startVia": via, "ageDays": age,
                      "sleDays": sle_block.get("sleDays"), "flag": flag,
-                     "classOfService": class_of(fm)[0]})
+                     "classOfService": class_of(fm, cfg)[0]})
     rows.sort(key=lambda r: (-r["ageDays"], str(r["id"])))
     return rows
 

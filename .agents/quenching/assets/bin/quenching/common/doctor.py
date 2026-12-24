@@ -29,10 +29,11 @@ from quenching.common import workspace as workspace_settings
 from quenching.common.cache import cache_root
 from quenching.common.git import COMMAND_TIMEOUT_S, _git, real_git_path
 from quenching.common.config import (active_provider, config_name, config_path,
-                                     find_repo_root, load_config, prepare_minimal_config,
+                                     find_repo_root, layer_warnings, load_config,
+                                     prepare_minimal_config, repository_document,
                                      write_minimal_config)
 from quenching.common.gitcache import untracked_cache_line, untracked_cache_report
-from quenching.common.io import read_text
+from quenching.common.io import duplicate_keys_message, read_text
 from quenching.common.output import OK, emit, refuse
 
 
@@ -143,6 +144,14 @@ def _missing_payload(report: dict) -> dict:
 
 
 def config_report(root: str) -> dict | None:
+    """`_repository_report`, plus `warnings` naming a user or local layer that cannot be
+    read or repeats a key."""
+    report = _repository_report(root)
+    warnings = layer_warnings(find_repo_root(root)) if report is not None else []
+    return {**report, "warnings": warnings} if warnings else report
+
+
+def _repository_report(root: str) -> dict | None:
     """`{present, missing}` for the seeded keys, or `None` where this module ships no seed.
 
     Reports only: a missing key is information, never a failed prerequisite.
@@ -163,12 +172,22 @@ def config_report(root: str) -> dict | None:
         elif provider.name != "file":
             report["provider"] = provider.name
         return report
-    return {"present": True, "missing": missing_keys(document, root)}
+    report = {"present": True, "missing": missing_keys(document, root)}
+    duplicates = repository_document(root)[1].get("duplicateKeys")
+    if duplicates:
+        report["duplicateKeys"] = duplicates
+    return report
 
 
 def _config_line(config: dict | None, path: str | None = None) -> str | None:
     if config is None:
         return None
+    lines = [_repository_line(config, path),
+             *(f"config: {warning}" for warning in config.get("warnings", []))]
+    return "\n  ".join(lines)
+
+
+def _repository_line(config: dict, path: str | None) -> str:
     if config.get("refusal"):
         return f"config: {config['refusal']}"
     if not config["present"] and config.get("provider") not in (None, "file"):
@@ -178,6 +197,9 @@ def _config_line(config: dict | None, path: str | None = None) -> str | None:
         if path and os.path.isfile(path):
             return f"config: {name} is not a JSON object — fix the file by hand"
         return f"config: no {name} — `cq config init --write` seeds it"
+    if config.get("duplicateKeys"):
+        return (f"config: {duplicate_keys_message(config_name(path), config['duplicateKeys'])}"
+                " — join them")
     if config["missing"]:
         return (f"config: {len(config['missing'])} seeded key(s) missing "
                 f"({', '.join(config['missing'][:3])}{', …' if len(config['missing']) > 3 else ''})"
@@ -353,6 +375,7 @@ def antivirus_report(root: str, *, which: Callable[[str], str | None] | None = N
     if proven:
         parent, name = os.path.split(primary)
         paths = [{"path": primary, "what": "repository (its .git holds the spec store)"}]
+        # The slots inside the primary are already covered by its own exclusion.
         pattern = os.path.join(parent, f"{name}-slot-*")
         paths.append({"path": pattern, "what": "worktree slots (wildcard)"})
         paths += [{"path": slot, "what": "worktree slot"}

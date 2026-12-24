@@ -27,6 +27,16 @@ def _is_link(path: str) -> bool:
     return bool(attrs & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400))
 
 
+def _linked_part(root: str, relative: str) -> str | None:
+    """The first component of `relative` under `root` that is a link, the last one included, as
+    a `/` path; None when no write along it can be redirected."""
+    parts = relative.replace(os.sep, "/").split("/")
+    for n in range(1, len(parts) + 1):
+        if _is_link(os.path.join(root, *parts[:n])):
+            return "/".join(parts[:n])
+    return None
+
+
 def _store_names(repo: str, relative: str) -> tuple[str, str] | None:
     """`(store, legacy)`: the sibling store of `relative` and the name it had before the leading
     dots were dropped (`.tmp` was `<repo>..tmp`, is `<repo>.tmp`); equal when nothing changed."""

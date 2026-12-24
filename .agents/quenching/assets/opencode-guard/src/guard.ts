@@ -6,13 +6,15 @@ import { hostname } from "node:os"
 import { basename, dirname, join } from "node:path"
 import {
   changesOf, currentBranch, gitDir, inside, judgeCoauthor, judgeEdit, judgeEditContent, judgeShell, repository, verdict,
-  type Env, type Found,
+  NOBODY, type Env, type Found,
 } from "./judge.ts"
 import { isAbsolute, resolve } from "node:path"
-import { realpathSync } from "node:fs"
+import { realPath } from "./probe.ts"
 
 /** O teto de uma shell sem limite declarado: 10 minutos, em ms. */
 export const MAX_TIMEOUT_MS = 600_000
+/** O teto de cada espera do ponteiro (ler a sessão, gravar a entrada), em ms. */
+export const POINTER_WAIT_MS = 500
 
 type Callback<T> = (input: T) => Promise<void> | void
 type HookRegistrar<Spec> = <Name extends keyof Spec>(name: Name, callback: Callback<Spec[Name]>) => Promise<unknown>
@@ -41,9 +43,15 @@ export interface ShellCreate {
   env: Record<string, string | undefined>
 }
 
-/** O que o guard escreve na sessão: permissões e entradas de instrução. */
+/** O que o guard lê de uma sessão: onde ela trabalha e, numa sessão filha, quem a lançou. */
+export interface SessionFacts {
+  readonly parentID?: string
+  readonly directory?: string
+}
+
+/** O que o guard lê e escreve na sessão: os fatos dela e as entradas de instrução. */
 export interface Host {
-  permissions(sessionID: string, rules: ReadonlyArray<{ action: string; resource: string; effect: "allow" | "deny" | "ask" }>): Promise<void>
+  session(sessionID: string): Promise<SessionFacts | null>
   /** Grava a entrada; `null` a remove. */
   instruction(sessionID: string, key: string, value: string | null): Promise<void>
 }
@@ -103,6 +111,7 @@ function directoryOf(event: PermissionEvaluation, fallback: string): string {
 
 const merge = (...all: Found[]): Found => ({
   deny: all.flatMap((found) => found.deny),
+  ask: all.flatMap((found) => found.ask),
   warn: all.flatMap((found) => found.warn),
 })
 
@@ -157,6 +166,9 @@ export function guard(
       return text?.trim() || null
     })
 
+  /** A raiz do checkout da sessão, que um diretório de instância abaixo dela não muda. */
+  const sessionRoot = (): string => repository(env, base) ?? base
+
   /** Se a sessão é nomeada pela trava de uma vaga deste host no checkout primário `root`. */
   const holdsSlot = (sessionID: string, root: string): boolean =>
     fresh(holders, `${sessionID}\0${root}`, () => {
@@ -193,27 +205,11 @@ export function guard(
     return LEGACY_WORK_AREA
   }
 
-  /** O caminho real: o do ancestral mais fundo que existe, com o resto do caminho acrescentado. */
-  const real = (path: string): string => {
-    let head = resolve(path)
-    const tail: string[] = []
-    for (;;) {
-      try {
-        return join(realpathSync(head), ...tail.reverse())
-      } catch {
-        const parent = dirname(head)
-        if (parent === head) return resolve(path)
-        tail.push(basename(head))
-        head = parent
-      }
-    }
-  }
-
   /** Se o caminho real fica na área de trabalho real de `main`, fora de um checkout aninhado nela. */
   const inWorkArea = (main: string, full: string): boolean => {
-    const area = real(join(main, workArea(main)))
-    const target = real(full)
-    if (inside(area, target) === null) return false
+    const area = realPath(join(main, workArea(main)))
+    const target = realPath(full)
+    if (area === null || target === null || inside(area, target) === null) return false
     const nested = repository(env, dirname(target))
     return nested === null || inside(area, nested) === null
   }
@@ -227,31 +223,40 @@ export function guard(
     return holdsSlot(sessionID, root) && !inWorkArea(root, full)
   }
 
-  const pointerText = (): string | null => {
-    const found = /^plan\/(\d+)(?:-.*)?$/.exec(currentBranch(env, base) ?? "")
+  const pointerText = (directory: string): string | null => {
+    // Os prefixos de `quenching/common/workref.py`; um nome que começa por data não é de spec.
+    const found = /^((?:plan|feat|fix|hotfix|refactor|perf|docs|test|ci|build|chore|style|revert)\/(?!\d{4}-\d{2}-\d{2})(\d+))(?:-.*)?$/
+      .exec(currentBranch(env, directory) ?? "")
     return found
-      ? `quenching: this session is building spec ${found[1]} (branch plan/${found[1]}-…). ` +
-        `Run \`cq specs status ${found[1]}\` to see its stage and next task before continuing.`
+      ? `quenching: this session is building spec ${found[2]} (branch ${found[1]}-…). ` +
+        `Run \`cq specs status ${found[2]}\` to see its stage and next task before continuing.`
       : null
   }
 
+  /** A resposta de `work`, ou null se ela falhar ou passar de `POINTER_WAIT_MS`: nunca rejeita. */
+  const within = <T>(work: Promise<T>): Promise<T | null> =>
+    new Promise((done) => {
+      const timer = setTimeout(() => done(null), POINTER_WAIT_MS)
+      void work.catch(() => null).then((value) => {
+        clearTimeout(timer)
+        done(value)
+      })
+    })
+
+  // O ponteiro é cortesia: roda dentro da avaliação de permissão, então não a segura nem a derruba.
   const writePointer = async (sessionID: string): Promise<void> => {
     if (!host) return
-    const text = pointerText()
-    if (text) await host.instruction(sessionID, POINTER_KEY, text)
+    // O diretório é o da sessão, nunca o da instância do plugin. Uma filha já recebeu a tarefa de
+    // quem a lançou; sem saber a sessão, nenhum ponteiro.
+    const session = await within(host.session(sessionID))
+    if (typeof session?.directory !== "string" || !session.directory || session.parentID) return
+    // Sem branch de spec, `null` remove o ponteiro que a sessão tenha de antes.
+    await within(host.instruction(sessionID, POINTER_KEY, pointerText(session.directory)))
   }
 
   const begin = async (sessionID: string): Promise<void> => {
     if (!host || begun.has(sessionID)) return
     begun.add(sessionID)
-    const main = primaryOf(sessionID)
-    if (main) {
-      await host.permissions(sessionID, [
-        { action: "edit", resource: join(main, "**"), effect: "deny" },
-        { action: "edit", resource: join(main, workArea(main), "**"), effect: "allow" },
-        { action: "edit", resource: join(base, "**"), effect: "allow" },
-      ])
-    }
     await writePointer(sessionID)
   }
 
@@ -259,7 +264,12 @@ export function guard(
     const main = primaryOf(sessionID)
     if (!main) return false
     const full = isAbsolute(path) ? resolve(path) : resolve(base, path)
-    return inside(main, full) !== null && inside(base, full) === null && !inWorkArea(main, full)
+    // Os três pelo caminho real, como no `guard-edits.py`: um link não leva para dentro do primário nem
+    // tira de lá um checkout alcançado por link.
+    const [primary, home, target] = [main, sessionRoot(), full].map(realPath)
+    // Um caminho que passa do teto de links não se resolve: nega.
+    if (primary === null || home === null || target === null) return true
+    return inside(primary, target) !== null && inside(home, target) === null && !inWorkArea(main, full)
   }
 
   const track = async (sessionID: string, paths: string[], command: string | null): Promise<void> => {
@@ -304,9 +314,10 @@ export function guard(
       }
       if (!found) return
       const { decision, text } = verdict(found)
-      if (decision === "deny") {
+      // O `ask` do OpenCode não chega a ninguém sob `--auto`, que o hook não distingue: nega.
+      if (decision === "deny" || decision === "ask") {
         event.effect = "deny"
-        event.message = text
+        event.message = decision === "ask" ? `${text} ${NOBODY}` : text
         return host ? begin(event.sessionID) : undefined
       }
       if (decision === "warn") note(event.sessionID, found.warn)
@@ -335,13 +346,16 @@ export function guard(
 
 /** A superfície de sessão que o `register` usa além dos hooks de permissão e de shell. */
 export interface SessionSurface {
-  update(input: { sessionID: string; permissions: ReadonlyArray<{ action: string; resource: string; effect: "allow" | "deny" | "ask" }> }): Promise<unknown>
+  get(input: { sessionID: string }): Promise<{ readonly parentID?: string; readonly location?: { readonly directory?: string } }>
   instructions: { entry: { put(input: { sessionID: string; key: string; value: string }): Promise<unknown>; remove(input: { sessionID: string; key: string }): Promise<unknown> } }
   hook: HookRegistrar<{ compaction: { readonly sessionID: string } }>
 }
 
 const hostOf = (session: SessionSurface): Host => ({
-  permissions: async (sessionID, permissions) => void (await session.update({ sessionID, permissions })),
+  session: async (sessionID) => {
+    const info = await session.get({ sessionID })
+    return { parentID: info.parentID, directory: info.location?.directory }
+  },
   instruction: async (sessionID, key, value) =>
     void (await (value === null
       ? session.instructions.entry.remove({ sessionID, key })

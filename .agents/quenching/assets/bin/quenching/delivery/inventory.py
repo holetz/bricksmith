@@ -4,8 +4,11 @@ from __future__ import annotations
 import json
 import os
 import re
+from dataclasses import replace
 from pathlib import Path
 
+from quenching.common.azure_yaml import (UNKNOWN, classify, find_pipelines, is_dynamic, line_templates,
+                                         local_ref, templates_by_expression)
 from quenching.delivery.model import DeliveryInventory, Job, Workflow
 from quenching.delivery.probe import probe_delivery, workflow_artifacts
 
@@ -14,7 +17,12 @@ _TOP_LEVEL = re.compile(r"^[\"']?([A-Za-z_][A-Za-z0-9_.-]*)[\"']?:(?:\s*(.*?))?\
 _RUSTUP_SETUP = re.compile(r"(?:^|&&|\|\||;|\n)\s*rustup\s+(?:toolchain\s+install|default|show\s+active-toolchain)\b")
 _MAPPING = re.compile(r"^\s+([A-Za-z_][A-Za-z0-9_.-]*):(?:\s*(.*?))?\s*$")
 _LIST = re.compile(r"^\s*-\s*([^\s#]+)")
-_AZURE_JOB = re.compile(r"^\s*-\s*(?:job|deployment):\s*([^\s#]+)")
+_AZURE_JOB = re.compile(r"^\s*-\s*(?:job|deployment|phase):\s*([^\s#]+)")
+_AZURE_NAME = re.compile(r"""(?:^\s*-\s+|[{,]\s*)["']?(?:stage|job|deployment|phase)["']?\s*:[ \t]*"""
+                         r"""((?:\$\{\{.*?\}\}|[^\n,}])*)""", re.M)
+_AZURE_DEPLOYMENT = re.compile(r"^\s*-\s*deployment:")
+_AZURE_CHECKOUT = re.compile(r"""(?:^\s*-\s*(?:\{\s*)?|[\[,]\s*\{\s*)["']?checkout["']?\s*:[ \t]*"""
+                             r"""((?:\$\{\{.*?\}\}|[^,}\]])*)""")
 _AZURE_STAGE = re.compile(r"^\s*-\s*stage:\s*([^\s#]+)")
 _AZURE_RUNTIME_TASKS = {
     "UsePythonVersion": "python",
@@ -75,7 +83,7 @@ def _job_blocks(lines: list[str]) -> list[tuple[str, list[str]]]:
 
 
 def _azure_job_blocks(lines: list[str]) -> list[tuple[str, list[str]]]:
-    block = _block(lines, "jobs")
+    block = _block(lines, "jobs") or _block(lines, "phases")
     starts = [(index, _strip_comment(match.group(1)).strip(" '\""))
               for index, line in enumerate(block[1:], 1)
               if (match := _AZURE_JOB.match(line))]
@@ -122,6 +130,70 @@ def _azure_stage_job_blocks(lines: list[str]) -> list[tuple[str, list[str]]]:
     return result
 
 
+def _azure_templates(lines: list[str],
+                     under: tuple[str, ...] = ("stages", "jobs", "phases", "extends")) -> list[str]:
+    """The `template:` entries listed under one of the `under` keys, through any `${{ if }}:` between
+    them: by default the ones that stand for stages or jobs of this file."""
+    found: list[str] = []
+    for index, line in enumerate(lines):
+        if not (values := line_templates(line)):
+            continue
+        if re.match(rf"^\s*(?:-\s+)?(?:{'|'.join(under)})\s*:\s*[\[{{]", line):
+            found += values
+            continue
+        match = re.match(r"^(\s*)(-\s+)?(?:\{|[\"']?template\b)", line)
+        if not match:
+            continue
+        width, item = len(match.group(1)), bool(match.group(2))
+        for above in reversed(lines[:index]):
+            parent = re.match(r"^(\s*)(-\s+)?(\$\{\{.*\}\}|[A-Za-z]+):\s*(?:#.*)?$", above)
+            if not parent or len(parent.group(1)) > width or (
+                    len(parent.group(1)) == width and (parent.group(2) or not item)):
+                continue
+            if parent.group(3).startswith("${{"):
+                width, item = len(parent.group(1)), bool(parent.group(2))
+                continue
+            if parent.group(3) in under:
+                found += values
+            break
+    return found
+
+
+def _azure_included(root: Path, relative: str, lines: list[str]) -> tuple[list[str], set[str], list[str]]:
+    """What the stage and job templates of a pipeline bring, read transitively: the entries of the
+    pipeline that bring jobs or could not be read, the stage and job names they declare, and the
+    templates that could not be read (another repository's, an expression, a file that is not there,
+    or one whose names are not plain text)."""
+    entries: list[str] = []
+    names: set[str] = set()
+    unread: list[str] = []
+    seen: set[str] = set()
+
+    def visit(path: str, value: str) -> bool:
+        """Whether the template brings jobs, or may."""
+        ref = None if is_dynamic(value) else local_ref(path, value)
+        text = _read(root / ref)[0] if ref else None
+        if text is None:
+            unread.append(value)
+            return True
+        if ref in seen:
+            return True
+        seen.add(ref)
+        body = [line for line in text.splitlines() if not line.lstrip().startswith("#")]
+        declared = [_strip_comment(name).strip(" '\"") for name in _AZURE_NAME.findall("\n".join(body))]
+        names.update(name for name in declared if name and "${{" not in name)
+        nested = [visit(ref, inner) for inner in _azure_templates(body)]
+        if any("${{" in name for name in declared) or not declared and classify(text) == UNKNOWN and not nested:
+            unread.append(value)
+            return True
+        return bool(declared) or any(nested) or bool(_block(body, "steps"))
+
+    for value in dict.fromkeys(_azure_templates(lines)):
+        if visit(relative, value):
+            entries.append(value)
+    return entries, names, sorted(set(unread))
+
+
 def _azure_runtime_values(lines: list[str]) -> list[str]:
     runtimes: list[str] = []
     language: str | None = None
@@ -139,6 +211,49 @@ def _azure_runtime_values(lines: list[str]) -> list[str]:
                 if value:
                     runtimes.append(f"{language}:{value}")
     return runtimes
+
+
+def _azure_checkouts(root: Path, relative: str, lines: list[str], seen: set[str]) -> tuple[list[str], bool]:
+    """What each `checkout:` step of a job names, the steps templates it includes counted, and whether
+    one of those templates could not be read."""
+    found: list[str] = []
+    unread = False
+    code = [_strip_comment(line) for line in lines if not line.lstrip().startswith("#")]
+    for index, line in enumerate(code):
+        if not (match := _AZURE_CHECKOUT.search(line)):
+            continue
+        value = match.group(1).strip()
+        if not value or value[0] in "|>":           # the value is on the next line
+            value = next((later.strip() for later in code[index + 1:] if later.strip()), "")
+        found.append(value.strip("'\"").lower())
+    for value in _azure_templates(lines, ("steps",)):
+        ref = None if is_dynamic(value) else local_ref(relative, value)
+        if ref in seen:
+            continue
+        text = _read(root / ref)[0] if ref else None
+        if text is None:
+            unread = True
+            continue
+        seen.add(ref)
+        nested, missed = _azure_checkouts(root, ref, text.splitlines(), seen)
+        found += nested
+        unread = unread or missed
+    return found, unread
+
+
+def _azure_has_source(root: Path, relative: str, lines: list[str]) -> bool | None:
+    """Azure's default: a job with no `checkout` step checks out `self`, a deployment job does not
+    (learn.microsoft.com/azure/devops/pipelines/yaml-schema/steps-checkout). `None` when what is read
+    cannot say: a checkout named by an expression, or an ordinary job with a steps template unread."""
+    checkouts, unread = _azure_checkouts(root, relative, lines, set())
+    if "self" in checkouts:
+        return True
+    if any(not re.fullmatch(r"[\w.\-]+", value) for value in checkouts):
+        return None
+    deployment = bool(lines and _AZURE_DEPLOYMENT.match(lines[0]))
+    if unread and "none" not in checkouts and not deployment:
+        return None
+    return not checkouts and not deployment
 
 
 def _provider_job_blocks(lines: list[str], kind: str) -> list[tuple[str, list[str]]]:
@@ -340,9 +455,7 @@ def _job(lines: list[str], name: str, kind: str) -> Job:
         downloads=_download_dirs(lines),
         actions=actions,
         checkout=any(action.startswith("actions/checkout@") for action in actions)
-        or kind == "gitlab-ci"
-        or kind == "azure-pipelines" and any(
-            re.match(r"^\s*-\s*checkout:\s*self(?:\s|$)", line) for line in lines),
+        or kind == "gitlab-ci",
         setup=any(re.match(r"^(?:[^/@]+/)?setup-", action) for action in actions)
         or any(_RUSTUP_SETUP.search(command) for command in commands)
         or kind == "gitlab-ci" and any(re.match(r"^\s*(?:image|before_script):", line)
@@ -418,7 +531,14 @@ def _workflow(root: Path, relative: str, provider: str, kind: str) -> Workflow:
     assert text is not None
     lines = text.splitlines()
     job_blocks = _provider_job_blocks(lines, kind)
-    jobs = tuple(sorted(name for name, _ in job_blocks))
+    templates, included, unread = (_azure_included(root, relative, lines)
+                                   if kind == "azure-pipelines" else ([], set(), []))
+    details = tuple(_job(block, name, kind) for name, block in job_blocks)
+    if kind == "azure-pipelines":
+        sources = [_azure_has_source(root, relative, block) for _name, block in job_blocks]
+        details = tuple(replace(job, checkout=source is True, checkout_unknown=source is None)
+                        for job, source in zip(details, sources))
+    jobs = tuple(sorted([name for name, _ in job_blocks] + [f"template:{ref}" for ref in templates]))
     return Workflow(
         relative,
         provider,
@@ -427,9 +547,11 @@ def _workflow(root: Path, relative: str, provider: str, kind: str) -> Workflow:
         triggers=_triggers(lines, kind),
         jobs=jobs,
         stages=_list_values(lines, "stages"),
-        job_details=tuple(_job(block, name, kind) for name, block in job_blocks),
+        job_details=details,
         permissions=_values_after(lines, "permissions"),
         permission_grants=_permission_grants(lines),
+        included=tuple(sorted(included)),
+        unread_templates=tuple(unread),
     )
 
 
@@ -443,6 +565,9 @@ def build_inventory(root: str) -> tuple[DeliveryInventory | None, dict]:
         return None, {}
     workflows = tuple(_workflow(repo_root, relative, provider, kind)
                       for relative, provider, kind in workflow_artifacts(repo_root))
+    maybe = templates_by_expression(repo_root, find_pipelines(repo_root))
+    workflows = tuple(replace(workflow, maybe_template_of=tuple(maybe.get(workflow.path, ())))
+                      if workflow.kind == "azure-pipelines" else workflow for workflow in workflows)
     unreadable = next((workflow for workflow in workflows if workflow.parse != "ok"), None)
     if unreadable:
         return None, {

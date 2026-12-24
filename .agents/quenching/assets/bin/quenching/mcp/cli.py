@@ -16,7 +16,7 @@ import os
 import sys
 
 from quenching.common.output import CQArgumentParser
-from quenching.mcp import catalog, grouped, resources, server
+from quenching.mcp import catalog, grouped, resources, server, stale
 
 
 def build_parser() -> CQArgumentParser:
@@ -57,10 +57,14 @@ def main(argv: list[str]) -> int:
     if refusal:
         print(json.dumps(refusal, ensure_ascii=False))
         return 2
+    root = os.path.abspath(args.root or os.getcwd())
+    guard = stale.Guard(["--root", root, "mcp",
+                         *([] if args.only is None else ["--only", args.only])])
     # A long-lived process keeps merged PR lookups. Resolved at run time, as the specs CLI
     # resolves its verbs, so the static import graph the affected-test selector reads does not
     # tie every catalog consumer to the epic reader.
     importlib.import_module("quenching.specs.commands.epic").remember_merged()
     if catalog.router().present("specs") and (only is None or "specs" in only):
         importlib.import_module("quenching.specs.mcp").probe(sys.stderr)
-    return server.run_stdio(os.path.abspath(args.root or os.getcwd()), surface(only=only))
+    guard.preload()
+    return server.run_stdio(root, surface(only=only), guard)

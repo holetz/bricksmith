@@ -38,6 +38,13 @@ class SpecBackend:
     # embedding that must only read; the portal honours it beside its own `--read-only`.
     read_only = False
 
+    def write_blocker(self) -> str | None:
+        """Why a write would be refused, asked without writing; None when nothing says so. A
+        caller that cannot undo its own earlier step asks this first."""
+        if self.read_only or transport_read_only():
+            return "the specs store is read-only"
+        return None
+
     def list_specs(self, phase: str | None = None, lean: bool = False) -> list[dict]:
         """Every spec descriptor, or a lean native index row, oldest first within each phase."""
         raise NotImplementedError
@@ -46,6 +53,12 @@ class SpecBackend:
         """`(info, err)` — the canonical document plus everything derived from it, or a
         ready-to-emit refusal. Never raises for an unknown ID."""
         raise NotImplementedError
+
+    def read_archived_marked(self, marker: str) -> list[dict]:
+        """The archived specs whose document carries `marker`. A store that can tell from the
+        raw text overrides it and parses only those."""
+        batch = self.read_specs([s["id"] for s in self.list_specs("archive")])
+        return [i for i in batch.values() if i and marker in i["text"]]
 
     def read_specs(self, spec_ids: list) -> dict[str, dict | None]:
         """`id (str) -> info`, or `None` for an id no spec carries. The default is one
@@ -94,6 +107,28 @@ class SpecBackend:
 
     def remove_artifact(self, spec_id: str | int | None, name: str) -> str:
         raise BackendRefusal(artifact_unsupported(self.name))
+
+    # -- elements (`quenching.specs.elements`; only the git store holds them) -- #
+    def list_elements(self, kind: str) -> tuple[list[dict], list[str]]:
+        """`(elements, unreadable ids)` of one kind."""
+        raise BackendRefusal(elements_unsupported(self.name))
+
+    def update_element(self, kind: str, ident: str, change, sync: bool = True) -> None:
+        """Write one element and the configuration with it, as `change` returns them."""
+        raise BackendRefusal(elements_unsupported(self.name))
+
+    def update_elements(self, kind: str, change, label: str) -> None:
+        """Write any number of elements and the configuration, as `change` returns them."""
+        raise BackendRefusal(elements_unsupported(self.name))
+
+    # -- the append-only logs of notes and read marks (only the git store) ----- #
+    def read_log(self, kind: str) -> list[str]:
+        """The text of every file of one log, `notes` or `reads`."""
+        raise BackendRefusal(notes_unsupported(self.name))
+
+    def append_log(self, kind: str, at: str, rows) -> list[dict]:
+        """Append the rows `rows(writer)` returns to this clone's file of one log."""
+        raise BackendRefusal(notes_unsupported(self.name))
 
     # -- the activity feed (only the git store records one) -------------------- #
     def list_events(self, since: str | None = None,
@@ -145,6 +180,35 @@ def read_only_refusal(tool: str, argv: tuple[str, ...]) -> BackendRefusal:
     })
 
 
+def _lock_reason() -> str:
+    return f"{READ_ONLY_ENV} is on" if os.environ.get(READ_ONLY_ENV, "") not in ("", "0") \
+        else "the specs backend is read-only"
+
+
+def stamp_refusal(stamp: str, without: str | None = None) -> dict | None:
+    """The pre-check of a verb that acts first and stamps the spec store after: the refusal to
+    emit BEFORE the action while the guard is on, else None. `stamp` names what would be left
+    unwritten; `without` the flag whose absence drops the stamp, when there is one."""
+    if not transport_read_only():
+        return None
+    ways = f"run it without `{without}`, or turn the lock off" if without \
+        else "turn the lock off and run it again"
+    return {"code": "sp-read-only", "exit": 2,
+            "message": f"{_lock_reason()}: this verb acts first and then stamps {stamp}, which "
+                       f"the specs store would refuse, so nothing was done — {ways}"}
+
+
+def require_store_writes() -> None:
+    """Refuse a write of the git store (its branch, its pending commit, its coordination refs)
+    while the guard is on, before anything is built or sent."""
+    if not transport_read_only():
+        return
+    raise BackendRefusal({
+        "code": "sp-read-only", "exit": 2,
+        "message": f"{_lock_reason()}: the git specs store takes no write — nothing was written",
+    })
+
+
 ARTIFACT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 MAX_ARTIFACT_BYTES = 1024 * 1024
 STANDALONE_OWNER = "_handoffs"
@@ -160,6 +224,18 @@ def artifact_unsupported(backend: str) -> dict:
     return {"code": "sp-artifact-unsupported", "exit": 2,
             "message": f"the '{backend}' backend holds no spec artifacts; only the git store "
                        "does, and nothing was written"}
+
+
+def elements_unsupported(backend: str) -> dict:
+    return {"code": "sp-element-unsupported", "exit": 2,
+            "message": f"the '{backend}' backend holds no store elements; only the git store "
+                       "does, and nothing was written"}
+
+
+def notes_unsupported(backend: str) -> dict:
+    return {"code": "sp-note-unsupported", "exit": 2,
+            "message": f"the '{backend}' backend holds no notes; only the git store does, and "
+                       "nothing was written"}
 
 
 def activity_unsupported(backend: str) -> dict:

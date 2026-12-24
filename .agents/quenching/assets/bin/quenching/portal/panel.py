@@ -89,7 +89,8 @@ class Link:
 @dataclass(frozen=True)
 class Summary:
     """One panel's state: the word, how many items wait for a person, one line of text, where it came from and the
-    numbers the home screen shows for it."""
+    numbers the home screen shows for it. `overlap` is how many of `waiting` another panel already counts: a sum
+    over panels takes it off, the panel's own screen keeps them."""
 
     state: str
     waiting: int = 0
@@ -97,6 +98,7 @@ class Summary:
     source: str = ""
     reason: str = ""
     metrics: tuple[Metric, ...] = ()
+    overlap: int = 0
 
     def __post_init__(self) -> None:
         if self.state not in STATES:

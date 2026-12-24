@@ -12,9 +12,10 @@ import subprocess
 import sys
 from pathlib import Path
 
+from quenching.common.changelog import entry_body
 from quenching.common.git import _git_run, path_text, status_records
 from quenching.common.io import read_text, write_text
-from quenching.common.modules import distribution_findings, load_manifest, release_artifacts
+from quenching.common.modules import MANIFEST, distribution_findings, load_manifest, release_artifacts
 from quenching.git.ignored import is_regenerable, literal
 
 
@@ -35,6 +36,62 @@ def repo_release_artifacts(repo_root: str) -> tuple[tuple[str, str], ...]:
     return release_artifacts(load_manifest(Path(repo_root)))
 
 
+def _read_versions(repo_root: str) -> dict:
+    """`{manifest, reads}` of every version-carrying artifact, or `{error}`. Writes nothing."""
+    reads: list[dict] = []
+    try:
+        manifest = load_manifest(Path(repo_root))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        return {"error": f"module manifest refused: {exc}"}
+    findings = distribution_findings(Path(repo_root), manifest)
+    if findings:
+        return {"error": "; ".join(findings)}
+    for rel, kind in release_artifacts(manifest):
+        path = os.path.join(repo_root, rel)
+        text = read_text(path)
+        if text is None:
+            return {"error": f"missing or unreadable: {rel}"}
+        if kind == "plain":
+            old = text.strip()
+        else:
+            pat = _RELEASE_PY_VERSION_RE if kind == "py" else _RELEASE_JSON_VERSION_RE
+            found = [m.group(2) for m in pat.finditer(text)]
+            if not found:
+                return {"error": f"no version found in: {rel}"}
+            if kind == "jsonall":
+                try:
+                    entries = json.loads(text).get("plugins", [])
+                except ValueError:
+                    return {"error": f"not valid JSON: {rel}"}
+                expected = {p["name"] for p in manifest.get("plugins", []) if p["marketplace"]}
+                if (len(entries) != len(expected)
+                        or {entry.get("name") for entry in entries} != expected):
+                    return {
+                            "error": f"{rel}: entries disagree with the marketplace plugins"}
+                if len(found) != len(entries):
+                    return {
+                            "error": f"{rel}: {len(entries)} plugin entries but "
+                                     f"{len(found)} versions — an entry has no version"}
+                if len(set(found)) > 1:
+                    return {
+                            "error": f"{rel}: plugin entries disagree: {', '.join(found)}"}
+            old = found[0]
+        reads.append({"rel": rel, "kind": kind, "path": path, "text": text, "old": old})
+    return {"manifest": manifest, "reads": reads}
+
+
+def lockstep_error(repo_root: str, version: str) -> str | None:
+    """Why the artifacts do not all carry `version`, else None; a repository with no module manifest
+    publishes no artifact and has nothing to disagree."""
+    if not os.path.isfile(os.path.join(repo_root, MANIFEST)):
+        return None
+    read = _read_versions(repo_root)
+    if "error" in read:
+        return read["error"]
+    wrong = [f"{r['rel']}={r['old']}" for r in read["reads"] if r["old"] != version]
+    return f"not at {version}: {', '.join(wrong)}" if wrong else None
+
+
 def bump_release_artifacts(repo_root: str, new_version: str) -> dict:
     """Require a changelog entry, then move every artifact or change NOTHING.
 
@@ -48,46 +105,13 @@ def bump_release_artifacts(repo_root: str, new_version: str) -> dict:
         return {"ok": False,
                 "error": f"CHANGELOG.md has no release entry: ## {new_version}",
                 "artifacts": []}
-    reads: list[dict] = []
-    try:
-        manifest = load_manifest(Path(repo_root))
-    except (OSError, ValueError, KeyError, TypeError) as exc:
-        return {"ok": False, "error": f"module manifest refused: {exc}", "artifacts": []}
-    findings = distribution_findings(Path(repo_root), manifest)
-    if findings:
-        return {"ok": False, "error": "; ".join(findings), "artifacts": []}
-    for rel, kind in release_artifacts(manifest):
-        path = os.path.join(repo_root, rel)
-        text = read_text(path)
-        if text is None:
-            return {"ok": False, "error": f"missing or unreadable: {rel}", "artifacts": []}
-        if kind == "plain":
-            old = text.strip()
-        else:
-            pat = _RELEASE_PY_VERSION_RE if kind == "py" else _RELEASE_JSON_VERSION_RE
-            found = [m.group(2) for m in pat.finditer(text)]
-            if not found:
-                return {"ok": False, "error": f"no version found in: {rel}", "artifacts": []}
-            if kind == "jsonall":
-                try:
-                    entries = json.loads(text).get("plugins", [])
-                except ValueError:
-                    return {"ok": False, "error": f"not valid JSON: {rel}", "artifacts": []}
-                expected = {p["name"] for p in manifest.get("plugins", []) if p["marketplace"]}
-                if (len(entries) != len(expected)
-                        or {entry.get("name") for entry in entries} != expected):
-                    return {"ok": False, "artifacts": [],
-                            "error": f"{rel}: entries disagree with the marketplace plugins"}
-                if len(found) != len(entries):
-                    return {"ok": False, "artifacts": [],
-                            "error": f"{rel}: {len(entries)} plugin entries but "
-                                     f"{len(found)} versions — an entry has no version"}
-                if len(set(found)) > 1:
-                    return {"ok": False, "artifacts": [],
-                            "error": f"{rel}: plugin entries disagree: {', '.join(found)}"}
-            old = found[0]
-        reads.append({"rel": rel, "kind": kind, "path": path, "text": text, "old": old})
-
+    if not entry_body(changelog, new_version):
+        return {"ok": False, "error": f"the CHANGELOG.md entry ## {new_version} has no body",
+                "artifacts": []}
+    read = _read_versions(repo_root)
+    if "error" in read:
+        return {"ok": False, "error": read["error"], "artifacts": []}
+    manifest, reads = read["manifest"], read["reads"]
     disagreeing = sorted({r["old"] for r in reads})
     if len(disagreeing) > 1:
         detail = ", ".join(f"{r['rel']}={r['old']}" for r in reads)

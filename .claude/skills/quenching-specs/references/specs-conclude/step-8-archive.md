@@ -13,9 +13,10 @@ specs_write(verb="reconcile", write=true)
 ```
 
 `reconcile` is the whole archive rule and this step adds none of its own: it fetches, finds every
-spec whose work is merged, and archives as `done` each one carrying `## Outcome` through the same
-gate `promote` applies. A row with `action: needs-human` (`## Outcome` missing, a task still open, a `merge`
-record the git contradicts, a merged PR that lacks commits of the branch) is reported with its `why` and never forced.
+spec whose work is merged, and archives as `done` each one that passes the gate `promote` applies.
+A row with `action: needs-human` (an open block, `## Outcome` missing, a task still open, a `merge`
+record the git contradicts, a merged PR that lacks commits of the branch, among others) is reported with its `why` and never forced.
+An open block closes only on the person's answer, never yours: `cq specs discover <id> 'unblocked: <answer>'`. <!-- cli: the person types it -->
 
 **A hotfix is in production once it merged.** Only when `branch.base` is `releaseBranch` under
 `flow: integration` (`git_read(verb="base")`), and only once the merge landed, stamp the merge day
@@ -38,8 +39,9 @@ change and never switches a branch, and a `diverged` or `merge-refused` result i
 **Then give the worktree back.** A spec built in a **slot** (`../<repo>-slot-<n>`) needs nothing
 more: `reconcile` already released it in the row it archived (`slot.released`) — detached at the
 remote base, unlocked, its `.venv` kept warm for the next spec. A `slot.released: false` row keeps
-the slot held and carries its reason (a dirty tree, ignored files no `shared.regenerablePaths`
-entry covers): report it and leave the slot standing. A spec **already archived** before this
+the slot held and gives its reason in `slot.message` (a dirty tree, ignored files no
+`shared.regenerablePaths` entry covers, a slot another spec holds): report that message and leave
+the slot standing. A spec **already archived** before this
 reconcile ran has no archive row; its slot comes back in the payload's `slots` instead:
 `slots.released` when `git_read(verb="stale")`'s evidence holds (HEAD in `origin/<base>`, clean, nobody inside),
 `slots.kept` with the blockers otherwise (a kept slot is never listed under `released`) — so no manual `git_write(verb="worktree_release")` is needed.
