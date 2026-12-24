@@ -20,6 +20,12 @@ from bricksmith.portal.panel import Partial, PortalContext
 from bricksmith.portal.panels.runs import Runs
 from bricksmith.portal.runplan import DIFFERS, MATCHED, MIXED, UNLOOKED, UNREAD, UNRECORDED, Plans
 from bricksmith.runner import InMemoryTableIO
+from bricksmith.runner.fingerprint import (
+    DEFAULT_DIR,
+    FileFingerprintStore,
+    FingerprintRecorder,
+    InputFingerprint,
+)
 from bricksmith.runner.queue import MemoryQueueStore, freeze_plan, run_worker
 from bricksmith.runner.startup import WorkerStartup
 
@@ -229,11 +235,13 @@ def test_a_plan_that_cannot_be_built_or_was_not_recorded_says_so(tmp_path: Path)
     toml.write_text("[targets.dev\n", encoding="utf-8")
     broken = runs.read_plan(ctx, {"run_id": "g1"})
     assert broken["state"] == UNREAD
-    assert broken["reason"].startswith("the local plan could not be built: ")
+    assert broken["reason"].startswith(f"{runplan.NOT_SAVED}, and the local plan could not be built: ")
     toml.write_text('[targets.dev]\nschema_prefix = "{user}_"\n', encoding="utf-8")
     partly = Plans().look(tmp_path, RunRecord("g1", "some plan", started=START.isoformat()))
     assert partly.state == UNREAD
-    assert partly.reason.startswith("not every local plan could be built, and the others are not this run's: ")
+    assert partly.reason.startswith(
+        f"{runplan.NOT_SAVED}, and not every local plan could be built, and the others are not this run's: "
+    )
 
 
 def test_the_tasks_a_running_run_has_not_started_take_their_place_on_the_path(tmp_path: Path) -> None:
@@ -370,3 +378,70 @@ def test_a_run_of_two_plans_has_no_path_and_says_so(tmp_path: Path) -> None:
     run = runs.read_run(ctx, {"run_id": "g1"})
     assert (run["critical_path"], run["sizes"]) == (None, {})
     assert run["plan"]["reason"] == "the run log holds more than one plan fingerprint for this run"
+
+
+class NoTables:
+    """The platform side of a fingerprint: every table is where it was."""
+
+    def fingerprint(self, physical: str) -> InputFingerprint:
+        return InputFingerprint(physical, version="1")
+
+
+def part_run(project: Path, run_id: str) -> Plan:
+    """Queue and run sprout with what it needs, as the runner does: the saved record, then the workers' log."""
+    plan, store = plan_of(project, roots=[SPROUT]), MemoryQueueStore()
+    records = FileFingerprintStore(project / DEFAULT_DIR)
+    freeze_plan(plan, store, run_id, fingerprints=FingerprintRecorder(NoTables(), records))
+    run_worker(
+        plan, store, run_id=run_id, project_root=project, execution=ExecutionContext("dev"),
+        table_io=InMemoryTableIO(), events=RunLogSink.for_project(project), poll_seconds=0.01, revision="r1",
+    )  # fmt: skip
+    return plan
+
+
+def test_a_run_of_part_of_the_project_gets_its_path_from_its_saved_plan(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    plan = part_run(tmp_path, "part")
+    assert [e.task_id for e in plan.entries] == [SOAK, SPROUT]
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "part"}) == {"run_id": "part", "state": MATCHED, "reason": ""}
+    run = runs.read_run(ctx, {"run_id": "part"})
+    assert run["critical_path"] == [SOAK, SPROUT]
+    assert run["sizes"][SPROUT] == {"weight": 3, "worker_class": "large"}
+
+
+def _rewritten(record: Path, **values: Any) -> None:  # noqa: ANN401 - the record's fields
+    record.write_text(json.dumps({**json.loads(record.read_text(encoding="utf-8")), **values}), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("damage", "said"),
+    [
+        (lambda record: record.unlink(), runplan.NOT_SAVED),
+        (lambda record: record.write_text("{torn", encoding="utf-8"), runplan.UNREADABLE_RECORD),
+        (lambda record: record.write_bytes(b"\xff\xfe"), runplan.UNREADABLE_RECORD),
+        (lambda record: _rewritten(record, inputs=7), runplan.UNREADABLE_RECORD),
+        (lambda record: _rewritten(record, version=99), runplan.OTHER_VERSION),
+        (lambda record: _rewritten(record, plan={"version": 99}), runplan.OTHER_VERSION),
+        (lambda record: _rewritten(record, run_id="another"), runplan.OTHER_PLAN),
+    ],
+)
+def test_a_saved_plan_that_cannot_be_used_is_said_and_never_guessed(tmp_path: Path, damage: Any, said: str) -> None:  # noqa: ANN401
+    write_tasks(tmp_path)
+    part_run(tmp_path, "part")
+    damage(tmp_path / DEFAULT_DIR / "part.json")
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    found = runs.read_plan(ctx, {"run_id": "part"})
+    assert found["state"] == DIFFERS
+    assert found["reason"].startswith(f"{said}, and no plan of this project has this run's fingerprint")
+    run = runs.read_run(ctx, {"run_id": "part"})
+    assert (run["critical_path"], run["sizes"]) == (None, {})
+
+
+def test_a_run_of_the_whole_project_still_gets_the_rebuilt_plan_without_a_usable_record(tmp_path: Path) -> None:
+    write_tasks(tmp_path)
+    log_run(tmp_path, "g1", plan_of(tmp_path).fingerprint, FULL)
+    record = tmp_path / DEFAULT_DIR / "g1.json"
+    record.parent.mkdir(parents=True)
+    record.write_text("{torn", encoding="utf-8")
+    assert panel_at(500).read_plan(ctx_of(tmp_path), {"run_id": "g1"})["state"] == MATCHED

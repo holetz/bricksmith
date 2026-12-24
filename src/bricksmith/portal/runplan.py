@@ -1,10 +1,12 @@
-"""The plan a run of the run log had: rebuilt from the project's files and trusted only on an equal fingerprint.
+"""The plan a run of the run log had: its saved record, else rebuilt, and trusted only on an equal fingerprint.
 
 The run log holds a run's plan fingerprint and not its plan, so it does not say which task waited for which.
-:class:`Plans` rebuilds the project's plan offline (static discovery, no workspace) and answers with its edges only when
-a plan it built has the run's fingerprint, which covers every task, edge and target. The candidates are the plan of
-every task for no target, the process's own target and each declared target, on the day the run started. A run of a
-selection of tasks, of an explicit period or of an earlier version of the project matches none, and the answer says so.
+:class:`Plans` first reads the plan the run opened with from its saved record
+(``<project>/.bricksmith/fingerprints/<run_id>.json``, :mod:`bricksmith.runner.fingerprint`), which holds a selection or
+a period as it ran. Without one it rebuilds the project's plan offline (static discovery, no workspace): the plan of
+every task for no target, the process's own target and each declared target, on the day the run started. Either plan
+gives its edges only when it has the run's fingerprint, which covers every task, edge and target. When neither does, the
+answer says what was wrong with the record and with the rebuild.
 
 Building the graph costs time, so :meth:`Plans.peek` never builds: it returns what :meth:`Plans.look` found before. A
 match is kept for good, the fingerprint proves it. Any other answer is kept until a person asks to read again
@@ -13,6 +15,7 @@ match is kept for good, the fingerprint proves it. Any other answer is kept unti
 
 from __future__ import annotations
 
+import json
 import logging
 import threading
 from dataclasses import dataclass, field, replace
@@ -39,6 +42,11 @@ UNLOOKED = "unlooked"
 _DIFFERS = (
     "no plan of this project has this run's fingerprint: the tasks changed since, or it ran a selection or a period"
 )
+#: What is wrong with a saved record, as the reason says it.
+NOT_SAVED = "no plan was saved for this run"
+UNREADABLE_RECORD = "the saved plan of this run could not be read"
+OTHER_VERSION = "the saved plan of this run is of another version"
+OTHER_PLAN = "the saved plan of this run is not the plan the run log names"
 _UNRECORDED = "the run log holds no plan fingerprint for this run"
 _MIXED = "the run log holds more than one plan fingerprint for this run"
 
@@ -123,7 +131,48 @@ def _candidates(project: Path, record: RunRecord, problems: list[str]) -> Iterat
             problems.append(short_reason(error, "runs"))
 
 
+def _saved(project: Path, record: RunRecord) -> RunPlan | str:
+    """Return the run's plan from its saved record, or what is wrong with the record."""
+    from bricksmith.plan.model import PLAN_VERSION  # noqa: PLC0415
+    from bricksmith.runner.fingerprint import (  # noqa: PLC0415 - the runner loads only for a look
+        DEFAULT_DIR,
+        RECORD_VERSION,
+        FileFingerprintStore,
+    )
+
+    path = project / DEFAULT_DIR / f"{record.run_id}.json"
+    try:
+        found = FileFingerprintStore(path.parent).load(record.run_id)
+    except Exception as error:  # noqa: BLE001 - whatever is in the file, the run is only left without this source
+        LOG.warning("the saved plan of run %s could not be read: %s", record.run_id, error)
+        # a run id that cannot name a file is refused before any file is looked for
+        return _wrong_record(path, (RECORD_VERSION, PLAN_VERSION)) if path.is_file() else NOT_SAVED
+    if found is None:
+        return NOT_SAVED
+    if found.run_id != record.run_id or found.plan.fingerprint != record.plan_fingerprint:
+        return OTHER_PLAN
+    return _from_plan(found.plan)
+
+
+def _wrong_record(path: Path, versions: tuple[int, int]) -> str:
+    """Tell a record another version wrote (its own version, or its plan's) from one that cannot be read."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        other = data["version"] != versions[0] or data["plan"]["version"] != versions[1]
+    except Exception:  # noqa: BLE001 - not a record at all
+        return UNREADABLE_RECORD
+    return OTHER_VERSION if other else UNREADABLE_RECORD
+
+
 def _look(project: Path, record: RunRecord) -> RunPlan:
+    saved = _saved(project, record)
+    if isinstance(saved, RunPlan):
+        return saved
+    built = _rebuilt(project, record)
+    return built if built.known else replace(built, reason=f"{saved}, and {built.reason}")
+
+
+def _rebuilt(project: Path, record: RunRecord) -> RunPlan:
     problems: list[str] = []
     built = False
     try:
@@ -142,13 +191,18 @@ def _look(project: Path, record: RunRecord) -> RunPlan:
     return RunPlan(DIFFERS, _DIFFERS)
 
 
+def _key(project: Path, record: RunRecord) -> tuple[Path, str, str, str]:
+    """Return what an answer that is not a match is kept by: the record and the day are the run's own."""
+    return project, record.plan_fingerprint, record.run_id, record.started
+
+
 class Plans:
-    """The plans looked up so far, by the run's fingerprint and, without a match, its start; thread safe."""
+    """The plans looked up so far, by the run's fingerprint and, without a match, the run; thread safe."""
 
     def __init__(self) -> None:
         """Start with nothing looked up."""
         self._matched: dict[tuple[Path, str], RunPlan] = {}
-        self._others: dict[tuple[Path, str, str], RunPlan] = {}
+        self._others: dict[tuple[Path, str, str, str], RunPlan] = {}
         self._press = ""
         self._lock = threading.Lock()
         self._building = threading.Lock()
@@ -168,7 +222,9 @@ class Plans:
         if len(record.fingerprints) > 1:
             return RunPlan(MIXED, _MIXED)
         with self._lock:
-            found = self._matched.get((project, mark)) or self._others.get((project, mark, record.started))
+            found = self._matched.get((project, mark)) or self._others.get(
+                (project, mark, record.run_id, record.started)
+            )
         return found or RunPlan(UNLOOKED)
 
     def look(self, project: Path, record: RunRecord) -> RunPlan:
@@ -183,7 +239,7 @@ class Plans:
                 if found.known:
                     self._matched[project, mark] = found
                 else:
-                    self._others[project, mark, record.started] = found
+                    self._others[_key(project, record)] = found
             return found
 
 
