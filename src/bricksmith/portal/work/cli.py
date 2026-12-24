@@ -388,18 +388,18 @@ class QuenchingCliSource:
             found, failed = {}, one_line(str(error))
         out = []
         for member in members:
-            if member.status in ("done", "dropped", *NOT_KNOWN) or not member.spec:
+            # `unmerged` is archived like a closed one: its boxes are read with theirs.
+            if member.status in ("done", "dropped", "unmerged", *NOT_KNOWN) or not member.spec:
                 out.append(member)
                 continue
             spec = found.get(member.spec)
             if spec is None:  # not among the open specs: another store's, or the read failed
                 out.append(replace(member, tasks_unread=failed or NOT_COUNTED))
                 continue
-            stuck = spec.blocked and member.status != "unmerged"
             out.append(
                 replace(
                     member,
-                    status="blocked" if stuck else member.status,
+                    status="blocked" if spec.blocked else member.status,
                     checked=spec.checked,
                     total=spec.total,
                     age_days=spec.age_days,

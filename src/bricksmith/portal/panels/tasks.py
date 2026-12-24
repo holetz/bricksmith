@@ -417,7 +417,11 @@ class Tasks(Panel):
             for m in found.members
         ]
         # A closed or dropped member is not among the open specs: its boxes are one more read, taken only here.
-        closed = [m["spec"] for m in members if m["spec"] and m["kind"] in ("done", "dropped") and m["total"] is None]
+        closed = [
+            m["spec"]
+            for m in members
+            if m["spec"] and m["total"] is None and (m["kind"] in ("done", "dropped") or m["status"] == "unmerged")
+        ]
         if closed:
             try:
                 counted = self.work(ctx).tasks_of(closed)

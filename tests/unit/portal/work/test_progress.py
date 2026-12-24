@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
@@ -225,3 +227,47 @@ def test_a_commit_links_only_where_the_host_is_known(tmp_path: Path, url: str, p
     subprocess.run(["git", "-C", str(tmp_path), "remote", "add", "origin", url], check=True)
     assert _commit_page(tmp_path) == page
     assert "secret" not in _commit_page(tmp_path)
+
+
+def _gh(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Fake only the network: ``gh`` says the pull request is still open."""
+    bin_dir = tmp_path / "gh-open"
+    bin_dir.mkdir()
+    gh = bin_dir / "gh"
+    gh.write_text(f'#!{sys.executable}\nprint(\'{{"state": "OPEN", "mergedAt": null, "number": 7}}\')\n')
+    gh.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+
+@pytest.mark.parametrize("status", ["dropped", "unverified", "unmerged"])
+def test_every_member_status_of_the_launcher_keeps_its_boxes_or_says_why_not(
+    store: tuple[Path, Callable[..., None]],  # noqa: F811
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    status: str,
+) -> None:
+    repo, run = store
+    run("new", "grove", "--title", "Plant the grove", "--level", "epic")
+    run("new", "m2", "--title", "Graft the pears")
+    run("link", "add", "1", "2")
+    _tasks(run, "2", "- [x] 1.1 Cut")
+    _close(run, "2", "abandoned" if status == "dropped" else "done")
+    if status != "dropped":
+        run("record", "2", "pr", "--set", "number=7", "--set", "url=https://example.invalid/pr/7")
+    run("push")
+    if status == "unmerged":
+        _gh(tmp_path, monkeypatch)
+    elif status == "unverified":
+        bin_dir = tmp_path / "gh-gone"
+        bin_dir.mkdir()
+        (bin_dir / "gh").write_text(f"#!{sys.executable}\nraise SystemExit(1)\n")
+        (bin_dir / "gh").chmod(0o755)
+        monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+    work = _source(repo)
+    assert [m.status for m in work.epic("1").members] == [status]
+    epic = Tasks(cast("Any", work)).epic(PortalContext(repo, None), {"id": "1"})  # type: ignore[arg-type]
+    (member,) = epic["members"]
+    expected = (None, None, "") if status == "unverified" else (1, 1, "")
+    assert (member["checked"], member["total"], member["tasks_unread"]) == expected
+    assert member["age_days"] is None
+    assert "unchecked" not in epic["progress"]
