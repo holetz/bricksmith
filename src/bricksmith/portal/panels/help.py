@@ -1,7 +1,8 @@
 """The ``help`` panel: a searchable guide to every screen and the command that answers the same question.
 
 The guide is built from the registry the server uses, so a panel a project adds through the entry point group shows up
-with its source and CLI. It reads each panel's declaration only, never its data, so opening Help costs nothing.
+with its source and CLI. It reads each panel's declaration only, never its data. The one other read is the project's
+glossary, a local file (:mod:`bricksmith.portal.glossary`); opening Help asks the workspace nothing.
 """
 
 from __future__ import annotations
@@ -9,6 +10,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.portal import glossary
 from bricksmith.portal.panel import Panel, Summary
 
 if TYPE_CHECKING:
@@ -27,7 +29,7 @@ class Help(Panel):
     order = 10
     icon = "help"
     screen = Path(__file__).parent.parent / "static" / "screens" / "help.js"
-    source = "the declaration of every registered panel"
+    source = f"the declaration of every registered panel and the project's {glossary.PATH}"
     cli = "bricksmith portal panels --project {project}"
 
     def summary(self, ctx: PortalContext) -> Summary:  # noqa: ARG002 - a guide has no state of its own
@@ -35,8 +37,18 @@ class Help(Panel):
         return Summary("ok", text="screens, commands and keyboard shortcuts", source=self.source)
 
     def reads(self) -> Mapping[str, Read]:
-        """One read, ``guide``."""
-        return {"guide": self.guide}
+        """``guide``, the screens, and ``glossary``, the project's terms."""
+        return {"guide": self.guide, "glossary": self.glossary}
+
+    @staticmethod
+    def glossary(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the terms of the project's glossary; refuse with the reason when the file cannot be read."""
+        from bricksmith.portal.registry import Unavailable  # noqa: PLC0415 - the registry imports the panels
+
+        try:
+            return glossary.read(ctx.project)
+        except glossary.Unreadable as error:
+            raise Unavailable(str(error)) from None
 
     @staticmethod
     def guide(ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
