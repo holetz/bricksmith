@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.portal.work.models import (
     ActivityEvent,
+    Deliveries,
     Epic,
     EpicMember,
     Progress,
@@ -16,6 +17,7 @@ from bricksmith.portal.work.models import (
     SpecSummary,
     Task,
     WriteResult,
+    as_str,
     complexity_of,
     first_person,
     tags_of,
@@ -52,6 +54,8 @@ _SPEC_REF = re.compile(r"spec:\s*#?(\d+)")
 _AFTER = re.compile(r"after:\s*([^—]+)")
 #: The box of a task or a member as a word.
 _BOX = {" ": "open", "!": "blocked", "x": "done", "X": "done"}
+#: Why the store branch answers no deliveries: the launcher records and lists them.
+NO_DELIVERIES = "deliveries are not read without the launcher"
 #: Why the store branch answers no schedule: the launcher derives it.
 NO_DATES = "dates are not read without the launcher"
 
@@ -121,6 +125,9 @@ def _filled(text: str) -> bool:
 
 class GitStoreSource:
     """Reads `specs/<id>.md` and `specs/archive/<id>.md` from the store branch with plain git."""
+
+    #: What a screen says beside team and owner: only the written ones are read.
+    people_unread = "Team and owner are the ones written on each epic. One that the launcher derives is not read."
 
     def __init__(self, root: Path | str, *, branch: str = "quenching", timeout: float = 30.0) -> None:
         """Bind a repository root and the store branch to read."""
@@ -229,6 +236,9 @@ class GitStoreSource:
             complexity=complexity_of(front),
             assignee=first_person(front),
             tags=tags_of(front),
+            owner=as_str(front.get("owner")),
+            team=as_str(front.get("team")),
+            target=as_str(front.get("target")),
         )
         return summary, sections, tasks, front
 
@@ -307,9 +317,22 @@ class GitStoreSource:
             msg_0 = "work-not-epic"
             raise WorkError(msg_0, msg)
         files = self._files()
-        stages = {m.spec: self._summary(m.spec, files[m.spec])[0].stage for m in members if m.spec and m.spec in files}
+        stages: dict[str, str | None] = {}
+        dropped: set[str] = set()
+        for ref in {m.spec for m in members if m.spec and m.spec in files}:
+            found, _sections, _tasks, front = self._summary(ref, files[ref])
+            stages[ref] = found.stage
+            # The launcher's rule: delivered says `done`, or nothing beside a `merge` record.
+            outcome = str(front.get("outcome") or "")
+            if found.phase == "archive" and not (outcome == "done" or (not outcome and front.get("merge"))):
+                dropped.add(ref)
+        # A listed spec the store does not hold, or one given up, is not read from the composite's box.
+        fixed = {m.label: "dropped" for m in members if m.spec in dropped}
+        fixed |= {m.label: "missing" for m in members if m.spec and m.spec not in files}
         done = {
-            m.label for m in members if m.status == "done" or (m.spec is not None and stages.get(m.spec) == "archive")
+            m.label
+            for m in members
+            if m.label not in fixed and (m.status == "done" or (m.spec and stages.get(m.spec) == "archive"))
         }
         resolved = tuple(
             EpicMember(
@@ -317,7 +340,8 @@ class GitStoreSource:
                 title=m.title,
                 spec=m.spec,
                 group=m.group,
-                status="done" if m.label in done else "blocked" if stages.get(m.spec or "") == "blocked" else m.status,
+                status=fixed.get(m.label)
+                or ("done" if m.label in done else "blocked" if stages.get(m.spec or "") == "blocked" else m.status),
                 after=m.after,
                 waiting_on=tuple(a for a in m.after if a not in done),
                 stage=stages.get(m.spec) if m.spec else None,
@@ -335,7 +359,11 @@ class GitStoreSource:
                 done=len(done),
                 total=len(resolved),
                 blocked=sum(1 for m in resolved if m.status == "blocked"),
-                ready=sum(1 for m in resolved if m.status not in ("done", "blocked") and not m.waiting_on),
+                ready=sum(
+                    1
+                    for m in resolved
+                    if m.status not in ("done", "blocked", "dropped", "missing") and not m.waiting_on
+                ),
             ),
         )
 
@@ -360,6 +388,10 @@ class GitStoreSource:
                     ActivityEvent(id=parts[0], at=parts[1], kind="commit", spec=spec.group(1) if spec else "")
                 )
         return events
+
+    def deliveries(self, since: str) -> Deliveries:  # noqa: ARG002 - the protocol's argument
+        """Return none and say so: the store branch does not say which specs were closed as done, or when."""
+        return Deliveries(unread=NO_DELIVERIES)
 
     # -- writes: always refused ---------------------------------------------------------
 

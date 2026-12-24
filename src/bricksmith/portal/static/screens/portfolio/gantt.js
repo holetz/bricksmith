@@ -12,7 +12,8 @@ const PER_DAY = { week: 7, month: 3 };
 const SIZE = { head: 54, epic: 44, spec: 38, tall: 52, pad: 8 }; // portfolio.css draws the name column with the same heights
 const UNDATED = 60; // the specs without a date listed at once; the rest unfold
 const ONE_LINE = 24; // the longest status that fits one line of the narrowest name column
-const STATES = { done: "Done", building: "In progress", open: "Not started", blocked: "Blocked" };
+const STATES = { done: "Done", building: "In progress", open: "Not started", blocked: "Blocked", dropped: "Dropped", unread: "Not read" };
+const ASIDE = ["dropped", "unread"];  // in the legend only when a bar is one
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 const parse = (iso) => Date.parse(iso + "T00:00:00Z");
 const day = (ms) => new Date(ms).toISOString().slice(0, 10);
@@ -80,7 +81,7 @@ function Shape({ bar, x, top, h, chart }) {
   const w = bar.milestone ? 18 : Math.max(6, x2 - x1);
   const words = barWords(bar);
   // no ink of the tokens reads at 4.5:1 on the dark theme's critical fill, so a blocked bar has its word beside it
-  const inside = !bar.milestone && bar.state !== "blocked" && w >= width(words);
+  const inside = !bar.milestone && bar.state !== "blocked" && !ASIDE.includes(bar.state) && w >= width(words);
   const after = !inside && x1 + w + width(words) <= chart;
   return html`<g class=${`bar state-${bar.state}${bar.critical ? " critical" : ""}`} data-bar=${bar.id}
       data-critical=${bar.critical ? "yes" : "no"} data-milestone=${bar.milestone ? "yes" : "no"} data-state=${bar.state}>
@@ -167,11 +168,11 @@ function Chart({ data, rows, height }) {
     </svg></div>`;
 }
 
-function Legend({ targets }) {
+function Legend({ targets, bars }) {
   return html`<p class="pf-legend">
     <span><i class="swatch swatch-epic-done" aria-hidden="true"></i>Epic bar: share of its specs done</span>
     <span><i class="swatch swatch-epic-rest" aria-hidden="true"></i>Epic bar: the rest</span>
-    ${Object.entries(STATES).map(([kind, word]) => html`<span><i class=${"swatch swatch-" + kind} aria-hidden="true"></i>${word}</span>`)}
+    ${Object.entries(STATES).filter(([kind]) => !ASIDE.includes(kind) || bars.some((b) => b.state === kind)).map(([kind, word]) => html`<span><i class=${"swatch swatch-" + kind} aria-hidden="true"></i>${word}</span>`)}
     <span>◆ critical: on the critical path</span>${targets ? html`<span><i class="swatch swatch-target" aria-hidden="true"></i>Epic target</span>` : null}</p>`;
 }
 
@@ -180,7 +181,7 @@ const names = (list, partial) => (list.length
   : partial ? "not known while an epic could not be read" : "none");
 
 function Figures({ data }) {
-  const late = data.bars.filter((b) => b.slip_days && b.state !== "done");
+  const late = data.bars.filter((b) => b.slip_days && !["done", "dropped"].includes(b.state));
   const blocked = data.bars.filter((b) => b.state === "blocked");
   const partial = data.unreadable.length > 0; // what a spec of an unread epic waits on is not known
   return html`<${KpiRow} data-test="gantt-figures">
@@ -209,7 +210,7 @@ function Calendar({ data }) {
       <button type="button" class="btn btn-small" onClick=${() => setClosed(groups.map((g) => g.id))}>Collapse all</button></span>`}>
     <div class="gantt-frame"><${Names} rows=${rows} height=${height} closed=${closed} toggle=${toggle} />
       <${Chart} data=${data} rows=${rows} height=${height} /></div>
-    <${Legend} targets=${data.groups.some((g) => g.target)} /><//>`;
+    <${Legend} bars=${data.bars} targets=${data.groups.some((g) => g.target)} /><//>`;
 }
 
 // The specs the calendar leaves out. Without dates to read, no spec is said to have one or to have none.

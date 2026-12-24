@@ -10,6 +10,8 @@ if TYPE_CHECKING:
     from bricksmith.portal.work.gitstore import GitStoreSource
     from bricksmith.portal.work.models import (
         ActivityEvent,
+        Deliveries,
+        Delivery,
         Epic,
         EpicMember,
         Progress,
@@ -25,6 +27,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "ActivityEvent",
+    "Deliveries",
+    "Delivery",
     "Epic",
     "EpicMember",
     "GitStoreSource",
@@ -48,6 +52,8 @@ __getattr__, __dir__ = lazy_exports(
     __name__,
     {
         "ActivityEvent": ".models",
+        "Deliveries": ".models",
+        "Delivery": ".models",
         "Epic": ".models",
         "EpicMember": ".models",
         "GitStoreSource": ".gitstore",

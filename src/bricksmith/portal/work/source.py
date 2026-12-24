@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from bricksmith.portal.work.models import (
         ActivityEvent,
+        Deliveries,
         Epic,
         Schedule,
         SpecDetail,
@@ -60,6 +61,10 @@ class WorkSource(Protocol):
 
     def activity(self) -> list[ActivityEvent]:
         """Recent store events."""
+        ...
+
+    def deliveries(self, since: str) -> Deliveries:
+        """Read the specs closed as done since the day ``since``."""
         ...
 
     def capture(self, title: str, problem: str) -> WriteResult:

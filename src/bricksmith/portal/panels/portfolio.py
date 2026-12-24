@@ -8,8 +8,9 @@ placed on the calendar. The critical path and the slip are the schedule's, not d
 from __future__ import annotations
 
 import subprocess
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from statistics import median
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from bricksmith.app.guards import Refused
@@ -37,6 +38,10 @@ if TYPE_CHECKING:
 CQ = "cq specs"
 STORE_BRANCH = "quenching"
 ZOOMS = ("week", "month")
+#: The days of deliveries the key figures count, today included.
+WINDOW = 30
+#: Fewer deliveries with both dates than this and there is no median.
+MEDIAN_FLOOR = 5
 
 
 def _store_sha(project: Path) -> str:
@@ -74,7 +79,13 @@ def _waves(epic: Epic, members: list[EpicMember]) -> list[dict[str, Any]]:
 
 
 def _bar_state(bar: Mapping[str, Any], stage: str | None, kinds: Mapping[str, str]) -> str:
-    """Return the state of a bar: archived is done, then what its epic says, then the spec's own stage."""
+    """Return the state of a bar.
+
+    An epic that says its member was dropped or is not known wins; then archived is done, then what the epic says,
+    then the spec's own stage.
+    """
+    if kinds.get(bar["id"]) in ("dropped", "unread"):
+        return kinds[bar["id"]]
     if "archive" in (bar["phase"], stage):
         return "done"
     if bar["id"] in kinds:
@@ -100,18 +111,41 @@ def _figures(rows: list[dict[str, Any]], unreadable: int, members: Mapping[str, 
         "epics": len(rows),
         "unreadable": unreadable,
         "past_target": sum(1 for r in rows if r["past_target"]),
-        "total": len(members),
+        "total": len(kinds) - kinds.count("dropped"),
         "done": kinds.count("done"),
+        "unread": kinds.count("unread"),
         "blocked": kinds.count("blocked"),
         "slipping": sum(1 for _, slips in members.values() if slips),
         "at_risk": sum(1 for kind, slips in members.values() if kind == "blocked" or slips),
     }
 
 
+def _quarter(target: str | None) -> str | None:
+    """Return ``Q1 2027`` for a date, else ``None``."""
+    if not (found := day(target)):
+        return None
+    return f"Q{(int(found[5:7]) - 1) // 3 + 1} {found[:4]}"
+
+
+def _next_step(members: list[EpicMember]) -> tuple[dict[str, Any] | None, bool, bool]:
+    """Return the first member known to be open that waits for nothing, else why there is none.
+
+    The two flags say that every open member waits, or that a member whose state is not known may be the one.
+    """
+    opened = [(m, kind) for m in members if (kind := kind_of(m)) not in ("done", "dropped")]
+    for m, kind in opened:
+        if kind != "unread" and not blocked(m):
+            return {"label": m.label, "title": m.title, "spec": m.spec}, False, False
+    unread = any(kind == "unread" for _, kind in opened)
+    return None, bool(opened) and not unread, unread
+
+
 def _mix(members: list[EpicMember]) -> dict[str, int]:
     mix: dict[str, int] = {}
     for m in members:
-        mix[m.stage or "unknown"] = mix.get(m.stage or "unknown", 0) + 1
+        kind = kind_of(m)
+        word = {"dropped": "dropped", "unread": "not read"}.get(kind) or m.stage or "unknown"
+        mix[word] = mix.get(word, 0) + 1
     return mix
 
 
@@ -119,7 +153,7 @@ def _risk(members: list[EpicMember], slips: Mapping[str, int]) -> list[dict[str,
     """Return the open members that are blocked or slipping, each with the reason in words."""
     found = []
     for m in members:
-        if m.status == "done":
+        if kind_of(m) in ("done", "dropped"):
             continue
         reasons = []
         if blocked(m):
@@ -175,8 +209,8 @@ class Portfolio(Panel):
         return _store_sha(ctx.project)
 
     def reads(self) -> Mapping[str, Read]:
-        """Return the portfolio and the gantt."""
-        return {"portfolio": self.portfolio, "gantt": self.gantt}
+        """Return the portfolio, its deliveries and the gantt."""
+        return {"portfolio": self.portfolio, "deliveries": self.deliveries, "gantt": self.gantt}
 
     # -- shared -------------------------------------------------------------------------
 
@@ -193,25 +227,37 @@ class Portfolio(Panel):
     ) -> dict[str, Any] | None:
         """Return one epic's row and add its members to ``seen`` as ``{spec: (kind, slipping)}``."""
         own = dates_of(summary.id, (), schedule)
+        target = own.target or day(summary.target)
         head = {
-            "id": summary.id, "title": summary.title, "rank": summary.rank, "owner": summary.assignee,
-            "tags": list(summary.tags), "target": own.target,
+            "id": summary.id, "title": summary.title, "rank": summary.rank, "owner": summary.owner,
+            "team": summary.team, "tags": list(summary.tags), "target": target, "quarter": _quarter(target),
         }  # fmt: skip
         try:
             epic: Epic = self.work(ctx).epic(summary.id)
         except Exception as error:  # noqa: BLE001 - one unreadable epic is its own row, never the page's failure
             health = {"key": "unreadable", "tone": "critical", "label": "Unreadable", "reason": "it could not be read"}
             return {**head, "error": str(error), "waves": [], "mix": {}, "at_risk": [], "dates": None,
-                    "counts": counts_of([]), "health": health, "past_target": False}  # fmt: skip
+                    "counts": counts_of([]), "health": health, "past_target": False, "next": None,
+                    "all_waiting": False, "next_unread": True}  # fmt: skip
         members = [m for m in epic.members if tagged is None or (m.spec in tagged)]
         if tagged is not None and not members:
             return None
         slips = {n.id: n.slip_days for n in schedule.nodes if n.slip_days > 0}
         for m in members:
-            seen[m.spec or f"{summary.id}:{m.label}"] = (kind_of(m), m.status != "done" and (m.spec or "") in slips)
+            kind = kind_of(m)
+            seen[m.spec or f"{summary.id}:{m.label}"] = (
+                kind,
+                kind not in ("done", "dropped") and (m.spec or "") in slips,
+            )
         counts, dates, today = counts_of(members), dates_of(summary.id, members, schedule), self._today()
+        step, all_waiting, next_unread = _next_step(list(epic.members))  # the epic's, whatever tag filters the row
+        # What the epic itself says wins over its list row, which the launcher gives without owner or target.
+        own_target = own.target or day(epic.summary.target) or head["target"]
         return {
-            **head, "error": None, "waves": _waves(epic, members), "mix": _mix(members),
+            **head, "owner": epic.summary.owner or head["owner"], "team": epic.summary.team or head["team"],
+            "target": own_target, "quarter": _quarter(own_target), "next": step, "all_waiting": all_waiting,
+            "next_unread": next_unread,
+            "error": None, "waves": _waves(epic, members), "mix": _mix(members),
             "at_risk": _risk(members, slips), "counts": counts,
             "dates": {"start": dates.start, "end": dates.end} if dates.end else None,
             "health": epic_health(summary.id, members, schedule, today),
@@ -263,13 +309,15 @@ class Portfolio(Panel):
         found = self.portfolio(ctx, {})
         figures, unread = found["figures"], found["dates_unread"]
         risk, late, missing = figures["at_risk"], figures["past_target"], figures["unreadable"]
-        partial = bool(missing or unread)
+        hidden = figures["unread"]
+        partial = bool(missing or unread or hidden)
         floor = "at least " if partial else ""
         parts = [
             f"{figures['epics']} epics",
             f"{floor}{specs_word(risk)} at risk" if risk or not partial else "",
             f"{floor}{late} past target" if late else "",
             f"{missing} could not be read" if missing else "",
+            f"{specs_word(hidden)} not read" if hidden else "",
             unread,
         ]
         worse = risk or any(
@@ -296,10 +344,42 @@ class Portfolio(Panel):
         unreadable = sum(1 for r in rows if r["error"])
         if tagged is not None:
             rows = [r for r in rows if not r["error"]]  # nobody knows whether it has the tag: counted, not listed
-        return (Partial if unreadable else dict)({
-            "rows": rows, "figures": _figures(rows, unreadable, seen), "tags": tags, "filters": {"tag": tag},
+        figures = _figures(rows, unreadable, seen)
+        return (Partial if unreadable or figures["unread"] else dict)({
+            "rows": rows, "figures": figures, "tags": tags, "filters": {"tag": tag},
             "dates_unread": schedule.unread,
+            "people_unread": getattr(work, "people_unread", ""),
             "cli": f"{CQ} status <epic> --json",
+        })  # fmt: skip
+
+    def deliveries(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return the specs closed as done in the last days and the median days from creation to delivery.
+
+        A read of its own: the tray summary does not pay for it, and its failure takes nothing from the table.
+        """
+        tag = query.get("tag", "")
+        since = (self._today() - timedelta(days=WINDOW - 1)).isoformat()
+        try:
+            found = self.work(ctx).deliveries(since)
+        except Exception as error:  # noqa: BLE001 - mapped to the refusal the screen shows
+            _refuse(error)
+        items = [d for d in found.items if not tag or tag in d.tags]
+        days = [
+            max(0, (date.fromisoformat(d.delivered) - date.fromisoformat(d.created)).days) for d in items if d.created
+        ]
+        partial = [
+            text
+            for text, holds in (
+                ("the activity read was cut", found.cut),
+                (f"{specs_word(found.untold)} archived without a readable outcome", found.untold),
+                (f"{found.skipped} stored lines could not be read as events", found.skipped),
+            )
+            if holds
+        ]
+        return (Partial if partial else dict)({
+            "since": since, "days": WINDOW, "unread": found.unread, "count": len(items), "partial": partial,
+            "median_days": median(days) if len(days) >= MEDIAN_FLOOR else None, "dated": len(days),
+            "floor": MEDIAN_FLOOR, "filters": {"tag": tag},
         })  # fmt: skip
 
     def gantt(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
@@ -350,7 +430,7 @@ class Portfolio(Panel):
         # An epic without dates of its own is on the calendar through its specs, so it is not listed as undated.
         grouped = {g["id"] for g in groups if g["bars"]}
         undated = [u for u in undated if u["id"] not in grouped]
-        return (Partial if unreadable else dict)({
+        return (Partial if unreadable or "unread" in kinds.values() else dict)({
             "bars": bars,
             "edges": [{"from": d, "to": b["id"]} for b in bars for d in b["depends_on"] if d in bar_ids],
             "critical_path": list(schedule.critical_path), "undated": undated,
