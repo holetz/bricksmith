@@ -17,7 +17,8 @@ monitoring app's own files (decision 0028), served under ``/static/vendor``.
 A person's "Read again" sends one id in the header :data:`READ_AGAIN`: the first request that carries an id a panel has
 not seen from this caller drops the caller's cached reads of that panel and what the panel itself keeps
 (:meth:`bricksmith.portal.panel.Panel.renew`). On ``/api/panels`` and ``/api/inbox`` it does so for every panel and
-computes the caller's summaries again. The parallel reads of one screen share the id and so one bypass; the periodic refresh sends none.
+computes the caller's summaries again. The parallel reads of one screen share the id and so one bypass; the periodic
+refresh sends none.
 
 FastAPI is imported inside :func:`create_portal`, so the module imports without the ``portal`` extra.
 """
@@ -131,7 +132,9 @@ class Portal:
         )
 
     def _asked_again(self, request: "Request", ctx: PortalContext, panel_id: str) -> bool:
-        """Drop the caller's cache of ``panel_id`` (``""``: every panel's own and the summaries) when the request carries a "Read again" not seen there; say so.
+        """Drop the caller's cache of ``panel_id`` when the request carries a "Read again" not seen there; say so.
+
+        ``""`` stands for the summaries and for what every panel keeps.
 
         The drop happens under the lock, so a parallel read with the same id never finds the old entry.
         """

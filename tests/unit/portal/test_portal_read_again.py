@@ -171,7 +171,7 @@ class Launcher(QuenchingCliSource):
     ],
 )
 def test_read_again_goes_past_the_cache_of_the_spec_launcher(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, panel: type[Tasks] | type[Portfolio], path: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, panel: type[Tasks | Portfolio], path: str
 ) -> None:
     monkeypatch.setattr(f"{panel.__module__}._store_sha", lambda _project: "sha")
     source = Launcher(tmp_path)

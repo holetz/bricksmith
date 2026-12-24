@@ -114,7 +114,7 @@ def test_panels_list_declarations_with_summaries_sections_and_settings(
     assert by_id["queue"]["summary"]["text"] == "one waits for ana@example.com"
     assert by_id["warehouse"]["summary"] == {
         "state": "unknown", "waiting": 0, "text": "", "source": "", "reason": "no warehouse configured",
-        "unread": False,
+        "unread": False, "partial": False,
     }  # fmt: skip
 
 
