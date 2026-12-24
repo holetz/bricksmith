@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any
@@ -9,7 +10,7 @@ from typing import TYPE_CHECKING, Any
 import pytest
 
 from bricksmith.errors import ValidationError
-from bricksmith.portal.jobsource import RUNS_READ, JobsSource, bundle_name, next_fire, run_state
+from bricksmith.portal.jobsource import RUNS_READ, JobsSource, bundle_name, job_shape, next_fire, run_state
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -70,13 +71,21 @@ class Jobs:
             4: [],
         }
         self.started: list[tuple[str, int]] = []
+        self.calls: list[str] = []
 
     def list(self, *, expand_tasks: bool) -> list[NS]:
-        assert expand_tasks is False
+        assert expand_tasks is True
+        self.calls.append("list")
         return self.jobs
+
+    def get(self, *, job_id: int) -> NS:
+        self.calls.append("get")
+        found = next(j for j in self.jobs if j.job_id == job_id)
+        return NS(**vars(found), run_as_user_name="loader@example.com")
 
     def list_runs(self, *, job_id: int, limit: int, expand_tasks: bool) -> Iterator[NS]:
         assert not expand_tasks
+        self.calls.append("list_runs")
         assert 0 < limit <= 25  # the size of a page; the SDK goes on to the next page by itself
         return iter(self.runs[job_id])
 
@@ -253,3 +262,74 @@ def test_bundle_name_reads_databricks_yml_without_yaml(tmp_path: Path) -> None:
     assert bundle_name(tmp_path) == "demo_project"
     (tmp_path / "databricks.yml").write_text("bundle:\n  uuid: x\nresources:\n  name: no\n", encoding="utf-8")
     assert bundle_name(tmp_path) is None
+
+
+def _task(**kind: Any) -> NS:  # noqa: ANN401
+    return NS(**kind)
+
+
+NOTEBOOK = _task(notebook_task=NS(warehouse_id=None))
+ON_CLUSTER = _task(job_cluster_key="small", notebook_task=NS(warehouse_id=None))
+ON_EXISTING = _task(existing_cluster_id="c-1", spark_python_task=NS())
+QUERY = _task(sql_task=NS(warehouse_id="w"))
+CLUSTERS = [NS(job_cluster_key="small", new_cluster=NS()), NS(job_cluster_key="elastic", serverless_compute=NS())]
+
+
+@pytest.mark.parametrize(
+    ("tasks", "kind", "other"),
+    [
+        ([NOTEBOOK, _task(python_wheel_task=NS())], "serverless", 0),
+        ([ON_CLUSTER, ON_CLUSTER], "job cluster", 0),
+        ([_task(new_cluster=NS(), notebook_task=NS())], "job cluster", 0),
+        ([_task(job_cluster_key="elastic", notebook_task=NS())], "serverless", 0),
+        ([ON_EXISTING], "existing cluster", 0),
+        ([ON_CLUSTER, NOTEBOOK], "mixed", 0),
+        ([ON_CLUSTER, QUERY], "job cluster", 1),
+        ([_task(for_each_task=NS(task=ON_EXISTING))], "existing cluster", 0),
+        ([_task(notebook_task=NS(warehouse_id="w")), QUERY, _task(condition_task=NS())], "", 3),
+        ([], "", 0),
+    ],
+)
+def test_the_compute_kind_comes_from_what_the_tasks_name(tasks: list[NS], kind: str, other: int) -> None:
+    found = job_shape(NS(settings=NS(tasks=tasks, job_clusters=CLUSTERS)))
+    assert found["compute"] == {"kind": kind, "other": other, "partial": False}
+    assert found["tasks"] == {"count": len(tasks), "partial": False}
+
+
+def test_a_job_with_more_than_100_tasks_is_a_floor() -> None:
+    settings = NS(tasks=[NOTEBOOK] * 99 + [_task(job_cluster_key="unread", notebook_task=NS())], job_clusters=[])
+    found = job_shape(NS(settings=settings, has_more=True))
+    assert found["tasks"] == {"count": 100, "partial": True}
+    assert found["compute"] == {"kind": "serverless", "other": 1, "partial": True}
+    exact = job_shape(NS(settings=NS(tasks=[NOTEBOOK], job_clusters=[]), has_more=True))
+    assert exact["tasks"] == {"count": 1, "partial": False}
+
+
+def test_creator_and_parameters_are_read_and_a_secret_shows_its_name_only() -> None:
+    parameters = [
+        NS(name="region", default="north"), NS(name="api_token", default="abc123"), NS(name="note", default=""),
+        NS(name="source", default="postgres://ana:hunter2@db.example.invalid/seeds"),
+    ]  # fmt: skip
+    found = job_shape(NS(creator_user_name="ana@example.com", settings=NS(parameters=parameters)))
+    assert found["creator"] == "ana@example.com"
+    shown = {p["name"]: p["default"] for p in found["parameters"]}
+    assert (shown["region"], shown["api_token"], shown["note"]) == ("north", None, "")
+    assert "hunter2" not in shown["source"]
+    assert found["parameters_partial"] is False
+    nothing = job_shape(NS(settings=None))
+    assert (nothing["creator"], nothing["parameters"], nothing["tasks"]["count"]) == ("", [], 0)
+
+
+def test_the_list_is_read_without_the_sdk_installed(source: JobsSource, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(sys.modules, "databricks.sdk.service.jobs", None)  # the import then raises
+    assert [j["name"] for j in source.jobs()["jobs"]] == ["Daily load", "Hourly refresh"]
+
+
+def test_one_read_lists_once_and_run_as_asks_for_one_job_of_the_bundle(source: JobsSource) -> None:
+    fake = source.workspace.jobs
+    source.jobs()
+    assert fake.calls == ["list", "list_runs", "list_runs"]
+    fake.calls.clear()
+    assert source.run_as(1) == "loader@example.com"
+    assert source.run_as(3) is None  # another bundle's job
+    assert fake.calls == ["get", "get"]

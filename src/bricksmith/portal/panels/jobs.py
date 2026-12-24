@@ -6,8 +6,9 @@ profile`` or ``--profile``); without a profile, or without ``databricks-sdk`` (t
 an inbox item), ``running`` while a job's latest run is running, ``unknown`` when not every run of those hours was read
 (one inbox item says so), else ``ok``.
 
-Reads: ``jobs``, ``runs`` and ``diagnose`` (``?run_id=``: the failed tasks of a run of the bundle and the cleaned end
-of each traceback, the summary ``bricksmith ops diagnose --run-id`` prints).
+Reads: ``jobs``, ``job`` (``?job_id=``: who one job of the bundle runs as), ``runs`` and ``diagnose`` (``?run_id=``:
+the failed tasks of a run of the bundle and the cleaned end of each traceback, the summary ``bricksmith ops diagnose
+--run-id`` prints).
 
 Two writes, at role ``operator`` and refused by a read-only portal: ``run-now`` (``{"job_id": n}``) starts one of the
 bundle's jobs and ``repair`` (``{"run_id": n}``) re-runs the failed tasks of one of their failed runs. Neither waits for
@@ -27,6 +28,7 @@ from bricksmith.errors import ValidationError
 from bricksmith.ops.runs import diagnose_run
 from bricksmith.portal.jobsource import JobsSource, bundle_name
 from bricksmith.portal.panel import Action, InboxItem, Panel, Summary
+from bricksmith.portal.reasons import short_reason
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -136,8 +138,8 @@ class Jobs(Panel):
         return items
 
     def reads(self) -> Mapping[str, Read]:
-        """``jobs`` (every job with runs, schedules and failures) and ``runs`` (one job's recent runs)."""
-        return {"jobs": self.read_jobs, "runs": self.read_runs, "diagnose": self.read_diagnose}
+        """``jobs`` (every job), ``job`` (one job's run-as), ``runs`` (its recent runs) and ``diagnose`` (one run)."""
+        return {"jobs": self.read_jobs, "job": self.read_job, "runs": self.read_runs, "diagnose": self.read_diagnose}
 
     def writes(self) -> Mapping[str, Action]:
         """Return ``run-now`` and ``repair``, both at role ``operator``."""
@@ -166,6 +168,18 @@ class Jobs(Panel):
     def read_jobs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the jobs, their runs, schedules and the 24-hour failures."""
         return self.jobs_source(ctx).jobs()
+
+    def read_job(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
+        """Return who ``?job_id=`` runs as, from one ``jobs.get``; a job outside the bundle is not answered."""
+        job_id = _number(query.get("job_id"), "job_id")
+        source = self.jobs_source(ctx)
+        try:
+            run_as = source.run_as(job_id)
+        except Exception as error:  # noqa: BLE001 - a refusal by permission is the usual one: the screen says which
+            raise Refused(503, short_reason(error)) from None
+        if run_as is None:
+            raise Refused(404, f"job {job_id} is not one of this bundle's jobs")
+        return {"job_id": job_id, "run_as": run_as}
 
     def read_diagnose(self, ctx: PortalContext, query: Mapping[str, str]) -> dict[str, Any]:
         """Return the failed tasks and the end of each traceback of ``?run_id=`` (a run of one of the bundle's jobs)."""

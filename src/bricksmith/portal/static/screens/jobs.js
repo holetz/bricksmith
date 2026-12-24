@@ -1,9 +1,9 @@
-// The "jobs" screen: chips over one table of the bundle's Databricks jobs and a side detail of the chosen one, with the
-// equivalent command, Run now, its recent runs and, for a failure of the last day, Repair and Diagnose.
+// The "jobs" screen: chips over one table of the bundle's Databricks jobs and a side detail of the chosen one, with who
+// runs it, what it is made of, what it spends and its parameters, the equivalent command, Run now, its recent runs and, for a failure of the last day, Repair and Diagnose.
 // Every run state is written as a word with a symbol; colour only repeats it.
 import {
   html, useResource, ResourceView, useState, useEffect, useRef, api, PageHead, Card, Split, Table, Chips, Facts,
-  CodeBlock, Dialog, Notice, Behind, atLeast, plural, stylesheet,
+  CodeBlock, Dialog, Notice, Behind, askedTick, atLeast, plural, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/jobs.css");
@@ -42,6 +42,56 @@ const nextRun = (schedule) => {
   if (schedule.paused) return "paused";
   return schedule.next ? when(schedule.next) : schedule.note;
 };
+
+const taskCount = ({ count, partial }) => `${partial ? "at least " : ""}${plural(count, "task")}`;
+
+// The compute the tasks name. A task on a warehouse or a pipeline, or with none, names no kind; past the 100 tasks the
+// list carries, a kind holds for the ones read only.
+function compute({ compute: found, tasks }, { short } = {}) {
+  if (!tasks.count) return "no task declared";
+  const kind = found.kind || "not named";
+  const other = found.other && found.kind ? (short ? " + other" : `, and ${plural(found.other, "task")} naming none`) : "";
+  const cut = found.partial && found.kind !== "mixed" ? (short ? " (first 100)" : ", in the first 100 tasks") : "";
+  return `${kind}${other}${cut}`;
+}
+
+// The DBU of one job from the answer the Costs panel keeps; this screen never starts the billing statements.
+function Spend({ stored, jobId }) {
+  if (stored === null) return "no Costs panel in this portal";
+  const costs = html`<a href="#/costs">Costs</a>`;
+  if (stored.error && !stored.data) return html`Costs not read: ${stored.error.message}`;
+  const data = stored.data;
+  if (!data) return "reading…";
+  if (!data.stored) return html`no billing answer kept: open ${costs}`;
+  const id = String(jobId);
+  const found = data.by_job.find((j) => j.job_id === id);
+  const at = html`<span class="note">read ${when(data.generated)}</span>`;
+  // a little usage is never rounded to none
+  const amount = (n) => (n > 0 && n < 0.05 ? "under 0.1" : n.toLocaleString("en-US", { maximumFractionDigits: 1 }));
+  if (found) return html`${amount(found.dbus)} DBU ${at}`;
+  if (!data.job_ids.includes(id)) return html`this job was not in the ${costs} read ${at}`;
+  if (data.jobs_with_usage > data.by_job.length) return html`not among the ${data.by_job.length} costliest, see ${costs} ${at}`;
+  return html`none billed ${at}`;
+}
+
+// Who the job runs as: one `jobs.get`, asked when the job is opened.
+function RunAs({ read, jobId }) {
+  const data = read.data && read.data.job_id === jobId ? read.data : null;
+  if (data) return data.run_as || "not in the answer";
+  if (!read.error) return "reading…";
+  return html`not read: ${read.error.message} <button type="button" class="btn btn-small" data-test="run-as-again"
+    onClick=${read.again}>Read again</button>`;
+}
+
+function Parameters({ job }) {
+  const found = job.parameters;
+  return html`<div data-test="parameters"><h3>Parameters</h3>
+    ${found.length ? html`<dl class="params">${found.map((p) => html`<div key=${p.name} data-parameter=${p.name}><dt>${p.name}</dt>
+      <dd>${p.default === null ? html`<span class="note">hidden: the name looks like a secret</span>`
+    : p.default === "" ? html`<span class="note">empty by default</span>` : p.default}</dd></div>`)}</dl>`
+    : html`<p class="note">No job parameter declared.</p>`}
+    ${job.parameters_partial ? html`<p class="note">Only the first 100 parameters were read.</p>` : null}</div>`;
+}
 
 // The recent runs as bars, oldest at the left: the height is the duration, the colour repeats the state its name says.
 // A run with no duration (still going, or no end recorded) is a ring off the baseline, so it cannot read as one.
@@ -128,7 +178,7 @@ function Runs({ runs, failures, repair, ...rest }) {
   })}</ul>`;
 }
 
-function Detail({ job, failures, runNow, repair }) {
+function Detail({ job, failures, runNow, repair, runAs, stored }) {
   const schedule = job.schedule;
   const last = job.runs[0];
   const listed = new Set(job.runs.map((r) => r.run_id));
@@ -137,10 +187,16 @@ function Detail({ job, failures, runNow, repair }) {
     <div class="detail-head"><span class="note">job ${job.job_id}</span><h2>${job.name}</h2><${RunState} state=${job.last_state} /></div>
     <${Facts} tiles items=${[
       ["Schedule", schedule ? html`<code>${schedule.expression}</code>` : "none"],
-      ["Time zone", schedule ? schedule.timezone : "—"],
+      ["Run as", html`<${RunAs} read=${runAs} jobId=${job.job_id} />`, { "data-test": "run-as" }],
+      ["Creator", job.creator || "not in the answer", { "data-test": "creator" }],
       ["Next run", nextRun(schedule)],
+      ["Tasks", job.tasks.count ? taskCount(job.tasks) : "none declared", { "data-test": "job-tasks" }],
+      ["Compute", compute(job), { "data-test": "compute" }],
+      ["DBU, last 30 days", html`<${Spend} stored=${stored} jobId=${job.job_id} />`, { "data-test": "dbu" }],
+      ["Time zone", schedule ? schedule.timezone : "—"],
       ["Last trigger", (last && last.trigger.replaceAll("_", " ")) || "—"],
     ]} />
+    <${Parameters} job=${job} />
     <div><h3>Equivalent command</h3><${CodeBlock} text=${job.command} data-test="command" /></div>
     ${runNow ? html`<button type="button" class="btn strong run-now" data-test="run-now" onClick=${() => runNow(job)}>Run now</button>` : null}
     <div><h3>${job.runs.length > 1 ? `Last ${job.runs.length} runs` : "Last run"}</h3>
@@ -167,14 +223,15 @@ function Partial({ data }) {
   return html`<p class="notice" role="status" data-test="partial">${`Not every run of the last 24 h was read: ${why}. A count is a floor, and a count of none is left out.`}</p>`;
 }
 
-function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
+function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair, runAs, stored }) {
   const failing = new Set(data.failures.map((f) => f.job_id));
   const columns = [
-    { key: "name", label: "Job", className: "col-job", render: (j) => html`${j.name}<span class="sub">job ${j.job_id}</span>` },
+    { key: "name", label: "Job", className: "col-job", render: (j) => html`${j.name}<span class="sub">job ${j.job_id} · ${taskCount(j.tasks)}</span>` },
     { key: "last", label: "Last run", render: (j) => html`<${RunState} state=${j.last_state} />` },
     { key: "runs", label: "Recent runs", render: (j) => html`<${Bars} runs=${j.runs} />` },
     { key: "duration", label: "Last duration", className: "num", render: (j) => duration(took(j.runs[0])) },
     { key: "next", label: "Next run", render: (j) => html`<span data-test="next-run"><${Stamp} text=${nextRun(j.schedule)} /></span>` },
+    { key: "compute", label: "Compute", className: "col-compute", render: (j) => compute(j, { short: true }) },
   ];
   if (!data.jobs.length) return html`<${Card}><p class="note" data-test="no-jobs">No job found for this bundle.</p><//>`;
   const floor = (id) => (id === "failed" ? data.partial : data.capped);
@@ -185,7 +242,7 @@ function Jobs({ data, filter, setFilter, job, pick, rows, runNow, repair }) {
     <${Chips} label="Filter jobs" data-test="filter" value=${filter} onPick=${setFilter}
       options=${FILTERS.map(([id, text, keep]) => [id, text, atLeast(data.jobs.filter((j) => keep(j, failing)).length, floor(id)) ?? undefined])} />
     <${Split} label="Selected job" detail=${job ? html`<${Detail} job=${job} runNow=${runNow} repair=${repair}
-      failures=${data.failures.filter((f) => f.job_id === job.job_id)} />` : null}>
+      runAs=${runAs} stored=${stored} failures=${data.failures.filter((f) => f.job_id === job.job_id)} />` : null}>
       <${Card} flush>
         <${Table} data-test="jobs-table" caption="Jobs" columns=${columns} rows=${rows} rowKey=${(j) => j.job_id}
           selected=${job && job.job_id} onPick=${pick} empty=${none}
@@ -232,14 +289,21 @@ export default function JobsScreen({ panel, view, tick }) {
   // The chosen row, else the first with a failure of the last day, else the first.
   const job = rows.find((j) => j.job_id === picked) || rows.find((j) => failing.has(j.job_id)) || rows[0];
 
+  // Asked for when a job is opened and on a person's "Read again", never by the periodic refresh.
+  const runAs = useResource(job ? `${base}/job?job_id=${job.job_id}` : null, askedTick());
+  // The kept answer of the Costs panel: this read reaches no warehouse.
+  const hasCosts = Boolean(portal.data && portal.data.panels.some((p) => p.id === "costs"));
+  const kept = useResource(hasCosts ? "/api/panels/costs/stored" : null, tick);
+  const stored = portal.data && !hasCosts ? null : kept;
+
   return html`<div class="jobs stack" data-test="jobs">
     <${PageHead} panel=${panel} view=${view} lead=${data ? html`<${Lead} data=${data} readOnly=${Boolean(portal.data && portal.data.read_only)} />` : ""}
       actions=${runNow && job ? html`<button type="button" class="btn primary" data-test="run-selected" title=${`Run ${job.name}`}
         onClick=${() => runNow(job)}>Run selected job</button>` : null} />
     <${Notice} notice=${outcome} onClose=${() => setOutcome(null)} />
-    <${Behind} resources=${[jobs]} />
+    <${Behind} resources=${[jobs, runAs, kept]} />
     <${ResourceView} resource=${jobs}>${(found) => html`<${Jobs} data=${found} filter=${filter} setFilter=${setFilter}
-      job=${job} pick=${setPicked} rows=${rows} runNow=${runNow} repair=${repair} />`}<//>
+      job=${job} pick=${setPicked} rows=${rows} runNow=${runNow} repair=${repair} runAs=${runAs} stored=${stored} />`}<//>
     ${ask ? html`<${Confirm} ask=${ask} done=${done} key=${ask.path + JSON.stringify(ask.body)} />` : null}
   </div>`;
 }

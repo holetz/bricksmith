@@ -13,7 +13,12 @@ REDACTED = "<redacted>"
 MAX_TEXT = 500
 _MAX_SCAN = 32_768  # patterns scan at most this many characters, whatever the limit
 _SENSITIVE_KEY = re.compile(
-    r"pass|secret|token|api[_-]?key|credential|authorization|auth|private[_-]?key|cookie|dsn", re.IGNORECASE
+    r"pass|pwd|secret|token|api[_-]?key|credential|authorization|auth|private[_-]?key|cookie|dsn"
+    r"|(?:access|account|encryption|signing)[._ -]?key"
+    r"|conn(?:ection)?[._ -]?(?:string|str(?-i:(?![a-z])))"
+    # "sas" only as a word of its own (snake, kebab or camel), never inside one such as "disaster"
+    r"|(?-i:(?<![A-Za-z])[Ss][Aa][Ss](?![a-z])|(?<=[a-z])S(?:as|AS)(?![a-z]))",
+    re.IGNORECASE,
 )
 _ROW_KEYS = frozenset(
     {"row", "rows", "record", "records", "sample", "samples", "values", "data", "payload", "content", "body", "frame"}
@@ -37,11 +42,17 @@ _NON_SECRET_PASS_PREFIXES = (
     "im",
 )
 _OPEN_PASS = "(?<=[a-z])" + "".join(f"(?<!^{w})(?<![^a-z]{w})" for w in _NON_SECRET_PASS_PREFIXES) + "pass"
+_CONNECTION_WORD = r"conn(?:ection)?[._-]?str(?:ing)?s?(?-i:(?![a-z]))"
+_SAS_WORD = r"(?-i:(?<![A-Za-z])[Ss][Aa][Ss]|(?<=[a-z])S(?:as|AS))(?-i:(?![a-z]))"  # never "disaster"
+_CONNECTION = re.compile(_CONNECTION_WORD, re.IGNORECASE)
+_REST_OF_LINE = re.compile(r"[^\r\n]*")
 _KEYWORD = (
     r"(?:(?-i:(?<![a-z])|(?<=[a-z])(?=[A-Z]))"
-    r"(?:pass(?:word|wd|phrase|code)?s?|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key)"
-    rf"|{_OPEN_PASS}"
-    r"|(?:secrets?|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikeys?)(?-i:(?![a-z]))"
+    r"(?:pass(?:word|wd|phrase|code)?s?|pwd|secrets?|token|credentials?|authorization|(?:api[ _-]?|private[_-]?)key"
+    r"|(?:access|account|encryption|signing)[._-]?key)"
+    rf"|{_OPEN_PASS}|(?<=[a-z])pwd"
+    r"|(?:secrets?|token)(?:[_-]?key)?|secretkeys?|passwords?|passwds?|passphrases?|apikeys?"
+    rf"|{_CONNECTION_WORD}|{_SAS_WORD})(?-i:(?![a-z]))"
 )
 _SEP = r"[ \t]*(?:=>|:=|==|=|:)[ \t]*"
 _HEADER = re.compile(
@@ -60,6 +71,7 @@ _NON_SPACE = re.compile(r"\S+")
 _PORT = re.compile(r"\d{1,5}(?:[/?#]|$)")
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     (re.compile(r"\bdapi[0-9a-f]{12,}\b"), REDACTED),
+    (re.compile(r"(?i)([?&;]sig=)[^&;\s\"'<]+"), rf"\1{REDACTED}"),  # the signature of a shared access URL
     (re.compile(r"\b(?:eyJ[A-Za-z0-9_-]{8,}\.){1,2}[A-Za-z0-9_-]{8,}\b"), REDACTED),
     (re.compile(r"\bRow\((?:[^()]|\([^()]*\))*\)"), f"Row({REDACTED})"),
     (
@@ -225,6 +237,9 @@ def _mask_assignments(text: str) -> str:
             replacement = (REDACTED, _block_scalar_end(text, block.end(), match.start()))
         elif quoted := _quoted_value(text, prefix.end() if (prefix := _PREFIX.match(text, i)) else i):
             replacement = quoted
+        elif _CONNECTION.search(match.group()):  # its parts are split by ";": the whole line is the value
+            end = _REST_OF_LINE.match(text, i).end()  # pyright: ignore[reportOptionalMemberAccess] - matches empty
+            replacement = (REDACTED, end) if end > i else None
         elif _after_semicolon(text, match.start()):
             bare = _SEMICOLON_VALUE.match(text, i)
             replacement = (REDACTED, bare.end()) if bare else None
@@ -282,6 +297,11 @@ def _mask_url_credentials(text: str) -> str:
         pos = scan = start + at
     out.append(text[pos:])
     return "".join(out)
+
+
+def sensitive_key(name: str) -> bool:
+    """Tell whether ``name`` looks like the name of a secret, so that its value is not to be shown."""
+    return bool(_SENSITIVE_KEY.search(name))
 
 
 def redact_text(text: str, secrets: Iterable[str] = (), limit: int = MAX_TEXT) -> str:
