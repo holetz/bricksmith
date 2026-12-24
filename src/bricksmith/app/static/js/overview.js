@@ -327,8 +327,9 @@ export function Overview({ kind, resource, nav, tick, tab, theme, policy, policy
       <${AllAlerts} kind=${kind} queue=${queue} nav=${nav} tick=${tick} theme=${theme} policy=${policy} policyError=${policyError} onError=${onError}
         onDecided=${resource.reload} /></div>`;
   }
+  // No tabs while the overview loads: its content would replace them under a person's hand. A failed one keeps the way to the queue.
   const wait = pending(resource);
   const View = kind === "model" ? ModelOverview : StabilityOverview;
-  return html`<div class="stack" data-test="overview" key="overview">${wait ? html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} />${tabs}<div class="card">${wait}</div>`
+  return html`<div class="stack" data-test="overview" key="overview">${wait ? html`<${PageHead} crumbs=${nav.crumbs} title=${nav.title} />${resource.error ? tabs : null}<div class="card">${wait}</div>`
     : html`<${Stale} resource=${resource} /><${View} rows=${rows} nav=${nav} tick=${tick} tabs=${tabs} />`}</div>`;
 }

@@ -145,7 +145,8 @@ def test_an_empty_queue_says_none_and_a_failed_one_never_does(session: Session, 
 
 def test_the_queue_opens_when_the_status_cannot_be_read(session: Session, harness: Harness) -> None:
     _refuse(session, "overview")
-    _open(session, harness, QUEUE)
+    _open(session, harness)
+    session.page.get_by_role("tab", name="Alerts (not read)").click()
     expect(_rows(session)).to_have_count(2)
 
 

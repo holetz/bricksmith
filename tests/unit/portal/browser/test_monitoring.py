@@ -179,9 +179,35 @@ TABS = ("series", "alerts", "runs", "marks", "settings")
 SCREENS = [
     ("stability", "[data-test=inspect] .reading"),
     *((f"stability/orders~{tab}", f"[data-test=panel-{tab}]") for tab in TABS),
+    ("stability/~alerts", "[data-test=alerts-table] tr.pick"),
     ("model-monitoring", "[data-test=metrics]"),
+    ("model-monitoring/~alerts", "[data-test=alerts-table] tr.pick"),
     ("model-monitoring/churn~replay", "[data-test=panel-replay]"),
 ]
+
+
+def test_the_queue_of_every_dataset_is_decided_in_the_portal(page: Page, monitored: Monitoring) -> None:
+    monitored.stability.add_alert("stock", "stock|age|psi|2026-01", severity="red", column="age", metric="psi")
+    page.sign_in()
+    page.page.goto(f"{page.portal.url}/#/stability")
+    expect(page.page.locator("[data-test=response-time] .kpi-unit")).to_have_text(
+        "days, median of 12 alerts in 90 days"
+    )
+    expect(page.page.locator("[data-test=periods-behind] .kpi-value")).to_have_text("2")
+    page.page.get_by_role("tab", name="Alerts (2)").click()
+    expect(page.page).to_have_url(re.compile(r"#/stability/~alerts$"))
+    expect(page.page.locator("[data-test=alerts-table] tr.pick")).to_have_count(3)
+    page.page.locator("[data-test=select-all]").click()
+    page.page.locator("[name=reason]").fill("known release")
+    with page.page.expect_response(re.compile(r"/stability/actions$")):
+        page.page.get_by_role("button", name="Save decision").click()
+    expect(page.page.locator("[data-test=alerts-table] .badge", has_text="Pending")).to_have_count(3)
+    signed = [(d["dataset"], d["author"]) for d in monitored.stability.decisions]
+    assert sorted(signed) == [("orders", "ana@example.com")] * 2 + [("stock", "ana@example.com")]
+    page.page.locator('tr[data-id="stock|age|psi|2026-01"]').click()
+    page.page.get_by_role("button", name="See the runs").click()
+    expect(page.page).to_have_url(re.compile(r"#/stability/stock~runs$"))
+    assert page.console == []
 
 
 @pytest.mark.parametrize("theme", ["light", "dark"])
