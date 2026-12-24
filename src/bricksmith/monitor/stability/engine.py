@@ -1329,7 +1329,7 @@ def check(  # noqa: PLR0913, PLR0915 - one keyword per documented input, one ste
         "schema": schema_text(schema),
         "periods_reprocessed": ",".join(redo), "owner": config.owner, "domain": config.domain,
         "criticality": config.criticality, "severity_score": incident.severity_score if incident else 0.0,
-        "upstream": origin,
+        "upstream": origin, "cadence": config.cadence,
     }  # fmt: skip
     tables = {
         BINNINGS: binning_rows,

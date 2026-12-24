@@ -101,7 +101,7 @@ SCHEMAS: dict[str, dict[str, str]] = {
         "red": "INT", "yellow": "INT", "open_alerts": "INT", "critical_alerts": "INT", "message": "STRING",
         "judgment_fingerprint": "STRING", "started_at": "STRING", "finished_at": "STRING",
         "periods_reprocessed": "STRING", "schema": "STRING", "owner": "STRING", "domain": "STRING",
-        "criticality": "STRING", "severity_score": "DOUBLE", "upstream": "STRING",
+        "criticality": "STRING", "severity_score": "DOUBLE", "upstream": "STRING", "cadence": "STRING",
     },
 }  # fmt: skip
 KEYS: dict[str, tuple[str, ...]] = {
@@ -260,6 +260,14 @@ def as_of_statement(scope: str, as_of: str, prefix: str = "stability_") -> str:
     )
 
 
+def first_seen_select(alerts: str) -> str:
+    """Return the SQL giving each alert of the table ``alerts`` and the run date it was first seen (null: not known)."""
+    return (
+        "SELECT dataset, alert_id, max(kind) AS kind, max(metric) AS metric, min(first_seen_at) AS first_seen\n"
+        f"      FROM {alerts} GROUP BY dataset, alert_id"
+    )
+
+
 def view_statements(scope: str, prefix: str = "stability_") -> list[str]:
     """Return ``CREATE OR REPLACE VIEW`` statements for the dashboard views of the tables in ``scope``.
 
@@ -321,8 +329,7 @@ def view_statements(scope: str, prefix: str = "stability_") -> list[str]:
         f"SELECT s.dataset, s.alert_id, s.kind, s.metric, s.first_seen, f.first_action_at, c.closed_at,\n"
         f"  datediff(to_date(f.first_action_at), to_date(s.first_seen)) AS days_to_first_action,\n"
         f"  datediff(to_date(c.closed_at), to_date(s.first_seen)) AS days_to_resolve\n"
-        f"FROM (SELECT dataset, alert_id, max(kind) AS kind, max(metric) AS metric, min(first_seen_at) AS first_seen\n"
-        f"      FROM {alerts} GROUP BY dataset, alert_id) s\n"
+        f"FROM ({first_seen_select(alerts)}) s\n"
         f"LEFT JOIN (SELECT dataset, alert_id, min(created_at) AS first_action_at FROM {actions}\n"
         f"           GROUP BY dataset, alert_id) f ON s.dataset = f.dataset AND s.alert_id = f.alert_id\n"
         f"LEFT JOIN (SELECT dataset, alert_id, min(created_at) AS closed_at FROM {actions}\n"
@@ -432,6 +439,7 @@ __all__ = [
     "SCHEMAS",
     "VIEW_COLUMNS",
     "as_of_statement",
+    "first_seen_select",
     "key_of",
     "merge_rows",
     "results_as_of",

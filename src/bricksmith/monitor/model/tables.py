@@ -226,6 +226,17 @@ def _declared(scope: str, prefix: str, declared: Sequence[str]) -> str:
     return " UNION ".join([sql, *[f"SELECT '{n.replace(chr(39), chr(39) * 2)}' AS model" for n in names]])
 
 
+def first_seen_select(scope: str, prefix: str) -> str:
+    """Return the SQL giving each alert and the date of the first finished run that stored it."""
+    return (
+        "SELECT t.model, t.alert_id, max(t.kind) AS kind, max(t.metric) AS metric,\n"  # noqa: S608 - names checked by table_name
+        "        min(t.created_at) AS first_seen\n"
+        f"      FROM {table_name(scope, prefix, ALERTS)} t\n"
+        f"      JOIN ({_finished(scope, prefix)}) r ON t.run_id = r.run_id AND t.model = r.model\n"
+        "      GROUP BY t.model, t.alert_id"
+    )
+
+
 def _governance(scope: str, prefix: str, declared: Sequence[str] = ()) -> list[str]:
     """Return the governance views: actions, acceptances, coverage and timeliness, response times, recurrence."""
     actions = table_name(scope, prefix, ACTIONS)
@@ -268,11 +279,7 @@ def _governance(scope: str, prefix: str, declared: Sequence[str] = ()) -> list[s
             "SELECT s.model, s.alert_id, s.kind, s.metric, s.first_seen, f.first_action_at, c.closed_at,",
             "  datediff(to_date(f.first_action_at), to_date(s.first_seen)) AS days_to_first_action,",
             "  datediff(to_date(c.closed_at), to_date(s.first_seen)) AS days_to_resolve",
-            "FROM (SELECT t.model, t.alert_id, max(t.kind) AS kind, max(t.metric) AS metric,",
-            "        min(t.created_at) AS first_seen",
-            f"      FROM {table_name(scope, prefix, ALERTS)} t",
-            f"      JOIN ({finished}) r ON t.run_id = r.run_id AND t.model = r.model",
-            "      GROUP BY t.model, t.alert_id) s",
+            f"FROM ({first_seen_select(scope, prefix)}) s",
             f"LEFT JOIN ({first_action}) f ON s.model = f.model AND s.alert_id = f.alert_id",
             f"LEFT JOIN ({closed}) c ON s.model = c.model AND s.alert_id = c.alert_id",
         ),
@@ -394,6 +401,7 @@ __all__ = [
     "RUN_STATUSES",
     "SCHEMAS",
     "SUCCESS",
+    "first_seen_select",
     "key_of",
     "merge_rows",
     "table_name",

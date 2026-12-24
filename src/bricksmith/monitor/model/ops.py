@@ -17,8 +17,16 @@ from bricksmith.monitor.errors import MonitorError
 from bricksmith.monitor.model.actions import action_row
 from bricksmith.monitor.model.alerts import replay_alerts
 from bricksmith.monitor.model.serving import SERVING_COLUMNS
-from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, table_name
-from bricksmith.monitor.operations import SERIES_LIMIT, SeriesRead, newest_periods
+from bricksmith.monitor.model.tables import ACTIONS, ALERTS, RESULTS, RUNS, SCHEMAS, first_seen_select, table_name
+from bricksmith.monitor.operations import (
+    SERIES_LIMIT,
+    Response,
+    SeriesRead,
+    newest_periods,
+    response_of,
+    response_since,
+    response_statement,
+)
 from bricksmith.monitor.serving import ALERTS as SERVING_ALERTS
 from bricksmith.monitor.serving import INCIDENTS, SERIES_INDEX, STATUS
 from bricksmith.monitor.stability.sql import write_row
@@ -155,6 +163,11 @@ class ModelOperations:
         return self._read(
             self._t(RUNS), tuple(SCHEMAS[RUNS]), where, f" ORDER BY `started_at` DESC LIMIT {max(1, int(limit))}"
         )
+
+    def response(self) -> Response:
+        """Return the median wait for a first decision over every model, in one statement."""
+        statement = response_statement(first_seen_select(self.scope, self.prefix), self._t(ACTIONS), "model")
+        return response_of(self.sql.run(statement, {"since": response_since(self._now())}))
 
     def latest_finished(self, name: str | None = None, /) -> list[dict[str, Any]]:
         """Return one row per model (or the one given) with its latest ``finished_at``.
