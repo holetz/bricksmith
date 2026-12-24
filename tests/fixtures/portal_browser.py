@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from tests.fixtures import browser_session
+from tests.fixtures.browser_session import RecordedSession
 from tests.unit import browser_gate
 from tests.unit.portal.browser.harness import Harness
 
@@ -67,24 +69,31 @@ def portal(request: pytest.FixtureRequest, tmp_path: Path) -> Iterator[Any]:
     started.stop()
 
 
-class Page:
+class Page(RecordedSession):
     """A page with its console errors recorded, signed in through a one-use link."""
 
     def __init__(self, context: Any, portal: Harness, shots: Path) -> None:  # noqa: ANN401
-        """Listen to the console and the page errors."""
-        self.context, self.page, self.portal, self.shots = context, context.new_page(), portal, shots
-        self.console: list[str] = []
-        self.failed: list[str] = []
-        self.page.on("requestfailed", lambda r: self.failed.append(f"{r.method} {r.url}: {r.failure}"))
-        self.page.on(
-            "console", lambda m: self.console.append(f"{m.type}: {m.text}") if m.type in ("error", "warning") else None
-        )
-        self.page.on("pageerror", lambda e: self.console.append(f"pageerror: {e}"))
+        """Record what :class:`RecordedSession` does."""
+        super().__init__(context)
+        self.portal, self.shots = portal, shots
 
     def sign_in(self, route: str = "") -> None:
-        """Open a fresh link (the meta refresh lands on ``/``), go to ``route`` and wait until the screen is ready."""
-        self.page.goto(self.portal.link())
-        self.page.wait_for_url(f"{self.portal.url}/")
+        """Open a fresh link (the meta refresh lands on ``/``), go to ``route`` and wait until the screen is ready.
+
+        A load lost to ``ERR_NETWORK_CHANGED`` alone is made once more, with a new link.
+        """
+
+        def go(_attempt: int) -> None:
+            self.page.goto(self.portal.link())
+            self.page.wait_for_url(f"{self.portal.url}/")
+
+        self.load(
+            self.portal.url,
+            go,
+            rendered="#root > .layout",  # the shell's own frame, which replaces the document's loading line
+            transport=lambda _url, error: error == browser_session.NETWORK_CHANGED,
+            go_errors=(playwright_sync.Error,),
+        )
         if route:
             self.page.goto(f"{self.portal.url}/{route}")
         self.ready()
@@ -99,7 +108,7 @@ class Page:
             playwright_sync.expect(self.page.locator(LOADING)).to_have_count(0)
         except (playwright_sync.TimeoutError, AssertionError) as error:
             msg = (
-                f"{error}\nfailed requests: {self.failed}\nconsole: {self.console}\n"
+                f"{error}\nfailed requests: {[f'{u}: {e}' for u, e in self.failed]}\nconsole: {self.console}\n"
                 f"page text: {self.page.inner_text('body')[:2000]}"
             )
             raise AssertionError(msg) from error
