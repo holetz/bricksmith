@@ -119,12 +119,21 @@ def test_missing_settings_say_why() -> None:
     bare = PortalContext(Path.cwd(), PortalConfig(profile="p"))
     assert "no scopes" in (PANEL.available(bare) or "")
     bad = PortalContext(Path.cwd(), replace(PortalConfig(profile="p"), tables={"models": {"scopes": ["nodot"]}}))
-    assert "no scopes" in (PANEL.available(bad) or "")
+    assert "scopes must be a list of catalog.schema names, not ['nodot']" in (PANEL.available(bad) or "")
     typo = PortalContext(Path.cwd(), replace(PortalConfig(profile="p"), tables={"models": {"scopes": [SCOPE], "x": 1}}))
     assert "unknown keys: x" in (PANEL.available(typo) or "")
     noprofile = PortalContext(Path.cwd(), replace(PortalConfig(), tables={"models": {"scopes": [SCOPE]}}))
     assert "no profile" in (PANEL.available(noprofile) or "")
     assert PANEL.available(context()) is None
+
+
+def test_a_wrong_monitoring_table_is_not_known_and_never_not_configured() -> None:
+    found = Models(StoreRegistry(ModelStore(fake_client())))
+    models = {"scopes": [SCOPE]}
+    for monitoring, word in (({}, "not configured"), ({"scope": 5}, "unknown")):
+        config = replace(PortalConfig(profile="p", warehouse="w"), tables={"models": models, "monitoring": monitoring})
+        rows = found.list(PortalContext(Path.cwd(), config), {})["models"]
+        assert {r["monitoring"] for r in rows} == {word}
 
 
 def test_list_keeps_the_scopes_and_joins_monitoring() -> None:

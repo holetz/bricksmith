@@ -41,15 +41,16 @@ def settings_of(config: PortalConfig) -> Settings | str:
     if unknown:
         return WrongSetting(f"[portal.models] has unknown keys: {', '.join(unknown)} (known: {', '.join(KEYS)})")
     scopes = table.get("scopes")
-    missing = "no scopes: set [portal.models] scopes to a list of catalog.schema names"
     if scopes is None:
-        return missing
+        return "no scopes: set [portal.models] scopes to a list of catalog.schema names"
     if (
         not isinstance(scopes, list)
         or not scopes
-        or not all(isinstance(s, str) and s.count(".") == 1 and all(s.split(".")) for s in scopes)
+        or not all(
+            isinstance(s, str) and s.count(".") == 1 and all(part.strip() for part in s.split(".")) for s in scopes
+        )
     ):
-        return WrongSetting(missing)
+        return WrongSetting(f"[portal.models] scopes must be a list of catalog.schema names, not {scopes!r}")
     return Settings(tuple(s.strip() for s in scopes))
 
 

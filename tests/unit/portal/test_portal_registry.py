@@ -266,6 +266,8 @@ HIDDEN = [
     ("genie", PROFILE, "[portal.genie]\nprovider = 5"),
     ("genie", PROFILE, "[portal.genie]\nprovider = 'nope'"),
     ("genie", 'profile = "nope"', ""),
+    ("models", PROFILE, "[portal.models]\nscopes = ['orchard. ']"),
+    ("models", "", "[portal.models]\nscopes = []"),
     ("bi", "", "[portal.bi]\nsemantic = {}"),
     ("bi", PROFILE, "[portal.bi]\ndashboards = ['d']\nstale_hours = nan"),
     ("bi", "", "[portal.bi]\nstale_hours = inf"),
