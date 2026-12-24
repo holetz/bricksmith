@@ -3,7 +3,7 @@ type: how-to
 title: "Project portal"
 description: "How to serve the project portal locally or as a Databricks App, read its one-line desktop handshake, configure it from bricksmith.toml and add a panel of your own."
 resource: "src/bricksmith/portal/**"
-timestamp: "2026-12-23T17:00:00-03:00"
+timestamp: "2026-12-24T00:30:00-03:00"
 audience: both
 authority: current
 ---
@@ -109,8 +109,21 @@ views share one rule, **dates are read, never invented**. A date is the schedule
 
 | View | Route | What it shows |
 | --- | --- | --- |
-| Portfolio | `#/portfolio` | key figures (open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, and its health with the reason (see below). A row opens its waves, the stages of its specs and those at risk. Filters: name, health and tag |
+| Portfolio | `#/portfolio` | key figures (deliveries, median lead time, open epics, specs done, specs at risk) and one table of the open epics: rank, title and counts, team, owner, one bar of the specs done, in progress, not started and blocked, the first and last date and the epic's own target, its target quarter, its health with the reason (see below) and its next step. A row opens its waves, the stages of its specs and those at risk. Filters: name, health, team, owner and tag |
 | Gantt | `#/portfolio/gantt` | dated specs on a calendar beside a column of names, grouped by epic and collapsible; each bar has the colour and the word of its state, and the epic bar says the share of its specs that are done. Dependency arrows, the critical path (outlined and marked "◆ critical"), the today line, a week or month zoom, an epic filter, key figures, the same bars as a table and the specs without dates |
+
+**Deliveries, last 30 days** counts the specs closed as done in the 30 days that end today. An abandoned or restored
+spec is not one. **Median lead time** is the median of the whole days from a spec's creation to its delivery, over the
+deliveries that carry a creation day; below 5 of them there is no median. The two come from their own read
+(`cq specs activity --since <day> --kind archive` and `cq specs list --phase all --full`). A cut activity read, or an
+archived spec whose outcome cannot be read, makes the count a floor (*at least*).
+
+A row shows the team, owner and target quarter that the epic has, and nothing where it has none. Its next step is the
+first open spec of the epic that waits for nothing. The team and owner filters appear when at least two values exist,
+and grouping by quarter when an epic has a target date. In a narrow window these fold into the other cells.
+
+Without the launcher the store branch gives no deliveries and no lead time, and only the team, owner and target date
+written on each epic.
 
 A spec with only a target date is drawn as a diamond. A spec is at risk when it is blocked or waits on another, or when the schedule
 reports it slipping. Filtering by area is not offered: the work source does not expose one.
