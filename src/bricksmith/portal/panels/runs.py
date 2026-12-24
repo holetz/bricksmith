@@ -111,8 +111,17 @@ def _instant(when: str) -> datetime | None:
     return moment.replace(tzinfo=UTC) if moment is not None and moment.tzinfo is None else moment
 
 
-def _utc(moment: datetime | None) -> str:
-    return "" if moment is None else moment.astimezone(UTC).isoformat(timespec="seconds")
+def _utc(when: str) -> datetime | None:
+    """Return the instant in UTC; ``None`` too for one that falls outside the calendar there (year 0 or 10000)."""
+    moment = _instant(when)
+    try:
+        return None if moment is None else moment.astimezone(UTC)
+    except OverflowError:
+        return None
+
+
+def _seconds(moment: datetime | None) -> str:
+    return "" if moment is None else moment.isoformat(timespec="seconds")
 
 
 def _expected(record: RunRecord, earlier: list[RunRecord]) -> dict[str, float]:
@@ -309,10 +318,10 @@ class Runs(Panel):
         since = self._now() - DAY
         runs, untimed = [], 0
         for row in rows:
-            started, ended = _instant(row["started"]), _instant(row["ended"])
+            started, ended = _utc(row["started"]), _utc(row["ended"])
             untimed += started is None or (ended is None and bool(row["ended"]))
             if row["state"] == RUNNING or max(m for m in (started, ended, since) if m is not None) > since:
-                runs.append({**row, "started": _utc(started), "ended": _utc(ended)})
+                runs.append({**row, "started": _seconds(started), "ended": _seconds(ended)})
         return {"runs": runs, "untimed": untimed, "unread": _unread(problems, log.skipped)}
 
     def _logged(self, project: Path, record: RunRecord, earlier: list[RunRecord]) -> Entry:

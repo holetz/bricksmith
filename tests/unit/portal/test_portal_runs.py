@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -454,3 +455,20 @@ def test_a_log_that_cannot_be_read_is_kept_as_a_failure(tmp_path: Path) -> None:
     kept = ctx.answers.peek("runs", ctx.identity)
     assert kept is not None
     assert (kept.value, kept.failed) == (None, True)
+
+
+@pytest.mark.parametrize("when", ["9999-12-31T23:59:59-05:00", "0001-01-01T00:00:00+05:00"])
+def test_a_run_dated_outside_the_calendar_is_untimed_and_the_panel_stays(tmp_path: Path, when: str) -> None:
+    sink = RunLogSink.for_project(tmp_path)
+    _short(sink, "odd", START, "succeeded")
+    text = sink.path.read_text(encoding="utf-8")
+    for written in set(re.findall(r"2026-03-04T[0-9:.]+\+00:00", text)):
+        text = text.replace(written, when)
+    assert when in text
+    sink.path.write_text(text, encoding="utf-8")
+    _short(sink, "good", START, "succeeded")
+    ctx = _ctx(tmp_path)
+    assert _at(1).summary(ctx).state == "ok"
+    kept = _kept(ctx)
+    assert kept["untimed"] == 1
+    assert [r["run_id"] for r in kept["runs"] if r["started"]] == ["good"]
