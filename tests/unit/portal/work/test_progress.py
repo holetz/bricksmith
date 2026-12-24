@@ -189,6 +189,7 @@ def test_an_epic_and_the_portfolio_do_not_say_on_track_over_boxes_not_read(
     assert isinstance(found, Partial)
     assert found["figures"]["unchecked"] == 1
     assert found["rows"][0]["health"]["key"] == "unread"
+    assert (found["rows"][0]["next"], found["rows"][0]["next_unread"]) == (None, True)
     assert Portfolio(cast("Any", work)).summary(ctx).state == "unknown"
 
 

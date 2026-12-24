@@ -134,13 +134,14 @@ def _quarter(target: str | None) -> str | None:
 def _next_step(members: list[EpicMember]) -> tuple[dict[str, Any] | None, bool, bool]:
     """Return the first member known to be open that waits for nothing, else why there is none.
 
-    The two flags say that every open member waits, or that a member whose state is not known may be the one.
+    The two flags say that every open member waits, or that a member whose state or blocked tasks were not read may
+    be the one.
     """
     opened = [(m, kind) for m in members if (kind := kind_of(m)) not in ("done", "dropped")]
     for m, kind in opened:
-        if kind != "unread" and not blocked(m):
+        if kind != "unread" and not m.tasks_unread and not blocked(m):
             return {"label": m.label, "title": m.title, "spec": m.spec}, False, False
-    unread = any(kind == "unread" for _, kind in opened)
+    unread = any(kind == "unread" or (m.tasks_unread and not blocked(m)) for m, kind in opened)
     return None, bool(opened) and not unread, unread
 
 
