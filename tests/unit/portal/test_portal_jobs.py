@@ -329,3 +329,17 @@ def test_the_job_read_answers_run_as_for_a_job_of_the_bundle_only(
     with pytest.raises(Refused) as refused:
         portal_jobs_panel.read_job(ctx, {"job_id": "1"})
     assert (refused.value.status, "permission denied" in refused.value.message) == (503, True)
+
+
+def test_the_summary_the_inbox_and_the_read_keep_their_answer_and_the_screen_does_not_get_the_days_runs(
+    portal_jobs_panel: Jobs, portal_jobs_fake: FakeJobs, portal_jobs_project: Path
+) -> None:
+    ctx = _ctx(portal_jobs_project)
+    for read in (portal_jobs_panel.summary, portal_jobs_panel.inbox, lambda c: portal_jobs_panel.read_jobs(c, {})):
+        before = len(portal_jobs_fake.calls)
+        read(ctx)
+        assert len(portal_jobs_fake.calls) - before == 3  # one list, and the runs of two jobs: nothing more to keep it
+    assert "recent" not in portal_jobs_panel.read_jobs(ctx, {})
+    kept = ctx.answers.peek("jobs", ctx.identity)
+    assert kept is not None
+    assert [r["run_id"] for r in kept.value["recent"]["runs"]] == [11, 21]

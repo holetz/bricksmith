@@ -26,7 +26,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ValidationError
-from bricksmith.ops.runlog import ABANDONED, DEFAULT_PATH, FAILED, RUNNING, RunRecord, TaskRecord, read_runs
+from bricksmith.ops.runlog import ABANDONED, DEFAULT_PATH, FAILED, RUNNING, RunLog, RunRecord, TaskRecord, read_runs
 from bricksmith.ops.trace import SKIPPED, Trace, critical_path, load_trace, progress, remaining_path
 from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary
 from bricksmith.portal.runplan import MATCHED, UNLOOKED, UNREAD, Plans, RunPlan
@@ -45,6 +45,8 @@ HISTORY = 30
 STUCK_FACTOR = 2.0
 STUCK_FLOOR = timedelta(hours=1)
 RECENT = timedelta(hours=24)
+#: How far back the runs kept for Home go: the longest day of a time zone, the one that ends summer time.
+DAY = timedelta(hours=25)
 #: The state of a task on the lane of a worker that lost it to another one.
 TAKEN_OVER = "taken-over"
 #: The state of an attempt with no end in the log, on the lane of the worker that then started the task afresh.
@@ -107,6 +109,10 @@ def _instant(when: str) -> datetime | None:
     except ValueError:
         return None
     return moment.replace(tzinfo=UTC) if moment is not None and moment.tzinfo is None else moment
+
+
+def _utc(moment: datetime | None) -> str:
+    return "" if moment is None else moment.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def _expected(record: RunRecord, earlier: list[RunRecord]) -> dict[str, float]:
@@ -239,6 +245,11 @@ class Runs(Panel):
 
         The log gives its newest :data:`HISTORY` runs and every older one that failed in the last 24 hours.
         """
+        entries, problems, log = self._history(project)
+        return entries, problems, log.skipped
+
+    def _history(self, project: Path) -> tuple[list[Entry], list[dict[str, str]], RunLog]:
+        """Return the entries and the problems of :meth:`history` with the whole run log behind them."""
         if (project / DEFAULT_PATH).is_dir():  # it is there and cannot be read, which is not "no run"
             raise IsADirectoryError(errno.EISDIR, "the run log is a folder", str(DEFAULT_PATH))
         log = read_runs(project / DEFAULT_PATH)
@@ -262,7 +273,47 @@ class Runs(Panel):
             except ValidationError as error:
                 problems.append({"file": file.name, "error": str(error)})
         entries.sort(key=lambda e: _instant(e.started) or datetime.min.replace(tzinfo=UTC), reverse=True)
+        return entries, problems, log
+
+    def _read(self, ctx: PortalContext) -> tuple[list[Entry], list[dict[str, str]], int]:
+        """Return :meth:`history` and keep the day's runs for Home."""
+        found: list[Any] = []
+
+        def read() -> dict[str, Any]:
+            found.extend(self._history(ctx.project))
+            return self._day(*found)
+
+        ctx.answers.run(self.id, ctx.identity, read)
+        entries, problems, log = found
         return entries, problems, log.skipped
+
+    def _day(self, entries: list[Entry], problems: list[dict[str, str]], log: RunLog) -> dict[str, Any]:
+        """Return every run of the last :data:`DAY`, from the whole log, and what of the sources was not read.
+
+        ``late`` says that the log does not hold the run's start, so ``started`` is its first line. ``untimed`` counts
+        the runs whose start or end is a time nobody can read.
+        """
+        rows = [
+            {
+                "run_id": r.run_id, "state": r.state, "started": r.started, "ended": r.finished, "late": bool(r.late),
+            }
+            for r in log.runs
+        ]  # fmt: skip
+        rows += [
+            {
+                "run_id": e.trace.run_id, "state": e.state(), "started": e.started,
+                "ended": "" if e.state() == RUNNING or e.ended == e.started else e.ended, "late": False,
+            }
+            for e in entries if e.record is None
+        ]  # fmt: skip
+        since = self._now() - DAY
+        runs, untimed = [], 0
+        for row in rows:
+            started, ended = _instant(row["started"]), _instant(row["ended"])
+            untimed += started is None or (ended is None and bool(row["ended"]))
+            if row["state"] == RUNNING or max(m for m in (started, ended, since) if m is not None) > since:
+                runs.append({**row, "started": _utc(started), "ended": _utc(ended)})
+        return {"runs": runs, "untimed": untimed, "unread": _unread(problems, log.skipped)}
 
     def _logged(self, project: Path, record: RunRecord, earlier: list[RunRecord]) -> Entry:
         """Return one run of the log with the plan looked up for it before, if any."""
@@ -311,7 +362,7 @@ class Runs(Panel):
 
         With no run and everything read it is ``unset``: there is nothing of this project to judge yet.
         """
-        entries, problems, skipped = self.history(ctx.project)
+        entries, problems, skipped = self._read(ctx)
         unread = _unread(problems, skipped)
         waiting = len(self._items(entries, unread))
         if not entries and not unread:
@@ -329,7 +380,7 @@ class Runs(Panel):
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
         """Return the runs that failed in the last 24 hours, the stuck tasks and one item for what was not read."""
-        entries, problems, skipped = self.history(ctx.project)
+        entries, problems, skipped = self._read(ctx)
         return self._items(entries, _unread(problems, skipped))
 
     def _items(self, entries: list[Entry], unread: str) -> list[InboxItem]:
@@ -368,7 +419,7 @@ class Runs(Panel):
 
     def read_runs(self, ctx: PortalContext, _query: Mapping[str, str]) -> dict[str, Any]:
         """Return the history, newest first, the trace files that did not validate and the log lines ``skipped``."""
-        entries, problems, skipped = self.history(ctx.project)
+        entries, problems, skipped = self._read(ctx)
         return {
             "runs": [
                 {

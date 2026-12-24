@@ -18,6 +18,8 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.portal.answers import Answers
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
@@ -114,6 +116,8 @@ class PortalContext:
     extras: Mapping[str, Any] = field(default_factory=dict)
     #: The caller's own workspace token under a Databricks App (never shown, never logged); ``None`` locally.
     token: str | None = field(default=None, repr=False)
+    #: The last answer of each panel that keeps one, for Home: it shows them and asks no source.
+    answers: Answers = field(default_factory=Answers, repr=False, compare=False)
 
 
 class Partial(dict[str, Any]):

@@ -4,17 +4,17 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import pytest
 from starlette.testclient import TestClient
 
 from bricksmith.app.access import Access
 from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, WORKER_STARTED, RunEvents
-from bricksmith.ops.runlog import RunLogSink
+from bricksmith.ops.runlog import DEFAULT_PATH, RunLogSink
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import PortalContext, check
-from bricksmith.portal.panels.runs import PANEL, TRACES, Runs
+from bricksmith.portal.panels.runs import HISTORY, PANEL, TRACES, Runs
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
@@ -401,3 +401,56 @@ def test_a_task_whose_time_cannot_be_read_is_not_said_to_have_no_worker(tmp_path
     found = _at(1).read_run(_ctx(tmp_path), {})["lanes"]
     assert (found["untimed"], found["unplaced"]) == (1, 1)  # b has no start; c ended and its start was never logged
     assert [t["id"] for t in found["rows"][0]["tasks"]] == ["a"]
+
+
+def _kept(ctx: PortalContext) -> dict[str, Any]:
+    kept = ctx.answers.peek("runs", ctx.identity)
+    assert kept is not None
+    return kept.value
+
+
+def test_the_day_is_kept_from_the_whole_log_and_the_traces(tmp_path: Path) -> None:
+    sink, ctx = RunLogSink.for_project(tmp_path), _ctx(tmp_path)
+    for n in range(HISTORY + 10):  # more than the history shows, all of them today
+        _short(sink, f"r{n:02}", START + timedelta(minutes=n), "succeeded")
+    _short(sink, "old", START - timedelta(days=3), "succeeded")
+    (tmp_path / TRACES).mkdir(parents=True)
+    (tmp_path / TRACES / "q7.json").write_text(json.dumps(TRACE), encoding="utf-8")
+    _at(2).summary(ctx)
+    kept = _kept(ctx)
+    rows = {r["run_id"]: r for r in kept["runs"]}
+    assert len(rows) == HISTORY + 11
+    assert "old" not in rows
+    assert rows["r00"] == {
+        "run_id": "r00", "state": "succeeded", "started": "2026-03-04T08:00:00+00:00",
+        "ended": "2026-03-04T08:01:00+00:00", "late": False,
+    }  # fmt: skip
+    assert rows["q7"]["ended"] == "2026-03-04T07:33:20+00:00"
+    assert (kept["untimed"], kept["unread"]) == (0, "")
+
+
+def test_a_run_with_no_end_no_start_event_or_no_readable_time_is_told_apart(tmp_path: Path) -> None:
+    sink, ctx = RunLogSink.for_project(tmp_path), _ctx(tmp_path)
+    _events(sink, "open", START - timedelta(days=4), [(0, RUN_STARTED, {})])
+    _events(sink, "tail", START, [(0, RUN_FINISHED, {"state": "failed"})])  # the log starts late
+    _short(sink, "odd", START, "succeeded")
+    text = sink.path.read_text(encoding="utf-8")
+    lines = [line.replace("2026-03-04T08:01", "soon") if '"odd"' in line else line for line in text.splitlines()]
+    sink.path.write_text("\n".join([*lines, "no event"]) + "\n", encoding="utf-8")
+    _at(1).inbox(ctx)
+    kept = _kept(ctx)
+    rows = {r["run_id"]: r for r in kept["runs"]}
+    assert (rows["open"]["state"], rows["open"]["ended"]) == ("running", "")  # however old, it has not ended
+    assert (rows["tail"]["late"], rows["open"]["late"]) == (True, False)
+    assert rows["odd"]["ended"] == ""
+    assert (kept["untimed"], kept["unread"]) == (1, "1 run log line could not be read")
+
+
+def test_a_log_that_cannot_be_read_is_kept_as_a_failure(tmp_path: Path) -> None:
+    (tmp_path / DEFAULT_PATH).mkdir(parents=True)
+    ctx = _ctx(tmp_path)
+    with pytest.raises(IsADirectoryError):
+        _at(1).summary(ctx)
+    kept = ctx.answers.peek("runs", ctx.identity)
+    assert kept is not None
+    assert (kept.value, kept.failed) == (None, True)

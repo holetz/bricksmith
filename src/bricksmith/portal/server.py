@@ -38,6 +38,7 @@ from bricksmith.app.access import Access, Identity, audit, require
 from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused, reply
 from bricksmith.portal import brand
+from bricksmith.portal.answers import Answers
 from bricksmith.portal.panel import SECTIONS, Partial, PortalContext
 from bricksmith.portal.registry import Registry, Unavailable
 from bricksmith.portal.session import LocalSession, Session
@@ -104,6 +105,8 @@ class Portal:
         #: Every panel's summary, computed concurrently under a deadline and cached per identity.
         self.summaries = Summaries(registry)
         self._presses = Presses()
+        #: The last answer of the panels that Home shows without a read of its own, per identity.
+        self.answers = Answers()
 
     def caller(self, request: "Request", role: str = "viewer") -> PortalContext:
         """Authorize the request for ``role`` and return the panels' context for this caller."""
@@ -127,6 +130,7 @@ class Portal:
             role=who.role,
             token=token,
             extras={"read_only": self.read_only},
+            answers=self.answers,
         )
 
     def _asked_again(self, request: "Request", ctx: PortalContext, panel_id: str) -> bool:
