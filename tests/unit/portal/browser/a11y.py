@@ -184,8 +184,22 @@ def _skip_links(page: Any) -> list[str]:  # noqa: ANN401 - a Playwright page
     return found
 
 
+#: Resolves once the effects that wait for the paint have run. Preact runs the effects of a render in a timer after the
+#: next frame, so a frame and then a timer come after every effect already waiting; the second round is for the effects
+#: of what the first ones rendered.
+_PAINTED = """() => new Promise((done) => {
+  const round = (left) => (left ? requestAnimationFrame(() => setTimeout(() => round(left - 1))) : done());
+  round(2);
+})"""
+
+
 def violations(page: Any) -> list[str]:  # noqa: ANN401 - a Playwright page
-    """Run the check in ``page`` and return what it found (an empty list is a pass)."""
+    """Run the check in ``page`` and return what it found (an empty list is a pass).
+
+    The shell gives the focus to the content of a new screen in an effect after the paint, so the effects still waiting
+    run first: one that ran between two keys of the check would take the focus from the skip link.
+    """
+    page.evaluate(_PAINTED)
     return [*page.evaluate(_CHECK), *_skip_links(page)]
 
 

@@ -15,6 +15,8 @@ Lakebase; every write of a decision or a mark starts its snapshot sync, and ``/a
 With a :class:`bricksmith.app.cache.ReadCache` the reads of every monitor are served from memory per identity and data
 version, after the request's authorization; a write drops exactly the keys it can change. The cached answers carry an
 ``ETag`` (``304`` on a match) and ``x-cache`` (``hit``, ``stale`` or ``miss``), and ``/api/cache`` reports the counters.
+A read with a new id in the header :data:`bricksmith.app.cache.READ_AGAIN` drops the caller's cached reads first, once
+per id: the portal's screens send it when a person asks to read again.
 
 FastAPI and starlette (the ``app`` extra) are imported inside the functions that build and answer requests, so the
 module imports without the extra, as every module of the package must. The module defers no annotation: a route
@@ -29,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.access import Access, Identity, audit, permission_denied, require
-from bricksmith.app.cache import Key, ReadCache
+from bricksmith.app.cache import READ_AGAIN, Key, Presses, ReadCache
 from bricksmith.app.guards import Guards, Refused
 from bricksmith.app.settings import SettingsDesk, register
 from bricksmith.app.writeback import MARK_CONTENT, Conflict, Policy, check, overlay, translate
@@ -178,6 +180,7 @@ class Workspace:
         self.ops_for, self.job_id, self.on_behalf_of = ops_for, job_id, on_behalf_of
         self.access = access or Access()
         self.policy, self.clock, self.cache, self.lakebase = policy or Policy(), clock, cache, lakebase
+        self._presses = Presses()
 
     def caller(self, request: "Request", role: str) -> tuple[Identity, str | None]:
         """Authorize the request for ``role``; return the identity (the forwarded email only) and the caller's token.
@@ -222,7 +225,7 @@ class Workspace:
         """Return the status rows of every configured monitor."""
         if self.cache is None:
             return self._overview(self.monitors(request)[0])
-        who, _token = self.caller(request, "viewer")
+        who = self._reader(request, self.cache)
         key = Key(who.email, "*", "overview")
 
         def probe() -> tuple[str, ...]:
@@ -233,6 +236,16 @@ class Workspace:
     @staticmethod
     def _overview(monitors: "Mapping[str, Operations]") -> dict[str, Any]:
         return {"monitors": {kind: ops.status() for kind, ops in monitors.items()}}
+
+    def _reader(self, request: "Request", cache: ReadCache) -> Identity:
+        """Authorize a cached read and return its caller, whose cached reads a new "Read again" drops first."""
+        who, _token = self.caller(request, "viewer")
+        self._presses.once(
+            who.email,
+            request.headers.get(READ_AGAIN, ""),
+            lambda: cache.invalidate(lambda key: key.identity == who.email, monitors=("*", *MONITORS)),
+        )
+        return who
 
     def _cached(self, request: "Request", key: Key, probe: "Callable[[], Any]", compute: "Callable[[], Any]") -> Any:  # noqa: ANN401
         """Answer through the cache and note on the request how it was served."""
@@ -248,7 +261,7 @@ class Workspace:
         query = dict(request.query_params)
         if self.cache is None:
             return self._read(self.monitor(request, kind)[0], kind, name, query)
-        who, _token = self.caller(request, "viewer")
+        who = self._reader(request, self.cache)
         key = Key(who.email, kind, name, query.get("name") or "", tuple(sorted(query.items())))
 
         def probe() -> str:

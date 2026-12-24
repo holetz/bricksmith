@@ -2,7 +2,7 @@
 // merge of every panel's inbox, one primary action per row) and the latest failures. Data is text, never markup.
 import {
   html, useResource, usePendingReload, useState, ResourceView, Breadcrumb, Card, Split, KpiRow, Kpi, StateBadge, Tag,
-  Segmented, Select, Empty, Loading, Behind, Unread, api, readAgain, ago, atLeast, plural, route, stylesheet,
+  Segmented, Select, Empty, Loading, Behind, Unread, api, readAgain, readInPart, ago, atLeast, plural, route, stylesheet,
 } from "/static/js/kit.js";
 
 await stylesheet("/static/screens/home.css");
@@ -31,21 +31,20 @@ function moment(iso) {
     : at.toLocaleDateString("en-GB", { day: "2-digit", month: "short", timeZone: iso.includes("T") ? undefined : "UTC" });
 }
 
-// How many items wait, from an inbox read whole (`partial` false) or in part: a part never says that nothing waits.
-function waits(waiting, partial) {
-  if (waiting === null) return "";
+// How many items wait, from a read of everything (`partial` false) or of a part: a part never says that nothing waits.
+function line({ waiting, partial }) {
   if (!waiting) return partial ? " · what waits for you could not be read in full" : " · nothing waits for you";
   return ` · ${atLeast(waiting, partial)} ${waiting === 1 ? "item waits" : "items wait"} for you`;
 }
 
-function Head({ waiting, partial, role, onRole }) {
+function Head({ waits, role, onRole }) {
   const now = new Date();
   const hour = now.getHours();
   const greeting = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
   const day = now.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
   return html`<${Breadcrumb} items=${[{ text: "Home" }]} />
     <header class="page-head">
-      <div class="page-title"><h1>${greeting}</h1><p data-test="greeting-line">${day}${waits(waiting, partial)}</p></div>
+      <div class="page-title"><h1>${greeting}</h1><p data-test="greeting-line">${day}${waits ? line(waits) : ""}</p></div>
       <${Segmented} label="Filter the queue by role" data-test="filter-role" value=${role} onPick=${onRole}
         options=${[["", "Any role"], ...ROLES.map((r) => [r, capital(r)])]} />
     </header>`;
@@ -57,7 +56,7 @@ function Others({ panels }) {
   const states = Object.keys(RANK).map((state) => [state, panels.filter((p) => p.summary.state === state)]).filter(([, found]) => found.length);
   return html`<div class="others" data-test="others"><strong>${plural(panels.length, "more panel")}</strong>
     ${states.map(([state, found]) => html`<span key=${state} data-others=${state}>${found.length} <${StateBadge} state=${state} /> ${found.map((p, i) => html`${i ? ", " : ""}<a
-      href=${route(p.id)}>${p.title}${p.summary.waiting ? ` (${p.summary.waiting} waiting)` : ""}</a>`)}</span>`)}</div>`;
+      href=${route(p.id)}>${p.title}${p.summary.waiting ? ` (${atLeast(p.summary.waiting, p.summary.partial)} waiting)` : ""}</a>`)}</span>`)}</div>`;
 }
 
 function Figures({ panels }) {
@@ -68,9 +67,9 @@ function Figures({ panels }) {
   if (!shown.length) return null;
   return html`<section aria-labelledby="figures-title"><h2 id="figures-title" class="sr-only">Key figures</h2>
     <${KpiRow} data-test="cards">${shown.map((p) => {
-      const { state, waiting, reason, text, source } = p.summary;
+      const { state, waiting, partial, reason, text, source } = p.summary;
       return html`<${Kpi} key=${p.id} data-card=${p.id} href=${"#/" + encodeURIComponent(p.id)} label=${p.title}
-        value=${waiting ? html`<span data-test="waiting">${waiting}</span>` : html`<${StateBadge} state=${state} />`}
+        value=${waiting ? html`<span data-test="waiting">${atLeast(waiting, partial)}</span>` : html`<${StateBadge} state=${state} />`}
         unit=${waiting ? html`waiting <${StateBadge} state=${state} />` : null} tone=${TONES[state]}
         text=${reason ? "Unavailable: " + reason : text} source=${source || p.source || "not declared"} />`;
     })}<//><${Others} panels=${ranked.slice(FIGURES)} /></section>`;
@@ -106,9 +105,10 @@ function Item({ item, titles, readOnly, done }) {
   </li>`;
 }
 
-function Queue({ titles, inbox, partial, readOnly, role }) {
+function Queue({ titles, inbox, waits, readOnly, role }) {
   const [panel, setPanel] = useState("");
-  const { items, unread } = inbox.data || { items: [], unread: [] };
+  const { unread, cut, partial } = waits;
+  const items = inbox.data ? inbox.data.items : [];
   const shown = items.filter((i) => (!panel || i.panel === panel) && (!role || (i.role || "viewer") === role));
   const named = [...new Set(items.map((i) => i.panel))];
   return html`<${Card} flush title="My queue" data-test="queue"
@@ -117,6 +117,7 @@ function Queue({ titles, inbox, partial, readOnly, role }) {
       options=${named.map((id) => [id, titles[id] || id])} />`}>
     <${Behind} resources=${[inbox]} />
     <${Unread} items=${unread.map((u) => ({ ...u, href: route(u.panel) }))} what="panel" retry=${readAgain} />
+    ${cut.length ? html`<div class="notice" role="status" data-test="read-in-part">${readInPart(cut)}</div>` : null}
     <${ResourceView} resource=${inbox} isEmpty=${(d) => !d.items.length && !partial} empty="Nothing waits for you.">${() => shown.length
       ? html`<ul class="queue">${shown.map((i) => html`<${Item} key=${i.panel + "/" + i.id} item=${i} titles=${titles} readOnly=${readOnly} done=${inbox.reload} />`)}</ul>`
       : html`<${Empty} text=${!items.length ? "No item was read." : partial ? "No item that was read matches the filters." : "No item matches the filters."} />`}<//>
@@ -136,21 +137,19 @@ function Failures({ inbox, partial, titles }) {
       <span class="context">${titles[i.panel] || i.panel} · ${i.state}</span></span></li>`)}</ul>`;
 }
 
-export default function Home({ panel, tick }) {
+// `inbox` and `waits` come from the shell: the bell above says the same words over the same read.
+export default function Home({ panel, tick, inbox, waits }) {
   const declared = useResource("/api/panels", tick);
   usePendingReload(declared);
-  const inbox = useResource("/api/inbox", tick);
   const [role, setRole] = useState("");
-  // Some panel did not answer, or the last read failed and what is shown is an older one.
-  const partial = Boolean(inbox.error || (inbox.data && inbox.data.unread.length));
   return html`<div class="home" data-test="home">
-    <${Head} waiting=${inbox.data ? inbox.data.items.length : null} partial=${partial} role=${role} onRole=${setRole} />
+    <${Head} waits=${inbox.data || inbox.error ? waits : null} role=${role} onRole=${setRole} />
     <${ResourceView} resource=${declared}>${(data) => {
       const others = data.panels.filter((p) => p.id !== panel.id);
       const titles = Object.fromEntries(others.map((p) => [p.id, p.title]));
       return html`<${Behind} resources=${[declared]} /><${Figures} panels=${others} />
-        <${Split} label="Latest failures" detail=${html`<${Card} title="Latest failures"><${Failures} inbox=${inbox} partial=${partial} titles=${titles} /><//>`}>
-          <${Queue} titles=${titles} inbox=${inbox} partial=${partial} readOnly=${data.read_only} role=${role} />
+        <${Split} label="Latest failures" detail=${html`<${Card} title="Latest failures"><${Failures} inbox=${inbox} partial=${waits.partial} titles=${titles} /><//>`}>
+          <${Queue} titles=${titles} inbox=${inbox} waits=${waits} readOnly=${data.read_only} role=${role} />
         <//>`;
     }}<//>
   </div>`;

@@ -7,9 +7,14 @@ from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 
+from bricksmith.ops.events import RUN_STARTED, RunEvents
+from bricksmith.ops.runlog import RunLogSink
+from bricksmith.portal.agent_sessions import claude, opencode
+from bricksmith.portal.config import PortalConfig, load
 from bricksmith.portal.panel import InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.panels.about import PANEL as ABOUT
 from bricksmith.portal.registry import BUILTINS, Broken, Registry, Unavailable
+from tests.unit.portal.test_portal_sessions_adapters import make_db, write_claude
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -112,7 +117,9 @@ def test_unavailable_and_failing_panels_answer_unknown_with_the_reason(portal_re
     missing, failing = registry.get("warehouse"), registry.get("failing")
     assert missing is not None
     assert failing is not None
-    assert registry.summary(missing, portal_registry_ctx) == Summary("unknown", reason="no warehouse configured")
+    assert registry.summary(missing, portal_registry_ctx) == Summary(
+        "unknown", reason="no warehouse configured", unset=True
+    )
     assert registry.summary(failing, portal_registry_ctx) == Summary(
         "unknown", reason="the summary failed: RuntimeError: boom", unread=True
     )
@@ -180,3 +187,202 @@ def test_a_multi_line_statement_error_becomes_one_short_reason_and_the_detail_st
     assert reason.startswith("the summary failed: table or view not found: a.b.c; ")
     assert "\n" not in reason
     assert "== SQL ==" in caplog.text
+
+
+@pytest.mark.parametrize(
+    ("panels", "state", "set_up", "waiting"),
+    [
+        (["ok", "missing"], "ok", 1, 0),
+        (["missing"], "unknown", 0, 0),
+        ([], "unknown", 0, 0),
+        (["ok", "failing"], "unknown", 2, 0),
+        (["missing", "failing"], "unknown", 1, 0),
+        (["missing", "waiting"], "attention", 1, 2),
+    ],
+)
+def test_a_panel_that_is_not_set_up_does_not_change_the_state(
+    portal_registry_ctx: PortalContext, panels: list[str], state: str, set_up: int, waiting: int
+) -> None:
+    class Fine(Panel):
+        id, title, section = "fine", "Fine", "data"
+
+    known = {"ok": Fine(), "missing": Missing(), "failing": Failing(), "waiting": Waiting()}
+    registry = Registry.load(builtins=ONLY_ABOUT, plugins=[Point(name, known[name]) for name in panels])
+    found = registry.aggregate(portal_registry_ctx)
+    assert (found["state"], found["set_up"], found["waiting"]) == (state, set_up, waiting)
+    assert [r["id"] for r in found["panels"] if r["unset"]] == ["warehouse"] * ("missing" in panels)
+
+
+WRONG = [
+    ("stability", {"monitoring": {"scope": "main.mon", "oops": 1}}),
+    ("model-monitoring", {"monitoring": {"scope": "main.mon", "serving": "yes"}}),
+    ("stability", {"monitoring": {"scope": 5}}),
+    ("stability", {"monitoring": {"scope": ["main.mon"]}}),
+    ("model-monitoring", {"monitoring": {"scope": ""}}),
+    ("models", {"models": {"scopes": ["orchard"]}}),
+    ("bi", {"bi": {"oops": 1}}),
+    ("quality", {"quality": {"oops": 1}}),
+]
+
+
+@pytest.mark.parametrize(("panel_id", "tables"), WRONG)
+def test_a_panel_set_up_wrongly_is_not_known_and_never_not_set_up(
+    tmp_path: Path, panel_id: str, tables: dict[str, Any]
+) -> None:
+    registry = Registry.load(plugins=[], enabled=[panel_id])
+    [panel] = registry.panels
+    bare = PortalConfig(profile="free", warehouse="wh1")
+    summary = registry.summary(panel, PortalContext(tmp_path, bare))
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", True, False)
+    ctx = PortalContext(tmp_path, PortalConfig(profile="free", warehouse="wh1", tables=tables))
+    summary = registry.summary(panel, ctx)
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
+    assert summary.reason
+    assert registry.inbox(ctx)["unread"] == [{"panel": panel_id, "title": panel.title, "reason": summary.reason}]
+
+
+PROFILE, WAREHOUSE = 'profile = "free"', 'warehouse = "wh1"'
+MONITORING = '[portal.monitoring]\nscope = "main.mon"'
+QUALITY = '[portal.quality]\ndimensions = ["volume"]'
+#: One wrong value per line of ``bricksmith.toml``; no panel here has every other setting it needs.
+HIDDEN = [
+    ("stability", "", "[portal.monitoring]\nscope = 5"),
+    ("model-monitoring", "", '[portal.monitoring]\nscope = ""'),
+    ("stability", PROFILE, '[portal.monitoring]\nscope = ["main.mon"]'),
+    ("stability", PROFILE, '[portal.monitoring]\nscope = "a.b.c"'),
+    ("stability", PROFILE, f"{MONITORING}\nstability_prefix = 5"),
+    ("model-monitoring", PROFILE, f"{MONITORING}\nmodel_prefix = 'a b'"),
+    ("model-monitoring", PROFILE, f"{MONITORING}\nserving = 'yes'"),
+    ("stability", PROFILE, f"{MONITORING}\nsettings_table = 'limits'"),
+    ("stability", PROFILE, f"{MONITORING}\njob = 5"),
+    ("stability", f"{PROFILE}\n{WAREHOUSE}", "[portal.monitoring]\nserving = 1"),
+    ("stability", 'profile = "nope"', MONITORING),
+    ("costs", 'profile = "nope"', ""),
+    ("costs", "", "[ops.budgets]\nmax_monthly_cost = -1"),
+    ("costs", PROFILE, "[ops.budgets]\nmax_monthly_dbus = 'x'"),
+    ("genie", "", "[portal.genie]\nlimit = 0"),
+    ("genie", PROFILE, "[portal.genie]\ntriage_path = 5"),
+    ("genie", PROFILE, "[portal.genie]\ntriage_path = '.'"),
+    ("genie", PROFILE, "[portal.genie]\nprovider = 5"),
+    ("genie", PROFILE, "[portal.genie]\nprovider = 'nope'"),
+    ("genie", 'profile = "nope"', ""),
+    ("models", PROFILE, "[portal.models]\nscopes = ['orchard. ']"),
+    ("models", "", "[portal.models]\nscopes = []"),
+    ("bi", "", "[portal.bi]\nsemantic = {}"),
+    ("bi", PROFILE, "[portal.bi]\ndashboards = ['d']\nstale_hours = nan"),
+    ("bi", "", "[portal.bi]\nstale_hours = inf"),
+    ("sessions", "", "[portal.sessions]\nclaude_home = ''"),
+    ("sessions", "", "[portal.sessions]\nclaude_home = 'bricksmith.toml'"),
+    ("sessions", "", "[portal.sessions]\nopencode_db = false"),
+    ("sessions", "", "[portal.sessions]\nopencode_db = '.'"),
+    ("sessions", "", "[portal.sessions]\nopencode_url = 'javascript:x'"),
+    ("quality", "", f"{QUALITY}\nledger = '../ledger.json'"),
+    ("quality", "", f"{QUALITY}\nrevisions = '/revisions.json'"),
+    ("quality", "", f"{QUALITY}\nmilestones = '../milestones.json'"),
+    ("quality", "", f"{QUALITY}\nmilestones = '.'"),
+]
+
+
+@pytest.mark.parametrize(("panel_id", "portal", "tables"), HIDDEN)
+def test_a_wrong_setting_is_not_known_whatever_else_is_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, panel_id: str, portal: str, tables: str
+) -> None:
+    profiles = tmp_path / "databrickscfg"
+    profiles.write_text("[free]\nhost = http://127.0.0.1:9\ntoken = x\nretry_timeout_seconds = 1\n", encoding="utf-8")
+    monkeypatch.setenv("DATABRICKS_CONFIG_FILE", str(profiles))
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "bricksmith.toml").write_text(f"[portal]\n{portal}\n{tables}\n", encoding="utf-8")
+    ctx = PortalContext(tmp_path, load(tmp_path))
+    registry = Registry.load(plugins=[], enabled=[panel_id])
+    [panel] = registry.panels
+    summary = registry.summary(panel, ctx)
+    assert (summary.state, summary.unset, summary.unread) == ("unknown", False, True)
+    assert not summary.reason.startswith("no ")
+    assert registry.inbox(ctx)["unread"] == [{"panel": panel_id, "title": panel.title, "reason": summary.reason}]
+
+
+def test_a_monitoring_table_without_a_scope_is_not_set_up(tmp_path: Path) -> None:
+    registry = Registry.load(plugins=[], enabled=["stability"])
+    [panel] = registry.panels
+    for tables in ({}, {"monitoring": {}}, {"monitoring": {"serving": True}}):
+        for warehouse, why in ((None, "no warehouse"), ("wh1", "no scope")):
+            config = PortalConfig(profile="free", warehouse=warehouse, tables=tables)
+            summary = registry.summary(panel, PortalContext(tmp_path, config))
+            assert (summary.unset, summary.unread) == (True, False)
+            assert summary.reason.startswith(why)
+
+
+@pytest.fixture
+def bare_project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> PortalContext:
+    """A project with nothing configured, on a machine whose agent stores hold only another project's sessions."""
+    project, other, home, db = (tmp_path / name for name in ("orchard", "bakery", "home", "opencode.db"))
+    project.mkdir()
+    write_claude(home, other, "c1")
+    make_db(db, [("o1", None, str(other), "Another project", 1.5, 1, 1, 0, 0, 0, 1_700_000_000_000, None)])
+    monkeypatch.setattr(claude, "DEFAULT_HOME", home)
+    monkeypatch.setattr(opencode, "DEFAULT_DB", db)
+    monkeypatch.delenv("QUENCHING_CQ", raising=False)
+    return PortalContext(project, PortalConfig())
+
+
+def test_a_project_with_nothing_configured_has_nothing_set_up_with_the_default_panels(
+    bare_project: PortalContext,
+) -> None:
+    registry = Registry.load()
+    assert len(registry.panels) >= len(BUILTINS)
+    found = registry.aggregate(bare_project)
+    assert (found["state"], found["set_up"], found["waiting"]) == ("unknown", 0, 0)
+    rows = {row["id"]: row for row in found["panels"]}
+    assert {i for i, row in rows.items() if not row["unset"]} == {"home", "about", "help", "settings", "states"}
+    assert (rows["runs"]["text"], rows["sessions"]["text"]) == ("no run yet", "no session yet")
+    assert not any(row["unread"] or row["partial"] for row in found["panels"])
+    assert registry.inbox(bare_project) == {"items": [], "unread": []}
+
+
+@pytest.mark.parametrize("url", ["ftp://orchard:hunter2@127.0.0.1:4096", ["http://orchard:hunter2@127.0.0.1:4096"]])
+def test_the_reason_of_a_wrong_opencode_address_never_repeats_it(bare_project: PortalContext, url: object) -> None:
+    config = PortalConfig(tables={"sessions": {"opencode_url": url}})
+    ctx = PortalContext(bare_project.project, config)
+    registry = Registry.load()
+    rows = {row["id"]: row for row in registry.aggregate(ctx)["panels"]}
+    inbox = registry.inbox(ctx)
+    panel = registry.get("sessions")
+    assert panel is not None
+    reason = panel.available(ctx)
+    assert reason is not None
+    assert "opencode_url" in reason
+    assert "http:// or https://" in reason
+    assert [u["panel"] for u in inbox["unread"]] == ["sessions"]
+    assert "hunter2" not in f"{rows['sessions']} {inbox} {reason}"
+
+
+@pytest.mark.parametrize("broken", ["runs", "sessions"])
+def test_a_store_that_could_not_be_read_is_not_known_in_a_project_with_nothing_configured(
+    bare_project: PortalContext, broken: str
+) -> None:
+    if broken == "runs":
+        log = RunLogSink.for_project(bare_project.project).path
+        log.parent.mkdir(parents=True)
+        log.write_text("not an event\n", encoding="utf-8")
+    else:
+        opencode.DEFAULT_DB.write_text("not a database", encoding="utf-8")
+    found = Registry.load().aggregate(bare_project)
+    assert (found["state"], found["set_up"]) == ("unknown", 1)
+    [row] = [row for row in found["panels"] if row["id"] == broken]
+    assert (row["state"], row["unset"]) == ("unknown", False)
+    assert "could not be read" in row["text"]
+
+
+@pytest.mark.parametrize("found_in", ["runs", "sessions"])
+def test_the_first_run_or_session_of_the_project_makes_its_panel_count(
+    bare_project: PortalContext, found_in: str
+) -> None:
+    if found_in == "runs":
+        RunEvents(RunLogSink.for_project(bare_project.project), "fp", run_id="r1").emit(RUN_STARTED)
+    else:
+        write_claude(claude.DEFAULT_HOME, bare_project.project.resolve(), "mine")
+    found = Registry.load().aggregate(bare_project)
+    assert found["set_up"] == 1
+    assert [row["id"] for row in found["panels"] if row["id"] in ("runs", "sessions") and not row["unset"]] == [
+        found_in
+    ]

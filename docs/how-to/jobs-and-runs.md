@@ -133,7 +133,8 @@ own, or one minute when it gives none.
 The summary is `attention` while a run ended in failure in the last 24 hours, however many runs came after it, or a task
 is **stuck** — running for more than twice its expected duration and at least an hour — and each of those is an inbox
 item; `running` while the latest run runs; `unknown` when a trace file or a line of the log could not be read, which is
-one inbox item; `ok` otherwise. Its text counts the latest run as the screen does: the tasks that
+one inbox item; `ok` otherwise. A project with no logged run and no trace file has *no run yet*, and the panel does not
+count in the state of the tray, the bell or Home. Its text counts the latest run as the screen does: the tasks that
 ran (succeeded or failed) of the total, then the failed and the blocked ones when there are any. The equivalent command is
 `bricksmith portal panels --panel runs --project <dir>`.
 

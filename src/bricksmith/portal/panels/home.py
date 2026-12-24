@@ -17,6 +17,7 @@ class Home(Panel):
     id = "home"
     title = "Home"
     section = "overview"
+    of_portal = True
     order = 0
     icon = "home"
     screen = Path(__file__).parent.parent / "static" / "screens" / "home.js"

@@ -7,7 +7,10 @@ named reads of :meth:`Panel.reads`, which the server mounts under ``/api/panels/
 :class:`Action` of :meth:`Panel.writes`, mounted under ``POST /api/panels/<id>/<write>`` with the minimum role each
 declares. A write refuses by raising :class:`bricksmith.app.guards.Refused` with its status. A panel that cannot
 work in this project (a missing extra, profile or warehouse) says why through :meth:`Panel.available`; the registry
-then reports it ``unknown`` with that reason instead of calling it.
+then reports it ``unknown`` and *not set up* with that reason instead of calling it, and it does not count in the state
+of the whole portal (:func:`aggregate`). A panel that needs no configuration (Runs, Sessions) sets ``unset`` itself when
+it read everything and found nothing of this project. A reason that is a :class:`WrongSetting` is a panel somebody did
+set up: it stays not known.
 """
 
 from __future__ import annotations
@@ -16,7 +19,7 @@ from dataclasses import asdict, dataclass, field
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping
+    from collections.abc import Callable, Iterable, Mapping
     from pathlib import Path
 
     from bricksmith.app.guards import ASGIApp
@@ -54,6 +57,11 @@ class Summary:
     reason: str = ""
     #: The panel was asked and could not answer, so what waits in it is not known (``waiting`` is not a zero).
     unread: bool = False
+    #: Something that may hold more items was not read: ``waiting`` is a floor, and none counted is not "none waits".
+    partial: bool = False
+    #: The panel is not set up in this project, or it needs no configuration and found nothing of this project: it says
+    #: nothing of the state of the whole.
+    unset: bool = False
 
     def __post_init__(self) -> None:
         """Refuse a state outside :data:`STATES` and a negative count."""
@@ -144,6 +152,15 @@ class Link:
         return asdict(self)
 
 
+class WrongSetting(str):
+    """The reason of :meth:`Panel.available` when what is declared for the panel is wrong.
+
+    Somebody set the panel up and it cannot answer, so it is not known, like a read that failed, and never *not set up*.
+    """
+
+    __slots__ = ()
+
+
 class Panel:
     """A screen of the portal. Subclass it, set the class attributes and override what the panel answers."""
 
@@ -161,6 +178,8 @@ class Panel:
     source: str = ""
     #: The CLI command equivalent to the screen, shown on every screen; ``{project}`` is the project directory.
     cli: str = ""
+    #: A screen of the portal itself (Home, Help): it is always there, so alone it never makes a project "set up".
+    of_portal: bool = False
 
     def available(self, ctx: PortalContext) -> str | None:  # noqa: ARG002 - the context a subclass reads
         """Return why the panel cannot work in this project, or ``None`` when it can."""
@@ -173,6 +192,12 @@ class Panel:
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:  # noqa: ARG002 - the context a subclass reads
         """Return the items waiting for a person; raise when they cannot be read (an empty list says none waits)."""
         return []
+
+    def renew(self, ctx: PortalContext) -> None:
+        """Drop what the panel keeps between reads: a person asked to read again. It must be quick and read nothing.
+
+        The exception is Costs, which keeps its billing figures here: only a press on its own screen renews them.
+        """
 
     def reads(self) -> Mapping[str, Read]:
         """Return the named reads the server mounts under ``/api/panels/<id>/<name>``."""
@@ -207,6 +232,23 @@ class Panel:
         }
 
 
+def aggregate(panels: Iterable[Panel], found: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
+    """Return what the tray reads from each panel's summary payload, by id in ``found``.
+
+    ``state`` is the heaviest state of the panels that were asked, ``waiting`` the items in all, ``set_up`` how many
+    panels of the project are set up and ``panels`` one row each. With none set up the state is never ``ok``.
+    """
+    every = [(p, {"id": p.id, "title": p.title, **found[p.id]}) for p in panels]
+    set_up = sum(not p.of_portal and not row["unset"] for p, row in every)
+    state = heaviest([row["state"] for _, row in every if not row["unset"]])
+    return {
+        "state": "unknown" if state == "ok" and not set_up else state,
+        "waiting": sum(row["waiting"] for _, row in every),
+        "set_up": set_up,
+        "panels": [row for _, row in every],
+    }
+
+
 def check(panel: object) -> str | None:
     """Return why ``panel`` breaks the contract, or ``None`` when it keeps it."""
     if not isinstance(panel, Panel):
@@ -221,6 +263,6 @@ def check(panel: object) -> str | None:
 
 
 __all__ = [
-    "SECTIONS", "STATES", "Action", "InboxItem", "Link", "Panel", "PortalContext", "Read", "Run", "Summary", "check",
-    "heaviest", "weight",
+    "SECTIONS", "STATES", "Action", "InboxItem", "Link", "Panel", "PortalContext", "Read", "Run", "Summary",
+    "WrongSetting", "aggregate", "check", "heaviest", "weight",
 ]  # fmt: skip

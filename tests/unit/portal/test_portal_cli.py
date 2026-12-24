@@ -142,5 +142,7 @@ def test_panels_prints_every_summary_without_a_server(tmp_path: Path, capsys: py
     assert {p["id"]: p["state"] for p in payload["panels"]}["about"] == "ok"
     assert main(["portal", "panels", "--project", str(tmp_path), "--panel", "about", "--json"]) == 0
     assert [p["id"] for p in json.loads(capsys.readouterr().out)["panels"]] == ["about"]
+    assert main(["portal", "panels", "--project", str(tmp_path), "--panel", "quality"]) == 0
+    assert "  not set up quality " in capsys.readouterr().out
     assert main(["portal", "panels", "--project", str(tmp_path), "--panel", "nothing"]) == 0
-    assert capsys.readouterr().out.startswith(f"ok · 0 waiting · {tmp_path.name}")
+    assert capsys.readouterr().out.startswith(f"nothing is set up · 0 waiting · {tmp_path.name}")

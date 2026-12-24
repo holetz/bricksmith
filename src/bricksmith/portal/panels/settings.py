@@ -80,6 +80,7 @@ class Settings(Panel):
     id = "settings"
     title = "Settings"
     section = "support"
+    of_portal = True
     order = 20
     icon = "gear"
     screen = Path(__file__).parent.parent / "static" / "screens" / "settings.js"

@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import time
 from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
@@ -15,10 +16,13 @@ from bricksmith.app.cache import ReadCache
 from bricksmith.portal.config import PortalConfig
 from bricksmith.portal.panel import Panel, PortalContext, Summary
 from bricksmith.portal.panels.costs import Costs
+from bricksmith.portal.panels.portfolio import Portfolio
+from bricksmith.portal.panels.tasks import Tasks
 from bricksmith.portal.registry import Registry
 from bricksmith.portal.server import create_portal
 from bricksmith.portal.session import Session
 from bricksmith.portal.summaries import Summaries
+from bricksmith.portal.work.cli import QuenchingCliSource
 from tests.unit.portal.test_portal_costs import DAILY, FakeSql
 from tests.unit.portal.test_portal_costs_panel import Jobs
 from tests.unit.portal.test_portal_registry import Point
@@ -140,3 +144,140 @@ def test_an_odd_id_is_harmless(tmp_path: Path, mark: str) -> None:
     client = _client(tmp_path, Counting())
     assert _get(client, "/api/panels/count/rows", mark)["n"] == 1
     assert _get(client, "/api/panels/count/rows", mark)["n"] == 1
+
+
+class Launcher(QuenchingCliSource):
+    """The launcher source over fixed answers, on a clock that never moves, so its own cache never expires."""
+
+    def __init__(self, root: Path) -> None:
+        super().__init__(root, launcher=["cq"], clock=lambda: 0.0)
+        self.ran: list[str] = []
+
+    def _store_ref(self) -> str | None:
+        return "sha"
+
+    def _run(self, args: Any, stdin: str | None = None) -> tuple[int, Any]:  # noqa: ANN401
+        self.ran.append(" ".join(args[:2]))
+        return 0, {"schema": "management/v1", "version": "1.0", "ok": True, "specs": []}
+
+
+@pytest.mark.parametrize(
+    ("panel", "path"),
+    [
+        (Tasks, "/api/panels/tasks/board"),
+        (Portfolio, "/api/panels/portfolio/portfolio"),
+        (Tasks, "/api/inbox"),
+        (Tasks, "/api/panels"),
+    ],
+)
+def test_read_again_goes_past_the_cache_of_the_spec_launcher(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, panel: type[Tasks | Portfolio], path: str
+) -> None:
+    monkeypatch.setattr(f"{panel.__module__}._store_sha", lambda _project: "sha")
+    source = Launcher(tmp_path)
+    client = _client(tmp_path, panel(source))
+    _get(client, path)
+    for _ in range(200):  # the panel list may answer before its summary ends
+        if "rank --json" in source.ran:
+            break
+        time.sleep(0.01)
+    first = len(source.ran)
+    assert first
+    _get(client, path)
+    assert len(source.ran) == first  # the periodic refresh stays on the cache
+    _get(client, path, "press-1")
+    for _ in range(200):
+        if len(source.ran) > first:
+            break
+        time.sleep(0.01)
+    assert len(source.ran) > first
+    after = len(source.ran)
+    _get(client, path, "press-1")
+    assert len(source.ran) == after  # one press, one read
+
+
+class Orchard(Launcher):
+    """The launcher over one epic with one member and one delivery."""
+
+    def _run(self, args: Any, stdin: str | None = None) -> tuple[int, Any]:  # noqa: ANN401
+        code, found = super()._run(args, stdin)
+        rows = [
+            {"id": 1, "title": "Plant the grove", "phase": "plans", "level": "epic"},
+            {"id": 2, "title": "Graft the pears", "phase": "archive", "outcome": "done", "date": "2026-01-02"},
+        ]
+        members = [{"label": "S1", "title": "Graft the pears", "spec": 2, "status": "unread"}]
+        more = {
+            "list": {"specs": rows},
+            "status": {"id": 1, "title": "Plant the grove", "composition": {"items": members}},
+            "activity": {"events": [{"id": "e", "at": "2026-01-05T10:00:00Z", "kind": "archive", "spec": 2}]},
+        }
+        return code, {**found, **more.get(args[0], {})}
+
+
+@pytest.mark.parametrize(
+    ("panel", "paths", "asked"),
+    [
+        (Portfolio, ("portfolio/portfolio", "portfolio/deliveries"), {"activity", "list", "status", "rank"}),
+        (Tasks, ("tasks/epic?id=1", "tasks/board?epic=1"), {"status", "list", "rank"}),
+    ],
+)
+def test_one_press_reaches_the_deliveries_and_the_member_states_once(
+    tmp_path: Path, panel: type[Tasks | Portfolio], paths: tuple[str, ...], asked: set[str]
+) -> None:
+    source = Orchard(tmp_path)
+    client = _client(tmp_path, panel(source))
+
+    def read(again: str = "") -> list[str]:
+        """What the launcher ran for the reads of one screen."""
+        before = len(source.ran)
+        for path in paths:
+            _get(client, f"/api/panels/{path}", again)
+        return sorted(source.ran[before:])
+
+    first = read()
+    assert asked <= {ran.split()[0] for ran in first}
+    assert read() == []  # the periodic refresh runs nothing while the answers are fresh
+    assert read("press-1") == first  # every one of them again, each once for the whole screen
+    assert read("press-1") == []
+    assert read() == []
+
+
+class Stubborn(Counting):
+    """A panel that cannot drop what it keeps."""
+
+    def renew(self, ctx: PortalContext) -> None:
+        msg = "no"
+        raise RuntimeError(msg)
+
+
+def test_a_panel_that_cannot_drop_what_it_keeps_does_not_break_the_press(tmp_path: Path) -> None:
+    client = _client(tmp_path, Stubborn(), Counting("other"))
+    assert _get(client, "/api/panels/count/rows")["n"] == 1
+    assert _get(client, "/api/panels/count/rows", "press-1")["n"] == 2
+    assert len(_get(client, "/api/panels", "press-1")["panels"]) == 2
+
+
+class Keeper(Counting):
+    """A panel that counts how often it is told to drop what it keeps."""
+
+    def __init__(self, panel_id: str = "keeper") -> None:
+        super().__init__(panel_id)
+        self.renewed = 0
+
+    def renew(self, ctx: PortalContext) -> None:
+        self.renewed += 1
+
+
+def test_a_press_renews_a_panel_once_whatever_it_reads(tmp_path: Path) -> None:
+    keeper, other = Keeper(), Keeper("other")
+    client = _client(tmp_path, keeper, other)
+    reads = ("/api/panels", "/api/panels/keeper/rows", "/api/inbox", "/api/panels/keeper/more")
+    for path in reads:
+        _get(client, path)
+    assert (keeper.renewed, other.renewed) == (0, 0)
+    for path in reads:
+        _get(client, path, "press-1")
+    assert (keeper.renewed, other.renewed) == (1, 1)
+    for path in reversed(reads):
+        _get(client, path, "press-2")
+    assert (keeper.renewed, other.renewed) == (2, 2)

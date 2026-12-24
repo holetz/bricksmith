@@ -19,9 +19,10 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import BricksmithError, ConfigError
+from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.genie.api import DEFAULT_LIMIT, MAX_LIMIT, GenieApi, SdkGenie
 from bricksmith.portal.genie.triage import CLASSES, DECISIONS, FILE_NAME, TriageStore, make_row, parse_class
-from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary
+from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Summary, WrongSetting
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Mapping
@@ -60,6 +61,17 @@ def settings(ctx: PortalContext) -> dict[str, Any]:
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_LIMIT:
         msg = f"[portal.genie] limit must be an integer from 1 to {MAX_LIMIT}"
         raise ConfigError(msg)
+    for key in ("triage_path", "provider"):
+        if key in table and not (isinstance(table[key], str) and table[key].strip()):
+            msg = f"[portal.genie] {key} must be a non-empty string, not {table[key]!r}"
+            raise ConfigError(msg)
+    if "triage_path" in table and Path(table["triage_path"]).expanduser().is_dir():
+        msg = f"[portal.genie] triage_path must be a file, and {table['triage_path']!r} is a folder"
+        raise ConfigError(msg)
+    if "provider" in table:
+        from bricksmith.ai.config import load_ai_config  # noqa: PLC0415 - kept off the root import
+
+        load_ai_config(ctx.project).select(table["provider"])
     return {**table, "limit": limit}
 
 
@@ -120,9 +132,18 @@ class Genie(Panel):
     # -- plumbing -----------------------------------------------------------------------
 
     def available(self, ctx: PortalContext) -> str | None:
-        """Return why Genie cannot be read: no explicit profile and no caller token."""
-        if self._api is not None or ctx.config.profile or ctx.token:
+        """Return why Genie cannot be read: a wrong setting, else no explicit profile and no caller token.
+
+        The summary reads the local log alone, so a wrong profile is said here.
+        """
+        try:
+            settings(ctx)
+        except ConfigError as error:
+            return WrongSetting(error)
+        if self._api is not None or ctx.token:
             return None
+        if ctx.config.profile:
+            return wrong_profile(ctx.config)
         return "Genie needs an explicit Databricks profile: set [portal] profile or pass --profile"
 
     def api(self, ctx: PortalContext) -> GenieApi:

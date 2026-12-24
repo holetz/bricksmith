@@ -23,11 +23,13 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from bricksmith.errors import BricksmithError
 from bricksmith.monitor.stability.sql import SqlRunner
 from bricksmith.ops.budgets import load_ops_config
+from bricksmith.portal.config import wrong_profile
 from bricksmith.portal.costs import DEFAULT_DAYS, MAX_DAYS, CostSource
 from bricksmith.portal.jobsource import JOB_CAP, bundle_name
-from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary
+from bricksmith.portal.panel import InboxItem, Panel, Partial, Summary, WrongSetting
 from bricksmith.portal.panels.jobs import workspace_for
 
 if TYPE_CHECKING:
@@ -101,11 +103,18 @@ class Costs(Panel):
         self._lock = threading.Lock()
 
     def available(self, ctx: PortalContext) -> str | None:
-        """Need a profile, a warehouse and the SDK."""
+        """Need a profile, a warehouse and the SDK; a wrong budget or profile is said before what is missing."""
+        try:
+            load_ops_config(ctx.project)
+        except BricksmithError as error:
+            return WrongSetting(error)
         if not ctx.config.profile:
             return "no Databricks profile: set [portal] profile in bricksmith.toml or pass --profile"
         if not ctx.config.warehouse:
-            return "no SQL warehouse: set [portal] warehouse in bricksmith.toml or pass --warehouse"
+            return (
+                wrong_profile(ctx.config)
+                or "no SQL warehouse: set [portal] warehouse in bricksmith.toml or pass --warehouse"
+            )
         sdk = self._sdk if self._sdk is not None else importlib.util.find_spec("databricks.sdk") is not None
         if not sdk:
             return "databricks-sdk is not installed: pip install 'bricksmith[portal]'"

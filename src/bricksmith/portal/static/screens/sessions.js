@@ -41,21 +41,23 @@ function Copy({ text }) {
 // With a source or a file left out every count is a floor, and a count of none is not known.
 const UNSURE = "not known: not everything was read";
 
-function Figures({ data, roots, used, partial }) {
+function Figures({ data, roots, used, partial, unlisted }) {
+  const ended = partial && !data.counts.ended ? "" : `${atLeast(data.counts.ended, partial)} ended`;
+  const sum = (n, word) => (n == null || (partial && !n) ? "—" : atLeast(word(n), partial));
   const tokens = total(data.sessions, "tokens");
   const cost = total(data.sessions, "cost");
   return html`<${KpiRow} data-test="figures">
     <${Kpi} label="Active" value=${atLeast(data.counts.active, partial) ?? "—"} text=${partial && !data.counts.active ? UNSURE : "writing or updated moments ago"} />
-    <${Kpi} label="Idle" value=${atLeast(data.counts.idle, partial) ?? "—"} text=${partial && !data.counts.idle ? UNSURE : partial && !data.counts.ended ? "" : `${atLeast(data.counts.ended, partial)} ended`} />
-    <${Kpi} label="Worktrees" value=${`${atLeast(used, partial) ?? "—"} of ${roots.length}`} unit="in use" text="with at least one session" />
-    <${Kpi} label="Tokens" value=${tokens == null ? "—" : atLeast(compact(tokens), data.skipped)} text="all listed sessions that report them" />
-    <${Kpi} label="Cost" value=${cost == null ? "—" : atLeast(money(cost), data.skipped)} text="all listed sessions that report it" />
+    <${Kpi} label="Idle" value=${atLeast(data.counts.idle, partial) ?? "—"} text=${[partial && !data.counts.idle ? UNSURE : "", ended].filter(Boolean).join(" · ")} />
+    <${Kpi} label="Worktrees" value=${`${atLeast(used, partial) ?? "—"}${unlisted ? "" : ` of ${roots.length}`}`} unit="in use" text="with at least one session" />
+    <${Kpi} label="Tokens" value=${sum(tokens, compact)} text="all listed sessions that report them" />
+    <${Kpi} label="Cost" value=${sum(cost, money)} text="all listed sessions that report it" />
   <//>`;
 }
 
 // One tile per worktree with its latest session; the sessions arrive newest first.
-function Worktrees({ sessions, roots, chosen, pick, partial }) {
-  return html`<${Card} title="Worktrees" note="the checkout and its git worktrees, each with its latest session" data-test="worktrees">
+function Worktrees({ sessions, roots, chosen, pick, partial, unlisted }) {
+  return html`<${Card} title="Worktrees" note=${unlisted ? "some worktrees could not be listed" : "the checkout and its git worktrees, each with its latest session"} data-test="worktrees">
     <ul class="trees">${roots.map((root) => {
       const last = sessions.find((s) => rootOf(s.directory, roots) === root);
       const body = html`<span class="tree-name"><code>${short(root, roots[0])}</code><span class=${"dot" + (last && last.state === "active" ? " dot-accent" : "")} aria-hidden="true"></span></span>
@@ -95,6 +97,7 @@ function Screen({ data }) {
   const [picked, setPicked] = useState("");
   const roots = data.roots || [];
   const partial = Boolean(data.unread.length || data.skipped);
+  const unlisted = data.unread.some((u) => u.source === "worktrees"); // git did not list them: more may exist
   const count = (n) => atLeast(n, partial) ?? undefined;
   const used = roots.filter((r) => data.sessions.some((s) => rootOf(s.directory, roots) === r)).length;
   const sources = [...new Set(data.sessions.map((s) => s.harness))];
@@ -114,8 +117,8 @@ function Screen({ data }) {
   ];
 
   return html`
-    <${Figures} data=${data} roots=${roots} used=${used} partial=${partial} />
-    <${Worktrees} sessions=${data.sessions} roots=${roots} chosen=${chosen && chosen.id} pick=${pick} partial=${partial} />
+    <${Figures} data=${data} roots=${roots} used=${used} partial=${partial} unlisted=${unlisted} />
+    <${Worktrees} sessions=${data.sessions} roots=${roots} chosen=${chosen && chosen.id} pick=${pick} partial=${partial} unlisted=${unlisted} />
     <${Split} label="Selected session" detail=${chosen ? html`<${Detail} session=${chosen} />` : null}>
       <${Card} flush>
         <div class="sessions-bar">

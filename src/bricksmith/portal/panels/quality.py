@@ -17,7 +17,7 @@ from typing import TYPE_CHECKING, Any
 
 from bricksmith.app.guards import Refused
 from bricksmith.errors import ConfigError
-from bricksmith.portal.panel import Action, Panel, Summary
+from bricksmith.portal.panel import Action, Panel, Summary, WrongSetting
 from bricksmith.quality import dimensions, measures
 
 if TYPE_CHECKING:
@@ -37,10 +37,18 @@ def _declaration(ctx: PortalContext) -> dimensions.Declaration | str:
     if table is None:
         return "no dimensions declared: add a [portal.quality] table with a dimensions list"
     try:
-        measures.parse(table)
-        return dimensions.parse(table)
+        declared, found = measures.parse(table), dimensions.parse(table)
+        for key, ref in (
+            ("ledger", found.ledger),
+            ("revisions", declared.revisions),
+            ("milestones", declared.milestones),
+        ):
+            path = _inside(ctx.project, ref)
+            if ref and (path is None or path.is_dir()):
+                return WrongSetting(f"[portal.quality]: {key} must be a file inside the project, not {ref!r}")
     except ConfigError as error:
-        return str(error)
+        return WrongSetting(error)
+    return found
 
 
 def _inside(project: Path, ref: str) -> Path | None:
