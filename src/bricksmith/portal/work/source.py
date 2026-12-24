@@ -5,6 +5,8 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Protocol, runtime_checkable
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
+
     from bricksmith.portal.work.models import (
         ActivityEvent,
         Deliveries,
@@ -53,6 +55,10 @@ class WorkSource(Protocol):
 
     def schedule(self) -> Schedule:
         """Read the derived schedule and critical path."""
+        ...
+
+    def tasks_of(self, spec_ids: Sequence[str]) -> dict[str, Mapping[str, int] | None]:
+        """Count the boxes of each spec (``checked``, ``total``, ``blocked``); ``None`` for one that was not read."""
         ...
 
     def waiting(self) -> list[WaitingItem]:

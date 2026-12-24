@@ -19,7 +19,7 @@ const HEALTH = [["clear", "On track"], ["blocked", "Blocked"], ["slipping", "Sli
   ["unread", "Not known"], ["empty", "No specs"], ["unreadable", "Unreadable"]];
 const partsOf = (counts) => [...STATES, UNREAD].map(([kind, tone, word]) => [tone, counts[kind] || 0, word]);
 // What a count of an epic's specs leaves beside it: those given up and those whose state was not read.
-const asideOf = (c) => `${c.unread ? ` · ${c.unread} not read` : ""}${c.dropped ? ` · ${c.dropped} dropped` : ""}`;
+const asideOf = (c) => `${c.unread ? ` · ${c.unread} not read` : ""}${c.unchecked ? ` · tasks of ${c.unchecked} not read` : ""}${c.dropped ? ` · ${c.dropped} dropped` : ""}`;
 const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
 const epicHref = (id) => route("tasks", "epic:" + id);
 
@@ -72,12 +72,13 @@ function Delivered({ res, tag }) {
 function Figures({ figures: f, tag, noDates }) {
   const scope = tag ? `with the tag ${tag}` : "in the store";
   const missing = f.unreadable ? `${f.unreadable} could not be read` : "";
-  const hidden = f.unread ? `${plural(f.unread, "spec")} not read` : "";
+  const hidden = [f.unread ? `${plural(f.unread, "spec")} not read` : "",
+    f.unchecked ? `blocked tasks of ${plural(f.unchecked, "spec")} not read` : ""].filter(Boolean).join(" · ");
   return html`<${Kpi} label="Open epics" value=${atLeast(f.epics, tag && missing) ?? "—"} text=${missing || scope} />
     <${Kpi} label="Specs done" value=${missing && !f.total ? "—" : `${f.done} of ${f.total}`}
       text=${[missing ? "in the epics that were read" : "specs listed by the open epics", hidden].filter(Boolean).join(" · ")} />
     <${Kpi} label="Specs at risk" value=${atLeast(f.at_risk, missing || noDates || hidden) ?? "—"} tone=${f.at_risk ? "attention" : undefined}
-      text=${[`${f.blocked} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing, hidden].filter(Boolean).join(" · ")} />`;
+      text=${[f.unchecked && !f.blocked ? "blocked: not known" : `${atLeast(f.blocked, f.unchecked)} blocked`, noDates ? "slipping is not known" : `${f.slipping} slipping`, missing, hidden].filter(Boolean).join(" · ")} />`;
 }
 
 function Wave({ wave }) {
@@ -88,7 +89,7 @@ function Wave({ wave }) {
 }
 
 function Detail({ row, noDates }) {
-  const partial = noDates || row.counts.unread;
+  const partial = noDates || row.counts.unread || row.counts.unchecked;
   const mix = Object.entries(row.mix);
   return html`<div class="pf-detail">
     ${row.waves.length ? html`<ul class="pf-waves">${row.waves.map((w) => html`<${Wave} wave=${w} />`)}</ul>` : null}
@@ -96,7 +97,7 @@ function Detail({ row, noDates }) {
       ${mix.length ? mix.map(([stage, n]) => html`<span class="chip">${stage} ${n}</span> `) : "No specs."}</p>
     ${row.at_risk.length ? html`<div data-test="at-risk"><strong>■ At risk (${atLeast(row.at_risk.length, partial)})</strong>
       <ul>${row.at_risk.map((m) => html`<li data-risk=${m.label}>${m.label} ${m.title}: ${m.reason}</li>`)}</ul></div>`
-      : html`<p class="note" data-test="at-risk-none">${row.counts.unread ? "No spec that was read is at risk." : noDates ? "No spec is blocked. Whether one is slipping is not known." : "No spec at risk."}</p>`}
+      : html`<p class="note" data-test="at-risk-none">${row.counts.unread || row.counts.unchecked ? "No spec that was read is at risk." : noDates ? "No spec is blocked. Whether one is slipping is not known." : "No spec at risk."}</p>`}
   </div>`;
 }
 

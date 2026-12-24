@@ -18,7 +18,7 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from bricksmith.app.guards import Refused
 from bricksmith.portal.panel import Action, InboxItem, Link, Panel, Partial, Summary
 from bricksmith.portal.reasons import one_line
-from bricksmith.portal.work.health import blocked, epic_health, kind_of
+from bricksmith.portal.work.health import blocked, epic_health, kind_of, specs_word
 from bricksmith.portal.work.models import Schedule
 
 if TYPE_CHECKING:
@@ -104,6 +104,46 @@ def _bullets(body: str) -> list[str]:
 def _record(records: Mapping[str, Any], name: str) -> Mapping[str, Any]:
     value = records.get(name)
     return value if isinstance(value, dict) else {}
+
+
+#: Where each known host shows one commit of a repository.
+_COMMIT_PAGES = {
+    "github.com": "https://github.com/{path}/commit/",
+    "gitlab.com": "https://gitlab.com/{path}/-/commit/",
+    "bitbucket.org": "https://bitbucket.org/{path}/commits/",
+}
+_REMOTE = re.compile(
+    r"^(?:(?:https?|ssh|git)://(?:[^/]*@)?(?P<host>[^/:@]+)(?::\d+)?/|(?:[^@/:]+@)?(?P<scp>[^/:@]+):)"
+    r"(?P<path>[\w.-]+/[\w./-]+?)(?:\.git)?/?$"
+)
+
+
+def _commit_page(project: Path) -> str:
+    """Return the address a commit's sha is appended to, from ``origin``, or ``""`` when its host is not known.
+
+    Only the host and the path of the remote are kept, never a user or a token written in it.
+    """
+    try:
+        done = subprocess.run(  # noqa: S603 - fixed git argv, no shell
+            ["git", "-C", str(project), "remote", "get-url", "origin"],  # noqa: S607
+            capture_output=True, text=True, timeout=10, check=False,
+        )  # fmt: skip
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    found = _REMOTE.match(done.stdout.strip()) if done.returncode == 0 else None
+    page = _COMMIT_PAGES.get((found["host"] or found["scp"]).lower()) if found else None
+    return page.format(path=found["path"]) if found and page else ""
+
+
+def _uncounted(specs: list[SpecSummary]) -> dict[str, Any]:
+    """Return how many open specs had their tasks not read, and why, or ``{}`` when all were."""
+    missed = [s for s in specs if s.tasks_unread]
+    return {"tasks_unread": {"count": len(missed), "reason": missed[0].tasks_unread}} if missed else {}
+
+
+def _started(spec: SpecSummary) -> bool:
+    """Tell whether a spec is in execution: its stage says so, or a task is checked or blocked."""
+    return spec.stage in ("executing", "blocked", "built") or bool(spec.checked or spec.blocked)
 
 
 def _http(value: object) -> str:
@@ -193,12 +233,19 @@ class Tasks(Panel):
         """Count the open specs and what waits for a person."""
         waiting = self._waiting(ctx)
         specs = [s for s in self._open(ctx) if not s.is_epic]
-        text = f"{len(specs)} open · {len(waiting)} waiting for a decision"
-        return Summary("attention" if waiting else "ok", len(waiting), text, self.source)
+        missed = _uncounted(self._open(ctx)).get("tasks_unread")
+        count = len(waiting)
+        if not missed:
+            text = f"{len(specs)} open · {count} waiting for a decision"
+            return Summary("attention" if count else "ok", count, text, self.source)
+        said = f"at least {count} waiting for a decision" if count else "decisions not all known"
+        text = f"{len(specs)} open · {said} · tasks of {specs_word(missed['count'])} not read"
+        # the inbox's item for what was not read stays in the count, and makes it a floor
+        return Summary("attention" if count else "unknown", count + 1, text, self.source, partial=True)
 
     def inbox(self, ctx: PortalContext) -> list[InboxItem]:
-        """List the approvals and decisions waiting, each opening its spec."""
-        return [
+        """List the approvals and decisions waiting, each opening its spec, and one item when tasks were not read."""
+        items = [
             InboxItem(
                 self.id,
                 f"{w['kind']}-{w['spec']}",
@@ -212,6 +259,10 @@ class Tasks(Panel):
             )
             for w in self._waiting(ctx)
         ]
+        if missed := _uncounted(self._open(ctx)).get("tasks_unread"):
+            said = f"Tasks: blocked tasks of {specs_word(missed['count'])} not read"
+            items.append(InboxItem(self.id, "unread-tasks", said, "unknown", "#/tasks", "", "unread"))
+        return items
 
     # -- reads --------------------------------------------------------------------------
 
@@ -241,6 +292,7 @@ class Tasks(Panel):
         stages = list(STAGES) + sorted({s.stage or "unknown" for s in specs} - set(STAGES))
         waits = self._waits(ctx)
         ordered = sorted(specs, key=lambda s: (s.rank is None, s.rank or 0, s.id))
+        missed = _uncounted([s for s in everything if not s.is_epic])
         columns = [
             {
                 "stage": stage,
@@ -248,8 +300,9 @@ class Tasks(Panel):
             }
             for stage in stages
         ]
-        return {
+        return (Partial if missed else dict)({
             "columns": columns,
+            **missed,
             "total": len([s for s in everything if not s.is_epic]),
             "shown": len(specs),
             "epics": [{"id": s.id, "title": s.title} for s in everything if s.is_epic],
@@ -258,17 +311,22 @@ class Tasks(Panel):
             "version": _version(everything),
             "cli": f"{CQ} rank --json",
             **self._rights(ctx),
-        }
+        })  # fmt: skip
 
     @staticmethod
     def _card(
         spec: SpecSummary, waiting_on: Mapping[str, tuple[str, ...]], waits: Mapping[str, dict[str, str]]
     ) -> dict[str, Any]:
         after = list(waiting_on.get(spec.id, ()))
+        progress = None
+        if _started(spec):
+            progress = None if spec.checked is None else {"done": spec.checked, "total": spec.total}
         return {
             "id": spec.id, "title": spec.title, "stage": spec.stage or "unknown", "rank": spec.rank,
             "complexity": spec.complexity, "epic": spec.epic, "assignee": spec.assignee, "tags": list(spec.tags),
-            "claimed": spec.claim, "blocked": spec.stage == "blocked" or bool(after), "waiting_on": after,
+            "claimed": spec.claim, "blocked": spec.stage == "blocked" or bool(spec.blocked) or bool(after),
+            "waiting_on": after, "age_days": spec.age_days, "started": _started(spec), "progress": progress,
+            "blocked_tasks": spec.blocked, "tasks_unread": spec.tasks_unread,
             "approved": "spec:approved" in spec.records, "waits": waits.get(spec.id),
         }  # fmt: skip
 
@@ -289,11 +347,17 @@ class Tasks(Panel):
         row = next((s for s in everything if s.id == summary.id), summary)
         ranked = sorted((s.rank, s.id) for s in everything if s.rank is not None and not s.is_epic)
         place = next((i for i, (_, found_id) in enumerate(ranked, 1) if found_id == row.id), None)
-        return (Partial if detail.unread else dict)({
+        stuck = sum(1 for t in detail.tasks if t.blocked) if not row.is_epic else 0
+        waiting = waits.get(summary.id)
+        if stuck and not waiting and summary.phase == "plans":
+            waiting = {"kind": "decision", "reason": "blocked and needs a decision"}
+        return (Partial if detail.unread or detail.commits_unread else dict)({
             "id": summary.id, "title": summary.title, "stage": summary.stage, "phase": summary.phase,
             "complexity": summary.complexity, "assignee": summary.assignee, "claimed": summary.claim,
             "tags": list(summary.tags), "ready": detail.ready, "missing": list(detail.missing),
-            "approved": detail.approved, "waits": waits.get(summary.id), "is_epic": row.is_epic,
+            "approved": detail.approved, "waits": waiting, "is_epic": row.is_epic,
+            "blocked": summary.stage == "blocked" or bool(stuck), "blocked_tasks": stuck,
+            "commits_unread": detail.commits_unread, "commit_page": _commit_page(ctx.project),
             "epic": {"id": row.epic, "title": next((s.title for s in everything if s.id == row.epic), "")}
             if row.epic else None,
             "place": {"at": place, "of": len(ranked)} if place else None,
@@ -303,7 +367,8 @@ class Tasks(Panel):
                 for h in dict.fromkeys(order) if h != "Discoveries"
             ],
             "discoveries_unread": detail.unread.get("Discoveries", ""),
-            "tasks": [{"checked": t.checked, "text": t.text, **({"blocked": True} if t.blocked else {})}
+            "tasks": [{"checked": t.checked, "text": t.text, **({"blocked": True} if t.blocked else {}),
+                       **({"commit": t.commit} if t.commit else {})}
                       for t in detail.tasks],
             "discoveries": [d for d in _bullets(found) if not d.startswith("decision:")],
             "decisions": [d.removeprefix("decision:").strip() for d in _bullets(found) if d.startswith("decision:")],
@@ -351,9 +416,27 @@ class Tasks(Panel):
                 "done": m.status == "done",
                 "kind": kind_of(m),
                 "waits": waits.get(m.spec) if m.spec else None,
+                "checked": m.checked,
+                "total": m.total,
+                "age_days": m.age_days,
+                "tasks_unread": m.tasks_unread,
             }
             for m in found.members
         ]
+        # A closed or dropped member is not among the open specs: its boxes are one more read, taken only here.
+        closed = [m["spec"] for m in members if m["spec"] and m["total"] is None and m["kind"] in ("done", "dropped")]
+        if closed:
+            try:
+                counted = self.work(ctx).tasks_of(closed)
+            except WorkError:
+                counted = {}
+            for m in members:
+                if m["spec"] in closed:
+                    found_counts = counted.get(m["spec"])
+                    if found_counts is None:
+                        m["tasks_unread"] = "its tasks were not read"
+                    else:
+                        m.update(checked=found_counts["checked"], total=found_counts["total"])
         failed = ""
         try:
             schedule = self.work(ctx).schedule()
@@ -365,13 +448,16 @@ class Tasks(Panel):
         kinds = [m["kind"] for m in members]
         gone = {m["label"] for m in members if m["kind"] == "dropped"}
         dropped = len(gone)
-        return (Partial if failed or "unread" in kinds else dict)({
+        unchecked = sum(1 for m in members if m["tasks_unread"] and m["kind"] in ("open", "building"))
+        partial = failed or "unread" in kinds or any(m["tasks_unread"] for m in members)
+        return (Partial if partial else dict)({
             "id": found.summary.id, "title": found.summary.title, "stage": found.summary.stage,
             "health": epic_health(found.summary.id, found.members, schedule, self._today()),
             "waves": list(found.groups), "members": members,
             "edges": [{"from": a, "to": m["label"]} for m in members for a in m["after"]],
             "progress": {"done": progress.done, "total": len(members) - dropped, "blocked": kinds.count("blocked"),
-                         "ready": progress.ready, "dropped": dropped, "unread": kinds.count("unread")},
+                         "ready": progress.ready, "dropped": dropped, "unread": kinds.count("unread"),
+                         **({"unchecked": unchecked} if unchecked else {})},
             "critical_path": [label for label in found.critical_path if label not in gone],
             "cli": f"{CQ} status {found.summary.id} --json",
         })  # fmt: skip
@@ -381,7 +467,9 @@ class Tasks(Panel):
         items = [
             {**w, "actions": ["approve", "note"] if w["kind"] == "approval" else ["note"]} for w in self._waiting(ctx)
         ]
-        return {"items": items, "cli": f"{CQ} rank --json", **self._rights(ctx)}
+        missed = _uncounted(self._open(ctx))
+        answer = {"items": items, **missed, "cli": f"{CQ} rank --json", **self._rights(ctx)}
+        return Partial(answer) if missed else answer
 
     # -- writes -------------------------------------------------------------------------
 

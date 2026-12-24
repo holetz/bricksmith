@@ -30,6 +30,19 @@ class SpecSummary:
     owner: str | None = None
     team: str | None = None
     target: str | None = None
+    #: Days since the spec was created; ``None`` when the source gave none.
+    age_days: int | None = None
+    #: The boxes of ``## Tasks``. ``None`` with ``tasks_unread`` empty means nobody asked (an archived row).
+    checked: int | None = None
+    total: int | None = None
+    blocked: int | None = None
+    #: Why the boxes could not be counted: not a zero.
+    tasks_unread: str = ""
+
+    @property
+    def stuck(self) -> bool:
+        """Tell whether it is blocked: its stage says so, or a task is. An epic's boxes speak of its members."""
+        return self.stage == "blocked" or bool(self.blocked and not self.is_epic)
 
 
 @dataclass(frozen=True)
@@ -39,6 +52,8 @@ class Task:
     checked: bool
     text: str
     blocked: bool = False
+    #: The sha of the commit the store records for the task, or ``""``.
+    commit: str = ""
 
 
 @dataclass(frozen=True)
@@ -55,6 +70,8 @@ class SpecDetail:
     record_values: Mapping[str, Any] = field(default_factory=dict)
     #: The written sections whose text could not be read, each with the reason.
     unread: Mapping[str, str] = field(default_factory=dict)
+    #: Why the commits of the tasks could not be read (empty: they were read).
+    commits_unread: str = ""
 
 
 @dataclass(frozen=True)
@@ -79,6 +96,11 @@ class EpicMember:
     after: tuple[str, ...] = ()
     waiting_on: tuple[str, ...] = ()
     stage: str | None = None
+    #: The member's own boxes and age, when read; ``tasks_unread`` says why its blocked boxes are not known.
+    checked: int | None = None
+    total: int | None = None
+    age_days: int | None = None
+    tasks_unread: str = ""
 
 
 @dataclass(frozen=True)
@@ -207,6 +229,16 @@ def tags_of(row: Mapping[str, Any]) -> tuple[str, ...]:
     return tuple(str(t).strip() for t in tags or () if str(t).strip())
 
 
+def counts_in(tasks: Iterable[Task]) -> dict[str, int]:
+    """Return how many of ``tasks`` are checked and blocked, and how many there are."""
+    found = list(tasks)
+    return {
+        "checked": sum(t.checked for t in found),
+        "blocked": sum(t.blocked for t in found),
+        "total": len(found),
+    }
+
+
 def as_str(value: object) -> str | None:
     """`None` stays `None`; everything else becomes its string form."""
     return None if value is None else str(value)
@@ -220,6 +252,6 @@ def waiting_in(specs: Iterable[SpecSummary]) -> list[WaitingItem]:
             continue
         if s.stage == "ready" and "spec:approved" not in s.records:
             items.append(WaitingItem(s.id, "approval", "ready and not approved"))
-        elif s.stage == "blocked":
+        elif s.stuck:
             items.append(WaitingItem(s.id, "decision", "blocked and needs a decision"))
     return items

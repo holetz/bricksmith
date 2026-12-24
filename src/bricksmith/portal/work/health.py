@@ -83,7 +83,10 @@ def counts_of(members: Sequence[EpicMember]) -> dict[str, int]:
     """Return how many members are of each kind, and in all; the dropped ones are counted apart, outside ``total``."""
     kinds = [kind_of(m) for m in members]
     dropped = kinds.count("dropped")
-    return {**{k: kinds.count(k) for k in KINDS}, "total": len(members) - dropped, "dropped": dropped}
+    pairs = zip(members, kinds, strict=True)
+    unchecked = sum(1 for m, kind in pairs if m.tasks_unread and kind in ("open", "building"))
+    found = {**{k: kinds.count(k) for k in KINDS}, "total": len(members) - dropped, "dropped": dropped}
+    return {**found, "unchecked": unchecked} if unchecked else found
 
 
 def specs_word(n: int) -> str:
@@ -174,6 +177,9 @@ def health(counts: Mapping[str, int], slipping: Sequence[int], dates: Dates, tod
         key, tone, reasons = "late", "attention", [late]
     elif unread:
         key, tone, label, reasons = "unread", "neutral", "Not known", [f"{unread} of {specs_word(total)} not read"]
+    elif counts.get("unchecked"):
+        said = f"blocked tasks of {specs_word(counts['unchecked'])} not read"
+        key, tone, label, reasons = "unread", "neutral", "Not known", [said]
     elif dates.unread:
         key, tone, label, reasons = "unread", "neutral", "Not known", [dates.unread]
     elif not dates.end:

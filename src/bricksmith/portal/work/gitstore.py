@@ -4,8 +4,11 @@ from __future__ import annotations
 
 import re
 import subprocess
+from dataclasses import replace
+from datetime import UTC, date, datetime
 from typing import TYPE_CHECKING, Any, NoReturn
 
+from bricksmith.portal.work.health import day
 from bricksmith.portal.work.models import (
     ActivityEvent,
     Deliveries,
@@ -19,6 +22,7 @@ from bricksmith.portal.work.models import (
     WriteResult,
     as_str,
     complexity_of,
+    counts_in,
     first_person,
     tags_of,
     waiting_in,
@@ -26,6 +30,7 @@ from bricksmith.portal.work.models import (
 from bricksmith.portal.work.source import WorkError
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping, Sequence
     from pathlib import Path
 
     from bricksmith.portal.work.models import WaitingItem
@@ -49,6 +54,7 @@ _FRONTMATTER = re.compile(r"\A---\n(.*?)\n---\n?(.*)\Z", re.DOTALL)
 _HEADING = re.compile(r"^## (.+?)\s*$")
 _GROUP = re.compile(r"^###\s+(\d+)\.\s*(.*?)\s*$")
 _CHECKBOX = re.compile(r"^- \[([ xX!])\]\s+(.*)$")
+_COMMIT = re.compile(r"^\s+commit:\s*([0-9a-fA-F]{7,64})\s*$")
 _MEMBER = re.compile(r"^(?P<label>S\d+)\s+(?P<title>.*?)(?P<meta>(?:\s+—\s+(?:spec|after):\s*[^—]+)*)\s*$")
 _SPEC_REF = re.compile(r"spec:\s*#?(\d+)")
 _AFTER = re.compile(r"after:\s*([^—]+)")
@@ -76,6 +82,12 @@ def _scalar(text: str) -> Any:  # noqa: ANN401, PLR0911 - a YAML-subset scalar i
     if text.startswith("[") and text.endswith("]"):
         return [_scalar(p) for p in text[1:-1].split(",") if p.strip()]
     return text
+
+
+def _age(created: object) -> int | None:
+    """Return the days since the day ``created``, or ``None`` when it is not a date."""
+    found = day(str(created or ""))
+    return max((datetime.now(UTC).date() - date.fromisoformat(found)).days, 0) if found else None
 
 
 def parse_frontmatter(block: str) -> dict[str, Any]:
@@ -199,6 +211,8 @@ class GitStoreSource:
             if match:
                 box = _BOX[match.group(1)]
                 found.append(Task(checked=box == "done", text=match.group(2).strip(), blocked=box == "blocked"))
+            elif found and (commit := _COMMIT.match(line)):
+                found[-1] = replace(found[-1], commit=commit.group(1))
         return tuple(found)
 
     @staticmethod
@@ -223,6 +237,7 @@ class GitStoreSource:
         epic = front.get("epic")
         raw_priority = front.get("priority")
         level = raw_priority.get("level") if isinstance(raw_priority, dict) else None
+        counted = counts_in(tasks)
         summary = SpecSummary(
             id=spec_id,
             title=str(front.get("title") or spec_id),
@@ -239,6 +254,10 @@ class GitStoreSource:
             owner=as_str(front.get("owner")),
             team=as_str(front.get("team")),
             target=as_str(front.get("target")),
+            age_days=_age(front.get("date")),
+            checked=counted["checked"],
+            total=counted["total"],
+            blocked=counted["blocked"],
         )
         return summary, sections, tasks, front
 
@@ -318,10 +337,13 @@ class GitStoreSource:
             raise WorkError(msg_0, msg)
         files = self._files()
         stages: dict[str, str | None] = {}
+        of: dict[str, dict[str, Any]] = {}
         dropped: set[str] = set()
         for ref in {m.spec for m in members if m.spec and m.spec in files}:
             found, _sections, _tasks, front = self._summary(ref, files[ref])
             stages[ref] = found.stage
+            open_ = found.phase != "archive"
+            of[ref] = {"checked": found.checked, "total": found.total, "age_days": found.age_days if open_ else None}
             # The launcher's rule: delivered says `done`, or nothing beside a `merge` record.
             outcome = str(front.get("outcome") or "")
             if found.phase == "archive" and not (outcome == "done" or (not outcome and front.get("merge"))):
@@ -345,6 +367,7 @@ class GitStoreSource:
                 after=m.after,
                 waiting_on=tuple(a for a in m.after if a not in done),
                 stage=stages.get(m.spec) if m.spec else None,
+                **(of.get(m.spec or "") or {}),
             )
             for m in members
         )
@@ -366,6 +389,11 @@ class GitStoreSource:
                 ),
             ),
         )
+
+    def tasks_of(self, spec_ids: Sequence[str]) -> dict[str, Mapping[str, int] | None]:
+        """Count the boxes of each spec the store holds."""
+        files = self._files()
+        return {i: counts_in(self._summary(i, files[i])[2]) if i in files else None for i in spec_ids}
 
     def schedule(self) -> Schedule:
         """Return no dates and say so: the launcher derives the schedule, and this source cannot."""

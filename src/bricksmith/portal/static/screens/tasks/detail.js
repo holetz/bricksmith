@@ -2,7 +2,7 @@
 // note form, the command line and the write helper. The epic and decide views live in epic.js and decide.js.
 import {
   html, useRef, useState, api, useResource, ResourceView, Breadcrumb, Card, Split, Facts, Table, Tabs, Tag, CodeBlock, DecisionStrip,
-  Dialog, Notice, Behind,
+  Dialog, Notice, Behind, plural,
 } from "/static/js/kit.js";
 import { Markdown, inline, safeHref } from "./markdown.js";
 
@@ -14,6 +14,25 @@ export const read = (name, params = {}) => {
 export const write = (name, body) => api(`${BASE}/${name}`, { method: "POST", body });
 export const viewHref = (view) => "#/tasks" + (view ? "/" + encodeURIComponent(view) : "");
 export const capital = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+
+export const ageWord = (days) => (days === 0 ? "today" : `${days} d`);
+export const ageTitle = (days) => (days === 0 ? "created today" : `created ${plural(days, "day")} ago`);
+
+// How far a spec got, from its own boxes: a bar beside "done/total". `stuck` paints it as blocked.
+export function Progress({ done, total, stuck }) {
+  if (!total) return html`<span class="progress note">no tasks</span>`;
+  const word = `${done} of ${plural(total, "task")} done`;
+  return html`<span class="progress" data-test="task-progress" title=${word}>
+    <progress class=${stuck ? "stuck" : ""} max=${total} value=${done} aria-label=${word}></progress><span class="num">${done}/${total}</span></span>`;
+}
+
+// What stands on a screen when the tasks of some specs were not read: which of them are blocked is then not known.
+export function TasksUnread({ missed, again }) {
+  if (!missed) return null;
+  return html`<div class="notice" role="status" data-test="tasks-unread">
+    <span class="notice-text">The tasks of ${plural(missed.count, "spec")} could not be read. Which of them are blocked is not known. ${missed.reason}</span>
+    <button type="button" class="btn btn-small" onClick=${again}>Read again</button></div>`;
+}
 
 const STAGES = ["captured", "proposed", "designed", "ready", "approved", "executing"];
 const STAGE_TONE = { captured: "neutral", proposed: "neutral", designed: "neutral", archive: "ok", blocked: "critical" };
@@ -79,9 +98,10 @@ export function NoteForm({ spec, onDone, field }) {
 // The derived stages as a track. A stage outside the usual six (a store may add one) closes the track as the current.
 function StageTrack({ spec }) {
   const archived = spec.phase === "archive";
-  const blocked = spec.stage === "blocked";
-  const steps = archived || blocked || !spec.stage || STAGES.includes(spec.stage) ? STAGES : [...STAGES, spec.stage];
-  const now = archived ? steps.length : blocked ? steps.indexOf("executing") : steps.indexOf(spec.stage);
+  const blocked = !archived && spec.blocked;
+  const steps = archived || !spec.stage || spec.stage === "blocked" || STAGES.includes(spec.stage) ? STAGES : [...STAGES, spec.stage];
+  const stuckAt = STAGES.includes(spec.stage) ? STAGES.indexOf(spec.stage) : STAGES.indexOf("executing");
+  const now = archived ? steps.length : blocked ? stuckAt : steps.indexOf(spec.stage);
   const approved = spec.records.approved && spec.records.approved.date;
   const word = (step, i) => {
     if (i === now) return blocked ? "blocked" : "now";
@@ -99,6 +119,8 @@ function SpecHeader({ spec: s }) {
   return html`<header class="card spec-card">
     <div class="spec-tags"><span class="tag tag-kind tag-dark">${s.is_epic ? "EPIC" : "TASK"}</span><code>${s.id}</code>
       <${StageTag} stage=${s.stage} />
+      ${s.blocked && s.stage !== "blocked" ? html`<${Tag} tone="critical" data-test="blocked"
+        title=${plural(s.blocked_tasks, "blocked task")}>Blocked<//>` : null}
       ${epic ? html`<a class="tag tone-neutral" href=${viewHref("epic:" + epic.id)}>Epic · ${epic.title || "#" + epic.id}</a>` : null}
       ${s.complexity ? html`<${Tag}>Complexity · ${s.complexity}<//>` : null}
       ${place ? html`<${Tag} data-test="place">Priority ${place.at} of ${place.of}<//>` : null}
@@ -119,10 +141,21 @@ function SpecHeader({ spec: s }) {
 
 const PREVIEW = 7; // the tasks the overview shows; the Tasks tab has them all
 
-function TaskRows({ tasks }) {
+function Commit({ sha, page }) {
+  const short = html`<code>${sha.slice(0, 7)}</code>`;
+  return page ? html`<a class="task-commit" data-test="commit" href=${safeHref(page + sha)} target="_blank" rel="noopener noreferrer"
+    aria-label=${`Commit ${sha.slice(0, 7)}`}>${short}</a>` : html`<span class="task-commit" data-test="commit">${short}</span>`;
+}
+
+function TaskRows({ tasks, page }) {
   return html`<ul class="task-rows">${tasks.map((t) => html`<li><${Tag} kind tone=${t.checked ? "ok" : t.blocked ? "critical" : "neutral"}>${
       t.checked ? "Done" : t.blocked ? "Blocked" : "To do"}<//>
-    <span>${inline(t.text)}</span></li>`)}</ul>`;
+    <span>${inline(t.text)}</span>${t.commit ? html`<${Commit} sha=${t.commit} page=${page} />` : null}</li>`)}</ul>`;
+}
+
+function CommitsUnread({ spec: s, again }) {
+  if (!s.commits_unread) return null;
+  return html`<${NotRead} what="The commits of these tasks" reason=${s.commits_unread} again=${again} />`;
 }
 
 const taskTitle = (s) => `Tasks (${s.tasks.filter((t) => t.checked).length}/${s.tasks.length})`;
@@ -149,7 +182,8 @@ function Overview({ spec: s, open, again }) {
   const [first, ...rest] = written;
   return html`${first ? html`<${Section} section=${first} again=${again} />` : null}
     ${s.tasks.length ? html`<${Card} title=${taskTitle(s)} actions=${s.tasks.length > PREVIEW ? html`<button type="button" class="btn btn-small"
-      onClick=${() => open("tasks")}>See all</button>` : null}><${TaskRows} tasks=${s.tasks.slice(from, from + PREVIEW)} /><//>` : null}
+      onClick=${() => open("tasks")}>See all</button>` : null}><${CommitsUnread} spec=${s} again=${again} />
+      <${TaskRows} tasks=${s.tasks.slice(from, from + PREVIEW)} page=${s.commit_page} /><//>` : null}
     ${rest.map((x) => html`<${Section} section=${x} again=${again} key=${x.heading} />`)}
     ${unwritten.length ? html`<${Card} title="Still to write"><ul class="line-list">${unwritten.map((x) => html`<li data-heading=${x.heading}><strong>${x.heading}</strong> · ${
       x.state === "absent" ? "Not written yet." : "Empty."}</li>`)}</ul><//>` : null}`;
@@ -158,7 +192,8 @@ function Overview({ spec: s, open, again }) {
 function TasksTab({ spec: s, again }) {
   const source = s.sections.find((x) => x.heading === "Tasks");
   if (source && source.state === "unread" && !s.tasks.length) return html`<${Section} section=${source} again=${again} />`;
-  return html`<${Card} title=${taskTitle(s)} data-test="tasks-list">${s.tasks.length ? html`<${TaskRows} tasks=${s.tasks} />` : html`<p class="muted">No tasks yet.</p>`}<//>
+  return html`<${Card} title=${taskTitle(s)} data-test="tasks-list"><${CommitsUnread} spec=${s} again=${again} />
+      ${s.tasks.length ? html`<${TaskRows} tasks=${s.tasks} page=${s.commit_page} />` : html`<p class="muted">No tasks yet.</p>`}<//>
     ${source && source.state === "unread" ? html`<${NotRead} what="The text of this section" reason=${source.reason} again=${again} />` : null}
     ${source && source.body ? html`<details class="card"><summary>As the spec writes them</summary><${Markdown} text=${source.body} level=${3} /></details>` : null}`;
 }
@@ -192,6 +227,11 @@ function RecordsTab({ spec: s }) {
 const LATEST = 5;
 
 function Side({ spec: s, open, done, field, again }) {
+  const source = s.sections.find((x) => x.heading === "Tasks");
+  const unreadable = s.commits_unread || (!s.tasks.length && source && source.state === "unread");
+  const commits = unreadable ? null : new Set(s.tasks.filter((t) => t.commit).map((t) => t.commit)).size;
+  const without = s.tasks.filter((t) => t.checked && !t.commit).length;
+  const commitsNote = unreadable ? "not read" : without ? `${plural(without, "done task")} without one` : "";
   const lines = [...s.discoveries.map((d) => ["Discovery", d]), ...s.decisions.map((d) => ["Decision", d])];
   return html`<${Card} title="Command line" actions=${s.claimed ? html`<${Tag} tone="accent">Agent active<//>` : null}>
       ${s.claimed ? html`<p class="note">claimed by ${s.claimed}</p>` : null}<${CodeBlock} text=${s.cli} data-test="view-cli" /><//>
@@ -204,7 +244,9 @@ function Side({ spec: s, open, done, field, again }) {
       <div><dt>Tasks done</dt><dd>${s.tasks.filter((t) => t.checked).length}/${s.tasks.length}</dd></div>
       <div><dt>Sections to write</dt><dd>${s.missing.length}</dd></div>
       <div><dt>Decisions</dt><dd>${s.discoveries_unread ? "—" : s.decisions.length}</dd></div>
-      <div><dt>Discoveries</dt><dd>${s.discoveries_unread ? "—" : s.discoveries.length}</dd></div></dl><//>
+      <div><dt>Discoveries</dt><dd>${s.discoveries_unread ? "—" : s.discoveries.length}</dd></div>
+      <div data-test="commits-figure"><dt>Commits</dt><dd>${commits === null ? "—" : commits}</dd>
+        ${commitsNote ? html`<dd class="note">${commitsNote}</dd>` : null}</div></dl><//>
     ${s.writable ? html`<${Card} title="Add a note"><${NoteForm} spec=${s.id} onDone=${done} field=${field} /><//>` : null}`;
 }
 
