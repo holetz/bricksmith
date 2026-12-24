@@ -38,6 +38,24 @@ class Identity:
 
     email: str
     role: str | None = None
+    #: The person's display name, when who answered for the identity gave one; never an e-mail or a login.
+    name: str = ""
+
+
+class Groups(list[str]):
+    """The groups of a caller, with the display name that the same answer of the workspace carries."""
+
+    def __init__(self, names: Iterable[str] = (), *, display_name: str = "") -> None:
+        """Keep the group names and the display name."""
+        super().__init__(names)
+        self.display_name = display_name
+
+
+def shown_name(name: str | None, *logins: str) -> str:
+    """Return ``name`` when it is a person's name, else ``""``: an e-mail, or one of ``logins``, is none."""
+    text = " ".join((name or "").split())
+    known = {part.casefold() for login in logins for part in (login, login.partition("@")[0])}
+    return "" if "@" in text or text.casefold() in known else text
 
 
 def parse_role_groups(items: Iterable[str]) -> dict[str, tuple[str, ...]]:
@@ -86,7 +104,8 @@ class Access:
             msg = "roles are mapped to groups but the app cannot read the caller's groups"
             raise Refused(403, msg)
         try:
-            groups = {g.lower() for g in self.groups_for(token)}
+            found = self.groups_for(token)
+            groups = {g.lower() for g in found}
         except Exception:  # noqa: BLE001 - a failed lookup is a refusal, never a grant
             msg = "the caller's groups could not be read (does the token carry the iam scope?)"
             raise Refused(403, msg) from None
@@ -95,7 +114,7 @@ class Access:
         if best is None:
             msg = f"{who} is in no group mapped to a role of this app"
             raise Refused(403, msg)
-        return Identity(who, best)
+        return Identity(who, best, shown_name(getattr(found, "display_name", ""), who))
 
 
 def require(identity: Identity, role: str) -> None:
@@ -118,5 +137,6 @@ def audit(identity: Identity | None, route: str, outcome: str) -> None:
 
 
 __all__ = [
-    "AUDIT", "ROLES", "Access", "Identity", "audit", "parse_role_groups", "permission_denied", "require",
+    "AUDIT", "ROLES", "Access", "Groups", "Identity", "audit", "parse_role_groups", "permission_denied", "require",
+    "shown_name",
 ]  # fmt: skip

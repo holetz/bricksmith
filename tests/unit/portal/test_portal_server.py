@@ -4,16 +4,19 @@
 from __future__ import annotations
 
 import logging
+import pwd
 import threading
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, cast
 
 import pytest
 from starlette.testclient import TestClient
 
-from bricksmith.app.access import Access
+from bricksmith.app.access import Access, Groups
 from bricksmith.app.cache import ReadCache
+from bricksmith.portal import server
 from bricksmith.portal.config import PortalConfig, load
 from bricksmith.portal.panel import SECTIONS, Action, InboxItem, Panel, PortalContext, Summary
 from bricksmith.portal.registry import Registry
@@ -382,3 +385,41 @@ def test_the_declared_logo_and_accent_are_served(
     }  # fmt: skip
     for path in ("/brand/bricksmith.toml", "/brand/logo/../bricksmith.toml", f"/brand/logo/{name}"):
         assert client.get(path, headers=BEARER).status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("full", "shown"), [("Ana Moss,Room 4,,", "Ana Moss"), ("", ""), ("amoss", ""), ("ana@example.com", "")]
+)
+def test_the_local_person_is_named_as_the_system_names_the_user(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, full: str, shown: str
+) -> None:
+    monkeypatch.setattr(server, "_local_user", lambda: "amoss")
+    monkeypatch.setattr(pwd, "getpwnam", lambda _login: SimpleNamespace(pw_gecos=full))
+    app = create_portal(
+        Registry([]), project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,), session=Session(TOKEN)
+    )
+    body = TestClient(app, base_url=f"http://{HOST}").get("/api/panels", headers=BEARER).json()
+    assert body["person"] == shown
+
+
+def test_a_user_the_system_does_not_know_and_a_declared_author_have_no_name(
+    tmp_path: Path, portal_server_queue: Queue, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(server, "_local_user", lambda: "no-such-login-here")
+    assert server._local_name("no-such-login-here") == ""  # noqa: SLF001 - a container's user
+    client = _local(tmp_path, portal_server_queue)  # an e-mail signs the writes
+    assert client.get("/api/panels", headers=BEARER).json()["person"] == ""
+
+
+def test_an_app_names_the_person_by_the_display_name_and_never_by_a_header(
+    tmp_path: Path, portal_server_queue: Queue
+) -> None:
+    named = {"good": Groups(["readers"], display_name="Ana Moss"), "bare": Groups(["readers"], display_name="ana@x")}
+    app = create_portal(
+        Registry([portal_server_queue]), project=tmp_path, config=PortalConfig(), allowed_hosts=(HOST,),
+        on_behalf_of=True, access=Access({"viewer": ("readers",)}, groups_for=lambda token: named[token or ""]),
+    )  # fmt: skip
+    client = TestClient(app, base_url=f"http://{HOST}")
+    for token, shown in (("good", "Ana Moss"), ("bare", "")):
+        headers = {TOKEN_HEADER: token, EMAIL_HEADER: "ana@x", "x-forwarded-preferred-username": "ana.moss"}
+        assert client.get("/api/panels", headers=headers).json()["person"] == shown
