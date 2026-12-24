@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -11,7 +12,7 @@ import pytest
 from bricksmith.context import ExecutionContext, resolve_context
 from bricksmith.graph.build import load_graph
 from bricksmith.ops.events import RUN_FINISHED, RUN_STARTED, TASK_FINISHED, TASK_STARTED, WORKER_STARTED, RunEvents
-from bricksmith.ops.runlog import RunLogSink, RunRecord, read_runs
+from bricksmith.ops.runlog import RunLogSink, RunRecord, process_identity, read_runs
 from bricksmith.plan.build import build_plan
 from bricksmith.portal import runplan
 from bricksmith.portal.config import PortalConfig
@@ -20,6 +21,7 @@ from bricksmith.portal.panels.runs import Runs
 from bricksmith.portal.runplan import DIFFERS, MATCHED, MIXED, UNLOOKED, UNREAD, UNRECORDED, Plans
 from bricksmith.runner import InMemoryTableIO
 from bricksmith.runner.queue import MemoryQueueStore, freeze_plan, run_worker
+from bricksmith.runner.startup import WorkerStartup
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -309,6 +311,38 @@ def test_a_run_of_queue_workers_gets_its_path_and_its_weights(tmp_path: Path) ->
     assert run["critical_path"][0] == SOAK
     assert None not in {t["planned_start"] for t in run["trace"]["tasks"]}
     assert run["sizes"][SPROUT] == {"weight": 3, "worker_class": "large"}
+
+
+@pytest.mark.parametrize("form", ["a sink", "a RunEvents"])
+def test_the_classes_of_real_queue_workers_are_on_their_lane(tmp_path: Path, form: str) -> None:
+    """Each class is claimed by a worker of its own; both run in this process, so they share its lane."""
+    write_tasks(tmp_path)
+    plan, store, tables = plan_of(tmp_path), MemoryQueueStore(), InMemoryTableIO()
+    sink = RunLogSink.for_project(tmp_path)
+    freeze_plan(plan, store, "q1")
+
+    def worker(name: str) -> None:
+        summary = run_worker(
+            plan, store, run_id="q1", project_root=tmp_path, execution=ExecutionContext("dev"), table_io=tables,
+            worker_class=name, startup=WorkerStartup("from the entrypoint", submitted=1.0), poll_seconds=0.01,
+            revision="r1", events=sink if form == "a sink" else RunEvents(sink, plan.fingerprint, run_id="q1"),
+        )  # fmt: skip
+        assert summary.sink_failures == 0
+
+    threads = [threading.Thread(target=worker, args=(name,), daemon=True) for name in ("default", "large")]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=60)
+    assert not any(thread.is_alive() for thread in threads)
+
+    assert len(sink.path.read_text(encoding="utf-8").splitlines()) == 2 + 2 * 4
+    runs, ctx = Runs(), ctx_of(tmp_path)
+    assert runs.read_plan(ctx, {"run_id": "q1"})["state"] == MATCHED
+    lanes = runs.read_run(ctx, {"run_id": "q1"})["lanes"]
+    assert (lanes["unplaced"], lanes["untimed"]) == (0, 0)
+    assert [(r["process"], r["worker_class"]) for r in lanes["rows"]] == [(process_identity(), "default, large")]
+    assert {t["id"] for t in lanes["rows"][0]["tasks"]} == {SOAK, SPROUT, HARVEST, WEIGH}
 
 
 def test_a_run_whose_start_line_was_lost_keeps_its_fingerprint_and_environment(tmp_path: Path) -> None:

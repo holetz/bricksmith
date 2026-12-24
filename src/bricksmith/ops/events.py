@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 import threading
@@ -10,11 +11,14 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import IO, TYPE_CHECKING, Any, Protocol
 
-from bricksmith.errors import BricksmithError
+from bricksmith.errors import BricksmithError, ValidationError
 from bricksmith.ops.redact import redact_text, redact_value
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping
+
+#: Not a child of ``bricksmith.ops``, the logger of :class:`LoggingSink`, whose handlers expect one event per record.
+_LOG = logging.getLogger("bricksmith.events")
 
 EVENT_VERSION = 1
 TASK_FAILURE = "task_failure"
@@ -187,7 +191,11 @@ class ListSink:
 
 
 class RunEvents:
-    """Builds and emits the events of one run; a failing sink never affects the run."""
+    """Builds and emits the events of one run; a failing sink never affects the run.
+
+    ``sink_failures`` counts the events that could not be built or that the sink raised on; the first one is logged as
+    a warning with its reason on the ``bricksmith.events`` logger, the others are only counted.
+    """
 
     def __init__(  # noqa: PLR0913 - one keyword per run-identity part
         self,
@@ -207,12 +215,32 @@ class RunEvents:
         self.secrets = tuple(secrets)
         self._clock = clock or (lambda: datetime.now(UTC))
         self.sink_failures = 0
+        self._lock = threading.Lock()
 
     def emit(self, kind: str, **values: Any) -> None:  # noqa: ANN401 - Event keyword values
-        """Emit one event; extras go to redacted ``fields``. Sink errors are counted, never raised."""
+        """Emit one event; extras go to redacted ``fields``. An error, building or delivering it, is never raised."""
+        try:
+            self.sink.emit(self._event(kind, **values))
+        except Exception as error:  # noqa: BLE001 - observability must not fail the run
+            self._failed(kind, error)
+
+    def _failed(self, kind: str, error: Exception) -> None:
+        """Count an event that was not delivered, and warn with the reason of the first."""
+        with self._lock:
+            self.sink_failures += 1
+            first = self.sink_failures == 1
+        if first:
+            with contextlib.suppress(Exception):  # an error whose text cannot be read
+                _LOG.warning(
+                    "run %s: a %s event was not fully delivered, so the run log may be incomplete: %s: %s"
+                    " (further failures are counted, not logged)",
+                    self.run_id, kind, type(error).__name__, redact_text(str(error), self.secrets),
+                )  # fmt: skip
+
+    def _event(self, kind: str, **values: Any) -> Event:  # noqa: ANN401 - Event keyword values
         extras = values.pop("fields", {})
         error = values.pop("error", None)
-        event = Event(
+        return Event(
             kind=kind,
             run_id=self.run_id,
             plan_fingerprint=self.plan_fingerprint,
@@ -222,13 +250,30 @@ class RunEvents:
             fields=redact_value(extras, self.secrets),
             **values,
         )
-        try:
-            self.sink.emit(event)
-        except Exception:  # noqa: BLE001 - observability must not fail the run
-            self.sink_failures += 1
+
+
+def events_of_run(
+    events: EventSink | RunEvents | None, plan_fingerprint: str, *, run_id: str | None, environment: str = ""
+) -> RunEvents | None:
+    """Return the one :class:`RunEvents` a run emits through: the given one as it is, or one built on the given sink.
+
+    A given :class:`RunEvents` keeps its own environment, clock and secrets. One made for another plan, or for another
+    run than ``run_id`` (``None``: the caller named no run, so any fits), is refused with both values.
+    """
+    if events is None:
+        return None
+    if not isinstance(events, RunEvents):
+        return RunEvents(events, plan_fingerprint, environment=environment, run_id=run_id)
+    asked = (("run id", events.run_id, run_id), ("plan fingerprint", events.plan_fingerprint, plan_fingerprint))
+    wrong = [f"{name} {has!r} is not this run's {want!r}" for name, has, want in asked if want and has != want]
+    if wrong:
+        msg = f"the given RunEvents is another run's: {'; '.join(wrong)}; pass its sink instead"
+        raise ValidationError(msg)
+    return events
 
 
 __all__ = [
     "CONFIGURATION", "ERROR_CLASSES", "MISSING_INPUT", "PLATFORM", "STATISTICAL_ALERT", "TASK_FAILURE", "Event",
     "EventSink", "JsonLinesSink", "ListSink", "LoggingSink", "RunEvents", "classify_error", "describe_error",
+    "events_of_run",
 ]  # fmt: skip
