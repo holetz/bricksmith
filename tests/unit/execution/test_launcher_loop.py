@@ -144,10 +144,14 @@ def test_events_made_for_another_run_are_refused_before_a_worker_starts() -> Non
     store = MemoryQueueStore()
     freeze_plan(plan, store, "run-1")
     pool = FakePool([0.0])
+
+    def cycled(_seconds: float) -> None:
+        pytest.fail("the launcher ran a cycle")
+
     with pytest.raises(ValidationError, match=r"'run-2' is not this run's 'run-1'"):
         run_launcher(
             plan, store, pool, run_id="run-1", settings=SETTINGS, durations={},
-            events=RunEvents(ListSink(), plan.fingerprint, run_id="run-2"),
+            events=RunEvents(ListSink(), plan.fingerprint, run_id="run-2"), wait=cycled,
         )  # fmt: skip
     assert pool.started == []
 
